@@ -1857,7 +1857,10 @@ chapter("A new part for the robot", async () => {
     await sees("Mates are not checked");
     const before = onshape.asked();
     await sendMessage("Build written-bracket.json as a new part");
+    // The panel goes along: to the part that the agent draws, and back when it places that.
+    await button("Back to Practice robot").waitFor();
     await agentSaid(page, "The bracket is built on this computer");
+    await seesLocalShape(page);
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // The same way as the panel shows.
     await page
@@ -1914,6 +1917,85 @@ chapter("A new part for the robot", async () => {
       .getByRole("button", { name: /^\d+ parts$/ })
       .waitFor();
     return [check("Lists of parts", await parts().count(), 0)];
+  });
+});
+
+chapter("Hundreds of new parts", async () => {
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  const COUNT = 341;
+  await step("The agent places them, and the panel stays quick", async (page) => {
+    await openThread("Many bolts");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+    await button("Open").click();
+    await sees("Mates are not checked");
+    await seesLiveModel(page);
+    const stop = await page.evaluateHandle(() => {
+      let longest = 0;
+      const observer = new PerformanceObserver((list) => {
+        for (const { duration } of list.getEntries()) longest = Math.max(longest, duration);
+      });
+      observer.observe({ type: "longtask" });
+      return () => {
+        observer.disconnect();
+        return Math.round(longest);
+      };
+    });
+    const from = Date.now();
+    await sendMessage(`Place ${COUNT} of Bolt on the robot`);
+    await sees(`${COUNT} new parts, not in Onshape.`);
+    const placed = Date.now() - from;
+    await agentSaid(page, `I placed all ${COUNT}.`);
+    // A row says so for as long as one of its parts is not in the robot's file.
+    await until(
+      "all of them in the robot's file",
+      async () =>
+        (await parts()
+          .getByText(/^Not drawn now/)
+          .count()) === 0,
+    );
+    await seesLiveModel(page);
+    const drawn = Date.now() - from;
+    const longest = await stop.evaluate((read) => read());
+    // It would have been noticed.
+    const noticed = await page.evaluate(async () => {
+      const seen = new Promise<number>((resolve) => {
+        new PerformanceObserver((list) => resolve(list.getEntries()[0]!.duration)).observe({
+          type: "longtask",
+        });
+      });
+      setTimeout(() => {
+        const until = performance.now() + 100;
+        while (performance.now() < until);
+      });
+      return seen;
+    });
+    check("A stop of 100 ms on purpose is seen", noticed >= 100, true);
+    // A machine without graphics draws in software, so this only finds what is far off.
+    check("The window never stood still for 2 seconds", longest < 2_000, true);
+    return [
+      `All in the list after ${(placed / 1_000).toFixed(1)} s, drawn after ${(drawn / 1_000).toFixed(1)} s`,
+      `The longest the window did not answer: ${longest} ms`,
+    ];
+  });
+  await step("The list counts them, open and closed", async () => {
+    // With what the chapters before this one have merged.
+    const partCount = onshape.robot.partCount + onshape.robot.placed().length;
+    await parts()
+      .getByPlaceholder(`Search ${partCount + COUNT} parts`)
+      .waitFor();
+    await parts().getByRole("button", { name: "Close", exact: true }).click();
+    await button(`${partCount} parts, ${COUNT} new parts, not in Onshape`).click();
+    await parts().waitFor();
+  });
+  await step("One undo takes back what the agent placed at once, and redo brings it", async () => {
+    await button("Undo placing").click();
+    await sees("300 new parts, not in Onshape.");
+    await button("Undo placing").click();
+    await sees("250 new parts, not in Onshape.");
+    await button("Redo placing").click();
+    await button("Redo placing").click();
+    await sees(`${COUNT} new parts, not in Onshape.`);
   });
 });
 

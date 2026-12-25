@@ -3,7 +3,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
-import { NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   CadBatch,
   CadBatchId,
@@ -329,6 +329,8 @@ export const CadLocalCopyStatus = Schema.Struct({
       ),
       draftRevision: NonNegativeInt,
       operationCount: NonNegativeInt,
+      /** When an agent last changed the draft, missing if never since it was synced or started. */
+      agentEditedAt: Schema.optionalKey(IsoDateTime),
       workingFilesProblem: CadDraft.fields.workingFilesProblem,
       /** False when Onshape did not say which features made this copy's faces. The copy itself is complete. */
       faceMakersKnown: Schema.Boolean,

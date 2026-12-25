@@ -92,7 +92,7 @@ export function NewPartCard(props: {
         <div role="status" className="min-w-0 flex-1">
           <p className="font-medium wrap-anywhere">{title}</p>
           <p className="text-muted-foreground">
-            {props.mayBeSent ? <T>New, maybe in Onshape.</T> : <T>New, not sent.</T>}{" "}
+            {props.mayBeSent ? <T>New, maybe in Onshape.</T> : <T>New, not in Onshape.</T>}{" "}
             {isByAgent ? <T>Placed by the agent.</T> : null}
           </p>
           {ids.some((id) => drawn.has(id)) ? null : (

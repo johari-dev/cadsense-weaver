@@ -714,6 +714,8 @@ const make = Effect.gen(function* () {
       const { storedAt } = yield* models.shapesOf(threadId, source);
       return [opened, storedAt] as const;
     }).pipe((read) => copyLock.withLock(threadId, read));
+    // The oldest entry is the copy as synced or started, which is no edit, whoever started it.
+    const byAgent = copy?.history.slice(0, -1).find(({ author }) => author === "agent");
     return {
       copy: copy && {
         onshape: copy.manifest && {
@@ -724,6 +726,7 @@ const make = Effect.gen(function* () {
         },
         draftRevision: copy.revision,
         operationCount: operationsOf(copy).length + copy.variableChanges.length,
+        ...(byAgent && { agentEditedAt: byAgent.savedAt }),
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
         shapeStoredAt,

@@ -527,6 +527,30 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    // G5, G7: what an agent only started is no edit of its, nor is what the user then draws in it.
+    it.effect("says when an agent last changed it, not when one started it", () =>
+      Effect.gen(function* () {
+        const { mirror, ...world } = yield* makeWorld;
+        const editedAt = mirror.status({ threadId }).pipe(
+          Stream.runHead,
+          Effect.map((status) => Option.getOrThrow(status).copy?.agentEditedAt),
+        );
+        yield* mirror.startPart({ threadId }, "agent");
+        expect(yield* editedAt).toBeUndefined();
+        const add = (id: string) =>
+          ({ _tag: "add-feature", feature: added(id), afterFeatureId: null }) as const;
+        const mine = yield* world.update((yield* world.draft).revision, add("first"));
+        expect(yield* editedAt).toBeUndefined();
+        const operations = [add("second")];
+        const theirs = { threadId, revision: mine.revision, operations };
+        const { revision } = yield* mirror.updateDraft(theirs, "agent");
+        const at = yield* editedAt;
+        expect(at).toBeDefined();
+        yield* world.update(revision, add("third"));
+        expect(yield* editedAt).toBe(at);
+      }),
+    );
+
     it.effect("cannot be synced", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

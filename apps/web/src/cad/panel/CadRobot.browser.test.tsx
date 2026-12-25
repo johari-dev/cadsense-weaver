@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -35,15 +36,25 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { batchOf, CHANGES, draftOf, installFakeCad, LOADED } from "../../../test/fakeCad";
+import {
+  batchOf,
+  CHANGES,
+  draftOf,
+  installFakeCad,
+  LOADED,
+  milestoneOf,
+  rebuiltHere,
+} from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
+  noteUserMessage,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
 import type { CadFocus, CadPick, CadPlaces, CadViewer } from "../viewer/cadViewerTypes";
+import { __forgetKeptViews } from "./robotOrPart";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 // The failures (R5.1 to R5.11) are in the lane's list for the panel.
@@ -53,6 +64,8 @@ const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
 /** Of its own, because the app keeps what the server told another one about bought parts. */
 const buyer = threadWithHistory("thread-buyer", 1);
+/** The same for what this computer built. */
+const saver = threadWithHistory("thread-saver", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -216,9 +229,10 @@ async function openRobot(
     },
     signIn: () => {},
   });
-  localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
+  // As after a restart, with what was saved unless the test starts fresh.
+  __forgetKeptViews();
   if (!keepsChoices)
-    for (const choice of ["cad-shows-robot", "cad-parts-list"])
+    for (const choice of ["cad-shows-robot", "cad-parts-list", "cad-view", "cad-followed"])
       localStorage.removeItem(`t3code:${choice}:${scopedThreadKey(ref)}`);
   useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
@@ -799,7 +813,7 @@ const withNew = (parts: ReadonlyArray<CadPlacedPart>, unbuilt: ReadonlyArray<str
   };
 };
 const card = (name: string) =>
-  page.getByRole("status").filter({ hasText: name }).filter({ hasText: "New, not sent." });
+  page.getByRole("status").filter({ hasText: name }).filter({ hasText: "New, not in Onshape." });
 
 it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and stays", async () => {
   const world = withNew(BRACES);
@@ -809,9 +823,9 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     await expect.element(page.getByText(/Nothing checks if they fit\./)).toBeVisible();
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
     expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
-    // On top of the list, and not counted as the robot's own.
-    expect(rows().slice(0, 1)).toEqual(["New, not sent2Tower brace <1>Tower brace <2>"]);
-    await expect.element(list.getByPlaceholder("Search 10 parts")).toBeVisible();
+    // On top of the list, and counted with the others.
+    expect(rows().slice(0, 1)).toEqual(["New, not in Onshape2Tower brace <1>Tower brace <2>"]);
+    await expect.element(list.getByPlaceholder("Search 12 parts")).toBeVisible();
     await shot("robot-new-parts");
 
     await app.click("placed-2");
@@ -1302,7 +1316,7 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
   await expect.element(card("Gear 40T")).toBeVisible();
   // The copy and what it is a copy of are not in one group.
   const [placed, , loaded] = rows();
-  expect(placed).toMatch(/^New, not sent1Gear 40T/);
+  expect(placed).toMatch(/^New, not in Onshape1Gear 40T/);
   expect(loaded).toMatch(/^Bought partsGear 40T/);
   // It can be used again, and leaving the list takes no copy off the robot.
   await list.getByRole("button", { name: /^Gear 40T\s*From another document/ }).click();
@@ -1514,6 +1528,8 @@ it("does not call parts unsent while nobody knows if their merge arrived", async
   await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   await app.click("placed-1");
   await expect.element(page.getByText(/^New, maybe in Onshape\./)).toBeVisible();
+  await list.getByRole("button", { name: "Close" }).click();
+  await expect.element(button("10 parts, 2 new parts, maybe in Onshape")).toBeVisible();
   expect(page.getByText(/not in Onshape|not sent/).elements()).toEqual([]);
   const gone = { _tag: "discarded", mayBeInMain: true } as CadBatchState;
   await act(() => app.cad.set({ batch: { ...batch, state: gone } }));
@@ -1597,7 +1613,7 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   await button("Remove from list").click();
   await expect.element(picked).not.toBeInTheDocument();
   // An arrow in the hand stays there.
-  await button(/parts$/).click();
+  await button(/^\d+ parts/).click();
   await app.click("placed-2");
   await field.fill(url);
   await button("Load").click();
@@ -1763,4 +1779,295 @@ it("F13 never offers to merge a part away from its copies", async () => {
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
   await expect.element(linkField).not.toBeInTheDocument();
   await expect.element(button("Apply")).toBeVisible();
+});
+
+// The failures G1 to G9 are in the lane's list for placing parts.
+
+it("G1 counts the new parts beside Onshape's, also when there is nothing else", async () => {
+  {
+    await using _app = await openRobot(withNew(BRACES));
+    await list.getByRole("button", { name: "Close" }).click();
+    await expect.element(button("10 parts, 2 new parts, not in Onshape")).toBeVisible();
+  }
+  const { assembly, placing } = withNew(BRACES);
+  const pieces = { ...assembly.pieces, assembly: assemblyOf([]) };
+  await using _app = await openRobot({ assembly: { ...assembly, pieces }, placing });
+  await expect.element(list.getByPlaceholder("Search 2 parts")).toBeVisible();
+  await expect.element(page.getByText("This assembly is empty.")).not.toBeInTheDocument();
+  await list.getByRole("button", { name: "Close" }).click();
+  await expect.element(button("2 new parts, not in Onshape")).toBeVisible();
+});
+
+const minute = (nth: number) => `2026-04-01T10:${String(nth).padStart(2, "0")}:00.000Z`;
+/** What the agent does on the server, a minute after what it did before. */
+const agentIn = (
+  app: Awaited<ReturnType<typeof openRobot>>,
+  world: ReturnType<typeof withNew>,
+  on = thread,
+) => {
+  let now = 0;
+  let { placing } = world;
+  return {
+    /** The user writes to it. */
+    hears: () => {
+      now += 1;
+      return act(() => noteUserMessage(on.id, minute(now)));
+    },
+    draws: () => {
+      now += 1;
+      return act(() =>
+        app.cad.set({ draft: draftOf(CHANGES, 10 + now), draftEditedAt: minute(now) }),
+      );
+    },
+    places: () => {
+      now += 1;
+      placing = { ...placing, revision: placing.revision + 1, agentEditedAt: minute(now) };
+      return act(() => app.cad.set({ placing }));
+    },
+  };
+};
+const onPart = () => expect.element(button("Back to Practice robot")).toBeVisible();
+const onRobot = () => expect.element(button(/^Back to Gearbox plate/)).toBeVisible();
+
+it("G3 G4 G5 goes along with the agent until the user goes elsewhere, and again after their next message", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf([], 4) });
+  const agent = agentIn(app, world);
+  await onRobot();
+  // The user's own edit.
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  await agent.places();
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  await button("Back to Practice robot").click();
+  await agent.draws();
+  await agent.draws();
+  await onRobot();
+  await agent.hears();
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  // Back at the robot, and then to the agent again, they go along once more.
+  await button("Back to Practice robot").click();
+  await button(/^Back to Gearbox plate/).click();
+  await agent.places();
+  await onRobot();
+});
+
+it("G2 stays while the user has something going", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
+  const row = list.getByRole("button", { name: "Tower brace <1>" });
+  await row.click();
+  await agent.draws();
+  await onRobot();
+  await row.click();
+  await agent.draws();
+  await onPart();
+  await button("Back to Practice robot").click();
+  await agent.hears();
+
+  await button("Measure").click();
+  await agent.draws();
+  await onRobot();
+  await button("Measure").click();
+
+  // What was picked before the message goes with it.
+  await row.click();
+  await agent.hears();
+  await list.getByRole("searchbox").fill("brace");
+  await agent.draws();
+  await onRobot();
+  await act(() => (document.activeElement as HTMLElement).blur());
+  await agent.hears();
+  await agent.draws();
+  await onPart();
+});
+
+it("G2 keeps a link of a bought part and the choice behind it", async () => {
+  const world = { ...withNew(BRACES), bought: [] };
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) }, 760, buyer);
+  const agent = agentIn(app, world);
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await field.fill("https://cad.onshape.com/documents/several");
+  await button("Load").click();
+  const question = page.getByText("There are several parts in version V4. Which one?");
+  await expect.element(question).toBeVisible();
+  await agent.draws();
+  await expect.element(question).toBeVisible();
+  await button("Gear 40T").click();
+  await expect.element(field).toHaveValue("");
+});
+
+it("G2 stays through a drag with the middle button, or with one finger of two", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
+  const pointer = (type: string, target: EventTarget, pointerId = 1) =>
+    act(() =>
+      target.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, button: 1, buttons: 4, pointerId }),
+      ),
+    );
+  await pointer("pointerdown", app.viewer.canvas);
+  await agent.draws();
+  await onRobot();
+  await pointer("pointerdown", app.viewer.canvas, 2);
+  await pointer("pointerup", app.viewer.canvas, 2);
+  await agent.draws();
+  await onRobot();
+  await pointer("pointerup", document.body);
+  await agent.draws();
+  await onPart();
+});
+
+it("G2 keeps the name of a milestone that is not saved yet", async () => {
+  const world = withNew(BRACES);
+  const rebuild = { rebuilding: null, result: rebuiltHere(4) };
+  const draft = draftOf(CHANGES, 4);
+  await using app = await openRobot({ ...world, draft, rebuild }, 760, saver);
+  const agent = agentIn(app, world, saver);
+  await button(/^Back to Gearbox plate/).click();
+  await agent.hears();
+  await button("Save milestone").click();
+  const name = page.getByRole("textbox", { name: "Milestone name" });
+  await name.fill("Before the holes");
+  await act(() => (document.activeElement as HTMLElement).blur());
+  await agent.places();
+  await expect.element(name).toHaveValue("Before the holes");
+  await button("Cancel").click();
+  await agent.places();
+  await onRobot();
+});
+
+it("G2 stays while the user looks at a milestone", async () => {
+  const world = withNew(BRACES);
+  const rebuild = { rebuilding: null, result: rebuiltHere(4) };
+  const kept = { draft: draftOf(CHANGES, 4), rebuild, milestones: [milestoneOf("Kept", 3)] };
+  await using app = await openRobot({ ...world, ...kept }, 760, saver);
+  const agent = agentIn(app, world, saver);
+  await button(/^Back to Gearbox plate/).click();
+  await agent.hears();
+  await button("Kept, a milestone").click();
+  const compared = page.getByRole("region", { name: "Kept compared with now" });
+  await expect.element(compared).toBeVisible();
+  await agent.places();
+  await expect.element(compared).toBeVisible();
+  // Their next message goes to the agent, who has it from there.
+  await agent.hears();
+  await agent.places();
+  await onRobot();
+});
+
+it("G2 stays while the user looks at another shape, or has a menu open", async () => {
+  const world = withNew(BRACES);
+  const rebuild = { rebuilding: null, result: rebuiltHere(4) };
+  const draft = draftOf(CHANGES, 4);
+  await using app = await openRobot({ ...world, draft, rebuild }, 760, saver);
+  const agent = agentIn(app, world, saver);
+  await button("Views").click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await agent.draws();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await agent.draws();
+  await onPart();
+  await button("Main, from Onshape").click();
+  await agent.places();
+  await onPart();
+  await button(/^Now, /).click();
+  await agent.places();
+  await onRobot();
+});
+
+it("G4 goes along in a narrow window too, where the panel lies over the chat", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
+  await page.viewport(900, 700);
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  // So small that the sidebar is a dialog too, which is closed.
+  await page.viewport(700, 700);
+  await onPart();
+  await agent.places();
+  await onRobot();
+});
+
+it("G4 a question that left the screen holds nothing back", async () => {
+  const world = { ...withNew(BRACES.slice(0, 1)), draft: drawnHere(43) };
+  await using app = await openRobot({
+    ...world,
+    placing: { ...world.placing, canUndo: true },
+  });
+  const drawsHere = (nth: number) =>
+    act(() => app.cad.set({ draft: drawnHere(43 + nth), draftEditedAt: minute(nth) }));
+  await button("Send to Onshape").click();
+  await expect.element(linkField).toBeVisible();
+  await drawsHere(1);
+  await expect.element(linkField).toBeVisible();
+  await act(() => app.cad.set({ placing: { ...world.placing, revision: 9, parts: [] } }));
+  await expect.element(linkField).not.toBeInTheDocument();
+  await drawsHere(2);
+  await onPart();
+});
+
+it("G3 stays where the user went before the agent did anything", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
+  await button(/^Back to Gearbox plate/).click();
+  await agent.places();
+  await onPart();
+  await agent.hears();
+  await agent.places();
+  await onRobot();
+  // What the agent did before the message says nothing about where it goes next.
+  await agent.hears();
+  await button(/^Back to Gearbox plate/).click();
+  await button("Back to Practice robot").click();
+  await agent.draws();
+  await onRobot();
+});
+
+it("G6 G10 an edit from before does not change the view later, nor what another window does", async () => {
+  const world = { ...withNew(BRACES), draft: draftOf(CHANGES, 4) };
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  const at = (nth: number) => ({ ...thread, lastMessageAt: DateTime.makeUnsafe(minute(nth)) });
+  {
+    await using app = await openRobot(world, 760, at(1));
+    // Another window saves its own view.
+    const key = `t3code:cad-view:${scopedThreadKey(ref)}`;
+    localStorage.setItem(key, '"part"');
+    await act(() => window.dispatchEvent(new StorageEvent("storage", { key, newValue: '"part"' })));
+    await onRobot();
+    // It came while nobody looked, and the user has written since.
+    await act(() => useRightPanelStore.getState().close(ref));
+    await expect.element(button(/^Back to Gearbox plate/)).not.toBeInTheDocument();
+    await act(() => app.cad.set({ draftEditedAt: minute(2) }));
+    await act(() => noteUserMessage(thread.id, minute(3)));
+    await act(() => useRightPanelStore.getState().open(ref, "cad"));
+    await onRobot();
+    await act(() => app.cad.set({ draftEditedAt: minute(4) }));
+    await onPart();
+    await button("Back to Practice robot").click();
+  }
+  // After a restart too, although the user has written nothing new.
+  await using app = await openRobot({ ...world, draftEditedAt: minute(4) }, 760, at(3), true);
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await onRobot();
+  await act(() => noteUserMessage(thread.id, minute(5)));
+  await onRobot();
+  // What is no time does not get in the way of the next one.
+  await act(() => app.cad.set({ draftEditedAt: "zzz" }));
+  await act(() => app.cad.set({ draftEditedAt: minute(6) }));
+  await onPart();
 });

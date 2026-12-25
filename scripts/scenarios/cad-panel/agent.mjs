@@ -138,6 +138,8 @@ const runTurn = async (threadId, turnId, prompt) => {
     const look = /look at (.+) on the robot/i.exec(prompt);
     // "Place the part on the robot at 140, 80, 350 and -140, 80, 350": the open one, or one by its name.
     const place = /place (.+) on the robot at (.+)/i.exec(prompt);
+    // "Place 341 of Bolt on the robot", in rows above it, as many at once as the tool takes.
+    const many = /place (\d+) of (.+) on the robot/i.exec(prompt);
     // "Look at this spot", with an area that the user circled.
     const spot = /look at this spot/i.test(prompt)
       ? /^on (?:face|a cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
@@ -209,6 +211,20 @@ const runTurn = async (threadId, turnId, prompt) => {
       const file = NodePath.join(folders.get(threadId), "robot.jpg");
       await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
       await say(["I looked at the robot.", ...parts, ...notes].join("\n\n"));
+    } else if (many) {
+      const [, count, name] = many;
+      const { placed, parts } = await use("cad_read_robot", { search: name });
+      const part = /; id ([^,;]+)/.exec(parts[0])[1];
+      const edits = Array.from({ length: Number(count) }, (_, nth) => ({
+        action: "place",
+        part,
+        name: `Row ${Math.floor(nth / 20) + 1}`,
+        at: [((nth % 20) - 10) * 20, Math.floor(nth / 20) * 20 - 200, 700],
+      }));
+      let { revision } = placed;
+      for (let from = 0; from < edits.length; from += 50)
+        ({ revision } = await use("cad_place", { revision, edits: edits.slice(from, from + 50) }));
+      await say(`I placed all ${count}.`);
     } else if (place) {
       const [, name, places] = place;
       const { placed, canPlace } = await use("cad_read_robot", {});

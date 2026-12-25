@@ -32,6 +32,7 @@ import { isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { canSendWith, isOfRobot, needsLinkFor, RobotSend } from "./CadRobotSend";
+import type { InUse } from "./followAgent";
 import type { LinkQuestion } from "./linkQuestion";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
@@ -448,7 +449,17 @@ function OpenedRobot(props: {
     </>
   );
   return (
-    <div ref={root} className="group/robot pointer-events-none absolute inset-0">
+    <div
+      ref={root}
+      data-cad-in-use={
+        (cutting || measuring
+          ? "tool"
+          : lit.length > 0 || pickedBought !== null
+            ? "picked"
+            : undefined) satisfies InUse
+      }
+      className="group/robot pointer-events-none absolute inset-0"
+    >
       {opening.question}
       {cutting ? (
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
@@ -493,10 +504,33 @@ function OpenedRobot(props: {
           variant="ghost-muted"
         >
           <ListTreeIcon aria-hidden />
-          {gt`${plural(
-            { count },
-            { one: part`${{ count }} part`, other: part`${{ count }} parts` },
-          )}`}
+          {[
+            count === 0 && hasNew
+              ? null
+              : gt`${plural(
+                  { count },
+                  { one: part`${{ count }} part`, other: part`${{ count }} parts` },
+                )}`,
+            !hasNew
+              ? null
+              : mayBeSent
+                ? gt`${plural(
+                    { count: newParts.parts.length },
+                    {
+                      one: part`${{ count: newParts.parts.length }} new part, maybe in Onshape`,
+                      other: part`${{ count: newParts.parts.length }} new parts, maybe in Onshape`,
+                    },
+                  )}`
+                : gt`${plural(
+                    { count: newParts.parts.length },
+                    {
+                      one: part`${{ count: newParts.parts.length }} new part, not in Onshape`,
+                      other: part`${{ count: newParts.parts.length }} new parts, not in Onshape`,
+                    },
+                  )}`,
+          ]
+            .filter((text) => text !== null)
+            .join(", ")}
         </Button>
       )}
       <div className="pointer-events-auto absolute top-2.5 right-2.5 flex max-w-[45%] items-center gap-1">

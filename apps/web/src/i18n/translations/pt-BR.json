@@ -4453,7 +4453,6 @@
   "da160fc1ca06fab5": ["Fechar ", ["name"]],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "a30bab612a9993f9": "Peças",
-  "9be426e640eebca3": "Novas, não enviadas",
   "252afd47fd479350": "Peças compradas",
   "b2b5ab84bf342e8b": "não colocada",
   "5b9a5d5bab8d0285": "Esta montagem está vazia.",
@@ -4466,6 +4465,28 @@
       {
         "one": [["count"], " peça"],
         "other": [["count"], " peças"]
+      }
+    ]
+  ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça nova, talvez no Onshape"],
+        "many": [["count"], " peças novas, talvez no Onshape"],
+        "other": [["count"], " peças novas, talvez no Onshape"]
+      }
+    ]
+  ],
+  "5f9ce1ef87b09f67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça nova, não está no Onshape"],
+        "many": [["count"], " peças novas, não estão no Onshape"],
+        "other": [["count"], " peças novas, não estão no Onshape"]
       }
     ]
   ],
@@ -4583,7 +4604,6 @@
   "d7447ac64dd53b0f": "Nada verifica se encaixam.",
   "6209e8087d5fbe12": "Esmaecer o robô",
   "14698c3ab01e81c9": "Mostrar o robô",
-  "81b714281467b343": "Nova, não enviada.",
   "5493ac1df23dbf78": "Colocada pelo agente.",
   "3f43171afdb752a5": "Não está desenhada agora. Ainda está sendo construída, ou sua peça não a gera mais.",
   "a28dff6e4d10f8e1": "Entendi",
@@ -8048,7 +8068,9 @@
   "e15df13f77603ecd": "Sem prévia para esta alteração. Você a verá quando for reconstruída.",
   "e062eeb3c88c6d94": "As peças novas mudaram desde então, por isso não é possível continuar. Volte ao rascunho e aplique de novo.",
   "4dacce77e010579a": "Novas, talvez no Onshape",
+  "5f161ebdf6ca68a5": "Novas, não estão no Onshape",
   "852b649af9d06325": "Nova, talvez no Onshape.",
+  "7101e928fb8b879a": "Novas, não estão no Onshape.",
   "56314eef0bc1ea89": "As peças novas talvez já estejam no Onshape.",
   "3bdc5ea999fefa89": "Direita",
   "5125a8bd4d1401a7": "Trás",

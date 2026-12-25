@@ -19,6 +19,7 @@ import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { valueChanges } from "../edit/sharedSizes";
 import { type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
+import type { InUse } from "./followAgent";
 import { changeCount, fieldLabel } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
@@ -253,6 +254,10 @@ function Card(props: {
   return (
     <section
       aria-label={title}
+      // The user has to decide.
+      data-cad-in-use={
+        (batch.state._tag === "ready-to-merge" ? "picked" : undefined) satisfies InUse
+      }
       className={cn(
         CAD_SURFACE_CLASS,
         "flex max-h-[min(26rem,100%)] w-full flex-col gap-2 p-3 @2xl:w-75",
