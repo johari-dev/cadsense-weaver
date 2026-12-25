@@ -55,7 +55,7 @@ import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
-import { withPlainName } from "../featureNames.ts";
+import { plainName, withPlainName } from "../featureNames.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -941,9 +941,7 @@ const checkInvariants = (world: World) => {
     assert.isFalse(calls.some(isDeleteBranch), "M7: discarded without a click");
   }
   // In both together, because a part belongs to one Part Studio.
-  const names = [onshape, elsewhere].flatMap((each) =>
-    each.main().studio.features.map(({ name }) => name),
-  );
+  const names = [onshape, elsewhere].flatMap((each) => each.main().studio.features.map(plainName));
   assert.strictEqual(new Set(names).size, names.length, "R9: a feature landed twice");
   assert.isTrue(
     calls.every((call) => call.accountId === accountId),
