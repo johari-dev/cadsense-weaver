@@ -52,6 +52,7 @@ import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
+import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
@@ -10609,6 +10610,63 @@ placing(
       assert.strictEqual((yield* world.landed).state._tag, "merged");
       assert.deepEqual(world.robotInMain(), ["Extrude/1+0 at 50", "Boss at 2000", "Boss at 400"]);
     }),
+);
+
+// As recorded with real Onshape: what both sides did is there, and names do not tell the copies apart.
+placing(
+  "P8 somebody changes the robot in the moment before the merge, and all of it stays",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(
+        placedAt("Spare wheel", known("Boss"), 0.138),
+        placedAt("Spare base", known("Extrude/1+0"), 0.5),
+      );
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      const edit = Effect.sync(() =>
+        onshape.editRobot(onshape.mainId, ROBOT, ([base, wheel]) => [
+          base!,
+          { ...wheel!, transform: rowsAt(0.15) },
+          { ...copyOf("Theirs", "Boss", 0.7), name: "Boss <1>" },
+        ]),
+      );
+      onshape.interfere({ on: isMerge, before: edit });
+      yield* world.merge;
+      yield* world.landed;
+      assert.deepEqual(world.robotInMain().toSorted(), [
+        "Boss at 138",
+        "Boss at 150",
+        "Boss at 700",
+        "Extrude/1+0 at 0",
+        "Extrude/1+0 at 500",
+      ]);
+      assert.deepEqual(world.placing.parts, []);
+    }),
+);
+
+placing("P10 a turn that is not exact is refused as a whole, and main has none of it", (world) =>
+  Effect.gen(function* () {
+    const [cos, sin] = [0.694658, 0.71934];
+    const place = [1, 0, 0, 0, 0, cos, sin, 0, 0, -sin, cos, 0, 0.6, 0, 0, 1];
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4), {
+      ...placedAt("Turned wheel", known("Boss"), 0.6),
+      place,
+    });
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(state._tag, "failed");
+    assert.deepEqual(world.robotInMain(), untouched);
+    assert.lengthOf(world.placing.parts, 2);
+    // What the list of placed parts makes of the same turn goes in.
+    world.placing.parts = world.placing.parts.map((one) => ({
+      ...one,
+      place: rigidPlace(one.place)!,
+    }));
+    yield* world.discard;
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.lengthOf(world.robotInMain(), 4);
+  }),
 );
 
 placing(

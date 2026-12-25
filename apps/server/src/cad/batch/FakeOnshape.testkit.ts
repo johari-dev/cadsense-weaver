@@ -200,6 +200,14 @@ export const isListRead = (call: OnshapeCall) =>
 export const isTabsRead = (call: OnshapeCall) => call.path.endsWith("/elements");
 export const isAssemblyRead = (call: OnshapeCall) =>
   call.method === "GET" && call.path.startsWith("/assemblies/");
+/** Row by row. How much Onshape forgives is not known, only that six digits are too few. */
+const isRigid = (rows: ReadonlyArray<number>) =>
+  [0, 1, 2].every((one) =>
+    [0, 1, 2].every((other) => {
+      const dot = [0, 4, 8].reduce((sum, row) => sum + rows[row + one]! * rows[row + other]!, 0);
+      return Math.abs(dot - (one === other ? 1 : 0)) < 1e-9;
+    }),
+  );
 export const isInsert = (call: OnshapeCall) => call.path.endsWith("/transformedinstances");
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) =>
@@ -707,6 +715,9 @@ export const makeFakeOnshape = (
           partsIn(studio).includes(partId),
       );
       if (!isKnown) return refuse(400, "Part not found.");
+      // Seen on real Onshape: a rotation with six digits in one of them, and it takes none.
+      if (!transformGroups.every(({ transform }) => isRigid(transform)))
+        return refuse(400, "Provided transform matrix is not a rigid rotation.");
       const added = transformGroups.map(({ instances: [one], transform }): FakeCopy => {
         const { partId, documentId, elementId, versionId } = one;
         const isOwn = elementId === "e".repeat(24) && versionId === undefined;
@@ -753,7 +764,8 @@ export const makeFakeOnshape = (
       });
       const tables = { ...workspace.tables, ...Object.fromEntries(changed) };
       const what = `Merge from ${branch.name}`;
-      // Copy by copy. With changes on both sides, nobody has seen yet what real Onshape does.
+      // Seen on real Onshape: copy by copy, by id. A copy that main moved or got meanwhile stays, beside those
+      // of the branch, also when both are called the same.
       const robotOf = (tab: string) => {
         const [ours = [], theirs = []] = [workspace.robots[tab], branch.robots[tab]];
         const origin = new Map((branch.originRobots[tab] ?? []).map((one) => [one.id, one]));
