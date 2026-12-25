@@ -1871,10 +1871,11 @@ chapter("A bought part on the robot", async () => {
     );
     await seesLiveModel(page);
     return [
+      // Over the middle of the robot, which is 900 mm high, and then 40 mm up.
       check(
         "New on the robot in main",
         robot.placed().slice(onRobot).join(" | "),
-        "PART at 0, 0, 0 | PART at 130, 60, 500",
+        "PART at 0, 0, 940 | PART at 130, 60, 500",
       ),
       check("At the shop's version", robot.versions().slice(onRobot).join(), "V4,V4"),
     ];
