@@ -48,7 +48,7 @@ export function roundEdges(
     }
   };
   const direct = round(shape, edges, radius, LENGTH);
-  if (direct || narrowWall(oc, shape, edges, radius)) return direct;
+  if (direct) return direct;
   const scaled = (shape: Shape, by: number): Rounded => {
     const scale = new oc.gp_Trsf();
     scale.SetScale(new oc.gp_Pnt(0, 0, 0), by);
