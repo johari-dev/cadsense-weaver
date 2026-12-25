@@ -13,6 +13,7 @@ import type {
   CadHintVolume,
   CadMeasurement,
   CadPick,
+  CadSpot,
   CadViewer,
   Vec3,
 } from "./cadViewerTypes";
@@ -1290,9 +1291,12 @@ const boxAround = (x: number, y: number, width: number, height: number) => [
   { x, y: y + height },
 ];
 /** Within 0.3 mm, which is two pixels in these views. An outline is not looked at in every pixel. */
-const expectNear = (point: Vec3, expected: Vec3, within = 3e-4) => {
+const expectNear = (point: CadSpot["min"], expected: Vec3, within = 3e-4) => {
   for (const [axis, value] of point.entries())
-    expect(Math.abs(value - expected[axis]!), `${point} is not ${expected}`).toBeLessThan(within);
+    expect(
+      Math.abs((value ?? Infinity) - expected[axis]!),
+      `${point} is not ${expected}`,
+    ).toBeLessThan(within);
 };
 
 it("says where on a face an outline is, and how far it reaches there", async () => {
@@ -1418,27 +1422,108 @@ it("finds the cut face of a section, and nothing that it took away", async () =>
   });
 });
 
-it("tells how thick a thin face is, however large the outline", async () => {
+/** Turned so that a cube's Y, which `depth` makes thin, points up. */
+const LYING: TestPart["turned"] = [
+  [1, 0, 0],
+  [0, 0, 1],
+  [0, -1, 0],
+];
+
+it("tells how thick a thin face is, however large the outline, or that it cannot tell", async () => {
   using opened = open();
   const { viewer } = opened;
-  // Seen from the front it is 0.6 mm high, which is 4 pixels, and 10 mm wide.
-  const thin: TestPart = {
-    id: "strip",
-    at: [0, 0, 0],
-    color: RED,
-    turned: [
-      [1, 0, 0],
-      [0, 0, 1],
-      [0, -1, 0],
-    ],
-  };
-  await viewer.load("strip", cubes([thin], { depth: 0.0006 }));
-  for (const height of [0, 0.0011, 0.0023, 0.0037]) {
-    await viewer.show("strip", { ...FRONT_CAMERA, target: [0, -0.005, height] });
-    const [front] = await viewer.spotsInside(boxAround(5, 5, 390, 290));
-    expect(front!.partId).toBe("strip");
-    expectNear(front!.min, [-0.005, -0.005, -0.0003], 2e-4);
-    expectNear(front!.max, [0.005, -0.005, 0.0003], 2e-4);
+  const thin: TestPart = { id: "strip", at: [0, 0, 0], color: RED, turned: LYING };
+  // 12 pixels high and 3 pixels high, both 10 mm wide.
+  for (const [id, depth] of [
+    ["thicker", 0.002],
+    ["thinner", 0.0005],
+  ] as const) {
+    await viewer.load(id, cubes([thin], { depth }));
+    for (const height of [0, 0.0011, 0.0023, 0.0037]) {
+      await viewer.show(id, { ...FRONT_CAMERA, target: [0, -0.005, height] });
+      const [front] = await viewer.spotsInside(boxAround(5, 5, 390, 290));
+      expect(front).toMatchObject({ partId: "strip", isMiddleOnIt: true });
+      expectNear(front!.middle, [0, -0.005, 0], 1e-4);
+      const { min, max } = front!;
+      // It is flat, so it is known to have no depth.
+      expectNear([min[0], min[1], 0], [-0.005, -0.005, 0], 2e-4);
+      expectNear([max[0], max[1], 0], [0.005, -0.005, 0], 2e-4);
+      if (id === "thinner") expect([min[2], max[2]]).toEqual([null, null]);
+      else expectNear([min[2], max[2], 0], [-0.001, 0.001, 0], 1.7e-4);
+    }
+  }
+});
+
+it("tells the whole length of a thin edge or cut that lies across the picture, or none", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const sheet: TestPart = { id: "sheet", at: [0, 0, 0], color: RED, turned: LYING };
+  // At this distance 10 mm are about 200 pixels, so these are about 1, 2 and 6 pixels thick.
+  for (const depth of [0.00005, 0.0001, 0.0003]) {
+    await viewer.load(`${depth}`, cubes([sheet], { depth }));
+    for (const azimuth of [-0.8, -1.2]) {
+      const camera = { target: [0, 0, 0] as const, azimuth, elevation: 0.6, distance: 0.035 };
+      await viewer.show(`${depth}`, camera);
+      const all = boxAround(1, 1, 398, 298);
+      const edges = (await viewer.spotsInside(all)).slice(1);
+      expect(edges.length).toBeGreaterThan(0);
+      for (const { middle, min, max } of edges) {
+        // Along X or along Y, whichever it is not at the end of.
+        const [from, to, at] =
+          Math.abs(middle[0]) > 0.0049 ? [min[1], max[1], middle[1]] : [min[0], max[0], middle[0]];
+        if (from === null) continue;
+        expectNear([from, to, at], [-0.005, 0.005, 0], 5e-4);
+      }
+
+      viewer.setSection({ normal: [1, 0, 0], offset: 0 });
+      const isCutAway = async () =>
+        (await viewer.spotsInside(all)).every(({ middle }) => middle[0] < 0.001);
+      await until(async () => expect(await isCutAway()).toBe(true));
+      const cut = (await viewer.spotsInside(all)).find(({ faceId }) => faceId === null);
+      // Thinner than a pixel, it can be missed.
+      if (depth > 0.0002) expect(cut?.min[1]).toBeTypeOf("number");
+      if (cut && cut.min[1] !== null)
+        expectNear([cut.min[1], cut.max[1], cut.middle[1]], [-0.005, 0.005, 0], 5e-4);
+      viewer.setSection(null);
+    }
+  }
+});
+
+it("leaves out the size along a face that is seen nearly edge-on", async () => {
+  using opened = await openCubes([{ id: "near", at: [0, 0, 0], color: RED }]);
+  const { viewer } = opened;
+  // The top is about 4 pixels high in the picture and 10 mm deep.
+  await viewer.show("cubes", { ...FRONT_CAMERA, target: [0, 0, 0.005], elevation: 0.07 });
+  const spots = await viewer.spotsInside(boxAround(150, 100, 100, 100));
+  const top = spots.find(({ faceId }) => faceId === `near-face${TOP}`)!;
+  expect([top.min[1], top.max[1]]).toEqual([null, null]);
+  expectNear([top.min[0], 0, top.min[2]], [-0.005, 0, 0.005]);
+  expectNear([top.max[0], 0, top.max[2]], [0.005, 0, 0.005]);
+
+  // The smallest outline that the circle tool takes still has a size, also on a tilted face.
+  await viewer.show("cubes", { ...FRONT_CAMERA, azimuth: -0.8, elevation: 0.6 });
+  const { x, y } = viewer.project([0, 0, 0.005])!;
+  const [small] = await viewer.spotsInside(boxAround(x - 6, y - 6, 12, 12));
+  expect([...small!.min, ...small!.max]).not.toContain(null);
+});
+
+it("finds the middle of a hole's wall at its true depth, also from beside the hole", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load("tube", cubes([{ id: "tube", at: [0, 0, 0], color: RED }], { round: "bored" }));
+  for (const beside of [0.004, 0.008, 0.015]) {
+    await viewer.show("tube", {
+      target: [beside, 0, 0.005],
+      azimuth: -Math.PI / 2,
+      elevation: Math.PI / 2,
+      distance: 0.06,
+    });
+    const { x, y } = viewer.project([0, 0, 0.005])!;
+    const spots = await viewer.spotsInside(boxAround(x - 45, y - 45, 90, 90));
+    // Its faces are the outer wall, the top, the bottom and the wall of the hole.
+    const wall = spots.find(({ faceId }) => faceId === "tube-face3")!;
+    expect(Math.abs(wall.middle[2])).toBeLessThan(0.0015);
+    if (wall.isMiddleOnIt) expect(Math.hypot(wall.middle[0], wall.middle[1])).toBeCloseTo(0.002, 4);
   }
 });
 

@@ -50,7 +50,7 @@ export type CadEditFound = Pick<CadEditPick, "id" | "partId"> & {
 };
 
 /** Where a circled area is on one surface, in meters. */
-export interface CadEditSpot extends CadBounds {
+export interface CadEditSpot {
   readonly partId: string;
   /** Null for the cut face of a section, which is no face of the model. */
   readonly faceId: string | null;
@@ -58,7 +58,11 @@ export interface CadEditSpot extends CadBounds {
   readonly middle: Vec3;
   /** False where the surface has a hole there, ends, or is behind something. */
   readonly isMiddleOnIt: boolean;
+  /** The box around it. Null along an axis where the picture is too coarse to tell. */
+  readonly min: CadReach;
+  readonly max: CadReach;
 }
+export type CadReach = readonly [number | null, number | null, number | null];
 
 /** CSS pixels from the canvas's top left. */
 export interface ScreenPoint {

@@ -135,6 +135,12 @@ const CadPickedId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
 const CadPickedIds = Schema.Array(CadPickedId).check(Schema.isMaxLength(100));
 const CadPieceId = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
 
+const CadReach = Schema.Tuple([
+  Schema.NullOr(Schema.Finite),
+  Schema.NullOr(Schema.Finite),
+  Schema.NullOr(Schema.Finite),
+]);
+
 /**
  * Where an outline that the user drew by hand is on one surface of the model, in mm in the Part Studio's
  * coordinates.
@@ -148,9 +154,9 @@ export const CadCircledSpot = Schema.Struct({
   middle: CadMillimeters,
   /** False where the surface has a hole there, ends, or was behind something. */
   isMiddleOnIt: Schema.Boolean,
-  /** The box around what was circled of the surface. */
-  min: CadMillimeters,
-  max: CadMillimeters,
+  /** The box around what was circled of the surface. Null along an axis where nobody could tell. */
+  min: CadReach,
+  max: CadReach,
   /** The same middle in the coordinates of the thread's robot, for the first copies of the part on it. */
   onRobot: Schema.Array(Schema.Struct({ pieceId: CadPieceId, middle: CadMillimeters })).check(
     Schema.isMaxLength(3),

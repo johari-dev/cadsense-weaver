@@ -451,8 +451,9 @@ it.each([
   const { middle: spot, min, max } = spots![0]!;
   for (const [axis, value] of [0, 0, 15].entries())
     expect(Math.abs(spot[axis]! - value)).toBeLessThan(1);
-  expect(max[0] - min[0]).toBeGreaterThan(1);
-  expect(Math.abs((max[0] - min[0]) / (max[1] - min[1]) - 1)).toBeLessThan(0.15);
+  const [wide, tall] = [max[0]! - min[0]!, max[1]! - min[1]!];
+  expect(wide).toBeGreaterThan(1);
+  expect(Math.abs(wide / tall - 1)).toBeLessThan(0.15);
   expect(app.isPanelOpen()).toBe(true);
 });
 

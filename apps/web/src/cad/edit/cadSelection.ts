@@ -17,7 +17,7 @@ import { randomUUID } from "~/lib/utils";
 
 import { missingFeatures } from "../panel/cadStage";
 import { groupOf, nameAmong, type PickedPart, studioOf } from "../panel/robotRows";
-import type { CadEditFound, CadEditSpot, Vec3 } from "./cadEditing";
+import type { CadEditFound, CadEditSpot, CadReach, Vec3 } from "./cadEditing";
 
 /** The most a record holds, from its schema in contracts. */
 const MAX_FEATURES = 50;
@@ -39,16 +39,18 @@ export interface CadSelected {
   readonly spots?: ReadonlyArray<CadEditSpot>;
 }
 
-/** To a tenth, which is finer than anybody draws. */
-const toMillimeters = (point: Vec3): Vec3 => {
-  // Adding 0 turns -0 into 0.
-  const [x, y, z] = point.map((meters) => Math.round(meters * 1e4) / 10 + 0) as [
-    number,
-    number,
-    number,
-  ];
-  return [x, y, z];
-};
+/** To a tenth, which is finer than anybody draws. Adding 0 turns -0 into 0. */
+const inMillimeters = (meters: number) => Math.round(meters * 1e4) / 10 + 0;
+const toMillimeters = ([x, y, z]: Vec3): Vec3 => [
+  inMillimeters(x),
+  inMillimeters(y),
+  inMillimeters(z),
+];
+const reachInMillimeters = ([x, y, z]: CadReach): CadReach => [
+  x === null ? null : inMillimeters(x),
+  y === null ? null : inMillimeters(y),
+  z === null ? null : inMillimeters(z),
+];
 
 /** `transform` goes column by column. */
 const moved = (transform: ReadonlyArray<number>, [x, y, z]: Vec3): Vec3 => {
@@ -85,8 +87,8 @@ const circledSpot = (
     isSeeThrough,
     middle: toMillimeters(middle),
     isMiddleOnIt,
-    min: toMillimeters(min),
-    max: toMillimeters(max),
+    min: reachInMillimeters(min),
+    max: reachInMillimeters(max),
     onRobot: told.map(({ id, transform }) => ({
       pieceId: id,
       middle: toMillimeters(moved(transform, middle)),

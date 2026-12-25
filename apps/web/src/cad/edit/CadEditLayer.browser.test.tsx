@@ -1667,7 +1667,12 @@ it("tells where an area was circled, in millimeters, and only of the newest one"
   await circle.click();
   await drawAround(...AREA);
   await drawAround({ x: 400, y: 200 }, { x: 460, y: 260 });
-  const cut = { ...spotOn(null, 0.05), isMiddleOnIt: false };
+  const cut: CadEditSpot = {
+    ...spotOn(null, 0.05),
+    isMiddleOnIt: false,
+    min: [0.04, 0.015, null],
+    max: [0.06, 0.025, null],
+  };
   await act(() => viewer.areas[1]!.answer([faceInside("JXO", BOSS)], [spotOn("JXO", 0.03), cut]));
   await act(() => viewer.areas[0]!.answer([faceInside("JUC", BORE)], [spotOn("JUC", 0.01)]));
   await userEvent.keyboard("Too bulky here{Enter}");
@@ -1686,8 +1691,8 @@ it("tells where an area was circled, in millimeters, and only of the newest one"
       faceId: null,
       middle: [50, 20, 6],
       isMiddleOnIt: false,
-      min: [40, 15, 6],
-      max: [60, 25, 6],
+      min: [40, 15, null],
+      max: [60, 25, null],
     },
   ]);
 

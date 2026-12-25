@@ -338,6 +338,8 @@ export interface CadHit {
   readonly pick: CadPick;
   /** From the ray's origin. */
   readonly depth: number;
+  /** Square to the surface at that spot, of length one, to either side. Null on an edge. */
+  readonly square: Vec3 | null;
 }
 
 /**
@@ -439,7 +441,7 @@ export function pickModel(
     return solidAt({ origin: add(spot, back, slack), direction: back }, 0) === null;
   };
 
-  const answer = (entity: CadEntity, depth: number, onEdge?: Vec3): CadHit => {
+  const answer = (entity: CadEntity, depth: number, square: Vec3 | null, onEdge?: Vec3): CadHit => {
     const part = parts[entity.part]!;
     const point = onEdge
       ? place(part, onEdge)
@@ -462,7 +464,7 @@ export function pickModel(
       normal: normal && rotate(part, normal),
       featureIds: face === null ? [] : part.faceFeatureIds[face]!,
     };
-    return { entity, depth, pick };
+    return { entity, depth, square, pick };
   };
 
   if (view.mode === "geometry" && view.edgeReach > 0) {
@@ -492,17 +494,35 @@ export function pickModel(
         view.explode,
       );
       if (inSight(spot))
-        return answer({ kind: "edge", part: hit.part, index: hit.edge }, hit.depth, hit.point);
+        return answer(
+          { kind: "edge", part: hit.part, index: hit.edge },
+          hit.depth,
+          null,
+          hit.point,
+        );
     }
   }
   if (!surface) return null;
   // A cut face has no id.
-  if (cutPart !== null) return answer({ kind: "part", part: cutPart, index: 0 }, near);
+  if (cutPart !== null)
+    return answer({ kind: "part", part: cutPart, index: 0 }, near, view.section!.normal);
+  const square = triangleNormal(geometry, parts[surface.part]!, surface.triangle);
   if (view.mode === "part")
-    return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth);
+    return answer({ kind: "part", part: surface.part, index: 0 }, surface.depth, square);
   const { faces } = meshes[parts[surface.part]!.mesh]!;
   const index = runOf(geometry.faceEnds, faces, surface.triangle * 3);
-  return answer({ kind: "face", part: surface.part, index }, surface.depth);
+  return answer({ kind: "face", part: surface.part, index }, surface.depth, square);
+}
+
+function triangleNormal({ header, positions, indices }: CadGeometry, part: CadPart, at: number) {
+  const mesh = header.meshes[part.mesh]!;
+  const corner = (i: number): Vec3 => {
+    const from = mesh.positions.start + indices[mesh.indices.start + at * 3 + i]! * 3;
+    return [positions[from]!, positions[from + 1]!, positions[from + 2]!];
+  };
+  const [a, b, c] = [corner(0), corner(1), corner(2)];
+  const normal = cross(subtract(b, a), subtract(c, a));
+  return rotate(part, add([0, 0, 0], normal, 1 / Math.hypot(...normal)));
 }
 
 /** The stretch of a ray that a section leaves visible, which is empty if `far` is before `near`. */
