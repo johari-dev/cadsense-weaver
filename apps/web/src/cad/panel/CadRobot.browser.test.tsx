@@ -1981,7 +1981,7 @@ it("G2 stays while the user looks at another shape, or has a menu open", async (
   await button("Main, from Onshape").click();
   await agent.places();
   await onPart();
-  await button("Now, from this computer").click();
+  await button(/^Now, /).click();
   await agent.places();
   await onRobot();
 });
