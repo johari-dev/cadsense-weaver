@@ -136,6 +136,13 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
       // Refused, there is no list, and that reads as no parts list at all.
       Effect.flatMap(({ body }) => decodeParts(body)),
       Effect.map((parts) => ({
+        parts,
+        // A curve has no faces, so nothing is missing without its shape.
+        drawable: parts.filter(
+          (part) => !Option.exists(decodePartBody(part), ({ bodyType }) => bodyType === "wire"),
+        ),
+      })),
+      Effect.map(({ parts, drawable }) => ({
         partColors: new Map(
           parts.flatMap((part) => {
             const decoded = decodePartColor(part);
@@ -147,13 +154,13 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
           }),
         ),
         solidParts: new Map(
-          parts.flatMap((part) =>
-            Option.toArray(decodePartBody(part))
-              // A curve has no faces, so nothing is missing without its shape.
-              .filter(({ bodyType }) => bodyType !== "wire")
-              .map(({ partId, bodyType }) => [partId, bodyType === "solid"] as const),
+          drawable.flatMap((part) =>
+            Option.toArray(decodePartBody(part)).map(
+              ({ partId, bodyType }) => [partId, bodyType === "solid"] as const,
+            ),
           ),
         ),
+        drawableCount: drawable.length,
       })),
     );
   let tooLarge: OnshapeTooLargeError | null = null;
@@ -166,11 +173,12 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
       continue;
     }
     if (answer === "nothing") {
-      tooLarge = null;
-      break;
+      // An empty tab says so at once. After another answer, it is only about this level.
+      if (detail === DETAILS[0]) break;
+      continue;
     }
     if ("facesGlb" in answer) {
-      const details = yield* listParts.pipe(
+      const { partColors, solidParts } = yield* listParts.pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
             Effect.as({
@@ -180,14 +188,14 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
           ),
         ),
       );
-      return { shape: { ...answer, ...details }, partsWithoutShape: 0 };
+      return { shape: { ...answer, partColors, solidParts }, partsWithoutShape: 0 };
     }
     tooLarge = answer;
   }
   if (tooLarge !== null) return yield* tooLarge;
   // Whether something is missing depends on the list, so without it nobody can tell.
   const partsWithoutShape = yield* listParts.pipe(
-    Effect.map(({ solidParts }) => solidParts.size),
+    Effect.map(({ drawableCount }) => drawableCount),
     Effect.catchTags({
       SchemaError: (cause) =>
         Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(Effect.as(null)),

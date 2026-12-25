@@ -567,7 +567,11 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.catch(storageFailed),
       );
-      if (!parts.some((part) => part.partId === partId)) return false;
+      if (!parts.some((part) => part.partId === partId)) {
+        // Or another try would find the same file, and never ask Onshape again.
+        yield* fs.remove(yield* fileOf("shapes", keyOf(source))).pipe(Effect.ignore({ log: true }));
+        return false;
+      }
       // Gone already only if the disk is full of others.
       if (!(yield* models.pinShape({ threadId, modelId }))) return yield* refuse("no-model");
       return true;

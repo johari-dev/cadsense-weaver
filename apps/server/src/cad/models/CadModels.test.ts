@@ -493,6 +493,11 @@ it.layer(layerTest)("CadModels", (it) => {
         for (const [at, end] of reach.entries())
           expect(end).toBeCloseTo(theirs[index]!.reach[at]!, 5);
       }
+      // The same when it names the parts and leaves out their edges.
+      const { errorEnum, bodies } = recordedEdges;
+      const edgesJson = bytesOf({ errorEnum, bodies: bodies.map(({ id }) => ({ id })) });
+      const { modelId } = yield* save("edges left out", { facesGlb, edgesJson });
+      expect(modelId).toBe((yield* read("no edges")).modelId);
     }).pipe(Effect.scoped),
   );
 

@@ -130,6 +130,8 @@ const makeOnshape = () => {
     emptyShapes: false,
     /** Levels of detail it does not have ready, as `detailOf` names them. */
     lacks: new Set<string>(),
+    /** Levels of detail it answers with 400, as for an empty Part Studio. */
+    refuses: new Set<string>(),
     /** Whether its parts list has any. */
     hasParts: true,
     /** What Onshape answers in. */
@@ -257,7 +259,8 @@ const makeOnshape = () => {
       const failure = onshape.fails(call);
       if (failure) return yield* failure;
       const lacksLevel = "accept" in call && onshape.lacks.has(detailOf(call));
-      const status = lacksLevel ? 404 : onshape.status(call.path);
+      const isRefused = "accept" in call && onshape.refuses.has(detailOf(call));
+      const status = lacksLevel ? 404 : isRefused ? 400 : onshape.status(call.path);
       const body = structuredClone(answer(call.path));
       onshape.after(call.path);
       if (status === 200 && "accept" in call)
@@ -984,6 +987,11 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit(base);
         expect(yield* Effect.flip(world.sync())).toEqual(tooLarge);
         expect(world.models.drops).toEqual([]);
+        // Refused at one level, it can still be there at the next.
+        heavy = ["FINE"];
+        world.onshape.refuses = new Set(["0.15 rad"]);
+        yield* world.sync();
+        expect(drawn(world).at(-1)).toEqual(["gltf MEDIUM", null]);
       }),
     );
 
@@ -1031,7 +1039,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.status = (path) => (path.endsWith("/gltf") ? status : 200);
         yield* world.import();
         expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
-        expect(yield* partsWithoutShape(world)).toBe(3);
+        // Also the one of an unknown kind, but not the curve.
+        expect(yield* partsWithoutShape(world)).toBe(4);
         // Nothing changed in Onshape, and by now it can draw them.
         world.onshape.lacks = new Set();
         world.onshape.status = () => 200;

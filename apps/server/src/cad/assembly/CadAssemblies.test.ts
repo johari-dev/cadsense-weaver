@@ -809,7 +809,9 @@ robotTest(
         assemblies.loadShape({ threadId, accountId, source, partId });
       // Onshape can list a part, and draw only the others of its tab.
       assert.isFalse(yield* load("LISTED"));
+      const reads = world.shapeReads().length;
       assert.isTrue(yield* load("PART"));
+      assert.lengthOf(world.shapeReads(), reads + 1);
       const modelId = (yield* assemblies.shapeOf({ threadId, source }))!;
       yield* settled(assemblies);
       yield* assemblies.sync({ threadId });
