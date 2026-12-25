@@ -21,7 +21,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
-import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
+import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { BoughtPartCard } from "./CadBoughtPart";
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
@@ -40,7 +40,7 @@ import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./ne
 import { countParts, countShapeless, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
-import { type CadModelPhase, cadPanelSlots } from "./slots";
+import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, useCadActions } from "./useCadActions";
 
@@ -88,7 +88,7 @@ export function CadRobot(props: {
       revision={status.robot?.modelId ?? NO_ROBOT}
       facts={null}
     >
-      {(phase, viewer) => (
+      {(phase, viewer, _onScreen, failure) => (
         <OpenedRobot
           threadRef={threadRef}
           status={status}
@@ -96,6 +96,7 @@ export function CadRobot(props: {
           // The list comes a moment after the status, whose states are for the pieces of its own revision.
           isListCurrent={revision === status.revision}
           phase={phase}
+          failure={failure}
           viewer={viewer}
           copy={copy}
           syncing={props.syncing}
@@ -114,6 +115,7 @@ function OpenedRobot(props: {
   readonly assembly: CadAssembly;
   readonly isListCurrent: boolean;
   readonly phase: CadModelPhase;
+  readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
   readonly copy: CadLocalCopyStatus["copy"];
   /** Whether that part is being read from Onshape. */
@@ -362,7 +364,7 @@ function OpenedRobot(props: {
         status={status}
         withoutShape={isListCurrent ? countShapeless(assembly, status) : 0}
         isDone={isDone}
-        phase={phase}
+        failure={props.failure}
         actions={actions}
       >
         {session?._tag === "signed-out" ? <SignInButton /> : null}
@@ -710,17 +712,20 @@ function Notices(props: {
   /** How many parts belong on screen, and Onshape gave no shape for. */
   readonly withoutShape: number;
   readonly isDone: boolean;
-  readonly phase: CadModelPhase;
+  readonly failure: CadModelFailure | null;
   readonly actions: CadActions;
   readonly children: ReactNode;
 }) {
-  const { status, actions, isDone, withoutShape } = props;
+  const { status, actions, isDone, failure, withoutShape } = props;
   const gt = useGT();
   const messages = useMessages();
   const { all } = progressOf(status);
   const loaded = status.shapes.filter((state) => state === "ready" || state === "empty").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
-  const canGoOn = !status.isLoading && (!isDone || failed > 0 || status.shapes.includes("empty"));
+  /** Reading from Onshape again may help, which also puts the parts together again. */
+  const canGoOn =
+    !status.isLoading &&
+    (!isDone || failed > 0 || status.isDrawingBroken || status.shapes.includes("empty"));
   const lines = [
     status.isLoading || isDone
       ? null
@@ -750,10 +755,9 @@ function Notices(props: {
             other: part`${{ count: withoutShape }} parts are not shown: Onshape gave no shape for them.`,
           },
         )}`,
-    status.isDrawingBroken
-      ? gt`The parts could not be put together on this computer. Sync to try again.`
-      : null,
-    props.phase === "failed" ? gt`The model could not be shown.` : null,
+    status.isDrawingBroken ? gt`The parts could not be put together on this computer.` : null,
+    failure === null ? null : gt`The model could not be shown.`,
+    failure === null ? null : modelFailureText(failure.error, messages),
     isDone && status.robot === null && !status.isDrawingBroken && failed === 0 && withoutShape === 0
       ? gt`Nothing in this assembly has a shape to show.`
       : null,
@@ -773,14 +777,18 @@ function Notices(props: {
       />
       <ActionFailure actions={actions} />
       {props.children}
-      {!canGoOn ? null : (
+      {!canGoOn && failure === null ? null : (
         <Button
           size="xs"
           variant="outline"
-          disabled={actions.pending !== null}
-          onClick={() => void actions.syncAssembly()}
+          disabled={canGoOn && actions.pending !== null}
+          onClick={() => {
+            // Without anything to read, showing it again asks Onshape for nothing.
+            failure?.retry();
+            if (canGoOn) void actions.syncAssembly();
+          }}
         >
-          {isDone ? <T>Try again</T> : <T>Load the rest</T>}
+          {isDone || !canGoOn ? <T>Try again</T> : <T>Load the rest</T>}
         </Button>
       )}
     </div>

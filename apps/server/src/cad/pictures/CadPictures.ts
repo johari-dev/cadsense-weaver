@@ -91,8 +91,8 @@ const TURN_TIMEOUT = "20 seconds";
 const GRAPHICS_CARD_TIMEOUT = "12 seconds";
 /** Kept free before `DRAW_TIMEOUT_MS`, to start the browser and to pack the picture. */
 const DRAW_MARGIN_MS = 5_000;
-/** What the viewer calls trouble with the graphics, as opposed to the model. */
-const GRAPHICS_TROUBLE = new Set(["unsupported", "lost", "out-of-memory"]);
+/** What may be trouble with the graphics, as opposed to the model, so drawing in software may help. */
+const GRAPHICS_TROUBLE = new Set(["unsupported", "lost", "out-of-memory", "unexpected"]);
 
 /** Works on every machine, at about 10 seconds a view for a whole robot instead of a fraction of one. */
 const SOFTWARE = ["--disable-gpu", "--enable-unsafe-swiftshader"];
