@@ -1019,7 +1019,7 @@ it("N4 N11 drags a picked part along an arrow, and types the exact number", asyn
   await using app = await openRobot(withNew(BRACES));
   await app.click("placed-1");
   // Its middle is a meter along X from its origin, which is at 100 mm.
-  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
   const up = slider("Up");
   await expect.element(up).toBeVisible();
   // The one that points at the user cannot be dragged along.
@@ -1167,7 +1167,7 @@ it("keeps to the finger that holds the part, wherever the view goes meanwhile", 
         up.dispatchEvent(new PointerEvent(type, { pointerId: 2, bubbles: true }));
     });
     expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
-    // A second finger moves the view by 40 pixels, so the same spot is that much farther up.
+    // The view moves by 40 pixels, as with a key, so the same spot is that much farther up.
     app.viewer.project = (point) => {
       const { x, y } = shown(point)!;
       return { x, y: y + 40 };
@@ -1175,6 +1175,29 @@ it("keeps to the finger that holds the part, wherever the view goes meanwhile", 
   });
   expect(wheel).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 100]));
+});
+
+it("puts the part back when the view turns away from the arrow, or another finger comes down", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  const shown = app.viewer.project;
+  await drag(slider("Right").element(), { x: 60, y: 0 }, () => {
+    expect(placeOf(app, "placed-1")).toEqual([1_160, 0, 0]);
+    // Nearly along X, so that the pixels of the drag would be a meter and a half.
+    app.viewer.project = ([x, y, z]) => shown([x * 0.04 + y, 0, z]);
+  });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
+  app.viewer.project = shown;
+  await drag(slider("Up").element(), { x: 0, y: -60 }, async () => {
+    await act(() =>
+      app.viewer.canvas.dispatchEvent(
+        new PointerEvent("pointerdown", { pointerId: 2, bubbles: true }),
+      ),
+    );
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  });
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  expect(app.cad.placingEdits()).toBe(0);
 });
 
 it("puts back a part that was held exactly where the one picked next is", async () => {
@@ -1239,6 +1262,7 @@ const sentBatch = (
     ...placed,
   };
   return batchOf(state ?? { _tag: "ready-to-merge", problems: [], placed: check }, {
+    checkedAgainst: OnshapeMicroversionId.make(id("1")),
     plan: {
       source: draft.manifest.source,
       draftRevision: 3,
@@ -1307,8 +1331,29 @@ it("N16 what others changed is orange while the card says so, with the robot fad
     app.cad.set({ assembly: { ...world.assembly, status: { ...status, isLoading: true } } }),
   );
   await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
-  expect(page.getByText(/orange/).elements()).toEqual([]);
-  expect(app.asked.focus?.marked).toBeUndefined();
+  const isUnmarked = () => {
+    expect(page.getByText(/orange/).elements()).toEqual([]);
+    expect(app.asked.focus?.marked).toBeUndefined();
+  };
+  isUnmarked();
+  // Or when it could not be read, and the one from before is still whole and there.
+  const batch = sentBatch(world, { changedSinceSync });
+  const checkedAgainst = OnshapeMicroversionId.make(id("2"));
+  await act(() => app.cad.set({ assembly: world.assembly, batch: { ...batch, checkedAgainst } }));
+  await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
+  isUnmarked();
+  // Or one of them has no shape to be seen by.
+  await act(() =>
+    app.cad.set({
+      batch,
+      assembly: {
+        ...world.assembly,
+        status: { ...status, robot: { ...status.robot!, missing: ["bumper"] } },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
+  isUnmarked();
   await act(() => app.cad.set({ assembly: world.assembly }));
   await button("Show the robot").click();
   expect(app.asked.focus?.marked).toEqual(["bumper"]);

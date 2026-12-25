@@ -28,7 +28,7 @@ import { canSendWith, isOfRobot, RobotSend } from "./CadRobotSend";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
-import { countParts, pickedPart } from "./robotRows";
+import { countParts, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots } from "./slots";
@@ -157,10 +157,21 @@ function OpenedRobot(props: {
           change === "gone" ? [] : pieceId,
         )
       : [];
-  // Not before the robot has them as they are now.
-  const pieces = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
-  const isNewest = !status.isLoading && status.robot?.revision === status.revision;
-  const marked = isNewest ? changed.filter((id) => pieces.has(id)) : [];
+  // Only where the robot on screen is the one that was checked, or they would be orange in their old places.
+  const isChecked =
+    viewer !== null &&
+    isListCurrent &&
+    !status.isLoading &&
+    status.robot?.revision === status.revision &&
+    assembly.ref.microversionId === batch?.checkedAgainst;
+  const inSight = new Set(
+    isChecked
+      ? assembly.pieces.flatMap((piece) =>
+          noteOf(piece, status) === null ? pieceId(piece.path) : [],
+        )
+      : [],
+  );
+  const marked = changed.filter((id) => inSight.has(id));
   const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
   const isFaded = !showsRobot && drawnNew.length > 0;
   const clear = isFaded
