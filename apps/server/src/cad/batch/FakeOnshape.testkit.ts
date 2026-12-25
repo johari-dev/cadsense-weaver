@@ -200,6 +200,14 @@ export const isListRead = (call: OnshapeCall) =>
 export const isTabsRead = (call: OnshapeCall) => call.path.endsWith("/elements");
 export const isAssemblyRead = (call: OnshapeCall) =>
   call.method === "GET" && call.path.startsWith("/assemblies/");
+/** Row by row. How much Onshape forgives is not known, only that six digits are too few. */
+const isRigid = (rows: ReadonlyArray<number>) =>
+  [0, 1, 2].every((one) =>
+    [0, 1, 2].every((other) => {
+      const dot = [0, 4, 8].reduce((sum, row) => sum + rows[row + one]! * rows[row + other]!, 0);
+      return Math.abs(dot - (one === other ? 1 : 0)) < 1e-9;
+    }),
+  );
 export const isInsert = (call: OnshapeCall) => call.path.endsWith("/transformedinstances");
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) =>
@@ -234,7 +242,11 @@ export const isCreateBranch = (call: OnshapeCall) =>
 export const isDeleteBranch = (call: OnshapeCall) =>
   call.method === "DELETE" && /\/workspaces\/[0-9a-f]{24}$/.test(call.path);
 
-export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
+export const makeFakeOnshape = (
+  initial: ReadonlyArray<OnshapeFeature>,
+  /** The parts that these features make. When left out, each extrude makes one, which has its id. */
+  partsOf?: (features: ReadonlyArray<OnshapeFeature>) => ReadonlyArray<string>,
+) => {
   let counter = 0;
   const nextHex = () => (++counter).toString(16).padStart(24, "0");
   const nextMicroversion = () => OnshapeMicroversionId.make(nextHex());
@@ -491,8 +503,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       elementType: "ASSEMBLY",
     }));
 
-  /** Each extrude makes one part, which has the id of the extrude. */
   const partsIn = ({ features }: Studio): ReadonlyArray<string> =>
+    partsOf?.(features) ??
     features.flatMap(({ featureId, featureType, suppressed }) =>
       featureType === "extrude" && suppressed !== true ? featureId : [],
     );
@@ -703,6 +715,10 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
           partsIn(studio).includes(partId),
       );
       if (!isKnown) return refuse(400, "Part not found.");
+      // Seen on real Onshape: one rotation with six digits, and it refuses the call. That none of the others
+      // went in is assumed, because nobody read the assembly after it.
+      if (!transformGroups.every(({ transform }) => isRigid(transform)))
+        return refuse(400, "Provided transform matrix is not a rigid rotation.");
       const added = transformGroups.map(({ instances: [one], transform }): FakeCopy => {
         const { partId, documentId, elementId, versionId } = one;
         const isOwn = elementId === "e".repeat(24) && versionId === undefined;
@@ -749,7 +765,8 @@ export const makeFakeOnshape = (initial: ReadonlyArray<OnshapeFeature>) => {
       });
       const tables = { ...workspace.tables, ...Object.fromEntries(changed) };
       const what = `Merge from ${branch.name}`;
-      // Copy by copy. With changes on both sides, nobody has seen yet what real Onshape does.
+      // Seen on real Onshape: copy by copy, by id. A copy that main moved or got meanwhile stays, beside those
+      // of the branch, also when both are called the same.
       const robotOf = (tab: string) => {
         const [ours = [], theirs = []] = [workspace.robots[tab], branch.robots[tab]];
         const origin = new Map((branch.originRobots[tab] ?? []).map((one) => [one.id, one]));
