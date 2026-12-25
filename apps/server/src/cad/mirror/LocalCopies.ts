@@ -201,7 +201,10 @@ export const filesDirectory = (path: Path.Path, stateDir: string, threadId: Thre
  * callers out. Nothing can keep an agent's file tools out, so `save` is given the copy the caller
  * looked at and treats any text that arrived since as unseen.
  */
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("LocalCopies.make")(function* (options: {
+  /** Runs before an edit from the working files replaces `copy`, which agents alone make. */
+  readonly beforeFilesEdit: (threadId: ThreadId, copy: StoredCopy) => Effect.Effect<void>;
+}) {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -222,6 +225,7 @@ export const make = Effect.gen(function* () {
       displaced: path.join(root, "displaced-working.json"),
       versions: path.join(root, "versions"),
       milestones: path.join(root, "milestones"),
+      requests: path.join(root, "requests"),
       baseFeatures: path.join(files, "base", "features.json"),
       variables: path.join(files, "base", "variables.json"),
       working,
@@ -421,6 +425,7 @@ export const make = Effect.gen(function* () {
 
   /** Takes the working file's direct edits into the copy, or says why it cannot. */
   const reconcile = Effect.fn("LocalCopies.reconcile")(function* (
+    threadId: ThreadId,
     paths: Paths,
     copy: StoredCopy,
   ): Effect.fn.Return<OpenCopy, PlatformError.PlatformError> {
@@ -461,6 +466,7 @@ export const make = Effect.gen(function* () {
       revision: copy.revision + 1,
       replacedText: digest(text),
     };
+    yield* options.beforeFilesEdit(threadId, copy);
     return yield* commit(paths, edited, "files").pipe(
       Effect.orElseSucceed(() =>
         refuse(
@@ -475,7 +481,7 @@ export const make = Effect.gen(function* () {
     const paths = pathsOf(threadId);
     const stored = yield* read(paths);
     if (stored === null) return null;
-    return yield* reconcile(paths, stored).pipe(
+    return yield* reconcile(threadId, paths, stored).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("The CAD working files could not be read.", { cause }).pipe(
           Effect.as<OpenCopy>({
@@ -598,5 +604,7 @@ export const make = Effect.gen(function* () {
     workingDirectory: (threadId: ThreadId) => pathsOf(threadId).working,
     /** Beside the copy, not in it, so that replacing a copy leaves the milestones alone. */
     milestonesDirectory: (threadId: ThreadId) => pathsOf(threadId).milestones,
+    requestsDirectory: (threadId: ThreadId) => pathsOf(threadId).requests,
   };
 });
+export type LocalCopies = Effect.Success<ReturnType<typeof make>>;

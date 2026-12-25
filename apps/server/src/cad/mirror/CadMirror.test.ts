@@ -19,6 +19,8 @@ import {
   OnshapeUnavailableError,
   OnshapeUserId,
   ThreadId,
+  MessageId,
+  type CadMilestoneId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -41,7 +43,9 @@ import { planSteps } from "../batch/featureDiff.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadMirror from "./CadMirror.ts";
+import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
+import * as Milestones from "./Milestones.ts";
 import recordedFeatures from "./fixtures/features.json" with { type: "json" };
 
 // Written from a list of ways to fail, grouped as the tests are: a copy that mixes two states of
@@ -436,12 +440,20 @@ const makeWorld = Effect.gen(function* () {
   const onshape = makeOnshape();
   const models = makeModels();
   const disk = makeDisk();
+  /** The message that the thread's agent works on, null while it does not. */
+  const request = { now: null as MessageId | null };
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const stateRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cad-mirror-" });
   const start = Layer.build(
     Layer.fresh(CadMirror.layer).pipe(
       Layer.provide([onshape.layer, models.layer]),
+      Layer.provide(
+        Layer.succeed(CadRequests.CadRequests, {
+          current: () => Effect.sync(() => request.now),
+          textOf: (_threadId, messageId) => Effect.succeed(`Text of ${messageId}`),
+        }),
+      ),
       Layer.provide(disk.layer),
       Layer.provide(ServerConfig.layerTest(stateRoot, stateRoot)),
       Layer.provide(NodeCrypto.layer),
@@ -457,6 +469,7 @@ const makeWorld = Effect.gen(function* () {
   return {
     onshape,
     models,
+    request,
     disk,
     fs,
     path,
@@ -3269,6 +3282,209 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const [newest] = yield* mirror.readHistory({ threadId });
       expect(newest?.undoTo).toBe(later.revision);
       expect(yield* milestonesIn(mirror)).toHaveLength(3);
+    }),
+  );
+
+  // Failures these guard against: the state before a message lacks the user's own edits, or has the
+  // agent's; there are two for one message, or one for a message that is still waiting; an edit in
+  // the working files is missed; a restart, a full disk or a sync loses the way back or the edit.
+  const before = (message: string) => ({
+    threadId,
+    milestoneId: Milestones.requestStateId(MessageId.make(message)),
+  });
+
+  it.effect("Q1 keeps the draft once for each message, just before the agent's first edit", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      // Nothing runs, so nobody asked for this.
+      yield* addFeature(mirror, "By the user");
+      request.now = MessageId.make("first");
+      expect(yield* Effect.flip(mirror.readMilestone(before("first")))).toMatchObject({
+        reason: "unknown-milestone",
+      });
+      yield* addFeature(mirror, "One");
+      yield* addFeature(mirror, "Two");
+      request.now = MessageId.make("second");
+      yield* world.editWorking((features) => [...features, added("Three")]);
+      yield* mirror.readDraft({ threadId });
+
+      const restarted = yield* world.restart;
+      const statesOf = Effect.fnUntraced(function* (message: string) {
+        return namesIn((yield* restarted.readMilestone(before(message))).workingFeatures);
+      });
+      expect(yield* statesOf("first")).toEqual(["By the user", ...namesIn(base)]);
+      expect(yield* statesOf("second")).toEqual(["Two", "One", "By the user", ...namesIn(base)]);
+      // They are no milestones that somebody chose.
+      expect(yield* milestonesIn(restarted)).toEqual([]);
+
+      const { revision } = yield* restarted.readDraft({ threadId });
+      yield* restarted.restoreMilestone({ ...before("first"), revision });
+      const back = yield* restarted.readDraft({ threadId });
+      expect(namesIn(back.workingFeatures)).toEqual(["By the user", ...namesIn(base)]);
+      // What came later is still there.
+      expect(yield* milestonesIn(restarted)).toMatchObject([{ name: null, canRestore: true }]);
+    }),
+  );
+
+  it.effect("Q2 a sync makes a state one to look at only, as it does a milestone", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      yield* addFeature(mirror, "One");
+      const discardRevision = (yield* mirror.readDraft({ threadId })).revision;
+      world.onshape.edit([...base, added("From Onshape")]);
+      yield* mirror.sync({ threadId, discardRevision });
+      const { revision } = yield* mirror.readDraft({ threadId });
+      expect(namesIn((yield* mirror.readMilestone(before("first"))).workingFeatures)).toEqual(
+        namesIn(base),
+      );
+      const refused = mirror.restoreMilestone({ ...before("first"), revision });
+      expect(yield* Effect.flip(refused)).toMatchObject({ reason: "milestone-of-older-base" });
+    }),
+  );
+
+  it.effect("Q3 an edit is saved also when the state before it cannot be", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, fs, path } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      yield* fs.writeFileString(path.join(path.dirname(world.directory), "requests"), "in the way");
+      yield* addFeature(mirror, "One");
+      const { workingFeatures } = yield* mirror.readDraft({ threadId });
+      expect(namesIn(workingFeatures)).toEqual(["One", ...namesIn(base)]);
+    }),
+  );
+
+  const requestsIn = (mirror: CadMirror.CadMirror["Service"]) =>
+    mirror.requests({ threadId }).pipe(
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+      Effect.map((all) => all.map((one) => [one.messageId, one.changes, one.isInDraft] as const)),
+    );
+  const goBackTo = Effect.fn("goBackTo")(function* (
+    mirror: CadMirror.CadMirror["Service"],
+    milestoneId: CadMilestoneId,
+  ) {
+    const { revision } = yield* mirror.readDraft({ threadId });
+    yield* mirror.restoreMilestone({ threadId, milestoneId, revision });
+  });
+
+  // Failures these guard against: a message that changed nothing gets a line; a number counts another
+  // message's work; work that was taken out, or that came back, is told wrong, also after a restart.
+  it.effect("Q4 tells what came of each message, and what of it is still in the draft", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      expect(yield* requestsIn(mirror)).toEqual([]);
+      request.now = MessageId.make("first");
+      yield* addFeature(mirror, "One");
+      yield* addFeature(mirror, "Two");
+      request.now = MessageId.make("second");
+      yield* addFeature(mirror, "Three");
+      // Taken back in the same run.
+      request.now = MessageId.make("nothing");
+      const { revision } = yield* addFeature(mirror, "Four");
+      yield* mirror.updateDraft(
+        { threadId, revision, operations: [{ _tag: "delete-feature", featureId: id("Four") }] },
+        "agent",
+      );
+      request.now = MessageId.make("third");
+      yield* addFeature(mirror, "Five");
+      const all = [
+        ["first", 2, true],
+        ["second", 1, true],
+        ["third", 1, true],
+      ];
+      expect(yield* requestsIn(mirror)).toEqual(all);
+
+      yield* goBackTo(mirror, before("second").milestoneId);
+      const gone = [
+        ["first", 2, true],
+        ["second", 1, false],
+        ["third", 1, false],
+      ];
+      expect(yield* requestsIn(mirror)).toEqual(gone);
+      request.now = MessageId.make("fourth");
+      yield* addFeature(mirror, "Six");
+      expect(yield* requestsIn(yield* world.restart)).toEqual([...gone, ["fourth", 1, true]]);
+
+      // The milestone that kept the present then brings its messages back, without the newest one.
+      const [present] = yield* milestonesIn(mirror);
+      yield* goBackTo(mirror, present!.milestoneId);
+      expect(yield* requestsIn(mirror)).toEqual([...all, ["fourth", 1, false]]);
+    }),
+  );
+
+  it.effect("Q6 says where the user went back to, until somebody edits the draft", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      const { revision } = yield* addFeature(mirror, "One");
+      expect(yield* mirror.wentBackTo({ threadId })).toBeNull();
+      const rough = yield* mirror.saveMilestone({ threadId, revision, name: "Rough" }, "agent");
+      yield* goBackTo(mirror, before("first").milestoneId);
+      const restarted = yield* world.restart;
+      expect(yield* restarted.wentBackTo({ threadId })).toEqual({
+        _tag: "message",
+        text: "Text of first",
+      });
+      yield* goBackTo(mirror, rough.milestoneId);
+      expect(yield* mirror.wentBackTo({ threadId })).toEqual({ _tag: "milestone", name: "Rough" });
+      yield* addFeature(mirror, "Two");
+      expect(yield* mirror.wentBackTo({ threadId })).toBeNull();
+    }),
+  );
+
+  it.effect("Q7 keeps and counts the names and colors of parts too", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      const look = (name: string): CadPartLook => ({
+        madeBy: id("One"),
+        nth: 0,
+        name,
+        given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
+      });
+      const nameIt = Effect.fn("nameIt")(function* (name: string) {
+        const { revision } = yield* mirror.readDraft({ threadId });
+        const partLooks = [look(name)];
+        yield* mirror.updateDraft({ threadId, revision, operations: [], partLooks }, "agent");
+      });
+      request.now = MessageId.make("first");
+      yield* addFeature(mirror, "One");
+      yield* nameIt("Hood");
+      request.now = MessageId.make("second");
+      yield* nameIt("Left hood");
+      expect(yield* requestsIn(mirror)).toEqual([
+        ["first", 2, true],
+        ["second", 1, true],
+      ]);
+      yield* goBackTo(mirror, before("second").milestoneId);
+      expect((yield* mirror.readDraft({ threadId })).partLooks).toEqual([look("Hood")]);
+    }),
+  );
+
+  it.effect("Q5 counts nothing across a sync, which brings changes of its own", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      const { revision } = yield* addFeature(mirror, "One");
+      world.onshape.edit([...base, added("From Onshape")]);
+      yield* mirror.sync({ threadId, discardRevision: revision });
+      expect(yield* requestsIn(mirror)).toEqual([["first", null, true]]);
+      const [state] = Option.getOrThrow(yield* mirror.requests({ threadId }).pipe(Stream.runHead));
+      expect(state).toMatchObject({ canRestore: false });
     }),
   );
 

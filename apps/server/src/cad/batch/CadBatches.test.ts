@@ -547,6 +547,8 @@ const startWorld = Effect.fn("startWorld")(function* (
         readMilestone: () => Effect.die("A batch reads no milestone."),
         restoreMilestone: () => Effect.die("A batch never changes the draft."),
         milestones: () => Stream.empty,
+        requests: () => Stream.empty,
+        wentBackTo: () => Effect.succeed(null),
         readDraft: () => Effect.sync(() => draft),
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {

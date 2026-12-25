@@ -21,6 +21,7 @@ import * as CadBatches from "./batch/CadBatches.ts";
 import { CAD_PLACING_ENABLED } from "./enabled.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
+import * as CadRequests from "./mirror/CadRequests.ts";
 import * as CadModels from "./models/CadModels.ts";
 import * as OnshapeBridge from "./OnshapeBridge.ts";
 
@@ -45,6 +46,7 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.readMilestone]: (input) => mirror.readMilestone(input),
         [CAD_WS_METHODS.restoreMilestone]: (input) => mirror.restoreMilestone(input),
         [CAD_WS_METHODS.subscribeMilestones]: (input) => mirror.milestones(input),
+        [CAD_WS_METHODS.subscribeRequests]: (input) => mirror.requests(input),
         [CAD_WS_METHODS.subscribeLocalCopy]: (input) => mirror.status(input),
       }),
     ),
@@ -110,7 +112,7 @@ export const layerServices = CadBatches.layer.pipe(
   Layer.provideMerge(CadPlacedParts.layer),
   Layer.provideMerge(CadBoughtParts.layer),
   Layer.provideMerge(Layer.mergeAll(CadAssemblies.layer, CadLocalRebuilds.layer)),
-  Layer.provideMerge(CadMirror.layer),
+  Layer.provideMerge(CadMirror.layer.pipe(Layer.provide(CadRequests.layer))),
   Layer.provideMerge(CadModels.layer),
   Layer.provideMerge(OnshapeBridge.layer),
 );

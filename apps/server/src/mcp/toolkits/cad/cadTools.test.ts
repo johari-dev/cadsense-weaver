@@ -481,6 +481,38 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
   }),
 );
 
+live("an agent hears that the user went back, until somebody edits the draft", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { mirror } = agent.copies;
+    yield* agent.call("cad_milestone", { revision: 1, name: "Bracket" });
+    const remove = (featureId: string) => [{ action: "delete", featureId }];
+    const { revision } = yield* agent.call("cad_edit", { revision: 1, edits: remove(ids.bore) });
+    expect((yield* agent.call("cad_read")).warning).toBeUndefined();
+
+    const milestones = mirror.milestones({ threadId: mine }).pipe(Stream.runHead);
+    const { milestoneId } = Option.getOrThrow(yield* milestones)[0]!;
+    yield* mirror.restoreMilestone({ threadId: mine, milestoneId, revision });
+    const says = 'The user went back to the milestone "Bracket".';
+    expect(yield* agent.refusal("cad_edit", { revision, edits: remove(ids.drill) })).toContain(
+      says,
+    );
+    expect(yield* agent.refusal("cad_milestone", { revision, name: "Late" })).toContain(says);
+    const read = yield* agent.call("cad_read");
+    expect(read.warning).toContain(says);
+
+    // It has read that, and goes on from there.
+    const next = yield* agent.call("cad_edit", {
+      revision: read.revision,
+      edits: remove(ids.bore),
+    });
+    expect((yield* agent.call("cad_read")).warning).toBeUndefined();
+    expect(
+      yield* agent.refusal("cad_edit", { revision: next.revision - 1, edits: remove(ids.drill) }),
+    ).not.toContain("went back");
+  }),
+);
+
 live("an agent finds the feature its edit broke, and fixes it, without Onshape", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
