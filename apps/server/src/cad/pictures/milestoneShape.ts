@@ -66,7 +66,7 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
     });
 
   const input = { threadId, milestoneId: milestone.milestoneId };
-  const { draft } = yield* mirror.milestoneDraft(input);
+  const { draft, canRestore } = yield* mirror.milestoneDraft(input);
   // On its own, because parts of it cannot be interrupted, and a wait for it must be.
   const rebuilding = yield* Effect.forkDetach(rebuilds.rebuildMilestone(input));
   const result = yield* Fiber.join(rebuilding).pipe(
@@ -75,8 +75,9 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
     Effect.ensuring(Effect.forkDetach(Fiber.interrupt(rebuilding))),
   );
   const now = yield* mirror.readDraft({ threadId });
-  // Then the shape, the milestone and the draft can each go by other tables.
-  if (now.manifest?.syncedAt !== draft.manifest?.syncedAt)
+  // Then the shape, the milestone and the draft can each go by other tables. One of an older base has
+  // no shape either way, and the rebuild says so.
+  if (canRestore && now.manifest?.syncedAt !== draft.manifest?.syncedAt)
     return {
       milestone,
       draft,

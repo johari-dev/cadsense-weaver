@@ -297,6 +297,7 @@ const connect = Effect.fn("connect")(function* (
       const input = { threadId: mine, revision, operations: [], variableChanges };
       yield* copies.mirror.updateDraft(input, "user");
     }),
+    syncFeatures: (features: unknown) => copies.syncFeatures(mine, features),
     syncTables: (changed: ReadonlyArray<TestTable>) => copies.syncTables(mine, changed),
     keep: Effect.fn("keep")(function* (name: string, threadId = mine) {
       const { revision } = yield* copies.mirror.readDraft({ threadId });
@@ -1025,7 +1026,7 @@ live("shows the last of two milestones with one name, and lists the names for a 
 
 live("says what is not in a milestone's shape, or why it has none", () =>
   Effect.gen(function* () {
-    const { look, call, edit, world, keep } = yield* connect();
+    const { look, call, edit, world, keep, syncFeatures } = yield* connect();
     yield* edit(resize("7 mm"), rename(plateIds.loft, "Long neck"));
     yield* keep("Start");
     world.rebuildMilestone = (draft) => Effect.succeed(rebuilt(draft, plateIds.edges));
@@ -1038,6 +1039,8 @@ live("says what is not in a milestone's shape, or why it has none", () =>
     const stop = { featureId: null, reason: "not-compared", message: "Of an older part." } as const;
     world.rebuildMilestone = (draft) =>
       Effect.succeed(rebuilt(draft, undefined, { stop, modelId: null }));
+    yield* TestClock.adjust("1 minute");
+    yield* syncFeatures(plate.slice(0, 2));
     const older = yield* call({ milestone: "Start" });
     expect(older.isError).toBe(true);
     expect(older.content[0]?.text).toContain('no shape to show of the milestone "Start"');
