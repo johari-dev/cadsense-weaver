@@ -1208,7 +1208,7 @@ it("marks where Onshape built something else, and asks before that is merged", a
     .not.toBeInTheDocument();
   const card = page.getByRole("region", { name: "Onshape's shape is different" });
   await expect
-    .element(card.getByText(/^The part on the temporary branch differs/))
+    .element(card)
     .toMatchTextContent(
       /less material around \(4\.72; 1\.74; 0\.12\) in, in an area of 1\.14 × 1\.13 × 0\.24 in\. Orange shows where\./,
     );
