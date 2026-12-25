@@ -128,6 +128,8 @@ const newHoles = (features: Features) =>
     return [{ featureId: feature.featureId, x: Number(x), y: Number(y), radius }];
   });
 
+/** The rounding at the foot of the boss: its feature, its face, and the edge between it and the boss. */
+const ROUNDING = { feature: "FEvBCnzgXP9N4WH_1", face: "JXC", edge: "JXB" } as const;
 /** The flat faces of the plate, which a hole opens. */
 const PLATE = { top: "JXK", bottom: "JWm" } as const;
 /** What Onshape can make of the very same features. */
@@ -176,7 +178,17 @@ const shapeOf = (part: Features, { sealsHoles, addsHole }: Whims) => {
   const wider = (sizeOf(features, "width") - 80) / 2000;
   const thicker = (sizeOf(features, "thickness") - 12) / 1000;
   const bore = sizeOf(features, "bore") / 8;
-  const move = ([x, y, z]: Point): Point => {
+  const isRounded = features.some(({ featureId }) => featureId === ROUNDING.feature);
+  /** Without the rounding, the boss goes down to the plate, and the plate up to the boss. */
+  const unrounded = (point: Point): Point => {
+    const [x, y, z] = point;
+    const out = Math.hypot(x, y);
+    if (isRounded || Math.abs(z - 0.013) > 0.0011) return point;
+    if (Math.abs(out - 0.012) < 1e-4) return [x, y, 0.012];
+    return Math.abs(out - 0.014) < 1e-4 ? [(x * 12) / 14, (y * 12) / 14, z] : point;
+  };
+  const move = (recorded: Point): Point => {
+    const [x, y, z] = unrounded(recorded);
     const scale = Math.abs(Math.hypot(x, y) - 0.004) < 1e-4 ? bore : 1;
     return [
       x * scale + (Math.abs(x) > 0.0349 ? Math.sign(x) * wider : 0),
@@ -186,7 +198,11 @@ const shapeOf = (part: Features, { sealsHoles, addsHole }: Whims) => {
   };
   const points = (bracket.points as unknown as ReadonlyArray<Point>).map(move);
   const vector = ([x, y, z]: Point) => ({ x, y, z });
-  const faces = bracket.faces.map((face) => {
+  const recorded = {
+    faces: bracket.faces.filter(({ id }) => isRounded || id !== ROUNDING.face),
+    edges: bracket.edges.filter(({ id }) => isRounded || id !== ROUNDING.edge),
+  };
+  const faces = recorded.faces.map((face) => {
     // Every recorded face is smooth, so a corner's normal is the average of the triangles around it.
     const normals = new Map<number, [number, number, number]>();
     for (const corners of face.triangles) {
@@ -211,7 +227,7 @@ const shapeOf = (part: Features, { sealsHoles, addsHole }: Whims) => {
     const facets = face.triangles.map((indices) => ({ indices, normals: indices.map(unit) }));
     return { id: face.id, appearance: null, facets };
   });
-  const lines = bracket.edges.map((edge) => ({
+  const lines = recorded.edges.map((edge) => ({
     id: edge.id,
     points: (edge.points as unknown as ReadonlyArray<Point>).map(move),
   }));

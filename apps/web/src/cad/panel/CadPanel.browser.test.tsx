@@ -50,12 +50,8 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
-<<<<<<< HEAD
-import type { CadFocus, CadViewer } from "../viewer/cadViewerTypes";
-=======
 import { CadServerLostError } from "../store/downloadModel";
-import { type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
->>>>>>> cad-shape-differs
+import { type CadFocus, type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
 import {
   type CadEditSlotProps,
   type CadModelPhase,

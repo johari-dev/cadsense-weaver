@@ -896,8 +896,7 @@ chapter("Every write sent twice: delete a feature", async () => {
     const from = onshape.fake.events.length;
     onshape.repeatWrite(isDeleteFeature);
     await apply();
-    // The stand-in's bracket keeps its rounding whatever is deleted, and that is no longer overlooked.
-    const said = await cardAfterTwo(from, "delete a feature", ANOTHER_SHAPE);
+    const said = await cardAfterTwo(from, "delete a feature", "Ready to merge");
     const [branch] = onshape.fake.branches();
     return [
       said,
