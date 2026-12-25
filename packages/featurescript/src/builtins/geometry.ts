@@ -144,11 +144,6 @@ function distanceToNext(
     common.Build(new oc.Message_ProgressRange());
     return common.HasErrors() ? [] : subShapes(oc, common.Shape(), "SOLID");
   };
-  const sizeOf = (shapes: readonly Shape[]) =>
-    shapes.reduce(
-      (sum, shape) => sum + Math.abs(properties(oc, shape, 3, call.unsupported).Mass()),
-      0,
-    );
   const back: Vec3 = [-direction[0], -direction[1], -direction[2]];
   const start = levelOf(call, oc, profile, direction);
   const hits = inside(swept(0, throughAll));
@@ -163,9 +158,15 @@ function distanceToNext(
     return call.unsupported(
       "Extruding up to the next face past a surface is not supported locally yet.",
     );
-  // A thin slice just past the landing is full when the whole profile landed there.
-  const slice = swept(next, LANDING);
-  if (next < LANDING || Math.abs(sizeOf(inside(slice)) - sizeOf(slice)) > 1e-6 * sizeOf(slice))
+  // Of a thin slice just past the landing nothing may be left outside, however small beside the rest.
+  const beside = new oc.BRepAlgoAPI_Cut();
+  beside.SetArguments(toList(oc, swept(next, LANDING)));
+  beside.SetTools(toList(oc, solids));
+  if (
+    next < LANDING ||
+    runOn(oc, beside).HasErrors() ||
+    subShapes(oc, beside.Shape(), "SOLID").length > 0
+  )
     return call.unsupported(
       "Extruding up to the next face is only supported locally where the whole profile lands on flat faces square to it at once.",
     );
@@ -201,15 +202,29 @@ function distanceToFace(
   direction: Vec3,
 ): number {
   const normal = target.type === "FACE" ? flatNormal(oc, target.shape) : null;
-  const facing = normal ? dot(normal, direction) : 0;
-  if (Math.abs(facing) < 1 - 1e-12)
+  // How far they are from square: of a small angle the cosine says nothing.
+  const tilt = normal
+    ? Math.hypot(
+        normal[1] * direction[2] - normal[2] * direction[1],
+        normal[2] * direction[0] - normal[0] * direction[2],
+        normal[0] * direction[1] - normal[1] * direction[0],
+      )
+    : 1;
+  if (!normal || tilt > 1e-9)
     return call.unsupported(
       "Extruding up to a face is only supported locally for flat faces and planes square to the way.",
     );
-  const start = levelOf(call, oc, profile, direction);
+  levelOf(call, oc, profile, direction);
   const plane = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(target.shape), true).Plane();
-  const ahead = dot(xyz(plane.Location()), direction) - start;
-  if (ahead < LANDING)
+  // Where the profile is, which can be far from the plane's origin.
+  const [corner] = subShapes(oc, profile[0]!, "VERTEX");
+  const from = xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(corner!)));
+  const ahead =
+    dot(
+      xyz(plane.Location()).map((c, i) => c - from[i]!),
+      normal,
+    ) / dot(direction, normal);
+  if (ahead < NOWHERE)
     return call.unsupported(
       "The face or plane to extrude up to isn't ahead of the sketch. What Onshape does then isn't known; flip the direction or pick another.",
     );
@@ -231,6 +246,8 @@ function distanceToFace(
   return ahead;
 }
 
+/** Std's `TOLERANCE.zeroLength`, in meters: nearer than this, something isn't ahead at all. */
+const NOWHERE = 1e-8;
 /** The slice checked past where an extrude lands, in meters. */
 const LANDING = 1e-5;
 
@@ -241,6 +258,8 @@ function bound(
   end: "end" | "start",
   throughAll: number,
   upTo: (type: "UP_TO_NEXT" | "UP_TO_BODY" | "UP_TO_SURFACE", entity: FsValue) => number,
+  /** Whether it's measured the way std gives an offset: `direction` for the end, against it for the start. */
+  offsetSign: number,
 ): number {
   const type = String(
     untag(definition.getField(`${end}Bound`)) ?? (end === "end" ? "BLIND" : "NONE"),
@@ -251,9 +270,9 @@ function bound(
   if (type === "THROUGH_ALL") return throughAll;
   if (type === "UP_TO_NEXT" || type === "UP_TO_BODY" || type === "UP_TO_SURFACE") {
     const reached = upTo(type, definition.getField(`${end}BoundEntity`));
-    // Std gives it along the way, so a negative one stops short.
-    const offset = magnitude(call, definition.getField(`${end}TranslationalOffset`) ?? 0, end);
-    return reached + offset > LANDING
+    const offset =
+      magnitude(call, definition.getField(`${end}TranslationalOffset`) ?? 0, end) * offsetSign;
+    return reached + offset > NOWHERE
       ? reached + offset
       : call.unsupported(
           "An extrude whose offset takes it back past its sketch isn't known locally.",
@@ -323,8 +342,9 @@ export const GEOMETRY_BUILTINS = {
             ? next([target])
             : call.unsupported("Extruding up to a surface body is not supported locally yet.");
       };
-    const end = bound(call, definition, "end", throughAll, upTo(1));
-    const start = bound(call, definition, "start", throughAll, upTo(-startSign)) * startSign;
+    const end = bound(call, definition, "end", throughAll, upTo(1), 1);
+    const start =
+      bound(call, definition, "start", throughAll, upTo(-startSign), startSign) * startSign;
     const length = end + start;
     if (Math.abs(length) < 1e-12) return call.fail("The extrude has zero depth.");
     const caps = new ShapeSet<"START" | "END">(oc);

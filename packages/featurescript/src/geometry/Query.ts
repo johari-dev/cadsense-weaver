@@ -78,6 +78,8 @@ export interface NamedOperations {
   readonly losesEdges: boolean;
   /** Their builtins, with `opBoolean` told apart as `union`, `cut` and `common`. */
   readonly builtins: readonly string[];
+  /** Whether any part was theirs when they had run, even if it's gone since. */
+  readonly madeParts: boolean;
 }
 
 /** Field of a query map, untagged. */
@@ -222,8 +224,8 @@ const BY_ID = new Set([
   "OP_HOLE_PROFILE",
 ]);
 /**
- * Whether a query asks for the parts a boolean made that only cuts. It makes none unless it cuts a
- * part in pieces, so finding nothing is an answer, and no sign of something missing.
+ * Whether a query asks for the parts a boolean made that only cut, and cut nothing in pieces. It made
+ * none, so finding nothing is an answer, and no sign of something missing.
  */
 function madeNoParts(env: QueryEnv, map: FsMap): boolean {
   if (
@@ -231,8 +233,13 @@ function madeNoParts(env: QueryEnv, map: FsMap): boolean {
     text(map.getField("entityType")) !== "BODY"
   )
     return false;
-  const builtins = env.named?.(env.locate(idOf(map.getField("featureId"))))?.builtins ?? [];
-  return builtins.length > 0 && builtins.every((name) => name === "cut");
+  const named = env.named?.(env.locate(idOf(map.getField("featureId"))));
+  return (
+    named !== undefined &&
+    named.builtins.length > 0 &&
+    named.builtins.every((name) => name === "cut") &&
+    !named.madeParts
+  );
 }
 
 /**
