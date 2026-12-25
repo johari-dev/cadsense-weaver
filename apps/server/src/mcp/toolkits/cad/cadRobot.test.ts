@@ -738,7 +738,7 @@ live(
       const { place, read } = yield* connect({ status, bodies });
       const { canPlace, notes } = (yield* read()).structuredContent;
       expect(canPlace).toHaveLength(40);
-      expect(notes).toContain("12 more parts of the draft can be placed by their name.");
+      expect(notes).toContain("12 more parts can be placed by their name.");
       const edit = { action: "place", part: JSON.parse(canPlace[0]!), at: [0, 0, 0] };
       const { isError, text } = yield* place(0, edit);
       expect(isError).toBe(true);
