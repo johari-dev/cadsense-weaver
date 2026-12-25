@@ -400,10 +400,10 @@ it("switches threads without a flash of color in the clay view, and keeps thumbn
   await visit("a");
   expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
   app.fake.viewer.setClay(false);
-  await visit("b");
-  expect(await visit("a")).toEqual(["clay", "red"]);
-  await visit("b");
+  await app.saved();
+  expect(await visit("b")).toEqual(["clay", "blue"]);
   expect(await visit("a")).toEqual(["red"]);
+  expect(await visit("b")).toEqual(["blue"]);
 });
 
 it("never shows the still of a model that has changed", async () => {
