@@ -14,7 +14,7 @@ import {
 import { distance } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import { reversedInFace } from "./edges.ts";
-import { normalNear } from "./faceEdit.ts";
+import { normalNear, seatSeams } from "./faceEdit.ts";
 
 interface Rounded {
   readonly shape: Shape;
@@ -54,7 +54,8 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
       bossed.some((corner) => corner.edge.IsSame(edge)) ? [] : imagesOf(first.history, edge),
     );
     if (others.length === 0) return first;
-    const second = roundEdges(oc, first.shape, others, radius);
+    // Each step's own history is put right before they're joined: what's lost there stays lost.
+    const second = kept(oc, roundEdges(oc, first.shape, others, radius));
     return { shape: second.shape, history: chainHistory(first.history, second.history) };
   }
   if (corners.length < edges.length) {
@@ -273,7 +274,7 @@ function roundBetweenBosses(
       if (Math.abs(properties.Mass() - area) > 1e-6 * area) return inexact();
       rounds.set(edge, face);
     }
-    const next: Rounded = { shape: result, history: { ...history, generated: () => [] } };
+    const next = kept(oc, { shape: result, history: { ...history, generated: () => [] } });
     made = made ? { shape: result, history: chainHistory(made.history, next.history) } : next;
     for (const { edge } of tools) {
       const [face] = rounds.has(edge) ? imagesOf(next.history, rounds.get(edge)!) : [];
@@ -281,13 +282,19 @@ function roundBetweenBosses(
     }
   }
   if (!made) return inexact();
-  const { modified, deleted } = made.history;
+  // A round wall's seam may end its rim now where nothing else does.
+  const seated = seatSeams(oc, made.shape, [shape]);
+  const seams = seated && kept(oc, seated);
+  const { modified, deleted } = seams ? chainHistory(made.history, seams.history) : made.history;
   const whole = kept(oc, {
-    shape: made.shape,
+    shape: seams?.shape ?? made.shape,
     history: {
       modified,
       deleted,
-      generated: (part) => (rounds.has(part) ? [rounds.get(part)!] : []),
+      generated: (part) => {
+        const round = rounds.get(part);
+        return round ? (seams ? imagesOf(seams.history, round) : [round]) : [];
+      },
     },
   });
   return isWhole(oc, shape, corners.length, whole) ? whole : inexact();

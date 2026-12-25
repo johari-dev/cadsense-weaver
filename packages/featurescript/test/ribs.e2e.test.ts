@@ -88,6 +88,8 @@ const found = (run: ReturnType<typeof rebuild>["run"], query: string) =>
     run,
     `size(evaluateQuery(context, mergeMaps(${query}, { "replayedPick" : "asked 1" }) as Query))`,
   );
+const edgeLength = (run: ReturnType<typeof rebuild>["run"], edges: string) =>
+  ask(run, `evLength(context, { "entities" : ${edges} }) / millimeter`);
 const surfaceRadius = (run: ReturnType<typeof rebuild>["run"], face: string) =>
   ask(run, `evSurfaceDefinition(context, { "face" : ${face} }).radius / millimeter`);
 
@@ -199,7 +201,31 @@ describe("ribbed plates", () => {
     // A lower boss: where its top meets the higher one is still the join's edge afterwards.
     const stepped = rebuild([...joined("4 mm"), rounded("1 mm", at(0, 6, 2))]);
     expect(stepped.why).toBe("");
-    expect(found(stepped.run, 'qCreatedBy(makeId("Join"), EntityType.EDGE)')).toBe(2);
+    const joint = 'qCreatedBy(makeId("Join"), EntityType.EDGE)';
+    expect(found(stepped.run, joint)).toBe(2);
+    // It's as long whichever side is rounded: no seam of the higher boss ends it early. An arc of
+    // 2 x asin(6 / 10) at 10 mm, less the 1 mm round's end, and the 4 mm corner that's left.
+    const lengths = [6, -6].map((y) =>
+      edgeLength(rebuild([...joined("4 mm"), rounded("1 mm", at(0, y, 2))]).run, joint),
+    );
+    expect(lengths[0]).toBeCloseTo(lengths[1]!, 6);
+    // A corner cut off and one filled in the same fillet, and the rest of the edges still there.
+    const notched = [
+      ...joined("4 mm"),
+      sketch("Notch_sketch", [circle("c", [17, 0], 4)]),
+      extrude("Notch", "REMOVE", "6 mm"),
+    ];
+    const x = (9 ** 2 + 10 ** 2 - 4 ** 2) / 18;
+    const edge = at(8 + x, Math.sqrt(100 - x ** 2), 2);
+    const apart = rebuild([
+      ...notched,
+      rounded("0.5 mm", at(0, 6, 2)),
+      { ...rounded("0.5 mm", edge), featureId: "Second", name: "Second" },
+    ]);
+    const together = rebuild([...notched, rounded("0.5 mm", `qUnion([${at(0, 6, 2)}, ${edge}])`)]);
+    expect([apart.why, together.why]).toEqual(["", ""]);
+    expect(together.volumes[0]).toBeCloseTo(apart.volumes[0]!, 6);
+    expect(edgeLength(together.run, joint)).toBeCloseTo(edgeLength(apart.run, joint), 6);
     // A thin ring behind the corner: the bore is 1 mm from the wall.
     const bored = [
       ...joined("6 mm"),
@@ -233,6 +259,8 @@ describe("ribbed plates", () => {
     const mixed = rebuild([...plate, rounded("1 mm", `qUnion([${at(0, 6, 3)}, ${rim}])`)]);
     expect(mixed.why).toBe("");
     expect(found(mixed.run, `qGeometry(${made}, GeometryType.CYLINDER)`)).toBe(1);
+    // Two upright lines and two arcs of the corner's round, and the two circles of the rim's.
+    expect(found(mixed.run, 'qCreatedBy(makeId("Round"), EntityType.EDGE)')).toBe(6);
   });
 
   it("still knows a pocket's round for a cylinder once it's cut out of a plate", () => {
