@@ -715,7 +715,8 @@ export const makeFakeOnshape = (
           partsIn(studio).includes(partId),
       );
       if (!isKnown) return refuse(400, "Part not found.");
-      // Seen on real Onshape: a rotation with six digits in one of them, and it takes none.
+      // Seen on real Onshape: one rotation with six digits, and it refuses the call. That none of the others
+      // went in is assumed, because nobody read the assembly after it.
       if (!transformGroups.every(({ transform }) => isRigid(transform)))
         return refuse(400, "Provided transform matrix is not a rigid rotation.");
       const added = transformGroups.map(({ instances: [one], transform }): FakeCopy => {
