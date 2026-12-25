@@ -255,7 +255,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A new check rebuilds the model again, and the user has not turned that one off.
     const isWanted =
       picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
-    const wanted = (isWanted ? find(picked.shape) : undefined) ?? openingSource(shapes);
+    const opening = openingSource(shapes);
+    const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
       synced: true,
@@ -394,7 +395,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       </cadPanelSlots.Model>
     );
     return (
-      <div className="flex h-full flex-col">
+      <div
+        // The user has chosen another shape than the one it opens with, to compare.
+        data-cad-in-use={(wanted._tag === opening._tag ? undefined : "picked") satisfies InUse}
+        className="flex h-full flex-col"
+      >
         {assembly === null ? null : (
           <CadRobotBar
             threadRef={threadRef}

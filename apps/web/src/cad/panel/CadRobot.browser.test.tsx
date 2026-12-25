@@ -1964,14 +1964,42 @@ it("G2 stays while the user looks at a milestone", async () => {
   await onRobot();
 });
 
+it("G2 stays while the user looks at another shape, or has a menu open", async () => {
+  const world = withNew(BRACES);
+  const rebuild = { rebuilding: null, result: rebuiltHere(4) };
+  const draft = draftOf(CHANGES, 4);
+  await using app = await openRobot({ ...world, draft, rebuild }, 760, saver);
+  const agent = agentIn(app, world, saver);
+  await button("Views").click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await agent.draws();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await agent.draws();
+  await onPart();
+  await button("Main, from Onshape").click();
+  await agent.places();
+  await onPart();
+  await button("Now, from this computer").click();
+  await agent.places();
+  await onRobot();
+});
+
 it("G4 goes along in a narrow window too, where the panel lies over the chat", async () => {
   const world = withNew(BRACES);
   await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
   await page.viewport(900, 700);
   await expect.element(page.getByRole("dialog")).toBeVisible();
   await onRobot();
-  await agentIn(app, world).draws();
+  await agent.draws();
   await onPart();
+  // So small that the sidebar is a dialog too, which is closed.
+  await page.viewport(700, 700);
+  await onPart();
+  await agent.places();
+  await onRobot();
 });
 
 it("G4 a question that left the screen holds nothing back", async () => {

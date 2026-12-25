@@ -17,6 +17,11 @@ const touchedAfter = new Map<string, string>();
 /** The mouse and the fingers that are down on each panel, by their ids. `:active` knows one button only. */
 const pressed = new WeakMap<HTMLElement, Set<number>>();
 
+/** Open questions and menus. The sidebar of a small window is a dialog too, and stays there hidden. */
+const ASKING = ["alertdialog", "dialog", "menu"]
+  .map((role) => `[role="${role}"]:not([hidden], [hidden] *)`)
+  .join();
+
 const isInUse = (panel: HTMLElement, isTouched: boolean) => {
   const { activeElement } = panel.ownerDocument;
   return (
@@ -25,9 +30,7 @@ const isInUse = (panel: HTMLElement, isTouched: boolean) => {
     (isTouched && panel.querySelector('[data-cad-in-use="picked"]') !== null) ||
     (panel.contains(activeElement) && activeElement?.matches("input, textarea") === true) ||
     // In a narrow window the panel is in a dialog itself.
-    [...panel.ownerDocument.querySelectorAll('[role="alertdialog"], [role="dialog"]')].some(
-      (dialog) => !dialog.contains(panel),
-    )
+    [...panel.ownerDocument.querySelectorAll(ASKING)].some((popup) => !popup.contains(panel))
   );
 };
 
