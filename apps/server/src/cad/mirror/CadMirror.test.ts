@@ -3526,11 +3526,11 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
 
         // Its edit in the working file is found only after it has stopped.
         request.last = MessageId.make("files");
-        const savedFrom = Date.now() - 5_000;
         yield* world.editWorking((features) => [...features, added("Two")]);
+        const savedAt = new Date("2026-03-17T19:12:28.000Z");
+        yield* world.fs.utimes(world.workingPath, savedAt, savedAt);
         expect(yield* requestsIn(mirror)).toEqual([["files", 1, true]]);
-        expect(request.askedAt).toBeGreaterThan(savedFrom);
-        expect(request.askedAt).toBeLessThan(Date.now() + 5_000);
+        expect(request.askedAt).toBe(savedAt.getTime());
       }),
   );
 
