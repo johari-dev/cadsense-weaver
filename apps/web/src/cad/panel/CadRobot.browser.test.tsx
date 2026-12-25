@@ -1018,7 +1018,7 @@ it("N4 N11 drags a picked part along an arrow, and types the exact number", asyn
   await using app = await openRobot(withNew(BRACES));
   await app.click("placed-1");
   // Its middle is a meter along X from its origin, which is at 100 mm.
-  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
   const up = slider("Up");
   await expect.element(up).toBeVisible();
   // The one that points at the user cannot be dragged along.
