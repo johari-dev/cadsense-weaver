@@ -63,6 +63,13 @@ const CONFIRM_BEFORE_SIGN_IN = "3 seconds";
 const RETRY_SECONDS = 5;
 /** A sign-in sets cookies and moves through several pages; ask who it is once that settles. */
 const SETTLE_TIME = "500 millis";
+/**
+ * The firewall may stop our first question while the user is still at its challenge. Moving on to
+ * another page then asks once more, but the challenge moves on by itself too. So all pages within this
+ * time share one question, and one opening of the page gets only a few.
+ */
+const ASK_PAST_BLOCK_AFTER = "3 seconds";
+const ASKS_PAST_BLOCK = 5;
 /** Nobody uses the old session any more, so signing out goes on without it. */
 const CLEAR_SESSION_TIMEOUT = "2 seconds";
 /** The most a crash can take from the saved sign-in. */
@@ -192,6 +199,9 @@ const make = Effect.gen(function* () {
   let lastHeard = 0;
   /** Lets a second caller use the first one's answer about who is signed in. */
   const confirming = yield* Semaphore.make(1);
+  /** Whether the user's page has moved on since we last asked because of it. */
+  let pageMoved = false;
+  let askedPastBlock = 0;
   let signInWindow: {
     readonly window: Electron.BrowserWindow;
     readonly closed: Deferred.Deferred<boolean>;
@@ -320,15 +330,16 @@ const make = Effect.gen(function* () {
   }, Effect.uninterruptible);
 
   /** The user Onshape says is signed in, if any. */
-  const askWhoIsSignedIn = Effect.gen(function* () {
-    const { session } = (yield* profile).current;
-    const { status, bytes } = yield* read(session, gate, SESSION_INFO);
-    if (status === 204) return undefined;
-    const text = yield* Stream.mkString(Stream.decodeText(limitBytes(bytes, MAX_REFUSAL_BYTES)));
-    const user = decodeUser(text);
-    if (Option.isSome(user)) return user.value;
-    return yield* unavailable(true, "Onshape's answer about the sign-in is not one we know.");
-  }).pipe(
+  const askWhoIsSignedIn = Effect.fnUntraced(
+    function* (guard: OnshapeGate.OnshapeGate["guard"]) {
+      const { session } = (yield* profile).current;
+      const { status, bytes } = yield* read(session, { ...gate, guard }, SESSION_INFO);
+      if (status === 204) return undefined;
+      const text = yield* Stream.mkString(Stream.decodeText(limitBytes(bytes, MAX_REFUSAL_BYTES)));
+      const user = decodeUser(text);
+      if (Option.isSome(user)) return user.value;
+      return yield* unavailable(true, "Onshape's answer about the sign-in is not one we know.");
+    },
     Effect.catchTags({ OnshapeSignedOutError: () => Effect.undefined }),
     Effect.timeoutOrElse({
       duration: SESSION_INFO_TIMEOUT,
@@ -337,10 +348,13 @@ const make = Effect.gen(function* () {
   );
 
   /** Brings the state in line with Onshape, unless it changed while we asked. */
-  const check = Effect.gen(function* () {
+  const checkThrough = Effect.fn("OnshapeProfile.check")(function* (
+    guard: OnshapeGate.OnshapeGate["guard"],
+  ) {
     const asked = yield* SubscriptionRef.get(state);
-    yield* settle(asked, yield* askWhoIsSignedIn);
-  }).pipe(Effect.withSpan("OnshapeProfile.check"));
+    yield* settle(asked, yield* askWhoIsSignedIn(guard));
+  });
+  const check = checkThrough(gate.guard);
 
   const settle = Effect.fnUntraced(function* (
     asked: State,
@@ -473,6 +487,7 @@ const make = Effect.gen(function* () {
   const openSignIn = Effect.gen(function* () {
     yield* profile;
     gate.userActed();
+    askedPastBlock = 0;
     if (isUnconfirmed(yield* SubscriptionRef.get(state))) {
       yield* confirmRestored.pipe(Effect.timeout(CONFIRM_BEFORE_SIGN_IN), Effect.ignore);
       if (signedInAs(yield* SubscriptionRef.get(state)) !== undefined) return true;
@@ -524,9 +539,12 @@ const make = Effect.gen(function* () {
     };
     contents.on("will-navigate", stayOnOnshape);
     contents.on("will-redirect", stayOnOnshape);
-    const onNavigated = () => runFork(Queue.offer(signInActivity, undefined));
-    contents.on("did-navigate", onNavigated);
-    contents.on("did-navigate-in-page", onNavigated);
+    const onNavigated = (isMainFrame: boolean) => {
+      pageMoved ||= isMainFrame;
+      runFork(Queue.offer(signInActivity, undefined));
+    };
+    contents.on("did-navigate", () => onNavigated(true));
+    contents.on("did-navigate-in-page", (_event, _url, isMainFrame) => onNavigated(isMainFrame));
     // Chromium shows its own page when this fails, and a sign-in redirect also rejects.
     contents.loadURL(SIGN_IN_URL).catch(() => undefined);
     return yield* Deferred.await(closed);
@@ -539,12 +557,29 @@ const make = Effect.gen(function* () {
     yield* forget.pipe(Effect.mapError((cause) => new OnshapeSignOutError({ cause })));
   }).pipe(Effect.uninterruptible, Effect.withSpan("OnshapeProfile.signOut"));
 
+  /** Asks who is signed in, also past the firewall's block if the user's page has moved on. */
+  const checkPage = Effect.gen(function* () {
+    const opened = signInWindow;
+    const mayAskPastBlock =
+      pageMoved && opened !== null && gate.isBlocked() && askedPastBlock < ASKS_PAST_BLOCK;
+    if (mayAskPastBlock) {
+      yield* Effect.sleep(ASK_PAST_BLOCK_AFTER);
+      // Closed meanwhile. If it was opened again too, what happened there still waits its turn.
+      if (signInWindow !== opened) return;
+      yield* Queue.clear(signInActivity);
+    }
+    pageMoved = false;
+    if (!mayAskPastBlock) return yield* check;
+    askedPastBlock += 1;
+    yield* checkThrough(gate.pastBlock);
+  });
+
   yield* Queue.take(signInActivity).pipe(
     Effect.andThen(Effect.sleep(SETTLE_TIME)),
     Effect.andThen(
       Effect.gen(function* () {
         const before = signedInAs(yield* SubscriptionRef.get(state));
-        yield* check;
+        yield* checkPage;
         const after = signedInAs(yield* SubscriptionRef.get(state));
         // Left open when it was opened while signed in: the user wants to see Onshape.
         if (before !== undefined || after === undefined) return;

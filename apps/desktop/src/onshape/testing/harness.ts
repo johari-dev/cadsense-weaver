@@ -231,6 +231,21 @@ const play = async () => {
     await until("the save", reached);
     return { saving, release };
   };
+  /** Sends nothing itself. */
+  const callsAreStopped = () =>
+    run(profile.guard("/any", Effect.succeed(false)).pipe(Effect.orElseSucceed(() => true)));
+  /** Onshape's firewall refuses every call until `pass`. Counts the questions about who is signed in. */
+  const raiseFirewall = () => {
+    const askedAt: Array<number> = [];
+    const refuse: StandIn.Reply = (_request, response) =>
+      void response.writeHead(202, { "x-amzn-waf-action": "challenge" }).end();
+    site.replies.set(MICROVERSION, refuse);
+    site.replies.set(SESSION_INFO, (request, response) => {
+      askedAt.push(Date.now());
+      return refuse(request, response);
+    });
+    return { askedAt, pass: () => site.replies.clear() };
+  };
   /** The profile's session now. Each sign-in has its own. */
   const onshape = async () => (await run(profile.current)).session;
   const cookieNames = async () =>
@@ -1319,12 +1334,7 @@ const play = async () => {
         await until("the challenge", () => met);
         if (when === "stopped") {
           answer();
-          // Sends nothing itself.
-          await until("calls to stop", () =>
-            run(
-              profile.guard("/any", Effect.succeed(false)).pipe(Effect.orElseSucceed(() => true)),
-            ),
-          );
+          await until("calls to stop", callsAreStopped);
         }
         const meanwhile = await read(MICROVERSION);
         opening.window.hide();
@@ -1341,6 +1351,86 @@ const play = async () => {
       const stopped = await returnToPage("stopped");
       await run(profile.signOut);
       return { stopped, waiting: await returnToPage("waiting") };
+    },
+
+    /** Starts signed in as ada. */
+    passesChallengeOnPage: async () => {
+      const firewall = raiseFirewall();
+      const blocked = await read(MICROVERSION);
+      const { window, result } = await openSignIn();
+      // The first question of this opening finds the user still at the challenge.
+      await until("calls to stop", callsAreStopped);
+      const askedAtChallenge = firewall.askedAt.length;
+      const meanwhile = await requestsDuring(() => read(MICROVERSION));
+      firewall.pass();
+      const { sent } = await requestsDuring(async () => {
+        await window.webContents.executeJavaScript(`void (location = "/documents")`);
+        await until("calls to go on", async () => !(await callsAreStopped()));
+      });
+      const after = await read(MICROVERSION);
+      window.close();
+      return { blocked, askedAtChallenge, meanwhile, sent, after, stillSignedIn: await result };
+    },
+
+    /** Starts signed in as ada. */
+    staysAtChallenge: async () => {
+      const { askedAt } = raiseFirewall();
+      const opening = await openSignIn();
+      await until("calls to stop", callsAreStopped);
+      const asked: Record<string, number> = { atFirst: askedAt.length };
+      // Longer than the app waits after a page, or to try again after other failures.
+      await sleep(6_000);
+      asked["withoutMoving"] = askedAt.length;
+      // The challenge loads itself again and again.
+      const reload = async () => {
+        await opening.window.webContents
+          .executeJavaScript(`void location.reload()`)
+          .catch(() => undefined);
+        await sleep(400);
+      };
+      await until(
+        "as many questions as the app may ask",
+        () => askedAt.length >= 6 || reload().then(() => false),
+        60_000,
+      );
+      // And goes on for longer than the app waits after a page.
+      for (let page = 0; page < 15; page++) await reload();
+      asked["whileMoving"] = askedAt.length;
+      const gaps = askedAt.slice(1).map((at, index) => at - askedAt[index]!);
+      opening.window.close();
+      await opening.result;
+
+      /** Meets the challenge, moves on, and closes the page while the app waits before it asks. */
+      const openMoveAndClose = async () => {
+        const { window, result } = await openSignIn();
+        await until("calls to stop again", callsAreStopped);
+        const count = askedAt.length;
+        await window.webContents.executeJavaScript(`void (location = "/documents")`);
+        await until("the next page", () => window.webContents.getURL().endsWith("/documents"));
+        await sleep(1_500);
+        window.close();
+        await result;
+        return count;
+      };
+      asked["openedAgain"] = await openMoveAndClose();
+      asked["openedAgainAtOnce"] = await openMoveAndClose();
+      await sleep(6_000);
+      asked["closed"] = askedAt.length;
+
+      // Out of calls, unlike a challenge, is nothing the user can get past on the page.
+      site.replies.set(SESSION_INFO, (_request, response) => {
+        askedAt.push(Date.now());
+        site.json(response, 402, {});
+      });
+      const last = await openSignIn();
+      await until("calls to stop for good", callsAreStopped);
+      asked["outOfCalls"] = askedAt.length;
+      await last.window.webContents.executeJavaScript(`void (location = "/documents")`);
+      await sleep(6_000);
+      asked["outOfCallsAndMoved"] = askedAt.length;
+      last.window.close();
+      await last.result;
+      return { asked, shortestGap: Math.min(...gaps) };
     },
 
     noKeyring: async () => ({
