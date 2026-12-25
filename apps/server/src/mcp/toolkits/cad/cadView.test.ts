@@ -1140,7 +1140,7 @@ live("says that a milestone can follow newer values in Variable Studios than it 
     // During the rebuild, the picture and the comparison would be of different values.
     world.rebuildMilestone = (draft) =>
       TestClock.adjust("1 second").pipe(
-        Effect.andThen(syncTables([sizes({ span: "120 mm" })])),
+        Effect.andThen(Effect.orDie(syncTables([sizes({ span: "120 mm" })]))),
         Effect.andThen(asKept(draft)),
       );
     const meanwhile = yield* call({ milestone: "Start" });
