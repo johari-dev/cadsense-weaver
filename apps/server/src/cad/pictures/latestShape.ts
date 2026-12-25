@@ -5,6 +5,7 @@ import type {
   CadModelFile,
   CadModelSource,
   CadOperation,
+  CadVariableChange,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -26,6 +27,9 @@ export interface LatestShape {
   readonly included: ReadonlyArray<CadOperation>;
   /** Changes it has and the draft has since dropped or made differently. */
   readonly outdated: ReadonlyArray<CadOperation>;
+  /** The same two for values in Variable Studios. */
+  readonly missingValues: ReadonlyArray<CadVariableChange>;
+  readonly outdatedValues: ReadonlyArray<CadVariableChange>;
   /** Anything else that makes it differ from what the draft says. */
   readonly doubts: ReadonlyArray<string>;
   /** A feature's id in this shape. Onshape gives an added feature another id than the draft's. */
@@ -107,8 +111,8 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
   if (batch && checked !== null) {
     const branch = yield* readShape({ _tag: "batch", batchId: batch.batchId });
     if (branch && versionOf(branch) === checked) {
-      const { operations } = batch.plan;
-      const has = (list: ReadonlyArray<CadOperation>, wanted: CadOperation) =>
+      const { operations, variableChanges = [] } = batch.plan;
+      const has = <A>(list: ReadonlyArray<A>, wanted: A) =>
         list.some((one) => sameJson(one, wanted));
       return {
         modelId: branch.modelId,
@@ -116,6 +120,8 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
         missing: draft.operations.filter((one) => !has(operations, one)),
         included: operations,
         outdated: operations.filter((one) => !has(draft.operations, one)),
+        missingValues: draft.variableChanges.filter((one) => !has(variableChanges, one)),
+        outdatedValues: variableChanges.filter((one) => !has(draft.variableChanges, one)),
         doubts: [...refused, ...branchDoubts(batch, manifest)],
         idInShape: (featureId) =>
           Object.entries(batch.featureIds).find(
@@ -134,6 +140,8 @@ export const latestShape = Effect.fn("cad.latestShape")(function* (
     missing: draft.operations,
     included: [],
     outdated: [],
+    missingValues: draft.variableChanges,
+    outdatedValues: [],
     doubts: [
       ...refused,
       ...(checked === null

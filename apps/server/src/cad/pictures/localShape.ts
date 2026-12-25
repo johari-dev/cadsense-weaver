@@ -2,6 +2,7 @@ import type {
   CadDraft,
   CadLocalResult,
   CadLocalStop,
+  CadOperation,
   OnshapeFeatureId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -38,7 +39,7 @@ const namesOf = ({ workingFeatures }: CadDraft) => {
 };
 
 /** A stop is never called the draft's mistake, because it can be this computer's limit. */
-const reasonOf = (draft: CadDraft, stop: CadLocalStop | null) => {
+export const reasonOf = (draft: CadDraft, stop: CadLocalStop | null) => {
   if (stop === null) return null;
   const at = stop.featureId === null ? "" : ` at ${namesOf(draft)(stop.featureId)}`;
   switch (stop.reason) {
@@ -74,6 +75,36 @@ const gapsOf = (draft: CadDraft, { features, stop }: CadLocalResult): ReadonlyAr
   ];
 };
 
+/** `draft` as this computer rebuilt it into `modelId`. */
+export const shapeFrom = (
+  draft: CadDraft,
+  result: CadLocalResult,
+  modelId: string,
+): LatestShape => {
+  const reason = reasonOf(draft, result.stop);
+  const absent = new Set(result.leftOut.map(({ featureId }) => featureId));
+  const isShown = (operation: CadOperation) =>
+    !absent.has(
+      operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId,
+    );
+  return {
+    modelId,
+    source: "local",
+    missing: draft.operations.filter((one) => !isShown(one)),
+    included: draft.operations.filter(isShown),
+    outdated: [],
+    // The rebuild starts from them.
+    missingValues: [],
+    outdatedValues: [],
+    doubts: [
+      ...refusedEdits(draft),
+      ...(reason === null ? [] : [reason]),
+      ...gapsOf(draft, result),
+    ],
+    idInShape: (featureId) => featureId,
+  };
+};
+
 /**
  * The draft as it is now, rebuilt on this computer. Never fails, because there is always the last
  * shape that Onshape built to show instead.
@@ -87,7 +118,7 @@ export const localShape = Effect.fn("cad.localShape")(
     const rebuilding = yield* Effect.forkDetach(rebuilds.rebuild({ threadId }));
     const result = yield* Fiber.join(rebuilding);
     const draft = yield* mirror.readDraft({ threadId });
-    const { draftRevision, leftOut, modelId } = result;
+    const { draftRevision, modelId } = result;
     if (draftRevision !== draft.revision)
       return none(
         "The draft was edited while this computer rebuilt it. Look again to see it.",
@@ -98,28 +129,7 @@ export const localShape = Effect.fn("cad.localShape")(
       return none(reason ?? "Rebuilt on this computer, the draft makes no solid part yet.", draft);
 
     yield* models.read({ threadId, source: { _tag: "local", draftRevision, modelId } });
-    const absent = new Set(leftOut.map(({ featureId }) => featureId));
-    const isShown = (operation: CadDraft["operations"][number]) =>
-      !absent.has(
-        operation._tag === "delete-feature" ? operation.featureId : operation.feature.featureId,
-      );
-    return {
-      reason,
-      draft,
-      shape: {
-        modelId,
-        source: "local",
-        missing: draft.operations.filter((one) => !isShown(one)),
-        included: draft.operations.filter(isShown),
-        outdated: [],
-        doubts: [
-          ...refusedEdits(draft),
-          ...(reason === null ? [] : [reason]),
-          ...gapsOf(draft, result),
-        ],
-        idInShape: (featureId) => featureId,
-      },
-    } satisfies LocalShape;
+    return { reason, draft, shape: shapeFrom(draft, result, modelId) } satisfies LocalShape;
   },
   Effect.timeoutOption(WAIT),
   Effect.map(
