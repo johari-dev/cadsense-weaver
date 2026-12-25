@@ -550,7 +550,10 @@ const make = Effect.gen(function* () {
   const loadShape: CadAssemblies["Service"]["loadShape"] = Effect.fn("CadAssemblies.loadShape")(
     function* ({ threadId, accountId, source }) {
       const { modelId } = yield* readShape(threadId, accountId, source).pipe(
-        Effect.catchTags({ LoadStopped: ({ error }) => Effect.fail(error) }),
+        Effect.catchTags({
+          LoadStopped: ({ error }) => Effect.fail(error),
+          SchemaError: storageFailed,
+        }),
       );
       if (modelId === null) return false;
       // Gone already only if the disk is full of others.

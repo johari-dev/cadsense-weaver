@@ -13,6 +13,7 @@ import {
   OnshapeElementId,
   OnshapeUnavailableError,
   OnshapeUserId,
+  OnshapeVersionId,
   OnshapeWorkspaceId,
   ThreadId,
 } from "@t3tools/contracts";
