@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import { untag } from "../src/runtime/Value.ts";
 import { amount, choice, circle, feature, flag, line, regionsOf, written } from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 import cover from "./recorded/ribbed-cover.json" with { type: "json" };
@@ -72,6 +73,24 @@ function between(a: Point, ra: number, b: Point, rb: number, r: number, corner: 
   );
 }
 
+let asked = 0;
+/** What `body` gives for a rebuild's context, read as strictly as a feature's pick. */
+const ask = (run: ReturnType<typeof rebuild>["run"], body: string) => {
+  const module = runtime.load(
+    `ribs/${asked++}.fs`,
+    `FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\nexport const it = function(context is Context) { return ${body}; };\n`,
+  );
+  const it = runtime.interpreter.topLevelValue(module, "it");
+  return Number(untag(runtime.interpreter.callFunction(it, [run.context])));
+};
+const found = (run: ReturnType<typeof rebuild>["run"], query: string) =>
+  ask(
+    run,
+    `size(evaluateQuery(context, mergeMaps(${query}, { "replayedPick" : "asked 1" }) as Query))`,
+  );
+const surfaceRadius = (run: ReturnType<typeof rebuild>["run"], face: string) =>
+  ask(run, `evSurfaceDefinition(context, { "face" : ${face} }).radius / millimeter`);
+
 describe("ribbed plates", () => {
   it("rounds the corner between two bosses exactly", () => {
     // A block with two bosses standing in it, as in a pocket: one corner is left between them.
@@ -111,6 +130,14 @@ describe("ribbed plates", () => {
         const edge = `qContainsPoint(${upright}, vector(${corner[0]}, ${corner[1]}, 3) * millimeter)`;
         const round = rebuild([...features, rounded(`${r} mm`, edge)]);
         expect(round.why, where).toBe("");
+        // A pick by shape finds the round as the cylinder it is, by its axis's way and radius too.
+        const made = 'qCreatedBy(makeId("Round"), EntityType.FACE)';
+        for (const pick of [
+          `qGeometry(${made}, GeometryType.CYLINDER)`,
+          `qFacesParallelToDirection(${made}, vector(0, 0, 1))`,
+        ])
+          expect(found(round.run, pick), where).toBe(1);
+        expect(surfaceRadius(round.run, made), where).toBeCloseTo(r, 3);
         const taken = sharp.volumes[0]! - round.volumes[0]!;
         // The kernel builds a round to 0.0001 mm.
         const wrong = Math.abs(taken / 6 - between(a, ra, b, rb, r, corner));
@@ -145,6 +172,42 @@ describe("ribbed plates", () => {
     expect(inPockets(run, "FACE")).toHaveLength(inPockets(sharp.run, "FACE").length + 101);
     expect(volumes.length).toBe(sharp.volumes.length);
     volumes.forEach((volume, i) => expect(volume).toBeLessThanOrEqual(sharp.volumes[i]!));
+  });
+
+  it("still knows a pocket's round for a cylinder once it's cut out of a plate", () => {
+    const x = (14.2 ** 2 + 18.4 ** 2 + 17 ** 2 - 12 ** 2) / (2 * Math.hypot(14.2, 18.4));
+    const h = Math.sqrt(17 ** 2 - x ** 2);
+    const [ux, uy] = [14.2, -18.4].map((c) => c / Math.hypot(14.2, 18.4)) as [number, number];
+    const corner: Point = [ux * x - uy * h, uy * x + ux * h];
+    const square = (by: number) =>
+      outline([
+        [corner[0] - 1, corner[1] - by],
+        [corner[0] + by, corner[1] - by],
+        [corner[0] + by, corner[1] + by],
+        [corner[0] - 1, corner[1] + by],
+      ]);
+    const { run, why } = rebuild([
+      sketch("Block_sketch", square(8)),
+      extrude("Block", "NEW", "6 mm"),
+      sketch("Bosses_sketch", [circle("a", [0, 0], 17), circle("b", [14.2, -18.4], 12)]),
+      extrude("Bosses", "REMOVE", "6 mm"),
+      rounded(
+        "1.6 mm",
+        `qContainsPoint(${upright}, vector(${corner[0]}, ${corner[1]}, 3) * millimeter)`,
+      ),
+      sketch("Plate_sketch", [circle("p", [0, 0], 60)]),
+      extrude("Plate", "NEW", "4 mm"),
+      feature("Cut", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Plate"), EntityType.BODY)'),
+        flag("keepTools", false),
+      ]),
+    ]);
+    expect(why).toBe("");
+    const faces = 'qOwnedByBody(qCreatedBy(makeId("Plate"), EntityType.BODY), EntityType.FACE)';
+    // The plate's rim, the walls along the two bosses, and the round between them.
+    expect(found(run, `qGeometry(${faces}, GeometryType.CYLINDER)`)).toBe(4);
   });
 
   it("doesn't round past something else in the corner", () => {
