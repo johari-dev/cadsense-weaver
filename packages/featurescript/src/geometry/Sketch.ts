@@ -324,6 +324,12 @@ export type SketchConstraint = {
   | { readonly type: "ANGLE"; readonly angle: number }
 );
 
+/** Why Onshape may not count all of a sketch's outline, or its faces alone, as made by the sketch. */
+export interface OutlineUnsure {
+  readonly all?: string;
+  readonly faces?: string;
+}
+
 /** An unsolved sketch: entities in plane coordinates and constraints, added to the context by `skSolve`. */
 export class Sketch {
   readonly id: readonly string[];
@@ -332,10 +338,14 @@ export class Sketch {
   /** Geometry outside the sketch its constraints refer to, held still while it solves. */
   readonly externals: SketchEntity[] = [];
   /**
-   * The edges of the face it's drawn on, by entity id. They cut its regions too, unless imprinting
-   * is off, but a region along one isn't the sketch's own (`qSketchRegion` leaves it out).
+   * The edges of the face it's drawn on, by entity id, unless imprinting is off. They cut its
+   * regions too, and are there when only points are drawn, or nothing: a pick of every vertex of the
+   * sketch finds the face's corners, as recorded. But a region along one isn't the sketch's own
+   * (`qSketchRegion` leaves it out).
    */
   readonly outline: ReadonlyMap<string, Shape>;
+  /** What isn't known about that outline, for picks of everything the sketch made (see `Origin`). */
+  readonly unsure: OutlineUnsure;
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
@@ -345,11 +355,12 @@ export class Sketch {
   constructor(
     id: readonly string[],
     plane: SketchPlane,
-    { outline, repeated }: Pick<Sketch, "outline" | "repeated">,
+    { outline, unsure, repeated }: Pick<Sketch, "outline" | "unsure" | "repeated">,
   ) {
     this.id = id;
     this.plane = plane;
     this.outline = outline;
+    this.unsure = unsure;
     this.repeated = repeated;
   }
 
@@ -698,7 +709,7 @@ export function addSketch(
   const bounding = curves.filter(({ entity }) => !entity.construction);
   const regions = sketchRegions(oc, sketch.plane, [
     ...bounding.map(({ edge }) => edge),
-    ...(bounding.length ? sketch.outline.values() : []),
+    ...sketch.outline.values(),
   ]);
   const drawn = addBodies(oc, state, wires).state;
   if (regions.faces.length === 0) return addBodies(oc, drawn, points).state;
@@ -748,6 +759,9 @@ export function addSketch(
             ? cutFrom(shape)
             : [...new Set(subShapes(oc, shape, "EDGE").flatMap(cutFrom))],
       ...(type === "FACE" && loopOf ? { loop: loopOf.get(shape) ?? null } : {}),
+      ...((unsure) => (unsure ? { unsure } : {}))(
+        sketch.unsure.all ?? (type === "FACE" ? sketch.unsure.faces : undefined),
+      ),
     }),
   };
   return addBodies(oc, drawn, [sheet, ...points]).state;

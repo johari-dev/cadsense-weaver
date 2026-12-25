@@ -656,7 +656,13 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       return env.unsupported(
         `Whether Onshape counts what ${name} split, ran on from, or was merged with in a part that cuts, as its own isn't known. Tell it apart by kind, direction or shape, starting from the part.`,
       );
-    return all((entity) => wanted(entity) && its(entity));
+    const found = all((entity) => wanted(entity) && its(entity));
+    const [why] = found.flatMap(({ id }) => env.state.origins.get(id)?.[0]?.unsure ?? []);
+    return why === undefined
+      ? found
+      : env.unsupported(
+          `${why} Pick what the sketch itself drew: qSketchRegion for its regions, or sketchEntityQuery for a line or point.`,
+        );
   };
 
   switch (type) {

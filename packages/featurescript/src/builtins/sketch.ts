@@ -205,7 +205,11 @@ export function ownerPlane(
 }
 
 /** The edges, by entity id, of the solid or surface face a sketch is drawn on; none on a plane. */
-function outlineOf(oc: Oc, model: ModelContext, on: readonly Entity[]): ReadonlyMap<string, Shape> {
+function outlineOf(
+  oc: Oc,
+  model: ModelContext,
+  on: readonly Entity[],
+): Pick<Sketch, "outline" | "unsure"> {
   const outline = new Map<string, Shape>();
   for (const face of on) {
     if (face.type !== "FACE" || face.construction) continue;
@@ -215,7 +219,18 @@ function outlineOf(oc: Oc, model: ModelContext, on: readonly Entity[]): Readonly
       if (entity.type === "EDGE" && entity.body === face.body && edges.has(entity.shape))
         outline.set(entity.id, entity.shape);
   }
-  return outline;
+  const faces = on.filter(({ type, construction }) => type === "FACE" && !construction);
+  const unsure = faces.some(({ sketch }) => sketch !== null)
+    ? {
+        all: "Whether Onshape draws the outline of another sketch's region into a sketch isn't known.",
+      }
+    : faces.some(({ shape }) => subShapes(oc, shape, "WIRE").length > 1)
+      ? {
+          faces:
+            "Whether Onshape fills the holes of the face a sketch is on with regions isn't known.",
+        }
+      : {};
+  return { outline, unsure };
 }
 
 /** Planes that are the same plane, whichever way their normals and axes point. */
@@ -432,20 +447,20 @@ export const SKETCH_BUILTINS = {
     model.noteStart(id);
     const drawnOn = sketchPlane(call, plane);
     const on = definition.getField("planeReference");
-    const outline =
+    const drawnInto =
       on !== undefined && untag(definition.getField("disableImprinting")) !== true
         ? outlineOf(oc, model, resolve(call, model, oc, on))
-        : new Map<string, Shape>();
+        : { outline: new Map<string, Shape>(), unsure: {} };
     // A feature pattern draws its repeats on the original's plane, for this to move into place.
     const given = definition.getField("transform");
     const repeated = given !== undefined && model.patternInstances.length > 0;
     const move = repeated ? toTrsf(call, oc, given) : null;
-    if (move && (move.IsNegative() || outline.size))
+    if (move && (move.IsNegative() || drawnInto.outline.size))
       return call.unsupported(
         "Repeating a sketch in a mirror, or one drawn on a part's face, is not supported locally yet.",
       );
     const sketch = new Sketch(idOf(id), move ? movedPlane(oc, move, drawnOn) : drawnOn, {
-      outline,
+      ...drawnInto,
       repeated,
     });
     return new FsBuiltin<SketchHandle>({ sketch, model });
