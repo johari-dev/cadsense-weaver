@@ -8,6 +8,7 @@ import {
   CadLocalResult,
   type CadOperation,
   CadRequestError,
+  type CadShapeCheck,
   OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -1375,7 +1376,9 @@ it.live("R2 R3 a value that cannot be worked out is named, and no feature is bla
 );
 
 /** The draft as it is now, sent, with what this computer builds of `parts` as Onshape's answer. */
-const sendNow = Effect.fn("sendNow")(function* (world: Effect.Success<ReturnType<typeof startWorld>>) {
+const sendNow = Effect.fn("sendNow")(function* (
+  world: Effect.Success<ReturnType<typeof startWorld>>,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const draft = yield* world.mirror.readDraft({ threadId: mine });
@@ -1441,7 +1444,9 @@ it.live("S2 nothing is called the same that was not compared", () =>
         [mine, bracket],
         [other, plate],
       ]);
-      const why = (reason: string) => ({ _tag: "not-compared", reason });
+      const why = (
+        reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
+      ): CadShapeCheck => ({ _tag: "not-compared", reason });
       yield* world.edit(mine, [thickness("20 mm")]);
       yield* world.rebuild();
       const { answer, compare, file } = yield* sendNow(world);
@@ -1526,7 +1531,9 @@ it.live("S9 a comparison that never ends is ended, and the preview goes on", () 
         _tag: "not-compared",
         reason: "out-of-time",
       });
-      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: OnshapeFeatureId.make("stuck") }]);
+      yield* world.edit(mine, [
+        { _tag: "delete-feature", featureId: OnshapeFeatureId.make("stuck") },
+      ]);
       assert.isNull((yield* world.rebuild()).stop);
     }),
   ),

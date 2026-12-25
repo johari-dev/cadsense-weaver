@@ -160,6 +160,7 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
             rebuildMilestone: () => Effect.die("Looking shows the draft, never a milestone."),
+            compareSent: () => Effect.die("Looking compares nothing."),
             rebuild: () =>
               Effect.suspend(() => {
                 world.rebuilds += 1;

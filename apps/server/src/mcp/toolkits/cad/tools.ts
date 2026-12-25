@@ -2,6 +2,7 @@ import { CadMilestoneName, NonNegativeInt, OrchestratorMcpFailure } from "@t3too
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
+import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -15,6 +16,7 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     CadMirror.CadMirror,
     CadLocalRebuilds.CadLocalRebuilds,
+    CadBatches.CadBatches,
   ],
 };
 
@@ -131,12 +133,14 @@ const CadEditTool = Tool.make("cad_edit", {
 const CadCheckTool = Tool.make("cad_check", {
   ...shared,
   description:
-    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, sketch dimensions that point the wrong way, and `rebuilt`: how a rebuild on this computer went, and where it stopped. Run it after each step of your work and fix what it finds. This computer cannot build everything Onshape can, and only Onshape decides, after the user applies or sends it. When you are done, summarize the changes, say what was not rebuilt here, and say the user can click Apply, or Send to Onshape for a new part. Only the user can apply, so never say a change is applied, or that Onshape rebuilt it.",
+    "Check the draft without Onshape: required inputs, expressions, references, features that use a deleted one, sketch dimensions that point the wrong way, and `rebuilt`: how a rebuild on this computer went, and where it stopped. `sent` says whether Onshape built the same shape of what the user sent last, and where it differs. Run it after each step of your work and fix what it finds. This computer cannot build everything Onshape can, and only Onshape decides, after the user applies or sends it. When you are done, summarize the changes, say what was not rebuilt here, and say the user can click Apply, or Send to Onshape for a new part. Only the user can apply, so never say a change is applied, or that Onshape rebuilt it.",
   success: Schema.Struct({
     revision: NonNegativeInt,
     changes: Lines,
     problems: Problems,
     rebuilt: Lines,
+    /** Absent when nothing that was sent waits for a merge. */
+    sent: Schema.optional(Lines),
     notChecked: Lines,
   }),
 })

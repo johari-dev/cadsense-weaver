@@ -576,17 +576,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     );
 
-  const notCompared = (reason: Extract<CadShapeCheck, { _tag: "not-compared" }>["reason"]) =>
-    ({ _tag: "not-compared", reason }) satisfies CadShapeCheck;
+  const notCompared = (
+    reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
+  ): CadShapeCheck => ({ _tag: "not-compared", reason });
 
-  const compareSent: CadLocalRebuilds["Service"]["compareSent"] = ({
-    threadId,
-    base: sentFrom,
-    draft: sent,
-    isOnNewerMain,
-    onshape,
-  }) =>
-    Effect.gen(function* () {
+  const compareSent: CadLocalRebuilds["Service"]["compareSent"] = Effect.fn(
+    "CadLocalRebuilds.compareSent",
+  )(
+    function* ({ threadId, base: sentFrom, draft: sent, isOnNewerMain, onshape }) {
       const now = yield* mirror.readDraft({ threadId });
       const source = now.manifest?.source ?? null;
       if (
@@ -623,23 +620,22 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       return (
         (comparison.result === "differs" && comparison.places) || notCompared("not-built-here")
       );
-    }).pipe(
-      Effect.timeoutOrElse({
-        duration: COMPARE_TIMEOUT,
-        orElse: () => Effect.succeed(notCompared("out-of-time")),
-      }),
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.catchCauseIf(
-        (cause) => !Cause.hasInterruptsOnly(cause),
-        (cause) =>
-          Effect.logWarning("Could not compare what Onshape built with the draft.", { cause }).pipe(
-            Effect.as(notCompared("not-built-here")),
-          ),
-      ),
-      // Only interruption is left, but its type still names the errors handled above.
-      Effect.orDie,
-      Effect.withSpan("CadLocalRebuilds.compareSent"),
-    );
+    },
+    Effect.timeoutOrElse({
+      duration: COMPARE_TIMEOUT,
+      orElse: () => Effect.succeed(notCompared("out-of-time")),
+    }),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      (cause) =>
+        Effect.logWarning("Could not compare what Onshape built with the draft.", { cause }).pipe(
+          Effect.as(notCompared("not-built-here")),
+        ),
+    ),
+    // Only interruption is left, but its type still names the errors handled above.
+    Effect.orDie,
+  );
 
   return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent });
 });

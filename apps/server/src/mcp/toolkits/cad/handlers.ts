@@ -18,6 +18,7 @@ import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { rebuildLines } from "./rebuilt.ts";
+import { sentLines } from "./sent.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -295,7 +296,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     Effect.gen(function* () {
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
+      const sent = yield* sentLines(yield* threadId, draft);
       return {
+        ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,
         changes: bounded(changeLines(draft)),
         problems: boundedProblems(problems),

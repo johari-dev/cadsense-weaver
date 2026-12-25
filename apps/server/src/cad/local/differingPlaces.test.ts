@@ -140,7 +140,11 @@ const inMillimeters = ({ min, max }: CadShapePlace) => ({
 });
 
 it("names the corners that a plate has lost to bores nobody meant to be there", async () => {
-  const plate = [...PLATE, rounded("plate", 8), ...extruded("bore", [circle("c", [0, 0], 28.6)], 6, "REMOVE")];
+  const plate = [
+    ...PLATE,
+    rounded("plate", 8),
+    ...extruded("bore", [circle("c", [0, 0], 28.6)], 6, "REMOVE"),
+  ];
   // Where each rounding begins and ends, as Onshape took the outline's own points for hole points.
   const ends = [-1, 1].flatMap((x) =>
     [-1, 1].flatMap((y): ReadonlyArray<Point> => [
@@ -195,7 +199,10 @@ it("says how far a hole is off, and where it was", async () => {
     byX.map(({ material }) => material),
     ["less", "more"],
   );
-  assert.deepEqual(byX.map((one) => inMillimeters(one).middle[0]), [-40, 20]);
+  assert.deepEqual(
+    byX.map((one) => inMillimeters(one).middle[0]),
+    [-40, 20],
+  );
 });
 
 it("finds what became of several parts, and leaves the others out", async () => {
@@ -211,15 +218,16 @@ it("finds what became of several parts, and leaves the others out", async () => 
   assert.deepEqual(gone.parts, { here: 3, onshape: 2 });
   assert.deepEqual([gone.material, gone.middle, gone.faceIds.length], ["less", [35, 5, 5], 0]);
 
-  const added = only(
-    placesOf(await shapeOf(...block("a", 0), ...block("c", 60)), here),
-  );
+  const added = only(placesOf(await shapeOf(...block("a", 0), ...block("c", 60)), here));
   assert.deepEqual([added.material, added.middle, added.faceIds.length], ["more", [35, 5, 5], 6]);
 
   const taller = only(
     placesOf(here, await shapeOf(...block("a", 0), ...block("b", 30, 12), ...block("c", 60))),
   );
-  assert.deepEqual([taller.material, taller.middle, taller.size], ["more", [35, 5, 11], [10, 10, 2]]);
+  assert.deepEqual(
+    [taller.material, taller.middle, taller.size],
+    ["more", [35, 5, 11], [10, 10, 2]],
+  );
 
   // A slot right through makes two parts of one.
   const slot = extruded("slot", box("slot", [33, -5], [35, 15]), 10, "REMOVE");
