@@ -2,7 +2,6 @@ import {
   type CadDraft,
   type CadLocalError,
   type CadMilestone,
-  CadMilestoneName,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -21,14 +20,17 @@ import { reasonOf, shapeFrom } from "./localShape.ts";
 const WAIT = "40 seconds";
 const MAX_LISTED = 20;
 
+/** For agents. One that Weaver kept by itself has the name that the panel shows for it in English. */
+export const milestoneName = ({ name }: CadMilestone) => name ?? "Before going back";
+
 export class MilestoneNotFound extends Schema.TaggedError<MilestoneNotFound>()(
   "MilestoneNotFound",
-  { wanted: Schema.String, saved: Schema.Array(CadMilestoneName) },
+  { wanted: Schema.String, saved: Schema.Array(Schema.String) },
 ) {
   override get message() {
     const latest = this.saved.slice(-MAX_LISTED);
     return this.saved.length === 0
-      ? `There is no milestone "${this.wanted}": none with a name is saved in this thread.`
+      ? `There is no milestone "${this.wanted}": none is saved in this thread.`
       : `There is no milestone "${this.wanted}". Saved, latest last: ${latest.map((one) => `"${one}"`).join(", ")}.`;
   }
 }
@@ -59,11 +61,11 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
     yield* Stream.runHead(mirror.milestones({ threadId })),
     (): ReadonlyArray<CadMilestone> => [],
   );
-  const milestone = saved.findLast((one) => one.name === name.trim());
+  const milestone = saved.findLast((one) => milestoneName(one) === name.trim());
   if (milestone === undefined)
     return yield* new MilestoneNotFound({
       wanted: name,
-      saved: saved.flatMap((one) => one.name ?? []),
+      saved: saved.map(milestoneName),
     });
 
   const input = { threadId, milestoneId: milestone.milestoneId };
