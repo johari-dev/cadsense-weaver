@@ -20,6 +20,7 @@ import {
   createCadModelStore,
   type OpenCadModel,
 } from "./cadModelStore";
+import { followClayView } from "../clayView";
 import { createCadStills } from "./cadStills";
 import { CadServerLostError, downloadModel } from "./downloadModel";
 
@@ -48,7 +49,11 @@ const stills = createCadStills();
 void stills.warmUp();
 
 const cadModels = createCadModelStore({
-  createViewer: async () => (await import("../viewer/cadViewer")).createCadViewer(),
+  createViewer: async () => {
+    const viewer = (await import("../viewer/cadViewer")).createCadViewer();
+    followClayView(viewer);
+    return viewer;
+  },
   readModel: async ({ environmentId, threadId }, source, signal) => {
     while (true) {
       const quiet = { reportFailure: false };

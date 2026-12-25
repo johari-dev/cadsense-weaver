@@ -95,6 +95,12 @@ const float = (value: number) => value.toFixed(6);
 const lighting = (look: CadLook) => /* glsl */ `
 struct Material { vec3 color; float metalness; float roughness; };
 ${look.shader}
+/** Whether every part is drawn as if it were made of clay. */
+uniform bool clay;
+Material materialOf(vec3 partColor) {
+  if (clay) return Material(${color(look.clay.color)}, 0.0, ${float(look.clay.roughness)});
+  return surface(toLinear(partColor));
+}
 /** How dark a part's own color is, whatever light falls on it, and that there is a part. */
 vec2 darknessOf(Material m) {
   vec3 own = toSrgb(m.color);
@@ -211,7 +217,7 @@ layout(location = 0) out vec4 result;
 layout(location = 1) out vec2 darkness;
 void main() {
   clipped();
-  Material material = highlighted(surface(toLinear(base.rgb)), state);
+  Material material = highlighted(materialOf(base.rgb), state);
   darkness = darknessOf(material);
   vec3 n = normalize(facing), v = normalize(eye - world);
   if (dot(n, v) < 0.0) n = -n;
@@ -287,7 +293,7 @@ uniform vec3 normal;
 layout(location = 0) out vec4 result;
 layout(location = 1) out vec2 darkness;
 void main() {
-  Material material = highlighted(surface(toLinear(base.rgb)), state);
+  Material material = highlighted(materialOf(base.rgb), state);
   material = tinted(material, ${color(look.section.color)}, ${float(look.section.mix)});
   darkness = darknessOf(material);
   result = faded(dithered(lit(material, world, normal, normalize(eye - world)), base.a), state);

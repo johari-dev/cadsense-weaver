@@ -90,6 +90,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
+  const historySince =
+    useEnvironmentQuery(localCopy.data?.copy ? cadEnvironment.draft(target) : null).data
+      ?.historySince ?? null;
   const pieces = useEnvironmentQuery(
     assembly === null ? null : cadEnvironment.assemblyPieces(target),
   ).data;
@@ -242,7 +245,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
-    const rebuild = rebuildQuery.data;
+    /** Not of changes that a sync has discarded, whose result can stay until the next one is done. */
+    const isOfDraft = (made: CadLocalResult | null | undefined) =>
+      made != null && (historySince === null || made.draftRevision >= historySince);
+    const rebuild = rebuildQuery.data && {
+      ...rebuildQuery.data,
+      result: isOfDraft(rebuildQuery.data.result) ? rebuildQuery.data.result : null,
+    };
     const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
@@ -260,7 +269,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
       synced: true,
-      local: hasChanges && rebuild !== null && rebuild.result !== null,
+      // Also once the last change was taken back, or while the next rebuild has nothing yet after a sync.
+      local: isOfDraft(held?.result),
       batch: hasBranch,
       // Nothing on it is in use for longer than a click, because there is nothing to edit.
       milestone: false,
@@ -686,7 +696,9 @@ function OpenedPartStudio(props: {
     onScreen?.source._tag === "synced" &&
     (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
       onScreen.source.base?.microversionId !== copy?.onshape?.source.microversionId);
-  const labelled = (props.hasRow || !isCurrent) && !isOlderSync ? onScreen : null;
+  // One from this computer is always named: without changes there is no row, and it can still be held.
+  const isNamed = props.hasRow || !isCurrent || onScreen?.source._tag === "local";
+  const labelled = isNamed && !isOlderSync ? onScreen : null;
   const from = copy?.onshape?.source;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";

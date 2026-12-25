@@ -74,6 +74,8 @@ export interface CadScene {
   readonly camera: CadCamera;
   readonly explode: number;
   readonly section: CadSection | null;
+  /** Whether all parts look the same, apart from what highlights say. */
+  readonly clay: boolean;
   readonly highlights: CadHighlights;
 }
 
@@ -954,7 +956,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
    */
   function look(
     model: CadGpuModel,
-    { camera, explode, section }: Omit<CadScene, "highlights">,
+    { camera, explode, section }: Omit<CadScene, "highlights" | "clay">,
     { width, height }: { width: number; height: number },
     rows: ReadonlyArray<{ y: number; from: number; to: number }>,
   ) {
@@ -1106,7 +1108,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   /** Draws one frame. The size is in device pixels, `ratio` of them per CSS pixel. */
   function draw(
     model: CadGpuModel,
-    { camera, explode, section, highlights }: CadScene,
+    { camera, explode, section, clay, highlights }: CadScene,
     { width, height, ratio }: { width: number; height: number; ratio: number },
   ) {
     if (targets?.width !== width || targets.height !== height) {
@@ -1155,6 +1157,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
     gl.uniformMatrix4fv(surface("shadowMatrix"), false, shadows.matrix);
     bindTexture(0, shadows.shadowMap, surface("shadowMap"));
     gl.uniform1f(surface("faceState"), 0);
+    gl.uniform1i(surface("clay"), Number(clay));
     const { states } = highlighted;
     if (!showsCut(section, eye)) cut = null;
     else if (cut?.section !== section || cut.states !== states)
@@ -1167,6 +1170,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       const at = use("cut");
       gl.uniform3f(at("eye"), ...eye);
       gl.uniform3f(at("normal"), ...section.normal);
+      gl.uniform1i(at("clay"), Number(clay));
       gl.uniformMatrix4fv(at("shadowMatrix"), false, shadowMatrix);
       bindTexture(0, shadowMap, at("shadowMap"));
       drawCut(model, cut[which], section, ["depth", "cut"], cut[which].plane.origin, matrix);
@@ -1348,6 +1352,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
         camera: { target: [0, 0, 0], azimuth: 0, elevation: 1, distance: 3 },
         explode: 0,
         section: { normal: [1, 0, 0], offset: 0.5 },
+        clay: false,
         highlights: {
           ...NO_HIGHLIGHTS,
           selected: [{ kind: "edge", part: 0, index: 0 }],
