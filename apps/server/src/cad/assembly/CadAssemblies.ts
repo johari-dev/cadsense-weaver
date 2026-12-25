@@ -287,7 +287,9 @@ const make = Effect.gen(function* () {
             Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
             Effect.tapError((error) =>
               Effect.sync(() => {
-                if (error._tag !== "OnshapeTooLargeError") ended.push(error);
+                // The lines can also be worked out from the faces.
+                const isExtra = call.path.endsWith("/tessellatededges");
+                if (error._tag !== "OnshapeTooLargeError" && !isExtra) ended.push(error);
               }),
             ),
           ),
@@ -309,11 +311,11 @@ const make = Effect.gen(function* () {
     const kept = yield* knownShape(threadId, source);
     if (kept !== null) return kept;
     const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
-    if (geometry === null) return { state: "empty", modelId: null } satisfies Shape;
+    if (geometry.shape === null) return { state: "empty", modelId: null } satisfies Shape;
     return yield* Effect.gen(function* () {
       const known = yield* knownShape(threadId, source);
       if (known !== null) return known;
-      const modelId = yield* models.saveShape({ threadId, ...geometry });
+      const modelId = yield* models.saveShape({ threadId, ...geometry.shape });
       if (modelId === null) return { state: "empty", modelId } satisfies Shape;
       const filePath = yield* fileOf("shapes", keyOf(source));
       yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));

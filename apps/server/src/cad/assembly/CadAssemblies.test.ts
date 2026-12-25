@@ -93,6 +93,8 @@ const makeOnshape = () => {
     before: (_path: string): Effect.Effect<void> => Effect.void,
     fails: (_path: string): OnshapeError | null => null,
     status: (_path: string): number => 200,
+    /** Tabs that Onshape has no level of detail ready of, as of a large imported one. */
+    unprepared: [] as ReadonlyArray<string>,
   };
   const definition = (tab: string) => {
     const instances = onshape.assemblies[tab]!.map((piece) => ({
@@ -139,6 +141,13 @@ const makeOnshape = () => {
         yield* onshape.before(path);
         const error = onshape.fails(path);
         if (error) return yield* error;
+        const isLevel = call.query?.["precomputedLevelOfDetail"] !== undefined;
+        if (isLevel && onshape.unprepared.some((tab) => path.includes(`/e/${tab}/`)))
+          return {
+            status: 404,
+            headers: {},
+            body: { message: "Could not find requested precomputed level of detail." },
+          };
         const status = onshape.status(path);
         return { status, headers: {}, ...(status === 200 ? answer(path) : { body: {} }) };
       }),
@@ -412,6 +421,25 @@ robotTest("R4.3 says once that Onshape does not answer, after trying again", (wo
       shapes: ["ready", "ready", "ready"],
       stoppedBy: null,
     });
+  }),
+);
+
+robotTest("R2.10 draws a tab that lacks a level, and waits for no edges for long", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.unprepared = [PLATE];
+    onshape.before = (path) =>
+      path.endsWith(`/e/${ARM}/tessellatededges`) ? Effect.never : Effect.void;
+    onshape.fails = (path) =>
+      path.endsWith(`/e/${MOTOR}/tessellatededges`)
+        ? new OnshapeUnavailableError({ maybeSent: true })
+        : null;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const status = yield* passTime(settled(assemblies));
+    assert.deepInclude(status, { shapes: ["ready", "ready", "ready"], stoppedBy: null });
+    assert.deepEqual(status.robot?.missing, []);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
   }),
 );
 

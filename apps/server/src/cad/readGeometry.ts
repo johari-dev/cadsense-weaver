@@ -2,10 +2,12 @@ import {
   CadColor,
   type CadShapeSource,
   type OnshapeCall,
+  type OnshapeTooLargeError,
   OnshapeUnavailableError,
   type OnshapeUserId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -40,8 +42,33 @@ export const readBytes = Effect.fnUntraced(function* (
 });
 
 /**
- * The shapes of one Part Studio as Onshape has them, unparsed, for `CadModels`. Null when Onshape has
- * nothing to draw. A part from another document can only be read at its version.
+ * How finely round faces are cut into flat ones, best first. Onshape has the named levels ready, though not
+ * all of them for every tab: a large imported one can lack FINE for good. By tolerance it works them out
+ * for any tab: at most 0.15 rad between two flat ones, and 0.1 mm off the true face.
+ */
+const DETAILS = [
+  { precomputedLevelOfDetail: "FINE" },
+  { angleTolerance: "0.15", chordTolerance: "0.0001" },
+  { precomputedLevelOfDetail: "MEDIUM" },
+  { precomputedLevelOfDetail: "COARSE" },
+] as const;
+/** After the faces are here. Without the edges, lines are worked out from the faces. */
+const EDGES_WAIT = "10 seconds";
+
+type Detail = (typeof DETAILS)[number];
+
+const withoutEdges = (cause: OnshapeUnavailableError | OnshapeTooLargeError) =>
+  Effect.logWarning("Onshape did not give the edges.", { cause }).pipe(Effect.as(null));
+
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ message: Schema.String }));
+/** Onshape's words for a tab that lacks one level. The same status also means that there is nothing. */
+const lacksLevel = (body: unknown) =>
+  Option.exists(decodeRefusal(body), ({ message }) => message.includes("level of detail"));
+
+/**
+ * The shapes of one Part Studio as Onshape has them, unparsed, for `CadModels`. `shape` is null when Onshape
+ * has nothing to draw, and `partsWithoutShape` is how many parts it lists all the same. `edgesJson` is null
+ * when Onshape did not give the edges in time. A part from another document can only be read at its version.
  */
 export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   readonly bridge: OnshapeBridge["Service"];
@@ -55,36 +82,51 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   const configured = configuration === "default" ? {} : { configuration };
   const call = { route: "read", method: "GET", accountId } as const;
 
-  /** Faces and edges always share a level of detail. Otherwise the edges drift off the faces. */
-  const shapesAt = (detail: "FINE" | "MEDIUM") =>
-    Effect.all(
-      {
-        facesGlb: readBytes(bridge, {
-          ...call,
-          path: `/partstudios/${tab}/gltf`,
-          accept: "model/gltf-binary",
-          query: {
-            precomputedLevelOfDetail: detail,
-            outputSeparateFaceNodes: "true",
-            outputFaceAppearances: "true",
-            ...configured,
-          },
-        }),
-        edgesJson: readBytes(bridge, {
-          ...call,
-          path: `/partstudios/${tab}/tessellatededges`,
-          accept: "application/json",
-          query: { precomputedLevelOfDetail: detail, ...configured },
-        }),
+  const readFaces = Effect.fnUntraced(function* (detail: Detail) {
+    const { status, body, bytes } = yield* bridge.call({
+      ...call,
+      path: `/partstudios/${tab}/gltf`,
+      accept: "model/gltf-binary",
+      query: {
+        ...detail,
+        outputSeparateFaceNodes: "true",
+        outputFaceAppearances: "true",
+        ...configured,
       },
-      { concurrency: 2 },
+    });
+    if (status === 404 && lacksLevel(body)) return "no such level" as const;
+    if (status === 400 || status === 404 || bytes?.length === 0) return "nothing" as const;
+    if (bytes !== undefined) return bytes;
+    return yield* new OnshapeUnavailableError({ maybeSent: true });
+  });
+  const readEdges = (detail: Detail) =>
+    readBytes(bridge, {
+      ...call,
+      path: `/partstudios/${tab}/tessellatededges`,
+      accept: "application/json",
+      query: { ...detail, ...configured },
+    }).pipe(
+      // Worth having, not worth waiting or failing for: the faces have lines too.
+      Effect.catchTags({
+        OnshapeUnavailableError: withoutEdges,
+        OnshapeTooLargeError: withoutEdges,
+      }),
     );
+  /** Both at the same detail. Otherwise the edges drift off the faces. */
+  const readBoth = Effect.fnUntraced(function* (detail: Detail) {
+    // A tab that is too large for the best level is also one whose edges take minutes.
+    const edges = detail === DETAILS[0] ? yield* Effect.forkScoped(readEdges(detail)) : null;
+    const facesGlb = yield* readFaces(detail);
+    if (typeof facesGlb === "string") return facesGlb;
+    const inTime = edges && (yield* Fiber.join(edges).pipe(Effect.timeoutOption(EDGES_WAIT)));
+    return { facesGlb, edgesJson: inTime && Option.getOrNull(inTime) };
+  }, Effect.scoped);
 
   /**
    * What the parts list adds to the shapes. Worth having, not worth failing for: a part without a color
    * is drawn gray, and one that is not known to be a solid is cut open without an inside.
    */
-  const partDetails = bridge
+  const listParts = bridge
     .call({
       ...call,
       path: `/parts/${tab}`,
@@ -106,33 +148,44 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
         ),
         solidParts: new Map(
           parts.flatMap((part) =>
-            Option.toArray(decodePartBody(part)).map(
-              ({ partId, bodyType }) => [partId, bodyType === "solid"] as const,
-            ),
+            Option.toArray(decodePartBody(part))
+              // A curve has no faces, so nothing is missing without its shape.
+              .filter(({ bodyType }) => bodyType !== "wire")
+              .map(({ partId, bodyType }) => [partId, bodyType === "solid"] as const),
           ),
         ),
       })),
-      Effect.catch((cause) =>
-        Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
-          Effect.as({
-            partColors: new Map<string, CadColor>(),
-            solidParts: new Map<string, boolean>(),
-          }),
-        ),
-      ),
     );
-
-  const { facesGlb, edgesJson } = yield* shapesAt("FINE").pipe(
-    Effect.catchTags({ OnshapeTooLargeError: () => shapesAt("MEDIUM") }),
-  );
-  if (facesGlb === null) {
-    yield* Effect.logWarning("Onshape gave no model for a Part Studio.");
-    return null;
-  }
-  return {
-    facesGlb,
-    // Only the faces can say that there are no parts. With parts, missing edges are an error.
-    edgesJson: edgesJson ?? new Uint8Array(),
-    ...(yield* partDetails),
+  const noDetails = {
+    partColors: new Map<string, CadColor>(),
+    solidParts: new Map<string, boolean>(),
   };
+  const unlisted = (cause: unknown) =>
+    Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(Effect.as(noDetails));
+
+  let tooLarge: OnshapeTooLargeError | null = null;
+  for (const detail of DETAILS) {
+    const answer = yield* readBoth(detail).pipe(
+      Effect.catchTags({ OnshapeTooLargeError: (error) => Effect.succeed(error) }),
+    );
+    if (answer === "no such level") continue;
+    if (answer === "nothing") {
+      tooLarge = null;
+      break;
+    }
+    if ("facesGlb" in answer) {
+      const details = yield* listParts.pipe(Effect.catch(unlisted));
+      return { shape: { ...answer, ...details }, partsWithoutShape: 0 };
+    }
+    tooLarge = answer;
+  }
+  if (tooLarge !== null) return yield* tooLarge;
+  // Whether something is missing depends on the list, so without it nobody could tell.
+  const { solidParts } = yield* listParts.pipe(Effect.catchTags({ SchemaError: unlisted }));
+  if (solidParts.size > 0)
+    yield* Effect.logWarning("Onshape lists parts, and has no shape for them.", {
+      elementId,
+      parts: solidParts.size,
+    });
+  return { shape: null, partsWithoutShape: solidParts.size };
 });

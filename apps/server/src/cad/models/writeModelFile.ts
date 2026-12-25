@@ -15,7 +15,7 @@ import {
   type Shape,
   vectorAt,
 } from "./meshMatching.ts";
-import type { TessellatedBody, TessellatedEdges } from "./readTessellation.ts";
+import { edgesFromFaces, type TessellatedBody, type TessellatedEdges } from "./readTessellation.ts";
 
 /** For a part whose color Onshape chose and we were not told. */
 const DEFAULT_COLOR: CadColor = [184, 184, 184, 255];
@@ -147,7 +147,10 @@ export interface ModelDetails {
   readonly faceFeatureIds: Readonly<Record<string, ReadonlyArray<OnshapeFeatureId>>>;
 }
 
-/** Builds the file described in `cadModel.ts` from one Part Studio at one microversion. */
+/**
+ * Builds the file described in `cadModel.ts` from one Part Studio at one microversion. The lines of a body
+ * that is not in `edges` are worked out from its faces.
+ */
 export function writeModelFile(
   bodies: ReadonlyArray<TessellatedBody>,
   edges: ReadonlyMap<string, TessellatedEdges>,
@@ -161,7 +164,7 @@ export function writeModelFile(
   // Onshape lists the same bodies in another order each time. Sorted, the same model is always the
   // same file, which is what tells clients that nothing changed.
   for (const body of bodies.toSorted((a, b) => (a.id < b.id ? -1 : 1))) {
-    const bodyEdges = edges.get(body.id) ?? { ids: [], points: [], ends: [] };
+    const bodyEdges = edges.get(body.id) ?? edgesFromFaces(body);
     const shape = shapeOf(body, bodyEdges);
     bounds = grow(bounds, shape.points);
 

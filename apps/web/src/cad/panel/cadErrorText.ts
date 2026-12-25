@@ -56,6 +56,10 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       );
     case "no-such-part":
       return resolve(msg("This link leads to no solid part."));
+    case "no-shape":
+      return resolve(
+        msg("Onshape lists this part and gave no shape for it. Trying again later can help."),
+      );
     case "too-many-parts":
       return resolve(msg("Too many parts are loaded already. Remove some first."));
     case "assembly-elsewhere":
