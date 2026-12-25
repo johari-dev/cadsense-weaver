@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 
 import { stopZygotesBeforeExit } from "./DesktopExitChildren.ts";
 
@@ -19,6 +20,10 @@ describe.runIf(NodeFS.existsSync("/proc/self/task"))("stopChildProcessesBeforeEx
     const spawnTitled = async (title: string) => {
       const child = NodeChildProcess.spawn("sleep", ["60"], { argv0: title, stdio: "ignore" });
       await new Promise((resolve) => child.once("spawn", resolve));
+      // Node says so shortly before the title can be read, and a zygote is known by its title.
+      await vi.waitFor(() =>
+        assert.include(NodeFS.readFileSync(`/proc/${child.pid}/cmdline`, "utf8"), title),
+      );
       return child;
     };
     // Chromium rewrites a zygote's argv into one space-separated title.
