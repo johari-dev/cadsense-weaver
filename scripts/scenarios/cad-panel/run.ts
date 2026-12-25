@@ -142,6 +142,8 @@ const button = (name: string | RegExp, inside: Page | Locator = panel()) =>
 const dialog = () => running.page.getByRole("alertdialog");
 const card = (title: string) => panel().getByRole("region", { name: title, exact: true });
 /** The model on screen is live once this gives it an answer for a click. */
+/** What the card is called when Onshape built something else than the preview. */
+const ANOTHER_SHAPE = "Onshape's shape is different";
 const sees = (text: string | RegExp) => panel().getByText(text).first().waitFor();
 
 const signIn = async () => {
@@ -203,6 +205,7 @@ const removeBranches = (document: typeof onshape.fake) => {
 const openBracket = async (title: string, featureCount = 14) => {
   onshape.fake.clearInterference();
   onshape.sealHoles(false);
+  onshape.addHole(false);
   onshape.refuseScripts(false);
   onshape.sitDown("ada");
   removeBranches(onshape.fake);
@@ -568,7 +571,8 @@ chapter("A new hole", async () => {
   await step("The same hole, sealed inside the part, is named before the merge", async (page) => {
     onshape.sealHoles(true);
     await apply();
-    await readyAndChecked(page);
+    await card(ANOTHER_SHAPE).waitFor();
+    await seesLiveModel(page);
     await sees(WARNING);
     const said = await panel().getByText(WARNING).first().innerText();
     return [said, check("It names the hole", said.includes("Hole 1"), true)];
@@ -582,6 +586,65 @@ chapter("A new hole", async () => {
     await card("Ready to merge").waitFor();
     await sees("Weaver could not check where the new holes landed");
     return [check("Warnings", await panel().getByText(WARNING).count(), 0)];
+  });
+});
+
+chapter("Onshape builds something else", async () => {
+  /** How much of the model is marked, in pixels. Nothing else in the panel's middle is orange. */
+  const orangeOnModel = async (page: Page) => {
+    await seesLiveModel(page);
+    const canvas = (await panel().locator("canvas").first().boundingBox())!;
+    const [width, height] = [Math.round(canvas.width * 0.7), Math.round(canvas.height * 0.6)];
+    const y = Math.round(canvas.y + canvas.height * 0.2);
+    const data = await pixels(page, { x: Math.round(canvas.x), y, width, height });
+    return Array.from({ length: width * height }, (_, at) => data.slice(at * 4, at * 4 + 3)).filter(
+      ([red = 0, green = 0, blue = 0]) => red > 110 && red > green * 1.3 && green > blue * 1.3,
+    ).length;
+  };
+  await step("Open the bracket", () => openBracket("Something else"));
+  await step("A hole that nobody asked for is named, and orange on the model", async (page) => {
+    await draftSize("width", "90 mm");
+    onshape.addHole(true);
+    await apply();
+    await card(ANOTHER_SHAPE).waitFor();
+    check("Ready to merge", await card("Ready to merge").count(), 0);
+    await sees("The part on the temporary branch differs from the preview in one place.");
+    const place = "Onshape has less material around (22; -4; 6) mm, in an area of 6 × 6 × 12 mm.";
+    await sees(place);
+    const orange = await orangeOnModel(page);
+    return [place, check("It is marked", orange > 20, true)];
+  });
+  await step("The preview beside it has nothing orange", async (page) => {
+    await button(/^Now, from this computer/).click();
+    const orange = await orangeOnModel(page);
+    await button("Branch, from Onshape. It differs from the preview").click();
+    return [check("Marked", orange, 0)];
+  });
+  await step("Ask agent writes it into the chat", async (page) => {
+    await button("Ask agent").click();
+    await page.getByTestId("composer-editor").getByText("Use cad_check to see").waitFor();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Delete");
+  });
+  await step("It is merged only by a choice of its own", async () => {
+    await button("Merge anyway").click();
+    await dialog().getByText("which differs from your preview").waitFor();
+    await button("Cancel", dialog()).click();
+    return [check("Main's width", onshape.mainSize("width") === 90, false)];
+  });
+  await step("Once Onshape builds the same, the card is ready again", async (page) => {
+    await button("Discard").click();
+    await confirm("Delete branch");
+    onshape.addHole(false);
+    await apply();
+    await card("Ready to merge").waitFor();
+    await sees("Onshape built the same shape you saw here.");
+    return [check("Marked", await orangeOnModel(page), 0)];
+  });
+  await step("Discard", async () => {
+    await button("Discard").click();
+    await confirm("Delete branch");
+    await button("Apply").waitFor();
   });
 });
 
