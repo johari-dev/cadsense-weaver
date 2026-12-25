@@ -4415,6 +4415,24 @@
   "eac3fdbd54f6745c": "Weaver liest es aus Onshape.",
   "832d82ca1ef04aae": "Füge den Link eines Part Studios oder einer Baugruppe ein. Änderungen an einem Teil bleiben hier, bis du sie anwendest.",
   "4c889dc7c72a6eb9": "Onshape-Link",
+  "cda3af470671b6cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape hat für das ",
+          ["count"],
+          " Teil dieses Part Studios keine Form geliefert. Synchronisiere, um erneut zu fragen."
+        ],
+        "other": [
+          "Onshape hat für die ",
+          ["count"],
+          " Teile dieses Part Studios keine Form geliefert. Synchronisiere, um erneut zu fragen."
+        ]
+      }
+    ]
+  ],
   "813f70dd17ad8496": "Onshape-Link einfügen",
   "dc738e49cbd17de8": ["In Version ", ["version"], " sind mehrere Teile. Welches?"],
   "3de520a53632486c": [
@@ -4672,6 +4690,16 @@
       }
     ]
   ],
+  "60a501ab2692d198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Teil wird nicht gezeigt: Onshape hat dafür keine Form geliefert."],
+        "other": [["count"], " Teile werden nicht gezeigt: Onshape hat dafür keine Form geliefert."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Die Teile konnten auf diesem Computer nicht zusammengesetzt werden. Synchronisiere, um es noch einmal zu versuchen.",
   "9b724fe5f9568900": "Das Modell konnte nicht angezeigt werden.",
   "eabfd405fc468135": "Nichts in dieser Baugruppe hat eine Form zum Anzeigen.",
@@ -4743,6 +4771,7 @@
   "dd48e6152babdaaa": "Weaver kann Teile mit Konfigurationen noch nicht platzieren.",
   "4b9d8dc58f13d8b9": "Dieses Teil ist im Dokument des Roboters. Öffne es in Weaver und platziere es von dort.",
   "4a508aee7d0f917f": "Dieser Link führt zu keinem festen Teil.",
+  "a72aa7bf25ceea93": "Onshape führt dieses Teil auf, hat aber keine Form dafür geliefert. Ein späterer Versuch kann helfen.",
   "37dd9dea6e1d89c8": "Es sind schon zu viele Teile geladen. Entferne zuerst einige.",
   "7e5779564397cc1f": "Der Roboter ist in einem anderen Onshape-Dokument als dein Teil. Weaver kann beides nur zusammen senden, wenn es im selben ist.",
   "26b505531753470b": "Öffne zuerst ein Part Studio in diesem Thread.",
@@ -7908,6 +7937,7 @@
   "3fffa7ab4089a713": "Dieses Feature hat keine Maße zum Eingeben.",
   "507903ff9c26a4c0": "Weaver kennt diesen Feature-Typ nicht, daher werden einige davon möglicherweise nicht verwendet.",
   "070a97557729ad69": "Das Modell zeigt noch die alte Form. Sie wird nach dem Anwenden aktualisiert.",
+  "4ace8febc4d333dc": "Onshape hat diese Kante nicht benannt. Wähle eine Fläche daneben.",
   "a0508f4bffb5b320": "Unbekannt, welches Feature diese Fläche erstellt hat",
   "18f83bc13e9f8871": "Features anzeigen",
   "06c6bebd20ef472a": "Features, die diese Fläche erstellt haben",
@@ -8041,6 +8071,7 @@
   "a2577356bd3ed178": "Klicke auf die Kanten oder Flächen zum Verrunden.",
   "653bd187ad170b53": "Klicke auf die Kanten oder Flächen zum Fasen.",
   "031e2b72bdb876fe": "Wähle zuerst eine Kante oder Fläche.",
+  "0b9c006714366f4f": "Onshape hat diese Kante nicht benannt. Wähle eine Fläche daneben.",
   "88b4cfb6148a827a": "Wähle eine ebene Fläche.",
   "ef9138f769e7b5f4": "Bohrungen gehen vorerst nur auf waagerechten oder senkrechten Flächen. Diese ist schräg.",
   "3d45cbd996d32d2a": "Gib ein Maß ein.",

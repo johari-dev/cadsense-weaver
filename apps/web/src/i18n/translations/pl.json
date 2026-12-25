@@ -4655,6 +4655,24 @@
   "eac3fdbd54f6745c": "Weaver odczytuje je z Onshape.",
   "832d82ca1ef04aae": "Wklej link do Part Studio lub złożenia. Zmiany w części pozostają tutaj, dopóki ich nie zastosujesz.",
   "4c889dc7c72a6eb9": "Link Onshape",
+  "cda3af470671b6cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape nie podał kształtu dla ",
+          ["count"],
+          " części z tego Part Studio. Zsynchronizuj, aby zapytać ponownie."
+        ],
+        "other": [
+          "Onshape nie podał kształtu dla ",
+          ["count"],
+          " części z tego Part Studio. Zsynchronizuj, aby zapytać ponownie."
+        ]
+      }
+    ]
+  ],
   "813f70dd17ad8496": "Wklej link Onshape",
   "dc738e49cbd17de8": ["W wersji ", ["version"], " jest kilka części. Która?"],
   "3de520a53632486c": ["Z innego dokumentu, wersja ", ["version"], ". Nigdy nie zmienia się sama."],
@@ -4933,6 +4951,18 @@
       }
     ]
   ],
+  "60a501ab2692d198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " część nie jest pokazana: Onshape nie podał jej kształtu."],
+        "few": [["count"], " części nie są pokazane: Onshape nie podał ich kształtu."],
+        "many": [["count"], " części nie jest pokazanych: Onshape nie podał ich kształtu."],
+        "other": [["count"], " części nie jest pokazanych: Onshape nie podał ich kształtu."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Nie udało się złożyć części na tym komputerze. Zsynchronizuj, aby spróbować ponownie.",
   "9b724fe5f9568900": "Nie udało się wyświetlić modelu.",
   "eabfd405fc468135": "Nic w tym złożeniu nie ma kształtu do pokazania.",
@@ -5006,6 +5036,7 @@
   "dd48e6152babdaaa": "Weaver nie umie jeszcze umieszczać części z konfiguracjami.",
   "4b9d8dc58f13d8b9": "Ta część jest w dokumencie robota. Otwórz ją w Weaverze i umieść stamtąd.",
   "4a508aee7d0f917f": "Ten link nie prowadzi do żadnej części bryłowej.",
+  "a72aa7bf25ceea93": "Onshape wymienia tę część, ale nie podał jej kształtu. Może pomóc ponowna próba później.",
   "37dd9dea6e1d89c8": "Wczytano już za dużo części. Najpierw usuń kilka.",
   "7e5779564397cc1f": "Robot jest w innym dokumencie Onshape niż Twoja część. Weaver może wysłać je razem tylko wtedy, gdy są w tym samym.",
   "26b505531753470b": "Najpierw otwórz Part Studio w tym wątku.",
@@ -8337,6 +8368,7 @@
   "3fffa7ab4089a713": "Ta operacja nie ma wymiarów do wpisania.",
   "507903ff9c26a4c0": "Weaver nie zna tego typu operacji, więc niektóre z tych wymiarów mogą nie być używane.",
   "070a97557729ad69": "Model nadal pokazuje stary kształt. Zaktualizuje się po zastosowaniu zmian.",
+  "4ace8febc4d333dc": "Onshape nie nazwał tej krawędzi. Wybierz ścianę obok.",
   "a0508f4bffb5b320": "Nie wiadomo, która operacja utworzyła tę ścianę",
   "18f83bc13e9f8871": "Pokaż operacje",
   "06c6bebd20ef472a": "Operacje, które utworzyły tę ścianę",
@@ -8466,6 +8498,7 @@
   "a2577356bd3ed178": "Kliknij krawędzie lub ściany do zaokrąglenia.",
   "653bd187ad170b53": "Kliknij krawędzie lub ściany do sfazowania.",
   "031e2b72bdb876fe": "Najpierw wybierz krawędź lub ścianę.",
+  "0b9c006714366f4f": "Onshape nie nazwał tej krawędzi. Wybierz ścianę obok.",
   "88b4cfb6148a827a": "Wybierz płaską ścianę.",
   "ef9138f769e7b5f4": "Na razie otwory można dodawać tylko na ścianach poziomych lub pionowych. Ta jest pochylona.",
   "3d45cbd996d32d2a": "Wpisz wymiar.",

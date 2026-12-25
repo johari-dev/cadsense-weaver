@@ -79,6 +79,17 @@ const BOUGHT: Readonly<Record<string, Shape>> = {
   },
   [id("c2")]: { name: "Wheel", size: [0.1, 0.1, 0.04], radius: 0.05, hole: 0.012, color: DARK! },
 };
+/** As a large imported part: Onshape has no level of detail ready, and only draws it by tolerance. */
+const UNPREPARED = "Arm plate";
+/** Its faces are here at once, and its edges can take minutes. */
+const SLOW_EDGES = "Bumper";
+const SLOW_EDGES_MS = 3 * 60_000;
+const NO_SUCH_LEVEL = {
+  moreInfoUrl: "",
+  code: 0,
+  message: "Could not find requested precomputed level of detail.",
+  status: 404,
+};
 const tabOf = (name: string) =>
   Object.entries({ ...SHAPES, ...BOUGHT }).find(([, shape]) => shape.name === name)![0];
 
@@ -262,6 +273,8 @@ export interface RobotBracket {
 
 export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) => {
   let isBatteryMoved = false;
+  let withheld: string | null = null;
+  let isSlow = false;
   const groups = Object.entries(piecesOf(bolts))
     .map(([group, pieces]) => {
       const on = pieces.filter(({ name }) => hasBracket || name !== "Bracket");
@@ -364,8 +377,17 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) 
         elementType: "PARTSTUDIO",
       })),
     ],
-    /** Onshape's answer about one of these parts, null for any other path. */
-    answerTo: (path: string) => {
+    /** From now on Onshape lists the parts of this name and gives no shape for them, or gives it again. */
+    withhold: (name: string | null) => void (withheld = name),
+    countOf: (name: string) =>
+      groups.flatMap(([, pieces]) => pieces).filter((piece) => piece.name === name).length,
+    /** From now on the edges of the bumpers take minutes, or no time again. */
+    slowEdges: (slow: boolean) => void (isSlow = slow),
+    /** How long Onshape works on this, in milliseconds. */
+    delayOf: (path: string) =>
+      isSlow && path.endsWith(`/e/${tabOf(SLOW_EDGES)}/tessellatededges`) ? SLOW_EDGES_MS : 0,
+    /** Onshape's answer about one of these parts, null for any other path. `level` is the level of detail. */
+    answerTo: (path: string, level: string | null) => {
       // The shop's versions, of which the first comes with every document, and the newest one's tabs.
       if (path === `/documents/d/${SHOP.documentId}/versions`)
         return {
@@ -391,6 +413,9 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) 
       const tab = /\/e\/([0-9a-f]{24})(?:\/|$)/.exec(path)?.[1];
       const shape = tab === undefined ? undefined : shapeOf(tab);
       if (shape === undefined) return null;
+      const isShape = path.endsWith("/gltf") || path.endsWith("/tessellatededges");
+      if (isShape && (shape.name === withheld || (level !== null && shape.name === UNPREPARED)))
+        return { json: NO_SUCH_LEVEL, status: 404 };
       if (path.endsWith("/gltf")) return { glb: syntheticGlb(tessellationOf(shape).faces) };
       if (path.endsWith("/tessellatededges")) return { json: tessellationOf(shape).edges };
       // Whoever opens one finds a part without features, which is all that a made-up one has.

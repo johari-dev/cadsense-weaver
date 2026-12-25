@@ -133,7 +133,16 @@ it("does not share between flat faces of the same area with different outlines",
     [b!, c!, d!],
     [b!, d!, a!],
   ] as const;
-  expect(meshes({ id: "A", faces: [one] }, { id: "B", faces: [other] })).toEqual([0, 0]);
+  const copies = parts([
+    { id: "A", faces: [one] },
+    { id: "B", faces: [other] },
+  ]);
+  expect(copies.map(({ mesh }) => mesh)).toEqual([0, 0]);
+  // Without edges from Onshape, the lines come from the faces, and start elsewhere in the other one.
+  expect(copies.map(({ edgeIds }) => edgeIds)).toEqual([
+    ["", "", "", ""],
+    ["", "", "", ""],
+  ]);
 });
 
 it("does not share when triangles use each other's normals", () => {

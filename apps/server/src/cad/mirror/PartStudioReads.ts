@@ -240,10 +240,7 @@ export const make = (
     };
   });
 
-  /**
-   * What `CadModels.save` draws, or null when Onshape has nothing to draw. Also works for a branch:
-   * pass the branch's own microversion.
-   */
+  /** What `CadModels.save` draws. Also works for a branch: pass the branch's own microversion. */
   const geometry = (microversionId: OnshapeMicroversionId) =>
     readGeometry({
       bridge,

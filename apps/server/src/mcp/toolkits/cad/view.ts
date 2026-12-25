@@ -288,17 +288,24 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
               ...reasons,
             ].join("\n"),
           );
-        if (shape === null)
+        if (shape === null) {
+          const models = yield* CadModels.CadModels;
+          const { partsWithoutShape } = yield* models
+            .shapesOf(threadId, draft.manifest?.source ?? null)
+            .pipe(Effect.mapError(toFailure));
           return yield* invalid(
             [
               draft.manifest === null
                 ? "There is no shape to show yet: this is a new part, only on this computer."
-                : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, or its shape could not be stored then, which a sync does again. No shape of the draft's changes is here either.`,
+                : partsWithoutShape > 0
+                  ? `Onshape lists ${count(partsWithoutShape, "part")} in this Part Studio and gave no shape for ${partsWithoutShape === 1 ? "it" : "any of them"} when it was synced ${draft.manifest.syncedAt}. They are there, only not on screen. A sync asks again, and only the user can do that, in the CAD panel.`
+                  : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, or its shape could not be stored then, which a sync does again. No shape of the draft's changes is here either.`,
               ...reasons,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
               ...firstOf(linesFor(draft, draft.operations, draft.variableChanges)),
             ].join("\n"),
           );
+        }
 
         const notShown = linesFor(draft, shape.missing, shape.missingValues);
         const outdated = linesFor(draft, shape.outdated, shape.outdatedValues);

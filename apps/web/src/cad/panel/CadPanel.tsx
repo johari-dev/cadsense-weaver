@@ -771,6 +771,7 @@ function OpenedPartStudio(props: {
       <ModelNote
         phase={phase}
         source={source}
+        partsWithoutShape={copy?.partsWithoutShape ?? 0}
         isUnbuilt={
           props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
         }
@@ -1067,9 +1068,12 @@ function isLoading(phase: CadModelPhase): boolean {
 function ModelNote(props: {
   readonly phase: CadModelPhase;
   readonly source: CadModelSource;
+  /** How many Onshape lists and gave no shape for, at the last sync. */
+  readonly partsWithoutShape: number;
   /** A new part without a single feature. */
   readonly isUnbuilt: boolean;
 }) {
+  const gt = useGT();
   switch (props.phase) {
     case "loading":
       return (
@@ -1090,6 +1094,18 @@ function ModelNote(props: {
         </p>
       );
     case "empty":
+      if (props.source._tag === "synced" && props.partsWithoutShape > 0)
+        return (
+          <p role="alert" className={CAD_NOTE_CLASS}>
+            {gt`${plural(
+              { count: props.partsWithoutShape },
+              {
+                one: part`Onshape gave no shape for the ${{ count: props.partsWithoutShape }} part of this Part Studio. Sync to ask again.`,
+                other: part`Onshape gave no shape for the ${{ count: props.partsWithoutShape }} parts of this Part Studio. Sync to ask again.`,
+              },
+            )}`}
+          </p>
+        );
       return (
         <p role="status" className={CAD_NOTE_CLASS}>
           {props.source._tag === "batch" ? (

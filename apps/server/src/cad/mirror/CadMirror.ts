@@ -470,27 +470,27 @@ const make = Effect.gen(function* () {
 
     const keepsShape = input.shapeKnownAt === microversionId;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
-    const geometry =
-      keepsShape || features.length === 0 ? null : yield* reads.geometry(microversionId);
+    const { shape, partsWithoutShape } =
+      keepsShape || features.length === 0
+        ? { shape: null, partsWithoutShape: 0 }
+        : yield* reads.geometry(microversionId);
     const faceFeatureIds =
-      geometry === null
-        ? new Map<string, never>()
-        : yield* reads.faceMakers(microversionId, features);
+      shape === null ? new Map<string, never>() : yield* reads.faceMakers(microversionId, features);
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
     yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, variableChanges, partLooks, unseen, history } =
         yield* nextDraft(latest);
-      if (geometry !== null) {
+      if (shape !== null) {
         yield* models.save({
           threadId,
           source: { _tag: "synced", base: { elementId: studio.elementId, microversionId } },
           microversionId,
-          ...geometry,
+          ...shape,
           faceFeatureIds: faceFeatureIds ?? new Map(),
         });
       } else if (!keepsShape) {
-        yield* models.dropSynced({ threadId, base: manifest.source });
+        yield* models.dropSynced({ threadId, base: manifest.source, partsWithoutShape });
       }
       yield* copies.save(
         threadId,
@@ -546,7 +546,7 @@ const make = Effect.gen(function* () {
         if (author !== "user" || (agrees === undefined && holdsWork(copy)))
           return yield* refuse("draft-has-edits");
       }
-      yield* models.dropSynced({ threadId, base: null });
+      yield* models.dropSynced({ threadId, base: null, partsWithoutShape: 0 });
       return yield* copies.save(
         threadId,
         copy,
@@ -734,12 +734,11 @@ const make = Effect.gen(function* () {
 
   const readStatus = Effect.fn("CadMirror.readStatus")(function* (threadId: ThreadId) {
     // Together, because an import stores the shape before the copy.
-    const [copy, shapeStoredAt] = yield* Effect.gen(function* () {
+    const [copy, stored] = yield* Effect.gen(function* () {
       const opened = yield* open(threadId);
       const source = opened?.manifest?.source;
       if (source === undefined) return [opened, null] as const;
-      const { storedAt } = yield* models.shapesOf(threadId, source);
-      return [opened, storedAt] as const;
+      return [opened, yield* models.shapesOf(threadId, source)] as const;
     }).pipe((read) => copyLock.withLock(threadId, read));
     // The oldest entry is the copy as synced or started, which is no edit, whoever started it.
     const byAgent = copy?.history.slice(0, -1).find(({ author }) => author === "agent");
@@ -757,7 +756,8 @@ const make = Effect.gen(function* () {
         ...(byAgent && { agentEditedAt: byAgent.savedAt }),
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
-        shapeStoredAt,
+        shapeStoredAt: stored?.storedAt ?? null,
+        partsWithoutShape: stored?.partsWithoutShape ?? 0,
       },
       syncing: syncing.has(threadId),
     } satisfies CadLocalCopyStatus;

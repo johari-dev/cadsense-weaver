@@ -1174,6 +1174,10 @@ it("Y3 asks for Onshape's shape again once a sync has brought it back", async ()
   app.synced.isThere = false;
   await act(() => app.cad.set({ shapeStoredAt: null }));
   await expect.element(page.getByText("There is no model to show yet.")).toBeVisible();
+  await act(() => app.cad.set({ partsWithoutShape: 35 }));
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent("Onshape gave no shape for the 35 parts of this Part Studio.");
   // The version is the same, so nothing else tells the panel.
   app.synced.isThere = true;
   await act(() => app.cad.set({ shapeStoredAt: "2026-03-18T08:00:00.000Z" }));
