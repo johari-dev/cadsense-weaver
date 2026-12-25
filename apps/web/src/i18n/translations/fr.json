@@ -2597,6 +2597,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "Onshape's shape is different",
   "cd5ecc149906cb2e": "Prêt à fusionner",
   "f76849bae0544ee1": "Fusion dans votre espace de travail principal",
   "dfad555b47820975": "Fusionné, pas encore vérifié",
@@ -2634,6 +2635,8 @@
   "77e61803c4ce2d69": "Les modifications faites sur la branche temporaire dans Onshape sont supprimées avec elle.",
   "24894c6827082fb9": "Supprimer la branche",
   "2fbd421139ce3c29": "Revenir",
+  "165278edef959fdd": "Onshape built another shape than the preview.",
+  "b4979a9656d9f46a": "Use cad_check to see every place, find out why, and fix it in the draft.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4321,6 +4324,7 @@
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
+  "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
   "1646208e61508e73": "Après la fusion, il n'y a aucune nouvelle erreur dans ce Part Studio. Les autres onglets n'ont pas été vérifiés.",
@@ -4530,6 +4534,38 @@
   "463eb2816817a907": "Retourner",
   "b819d267c8cdffcc": "Fermer la coupe",
   "925dceca29b713ad": "Les pièces paraissent creuses jusqu’à la prochaine modification venant d’Onshape.",
+  "766287c78aa00bfb": ["Onshape has less material around ", ["at"], ", within ", ["size"], "."],
+  "dff208bc5e55cf1e": ["Onshape has more material around ", ["at"], ", within ", ["size"], "."],
+  "cb96737a050f4250": [
+    "Onshape's surface is another one around ",
+    ["at"],
+    ", within ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "The part on the temporary branch differs from the preview in one place.",
+        "other": [
+          "The part on the temporary branch differs from the preview in ",
+          ["count"],
+          " places."
+        ]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Onshape has ", ["onshape"], " parts, and the preview has ", ["here"], "."],
+  "031ba0f5699da951": "The largest:",
+  "f9ecd3da9a5eec18": "Orange shows where.",
+  "fa2e186dd01d8441": "A merge brings Onshape's shape. Look at it first, or let the agent fix the draft.",
+  "eb5d8567c3ccc236": "Onshape built the same shape you saw here.",
+  "7617dd4e150eaa1c": "Not compared with the preview, because this computer cannot build all of this part. Look at the model before you merge.",
+  "fdc10b2cdb055171": "Not compared with the preview, because Onshape did not send the shape of every part.",
+  "e1eb14b438011540": "Not compared with the preview, because it took too long. Look at the model before you merge.",
+  "1304a7520495d927": "Not compared with the preview, because the part has changed in Onshape since. Look at the model before you merge.",
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Principal",
@@ -4542,6 +4578,7 @@
   "289cfba8e660964f": "Sans vos dernières modifications",
   "3d08eca2d7d43f67": "Incomplet",
   "419f0d628cf40808": "Branche",
+  "8bf16630c6413c51": "Branch, from Onshape. It differs from the preview",
   "cd57cd90108802af": "Branche, d'Onshape",
   "177bcd7ffb068e4d": "Enregistrer un jalon",
   "2d185cc11c991d67": "Afficher les formes",
@@ -8114,6 +8151,7 @@
     ]
   ],
   "1c40409da2de624c": "Tout fusionner",
+  "04b0c238a7120771": "Merge anyway",
   "facd55e537db0fe3": [
     [
       "count",

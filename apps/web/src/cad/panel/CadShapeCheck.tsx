@@ -29,11 +29,11 @@ export function useLargestPlace() {
     const size = `${amounts((low, high) => high - low, " × ")} ${unit}`;
     switch (material) {
       case "less":
-        return gt`Onshape has less material around ${{ at }}, within ${{ size }}.`;
+        return gt`Onshape has less material around ${{ at }}, in an area of ${{ size }}.`;
       case "more":
-        return gt`Onshape has more material around ${{ at }}, within ${{ size }}.`;
+        return gt`Onshape has more material around ${{ at }}, in an area of ${{ size }}.`;
       case "other":
-        return gt`Onshape's surface is another one around ${{ at }}, within ${{ size }}.`;
+        return gt`Onshape's surface is another one around ${{ at }}, in an area of ${{ size }}.`;
     }
   };
 }

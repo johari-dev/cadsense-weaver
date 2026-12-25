@@ -2464,6 +2464,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "Onshape's shape is different",
   "cd5ecc149906cb2e": "可以合并",
   "f76849bae0544ee1": "正在合并到你的主工作区",
   "dfad555b47820975": "已合并，尚未检查",
@@ -2500,6 +2501,8 @@
   "77e61803c4ce2d69": "在 Onshape 中对临时分支所做的编辑会随之删除。",
   "24894c6827082fb9": "删除分支",
   "2fbd421139ce3c29": "返回",
+  "165278edef959fdd": "Onshape built another shape than the preview.",
+  "b4979a9656d9f46a": "Use cad_check to see every place, find out why, and fix it in the draft.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4082,6 +4085,7 @@
   "c6dfec830a803fac": "重建的模型加载并检查完成后即可合并。",
   "2926ff17aaf8f56a": "那里没有出现新的错误，但 Weaver 不会显示它。",
   "83ceb96c5f367aa8": "Weaver 未能检查所有装配体是否会失去零件。",
+  "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
   "db2491c45e7d72ff": "此操作无法取消。",
   "a9a190b01e92c420": "合并已到达你的主工作区。Weaver 尚未确认其中的所有特征仍能重建。",
   "1646208e61508e73": "合并后，此 Part Studio 中没有新的错误。其他标签页未检查。",
@@ -4275,6 +4279,38 @@
   "463eb2816817a907": "翻转",
   "b819d267c8cdffcc": "关闭剖切",
   "925dceca29b713ad": "在 Onshape 有下一次更改之前，零件看起来是空心的。",
+  "766287c78aa00bfb": ["Onshape has less material around ", ["at"], ", within ", ["size"], "."],
+  "dff208bc5e55cf1e": ["Onshape has more material around ", ["at"], ", within ", ["size"], "."],
+  "cb96737a050f4250": [
+    "Onshape's surface is another one around ",
+    ["at"],
+    ", within ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "The part on the temporary branch differs from the preview in one place.",
+        "other": [
+          "The part on the temporary branch differs from the preview in ",
+          ["count"],
+          " places."
+        ]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Onshape has ", ["onshape"], " parts, and the preview has ", ["here"], "."],
+  "031ba0f5699da951": "The largest:",
+  "f9ecd3da9a5eec18": "Orange shows where.",
+  "fa2e186dd01d8441": "A merge brings Onshape's shape. Look at it first, or let the agent fix the draft.",
+  "eb5d8567c3ccc236": "Onshape built the same shape you saw here.",
+  "7617dd4e150eaa1c": "Not compared with the preview, because this computer cannot build all of this part. Look at the model before you merge.",
+  "fdc10b2cdb055171": "Not compared with the preview, because Onshape did not send the shape of every part.",
+  "e1eb14b438011540": "Not compared with the preview, because it took too long. Look at the model before you merge.",
+  "1304a7520495d927": "Not compared with the preview, because the part has changed in Onshape since. Look at the model before you merge.",
   "5ce0a9e744bc0d05": "形状",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "主",
@@ -4287,6 +4323,7 @@
   "289cfba8e660964f": "不含你的最新更改",
   "3d08eca2d7d43f67": "不完整",
   "419f0d628cf40808": "分支",
+  "8bf16630c6413c51": "Branch, from Onshape. It differs from the preview",
   "cd57cd90108802af": "分支，来自 Onshape",
   "177bcd7ffb068e4d": "保存里程碑",
   "2d185cc11c991d67": "显示形状",
@@ -7654,6 +7691,7 @@
     ]
   ],
   "1c40409da2de624c": "全部合并",
+  "04b0c238a7120771": "Merge anyway",
   "facd55e537db0fe3": [
     [
       "count",
