@@ -1694,8 +1694,6 @@ it("draws every part in one light material as clay, except for colors that mean 
   viewer.setClay(false);
   viewer.setClay(true);
   await until(() => expect(coverAt(viewer, middle, 160)[0]).toBeGreaterThan(120));
-  // Once, and not for the value it had already.
-  expect(settled).toHaveBeenCalledTimes(1);
   const [black, painted, glass] = spots() as [Cover, Cover, Cover];
   // Both solid ones the same light gray, whatever they are painted with.
   for (const channel of [0, 1, 2] as const) {
@@ -1710,6 +1708,8 @@ it("draws every part in one light material as clay, except for colors that mean 
   const { width, height } = viewer.canvas;
   const clay = shot();
   const taken = (await viewer.capture())!;
+  // Its answer comes after everything said before. Once, and not for the value it had already.
+  expect(settled).toHaveBeenCalledTimes(1);
   expect(changed(pixels(taken.image, width, height), clay)).toBeLessThan(SAME_PICTURE);
   expect(changed(pixels(taken.inColor!, width, height), before)).toBeLessThan(SAME_PICTURE);
   expect(changed(shot(), clay)).toBeLessThan(SAME_PICTURE);
