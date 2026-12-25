@@ -1425,13 +1425,18 @@ export function tangentEdges(oc: Oc, model: ModelContext, edges: readonly Entity
     const length = d.Magnitude() || 1;
     return [d.X() / length, d.Y() / length, d.Z() / length] as const;
   };
+  const bodies = new Set(edges.map((edge) => edge.body));
+  const meeting = new ShapeSet<Entity[]>(oc);
+  for (const edge of model.geometry.entities.values())
+    if (edge.type === "EDGE" && bodies.has(edge.body))
+      for (const vertex of subShapes(oc, edge.shape, "VERTEX"))
+        meeting.set(vertex, [...(meeting.get(vertex) ?? []), edge]);
   while (queue.length) {
     const edge = queue.pop()!;
     for (const vertex of subShapes(oc, edge.shape, "VERTEX")) {
       const at = xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)));
-      for (const other of model.geometry.entities.values()) {
-        if (other.type !== "EDGE" || other.body !== edge.body || chosen.has(other)) continue;
-        if (!subShapes(oc, other.shape, "VERTEX").some((v) => v.IsSame(vertex))) continue;
+      for (const other of meeting.get(vertex) ?? []) {
+        if (other.body !== edge.body || chosen.has(other)) continue;
         const [p, q] = [tangent(edge.shape, at), tangent(other.shape, at)];
         if (Math.abs(p[0] * q[0] + p[1] * q[1] + p[2] * q[2]) > Math.cos(1e-3)) {
           chosen.add(other);
