@@ -4350,6 +4350,8 @@
   "00182d6bbae823cc": "Envoyer vers Onshape",
   "26911b31e7e63bce": "Où faut-il l'envoyer dans Onshape ?",
   "1d541a773de75fa1": "Créez un nouveau document dans Onshape. Copiez le lien du Part Studio vide qu'il contient et collez-le ici. Votre espace de travail principal ne change pas avant la fusion.",
+  "c0ff62decee7c5a2": "Pour utiliser la pièce sur le robot, ajoutez un Part Studio vide au document du robot dans Onshape et collez son lien ici. Votre espace de travail principal ne change pas avant la fusion.",
+  "2b549e34842c0f6f": "Ajoutez un Part Studio vide au document du robot dans Onshape et collez son lien ici. Votre pièce et les nouvelles pièces du robot sont envoyées ensemble. Votre espace de travail principal ne change pas avant la fusion.",
   "ef346793fac22db1": "Avant le retour",
   "11c5d341050badf9": "Nom du jalon",
   "3accdf33d2f98e59": "Nommez ce jalon",

@@ -1239,15 +1239,13 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           buttons={
             <>
               {/* Its branch has to go first, so that nothing of the part stays in the old place. */}
-              {props.robot === undefined ? (
-                <DiscardButton
-                  batch={batch}
-                  actions={actions}
-                  onDiscard={props.onDiscard}
-                  label={gt`Use another link`}
-                  asksForLink
-                />
-              ) : null}
+              <DiscardButton
+                batch={batch}
+                actions={actions}
+                onDiscard={props.onDiscard}
+                label={gt`Use another link`}
+                asksForLink
+              />
               {back}
             </>
           }

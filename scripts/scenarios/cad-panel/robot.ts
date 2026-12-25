@@ -260,9 +260,14 @@ export interface RobotBracket {
   readonly partId: string;
 }
 
-export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
+export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) => {
   let isBatteryMoved = false;
-  const groups = Object.entries(piecesOf(bolts)).filter(([, pieces]) => pieces.length > 0);
+  const groups = Object.entries(piecesOf(bolts))
+    .map(([group, pieces]) => {
+      const on = pieces.filter(({ name }) => hasBracket || name !== "Bracket");
+      return [group, on] as const;
+    })
+    .filter(([, pieces]) => pieces.length > 0);
   /** The whole assembly as Onshape describes it at one version of the document. */
   const definition = (microversionId: string, more: ReadonlyArray<FakeCopy> = []) => {
     const own = (elementId: string) => ({

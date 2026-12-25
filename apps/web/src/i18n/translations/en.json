@@ -4292,6 +4292,8 @@
   "00182d6bbae823cc": "Send to Onshape",
   "26911b31e7e63bce": "Where should it go in Onshape?",
   "1d541a773de75fa1": "Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste it here. Your main workspace does not change until you merge.",
+  "c0ff62decee7c5a2": "To use the part on the robot, add an empty Part Studio to the robot's document in Onshape and paste its link here. Your main workspace does not change until you merge.",
+  "2b549e34842c0f6f": "Add an empty Part Studio to the robot's document in Onshape and paste its link here. Your part and the new parts on the robot go together. Your main workspace does not change until you merge.",
   "ef346793fac22db1": "Before going back",
   "11c5d341050badf9": "Milestone name",
   "3accdf33d2f98e59": "Name this milestone",

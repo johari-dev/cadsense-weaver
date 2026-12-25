@@ -4323,6 +4323,8 @@
   "00182d6bbae823cc": "Skicka till Onshape",
   "26911b31e7e63bce": "Var ska den hamna i Onshape?",
   "1d541a773de75fa1": "Skapa ett nytt dokument i Onshape. Kopiera länken till den tomma Part Studio som finns i det och klistra in den här. Din huvudarbetsyta ändras inte förrän du slår samman.",
+  "c0ff62decee7c5a2": "För att använda delen på roboten, lägg till en tom Part Studio i robotens dokument i Onshape och klistra in länken till den här. Din huvudarbetsyta ändras inte förrän du slår samman.",
+  "2b549e34842c0f6f": "Lägg till en tom Part Studio i robotens dokument i Onshape och klistra in länken till den här. Din del och de nya delarna på roboten skickas tillsammans. Din huvudarbetsyta ändras inte förrän du slår samman.",
   "ef346793fac22db1": "Före återgången",
   "11c5d341050badf9": "Milstolpens namn",
   "3accdf33d2f98e59": "Namnge milstolpen",

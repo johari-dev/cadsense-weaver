@@ -4602,6 +4602,8 @@
   "00182d6bbae823cc": "Wyślij do Onshape",
   "26911b31e7e63bce": "Gdzie ma trafić w Onshape?",
   "1d541a773de75fa1": "Utwórz nowy dokument w Onshape. Skopiuj link do pustego Part Studio w tym dokumencie i wklej go tutaj. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
+  "c0ff62decee7c5a2": "Aby użyć części w robocie, dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
+  "2b549e34842c0f6f": "Dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Twoja część i nowe części na robocie zostaną wysłane razem. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
   "ef346793fac22db1": "Przed powrotem",
   "11c5d341050badf9": "Nazwa kamienia milowego",
   "3accdf33d2f98e59": "Nazwij ten kamień milowy",

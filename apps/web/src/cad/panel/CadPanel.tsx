@@ -1,5 +1,4 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
 import {
   type CadAssembly,
   type CadBatch,
@@ -66,6 +65,8 @@ import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButt
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit } from "./cadChanges";
+import { discardWith, type LinkQuestion } from "./linkQuestion";
+import { isOn } from "./newParts";
 import { useRobotOrPart } from "./robotOrPart";
 import { SignInButton } from "./SignInButton";
 import { type CadModelPhase, cadPanelSlots, type CadShapeFacts } from "./slots";
@@ -91,6 +92,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const pieces = useEnvironmentQuery(
     assembly === null ? null : cadEnvironment.assemblyPieces(target),
   ).data;
+  const placing = useEnvironmentQuery(
+    assembly === null ? null : cadEnvironment.placing(target),
+  ).data;
+  const newOnRobot =
+    placing !== null && assembly !== null && isOn(placing.on, assembly) ? placing.parts.length : 0;
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
@@ -167,6 +173,27 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       );
     }
     const { copy, syncing } = localCopy.data;
+    const latest = batchQuery.data;
+    const batch = latest === null || (copy !== null && isOfOtherPart(latest, copy)) ? null : latest;
+    const isSent = batch !== null && batch.state._tag !== "discarded";
+    // The answer to a send can be lost, and another window can send too. Only the batch tells.
+    if (asking?.threadKey === threadKey && isSent && batch.batchId !== asking.known) {
+      setAsking(null);
+    }
+    const link: LinkQuestion = {
+      isAsking:
+        asking?.threadKey === threadKey &&
+        // One that has landed is no reason not to ask. The server then says why there is no other place.
+        (!isSent || (batch.batchId === asking.known && "mergedInto" in batch.state)) &&
+        (asking.after === null ||
+          // Of another part as soon as this one is linked elsewhere, so not only among its own.
+          (latest?.batchId === asking.after &&
+            latest.state._tag === "discarded" &&
+            !hasBranches(latest))),
+      ask: (after) =>
+        setAsking({ threadKey, after: after ?? null, known: latest?.batchId ?? null }),
+      stop: stopAsking,
+    };
     const robot = robotOnScreen(assembly, copy);
     if (robot !== null) {
       return (
@@ -177,6 +204,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           status={robot}
           copy={copy}
           syncing={syncing}
+          link={link}
           onShowPart={() => choose("part")}
         />
       );
@@ -190,8 +218,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
     const isRebuildKnown = !hasChanges || rebuild !== null || rebuildQuery.error !== null;
     if (!isBatchKnown || !isRebuildKnown) return <Centered title={gt`Loading`} />;
-    const latest = batchQuery.data;
-    const batch = latest !== null && isOfOtherPart(latest, copy) ? null : latest;
     const shapes = shapesOf(copy, batch, rebuild);
     const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
     const branch = hasBranch ? `${batch?.batchId} ${batch?.checkedBranch}` : null;
@@ -254,22 +280,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // The user chose another model, and whatever was in use on this one closes with it.
       if (!isOnScreen) setHeld(null);
     };
-    const askForLink = (after: CadBatchId | null) =>
-      setAsking({ threadKey, after, known: latest?.batchId ?? null });
-    const isSent = batch !== null && batch.state._tag !== "discarded";
-    // The answer to a send can be lost, and another window can send too. Only the batch tells.
-    if (asking?.threadKey === threadKey && isSent && batch.batchId !== asking.known) {
-      setAsking(null);
-    }
-    const isAsking =
-      asking?.threadKey === threadKey &&
-      // One that has landed is no reason not to ask. The server then says why there is no other place.
-      (!isSent || (batch.batchId === asking.known && "mergedInto" in batch.state)) &&
-      (asking.after === null ||
-        // Of another part as soon as this one is linked elsewhere, so not only among its own.
-        (latest?.batchId === asking.after &&
-          latest.state._tag === "discarded" &&
-          !hasBranches(latest)));
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const row =
       rebuild !== null &&
@@ -339,15 +349,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? show : null}
             onMerging={setMerging}
-            newOnRobot={
-              assembly !== null && canSendWith(copy, assembly)
-                ? (assembly.robot?.placed.length ?? 0)
-                : 0
-            }
+            newOnRobot={assembly !== null && canSendWith(copy, assembly) ? newOnRobot : 0}
             robot={pieces?.assembly ?? null}
-            isAskingForLink={isAsking}
-            onAskForLink={(after) => askForLink(after ?? null)}
-            onStopAsking={stopAsking}
+            link={link}
             onMilestoneGone={() => {
               if (choice === null || choice.isRepeat) return;
               const again = { ...choice, id: Symbol(), isRepeat: true };
@@ -370,16 +374,21 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         )}
         <div className="relative min-h-0 flex-1">{model}</div>
         {row}
-        {copy.onshape !== null && !isAsking ? null : (
+        {copy.onshape !== null && !link.isAsking ? null : (
           <CadFirstSend
             key={`first send ${threadKey}`}
             threadRef={threadRef}
             copy={copy}
             syncing={syncing}
             showsMilestone={isMilestoneShown || onScreen?.facts.milestone != null}
-            isAsking={isAsking}
-            onAsk={() => askForLink(null)}
-            onClose={() => stopAsking()}
+            isAsking={link.isAsking}
+            onAsk={() => link.ask()}
+            onClose={() => link.stop()}
+            places={
+              assembly === null
+                ? null
+                : { count: newOnRobot, asSeen: () => Promise.resolve(placing) }
+            }
           />
         )}
       </div>
@@ -558,11 +567,8 @@ function OpenedPartStudio(props: {
   readonly newOnRobot: number;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
-  /** The user is choosing a place, so nothing may go to the one saved before. */
-  readonly isAskingForLink: boolean;
-  /** At once, or when this batch is discarded. */
-  readonly onAskForLink: (after?: CadBatchId) => void;
-  readonly onStopAsking: (after: CadBatchId) => void;
+  /** While the user is choosing a place, nothing may go to the one saved before. */
+  readonly link: LinkQuestion;
   /** The server has built one again since, as for someone in another window. */
   readonly onMilestoneGone: () => void;
 }) {
@@ -770,18 +776,6 @@ function OpenedPartStudio(props: {
   const hasNotices =
     needsSignIn || actions.failed !== null || broken !== undefined || unreadableEdits;
 
-  const discard = async (asked: CadBatch, asksForLink: boolean) => {
-    // An earlier wish ends here too: whoever goes back to the draft does not want another link.
-    if (asksForLink) props.onAskForLink(asked.batchId);
-    else props.onStopAsking(asked.batchId);
-    const result = await actions.discard(asked);
-    // The branch may still be there after an answer. Without one, the batch will say so itself.
-    const isKept =
-      result._tag === "Success"
-        ? result.value.state._tag !== "discarded"
-        : !isAtomCommandOutcomeUnknown(result);
-    if (asksForLink && isKept) props.onStopAsking(asked.batchId);
-  };
   const card =
     batch === null ? null : (
       <CadBatchCard
@@ -791,7 +785,7 @@ function OpenedPartStudio(props: {
         isOfOtherPart={isOther}
         syncing={syncing}
         actions={actions}
-        onDiscard={discard}
+        onDiscard={discardWith(actions, props.link)}
         unreadableEdits={unreadableEdits}
         notices={notices}
         rebuiltModel={rebuiltModel}
@@ -870,9 +864,9 @@ function OpenedPartStudio(props: {
             syncing={syncing}
             syncedAt={props.syncedAt}
             signedOut={signedOut}
-            canApply={!props.isAskingForLink}
+            canApply={!props.link.isAsking}
             onAskBeforeSync={askBeforeSync}
-            onAskForLink={() => props.onAskForLink()}
+            onAskForLink={() => props.link.ask()}
             unreadableEdits={unreadableEdits}
             actions={actions}
             newOnRobot={props.newOnRobot}

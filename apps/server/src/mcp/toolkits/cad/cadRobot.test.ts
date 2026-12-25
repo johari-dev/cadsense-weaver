@@ -7,6 +7,7 @@ import {
   type CadAssemblyPiece,
   type CadAssemblyStatus,
   type CadBoughtPart,
+  type CadDraft,
   type CadPictureRequest,
   type CadPlacedId,
   CadRequestError,
@@ -15,6 +16,7 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
   ProviderInstanceId,
@@ -31,6 +33,7 @@ import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
@@ -151,6 +154,8 @@ const connect = Effect.fn("connect")(function* (
     readonly isRebuilding?: () => boolean;
     readonly shapeless?: ReadonlyArray<string>;
     readonly bought?: ReadonlyArray<CadBoughtPart>;
+    /** The part that is open beside the robot. */
+    readonly draft?: CadDraft;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
   } | null,
@@ -266,6 +271,26 @@ const connect = Effect.fn("connect")(function* (
                       revision: 7,
                       assembly: { ...assembly, pieces: world.pieces ?? assembly.pieces },
                     }),
+          }),
+          Layer.succeed(CadMirror.CadMirror)({
+            importPartStudio: () => Effect.die("An agent opens nothing."),
+            sync: () => Effect.die("An agent syncs nothing."),
+            setTarget: () => Effect.die("An agent sends nothing."),
+            startPart: () => Effect.die("unused"),
+            updateDraft: () => Effect.die("unused"),
+            readHistory: () => Effect.die("unused"),
+            readDraftVersion: () => Effect.die("unused"),
+            saveMilestone: () => Effect.die("unused"),
+            readMilestone: () => Effect.die("unused"),
+            milestoneDraft: () => Effect.die("unused"),
+            restoreMilestone: () => Effect.die("unused"),
+            sketchText: () => Effect.die("unused"),
+            status: () => Stream.die("unused"),
+            milestones: () => Stream.die("unused"),
+            readDraft: () =>
+              world?.draft
+                ? Effect.succeed(world.draft)
+                : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
           }),
           Layer.succeed(CadBoughtParts.CadBoughtParts)({
             // L9
@@ -959,3 +984,56 @@ it("T1 turns about the robot's axes, one after the other", () => {
   // Four of them end exactly where they began.
   expect(placeOfWords({ at: [0, 0, 0], turn: [Z, Z, Z, Z] })).toEqual(UNMOVED);
 });
+
+/** A part that was drawn here, or one with a base in a document of this id. */
+const draftIn = (documentId: string | null, isMerged: boolean): CadDraft => {
+  const feature = {
+    featureId: OnshapeFeatureId.make("own-1"),
+    featureType: "extrude",
+    name: "Gusset",
+  } as CadDraft["workingFeatures"][number];
+  return {
+    manifest:
+      documentId === null
+        ? null
+        : {
+            formatVersion: 1,
+            name: "Gusset",
+            source: { ...assembly.ref, documentId: OnshapeDocumentId.make(documentId) },
+            accountId: OnshapeUserId.make(id("4")),
+            apiVersion: "v17",
+            serializationVersion: "1.2.26",
+            libraryVersion: 3149,
+            featureStatuses: {},
+            syncedAt: "2026-03-17T19:12:28.000Z",
+          },
+    baseFeatures: isMerged ? [feature] : [],
+    workingFeatures: [feature],
+    variableTables: [],
+    variableStudios: [],
+    variableChanges: [],
+    revision: 3,
+    operations: [],
+    workingFilesProblem: null,
+    historySince: 1,
+  };
+};
+const LINK_NOTE = /empty Part Studio to the robot's document.*Send to Onshape.*together/;
+
+for (const [title, draft, note] of [
+  ["drawn from nothing", draftIn(null, false), LINK_NOTE],
+  ["linked elsewhere and not merged", draftIn(id("e"), false), LINK_NOTE],
+  ["of another document", draftIn(id("e"), true), /not in the robot's document/],
+  ["of the robot's document", draftIn(DOCUMENT, true), null],
+  ["missing", undefined, /opens one of their parts of this robot/],
+] as const)
+  live(`F10 tells the agent how the user sends what is placed, with a part ${title}`, () =>
+    Effect.gen(function* () {
+      const { place } = yield* connect({ status, bodies: ["Gusset"], ...(draft && { draft }) });
+      const edit = { action: "place", part: draft ? "Gusset" : "arm p1", at: [0, 0, 0] };
+      const { structuredContent } = yield* place(0, edit);
+      const { notes } = structuredContent;
+      expect(notes).toHaveLength(note === null ? 1 : 2);
+      if (note !== null) expect(notes[1]).toMatch(note);
+    }),
+  );

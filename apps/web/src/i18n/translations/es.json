@@ -4328,6 +4328,8 @@
   "00182d6bbae823cc": "Enviar a Onshape",
   "26911b31e7e63bce": "¿Dónde debe ir en Onshape?",
   "1d541a773de75fa1": "Crea un documento nuevo en Onshape. Copia el enlace del Part Studio vacío que contiene y pégalo aquí. Tu espacio de trabajo principal no cambia hasta que fusiones.",
+  "c0ff62decee7c5a2": "Para usar la pieza en el robot, añade un Part Studio vacío al documento del robot en Onshape y pega su enlace aquí. Tu espacio de trabajo principal no cambia hasta que fusiones.",
+  "2b549e34842c0f6f": "Añade un Part Studio vacío al documento del robot en Onshape y pega su enlace aquí. Tu pieza y las piezas nuevas del robot se envían juntas. Tu espacio de trabajo principal no cambia hasta que fusiones.",
   "ef346793fac22db1": "Antes de volver",
   "11c5d341050badf9": "Nombre del hito",
   "3accdf33d2f98e59": "Ponle nombre a este hito",

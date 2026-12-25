@@ -52,6 +52,8 @@ export class CadPlacedSends extends Context.Service<
       },
       CadLocalError
     >;
+    /** The open assembly, if there are parts on it to send. A part that goes elsewhere leaves them behind. */
+    readonly placedOn: (input: CadThreadInput) => Effect.Effect<CadPlacedOn | null, CadLocalError>;
     /** Whether they are all still placed, where they were. */
     readonly areAsTaken: (
       input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
@@ -112,6 +114,15 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const placedOn: CadPlacedSends["Service"]["placedOn"] = (input) =>
+    placed.read(input).pipe(
+      Effect.map(({ on, parts }) => (parts.length > 0 ? on : null)),
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-assembly",
+        () => Effect.succeed(null),
+      ),
+    );
+
   const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = Effect.fn(
     "CadPlacedSends.areAsTaken",
   )(function* ({ parts, ...onRobot }) {
@@ -154,6 +165,7 @@ const make = Effect.gen(function* () {
 
   return CadPlacedSends.of({
     take,
+    placedOn,
     areAsTaken,
     rename: placed.rename,
     bodiesIn,

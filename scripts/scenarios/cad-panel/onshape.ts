@@ -36,6 +36,12 @@ export const SHARED_LINK = linkTo(SHARED);
 const ROBOT = "4".repeat(24);
 /** The assembly of a document whose first Part Studio is the bracket. */
 export const ROBOT_LINK = linkTo(ROBOT, ROBOT_TAB.id);
+const NEW_ROBOT = "5".repeat(24);
+/** The same robot without the bracket. Its document has an empty Part Studio instead, for a new part. */
+export const NEW_ROBOT_LINKS = {
+  assembly: linkTo(NEW_ROBOT, ROBOT_TAB.id),
+  emptyStudio: linkTo(NEW_ROBOT),
+} as const;
 /** The Variable Studio of that document, and a Part Studio that breaks when the plate gets too wide. */
 const SIZES = { tab: "b".repeat(24), name: "Sizes" } as const;
 const SIDE_PLATE = { tab: "7".repeat(24), name: "Side plate", widest: 150 } as const;
@@ -284,8 +290,24 @@ export const start = async (options: {
       name: "Bracket",
       fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures), () => [bracket.body]),
     },
+    [NEW_ROBOT]: {
+      name: "Gusset",
+      fake: Fake.makeFakeOnshape([], ({ length }) => (length === 0 ? [] : [bracket.body])),
+    },
   };
-  const robot = makeRobot({ documentId: ROBOT, tab: EID, partId: bracket.body }, options.bolts);
+  const robotIn = (documentId: string, hasBracket: boolean) =>
+    makeRobot({ documentId, tab: EID, partId: bracket.body }, options.bolts, hasBracket);
+  const robot = robotIn(ROBOT, true);
+  const robots: Readonly<Record<string, typeof robot>> = {
+    [ROBOT]: robot,
+    [NEW_ROBOT]: robotIn(NEW_ROBOT, false),
+  };
+  /** What the app has put on a robot in main, with where each is in millimeters. */
+  const placedIn = (documentId: string) =>
+    (documents[documentId]!.fake.main().robots[ROBOT_TAB.id] ?? []).map(({ partId, transform }) => {
+      const rows = typeof transform === "function" ? [] : transform;
+      return `${partId} at ${[3, 7, 11].map((at) => Math.round(rows[at]! * 1000)).join(", ")}`;
+    });
   const { fake } = documents[DID]!;
   /** Every state that ever was, since the app reads the model at a fixed one. */
   const states = new Map<string, Features>();
@@ -318,7 +340,8 @@ export const start = async (options: {
       asked += 1;
       const body = await bodyOf(request);
       const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
-      if (documentId === ROBOT || documentId === robot.shopId) {
+      const itsRobot = robots[documentId];
+      if (itsRobot !== undefined || documentId === robot.shopId) {
         const found = robot.answerTo(path);
         if (found !== null) {
           await new Promise((resolve) => setTimeout(resolve, robotDelay));
@@ -333,13 +356,13 @@ export const start = async (options: {
       const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
       const features = pinned === undefined ? undefined : states.get(`${documentId} ${pinned}`);
       const answer = (value: unknown) => site.json(response, 200, value, headers);
-      if (documentId === ROBOT && request.method === "GET" && path.startsWith("/assemblies/")) {
+      if (itsRobot !== undefined && request.method === "GET" && path.startsWith("/assemblies/")) {
         const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1] ?? "";
         const workspace = fake.workspace(OnshapeWorkspaceId.make(workspaceId));
         if (workspace === undefined)
           return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
         const placed = workspace.robots[ROBOT_TAB.id] ?? [];
-        return answer(robot.definition(workspace.microversion, placed));
+        return answer(itsRobot.definition(workspace.microversion, placed));
       }
       if (pinned !== undefined && features === undefined) {
         return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
@@ -355,7 +378,7 @@ export const start = async (options: {
                   { id: SIDE_PLATE.tab, name: SIDE_PLATE.name, elementType: "PARTSTUDIO" },
                 ]
               : []),
-            ...(documentId === ROBOT ? robot.tabs : []),
+            ...(itsRobot?.tabs ?? []),
             ...fake.assemblyTabs(),
           ]);
         }
@@ -479,12 +502,7 @@ export const start = async (options: {
       },
       /** Of its bracket in main, in millimeters. */
       width: () => sizeOf(documents[ROBOT]!.fake.main().studio.features, "width"),
-      /** What the app has put on it in main, with where each is in millimeters. */
-      placed: () =>
-        (documents[ROBOT]!.fake.main().robots[ROBOT_TAB.id] ?? []).map(({ partId, transform }) => {
-          const rows = typeof transform === "function" ? [] : transform;
-          return `${partId} at ${[3, 7, 11].map((at) => Math.round(rows[at]! * 1000)).join(", ")}`;
-        }),
+      placed: () => placedIn(ROBOT),
       /** The version that each of them is from, none for the robot's own document. */
       versions: () =>
         (documents[ROBOT]!.fake.main().robots[ROBOT_TAB.id] ?? []).map(({ source }) =>
@@ -497,6 +515,8 @@ export const start = async (options: {
       /** Every answer about one of its parts takes this long from now on. */
       slowDown: (milliseconds: number) => void (robotDelay = milliseconds),
     },
+    /** The robot whose document has an empty Part Studio. */
+    newRobot: { fake: documents[NEW_ROBOT]!.fake, placed: () => placedIn(NEW_ROBOT) },
     reads,
     /** How many calls the app has made, to any document. */
     asked: () => asked,

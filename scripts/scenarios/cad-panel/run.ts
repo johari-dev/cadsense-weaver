@@ -1830,6 +1830,78 @@ chapter("New parts on the robot", async () => {
   });
 });
 
+chapter("A new part for the robot", async () => {
+  const { newRobot } = onshape;
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  await step("The agent draws a part from nothing and places it twice", async (page) => {
+    NodeFS.writeFileSync(NodePath.join(home.project, "written-bracket.json"), writtenBracket());
+    await openThread("Gussets");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.NEW_ROBOT_LINKS.assembly);
+    await button("Open").click();
+    await sees("Mates are not checked");
+    const before = onshape.asked();
+    await sendMessage("Build written-bracket.json as a new part");
+    await agentSaid(page, "The bracket is built on this computer");
+    await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
+    // The same way as the panel shows.
+    await page
+      .getByText(/add an empty Part Studio to the robot's document in Onshape/)
+      .first()
+      .waitFor({ timeout: 60_000 });
+    await sees(`${NEW_FEATURES} changes, 2 new parts`);
+    await seesLiveModel(page);
+    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+  });
+  await step("A link of another document is refused, and nothing is sent", async (page) => {
+    await startSending(page);
+    await sees(/^Add an empty Part Studio to the robot's document in Onshape/);
+    const before = writesTo(onshape.empty.second);
+    await sendTo(Onshape.EMPTY_LINKS.second);
+    await sees(/Weaver can only send both together/);
+    return [
+      check("Written there", writesTo(onshape.empty.second) - before, 0),
+      check("Written to the robot's document", writesTo(newRobot.fake), 0),
+    ];
+  });
+  await step("The empty Part Studio of the robot's document takes both at once", async (page) => {
+    await sendTo(Onshape.NEW_ROBOT_LINKS.emptyStudio);
+    await card("Ready to merge").waitFor({ timeout: 30_000 });
+    await sees("The 2 new parts are where you placed them.");
+    await seesLiveModel(page);
+    return [
+      check("In main before the merge", newRobot.fake.main().studio.features.length, 0),
+      check("On the robot before the merge", newRobot.placed().length, 0),
+    ];
+  });
+  await step("One merge brings the part and its two copies", async (page) => {
+    await button("Merge all").click();
+    await dialog().getByText("2 new parts go on Practice robot.").waitFor();
+    await confirm("Merge all");
+    await card("Merged").waitFor();
+    await button("Done").click();
+    await parts().waitFor();
+    await seesLiveModel(page);
+    return [
+      check("In main", newRobot.fake.main().studio.features.length, NEW_FEATURES),
+      check(
+        "On the robot in main",
+        newRobot.placed().join(" | "),
+        "JHD at 60, 60, 350 | JHD at -140, 60, 350",
+      ),
+    ];
+  });
+  await step("The parts list stays closed on the way to the part and back", async () => {
+    await parts().getByRole("button", { name: "Close", exact: true }).click();
+    await button("Back to Gusset").click();
+    await button("Back to Practice robot").click();
+    await panel()
+      .getByRole("button", { name: /^\d+ parts$/ })
+      .waitFor();
+    return [check("Lists of parts", await parts().count(), 0)];
+  });
+});
+
 chapter("A bought part on the robot", async () => {
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });

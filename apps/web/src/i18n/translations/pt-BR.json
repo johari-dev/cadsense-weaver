@@ -4349,6 +4349,8 @@
   "00182d6bbae823cc": "Enviar ao Onshape",
   "26911b31e7e63bce": "Para onde deve ir no Onshape?",
   "1d541a773de75fa1": "Crie um novo documento no Onshape. Copie o link do Part Studio vazio dentro dele e cole aqui. Seu espaço de trabalho principal não muda até você mesclar.",
+  "c0ff62decee7c5a2": "Para usar a peça no robô, adicione um Part Studio vazio ao documento do robô no Onshape e cole o link dele aqui. Seu espaço de trabalho principal não muda até você mesclar.",
+  "2b549e34842c0f6f": "Adicione um Part Studio vazio ao documento do robô no Onshape e cole o link dele aqui. Sua peça e as peças novas no robô são enviadas juntas. Seu espaço de trabalho principal não muda até você mesclar.",
   "ef346793fac22db1": "Antes de voltar",
   "11c5d341050badf9": "Nome do marco",
   "3accdf33d2f98e59": "Dê um nome a este marco",

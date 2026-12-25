@@ -4362,6 +4362,8 @@
   "00182d6bbae823cc": "An Onshape senden",
   "26911b31e7e63bce": "Wohin in Onshape soll es?",
   "1d541a773de75fa1": "Erstelle in Onshape ein neues Dokument. Kopiere den Link des leeren Part Studios darin und füge ihn hier ein. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
+  "c0ff62decee7c5a2": "Um das Teil am Roboter zu verwenden, füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
+  "2b549e34842c0f6f": "Füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Dein Teil und die neuen Teile am Roboter werden zusammen gesendet. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
   "ef346793fac22db1": "Vor dem Zurückgehen",
   "11c5d341050badf9": "Name des Meilensteins",
   "3accdf33d2f98e59": "Meilenstein benennen",

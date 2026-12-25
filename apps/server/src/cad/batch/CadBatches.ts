@@ -800,11 +800,12 @@ const addedBefore = (
   });
 };
 
+type Workspace = Pick<CadPartStudioRef, "documentId" | "workspaceId">;
+const isSameWorkspace = (one: Workspace, other: Workspace) =>
+  one.documentId === other.documentId && one.workspaceId === other.workspaceId;
 /** Every workspace of a document has the same element ids. */
 const isSamePart = (one: CadPartStudioRef, other: CadPartStudioRef) =>
-  one.documentId === other.documentId &&
-  one.workspaceId === other.workspaceId &&
-  one.elementId === other.elementId;
+  isSameWorkspace(one, other) && one.elementId === other.elementId;
 
 /** The batch was made from a draft of this Part Studio at this microversion. */
 const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
@@ -2515,7 +2516,8 @@ const make = Effect.gen(function* () {
   /**
    * Once the part goes to another Part Studio, nobody looks again at what a merge left in this one. So
    * this counts every batch for this Part Studio, whatever was synced since, and asks main also about a
-   * discarded one: its merge can have landed while Discard ran.
+   * discarded one: its merge can have landed while Discard ran. Parts that wait on the open assembly can
+   * only be sent with this one, so then it has to go where they are.
    */
   const setTarget = Effect.fn("CadBatches.setTarget")(
     function* (input: CadSetTargetInput) {
@@ -2523,6 +2525,10 @@ const make = Effect.gen(function* () {
       const ref = yield* open(threadId);
       const { manifest, revision } = yield* mirror.readDraft({ threadId });
       if (revision !== input.revision) return yield* requestError("draft-changed");
+      const target = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
+      const on = yield* placedSends.placedOn({ threadId });
+      if (target !== null && on !== null && !isSameWorkspace(target, on))
+        return yield* requestError("assembly-elsewhere");
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { batchId, plan, state } = previous.batch;
@@ -2586,11 +2592,7 @@ const make = Effect.gen(function* () {
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source } = manifest;
-      if (
-        placing !== undefined &&
-        (placing.on.documentId !== source.documentId ||
-          placing.on.workspaceId !== source.workspaceId)
-      )
+      if (placing !== undefined && !isSameWorkspace(placing.on, source))
         return yield* requestError("assembly-elsewhere");
 
       let earlier: Omit<Earlier, "baseFeatures"> = {};
