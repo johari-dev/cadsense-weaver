@@ -388,6 +388,29 @@ describe("provider projection", () => {
       "6; how far along X, Y, Z could not be told from the user's view, so do not guess it; on the robot",
     );
     expect(thin).not.toContain("null");
+    // Built on the user's computer, it has no microversion and no ids to go by.
+    const local = projectComposerContextForProvider({
+      text: "[Edge](t3-context://v1/cad/cad_1) round this",
+      records: [
+        decodeRecord({
+          version: 1,
+          kind: "cad",
+          contextId: "cad_1",
+          label: "Edge",
+          source: null,
+          features: [],
+          faceIds: [],
+          edgeIds: [],
+          leftOut: 0,
+          localShape: { draftRevision: 7, isOlder: false, missing: 0 },
+          clicked: { kind: "edge", at: [1, 2, 3] },
+        }),
+      ],
+    });
+    expect(local).toContain("on a shape that their computer built from the draft");
+    expect(local).toContain("from draft revision 7");
+    expect(local).toContain("clicked: an edge at 1, 2, 3 in mm in the Part Studio's coordinates\n");
+    expect(local).not.toContain("microversion");
     // A message from before places were sent, and one about a picked face.
     expect(tell()).toContain("faces: JUC");
     expect(tell()).not.toMatch(/by hand|undefined|middle/);

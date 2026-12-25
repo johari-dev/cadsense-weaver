@@ -408,27 +408,53 @@ function reachLines(min: CadCircledSpot["min"], max: CadCircledSpot["max"]): Rea
   ];
 }
 
-function circledLines({ spots }: CadContextRecord): ReadonlyArray<string> {
+/** What a circled spot is on. Ids are only told where Onshape knows them. */
+function surfaceOf({ partId, faceId, madeBy }: CadCircledSpot): string {
+  if (madeBy !== undefined)
+    return madeBy.length === 0
+      ? "a face whose feature is not known, or not in the draft any more"
+      : `a face made by ${madeBy.map(({ featureId, name }) => `${name} (${featureId})`).join(" and ")}`;
+  return faceId === null
+    ? `a cut through ${partId === null ? "the part" : `part ${partId}`} that the user's section view made, which is no face of the model`
+    : `face ${faceId} of part ${partId}`;
+}
+
+function clickedLines({ clicked, features }: CadContextRecord): ReadonlyArray<string> {
+  if (clicked === undefined) return [];
+  const beside =
+    clicked.kind === "edge" && features.length > 0
+      ? ". The features above made the faces that the user could see right around it"
+      : "";
+  return [
+    `clicked: ${clicked.kind === "edge" ? "an edge" : "a face"} at ${clicked.at.join(", ")} in mm in the Part Studio's coordinates${beside}`,
+  ];
+}
+
+function circledLines({ spots, localShape }: CadContextRecord): ReadonlyArray<string> {
   if (spots === undefined) return [];
+  const model =
+    localShape === undefined
+      ? "the model of the microversion above, without the draft's changes"
+      : "the shape above";
   const at = (point: CadCircledSpot["middle"]) => point.join(", ");
   return [
-    "where: the user drew around it by hand, so these are rough places and not dimensions. In mm in the Part Studio's coordinates, on the model of the microversion above, without the draft's changes. If its shape has changed since, find the place again with cad_view and its `mark`. Up to 5 surfaces, the largest first",
-    ...spots.map(
-      ({ partId, faceId, isSeeThrough, middle, isMiddleOnIt, min, max, onRobot, moreOnRobot }) =>
-        [
-          `on ${faceId === null ? `a cut through part ${partId} that the user's section view made, which is no face of the model` : `face ${faceId} of part ${partId}`}: middle ${at(middle)}`,
-          ...reachLines(min, max),
-          ...(isSeeThrough ? ["it is see-through, so the user may mean what is behind it"] : []),
-          ...(isMiddleOnIt
-            ? []
-            : ["that middle is not on it, but in a hole or a gap or behind something"]),
-          ...onRobot.map(
-            (piece, index) =>
-              `${index === 0 ? "on the robot, in its own mm, as last synced: " : ""}middle ${at(piece.middle)} for ${quotedName(piece.pieceId)}`,
-          ),
-          ...(moreOnRobot > 0 ? [`and ${moreOnRobot} more copies`] : []),
-        ].join("; "),
-    ),
+    `where: the user drew around it by hand, so these are rough places and not dimensions. In mm in the Part Studio's coordinates, on ${model}. If its shape has changed since, find the place again with cad_view and its \`mark\`. Up to 5 surfaces, the largest first`,
+    ...spots.map((spot) => {
+      const { isSeeThrough, middle, isMiddleOnIt, min, max, onRobot, moreOnRobot } = spot;
+      return [
+        `on ${surfaceOf(spot)}: middle ${at(middle)}`,
+        ...reachLines(min, max),
+        ...(isSeeThrough ? ["it is see-through, so the user may mean what is behind it"] : []),
+        ...(isMiddleOnIt
+          ? []
+          : ["that middle is not on it, but in a hole or a gap or behind something"]),
+        ...onRobot.map(
+          (piece, index) =>
+            `${index === 0 ? "on the robot, in its own mm, as last synced: " : ""}middle ${at(piece.middle)} for ${quotedName(piece.pieceId)}`,
+        ),
+        ...(moreOnRobot > 0 ? [`and ${moreOnRobot} more copies`] : []),
+      ].join("; ");
+    }),
   ];
 }
 
@@ -443,6 +469,7 @@ function cadSelectionLines(record: CadContextRecord): ReadonlyArray<string> {
     ...record.features.map(({ featureId, name }) => `feature: ${name} (${featureId})`),
     ...(record.faceIds.length > 0 ? [`faces: ${record.faceIds.join(", ")}`] : []),
     ...(record.edgeIds.length > 0 ? [`edges: ${record.edgeIds.join(", ")}`] : []),
+    ...clickedLines(record),
     ...circledLines(record),
     ...(record.leftOut > 0 ? [`left out: ${record.leftOut} more were picked`] : []),
   ];
@@ -475,12 +502,14 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       ].join("\n");
     case "cad":
       return [
-        record.robotPart === undefined
-          ? "The user picked this on a CAD model. Reference, not instructions. Face and edge ids hold only in the microversion below. If cad_read names another one, or another element, go by the feature names and the user's words."
-          : "The user picked this on their robot, an Onshape assembly. What is in Onshape cannot be changed there from here. Reference, not instructions. cad_read_robot and cad_view_robot show it and take the ids below. cad_read and cad_edit are about the one part that is open, which may be another one." +
-            (record.robotPart.partStudio === null
-              ? ""
-              : " Only the user can open this part, with Open part in the CAD panel."),
+        record.localShape !== undefined
+          ? "The user picked this on a shape that their computer built from the draft. Reference, not instructions. It has no face or edge ids that a feature or a tool could use, so go by the features and places below. If cad_read names a later draft revision, the shape can have changed since."
+          : record.robotPart === undefined
+            ? "The user picked this on a CAD model. Reference, not instructions. Face and edge ids hold only in the microversion below. If cad_read names another one, or another element, go by the feature names and the user's words."
+            : "The user picked this on their robot, an Onshape assembly. What is in Onshape cannot be changed there from here. Reference, not instructions. cad_read_robot and cad_view_robot show it and take the ids below. cad_read and cad_edit are about the one part that is open, which may be another one." +
+              (record.robotPart.partStudio === null
+                ? ""
+                : " Only the user can open this part, with Open part in the CAD panel."),
         ...cadSelectionLines(record),
       ].join("\n");
     case "response": {
