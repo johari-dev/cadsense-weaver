@@ -68,7 +68,7 @@ import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
-import { bodyFor } from "../models/partLooks.ts";
+import { bodyFor, isAround } from "../models/partLooks.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { mayUse, readUses, usersOf } from "../variableUsers.ts";
@@ -876,8 +876,8 @@ const isAllInMain = (saved: SavedBatch, main: Features) =>
   saved.checked !== null && holdsPlan(planIn(saved, main));
 
 /** For a merge that main has: until somebody has looked, its parts may lack what they were sent. */
-const looksInDoubt = ({ looks }: SavedBatch) =>
-  looks !== undefined && looks.sent.length > 0 ? ({ lacksLooks: true } as const) : {};
+const looksInDoubt = ({ batch: { plan } }: SavedBatch) =>
+  (plan.partLooks ?? []).length > 0 ? ({ lacksLooks: true } as const) : {};
 
 /** Whether a part is called and looks as it was sent. */
 const hasLook = (parts: ReadonlyArray<BatchOnshape.OnshapePart>, look: typeof SentLook.Type) => {
@@ -1776,10 +1776,15 @@ const make = Effect.gen(function* () {
       const { madeBy, nth } = look;
       if (looks.bodies.length > 0) {
         // Another body can have its number by now.
-        if (bodyFor(look, looks.bodies) === null) return null;
+        const here = bodyFor(look, looks.bodies);
+        if (here === null) return null;
         const wanted = { _tag: "draft", madeBy, nth, since: 0 } as const;
         const body = findBody(wanted, looks.bodies, inOnshape, batch.featureIds);
-        return "partId" in body ? body.partId : null;
+        if (!("partId" in body)) return null;
+        // The feature's only one there can be another one too, after somebody's change in main.
+        const there = inOnshape.find(({ partId }) => partId === body.partId);
+        const isIt = body.isAsDrawn || (there !== undefined && isAround(there.box, here.box));
+        return isIt ? body.partId : null;
       }
       // This computer has no shape to compare with, so Onshape's has to do.
       const there = bodyFor({ ...look, madeBy: batch.featureIds[madeBy] ?? madeBy }, inOnshape);
@@ -2167,9 +2172,15 @@ const make = Effect.gen(function* () {
     job: Job,
     { microversionId }: Pick<BatchOnshape.BranchFeatures, "microversionId">,
   ): Effect.fn.Return<boolean | "unclear"> {
-    const sent = job.saved.looks?.sent ?? [];
+    const { batch, checked, looks, mergeSentAt } = job.saved;
+    if ((batch.plan.partLooks ?? []).length === 0) return true;
+    // Before the check nobody knows which of them the branch has. Those that it could not get are only left
+    // out when the user has merged without them.
+    const isLeftOut = mergeSentAt === null && (checked?.looks?.missing ?? []).length > 0;
+    if (checked === null || isLeftOut) return false;
+    const sent = looks?.sent ?? [];
     if (sent.length === 0) return true;
-    return yield* job.onshape.parts(microversionId, job.saved.batch.plan.source.elementId).pipe(
+    return yield* job.onshape.parts(microversionId, batch.plan.source.elementId).pipe(
       Effect.map((parts) => sent.every((look) => hasLook(parts, look))),
       Effect.catch((error) =>
         Effect.logWarning("Could not look at the parts' names in main", { error }).pipe(

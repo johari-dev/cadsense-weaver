@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 
 import * as ServerConfig from "../../config.ts";
+import { isOpen } from "../models/partLooks.ts";
 import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
 
 const noneYet = Effect.succeed([]);
@@ -201,6 +202,32 @@ export const filesDirectory = (path: Path.Path, stateDir: string, threadId: Thre
  * callers out. Nothing can keep an agent's file tools out, so `save` is given the copy the caller
  * looked at and treats any text that arrived since as unseen.
  */
+type Drawn = Pick<
+  StoredCopy,
+  "workingFeatures" | "variableChanges" | "variableStudios" | "partLooks"
+>;
+/**
+ * The looks of the next version. One without a note of its part is for just the features it was given with. If
+ * they change, however that happens, the body with its number may be another one, so then it is for none.
+ */
+const looksAfter = (before: Drawn | null, next: Drawn): ReadonlyArray<CadPartLook> => {
+  const { partLooks = [] } = next;
+  const open = before?.partLooks?.filter(isOpen) ?? [];
+  if (before === null || open.length === 0) return partLooks;
+  const drawn = ({ workingFeatures, variableChanges, variableStudios }: Drawn) => [
+    workingFeatures,
+    variableChanges,
+    variableStudios,
+  ];
+  if (sameJson(drawn(before), drawn(next))) return partLooks;
+  const given = { count: 0, min: [0, 0, 0], max: [0, 0, 0] } as const;
+  return partLooks.map((look) =>
+    isOpen(look) && open.some(({ madeBy, nth }) => madeBy === look.madeBy && nth === look.nth)
+      ? { ...look, given }
+      : look,
+  );
+};
+
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -345,17 +372,19 @@ export const make = Effect.gen(function* () {
     writeAtomically(paths.stored, JSON.stringify(copy)).pipe(Effect.catch(storageFailed));
 
   /**
-   * Makes `next` the thread's copy, then writes its files. Storing the copy is the step that counts:
+   * Makes `wanted` the thread's copy, in the place of `before`, then writes its files. Storing the copy is the step that counts:
    * the staged file and the version come before it, so neither is ever missing for a stored copy.
    */
   const commit = Effect.fn("LocalCopies.commit")(function* (
     paths: Paths,
     wanted: StoredCopy,
     author: CadDraftAuthor,
+    before: Drawn | null,
   ) {
-    const { baseFeatures, variableChanges, partLooks = [] } = wanted;
+    const { baseFeatures, variableChanges } = wanted;
     const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
-    const next = { ...wanted, workingFeatures };
+    const partLooks = looksAfter(before, { ...wanted, workingFeatures });
+    const next = { ...wanted, workingFeatures, ...(partLooks.length > 0 && { partLooks }) };
     const contentId = contentIdOf(baseFeatures, workingFeatures, variableChanges, partLooks);
     const file = path.join(paths.versions, `${contentId}.json`);
     yield* writeAtomically(paths.staged, workingText(next)).pipe(Effect.catch(storageFailed));
@@ -461,7 +490,7 @@ export const make = Effect.gen(function* () {
       revision: copy.revision + 1,
       replacedText: digest(text),
     };
-    return yield* commit(paths, edited, "files").pipe(
+    return yield* commit(paths, edited, "files", copy).pipe(
       Effect.orElseSucceed(() =>
         refuse(
           `The edits in working/${WORKING_FILE} could not be saved to the draft. Check for free disk space.`,
@@ -524,7 +553,7 @@ export const make = Effect.gen(function* () {
       revision,
       replacedText: previous?.absorbed ?? null,
     };
-    yield* commit(paths, copy, author);
+    yield* commit(paths, copy, author, previous);
     return revision;
   }, Effect.uninterruptible);
 

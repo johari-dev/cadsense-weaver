@@ -3,7 +3,7 @@ import { quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
 
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
-import { bodyFor, givenIn } from "../../../cad/models/partLooks.ts";
+import { bodyFor, givenIn, isOpen, withGiven } from "../../../cad/models/partLooks.ts";
 import { invalid } from "./failures.ts";
 import type { CadEdit } from "./tools.ts";
 
@@ -23,9 +23,7 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
   bodiesBefore: Effect.Effect<ReadonlyArray<DraftBody>, E, R>,
 ) {
   const wanted = edits.flatMap((edit) => (edit.action === "set_part" ? [edit] : []));
-  // One from the call that drew its part has a shape by now, which this edit may change.
-  const isOpen = partLooks.some(({ given }) => given === undefined);
-  if (wanted.length === 0 && !isOpen) return undefined;
+  if (wanted.length === 0 && !partLooks.some(isOpen)) return undefined;
   const known = new Map<string, CadPartLook["madeBy"]>(
     workingFeatures.map(({ featureId }) => [featureId, featureId]),
   );
@@ -35,10 +33,7 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
     else if (operation._tag === "delete-feature") known.delete(operation.featureId);
   const bodies = yield* bodiesBefore;
   const looks = new Map(
-    partLooks.map((one): [string, CadPartLook] => {
-      const given = one.given ?? (bodyFor(one, bodies) && givenIn(bodies, one));
-      return [`${one.nth} ${one.madeBy}`, { ...one, ...(given && { given }) }];
-    }),
+    withGiven(partLooks, bodies).map((one) => [`${one.nth} ${one.madeBy}`, one]),
   );
   /** Those of this very call, which are for the same part as the next one. */
   const own = new Set<string>();
@@ -57,7 +52,8 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
     // What another body was called is not for this one, also if this has its number now.
     const isKnown = bodies.some(({ part }) => part?.madeBy === madeBy);
     const isSame =
-      before !== undefined && (own.has(key) || !isKnown || bodyFor(before, bodies) !== null);
+      before !== undefined &&
+      (own.has(key) || (isKnown ? bodyFor(before, bodies) !== null : before.given?.count !== 0));
     own.add(key);
     looks.set(key, {
       ...(isSame && before),

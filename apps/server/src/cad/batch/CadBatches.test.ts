@@ -11177,8 +11177,81 @@ placing("N1 the only part of a feature keeps its name through a change of its si
         part: { ...ofDraft, madeBy: named.madeBy },
       },
     ];
+    world.placing.inOnshape = world.placing.here.map((body) => ({ ...body, partId: "Boss" }));
     world.look({ ...named, given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] } });
     assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
     assert.strictEqual(looksInMain(world).Boss?.name, "Front wheel");
   }),
 );
+
+const bodyAt = (madeBy: string, partId: string, from: number): DraftBody => ({
+  partId,
+  name: partId,
+  box: { min: [from, 0, 0], max: [from + 1, 1, 1] },
+  part: { ...ofDraft, madeBy: OnshapeFeatureId.make(madeBy) },
+});
+
+placing("N13 a name does not go to the only body in Onshape when that is somewhere else", (world) =>
+  Effect.gen(function* () {
+    world.placing.here = [bodyAt("Boss", "here", 0)];
+    world.placing.inOnshape = [bodyAt("Boss", "Boss", 2)];
+    world.look({ ...named, given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] } });
+    world.change(addBrace);
+    yield* world.apply;
+    const looks = looksOn((yield* world.settled).state);
+    assert.deepEqual([looks?.count, looks?.missing.map(({ name }) => name)], [0, ["Front wheel"]]);
+    assert.isFalse(world.onshape.calls.some(isSetLook));
+  }),
+);
+
+placing("N14 a name for no part any more is left out, also without a shape here", (world) =>
+  Effect.gen(function* () {
+    world.placing.here = [];
+    world.placing.inOnshape = [bodyAt("Boss", "Boss", 0)];
+    world.look({ ...named, given: { count: 0, min: [0, 0, 0], max: [0, 0, 0] } });
+    world.change(addBrace);
+    yield* world.apply;
+    assert.strictEqual(looksOn((yield* world.settled).state)?.missing.length, 1);
+    assert.isFalse(world.onshape.calls.some(isSetLook));
+  }),
+);
+
+placing("N15 a teammate gives a part the same name, and a discard is no merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const looks = [named, lookOf("Fillet", { name: "Of no part" })];
+    world.look(...looks);
+    yield* world.apply;
+    assert.strictEqual(looksOn((yield* world.settled).state)?.missing.length, 1);
+    onshape.editLook(onshape.mainId, "Boss", {
+      name: "Front wheel",
+      appearance: appearanceOf(graphite),
+    });
+    yield* world.discard;
+    assert.strictEqual((yield* world.read)!.state._tag, "discarded");
+    assert.deepEqual(world.draft().partLooks, looks);
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
+for (const [what, missing] of [
+  ["without one of the names", [lookOf("Fillet", { name: "Of no part" })]],
+  ["before Weaver starts over on a newer main", []],
+] as const)
+  placing(`N16 the branch is merged by hand ${what}, and the draft keeps the names`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.forgetLooksInMerges();
+      const looks = [named, ...missing];
+      world.change(addBrace);
+      world.look(...looks);
+      yield* world.apply;
+      onshape.mergeByHand((yield* world.settled).branchWorkspaceId!);
+      for (const click of ["merge", "check what happened", "check once more"]) {
+        yield* world.merge;
+        const { state } = yield* world.settled;
+        assert.isTrue(state._tag === "merged-unverified" && state.lacksLooks, click);
+      }
+      assert.deepEqual(world.draft().partLooks, looks);
+    }),
+  );

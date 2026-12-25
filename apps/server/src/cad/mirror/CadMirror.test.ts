@@ -619,6 +619,47 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         }),
     );
 
+    // N14: the body that has its number after a change may be another one.
+    it.effect("N14 a name without a note of its part is for just the features it came with", () =>
+      Effect.gen(function* () {
+        const { mirror, ...world } = yield* makeWorld;
+        yield* world.startPart();
+        const add = (id: string) =>
+          ({ _tag: "add-feature", feature: added(id), afterFeatureId: null }) as const;
+        const madeBy = added("first").featureId;
+        const open = { madeBy, nth: 0, name: "Side plate" };
+        const noted = {
+          madeBy: added("other").featureId,
+          nth: 0,
+          name: "Known",
+          given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const,
+        };
+        const start = (yield* world.draft).revision;
+        const drawn = yield* mirror.updateDraft(
+          {
+            threadId,
+            revision: start,
+            operations: [add("other"), add("first")],
+            partLooks: [open, noted],
+          },
+          "agent",
+        );
+        const looksNow = Effect.map(world.draft, ({ partLooks }) => partLooks);
+        expect(yield* looksNow).toEqual([open, noted]);
+        const { revision } = yield* world.update(drawn.revision, add("second"));
+        const none = { count: 0, min: [0, 0, 0], max: [0, 0, 0] };
+        expect(yield* looksNow).toEqual([{ ...open, given: none }, noted]);
+        // Undo brings back the features it came with, and then it is for its part again.
+        const gone = { _tag: "delete-feature", featureId: added("second").featureId } as const;
+        const { partLooks = [] } = yield* mirror.readDraftVersion({
+          threadId,
+          revision: drawn.revision,
+        });
+        yield* mirror.updateDraft({ threadId, revision, operations: [gone], partLooks }, "user");
+        expect(yield* looksNow).toEqual([open, noted]);
+      }),
+    );
+
     // G5, G7: what an agent only started is no edit of its, nor is what the user then draws in it.
     it.effect("says when an agent last changed it, not when one started it", () =>
       Effect.gen(function* () {
@@ -3307,7 +3348,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       // What the panel compares and what this computer builds is what going back gives.
       expect(shown).toEqual({ baseFeatures, workingFeatures, variableChanges: [], partLooks: [] });
       const { manifest } = now;
-      expect(rebuilt).toEqual({ draft: { ...draft, revision, manifest }, canRestore: true });
+      expect(rebuilt).toEqual({
+        draft: { ...draft, revision, manifest, partLooks: [] },
+        canRestore: true,
+      });
       expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
     }),
   );

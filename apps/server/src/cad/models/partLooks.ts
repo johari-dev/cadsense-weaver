@@ -32,6 +32,13 @@ export const givenIn = (
     : { count: alike.length, min: cornerOf(body.box.min), max: cornerOf(body.box.max) };
 };
 
+/** Whether a box holds the middle of the one that was there. */
+export const isAround = (box: Box, was: Box) =>
+  [0, 1, 2].every((axis) => {
+    const middle = (was.min[axis]! + was.max[axis]!) / 2;
+    return middle >= box.min[axis]! && middle <= box.max[axis]!;
+  });
+
 /**
  * The body that a look is for, null rather than a guess. The numbers of a feature's bodies follow from where
  * they are, so when one goes or moves, another has its number. The only one, then and now, may change its size
@@ -50,12 +57,18 @@ export const bodyFor = <Body extends AnyBody>(
       isSameBox(body.box, given)
       ? body
       : null;
-  const isAround = [0, 1, 2].every((axis) => {
-    const middle = (given.min[axis]! + given.max[axis]!) / 2;
-    return middle >= body.box.min[axis]! && middle <= body.box.max[axis]!;
-  });
-  return isAround ? body : null;
+  return isAround(body.box, given) ? body : null;
 };
+
+/** Given by the call that drew its part, when there was no shape yet. It is for just those features. */
+export const isOpen = ({ given }: CadPartLook) => given === undefined;
+
+/** With a note of what each part is like, before an edit that may change it. */
+export const withGiven = (looks: ReadonlyArray<CadPartLook>, bodies: ReadonlyArray<AnyBody>) =>
+  looks.map((look): CadPartLook => {
+    const given = isOpen(look) && bodyFor(look, bodies) !== null ? givenIn(bodies, look) : null;
+    return given === null ? look : { ...look, given };
+  });
 
 /** What the parts of a shape are called and which color they have, for another shape of the same features. */
 export const looksIn = (

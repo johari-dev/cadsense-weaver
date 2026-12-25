@@ -18,6 +18,7 @@ import * as CadPlacedDrawing from "./assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./assembly/CadPlacedParts.ts";
 import * as CadPlacedSends from "./assembly/CadPlacedSends.ts";
 import * as CadBatches from "./batch/CadBatches.ts";
+import { editAsUser } from "./editAsUser.ts";
 import { CAD_PLACING_ENABLED } from "./enabled.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
@@ -32,13 +33,15 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadMirrorRpcGroup.toLayer(
-    Effect.map(CadMirror.CadMirror, (mirror) =>
-      CadMirrorRpcGroup.of({
+    Effect.gen(function* () {
+      const mirror = yield* CadMirror.CadMirror;
+      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      return CadMirrorRpcGroup.of({
         [CAD_WS_METHODS.importPartStudio]: (input) => mirror.importPartStudio(input),
         [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
         [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
-        [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input, "user"),
+        [CAD_WS_METHODS.updateDraft]: (input) => editAsUser(mirror, drawing, input),
         [CAD_WS_METHODS.readHistory]: (input) => mirror.readHistory(input),
         [CAD_WS_METHODS.readDraftVersion]: (input) => mirror.readDraftVersion(input),
         [CAD_WS_METHODS.saveMilestone]: (input) => mirror.saveMilestone(input, "user"),
@@ -46,8 +49,8 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.restoreMilestone]: (input) => mirror.restoreMilestone(input),
         [CAD_WS_METHODS.subscribeMilestones]: (input) => mirror.milestones(input),
         [CAD_WS_METHODS.subscribeLocalCopy]: (input) => mirror.status(input),
-      }),
-    ),
+      });
+    }),
   ),
   CadBatchRpcGroup.toLayer(
     Effect.map(CadBatches.CadBatches, (batches) =>

@@ -57,7 +57,7 @@ export const CadPartLook = Schema.Struct({
   color: Schema.optionalKey(Schema.Tuple([Channel, Channel, Channel])),
   /**
    * How many bodies the feature made when this was given, and the box around this one, in meters. Absent
-   * until there is a shape to take it from.
+   * until there is a shape to take it from. None when the features changed before that: it is for no part.
    */
   given: Schema.optionalKey(
     Schema.Struct({
