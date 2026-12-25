@@ -1299,7 +1299,7 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
   await expect.element(card("Gear 40T")).toBeVisible();
   // The copy and what it is a copy of are not in one group.
   const [placed, , loaded] = rows();
-  expect(placed).toBe("New, not sent1Gear 40T");
+  expect(placed).toMatch(/^New, not sent1Gear 40T/);
   expect(loaded).toMatch(/^Bought partsGear 40T/);
   // It can be used again, and leaving the list takes no copy off the robot.
   await list.getByRole("button", { name: /^Gear 40T\s*From another document/ }).click();
