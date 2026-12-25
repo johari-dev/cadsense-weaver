@@ -259,8 +259,8 @@ describe("ribbed plates", () => {
     const mixed = rebuild([...plate, rounded("1 mm", `qUnion([${at(0, 6, 3)}, ${rim}])`)]);
     expect(mixed.why).toBe("");
     expect(found(mixed.run, `qGeometry(${made}, GeometryType.CYLINDER)`)).toBe(1);
-    // Two upright lines and two arcs of the corner's round, and the two circles of the rim's.
-    expect(found(mixed.run, 'qCreatedBy(makeId("Round"), EntityType.EDGE)')).toBe(6);
+    // Two upright lines and two arcs of the corner's round, and two circles at each of the rims.
+    expect(found(mixed.run, 'qCreatedBy(makeId("Round"), EntityType.EDGE)')).toBe(8);
   });
 
   it("still knows a pocket's round for a cylinder once it's cut out of a plate", () => {
