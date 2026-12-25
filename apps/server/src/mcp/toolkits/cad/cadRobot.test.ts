@@ -695,10 +695,8 @@ live("L15 long names and long lists hide neither a version nor the draft's own p
     const { place, read } = yield* connect({ status, bodies: [long], bought });
     const { canPlace, notes } = (yield* read()).structuredContent;
     expect(new Set(canPlace).size).toBe(41);
-    expect(canPlace.slice(0, 2).map((line) => /, (V\d+)\)"$/.exec(line)?.[1])).toEqual([
-      "V0",
-      "V1",
-    ]);
+    // The newest are the ones that the user has just chosen.
+    expect(/, (V\d+)\)"$/.exec(canPlace[39]!)?.[1]).toBe("V44");
     expect(notes.join()).toContain("5 more parts can be placed by their name.");
     const at = [0, 0, 0];
     const one = yield* place(0, { action: "place", part: JSON.parse(canPlace[1]!), at });
@@ -724,7 +722,13 @@ live("L15 two bought parts never have one name, however long theirs are", () =>
     const screw = "18-8 Stainless Steel Socket Head Screw, 10-32 x";
     const bought = [
       { source, partId: "JHD", name: "Gas spring", tab: "Springs", version: "Release 2026-01-15" },
-      { source: newer, partId: "JHD", name: "Gas spring", tab: "Springs", version: "Release 2026-01-22" },
+      {
+        source: newer,
+        partId: "JHD",
+        name: "Gas spring",
+        tab: "Springs",
+        version: "Release 2026-01-22",
+      },
       { source, partId: "JHH", name: `${screw} 1/2`, tab: "Screws", version: "V4" },
       { source, partId: "JHL", name: `${screw} 3/4`, tab: "Screws", version: "V4" },
       // Nothing but their ids is different.

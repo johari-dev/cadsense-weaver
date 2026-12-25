@@ -1845,6 +1845,8 @@ chapter("A bought part on the robot", async () => {
     const before = onshape.asked();
     await sendMessage("Place Gas spring on the robot at 130, 60, 500");
     await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
+    // As the panel calls it too.
+    await page.getByText("By the name Gas spring (Gas spring, V4).").waitFor();
     await sees("2 new parts, not in Onshape.");
     await seesLiveModel(page);
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
@@ -1857,15 +1859,23 @@ chapter("A bought part on the robot", async () => {
     await card("Merged").waitFor();
     await button("Done").click();
     await parts().waitFor();
-    // It can be used again later, and is no longer called unplaced.
+    // The robot has been read again, with both of them on it.
+    const pieces = parts().getByRole("button", { name: /^PART/ });
+    const wanted = robot.placed().filter((one) => one.startsWith("PART")).length;
+    await until("both in the list", async () => (await pieces.count()) === wanted);
+    // They can be used again later, and are no longer called unplaced.
     await parts().getByText("Bought parts").waitFor();
     await until(
-      "the two on the robot",
-      async () => !(await parts().getByText("not placed").count()),
+      "no word of unplaced",
+      async () => (await parts().getByText("not placed").count()) === 0,
     );
     await seesLiveModel(page);
     return [
-      check("New on the robot in main", robot.placed().length - onRobot, 2),
+      check(
+        "New on the robot in main",
+        robot.placed().slice(onRobot).join(" | "),
+        "PART at 0, 0, 0 | PART at 130, 60, 500",
+      ),
       check("At the shop's version", robot.versions().slice(onRobot).join(), "V4,V4"),
     ];
   });
