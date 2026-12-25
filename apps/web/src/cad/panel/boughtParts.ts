@@ -24,7 +24,7 @@ export function useBoughtParts({ environmentId, threadId }: ScopedThreadRef) {
     readonly isLoading: boolean;
     readonly failure: unknown;
     /** What there is to choose from behind a link, until the user has. */
-    readonly choice: (Choice & { readonly url: string }) | null;
+    readonly choice: Choice | null;
   }>({ isLoading: false, failure: null, choice: null });
   const quiet = { reportFailure: false };
   const load = useAtomCommand(cadEnvironment.loadBoughtPart, quiet);
@@ -49,8 +49,11 @@ export function useBoughtParts({ environmentId, threadId }: ScopedThreadRef) {
         return null;
       }
       const answer = result.value;
-      const choice = answer._tag === "choose" ? { ...answer, url } : null;
-      setState({ isLoading: false, failure: null, choice });
+      setState({
+        isLoading: false,
+        failure: null,
+        choice: answer._tag === "choose" ? answer : null,
+      });
       return answer._tag === "loaded" ? answer.part : null;
     },
     /** The user typed another link, which none of this is about. */

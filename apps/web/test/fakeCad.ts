@@ -281,6 +281,7 @@ const BOUGHT: CadBoughtPart = {
   partId: "J0",
   name: "Gear 20T",
   tab: "Gears",
+  version: "V4",
 };
 
 type OnshapeWork =
@@ -506,7 +507,13 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             input.partId === undefined ? true : partId === input.partId,
           );
           if (others.length > 0)
-            return Effect.succeed({ _tag: "choose", tab: "Gears", parts: wanted });
+            return Effect.succeed({
+              _tag: "choose",
+              url: `${input.url}/v4`,
+              tab: "Gears",
+              version: "V4",
+              parts: wanted,
+            });
           const loaded = { ...BOUGHT, ...part! };
           return SubscriptionRef.update(world, (state) => ({
             ...state,

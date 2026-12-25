@@ -50,6 +50,8 @@ import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
+/** Of its own, because the app keeps what the server told another one about bought parts. */
+const buyer = threadWithHistory("thread-buyer", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -1264,7 +1266,7 @@ it("puts a dragged part under the pointer however it gets there, also far from t
 });
 
 it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over the robot", async () => {
-  await using app = await openRobot({ ...withNew([]), bought: [] });
+  await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
   await expect.element(field).toBeVisible();
   await expect.element(button("Load")).toBeDisabled();
@@ -1272,19 +1274,21 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
   await field.fill(url);
   await shot("robot-bought-field");
   await button("Load").click();
-  await expect.element(page.getByText("There are several parts. Which one?")).toBeVisible();
+  await expect
+    .element(page.getByText("There are several parts in version V4. Which one?"))
+    .toBeVisible();
   await shot("robot-bought-choice");
   await button("Gear 40T").click();
   await vi.waitFor(() =>
     expect(sent(app, "loadBoughtPart")).toMatchObject([
       { input: { url } },
-      { input: { url, partId: "J1" } },
+      { input: { url: `${url}/v4`, partId: "J1" } },
     ]),
   );
   // It waits in the list, and is picked at once.
   await expect.element(page.getByText("not placed")).toBeVisible();
   await expect.element(field).toHaveValue("");
-  await expect.element(page.getByText(/^From another document, at a fixed version/)).toBeVisible();
+  await expect.element(page.getByText(/^From another document, version V4\./)).toBeVisible();
   await shot("robot-bought-picked");
   await button("Place it myself").click();
   await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
@@ -1301,12 +1305,12 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
 
 it("L8 says why a link was refused until another one is typed, and offers nothing where nothing can be placed", async () => {
   {
-    await using app = await openRobot({ ...withNew([]), bought: [] });
+    await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
     const field = page.getByRole("textbox", { name: "Link of a bought part" });
-    app.cad.refuse(new CadRequestError({ reason: "not-a-fixed-version" }));
+    app.cad.refuse(new CadRequestError({ reason: "no-version" }));
     await field.fill("https://cad.onshape.com/documents/w");
     await button("Load").click();
-    const why = page.getByText(/^This link leads to a document that can still change\./);
+    const why = page.getByText(/^This document has no version yet/);
     await expect.element(why).toBeVisible();
     await expect.element(field).toHaveAttribute("aria-invalid", "true");
     await field.fill("https://cad.onshape.com/documents/v");

@@ -49,7 +49,7 @@ export function AddBoughtPart(props: {
           readOnly={isLoading}
           errorId={failure === null ? null : errorId}
           label={gt`Link of a bought part`}
-          placeholder={gt`Link of a version`}
+          placeholder={gt`Paste an Onshape link`}
         />
         <Button type="submit" size="xs" disabled={isLoading || url.trim() === ""}>
           {isLoading ? <T>Loading</T> : <T>Load</T>}
@@ -63,7 +63,7 @@ export function AddBoughtPart(props: {
       {choice === null ? null : (
         <div className="flex min-h-0 flex-col gap-1">
           <p role="status">
-            <T>There are several parts. Which one?</T>
+            {gt`There are several parts in version ${{ version: choice.version }}. Which one?`}
           </p>
           <ul className="max-h-40 overflow-y-auto overscroll-contain">
             {choice.parts.map(({ partId, name }) => (
@@ -101,7 +101,7 @@ export function BoughtPartCard(props: {
       <div role="status" className="min-w-0 flex-1">
         <p className="font-medium wrap-anywhere">{part.name}</p>
         <p className="text-muted-foreground">
-          <T>From another document, at a fixed version, so it never changes by itself.</T>
+          {gt`From another document, version ${{ version: part.version }}. It never changes by itself.`}
         </p>
       </div>
       <AskAgent
