@@ -5,6 +5,7 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import {
   entitiesByBody,
   type Entity,
@@ -282,7 +283,7 @@ export const makeBuilder = (
             ),
           }
         : null;
-    const names = new Map(features.map(({ featureId, name }) => [featureId, name]));
+    const names = new Map(features.map((one) => [one.featureId, shownName(one)]));
     on.onDrawing();
     const model = modelOf(
       rebuild,

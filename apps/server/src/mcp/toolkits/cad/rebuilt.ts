@@ -5,6 +5,7 @@ import type {
   CadLocalStop,
   ThreadId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -39,7 +40,7 @@ const describeRebuild = (
   { workingFeatures }: Pick<CadDraft, "workingFeatures">,
   { features, stop, leftOut, modelId }: CadLocalResult,
 ): ReadonlyArray<string> => {
-  const names = new Map(workingFeatures.map(({ featureId, name }) => [featureId, name]));
+  const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
   const nameOf = (featureId: CadLocalResult["features"][number]["featureId"]) =>
     `"${names.get(featureId) ?? "?"}" (${featureId})`;
   const at = stop?.featureId ? ` at ${nameOf(stop.featureId)}` : "";

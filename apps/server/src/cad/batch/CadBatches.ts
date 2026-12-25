@@ -1825,7 +1825,7 @@ const make = Effect.gen(function* () {
     });
     const isFound = ({ madeBy, nth }: CadPartLook) =>
       found.some((one) => one.madeBy === madeBy && one.nth === nth);
-    const nameOf = new Map(job.saved.workingFeatures.map((one) => [one.featureId, one.name]));
+    const nameOf = new Map(job.saved.workingFeatures.map((one) => [one.featureId, shownName(one)]));
     const check = {
       count: found.length,
       missing: partLooks.flatMap((look) =>
