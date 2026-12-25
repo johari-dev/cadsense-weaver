@@ -1,5 +1,6 @@
-import { chainHistory, historyOf, imagesOf, type History } from "../geometry/Model.ts";
-import { ShapeSet, subShapes, type Oc, type Shape } from "../geometry/occt.ts";
+import { chainHistory, flatNormal, historyOf, imagesOf, type History } from "../geometry/Model.ts";
+import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import type { Vec3 } from "../geometry/Sketch.ts";
 
 interface Rounded {
   readonly shape: Shape;
@@ -46,7 +47,7 @@ export function roundEdges(
     }
   };
   const direct = round(shape, edges, radius, LENGTH);
-  if (direct) return direct;
+  if (direct || narrowWall(oc, shape, edges, radius)) return direct;
   const scaled = (shape: Shape, by: number): Rounded => {
     const scale = new oc.gp_Trsf();
     scale.SetScale(new oc.gp_Pnt(0, 0, 0), by);
@@ -67,3 +68,57 @@ export function roundEdges(
     history: chainHistory(chainHistory(large.history, made.history), back.history),
   };
 }
+
+/**
+ * A flat wall too narrow for the rounds of two straight edges along it, with its width and a point
+ * on it; null when there's none. The rounds would run into each other, which OpenCascade can't build.
+ */
+export function narrowWall(
+  oc: Oc,
+  shape: Shape,
+  edges: readonly Shape[],
+  radius: number,
+): { readonly width: number; readonly at: Vec3 } | null {
+  const chosen = new ShapeSet<true>(oc);
+  for (const edge of edges) chosen.set(edge, true);
+  /** The rounded edges along each flat face, and the normals of the faces that meet at each edge. */
+  const walls: { readonly normal: Vec3; readonly along: Shape[] }[] = [];
+  const meeting = new ShapeSet<(Vec3 | null)[]>(oc);
+  for (const face of subShapes(oc, shape, "FACE")) {
+    const normal = flatNormal(oc, face);
+    const along = subShapes(oc, face, "EDGE").filter((edge) => chosen.has(edge));
+    for (const edge of along) meeting.set(edge, [...(meeting.get(edge) ?? []), normal]);
+    if (normal && along.length > 1) walls.push({ normal: [...normal], along });
+  }
+  for (const { normal, along } of walls) {
+    const lines = along.flatMap((edge) => {
+      const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+      if (curveKind(curve) !== "Line") return [];
+      const { Point, D1 } = curve.EvalD1(curve.FirstParameter());
+      const others = (meeting.get(edge) ?? []).filter(
+        (n) => n && n.some((c, i) => c !== normal[i]),
+      );
+      const other = others[0];
+      if (!other) return [];
+      // How far from the edge the round starts: the walls turn by the angle between their normals.
+      const cosine = Math.max(-1, Math.min(1, dot(normal, other)));
+      return [
+        { at: xyz(Point), along: unit(xyz(D1)), start: radius * Math.tan(Math.acos(cosine) / 2) },
+      ];
+    });
+    for (const [i, a] of lines.entries())
+      for (const b of lines.slice(i + 1)) {
+        if (Math.abs(dot(a.along, b.along)) < 1 - 1e-9) continue;
+        const apart = a.at.map((c, k) => b.at[k]! - c) as unknown as Vec3;
+        const along = dot(apart, a.along);
+        const width = Math.hypot(...apart.map((c, k) => c - along * a.along[k]!));
+        if (width < (a.start + b.start) * (1 - 1e-9)) return { width, at: a.at };
+      }
+  }
+  return null;
+}
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit = (v: Vec3): Vec3 => {
+  const length = Math.hypot(...v);
+  return [v[0] / length, v[1] / length, v[2] / length];
+};

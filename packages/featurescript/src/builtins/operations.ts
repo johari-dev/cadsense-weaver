@@ -59,7 +59,7 @@ import {
 } from "./faceEdit.ts";
 import { edgeConvexity } from "./edges.ts";
 import { patternFaces, tangentEdges } from "./faces.ts";
-import { roundEdges } from "./fillets.ts";
+import { narrowWall, roundEdges } from "./fillets.ts";
 import { offsetChamfers } from "./offsetChamfer.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError, stdEnum } from "./std.ts";
@@ -1392,8 +1392,14 @@ export const OPERATION_BUILTINS = {
         "FILLET_FAILED",
         (shape, along) => {
           const made = roundEdges(oc, shape, along, radius);
-          if (!made) throw new Error("OpenCascade can't round these edges.");
-          return made;
+          if (made) return made;
+          const narrow = model.exact ? narrowWall(oc, shape, along, radius) : null;
+          const mm = (length: number) => Number((length * 1e3).toFixed(3));
+          if (narrow)
+            return call.unsupported(
+              `Two of these edges are only ${mm(narrow.width)} mm apart, near (${narrow.at.map(mm).join(", ")}) mm, so rounds of ${mm(radius)} mm run into each other there. Whether Onshape builds that isn't known. Use a smaller radius, or make the wall between them wider.`,
+            );
+          throw new Error("OpenCascade can't round these edges.");
         },
       );
       modifyBody(oc, model, body, result.shape, result.history, id);
