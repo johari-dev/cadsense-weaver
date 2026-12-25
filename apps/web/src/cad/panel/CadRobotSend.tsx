@@ -21,6 +21,8 @@ import { cadFailureText } from "./cadErrorText";
 import { ActionFailure, RetryButton, useOnshapeSession } from "./CadNotes";
 import { dismissalOf, hasBranches, isOfOtherPart, shownBatch } from "./cadStage";
 import { isOn, type NewParts } from "./newParts";
+import { CadFirstSend } from "./CadFirstSend";
+import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { SignInButton } from "./SignInButton";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -33,6 +35,12 @@ const Dismissed = Schema.NullOr(Schema.String);
 export const canSendWith = (copy: OpenCopy | null, { ref }: Pick<CadAssembly, "ref">) =>
   copy?.onshape?.source.documentId === ref.documentId &&
   copy.onshape.source.workspaceId === ref.workspaceId;
+
+/** Without a place in Onshape, or with one in another document that it can still leave. */
+export const needsLinkFor = (copy: OpenCopy | null, assembly: Pick<CadAssembly, "ref">) =>
+  copy !== null &&
+  !canSendWith(copy, assembly) &&
+  (copy.onshape === null || copy.onshape.canMove === true);
 
 /** The batch that put parts on this robot, while there is something to say about it. */
 export const isOfRobot = (batch: CadBatch, assembly: CadAssembly) =>
@@ -48,8 +56,11 @@ export function RobotSend(props: {
   readonly newParts: Pick<NewParts, "placing" | "look" | "asOnScreen">;
   /** All that others changed is marked on the model. */
   readonly showsChanges: boolean;
+  /** As in `needsLinkFor`. */
+  readonly needsLink: boolean;
+  readonly link: LinkQuestion;
 }) {
-  const { threadRef, assembly, copy, batchQuery, newParts } = props;
+  const { threadRef, assembly, copy, batchQuery, newParts, needsLink, link } = props;
   const { placing } = newParts;
   const hasNew = placing !== null && placing.parts.length > 0;
   const { environmentId, threadId } = threadRef;
@@ -72,7 +83,7 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
-  /** What was on screen when the user pressed Apply, which can save a number that was still being typed. */
+  /** What was on screen when the user pressed Apply or Send, which can save a number that was still being typed. */
   const pressed = useRef<number | null>(null);
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
   const draft = draftQuery.data;
@@ -126,7 +137,14 @@ export function RobotSend(props: {
     if (!isOfRobot(batch, assembly))
       return !hasNew ? null : (
         <p className={cn(CAD_SURFACE_CLASS, "w-75 max-w-full p-3")}>
-          <T>Your part's last changes are still open. Finish them beside the part first.</T>
+          {needsLink && !("mergedInto" in batch.state) ? (
+            <T>
+              Your part was sent to another document than the robot's. Discard that beside the part,
+              then send it from here.
+            </T>
+          ) : (
+            <T>Your part's last changes are still open. Finish them beside the part first.</T>
+          )}
         </p>
       );
     return (
@@ -139,9 +157,7 @@ export function RobotSend(props: {
           isOfOtherPart={isOther}
           syncing={props.syncing}
           actions={actions}
-          onDiscard={async (asked) => {
-            await actions.discard(asked);
-          }}
+          onDiscard={discardWith(actions, link)}
           unreadableEdits={copy.workingFilesProblem !== null}
           notices={notices}
           rebuiltModel={NO_MODEL}
@@ -156,59 +172,85 @@ export function RobotSend(props: {
   if (!hasNew) return null;
   const changes = draft === null ? 0 : changeCount(draft);
   const count = placing.parts.length;
-  const send = async () => {
-    if (draft === null) return;
+  const onPress = () => {
+    pressed.current = newParts.look();
+  };
+  const asSeen = async () => {
     const seen = pressed.current ?? newParts.look();
     pressed.current = null;
     setSaving(true);
     const now = await newParts.asOnScreen(seen);
     setSaving(false);
+    return now;
+  };
+  const send = async () => {
+    if (draft === null) return;
+    const now = await asSeen();
     if (now !== null && now.parts.length > 0) await actions.apply(draft.revision, now);
   };
   const hasNotices =
-    isSignedOut ||
+    (isSignedOut && !needsLink && !link.isAsking) ||
     actions.failed !== null ||
     broken !== undefined ||
     copy.workingFilesProblem !== null;
   return (
     <>
-      <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-2 py-0.5 pr-0.5 pl-2.5")}>
-        <span className="font-medium">
-          {changes === 0
-            ? null
-            : `${gt`${plural(
-                { count: changes },
-                {
-                  one: part`${{ count: changes }} change`,
-                  other: part`${{ count: changes }} changes`,
-                },
-              )}`}, `}
-          {gt`${plural(
-            { count },
-            { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
-          )}`}
-        </span>
-        <Button
-          size="xs"
-          disabled={
-            draft === null ||
-            // Applying before the last batch is known could start on top of unfinished work.
-            !batchQuery.isSuccess ||
-            isSaving ||
-            props.syncing ||
-            isSignedOut ||
-            actions.pending !== null ||
-            broken !== undefined ||
-            copy.workingFilesProblem !== null
-          }
-          onPointerDown={() => {
-            pressed.current = newParts.look();
-          }}
-          onClick={() => void send()}
-        >
-          <T>Apply</T>
-        </Button>
-      </div>
+      {link.isAsking ? (
+        <CadFirstSend
+          threadRef={threadRef}
+          copy={copy}
+          syncing={props.syncing}
+          showsMilestone={false}
+          isAsking
+          onAsk={() => link.ask()}
+          onClose={() => link.stop()}
+          places={{ count, asSeen, onPress }}
+          className={cn(CAD_SURFACE_CLASS, "w-75 max-w-full")}
+        />
+      ) : (
+        <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-2 py-0.5 pr-0.5 pl-2.5")}>
+          <span className="font-medium">
+            {changes === 0
+              ? null
+              : `${gt`${plural(
+                  { count: changes },
+                  {
+                    one: part`${{ count: changes }} change`,
+                    other: part`${{ count: changes }} changes`,
+                  },
+                )}`}, `}
+            {gt`${plural(
+              { count },
+              { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
+            )}`}
+          </span>
+          {needsLink ? (
+            // Asking before the last batch is known could start on top of unfinished work.
+            <Button size="xs" disabled={!batchQuery.isSuccess} onClick={() => link.ask()}>
+              <T>Send to Onshape</T>
+            </Button>
+          ) : (
+            <Button
+              size="xs"
+              disabled={
+                draft === null ||
+                // Applying before the last batch is known could start on top of unfinished work.
+                !batchQuery.isSuccess ||
+                isSaving ||
+                props.syncing ||
+                isSignedOut ||
+                actions.pending !== null ||
+                broken !== undefined ||
+                copy.workingFilesProblem !== null
+              }
+              onPointerDown={onPress}
+              onClick={() => void send()}
+            >
+              <T>Apply</T>
+            </Button>
+          )}
+        </div>
+      )}
       {hasNotices ? (
         <div
           className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col items-start gap-2 p-3")}

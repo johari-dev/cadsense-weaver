@@ -800,11 +800,12 @@ const addedBefore = (
   });
 };
 
+type Workspace = Pick<CadPartStudioRef, "documentId" | "workspaceId">;
+const isSameWorkspace = (one: Workspace, other: Workspace) =>
+  one.documentId === other.documentId && one.workspaceId === other.workspaceId;
 /** Every workspace of a document has the same element ids. */
 const isSamePart = (one: CadPartStudioRef, other: CadPartStudioRef) =>
-  one.documentId === other.documentId &&
-  one.workspaceId === other.workspaceId &&
-  one.elementId === other.elementId;
+  isSameWorkspace(one, other) && one.elementId === other.elementId;
 
 /** The batch was made from a draft of this Part Studio at this microversion. */
 const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
@@ -2512,6 +2513,15 @@ const make = Effect.gen(function* () {
       return yield* requestError("batch-in-progress");
   });
 
+  /** A part's first merge is for good, and would leave copies on an assembly of another document behind. */
+  const requireWithCopies = Effect.fn("CadBatches.requireWithCopies")(function* (
+    threadId: ThreadId,
+    to: Workspace,
+  ) {
+    const on = yield* placedSends.copiesOn({ threadId });
+    if (on !== null && !isSameWorkspace(on, to)) return yield* requestError("assembly-elsewhere");
+  });
+
   /**
    * Once the part goes to another Part Studio, nobody looks again at what a merge left in this one. So
    * this counts every batch for this Part Studio, whatever was synced since, and asks main also about a
@@ -2523,6 +2533,8 @@ const make = Effect.gen(function* () {
       const ref = yield* open(threadId);
       const { manifest, revision } = yield* mirror.readDraft({ threadId });
       if (revision !== input.revision) return yield* requestError("draft-changed");
+      const target = Option.getOrNull(PartStudioReads.parseTabUrl(input.url));
+      if (target !== null) yield* requireWithCopies(threadId, target);
       const previous = yield* SubscriptionRef.get(ref);
       if (previous !== null) {
         const { batchId, plan, state } = previous.batch;
@@ -2586,11 +2598,7 @@ const make = Effect.gen(function* () {
       const { manifest } = draft;
       if (manifest === null) return yield* requestError("not-in-onshape");
       const { source } = manifest;
-      if (
-        placing !== undefined &&
-        (placing.on.documentId !== source.documentId ||
-          placing.on.workspaceId !== source.workspaceId)
-      )
+      if (placing !== undefined && !isSameWorkspace(placing.on, source))
         return yield* requestError("assembly-elsewhere");
 
       let earlier: Omit<Earlier, "baseFeatures"> = {};
@@ -2641,6 +2649,7 @@ const make = Effect.gen(function* () {
         }
       }
 
+      if (draft.baseFeatures.length === 0) yield* requireWithCopies(threadId, source);
       const now = yield* asThisAppReadsIt(threadId, { ...draft, manifest });
       const operations = yield* Effect.fromResult(
         diffFeatures(now.baseFeatures, now.workingFeatures),
@@ -2847,6 +2856,9 @@ const make = Effect.gen(function* () {
         const isNews = job.saved.batch.mayBeInMain !== mayBeInMain;
         if (isNews || job.saved.batch.state._tag !== "ready-to-merge") return published(job.saved);
       }
+      // They can have been placed since the part was sent.
+      if (job.saved.baseFeatures.length === 0)
+        yield* requireWithCopies(input.threadId, job.saved.batch.plan.source);
 
       // Nothing has been written yet, so a failed read leaves the batch ready.
       const isAsChecked = yield* job.onshape.microversion(branchId).pipe(

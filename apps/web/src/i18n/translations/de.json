@@ -4327,6 +4327,7 @@
   "f2e057a04a1ae042": "Einige Features haben Warnungen. Sieh sie dir vor dem Zusammenführen an.",
   "3fb9aa59d0f30584": "Deine Änderungen haben in diesem Part Studio keine neuen Fehler verursacht.",
   "d05a73d5f14ec1e9": "Das Zusammenführen aktualisiert deinen Hauptarbeitsbereich.",
+  "caf354f2d053593b": "Kopien dieses Teils sind an einem Roboter in einem anderen Dokument. Beim Zusammenführen hier würden sie zurückbleiben.",
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
   "2926ff17aaf8f56a": "Dort gab es dadurch keine neuen Fehler, aber Weaver zeigt es nicht an.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
@@ -4362,6 +4363,8 @@
   "00182d6bbae823cc": "An Onshape senden",
   "26911b31e7e63bce": "Wohin in Onshape soll es?",
   "1d541a773de75fa1": "Erstelle in Onshape ein neues Dokument. Kopiere den Link des leeren Part Studios darin und füge ihn hier ein. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
+  "c0ff62decee7c5a2": "Um das Teil am Roboter zu verwenden, füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
+  "2b549e34842c0f6f": "Füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Dein Teil und die neuen Teile am Roboter werden zusammen gesendet. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
   "ef346793fac22db1": "Vor dem Zurückgehen",
   "11c5d341050badf9": "Name des Meilensteins",
   "3accdf33d2f98e59": "Meilenstein benennen",
@@ -8148,6 +8151,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
   "392e065b22df15f5": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
   "6f8245f58e16d864": "Um sie zu senden, öffne eines deiner Teile dieses Roboters.",
   "e255c55b01306c8d": "Dein offenes Teil ist nicht im Dokument des Roboters, daher können sie nicht damit gesendet werden."

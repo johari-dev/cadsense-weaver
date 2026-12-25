@@ -4293,6 +4293,7 @@
   "f2e057a04a1ae042": "Algunas operaciones tienen advertencias. Revísalas antes de fusionar.",
   "3fb9aa59d0f30584": "Tus cambios no causaron errores nuevos en este Part Studio.",
   "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
+  "caf354f2d053593b": "Hay copias de esta pieza en un robot de otro documento. Si fusionas aquí, se quedarían atrás.",
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
   "2926ff17aaf8f56a": "Eso no causó errores nuevos allí, pero Weaver no lo muestra.",
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
@@ -4328,6 +4329,8 @@
   "00182d6bbae823cc": "Enviar a Onshape",
   "26911b31e7e63bce": "¿Dónde debe ir en Onshape?",
   "1d541a773de75fa1": "Crea un documento nuevo en Onshape. Copia el enlace del Part Studio vacío que contiene y pégalo aquí. Tu espacio de trabajo principal no cambia hasta que fusiones.",
+  "c0ff62decee7c5a2": "Para usar la pieza en el robot, añade un Part Studio vacío al documento del robot en Onshape y pega su enlace aquí. Tu espacio de trabajo principal no cambia hasta que fusiones.",
+  "2b549e34842c0f6f": "Añade un Part Studio vacío al documento del robot en Onshape y pega su enlace aquí. Tu pieza y las piezas nuevas del robot se envían juntas. Tu espacio de trabajo principal no cambia hasta que fusiones.",
   "ef346793fac22db1": "Antes de volver",
   "11c5d341050badf9": "Nombre del hito",
   "3accdf33d2f98e59": "Ponle nombre a este hito",
@@ -8116,6 +8119,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
   "392e065b22df15f5": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
   "6f8245f58e16d864": "Para enviarlas, abre una de tus piezas de este robot.",
   "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella."

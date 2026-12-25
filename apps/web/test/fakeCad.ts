@@ -303,6 +303,7 @@ const statusOf = ({ draft, syncing, shapeStoredAt }: CadWorld): CadLocalCopyStat
       name: draft.manifest.name,
       source: draft.manifest.source,
       syncedAt: draft.manifest.syncedAt,
+      canMove: draft.baseFeatures.length === 0,
     },
     draftRevision: draft.revision,
     operationCount: draft.operations.length + draft.variableChanges.length,
@@ -656,10 +657,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             ...manifest!,
             source: { ...source, elementId: OnshapeElementId.make(elementId) },
           };
-          yield* SubscriptionRef.update(world, (state) => ({
-            ...state,
-            draft: state.draft && { ...state.draft, revision, manifest: linked },
-          }));
+          yield* SubscriptionRef.update(world, (state) => {
+            // With a robot open, the server takes only a link of the robot's own document.
+            const { documentId, workspaceId } = state.assembly?.status.ref ?? source;
+            const manifest = { ...linked, source: { ...linked.source, documentId, workspaceId } };
+            return { ...state, draft: state.draft && { ...state.draft, revision, manifest } };
+          });
           return { revision };
         }),
       ),

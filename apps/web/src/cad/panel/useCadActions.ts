@@ -41,6 +41,8 @@ const isRefusedFor = (
 export const wouldDropWork = (result: AtomCommandResult<unknown, unknown>) =>
   isRefusedFor(result, "draft-has-edits");
 
+type SeenPlacing = Pick<CadPlacing, "on" | "revision">;
+
 interface ActionState {
   /** One at a time: each may change what the others would do. */
   readonly pending: CadAction | null;
@@ -75,6 +77,15 @@ export function useCadActions(
   const merge = useAtomCommand(cadEnvironment.merge, quiet);
   const checkMerge = useAtomCommand(cadEnvironment.checkMerge, quiet);
   const discard = useAtomCommand(cadEnvironment.discard, quiet);
+
+  const inputOf = (revision: number, placing?: SeenPlacing) => ({
+    environmentId,
+    input: {
+      threadId,
+      revision,
+      ...(placing && { placing: { on: placing.on, revision: placing.revision } }),
+    },
+  });
 
   const run = async <Result extends AtomCommandResult<unknown, unknown>>(
     action: CadAction,
@@ -129,13 +140,11 @@ export function useCadActions(
     syncAssembly: () => run("sync", syncAssembly({ environmentId, input: { threadId } })),
     /** Only for a thread without a part, because it does not ask about losing one. */
     startPart: () => run("start", startPart({ environmentId, input: { threadId } })),
-    /** Sends the draft at `revision` to an empty Part Studio, which it then belongs to. */
-    sendTo: (url: string, revision: number) => {
+    /** Sends the draft at `revision` to an empty Part Studio, which it then belongs to. `placing` as in `apply`. */
+    sendTo: (url: string, revision: number, placing?: SeenPlacing) => {
       const send = async () => {
         const linked = await setTarget({ environmentId, input: { threadId, revision, url } });
-        return linked._tag === "Failure"
-          ? linked
-          : apply({ environmentId, input: { threadId, revision: linked.value.revision } });
+        return linked._tag === "Failure" ? linked : apply(inputOf(linked.value.revision, placing));
       };
       return run("send", send());
     },
@@ -153,18 +162,8 @@ export function useCadActions(
         (result) => discardRevision === undefined && wouldDropWork(result),
       ),
     /** With the new parts on the robot as they were on screen, if any. */
-    apply: (revision: number, placing?: Pick<CadPlacing, "on" | "revision">) =>
-      run(
-        "apply",
-        apply({
-          environmentId,
-          input: {
-            threadId,
-            revision,
-            ...(placing && { placing: { on: placing.on, revision: placing.revision } }),
-          },
-        }),
-      ),
+    apply: (revision: number, placing?: SeenPlacing) =>
+      run("apply", apply(inputOf(revision, placing))),
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
     merge: ({ batchId, checkedBranch }: CadBatch) =>
       checkedBranch === null

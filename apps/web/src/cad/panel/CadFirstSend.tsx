@@ -1,9 +1,10 @@
 import { isAtomCommandOutcomeUnknown } from "@t3tools/client-runtime/state/runtime";
-import type { CadLocalCopyStatus, ScopedThreadRef } from "@t3tools/contracts";
+import type { CadLocalCopyStatus, CadPlacing, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -12,6 +13,14 @@ import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { cadPanelSlots } from "./slots";
 import { useCadActions } from "./useCadActions";
+
+/** The new parts on the open robot, which go with the part that is sent. */
+interface PlacesToSend {
+  readonly count: number;
+  /** The list as the user saw it, null if it is not that any more. */
+  readonly asSeen: () => Promise<CadPlacing | null>;
+  readonly onPress?: () => void;
+}
 
 /**
  * Asks which empty Part Studio a part goes to and sends it there. For a part that Onshape has never
@@ -27,8 +36,11 @@ export function CadFirstSend(props: {
   readonly isAsking: boolean;
   readonly onAsk: () => void;
   readonly onClose: () => void;
+  /** Null when no robot is open. */
+  readonly places: PlacesToSend | null;
+  readonly className?: string;
 }) {
-  const { threadRef, copy, syncing, showsMilestone, isAsking, onAsk, onClose } = props;
+  const { threadRef, copy, places, syncing, showsMilestone, isAsking, onAsk, onClose } = props;
   const { environmentId, threadId } = threadRef;
   const session = useEnvironmentQuery(cadEnvironment.session({ environmentId, input: {} })).data;
   const draft = useEnvironmentQuery(
@@ -70,7 +82,10 @@ export function CadFirstSend(props: {
 
   if (!isAsking) {
     return (
-      <div ref={root} className="flex shrink-0 flex-wrap items-center gap-2 border-t p-3">
+      <div
+        ref={root}
+        className={cn("flex shrink-0 flex-wrap items-center gap-2 border-t p-3", props.className)}
+      >
         <p className="min-w-0 flex-1 text-muted-foreground">
           <T>This part is only on this computer.</T>
         </p>
@@ -86,8 +101,11 @@ export function CadFirstSend(props: {
   const send = async () => {
     if (draft === null) return;
     setUnsure(false);
+    const hasPlaces = places !== null && places.count > 0;
+    const placing = hasPlaces ? await places.asSeen() : null;
+    if (hasPlaces && placing === null) return;
     // The place can be saved and the sending refused. Then the form stays, and says why.
-    const result = await actions.sendTo(url.trim(), draft.revision);
+    const result = await actions.sendTo(url.trim(), draft.revision, placing ?? undefined);
     if (result._tag === "Success") onClose();
     else setUnsure(isAtomCommandOutcomeUnknown(result));
   };
@@ -96,17 +114,30 @@ export function CadFirstSend(props: {
     <section
       ref={root}
       aria-label={gt`Where should it go in Onshape?`}
-      className="flex shrink-0 flex-col gap-2 border-t p-3"
+      className={cn("flex shrink-0 flex-col gap-2 border-t p-3", props.className)}
     >
       <div>
         <h3 className="font-medium">
           <T>Where should it go in Onshape?</T>
         </h3>
         <p className="text-muted-foreground">
-          <T>
-            Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste
-            it here. Your main workspace does not change until you merge.
-          </T>
+          {places === null ? (
+            <T>
+              Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste
+              it here. Your main workspace does not change until you merge.
+            </T>
+          ) : places.count === 0 ? (
+            <T>
+              To use the part on the robot, add an empty Part Studio to the robot's document in
+              Onshape and paste its link here. Your main workspace does not change until you merge.
+            </T>
+          ) : (
+            <T>
+              Add an empty Part Studio to the robot's document in Onshape and paste its link here.
+              Your part and the new parts on the robot go together. Your main workspace does not
+              change until you merge.
+            </T>
+          )}
         </p>
       </div>
       {session?._tag === "signed-out" ? (
@@ -132,7 +163,7 @@ export function CadFirstSend(props: {
             label={gt`Onshape Part Studio link`}
             placeholder={gt`Paste an Onshape Part Studio link`}
           />
-          <Button type="submit" size="sm" disabled={!canSend}>
+          <Button type="submit" size="sm" disabled={!canSend} onPointerDown={places?.onPress}>
             <T>Send</T>
           </Button>
         </form>

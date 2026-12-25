@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
   CadAssembly,
   CadAssemblyStatus,
@@ -6,11 +7,13 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
+import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
@@ -28,7 +31,8 @@ import { boughtId, useBoughtParts } from "./boughtParts";
 import { isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
-import { canSendWith, isOfRobot, RobotSend } from "./CadRobotSend";
+import { canSendWith, isOfRobot, needsLinkFor, RobotSend } from "./CadRobotSend";
+import type { LinkQuestion } from "./linkQuestion";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
@@ -51,6 +55,7 @@ export function CadRobot(props: {
   readonly copy: CadLocalCopyStatus["copy"];
   /** Whether that part is being read from Onshape. */
   readonly syncing: boolean;
+  readonly link: LinkQuestion;
   readonly onShowPart: () => void;
 }) {
   const { threadRef, status, copy, onShowPart } = props;
@@ -93,6 +98,7 @@ export function CadRobot(props: {
           viewer={viewer}
           copy={copy}
           syncing={props.syncing}
+          link={props.link}
           onShowPart={onShowPart}
         />
       )}
@@ -111,6 +117,7 @@ function OpenedRobot(props: {
   readonly copy: CadLocalCopyStatus["copy"];
   /** Whether that part is being read from Onshape. */
   readonly syncing: boolean;
+  readonly link: LinkQuestion;
   readonly onShowPart: () => void;
 }) {
   const { status, assembly, phase, viewer, isListCurrent, copy, onShowPart } = props;
@@ -123,7 +130,12 @@ function OpenedRobot(props: {
     `${session?._tag}:${status.syncedAt}`,
   );
   const opening = useOpenPart({ copy, actions, onShowPart });
-  const [isListOpen, setListOpen] = useState(true);
+  const [isListOpen, setListOpen] = useLocalStorage<boolean, boolean>(
+    `t3code:cad-parts-list:${scopedThreadKey(props.threadRef)}`,
+    true,
+    Schema.Boolean,
+    { keepRejected: true },
+  );
   /** The ids of the parts that are lit up. */
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
@@ -186,12 +198,14 @@ function OpenedRobot(props: {
     cadEnvironment.batch({ environmentId, input: { threadId } }),
   );
   const batch = batchQuery.data;
+  const isInRobotDocument = canSendWith(copy, assembly);
+  const needsLink = needsLinkFor(copy, assembly);
   // What others changed, for as long as the user has that before them on the card.
   const changed =
     batch?.state._tag === "ready-to-merge" &&
     isOfRobot(batch, assembly) &&
     copy !== null &&
-    canSendWith(copy, assembly) &&
+    isInRobotDocument &&
     !isOfOtherPart(batch, copy)
       ? (batch.state.placed?.changedSinceSync ?? []).flatMap(({ pieceId, change }) =>
           change === "gone" ? [] : pieceId,
@@ -416,7 +430,7 @@ function OpenedRobot(props: {
           isNoneDrawn={drawnNew.length === 0}
           mayBeSent={mayBeSent}
           hint={
-            canSendWith(copy, assembly) ? null : copy === null ? (
+            isInRobotDocument || needsLink ? null : copy === null ? (
               <T>To send them, open one of your parts of this robot.</T>
             ) : (
               <T>Your open part is not in the robot's document, so they cannot be sent with it.</T>
@@ -489,7 +503,7 @@ function OpenedRobot(props: {
         {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
         <SyncRobot status={status} actions={actions} />
       </div>
-      {copy === null || !canSendWith(copy, assembly) ? null : (
+      {copy === null || !(isInRobotDocument || needsLink) ? null : (
         <div
           data-robot-send
           className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
@@ -501,6 +515,8 @@ function OpenedRobot(props: {
             syncing={props.syncing}
             batchQuery={batchQuery}
             newParts={newParts}
+            needsLink={needsLink}
+            link={props.link}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
         </div>

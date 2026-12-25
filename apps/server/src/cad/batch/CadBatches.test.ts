@@ -318,6 +318,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     here: { onshape, documentId: "d".repeat(24), elementId: "e".repeat(24) },
     elsewhere: { onshape: elsewhere, documentId: "9".repeat(24), elementId: "8".repeat(24) },
   };
+  const linkOf = (where: keyof typeof places) => {
+    const { onshape: target, documentId, elementId } = places[where];
+    return `https://cad.onshape.com/documents/${documentId}/w/${target.mainId}/e/${elementId}`;
+  };
   /** The Part Studio the draft goes to. */
   let place: keyof typeof places = "here";
   /** The revision that the draft's history began with. */
@@ -455,6 +459,8 @@ const startWorld = Effect.fn("startWorld")(function* (
             placing.newIds = [...placing.newIds, ...newIds];
             return Effect.void;
           }),
+        copiesOn: () =>
+          Effect.sync(() => (placing.parts.some(({ part }) => part._tag === "draft") ? on : null)),
         areAsTaken: ({ parts }) =>
           Effect.sync(() =>
             // A restart reads them from the disk.
@@ -498,13 +504,16 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (draft.baseFeatures.length > 0) {
               return yield* new CadRequestError({ reason: "already-in-onshape" });
             }
-            const next = url === "elsewhere" ? "elsewhere" : "here";
+            const next = url === linkOf("elsewhere") ? "elsewhere" : "here";
             const featureCount = places[next].onshape.readMain().length;
             if (featureCount > 0) return yield* new CadTargetNotEmptyError({ featureCount });
             const { workingFeatures } = draft;
+            const began = historySince;
             place = next;
             importMain(revision + 1);
-            draft = { ...draft, workingFeatures };
+            // What was placed of the draft before is still of it.
+            historySince = began;
+            draft = { ...draft, workingFeatures, historySince };
             return { revision: draft.revision };
           }),
         updateDraft: () => Effect.succeed({ revision: draft.revision }),
@@ -736,7 +745,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     setTarget: (url: keyof typeof places, revision = draft.revision) =>
       Effect.suspend(() => {
         click(`Send, with the link of the Part Studio ${url}`);
-        return batches().setTarget({ threadId, revision, url });
+        return batches().setTarget({ threadId, revision, url: linkOf(url) });
       }),
     /** A sync that reads a list without ids, and so does not see what others pointed elsewhere. */
     syncKeepingIds: () => {
@@ -9803,6 +9812,86 @@ placing("B13 without placed parts, nobody looks at the robot for them", (world) 
     assert.notProperty(plan, "placed");
     // One for the check of lost parts, which every send has.
     assert.strictEqual(world.onshape.calls.filter(isAssemblyRead).length, 1);
+  }),
+);
+
+// The failures F1 to F12 of a part drawn from nothing are in the lane's list for placing parts.
+const emptyStudio = (
+  title: string,
+  run: (world: World) => Effect.Effect<void, unknown, Scope.Scope>,
+) =>
+  scenario(`placing: ${title}`, run, [], (onshape) => {
+    onshape.addAssembly({ name: "Robot", copies: [] });
+  });
+const plateTwice = [0.2, 0.3].map((x, at) =>
+  placedAt(`Gusset ${at}`, { ...ofDraft, madeBy: OnshapeFeatureId.make("Extrude/1+0") }, x),
+);
+
+emptyStudio("F3 F8 a new part goes in with its copies, in one send and one merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.startPart(plate);
+    yield* world.place(...plateTwice);
+    yield* world.setTarget("here");
+    yield* world.apply;
+    const { state, plan } = yield* world.settled;
+    assert.strictEqual(placedIn(state)?.count, 2);
+    assert.strictEqual(plan.placed?.count, 2);
+    assert.deepEqual(world.robotInMain(), []);
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    yield* world.refreshed;
+    assert.deepEqual(summary(onshape.main().studio.features), summary(plate));
+    const { featureId } = onshape.main().studio.features.find(({ name }) => name === "Extrude 1")!;
+    assert.deepEqual(world.robotInMain(), [`${featureId} at 200`, `${featureId} at 300`]);
+    assert.deepEqual(world.placing.parts, []);
+  }),
+);
+
+emptyStudio("F4 a new part cannot leave its copies behind for another document", (world) =>
+  Effect.gen(function* () {
+    world.startPart(plate);
+    yield* world.place(...plateTwice);
+    const { revision } = world.draft();
+    const before = world.onshape.calls.length;
+    assert.strictEqual(yield* reasonOf(world.setTarget("elsewhere")), "assembly-elsewhere");
+    assert.isNull(world.draft().manifest);
+    assert.strictEqual(world.draft().revision, revision);
+    assert.strictEqual(world.onshape.calls.length, before);
+    // Without them it may go anywhere.
+    world.placing.parts = [];
+    yield* world.setTarget("elsewhere");
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+  }),
+);
+
+emptyStudio("F13 copies that come after the part's link do not stay behind either", (world) =>
+  Effect.gen(function* () {
+    world.startPart(plate);
+    yield* world.setTarget("elsewhere");
+    yield* world.applyWith(undefined);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    yield* world.place(...plateTwice);
+    assert.strictEqual(yield* reasonOf(world.merge), "assembly-elsewhere");
+    yield* world.discard;
+    assert.strictEqual(yield* reasonOf(world.applyWith(undefined)), "assembly-elsewhere");
+    yield* world.setTarget("here");
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(world.robotInMain().length, 2);
+  }),
+);
+
+emptyStudio("F5 F7 a refused send is no dead end, and a list from before is not sent", (world) =>
+  Effect.gen(function* () {
+    world.startPart(plate);
+    yield* world.place(plateTwice[0]!);
+    const seen = { on: world.on, revision: world.placing.revision };
+    yield* world.place(plateTwice[1]!);
+    yield* world.setTarget("here");
+    assert.strictEqual(yield* reasonOf(world.applyWith(seen)), "places-changed");
+    yield* world.setTarget("here");
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(world.robotInMain().length, 2);
   }),
 );
 

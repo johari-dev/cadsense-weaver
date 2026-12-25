@@ -720,6 +720,7 @@ const make = Effect.gen(function* () {
           name: copy.manifest.name,
           source: copy.manifest.source,
           syncedAt: copy.manifest.syncedAt,
+          canMove: copy.baseFeatures.length === 0,
         },
         draftRevision: copy.revision,
         operationCount: operationsOf(copy).length + copy.variableChanges.length,

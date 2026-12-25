@@ -7,6 +7,7 @@ import {
   type CadPlacingEdit,
   CadRequestError,
   OrchestratorMcpFailure,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { boughtLabels, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -69,6 +71,7 @@ const CadPlaceTool = Tool.make("cad_place", {
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
+    CadMirror.CadMirror,
   ],
 })
   .annotate(Tool.Title, "Place parts on the robot")
@@ -182,6 +185,22 @@ const findPlaceable = (
   return [...found.values()];
 };
 
+/** How the user can send what is placed, in the words of the CAD panel. None while Apply sends all of it. */
+const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts }: CadPlacing) {
+  if (parts.length === 0) return [];
+  const mirror = yield* CadMirror.CadMirror;
+  // The parts are placed by now, so nothing here may look like a failure of that.
+  const draft = yield* mirror.readDraft({ threadId }).pipe(Effect.orElseSucceed(() => null));
+  if (draft === null) return ["To send them, the user opens one of their parts of this robot."];
+  const source = draft.manifest?.source;
+  if (source?.documentId === on.documentId && source.workspaceId === on.workspaceId) return [];
+  return [
+    draft.baseFeatures.length === 0
+      ? `Your part has no place in the robot's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the robot's document in Onshape, then click Send to Onshape in the CAD panel and paste its link. That sends your part and what is placed together.`
+      : "Your open part is not in the robot's document, so what is placed cannot be sent with it. Tell the user.",
+  ];
+});
+
 export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
   cad_place: McpToolAccess.actsAsCaller(({ revision, edits }) =>
     Effect.gen(function* () {
@@ -265,6 +284,7 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
           ),
         notes: [
           `${after.parts.length} new part${after.parts.length === 1 ? " is" : "s are"} on the robot now, not in Onshape. Look with cad_view_robot.`,
+          ...(yield* sendingNote(threadId, after)),
         ],
       };
     }).pipe(

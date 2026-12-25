@@ -4567,6 +4567,7 @@
   "f2e057a04a1ae042": "Niektóre operacje mają ostrzeżenia. Przejrzyj je przed scaleniem.",
   "3fb9aa59d0f30584": "Twoje zmiany nie spowodowały nowych błędów w tym Part Studio.",
   "d05a73d5f14ec1e9": "Scalenie zaktualizuje główny obszar roboczy.",
+  "caf354f2d053593b": "Kopie tej części są na robocie w innym dokumencie. Scalenie tutaj by je pozostawiło.",
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
   "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
@@ -4602,6 +4603,8 @@
   "00182d6bbae823cc": "Wyślij do Onshape",
   "26911b31e7e63bce": "Gdzie ma trafić w Onshape?",
   "1d541a773de75fa1": "Utwórz nowy dokument w Onshape. Skopiuj link do pustego Part Studio w tym dokumencie i wklej go tutaj. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
+  "c0ff62decee7c5a2": "Aby użyć części w robocie, dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
+  "2b549e34842c0f6f": "Dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Twoja część i nowe części na robocie zostaną wysłane razem. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
   "ef346793fac22db1": "Przed powrotem",
   "11c5d341050badf9": "Nazwa kamienia milowego",
   "3accdf33d2f98e59": "Nazwij ten kamień milowy",
@@ -8573,6 +8576,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
   "392e065b22df15f5": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
   "6f8245f58e16d864": "Aby je wysłać, otwórz jedną ze swoich części tego robota.",
   "e255c55b01306c8d": "Twoja otwarta część nie jest w dokumencie robota, więc nie można ich z nią wysłać."

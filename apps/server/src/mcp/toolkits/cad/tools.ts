@@ -66,7 +66,7 @@ const CadReadTool = Tool.make("cad_read", {
 const CadStartTool = Tool.make("cad_start", {
   ...shared,
   description:
-    "Start an empty part on this computer, in a thread that has none. Only when the user asked for a new part: if they may mean one that exists, ask for its Onshape link, which only they can open. It has nothing but Origin, Top, Front and Right. Build it with cad_edit. Onshape does not know it until the user sends it to an empty Part Studio of theirs, with Send to Onshape in the CAD panel.",
+    "Start an empty part on this computer, in a thread that has none. Only when the user asked for a new part: if they may mean one that exists, ask for its Onshape link, which only they can open. It has nothing but Origin, Top, Front and Right. Build it with cad_edit. Onshape does not know it until the user sends it to an empty Part Studio of theirs, with Send to Onshape in the CAD panel. If a robot is open, that is one they add to the robot's own document, and what you placed on the robot goes with it.",
   success: Schema.Struct({ revision: NonNegativeInt }),
 })
   .annotate(Tool.Title, "Start a new CAD part")

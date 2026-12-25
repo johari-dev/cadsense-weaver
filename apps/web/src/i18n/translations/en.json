@@ -4257,6 +4257,7 @@
   "f2e057a04a1ae042": "Some features have warnings. Look at them before you merge.",
   "3fb9aa59d0f30584": "Your changes caused no new errors in this Part Studio.",
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
+  "caf354f2d053593b": "Copies of this part are on a robot in another document. A merge here would leave them behind.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
@@ -4292,6 +4293,8 @@
   "00182d6bbae823cc": "Send to Onshape",
   "26911b31e7e63bce": "Where should it go in Onshape?",
   "1d541a773de75fa1": "Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste it here. Your main workspace does not change until you merge.",
+  "c0ff62decee7c5a2": "To use the part on the robot, add an empty Part Studio to the robot's document in Onshape and paste its link here. Your main workspace does not change until you merge.",
+  "2b549e34842c0f6f": "Add an empty Part Studio to the robot's document in Onshape and paste its link here. Your part and the new parts on the robot go together. Your main workspace does not change until you merge.",
   "ef346793fac22db1": "Before going back",
   "11c5d341050badf9": "Milestone name",
   "3accdf33d2f98e59": "Name this milestone",
@@ -8029,6 +8032,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
   "392e065b22df15f5": "Your part's last changes are still open. Finish them beside the part first.",
   "6f8245f58e16d864": "To send them, open one of your parts of this robot.",
   "e255c55b01306c8d": "Your open part is not in the robot's document, so they cannot be sent with it."

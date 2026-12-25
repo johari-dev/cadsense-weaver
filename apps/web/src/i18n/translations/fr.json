@@ -4315,6 +4315,7 @@
   "f2e057a04a1ae042": "Certaines fonctions ont des avertissements. Examinez-les avant de fusionner.",
   "3fb9aa59d0f30584": "Vos modifications n'ont causé aucune nouvelle erreur dans ce Part Studio.",
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
+  "caf354f2d053593b": "Des copies de cette pièce sont sur un robot d'un autre document. Une fusion ici les laisserait de côté.",
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
@@ -4350,6 +4351,8 @@
   "00182d6bbae823cc": "Envoyer vers Onshape",
   "26911b31e7e63bce": "Où faut-il l'envoyer dans Onshape ?",
   "1d541a773de75fa1": "Créez un nouveau document dans Onshape. Copiez le lien du Part Studio vide qu'il contient et collez-le ici. Votre espace de travail principal ne change pas avant la fusion.",
+  "c0ff62decee7c5a2": "Pour utiliser la pièce sur le robot, ajoutez un Part Studio vide au document du robot dans Onshape et collez son lien ici. Votre espace de travail principal ne change pas avant la fusion.",
+  "2b549e34842c0f6f": "Ajoutez un Part Studio vide au document du robot dans Onshape et collez son lien ici. Votre pièce et les nouvelles pièces du robot sont envoyées ensemble. Votre espace de travail principal ne change pas avant la fusion.",
   "ef346793fac22db1": "Avant le retour",
   "11c5d341050badf9": "Nom du jalon",
   "3accdf33d2f98e59": "Nommez ce jalon",
@@ -8152,6 +8155,7 @@
       }
     ]
   ],
+  "845bf824a0703849": "Votre pièce a été envoyée dans un autre document que celui du robot. Abandonnez cet envoi à côté de la pièce, puis envoyez-la d'ici.",
   "392e065b22df15f5": "Les dernières modifications de votre pièce sont encore ouvertes. Terminez-les d'abord à côté de la pièce.",
   "6f8245f58e16d864": "Pour les envoyer, ouvrez une de vos pièces de ce robot.",
   "e255c55b01306c8d": "Votre pièce ouverte n'est pas dans le document du robot, elles ne peuvent donc pas être envoyées avec elle."
