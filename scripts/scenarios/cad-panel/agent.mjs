@@ -136,6 +136,8 @@ const runTurn = async (threadId, turnId, prompt) => {
     const isAsked = /what is the part called/i.test(prompt);
     // "Save the milestone Wider".
     const milestone = /save the milestone (.+)/i.exec(prompt);
+    // "Look at the milestone Plate". The picture goes into the project's folder.
+    const kept = /look at the milestone (.+)/i.exec(prompt);
     // "Look at Arm plate on the robot". The picture goes into the project's folder.
     const look = /look at (.+) on the robot/i.exec(prompt);
     // "Place the part on the robot at 140, 80, 350 and -140, 80, 350": the open one, or one by its name.
@@ -202,6 +204,11 @@ const runTurn = async (threadId, turnId, prompt) => {
       const { revision } = await use("cad_read", {});
       await use("cad_milestone", { revision, name });
       await say(`I saved the milestone ${name}.`);
+    } else if (kept) {
+      const { shape, notes } = await use("cad_view", { milestone: kept[1].trim() });
+      const file = NodePath.join(folders.get(threadId), "milestone.jpg");
+      await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
+      await say(["I looked at the milestone.", shape, ...notes].join("\n\n"));
     } else if (spot) {
       const [line, middle] = spot;
       const { notes } = await use("cad_view", {

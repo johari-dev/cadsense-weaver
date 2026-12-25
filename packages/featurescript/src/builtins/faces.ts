@@ -56,6 +56,7 @@ import {
   tangentChain,
   type FaceChange,
 } from "./faceEdit.ts";
+import { roundEdges } from "./fillets.ts";
 import { planeOf } from "./construction.ts";
 import { idOf, kernel, magnitude, normalized, resolve, transient, vector } from "./geometryArgs.ts";
 import { attempt, byBody, toTrsf } from "./operations.ts";
@@ -893,16 +894,17 @@ export const FACE_BUILTINS = {
       });
       if (sharp.some((edges) => edges.length === 0))
         return regenError(call, "DIRECT_EDIT_MODIFY_FILLET_FAILED");
-      const fillet = new oc.BRepFilletAPI_MakeFillet(healed.shape);
-      for (const edge of sharp.flat()) fillet.Add(radius, oc.TopoDS.Edge(edge));
-      const result = attempt(call, "DIRECT_EDIT_MODIFY_FILLET_FAILED", () => fillet.Shape());
-      const history = chainHistory(healed.history, historyOf(oc, fillet));
+      const rounded = attempt(call, "DIRECT_EDIT_MODIFY_FILLET_FAILED", () =>
+        roundEdges(oc, healed.shape, sharp.flat(), radius),
+      );
+      const result = rounded.shape;
+      const history = chainHistory(healed.history, rounded.history);
       // Each fillet continues as the new fillet on its restored edge.
       const refilleted = new ShapeSet<Shape[]>(oc);
       faces.forEach((face, i) =>
         refilleted.set(
           face,
-          sharp[i]!.flatMap((edge) => fromList(oc, fillet.Generated(edge))),
+          sharp[i]!.flatMap((edge) => rounded.history.generated(edge)),
         ),
       );
       model.geometry = replaceBodies(oc, model.geometry, {
