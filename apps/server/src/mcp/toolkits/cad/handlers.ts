@@ -1,6 +1,7 @@
 import {
   type CadDraft,
   type CadLocalError,
+  CadRequestError,
   type CadOperation,
   type CadVariableChange,
   OnshapeFeature,
@@ -300,6 +301,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
       const draft = yield* readDraft;
+      // Before its edits are looked at, which may name features that are gone since.
+      if (draft.revision !== revision)
+        return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
       const operations = yield* operationsFor(draft, edits);
       const variableChanges = yield* valuesFor(draft, edits);
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;

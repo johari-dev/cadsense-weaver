@@ -3603,6 +3603,49 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  it.effect("Q13 the list hears of an edit in the working file by itself", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      const heard = yield* mirror.requests({ threadId }).pipe(
+        Stream.filter((all) => all.length > 0),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      // Somebody looks at the draft, but asks nothing about messages.
+      yield* mirror.status({ threadId }).pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Deferred.await(world.disk.watching);
+      yield* world.editWorking((features) => [...features, added("One")]);
+      const [state] = Option.getOrThrow(yield* Fiber.join(heard));
+      expect(state).toMatchObject({ messageId: "first", changes: 1, isInDraft: true });
+    }),
+  );
+
+  it.effect("Q14 a copy from before Weaver noted messages undoes to nobody's work", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, fs, path } = world;
+      yield* world.import();
+      yield* addFeature(mirror, "Old");
+      const file = path.join(path.dirname(world.directory), "local-copy.json");
+      const stored = JSON.parse(yield* fs.readFileString(file));
+      delete stored.requests;
+      for (const version of stored.history) delete version.requests;
+      yield* fs.writeFileString(file, JSON.stringify(stored));
+
+      request.now = MessageId.make("first");
+      const { revision } = yield* addFeature(mirror, "One");
+      expect(yield* requestsIn(mirror)).toEqual([["first", 1, true]]);
+      yield* mirror.updateDraft(
+        { threadId, revision, operations: [{ _tag: "delete-feature", featureId: id("One") }] },
+        "user",
+      );
+      expect(yield* requestsIn(mirror)).toEqual([["first", 1, false]]);
+    }),
+  );
+
   it.effect("Q10 keeps the present again when the milestone that had it is damaged", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

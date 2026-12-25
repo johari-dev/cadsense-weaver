@@ -26,10 +26,20 @@ const run = (name: string, ordinal: number, fields: Partial<OrchestrationV2Run> 
     ...fields,
   }) as OrchestrationV2Run;
 
+/** A message sent into a run while it works. The agent has read it, unless `readAt` is null. */
+const steer = (name: string, runId: string, sentAt: number, readAt: number | null) => ({
+  id: MessageId.make(name),
+  runId: RunId.make(runId),
+  createdAt: DateTime.makeUnsafe(sentAt),
+  status: readAt === null ? "pending" : "completed",
+  completedAt: readAt === null ? null : DateTime.makeUnsafe(readAt),
+});
+
 const ask = <A>(
   question: (requests: Effect.Success<typeof CadRequests.CadRequests>) => Effect.Effect<A>,
   activeRunId: string | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
+  steers: ReadonlyArray<ReturnType<typeof steer>> = [],
 ) =>
   Effect.flatMap(CadRequests.CadRequests, question).pipe(
     Effect.provide(
@@ -40,7 +50,22 @@ const ask = <A>(
               Effect.succeed({
                 activeRunId: activeRunId && RunId.make(activeRunId),
               } as OrchestrationV2ThreadShell),
-            getThreadRecords: () => Effect.succeed({ runs } as never),
+            getThreadRecords: (_threadId, [field], filter) =>
+              Effect.succeed(
+                (field === "runs"
+                  ? { runs }
+                  : field === "messages"
+                    ? {
+                        messages: steers.filter(({ runId }) =>
+                          filter?.messageRunIds?.includes(runId),
+                        ),
+                      }
+                    : {
+                        turnItems: steers.filter(
+                          ({ id }) => id === filter?.firstUserMessageItemForMessageId,
+                        ),
+                      }) as never,
+              ),
             getRun: (_threadId, runId) => Effect.succeed(runs.find(({ id }) => id === runId)),
           } as Partial<ProjectionStore.ProjectionStoreV2Shape> as ProjectionStore.ProjectionStoreV2Shape),
         ),
@@ -51,18 +76,47 @@ const ask = <A>(
 const currentOf = (activeRunId: string | null, runs: ReadonlyArray<OrchestrationV2Run>) =>
   ask(({ current }) => current(threadId), activeRunId, runs);
 
-it.effect("finds what was running when a file was saved, also after it stopped", () =>
+it.effect("finds what was running when a file was saved, and nothing for a person's own save", () =>
   Effect.gen(function* () {
-    const startedAt = (time: number) => ({ startedAt: DateTime.makeUnsafe(time) });
+    const ran = (from: number, to: number | null) => ({
+      startedAt: DateTime.makeUnsafe(from),
+      completedAt: to === null ? null : DateTime.makeUnsafe(to),
+    });
     const runs = [
-      run("two", 2, startedAt(2_000)),
-      run("one", 1, startedAt(1_000)),
-      run("three", 3, { status: "queued", startedAt: null }),
+      run("three", 3, ran(4_000, null)),
+      run("one", 1, ran(1_000, 2_000)),
+      run("two", 2, ran(2_000, 3_000)),
+      run("four", 4, { status: "queued", startedAt: null, completedAt: null }),
     ];
-    const at = (time: number) => ask((requests) => requests.at(threadId, time), null, runs);
+    const at = (time: number) =>
+      ask((requests) => requests.at(threadId, time), null, runs, [
+        steer("also", "one", 1_200, 1_600),
+      ]);
     expect(yield* at(1_500)).toBe("asked one");
-    expect(yield* at(9_000)).toBe("asked two");
+    expect(yield* at(1_700)).toBe("also");
+    expect(yield* at(2_500)).toBe("asked two");
+    expect(yield* at(9_000)).toBe("asked three");
     expect(yield* at(500)).toBeNull();
+    expect(yield* at(3_500)).toBeNull();
+  }),
+);
+
+it.effect("counts work for a message sent meanwhile once the agent has read it", () =>
+  Effect.gen(function* () {
+    const runs = [run("one", 1), run("two", 2, { restartContinuationOfRunId: RunId.make("one") })];
+    const now = (...steers: ReadonlyArray<ReturnType<typeof steer>>) =>
+      ask(({ current }) => current(threadId), "one", runs, steers);
+    const unread = steer("third", "one", 3_000, null);
+    expect(yield* now(unread)).toBe("asked one");
+    const [first, second] = [
+      steer("first", "one", 1_000, 1_100),
+      steer("second", "one", 2_000, 2_100),
+    ];
+    expect(yield* now(first, second, unread)).toBe("second");
+    // After a restart it goes on with the last thing that it was told.
+    expect(yield* ask(({ current }) => current(threadId), "two", runs, [first, second])).toBe(
+      "second",
+    );
   }),
 );
 

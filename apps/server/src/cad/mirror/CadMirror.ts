@@ -305,6 +305,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap(asked.at(threadId, savedAt), (messageId) =>
         noteRequest(threadId, copy, next, messageId),
       ),
+    afterFilesEdit: (threadId) => announce(threadId),
   });
   const kept = yield* Milestones.make;
   const random = yield* SecureRandom.SecureRandom;
@@ -951,24 +952,36 @@ const make = Effect.gen(function* () {
       if (messageId === null) return null;
       const folder = copies.requestsDirectory(threadId);
       const id = Milestones.requestStateId(messageId);
-      if (!copy.requests.some((one) => one.messageId === messageId)) {
+      const known = copy.requests.find((one) => one.messageId === messageId);
+      if (known?.before === null) return { messageId, before: null, changes: null };
+      if (known === undefined) {
         // One that is there already is from an edit that was never saved.
         yield* kept.remove(folder, id);
         yield* kept.add(folder, yield* describe(copy, id, null, "agent"), REQUEST_LIMIT);
       }
+      const revision = known?.before ?? copy.revision;
       const before = yield* kept.read(folder, id);
-      if (before === null) return { messageId, changes: null };
+      if (before?.milestone.draftRevision !== revision)
+        return { messageId, before: null, changes: null };
       const { draft, variables } = before;
       return {
         messageId,
+        before: revision,
         changes: changesSince({ ...draft, variableChanges: variables?.changes ?? [] }, next),
       };
     },
-    (note, _threadId, _copy, _next, messageId) =>
+    (note, _threadId, copy, _next, messageId) =>
       note.pipe(
         Effect.catch((cause) =>
           Effect.logError("The CAD draft before a message could not be kept.", { cause }).pipe(
-            Effect.as(messageId && { messageId, changes: null }),
+            Effect.as(
+              messageId && {
+                messageId,
+                // What is known of it stays, because the next edit may be able to read it.
+                before: copy.requests.find((one) => one.messageId === messageId)?.before ?? null,
+                changes: null,
+              },
+            ),
           ),
         ),
       ),
@@ -1092,7 +1105,7 @@ const make = Effect.gen(function* () {
           .read(copies.milestonesDirectory(threadId), same.milestoneId)
           .pipe(Effect.orElseSucceed(() => null)));
       const { milestoneId: keptIn } =
-        same && reread && contentOf(reread) === present
+        same && reread && Milestones.isOfBase(reread, baseOf(copy)) && contentOf(reread) === present
           ? same
           : yield* keep(threadId, copy, null, "user");
       const target = Milestones.draftOn(found, baseOf(copy));
@@ -1144,10 +1157,12 @@ const make = Effect.gen(function* () {
       const states = yield* kept.list(copies.requestsDirectory(threadId), baseOf(copy));
       const byId = new Map(states.map(({ milestone }) => [milestone.milestoneId, milestone]));
       const inDraft = new Set(LocalCopies.requestsIn(copy));
-      return copy.requests.flatMap(({ id, messageId, changes, keptIn }): Array<CadRequestState> => {
+      return copy.requests.flatMap((request): Array<CadRequestState> => {
+        const { id, messageId, changes, keptIn } = request;
         const before = byId.get(Milestones.requestStateId(messageId));
-        // Nothing came of it, or it was too long ago.
-        if (before === undefined || changes === 0) return [];
+        // Nothing came of it, or its state could not be kept, or was too long ago.
+        if (changes === 0 || before === undefined || before.draftRevision !== request.before)
+          return [];
         const isInDraft = inDraft.has(id);
         return [
           { messageId, before, changes, isInDraft, keptIn: isInDraft ? null : (keptIn ?? null) },

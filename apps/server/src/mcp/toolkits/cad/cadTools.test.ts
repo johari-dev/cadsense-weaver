@@ -503,9 +503,23 @@ live("an agent hears that the user went back, until somebody edits the draft", (
     expect(read.warning).toContain('is saved as the milestone "Before going back"');
     expect((yield* agent.call("cad_read", { featureId: ids.bore })).warning).toContain(says);
 
+    // Its next edit may be of something that went away with that.
+    yield* mirror.restoreMilestone({
+      threadId: mine,
+      milestoneId: Option.getOrThrow(yield* milestones)[1]!.milestoneId,
+      revision: read.revision,
+    });
+    const gone = { revision: read.revision, edits: remove(ids.bore) };
+    expect(yield* agent.refusal("cad_edit", gone)).toContain("The user went back");
+    yield* mirror.restoreMilestone({
+      threadId: mine,
+      milestoneId,
+      revision: read.revision + 1,
+    });
+
     // It has read that, and goes on from there.
     const next = yield* agent.call("cad_edit", {
-      revision: read.revision,
+      revision: read.revision + 2,
       edits: remove(ids.bore),
     });
     expect((yield* agent.call("cad_read")).warning).toBeUndefined();

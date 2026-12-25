@@ -41,6 +41,8 @@ const Request = Schema.Struct({
   messageId: MessageId,
   /** How much the draft differed after the agent's last edit for it. Null when a sync came between. */
   changes: Schema.NullOr(NonNegativeInt),
+  /** The revision of the draft that is kept from before it. Null when that could not be kept. */
+  before: Schema.NullOr(NonNegativeInt),
   /** The milestone that still holds its work, once the user went back to before it. */
   keptIn: Schema.optionalKey(CadMilestoneId),
 });
@@ -170,7 +172,7 @@ export type NextCopy = Pick<
 /** What else is said of an edit. */
 export interface About {
   /** The message that the agent makes it for, and how much it has changed for that by now. */
-  readonly request?: { readonly messageId: MessageId; readonly changes: number | null } | null;
+  readonly request?: Omit<typeof Request.Type, "id" | "keptIn"> | null;
   /** The user goes back to a milestone, or to before a message. */
   readonly wentBack?: {
     readonly to: CadMilestoneId;
@@ -254,6 +256,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     /** When the file was saved, in milliseconds. */
     savedAt: number,
   ) => Effect.Effect<About["request"]>;
+  /** Such an edit was saved, which nobody asked this for. */
+  readonly afterFilesEdit: (threadId: ThreadId) => Effect.Effect<unknown>;
 }) {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -427,12 +431,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       ...request,
       id: known?.id ?? Math.max(0, ...next.requests.map(({ id }) => id)) + 1,
     };
-    // Undo and redo lead to a version that was there, with the work that it held.
+    // Undo and redo lead to a version that was there, with the work that it held. One from before
+    // Weaver noted that holds nobody's: whoever is known by now came later.
+    const again = next.history.find((version) => version.contentId === contentId);
     const held =
       wentBack?.requests ??
-      (made
-        ? [...new Set([...before, made.id])]
-        : (next.history.find((version) => version.contentId === contentId)?.requests ?? before));
+      (made ? [...new Set([...before, made.id])] : again ? (again.requests ?? []) : before);
     const requests = (
       known === undefined
         ? [...next.requests, ...(made ? [made] : [])]
@@ -572,6 +576,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       savedAt ?? (yield* Clock.currentTimeMillis),
     );
     return yield* commit(paths, edited, "files", request ? { request } : {}).pipe(
+      Effect.tap(() => options.afterFilesEdit(threadId)),
       Effect.orElseSucceed(() =>
         refuse(
           `The edits in working/${WORKING_FILE} could not be saved to the draft. Check for free disk space.`,

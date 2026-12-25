@@ -14,11 +14,14 @@ const continuedRun = (run: OrchestrationV2Run) =>
 
 interface Requests {
   /**
-   * The message that the running work goes back to. Not the newest one, which can still be waiting for
-   * its turn. Null while nothing runs, or when it cannot be found out.
+   * The message that the running work is for: the last one that its agent has read. Not the newest one,
+   * which can still be waiting for its turn. Null while nothing runs, or when it cannot be found out.
    */
   readonly current: (threadId: ThreadId) => Effect.Effect<MessageId | null>;
-  /** The same for the work that was running at a time in the past, in milliseconds, or ended last before. */
+  /**
+   * The same at a time in the past, in milliseconds. Null when nothing ran then, as for a file that a
+   * person saved.
+   */
   readonly at: (threadId: ThreadId, time: number) => Effect.Effect<MessageId | null>;
   /** What the message says. Null when it is gone. */
   readonly textOf: (threadId: ThreadId, messageId: MessageId) => Effect.Effect<string | null>;
@@ -42,18 +45,46 @@ export const layer = Layer.effect(
         Effect.as(null),
       ),
     );
-    /** The message that the work of `run` began with. */
+    /** The last message sent into `run` while it worked, that its agent had read by `time`. */
+    const readMeanwhile = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      run: OrchestrationV2Run,
+      time: number,
+    ) {
+      const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
+        messageRunIds: [run.id],
+        messageRoles: ["user"],
+      });
+      const sent = messages
+        .filter(({ id }) => id !== run.userMessageId)
+        .toSorted(
+          (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
+        );
+      for (const { id } of sent) {
+        const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"], {
+          firstUserMessageItemForMessageId: id,
+        });
+        const [item] = turnItems;
+        const readAt = item?.status === "completed" ? item.completedAt : null;
+        if (readAt && DateTime.toEpochMillis(readAt) <= time) return id;
+      }
+      return null;
+    });
+    /** The last message that the work of `run` is for. */
     const messageOf = Effect.fnUntraced(function* (
       threadId: ThreadId,
       started: OrchestrationV2Run,
+      time = Infinity,
     ) {
       let run = started;
-      for (let id = continuedRun(run); id; id = continuedRun(run)) {
-        const before = yield* store.getRun(threadId, id);
-        if (before === undefined || before.ordinal >= run.ordinal) break;
+      while (true) {
+        const read = yield* readMeanwhile(threadId, run, time);
+        if (read !== null) return read;
+        const id = continuedRun(run);
+        const before = id && (yield* store.getRun(threadId, id));
+        if (!before || before.ordinal >= run.ordinal) return run.userMessageId;
         run = before;
       }
-      return run.userMessageId;
     });
     const current = Effect.fn("CadRequests.current")(function* (threadId: ThreadId) {
       const shell = yield* store.getThreadShell(threadId);
@@ -62,11 +93,16 @@ export const layer = Layer.effect(
     }, orNobody);
     const at = Effect.fn("CadRequests.at")(function* (threadId: ThreadId, time: number) {
       const { runs } = yield* store.getThreadRecords(threadId, ["runs"]);
-      const last = runs
-        .filter(({ startedAt }) => startedAt !== null && DateTime.toEpochMillis(startedAt) <= time)
+      const running = runs
+        .filter(
+          ({ startedAt, completedAt }) =>
+            startedAt !== null &&
+            DateTime.toEpochMillis(startedAt) <= time &&
+            (completedAt === null || DateTime.toEpochMillis(completedAt) >= time),
+        )
         .toSorted((a, b) => a.ordinal - b.ordinal)
         .at(-1);
-      return last === undefined ? null : yield* messageOf(threadId, last);
+      return running === undefined ? null : yield* messageOf(threadId, running, time);
     }, orNobody);
     const textOf = (threadId: ThreadId, messageId: MessageId) =>
       store.getMessagesById(threadId, [messageId]).pipe(
