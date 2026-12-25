@@ -6,6 +6,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  type CadBoughtPart,
   type CadPictureRequest,
   type CadPlacedId,
   CadRequestError,
@@ -146,6 +147,7 @@ const connect = Effect.fn("connect")(function* (
     /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
     readonly bodies?: ReadonlyArray<string>;
     readonly shapeless?: ReadonlyArray<string>;
+    readonly bought?: ReadonlyArray<CadBoughtPart>;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
   } | null,
@@ -601,6 +603,20 @@ live("T1 T5 T6 places, moves and takes back, and shows each at its newest place"
     expect(empty.structuredContent.robot).not.toContain("new part");
     expect(empty.drawn!.request.places ?? {}).toEqual({});
     expect(inFileNow()).toEqual([]);
+  }),
+);
+
+live("L9 L15 places a part that the user has loaded from a link, by the name in the list", () =>
+  Effect.gen(function* () {
+    const source = { ...assembly.sources[0]!, versionId: OnshapeVersionId.make("5".repeat(24)) };
+    const bought = [{ source, partId: "JHD", name: 'Gas "spring"\nhere', tab: "Springs" }];
+    const { place, read } = yield* connect({ status, bodies: ["Tower brace"], bought });
+    const { canPlace } = (yield* read()).structuredContent;
+    expect(canPlace).toEqual(['"Gas \\"spring\\"\\nhere"', '"Tower brace"']);
+    const edit = { action: "place", part: JSON.parse(canPlace[0]!), at: [0, 0, 0] };
+    const { isError, structuredContent } = yield* place(0, edit);
+    expect(isError).toBe(false);
+    expect(structuredContent.placed).toHaveLength(1);
   }),
 );
 
