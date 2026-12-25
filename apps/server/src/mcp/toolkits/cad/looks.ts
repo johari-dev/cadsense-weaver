@@ -3,7 +3,7 @@ import { quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
 
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
-import { amongOf, bodyFor } from "../../../cad/models/partLooks.ts";
+import { bodyFor, givenIn } from "../../../cad/models/partLooks.ts";
 import { invalid } from "./failures.ts";
 import type { CadEdit } from "./tools.ts";
 
@@ -23,7 +23,9 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
   bodiesBefore: Effect.Effect<ReadonlyArray<DraftBody>, E, R>,
 ) {
   const wanted = edits.flatMap((edit) => (edit.action === "set_part" ? [edit] : []));
-  if (wanted.length === 0) return undefined;
+  // One from the call that drew its part has a shape by now, which this edit may change.
+  const isOpen = partLooks.some(({ given }) => given === undefined);
+  if (wanted.length === 0 && !isOpen) return undefined;
   const known = new Map<string, CadPartLook["madeBy"]>(
     workingFeatures.map(({ featureId }) => [featureId, featureId]),
   );
@@ -32,7 +34,12 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
       known.set(operation.feature.featureId, operation.feature.featureId);
     else if (operation._tag === "delete-feature") known.delete(operation.featureId);
   const bodies = yield* bodiesBefore;
-  const looks = new Map(partLooks.map((one) => [`${one.nth} ${one.madeBy}`, one]));
+  const looks = new Map(
+    partLooks.map((one): [string, CadPartLook] => {
+      const given = one.given ?? (bodyFor(one, bodies) && givenIn(bodies, one));
+      return [`${one.nth} ${one.madeBy}`, { ...one, ...(given && { given }) }];
+    }),
+  );
   /** Those of this very call, which are for the same part as the next one. */
   const own = new Set<string>();
   for (const { featureId, number = 1, name, color } of wanted) {
@@ -44,7 +51,7 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
     const nth = number - 1;
     const rgb = color?.match(/[0-9a-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16));
     const [red, green, blue] = rgb ?? [];
-    const among = amongOf(bodies, { madeBy, nth });
+    const given = givenIn(bodies, { madeBy, nth });
     const key = `${nth} ${madeBy}`;
     const before = looks.get(key);
     // What another body was called is not for this one, also if this has its number now.
@@ -54,7 +61,7 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
     own.add(key);
     looks.set(key, {
       ...(isSame && before),
-      ...(among && { among }),
+      ...(given && { given }),
       madeBy,
       nth,
       ...(name !== undefined && { name }),
@@ -91,7 +98,7 @@ export const partLines = ({ partLooks = [] }: CadDraft, bodies: ReadonlyArray<Dr
   const lost = [...looks].flatMap(([key, one]) =>
     found.has(key)
       ? []
-      : `NO PART is surely number ${one.nth + 1} of feature ${one.madeBy}, so ${look(one)} goes to none. A part belongs to the earliest feature that made any of its faces. If the feature makes several, or another number of them than before, use set_part again now that they are listed here.`,
+      : `NO PART is surely number ${one.nth + 1} of feature ${one.madeBy}, so ${look(one)} goes to none. A part belongs to the earliest feature that made any of its faces. A name also goes to none when its part has moved away, or changed as one of several of its feature, because it could be another part by now. Then use set_part again.`,
   );
   return { parts, lost };
 };

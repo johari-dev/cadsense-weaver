@@ -56,10 +56,10 @@ export const CadPartLook = Schema.Struct({
   /** sRGB red, green and blue. */
   color: Schema.optionalKey(Schema.Tuple([Channel, Channel, Channel])),
   /**
-   * How many bodies the feature made when this was given, and the box around this one, in meters.
-   * Absent when it was the only one, and then it has to be the only one still.
+   * How many bodies the feature made when this was given, and the box around this one, in meters. Absent
+   * until there is a shape to take it from.
    */
-  among: Schema.optionalKey(
+  given: Schema.optionalKey(
     Schema.Struct({
       count: NonNegativeInt,
       min: Corner,

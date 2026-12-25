@@ -322,6 +322,7 @@ live("names and colors a part, says which there are, and which name goes to none
       nth: 0,
       name: "Tower bracket",
       color: [107, 112, 117],
+      given: { count: 1, min: expect.any(Array), max: expect.any(Array) },
     });
     // Undo is a step back to the version before, which has none.
     const before = yield* mirror.readDraftVersion({ threadId: mine, revision: historySince });
@@ -351,19 +352,33 @@ live("names and colors a part, says which there are, and which name goes to none
 live("takes a name and a color for a part that the same call draws", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
-    yield* agent.copies.mirror.startPart({ threadId: mine }, "user");
+    const { mirror } = agent.copies;
+    yield* mirror.startPart({ threadId: mine }, "user");
     const { revision } = yield* agent.call("cad_read");
-    const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness);
-    yield* agent.call("cad_edit", {
+    const isBase = ({ name }: { readonly name: string }) => name === "Base";
+    const drawn = bracket.features.slice(0, bracket.features.findIndex(isBase) + 1);
+    const { featureId } = drawn.at(-1)!;
+    const saved = yield* agent.call("cad_edit", {
       revision,
       edits: [
-        { action: "add", feature: { ...variable, featureId: "new" } },
-        { action: "set_part", featureId: "new", name: "Side plate" },
-        { action: "set_part", featureId: "new", color: "#010203" },
+        ...drawn.map((feature) => ({ action: "add", feature })),
+        { action: "set_part", featureId, name: "Side plate" },
+        { action: "set_part", featureId, color: "#010203" },
       ],
     });
-    const { partLooks } = yield* agent.copies.mirror.readDraft({ threadId: mine });
-    expect(partLooks).toEqual([{ madeBy: "new", nth: 0, name: "Side plate", color: [1, 2, 3] }]);
+    const side = `"Side plate"; part 1 of feature ${featureId}; #010203`;
+    expect((yield* agent.call("cad_check")).parts).toEqual([side]);
+    const looksNow = Effect.map(mirror.readDraft({ threadId: mine }), (draft) => draft.partLooks);
+    expect(yield* looksNow).toEqual([
+      { madeBy: featureId, nth: 0, name: "Side plate", color: [1, 2, 3] },
+    ]);
+    // The next edit notes where the part was before it, to find it again.
+    yield* agent.call("cad_edit", {
+      revision: saved.revision,
+      edits: [update(ids.thickness, quantity("lengthValue", "14 mm"))],
+    });
+    expect(yield* looksNow).toMatchObject([{ name: "Side plate", given: { count: 1 } }]);
+    expect((yield* agent.call("cad_check")).parts).toEqual([side]);
   }),
 );
 

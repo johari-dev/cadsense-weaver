@@ -1500,8 +1500,8 @@ export function CadBatchCard(props: BatchCardProps) {
           <p>
             {state.lacksLooks ? (
               <T>
-                The merge reached your main workspace, but Weaver does not see every name and color
-                of your parts there. Your draft still has them, and syncing drops them.
+                The merge reached your main workspace, but Weaver has not seen every name and color
+                of your parts there yet. Your draft still has them, and syncing drops them.
               </T>
             ) : (
               <T>

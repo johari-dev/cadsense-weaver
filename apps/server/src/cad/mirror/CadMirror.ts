@@ -170,11 +170,11 @@ const looksOf = ({ partLooks = [] }: Pick<CadDraft, "partLooks">) => partLooks;
 const looksOn = (features: CadDraft["workingFeatures"], looks: ReadonlyArray<CadPartLook>) => {
   const known = new Set(features.map(({ featureId }) => featureId));
   const byBody = new Map(looks.map((look) => [`${look.nth} ${look.madeBy}`, look]));
-  return [...byBody.values()].flatMap(({ madeBy, nth, name, color, among }): Array<CadPartLook> => {
+  return [...byBody.values()].flatMap(({ madeBy, nth, name, color, given }): Array<CadPartLook> => {
     if (!known.has(madeBy) || (name === undefined && color === undefined)) return [];
     // Always in the order in which it is read back, or the same look would be another version of the draft.
     const what = { ...(name !== undefined && { name }), ...(color && { color }) };
-    return [{ madeBy, nth, ...what, ...(among && { among }) }];
+    return [{ madeBy, nth, ...what, ...(given && { given }) }];
   });
 };
 

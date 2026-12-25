@@ -875,6 +875,10 @@ const isShownIn = (saved: SavedBatch, main: Features) => {
 const isAllInMain = (saved: SavedBatch, main: Features) =>
   saved.checked !== null && holdsPlan(planIn(saved, main));
 
+/** For a merge that main has: until somebody has looked, its parts may lack what they were sent. */
+const looksInDoubt = ({ looks }: SavedBatch) =>
+  looks !== undefined && looks.sent.length > 0 ? ({ lacksLooks: true } as const) : {};
+
 /** Whether a part is called and looks as it was sent. */
 const hasLook = (parts: ReadonlyArray<BatchOnshape.OnshapePart>, look: typeof SentLook.Type) => {
   const part = parts.find(({ partId }) => partId === look.partId);
@@ -1656,7 +1660,7 @@ const make = Effect.gen(function* () {
     if (microversionId !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
     if (presentIn(start, places.inserted).size > 0) {
       const merged = { mergedInto: null, microversionId, unchecked: true };
-      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
       return false;
     }
     const sent = [...presentIn(start, earlierPlaces).values()];
@@ -1777,15 +1781,12 @@ const make = Effect.gen(function* () {
         const body = findBody(wanted, looks.bodies, inOnshape, batch.featureIds);
         return "partId" in body ? body.partId : null;
       }
-      // This computer has no shape to compare with, so only the one body of a feature is certain.
-      const [only, ...others] = inOnshape.filter(
-        ({ part }) => part?.madeBy === (batch.featureIds[madeBy] ?? madeBy),
-      );
-      const isOnly = nth === 0 && look.among === undefined && others.length === 0;
-      return isOnly ? (only?.partId ?? null) : null;
+      // This computer has no shape to compare with, so Onshape's has to do.
+      const there = bodyFor({ ...look, madeBy: batch.featureIds[madeBy] ?? madeBy }, inOnshape);
+      return there?.partId ?? null;
     };
     const found = partLooks.flatMap((wanted) => {
-      const { madeBy, nth, among: _, ...look } = wanted;
+      const { madeBy, nth, given: _, ...look } = wanted;
       const id = partIdOf(wanted);
       const part = parts.find(({ partId }) => partId === id);
       if (part === undefined || !BatchOnshape.isPartId(part.partId)) return [];
@@ -2044,6 +2045,7 @@ const make = Effect.gen(function* () {
         mergedInto: null,
         microversionId: now.microversionId,
         unchecked: true,
+        ...looksInDoubt(job.saved),
       });
       return null;
     }
@@ -2302,14 +2304,14 @@ const make = Effect.gen(function* () {
       unchecked: result.unchecked || main.microversionId !== result.microversionId,
     };
     if (!main.isRolledToEnd) {
-      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
       return false;
     }
     // What Onshape does not show may still be missing.
     // Also when somebody may have renamed one since: main takes the draft's place, and nobody else has them.
     const hasLooks = yield* hasLooksInMain(job, main);
     if ((yield* hasValuesInMain(job)) !== true || hasLooks !== true) {
-      const lacks = hasLooks === true ? {} : ({ lacksLooks: true } as const);
+      const lacks = hasLooks === true ? {} : looksInDoubt(job.saved);
       yield* job.setState({ _tag: "merged-unverified", ...merged, ...lacks });
       return false;
     }
@@ -2446,7 +2448,7 @@ const make = Effect.gen(function* () {
       microversionId,
       unchecked: mergedInto !== batch.checkedAgainst || mergedFrom !== checked?.microversionId,
     };
-    yield* job.setState({ _tag: "merged-unverified", ...result });
+    yield* job.setState({ _tag: "merged-unverified", ...result, ...looksInDoubt(job.saved) });
     const main = yield* job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked);
     return yield* finishMerge(job, main, result);
   });

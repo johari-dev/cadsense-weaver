@@ -4306,7 +4306,7 @@
   "2926ff17aaf8f56a": "Eso no causó errores nuevos allí, pero Weaver no lo muestra.",
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
-  "eafcfc8dcaa2795f": "La fusión llegó a tu espacio de trabajo principal, pero Weaver no ve allí todos los nombres y colores de tus piezas. Tu borrador aún los tiene, y al sincronizar se pierden.",
+  "baa0adac5266265a": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha visto allí todos los nombres y colores de tus piezas. Tu borrador aún los tiene, y al sincronizar se pierden.",
   "a9a190b01e92c420": "La fusión llegó a tu espacio de trabajo principal. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
   "1646208e61508e73": "Tras la fusión no hay errores nuevos en este Part Studio. Las demás pestañas no se comprobaron.",
   "7fe4bf2ebae0131f": "Los cambios llegaron a tu espacio de trabajo principal y no causaron errores nuevos en este Part Studio. Las demás pestañas no se comprobaron.",

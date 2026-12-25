@@ -4301,7 +4301,7 @@
   "2926ff17aaf8f56a": "Det gav inga nya fel där, men Weaver visar det inte.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
-  "eafcfc8dcaa2795f": "Sammanslagningen nådde din huvudarbetsyta, men Weaver ser inte alla namn och färger på dina delar där. Ditt utkast har dem kvar, och en synkning tar bort dem.",
+  "baa0adac5266265a": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte sett alla namn och färger på dina delar där. Ditt utkast har dem kvar, och en synkning tar bort dem.",
   "a9a190b01e92c420": "Sammanslagningen nådde din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
   "1646208e61508e73": "Efter sammanslagningen finns inga nya fel i den här Part Studion. Andra flikar kontrollerades inte.",
   "7fe4bf2ebae0131f": "Ändringarna nådde din huvudarbetsyta och orsakade inga nya fel i den här Part Studion. Andra flikar kontrollerades inte.",

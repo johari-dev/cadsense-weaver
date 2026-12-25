@@ -1935,7 +1935,7 @@ it("lists, counts and sends names and colors of parts, and says which one goes t
   // The merge left one behind. Whoever syncs then has to know that it goes from the draft as well.
   const unverified = { _tag: "merged-unverified", ...merge, lacksLooks: true } as const;
   await act(() => cad.set({ batch: { ...ready, state: unverified } }));
-  await expect.element(page.getByText(/does not see every name and color/)).toBeVisible();
+  await expect.element(page.getByText(/has not seen every name and color/)).toBeVisible();
   await button("Sync").click();
   await expect
     .element(question.getByText(/Your draft still has it, and syncing drops it\./))

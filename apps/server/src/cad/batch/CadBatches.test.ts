@@ -10938,10 +10938,10 @@ placing(
       // Two here and one there: nobody knows which of them it is.
       world.placing.here = [body("a", 0, 0), body("b", 1, 2), boss];
       world.placing.inOnshape = [body("Extrude/1+0", 0, 0), boss];
-      const among = { count: 2, min: [2, 0, 0], max: [3, 1, 1] } as const;
+      const given = { count: 2, min: [2, 0, 0], max: [3, 1, 1] } as const;
       world.look(
         named,
-        lookOf("Extrude/1+0", { name: "Second plate", among }, 1),
+        lookOf("Extrude/1+0", { name: "Second plate", given }, 1),
         lookOf("Fillet", { color: graphite }),
       );
       yield* world.apply;
@@ -10959,10 +10959,11 @@ placing(
     }),
 );
 
-for (const [title, now] of [
-  ["its neighbor is the only one left", [[2, 3]]],
+for (const [title, count, now] of [
+  ["its neighbor is the only one left", 2, [[2, 3]]],
   [
     "another one came on the other side",
+    2,
     [
       [2, 3],
       [6, 7],
@@ -10970,12 +10971,22 @@ for (const [title, now] of [
   ],
   [
     "it moved past one that is all around it",
+    2,
     [
       [-5, 5],
       [3, 4],
     ],
   ],
-  ["this computer has no shape to compare with", null],
+  [
+    "it moved far away from one that is all around it",
+    2,
+    [
+      [-5, 11],
+      [30, 31],
+    ],
+  ],
+  ["another one is the only one now", 1, [[2, 3]]],
+  ["this computer has no shape to compare with", 2, null],
 ] as const)
   placing(`N1 a name does not go to the body that has its number now: ${title}`, (world) =>
     Effect.gen(function* () {
@@ -10988,8 +10999,8 @@ for (const [title, now] of [
       world.placing.here = now === null ? [] : bodies;
       world.placing.inOnshape = bodies;
       // It was the left one of two, from 0 to 1.
-      const among = { count: 2, min: [0, 0, 0], max: [1, 1, 1] } as const;
-      world.look(lookOf("Extrude/1+0", { name: "Left plate", among }));
+      const given = { count, min: [0, 0, 0], max: [1, 1, 1] } as const;
+      world.look(lookOf("Extrude/1+0", { name: "Left plate", given }));
       world.change(addBrace);
       yield* world.apply;
       const looks = looksOn((yield* world.settled).state);
@@ -11082,9 +11093,15 @@ for (const lose of ["request", "answer"] as const)
         yield* world.settled;
         onshape.interfere({ on: isMerge, lose });
         yield* world.merge;
-        yield* world.settled;
+        assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+        // "Check what happened" sends nothing. Then only a merge that never arrived is still to be made.
+        yield* world.merge;
+        const { state } = (yield* world.read)!;
+        assert.strictEqual(state._tag, lose === "answer" ? "merged" : "ready-to-merge");
+        assert.strictEqual(onshape.calls.filter(isMerge).length, 1);
         yield* finish(world);
         assert.strictEqual(looksInMain(world).Boss?.name, "Front wheel");
+        assert.strictEqual(onshape.calls.filter(isMerge).length, lose === "answer" ? 1 : 2);
       }),
   );
 
@@ -11129,5 +11146,39 @@ placing("the saves of a name that the scenarios above cut off are all there are"
     world.look(named);
     yield* applyAndMerge(world);
     assert.strictEqual(world.saves(), NAMING_SAVES);
+  }),
+);
+
+placing("N7 a merge whose names nobody has looked for yet says so", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.forgetLooksInMerges();
+    world.look(named);
+    yield* world.apply;
+    yield* world.settled;
+    // The first look at main after the merge gets no answer.
+    const isMainList = (call: OnshapeCall) =>
+      isListRead(call) && call.path.includes(onshape.mainId);
+    onshape.interfere({ on: isMainList, lose: "answer" });
+    yield* world.merge;
+    const { state } = yield* world.settled;
+    assert.isTrue(state._tag === "merged-unverified" && state.lacksLooks);
+    assert.deepEqual(world.draft().partLooks, [named]);
+  }),
+);
+
+placing("N1 the only part of a feature keeps its name through a change of its size", (world) =>
+  Effect.gen(function* () {
+    world.placing.here = [
+      {
+        partId: "here",
+        name: "Boss",
+        box: { min: [-1, -1, 0], max: [9, 4, 2] },
+        part: { ...ofDraft, madeBy: named.madeBy },
+      },
+    ];
+    world.look({ ...named, given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] } });
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(looksInMain(world).Boss?.name, "Front wheel");
   }),
 );

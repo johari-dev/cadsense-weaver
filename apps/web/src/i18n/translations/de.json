@@ -4340,7 +4340,7 @@
   "2926ff17aaf8f56a": "Dort gab es dadurch keine neuen Fehler, aber Weaver zeigt es nicht an.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
-  "eafcfc8dcaa2795f": "Die Zusammenführung hat deinen Hauptarbeitsbereich erreicht, aber Weaver sieht dort nicht alle Namen und Farben deiner Teile. Dein Entwurf hat sie noch, und beim Synchronisieren gehen sie verloren.",
+  "baa0adac5266265a": "Die Zusammenführung hat deinen Hauptarbeitsbereich erreicht, aber Weaver hat dort noch nicht alle Namen und Farben deiner Teile gesehen. Dein Entwurf hat sie noch, und beim Synchronisieren gehen sie verloren.",
   "a9a190b01e92c420": "Die Zusammenführung ist in deinem Hauptarbeitsbereich angekommen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
   "1646208e61508e73": "Nach dem Zusammenführen gibt es in diesem Part Studio keine neuen Fehler. Andere Tabs wurden nicht geprüft.",
   "7fe4bf2ebae0131f": "Die Änderungen sind in deinem Hauptarbeitsbereich angekommen und haben in diesem Part Studio keine neuen Fehler verursacht. Andere Tabs wurden nicht geprüft.",
