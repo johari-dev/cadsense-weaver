@@ -11095,13 +11095,13 @@ placing("N7 a merge that leaves the names behind is not called done", (world) =>
     yield* world.apply;
     yield* world.settled;
     yield* world.merge;
-    const { state } = yield* world.settled;
-    assert.isTrue(state._tag === "merged-unverified" && state.lacksLooks);
+    assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
     assert.deepEqual(world.draft().partLooks, [named]);
     // Nor later, when main is another version for a reason of its own.
     world.onshape.editElsewhere(world.onshape.mainId);
     yield* world.merge;
-    assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+    const { state } = (yield* world.read)!;
+    assert.isTrue(state._tag === "merged-unverified" && state.lacksLooks);
     assert.deepEqual(world.draft().partLooks, [named]);
   }),
 );
