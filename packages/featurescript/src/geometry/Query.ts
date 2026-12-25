@@ -18,7 +18,6 @@ import {
   type FsValue,
 } from "../runtime/Value.ts";
 import {
-  cylinderOf,
   flatNormal,
   ordered,
   topology,
@@ -106,17 +105,6 @@ const joined = (id: readonly string[]) => id.join(".");
 /** True when `id` is `prefix` or continues it with more (dot-separated) components. */
 const continues = (id: string, prefix: string) =>
   prefix === "" || id === prefix || id.startsWith(`${prefix}.`);
-
-/** The cylinder a face lies on, if it does; a pick stops where Onshape may have a freeform face there. */
-function cylinderIn(env: QueryEnv, entity: Entity) {
-  const cylinder = cylinderOf(env.oc, env.state, entity);
-  if (!cylinder?.unsure) return cylinder;
-  return env.pick === undefined
-    ? null
-    : env.unsupported(
-        "A face picked by its shape is freeform here, but lies on a cylinder. Whether it's a cylinder in Onshape isn't known.",
-      );
-}
 
 /** Face or edge geometry class, as std's `GeometryType` names it. */
 function geometryType(oc: Oc, entity: Entity): string | null {
@@ -866,9 +854,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
     }
     case "GEOMETRY": {
       const want = text(map.getField("geometryType"));
-      return sub().filter(
-        (entity) => (cylinderIn(env, entity) ? "CYLINDER" : geometryType(env.oc, entity)) === want,
-      );
+      return sub().filter((entity) => geometryType(env.oc, entity) === want);
     }
     case "CAP_ENTITY": {
       const made = madeBy("featureId");
@@ -1139,10 +1125,13 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         const n = planeNormal(env.oc, entity);
         if (n) return Math.abs(dotOf(n, direction)) <= PARALLEL;
         const surface = new env.oc.BRepAdaptor_Surface(env.oc.TopoDS.Face(entity.shape), true);
+        const kind = surfaceKind(surface);
         const along =
-          surfaceKind(surface) === "SurfaceOfExtrusion"
-            ? xyz(surface.Direction())
-            : (cylinderIn(env, entity)?.direction ?? null);
+          kind === "Cylinder"
+            ? xyz(surface.Cylinder().Axis().Direction())
+            : kind === "SurfaceOfExtrusion"
+              ? xyz(surface.Direction())
+              : null;
         return along !== null && parallel(along, direction);
       });
     }
@@ -2540,10 +2529,12 @@ function axisOf(
     return null;
   }
   if (entity.type !== "FACE") return null;
-  const cylinder = cylinderIn(env, entity);
-  if (cylinder) return cylinder;
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(entity.shape), true);
   const kind = surfaceKind(surface);
+  if (kind === "Cylinder") {
+    const axis = surface.Cylinder().Axis();
+    return { origin: xyz(axis.Location()), direction: xyz(axis.Direction()) };
+  }
   if (kind === "Cone") {
     const cone = coneOf(oc, entity.shape);
     return { origin: cone.apex, direction: cone.z };
@@ -2579,8 +2570,7 @@ export function filletRadius(
   if (creator.builtin !== "opFillet") return null;
   const surface = new env.oc.BRepAdaptor_Surface(env.oc.TopoDS.Face(face.shape), true);
   const kind = surfaceKind(surface);
-  const cylinder = cylinderOf(env.oc, env.state, face);
-  if (cylinder) return cylinder.radius;
+  if (kind === "Cylinder") return surface.Cylinder().Radius();
   if (kind === "Sphere") return surface.Sphere().Radius();
   // A torus's v circle is its tube: |dP/dv| is the tube radius everywhere.
   if (kind === "Torus") return Math.hypot(...xyz(surface.EvalD1(0, 0).D1V));

@@ -2,7 +2,7 @@ import { axisSense } from "./axisSense.ts";
 import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
-import { cylinderOf, flatNormal, ofOutline } from "../geometry/Model.ts";
+import { flatNormal, ofOutline } from "../geometry/Model.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
 import {
   alike,
@@ -1042,14 +1042,6 @@ export const EVALUATOR_BUILTINS = {
       return stdTagged(call, "surfaceGeometry.fs", "Cone", [
         ["coordSystem", stdCoordSystem(call, cone.apex, cone.x, cone.z)],
         ["halfAngle", quantity(call, cone.halfAngle, "ANGLE_UNITS")],
-      ]);
-    }
-    // The round of an edge between two cylinders, which OpenCascade makes freeform.
-    const round = cylinderOf(input.oc, input.model.geometry, face);
-    if (round && !round.unsure) {
-      return stdTagged(call, "surfaceGeometry.fs", "Cylinder", [
-        ["coordSystem", stdCoordSystem(call, round.origin, round.x, round.direction)],
-        ["radius", length(call, round.radius)],
       ]);
     }
     if (kind === "BSplineSurface") {

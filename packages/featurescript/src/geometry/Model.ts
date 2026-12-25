@@ -13,7 +13,6 @@ import {
   toList,
   type Oc,
   type Shape,
-  xyz,
 } from "./occt.ts";
 
 /** A FeatureScript attribute on an entity. Unnamed ones are std's legacy form. */
@@ -137,98 +136,6 @@ export function ofOutline({ entities, origins }: GeometryState, id: string): boo
   const [made] = origins.get(id) ?? [];
   return made?.kind === "IMPRINT" && !made.from.some((from) => entities.get(from)?.sketch);
 }
-
-/** Whether face `id` is one a fillet or chamfer made, or a copy or piece of one. */
-function isBlend({ origins, continued }: GeometryState, id: string): boolean {
-  const queue = [id];
-  const seen = new Set<string>();
-  for (const next of queue) {
-    if (seen.has(next)) continue;
-    seen.add(next);
-    for (const { kind, type, from } of origins.get(next) ?? []) {
-      if (kind === "BLEND" && type === "FACE") return true;
-      if (kind === "COPY") queue.push(...from);
-    }
-    queue.push(...(continued.get(next) ?? []));
-  }
-  return false;
-}
-
-export interface Cylinder {
-  readonly origin: readonly [number, number, number];
-  readonly direction: readonly [number, number, number];
-  /** A way square to it. */
-  readonly x: readonly [number, number, number];
-  readonly radius: number;
-  /** A freeform face that isn't known to come from a round: whether Onshape has a cylinder there isn't known. */
-  readonly unsure: boolean;
-}
-/**
- * The cylinder a face lies on. OpenCascade makes the round of an edge between two cylinders a
- * freeform surface, though a ball rolls along it as along any straight edge.
- */
-export function cylinderOf(oc: Oc, state: GeometryState, face: Entity): Cylinder | null {
-  if (face.type !== "FACE") return null;
-  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);
-  const kind = surfaceKind(surface);
-  if (kind === "Cylinder") {
-    const cylinder = surface.Cylinder();
-    const axis = cylinder.Axis();
-    return {
-      origin: xyz(axis.Location()),
-      direction: xyz(axis.Direction()),
-      x: xyz(cylinder.Position().XDirection()),
-      radius: cylinder.Radius(),
-      unsure: false,
-    };
-  }
-  if (kind !== "BSplineSurface" && kind !== "BezierSurface") return null;
-  const steps = [0, 0.25, 0.5, 0.75, 1];
-  const [u, v] = [surface.FirstUParameter(), surface.FirstVParameter()];
-  const [du, dv] = [surface.LastUParameter() - u, surface.LastVParameter() - v];
-  const samples = steps.flatMap((s) =>
-    steps.flatMap((t) => {
-      const { Point, D1U, D1V } = surface.EvalD1(u + s * du, v + t * dv);
-      const normal = unit(cross(xyz(D1U), xyz(D1V)));
-      return normal ? [{ at: xyz(Point), normal }] : [];
-    }),
-  );
-  const [first] = samples;
-  if (!first || samples.length < steps.length ** 2) return null;
-  const turned = samples.map((sample) => ({ sample, across: cross(first.normal, sample.normal) }));
-  const most = turned.reduce((a, b) => (Math.hypot(...b.across) > Math.hypot(...a.across) ? b : a));
-  const direction = Math.hypot(...most.across) > 1e-3 ? unit(most.across) : null;
-  if (!direction || samples.some(({ normal }) => Math.abs(dot(normal, direction)) > 1e-3))
-    return null;
-  // Both normals point at the axis, or both away: `out` from the first point along its normal.
-  const apart = minus(most.sample.at, first.at);
-  const side = cross(direction, most.sample.normal);
-  const out = dot(apart, side) / dot(first.normal, side);
-  const origin = [0, 1, 2].map((i) => first.at[i]! + out * first.normal[i]!) as unknown as Vec3;
-  const radius = Math.abs(out);
-  const onIt = samples.every(({ at }) => {
-    const away = minus(at, origin);
-    const along = dot(away, direction);
-    const off = Math.hypot(...away.map((c, i) => c - along * direction[i]!));
-    return Math.abs(off - radius) < AS_ROUND;
-  });
-  const x = unit(cross(cross(direction, first.normal), direction));
-  return onIt && x ? { origin, direction, x, radius, unsure: !isBlend(state, face.id) } : null;
-}
-/** How far a face may be off a cylinder to be one, in meters: OpenCascade's rounds are off by a tenth of it. */
-const AS_ROUND = 1e-6;
-type Vec3 = readonly [number, number, number];
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const cross = (a: Vec3, b: Vec3): Vec3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const unit = (v: Vec3): Vec3 | null => {
-  const length = Math.hypot(...v);
-  return length > 0 ? [v[0] / length, v[1] / length, v[2] / length] : null;
-};
 
 /** Everything geometric in a context. Immutable, so rolling back a feature is keeping a reference. */
 export interface GeometryState {

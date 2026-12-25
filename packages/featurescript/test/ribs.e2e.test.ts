@@ -137,11 +137,13 @@ describe("ribbed plates", () => {
           `qFacesParallelToDirection(${made}, vector(0, 0, 1))`,
         ])
           expect(found(round.run, pick), where).toBe(1);
-        expect(surfaceRadius(round.run, made), where).toBeCloseTo(r, 3);
+        expect(surfaceRadius(round.run, made), where).toBeCloseTo(r, 9);
         const taken = sharp.volumes[0]! - round.volumes[0]!;
-        // The kernel builds a round to 0.0001 mm.
-        const wrong = Math.abs(taken / 6 - between(a, ra, b, rb, r, corner));
-        expect(wrong, where).toBeLessThan(1e-4 * Math.PI * r);
+        expect(taken / 6, where).toBeCloseTo(between(a, ra, b, rb, r, corner), 7);
+        // Its edges are what they'd be along any other wall: two lines and two arcs.
+        const rim = `qAdjacent(${made}, AdjacencyType.EDGE, EntityType.EDGE)`;
+        expect(found(round.run, `qGeometry(${rim}, GeometryType.ARC)`), where).toBe(2);
+        expect(found(round.run, `qParallelEdges(${rim}, vector(0, 0, 1))`), where).toBe(2);
       }
   });
 
