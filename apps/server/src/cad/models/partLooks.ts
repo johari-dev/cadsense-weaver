@@ -45,30 +45,17 @@ export const isAround = (box: Box, was: Box) =>
  * and has to be around where it was. One of several has to be just as it was.
  */
 export const bodyFor = <Body extends AnyBody>(
-  { madeBy, nth, given }: CadPartLook,
+  { madeBy, nth, given }: Pick<CadPartLook, "madeBy" | "nth" | "given">,
   bodies: ReadonlyArray<Body>,
 ): Body | null => {
   const alike = madeIn(bodies, madeBy);
   const body = alike.find(isNumber(nth));
-  if (body === undefined || alike.length !== (given?.count ?? 1)) return null;
-  if (given === undefined) return body;
-  if (given.count > 1)
-    return alike.filter(({ box }) => isSameBox(box, given)).length === 1 &&
-      isSameBox(body.box, given)
-      ? body
-      : null;
-  return isAround(body.box, given) ? body : null;
+  if (body === undefined || alike.length !== given.count || !isAround(body.box, given)) return null;
+  const isOnlyOne =
+    given.count === 1 ||
+    (isSameBox(body.box, given) && alike.filter(({ box }) => isSameBox(box, given)).length === 1);
+  return isOnlyOne ? body : null;
 };
-
-/** Given by the call that drew its part, when there was no shape yet. It is for just those features. */
-export const isOpen = ({ given }: CadPartLook) => given === undefined;
-
-/** With a note of what each part is like, before an edit that may change it. */
-export const withGiven = (looks: ReadonlyArray<CadPartLook>, bodies: ReadonlyArray<AnyBody>) =>
-  looks.map((look): CadPartLook => {
-    const given = isOpen(look) && bodyFor(look, bodies) !== null ? givenIn(bodies, look) : null;
-    return given === null ? look : { ...look, given };
-  });
 
 /** What the parts of a shape are called and which color they have, for another shape of the same features. */
 export const looksIn = (
@@ -82,13 +69,14 @@ export const looksIn = (
     const [red, green, blue] = color;
     const { madeBy, nth } = part;
     const given = givenIn(bodies, part);
+    if (given === null) return [];
     return [
       {
         madeBy,
         nth,
         ...(name.trim() && { name }),
         color: [red, green, blue],
-        ...(given && { given }),
+        given,
       },
     ];
   });

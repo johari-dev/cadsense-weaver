@@ -56,16 +56,10 @@ export const CadPartLook = Schema.Struct({
   /** sRGB red, green and blue. */
   color: Schema.optionalKey(Schema.Tuple([Channel, Channel, Channel])),
   /**
-   * How many bodies the feature made when this was given, and the box around this one, in meters. Absent
-   * until there is a shape to take it from. None when the features changed before that: it is for no part.
+   * How many bodies the feature made when this was given, and the box around this one, in meters. Nobody can
+   * tell without it which one it is after the next edit.
    */
-  given: Schema.optionalKey(
-    Schema.Struct({
-      count: NonNegativeInt,
-      min: Corner,
-      max: Corner,
-    }),
-  ),
+  given: Schema.Struct({ count: NonNegativeInt, min: Corner, max: Corner }),
 });
 export type CadPartLook = typeof CadPartLook.Type;
 /** One for each body at most. Absent when there are none, and from a server that knows none. */

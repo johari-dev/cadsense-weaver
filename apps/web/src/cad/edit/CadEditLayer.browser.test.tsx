@@ -746,7 +746,13 @@ it("undoes and redoes the names and colors that an agent gave", async () => {
   await page.viewport(900, 700);
   const server = new StandInServer();
   const looks: Looks = [
-    { madeBy: OnshapeFeatureId.make(BASE), nth: 0, name: "Tower bracket", color: [1, 2, 3] },
+    {
+      madeBy: OnshapeFeatureId.make(BASE),
+      nth: 0,
+      name: "Tower bracket",
+      color: [1, 2, 3],
+      given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
+    },
   ];
   await act(() => server.save("agent", server.features, server.values, looks));
   await using screen = await render(<Panel server={server} viewer={new StandInViewer()} />);

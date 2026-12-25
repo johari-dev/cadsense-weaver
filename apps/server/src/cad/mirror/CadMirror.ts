@@ -174,7 +174,8 @@ const looksOn = (features: CadDraft["workingFeatures"], looks: ReadonlyArray<Cad
     if (!known.has(madeBy) || (name === undefined && color === undefined)) return [];
     // Always in the order in which it is read back, or the same look would be another version of the draft.
     const what = { ...(name !== undefined && { name }), ...(color && { color }) };
-    return [{ madeBy, nth, ...what, ...(given && { given }) }];
+    const { count, min, max } = given;
+    return [{ madeBy, nth, ...what, given: { count, min, max } }];
   });
 };
 

@@ -239,6 +239,13 @@ const SavedBatch = Schema.Struct({
       isSending: Schema.Boolean,
       /** What each part had to be called and look like in main afterwards. */
       sent: Schema.Array(SentLook),
+      /**
+       * Of the last checked branch, once applying has started over: somebody may have merged that one by hand.
+       * `isAll` when no name was missing on it.
+       */
+      earlier: Schema.optionalKey(
+        Schema.Struct({ sent: Schema.Array(SentLook), isAll: Schema.Boolean }),
+      ),
     }),
   ),
   /** Inserts of this batch and earlier ones that nobody heard back from. See `UnsureInsert`. */
@@ -464,13 +471,16 @@ const changedTables = (saved: SavedBatch) => {
 const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
   firstSeen !== undefined && firstSeen !== now;
 
+const hasAllLooks = ({ looks }: NonNullable<SavedBatch["checked"]>) =>
+  (looks?.missing ?? []).length === 0;
+
 /**
  * The same plan on a new branch, from main as it is by then. The old branch must not be merged. It is
  * kept with the version after our last write, so that cleaning up leaves it alone if anyone has changed
  * anything there since, in any tab. The check has only seen this Part Studio.
  */
 const startedOver = (saved: SavedBatch): SavedBatch => {
-  const { batch, versionAfter, retiredBranches, tables, places, looks } = saved;
+  const { batch, versionAfter, retiredBranches, tables, places, looks, checked } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
   // When Onshape did not name it, one that cannot match, because something was written since.
   const microversionId = versionAfter ?? checkedAgainst;
@@ -491,7 +501,14 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
     start: null,
     ...(tables && { tables: { ...tables, start: null, isSent: false, checked: [] } }),
     ...(places && { places: { ...places, start: null, isSending: false } }),
-    ...(looks && { looks: { ...looks, isSending: false, sent: [] } }),
+    ...(looks && {
+      looks: {
+        ...looks,
+        isSending: false,
+        sent: [],
+        ...(checked && { earlier: { sent: looks.sent, isAll: hasAllLooks(checked) } }),
+      },
+    }),
     movedRollbackBar: false,
     landedSteps: 0,
     answers: {},
@@ -1783,8 +1800,7 @@ const make = Effect.gen(function* () {
         if (!("partId" in body)) return null;
         // The feature's only one there can be another one too, after somebody's change in main.
         const there = inOnshape.find(({ partId }) => partId === body.partId);
-        const isIt = body.isAsDrawn || (there !== undefined && isAround(there.box, here.box));
-        return isIt ? body.partId : null;
+        return there !== undefined && isAround(there.box, here.box) ? body.partId : null;
       }
       // This computer has no shape to compare with, so Onshape's has to do.
       const there = bodyFor({ ...look, madeBy: batch.featureIds[madeBy] ?? madeBy }, inOnshape);
@@ -2171,14 +2187,16 @@ const make = Effect.gen(function* () {
   const hasLooksInMain = Effect.fn("CadBatches.hasLooksInMain")(function* (
     job: Job,
     { microversionId }: Pick<BatchOnshape.BranchFeatures, "microversionId">,
+    /** Onshape has answered the user's merge, and that had said which names would be left out. */
+    isAnswered: boolean,
   ): Effect.fn.Return<boolean | "unclear"> {
-    const { batch, checked, looks, mergeSentAt } = job.saved;
+    const { batch, checked, looks } = job.saved;
     if ((batch.plan.partLooks ?? []).length === 0) return true;
-    // Before the check nobody knows which of them the branch has. Those that it could not get are only left
-    // out when the user has merged without them.
-    const isLeftOut = mergeSentAt === null && (checked?.looks?.missing ?? []).length > 0;
-    if (checked === null || isLeftOut) return false;
-    const sent = looks?.sent ?? [];
+    // Before a check nobody knows which of them the branch has.
+    const onBranch =
+      checked === null ? looks?.earlier : { sent: looks?.sent ?? [], isAll: hasAllLooks(checked) };
+    if (onBranch === undefined || !(onBranch.isAll || isAnswered)) return false;
+    const { sent } = onBranch;
     if (sent.length === 0) return true;
     return yield* job.onshape.parts(microversionId, batch.plan.source.elementId).pipe(
       Effect.map((parts) => sent.every((look) => hasLook(parts, look))),
@@ -2320,7 +2338,7 @@ const make = Effect.gen(function* () {
     }
     // What Onshape does not show may still be missing.
     // Also when somebody may have renamed one since: main takes the draft's place, and nobody else has them.
-    const hasLooks = yield* hasLooksInMain(job, main);
+    const hasLooks = yield* hasLooksInMain(job, main, result.mergedInto !== null);
     if ((yield* hasValuesInMain(job)) !== true || hasLooks !== true) {
       const lacks = hasLooks === true ? {} : looksInDoubt(job.saved);
       yield* job.setState({ _tag: "merged-unverified", ...merged, ...lacks });
@@ -2489,7 +2507,10 @@ const make = Effect.gen(function* () {
     if (mergeSentAt !== null && now !== mergeSentAt) yield* rememberDoubt(job);
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
-      const [values, looks] = [yield* hasValuesInMain(job), yield* hasLooksInMain(job, main)];
+      const [values, looks] = [
+        yield* hasValuesInMain(job),
+        yield* hasLooksInMain(job, main, false),
+      ];
       const hasValues = values === true ? looks : looks === false ? false : values;
       const placed = yield* placedInMain(job);
       // Main may have had the features and the values one after the other, and never together.

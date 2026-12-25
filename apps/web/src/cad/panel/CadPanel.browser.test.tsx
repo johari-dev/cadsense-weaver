@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CadBatchId,
+  type CadDraft,
   type CadBatchFailure,
   type CadBatchState,
   CAD_WS_METHODS,
@@ -1896,10 +1897,12 @@ it("does not call a merge failed when only its answer was lost", async () => {
 it("lists, counts and sends names and colors of parts, and says which one goes to none", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
-  const partLooks = [
-    { madeBy: OnshapeFeatureId.make("plate"), nth: 0, name: "Side plate", color: [110, 115, 120] },
-    { madeBy: OnshapeFeatureId.make("bore"), nth: 0, color: [1, 2, 3] },
-  ] as const;
+  const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+  const color = [110, 115, 120] as const;
+  const partLooks: CadDraft["partLooks"] = [
+    { madeBy: OnshapeFeatureId.make("plate"), nth: 0, name: "Side plate", color, given },
+    { madeBy: OnshapeFeatureId.make("bore"), nth: 0, color: [1, 2, 3], given },
+  ];
   const looked = { ...draftOf([], 903), partLooks };
   using cad = installFakeCad({ session: signedIn, draft: looked });
   await using _app = await openPanel(WIDE);

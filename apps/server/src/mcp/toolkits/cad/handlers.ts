@@ -270,7 +270,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         draft,
         operations,
         edits,
-        // Without them, a name for one of several goes to none, which cad_check says.
+        // Without them no part can be named, which the refusal says.
         drawing.bodiesAt({ threadId: yield* threadId, draftRevision: draft.revision }).pipe(
           Effect.timeout("20 seconds"),
           Effect.orElseSucceed(() => []),

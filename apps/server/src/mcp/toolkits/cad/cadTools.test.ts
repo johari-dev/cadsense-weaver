@@ -21,7 +21,6 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
-import { editAsUser } from "../../../cad/editAsUser.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
@@ -222,7 +221,6 @@ const connect = Effect.fn("connect")(function* (
   return {
     drafts,
     copies,
-    drawing,
     history: mirror.readHistory({ threadId: mine }),
     editAsUser: (operations: ReadonlyArray<CadOperation>) =>
       copies.editAsUser(mine, operations).pipe(Effect.andThen(look)),
@@ -310,19 +308,12 @@ live("names and colors a part, says which there are, and which name goes to none
       edits: [
         { action: "set_part", featureId: madeBy, name: "Tower bracket" },
         { action: "set_part", featureId: madeBy, color: "#6B7075" },
-        { action: "set_part", featureId: ids.bore, name: "A hole" },
       ],
     });
-    expect(saved.changes.slice(0, 2)).toEqual([
-      expect.stringMatching(/^Part 1 of ".+" \(\S+\): "Tower bracket", #6b7075$/),
-      expect.stringContaining('"A hole"'),
-    ]);
+    expect(saved.changes[0]).toMatch(/^Part 1 of ".+" \(\S+\): "Tower bracket", #6b7075$/);
     const { parts, problems } = yield* agent.call("cad_check");
     expect(problems).toEqual([]);
-    expect(parts).toEqual([
-      expect.stringMatching(/^NO PART is surely number 1 of feature .*"A hole" goes to none/),
-      `"Tower bracket"; part 1 of feature ${madeBy}; #6b7075`,
-    ]);
+    expect(parts).toEqual([`"Tower bracket"; part 1 of feature ${madeBy}; #6b7075`]);
     const { mirror } = agent.copies;
     const { partLooks, historySince } = yield* mirror.readDraft({ threadId: mine });
     expect(partLooks?.[0]).toEqual({
@@ -346,6 +337,8 @@ live("names and colors a part, says which there are, and which name goes to none
     for (const [edit, why] of [
       [{ featureId: "nothing", name: "A" }, "no feature nothing"],
       [{ featureId: madeBy }, "needs a name, a color or both"],
+      [{ featureId: ids.bore, name: "A hole" }, "No part is surely number 1"],
+      [{ featureId: madeBy, number: 2, name: "A second" }, "No part is surely number 2"],
     ] as const)
       expect(
         yield* agent.refusal("cad_edit", {
@@ -357,57 +350,42 @@ live("names and colors a part, says which there are, and which name goes to none
   }),
 );
 
-for (const [who, isUser] of [
-  ["the agent", false],
-  ["the user, in the panel,", true],
-] as const)
-  live(
-    `takes a name for a part that the same call draws, which stays when ${who} changes its size`,
-    () =>
-      Effect.gen(function* () {
-        const agent = yield* connect(bracket.features);
-        const { mirror } = agent.copies;
-        yield* mirror.startPart({ threadId: mine }, "user");
-        const { revision } = yield* agent.call("cad_read");
-        const isBase = ({ name }: { readonly name: string }) => name === "Base";
-        const drawn = bracket.features.slice(0, bracket.features.findIndex(isBase) + 1);
-        const { featureId } = drawn.at(-1)!;
-        const saved = yield* agent.call("cad_edit", {
-          revision,
-          edits: [
-            ...drawn.map((feature) => ({ action: "add", feature })),
-            { action: "set_part", featureId, name: "Side plate" },
-            { action: "set_part", featureId, color: "#010203" },
-          ],
-        });
-        const side = `"Side plate"; part 1 of feature ${featureId}; #010203`;
-        expect((yield* agent.call("cad_check")).parts).toEqual([side]);
-        const looksNow = Effect.map(
-          mirror.readDraft({ threadId: mine }),
-          (draft) => draft.partLooks,
-        );
-        expect(yield* looksNow).toEqual([
-          { madeBy: featureId, nth: 0, name: "Side plate", color: [1, 2, 3] },
-        ]);
-        // The next edit notes where the part was before it, to find it again.
-        const thicker = update(ids.thickness, quantity("lengthValue", "14 mm"));
-        if (isUser) {
-          const { workingFeatures } = yield* mirror.readDraft({ threadId: mine });
-          const old = workingFeatures.find(({ featureId }) => featureId === ids.thickness)!;
-          const feature: OnshapeFeature = JSON.parse(
-            JSON.stringify(old).replace(/"\d+ mm"/, '"14 mm"'),
-          );
-          expect(feature).not.toEqual(old);
-          yield* editAsUser(mirror, agent.drawing, {
-            threadId: mine,
-            revision: saved.revision,
-            operations: [{ _tag: "update-feature", feature }],
-          });
-        } else yield* agent.call("cad_edit", { revision: saved.revision, edits: [thicker] });
-        expect(yield* looksNow).toMatchObject([{ name: "Side plate", given: { count: 1 } }]);
-        expect((yield* agent.call("cad_check")).parts).toEqual([side]);
-      }),
-  );
+// N18: nobody could find the part again after the next edit.
+live("names a part once it is drawn, and it keeps the name through a new size", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { mirror } = agent.copies;
+    yield* mirror.startPart({ threadId: mine }, "user");
+    const { revision } = yield* agent.call("cad_read");
+    const isBase = ({ name }: { readonly name: string }) => name === "Base";
+    const drawn = bracket.features.slice(0, bracket.features.findIndex(isBase) + 1);
+    const { featureId } = drawn.at(-1)!;
+    const add = drawn.map((feature) => ({ action: "add", feature }));
+    const name = { action: "set_part", featureId, name: "Side plate" };
+    const both = { revision, edits: [...add, name] };
+    expect(yield* agent.refusal("cad_edit", both)).toContain("look at the parts in cad_check");
+    const looksNow = Effect.map(mirror.readDraft({ threadId: mine }), (draft) => draft.partLooks);
+    expect((yield* mirror.readDraft({ threadId: mine })).workingFeatures).toEqual([]);
+
+    const first = yield* agent.call("cad_edit", { revision, edits: add });
+    // Nothing has been built yet, so there is no part to name.
+    expect(yield* agent.refusal("cad_edit", { revision: first.revision, edits: [name] })).toContain(
+      "no shape of the draft now",
+    );
+    const part = `part 1 of feature ${featureId}`;
+    expect((yield* agent.call("cad_check")).parts).toEqual([expect.stringContaining(part)]);
+    const named = yield* agent.call("cad_edit", { revision: first.revision, edits: [name] });
+    const before = (yield* looksNow)?.[0]?.given;
+    const thicker = update(ids.thickness, quantity("lengthValue", "14 mm"));
+    yield* agent.call("cad_edit", { revision: named.revision, edits: [thicker] });
+    const { parts } = yield* agent.call("cad_check");
+    expect(parts).toEqual([expect.stringContaining(`"Side plate"; ${part}`)]);
+    // Named again, it is the new size that is noted.
+    const { revision: now } = yield* agent.call("cad_read");
+    yield* agent.call("cad_edit", { revision: now, edits: [name] });
+    expect((yield* looksNow)?.[0]?.given).not.toEqual(before);
+  }),
+);
 
 live("starts a new part where there is none, and never in the place of another", () =>
   Effect.gen(function* () {

@@ -3,7 +3,7 @@ import { quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
 
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
-import { bodyFor, givenIn, isOpen, withGiven } from "../../../cad/models/partLooks.ts";
+import { bodyFor, givenIn } from "../../../cad/models/partLooks.ts";
 import { invalid } from "./failures.ts";
 import type { CadEdit } from "./tools.ts";
 
@@ -13,8 +13,8 @@ const look = ({ name, color }: Pick<CadPartLook, "name" | "color">) =>
   [...(name === undefined ? [] : [quotedName(name)]), ...(color ? [hexOf(color)] : [])].join(", ");
 
 /**
- * Of all parts, after these edits. Undefined when none of them names or colors one. `bodies` are what the draft
- * made before them, to tell those of one feature apart later.
+ * Of all parts, after these edits. Undefined when none of them names or colors one. `bodiesBefore` are what the
+ * draft made before them. A part that is not among those has no name, as nobody could find it again later.
  */
 export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
   { workingFeatures, partLooks = [] }: CadDraft,
@@ -23,43 +23,41 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
   bodiesBefore: Effect.Effect<ReadonlyArray<DraftBody>, E, R>,
 ) {
   const wanted = edits.flatMap((edit) => (edit.action === "set_part" ? [edit] : []));
-  if (wanted.length === 0 && !partLooks.some(isOpen)) return undefined;
-  const known = new Map<string, CadPartLook["madeBy"]>(
-    workingFeatures.map(({ featureId }) => [featureId, featureId]),
-  );
-  for (const operation of operations)
-    if (operation._tag === "add-feature")
-      known.set(operation.feature.featureId, operation.feature.featureId);
-    else if (operation._tag === "delete-feature") known.delete(operation.featureId);
+  if (wanted.length === 0) return undefined;
+  const isNew = (id: string) =>
+    operations.some((one) => one._tag === "add-feature" && one.feature.featureId === id);
+  const looks = new Map(partLooks.map((one) => [`${one.nth} ${one.madeBy}`, one]));
   const bodies = yield* bodiesBefore;
-  const looks = new Map(
-    withGiven(partLooks, bodies).map((one) => [`${one.nth} ${one.madeBy}`, one]),
-  );
-  /** Those of this very call, which are for the same part as the next one. */
-  const own = new Set<string>();
   for (const { featureId, number = 1, name, color } of wanted) {
-    const madeBy = known.get(featureId);
+    if (isNew(featureId))
+      return yield* invalid(
+        `Feature ${featureId} is new, so its part cannot be named in the same call. Nothing was saved. Save the features without set_part, look at the parts in cad_check, then name them.`,
+      );
+    const madeBy = workingFeatures.find((one) => one.featureId === featureId)?.featureId;
     if (madeBy === undefined)
       return yield* invalid(`The draft has no feature ${featureId}. Nothing was saved.`);
     if (name === undefined && color === undefined)
       return yield* invalid("A part needs a name, a color or both. Nothing was saved.");
+    if (bodies.length === 0)
+      return yield* invalid(
+        "This computer has no shape of the draft now, so nobody can tell its parts apart. Nothing was saved. Use cad_check, which says why.",
+      );
     const nth = number - 1;
+    const given = givenIn(bodies, { madeBy, nth });
+    if (given === null)
+      return yield* invalid(
+        `No part is surely number ${number} of feature ${featureId}. Nothing was saved. cad_check lists the parts. A part belongs to the earliest feature that made any of its faces.`,
+      );
     const rgb = color?.match(/[0-9a-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16));
     const [red, green, blue] = rgb ?? [];
-    const given = givenIn(bodies, { madeBy, nth });
     const key = `${nth} ${madeBy}`;
     const before = looks.get(key);
-    // What another body was called is not for this one, also if this has its number now.
-    const isKnown = bodies.some(({ part }) => part?.madeBy === madeBy);
-    const isSame =
-      before !== undefined &&
-      (own.has(key) || (isKnown ? bodyFor(before, bodies) !== null : before.given?.count !== 0));
-    own.add(key);
     looks.set(key, {
-      ...(isSame && before),
-      ...(given && { given }),
+      // What another body was called is not for this one, also if this has its number now.
+      ...(before && bodyFor(before, bodies) !== null && before),
       madeBy,
       nth,
+      given,
       ...(name !== undefined && { name }),
       ...(red !== undefined &&
         green !== undefined &&
@@ -94,7 +92,7 @@ export const partLines = ({ partLooks = [] }: CadDraft, bodies: ReadonlyArray<Dr
   const lost = [...looks].flatMap(([key, one]) =>
     found.has(key)
       ? []
-      : `NO PART is surely number ${one.nth + 1} of feature ${one.madeBy}, so ${look(one)} goes to none. A part belongs to the earliest feature that made any of its faces. A name also goes to none when its part has moved away, or changed as one of several of its feature, because it could be another part by now. Then use set_part again.`,
+      : `NO PART is surely number ${one.nth + 1} of feature ${one.madeBy}, so ${look(one)} goes to none. Its part is gone, has moved away, or changed as one of several of that feature, and another part could have its number by now. Use set_part again for the part that is meant.`,
   );
   return { parts, lost };
 };
