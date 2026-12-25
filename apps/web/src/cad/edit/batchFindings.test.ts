@@ -193,4 +193,24 @@ describe("hole position check", () => {
     expect(isHoleAt(box, spot, true)).toBe(true);
     expect(isHoleAt(box, { ...spot, point: [0.03, 0, 0.012] }, true)).toBe(false);
   });
+
+  it("does so on a face that is turned too", () => {
+    // A plate turned by 45 degrees went from 12 to 6 mm, with a 4 mm hole through it.
+    const turned = Math.SQRT1_2;
+    const reach = 0.003 * turned + 0.002 * turned;
+    const at = 0.003 * turned;
+    const box = {
+      min: [at - reach, at - reach, 0.008],
+      max: [at + reach, at + reach, 0.012],
+    } as const;
+    const clicked = (aside: number, z = 0.01) =>
+      ({
+        point: [(0.012 - aside) * turned, (0.012 + aside) * turned, z],
+        normal: [turned, turned, 0],
+      }) as const;
+    expect(isHoleAt(box, clicked(0), true)).toBe(true);
+    expect(isHoleAt(box, clicked(0))).toBe(false);
+    expect(isHoleAt(box, clicked(0.002), true)).toBe(false);
+    expect(isHoleAt(box, clicked(0, 0.014), true)).toBe(false);
+  });
 });

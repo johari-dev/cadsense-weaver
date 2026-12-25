@@ -109,8 +109,12 @@ const TOLERANCE = 0.0005;
  * Whether a hole's box opens at the clicked spot on the face and is centered on it. The face itself
  * may have moved when the same Apply changed other features, so then `faceMoved` skips the opening.
  */
-export const isHoleAt = (box: CadBounds, { point, normal }: HoleSpot, faceMoved = false): boolean =>
-  ([0, 1, 2] as const).every((axis) => {
+export const isHoleAt = (box: CadBounds, spot: HoleSpot, faceMoved = false): boolean => {
+  const { point, normal } = spot;
+  const isTurned = normal.some((part) => Math.abs(part) > 0.001 && Math.abs(part) < 0.999);
+  // Then the opening moves along more than one axis at once.
+  if (faceMoved && isTurned) return isInLine(box, spot);
+  return ([0, 1, 2] as const).every((axis) => {
     const [min, max] = [box.min[axis], box.max[axis]];
     const across = Math.abs(normal[axis]);
     if (across > 0.999) {
@@ -120,6 +124,17 @@ export const isHoleAt = (box: CadBounds, { point, normal }: HoleSpot, faceMoved 
     if (across < 0.001) return Math.abs((min + max) / 2 - point[axis]) < slack;
     return point[axis] > min - slack && point[axis] < max + slack;
   });
+};
+
+/** Whether the middle of a hole's box is straight above or below the clicked spot, as seen from its face. */
+const isInLine = ({ min, max }: CadBounds, { point, normal }: HoleSpot) => {
+  const axes = [0, 1, 2] as const;
+  const offset = axes.map((axis) => (min[axis] + max[axis]) / 2 - point[axis]);
+  const along = axes.reduce<number>((sum, axis) => sum + offset[axis]! * normal[axis], 0);
+  const aside = axes.map((axis) => offset[axis]! - along * normal[axis]);
+  const smallest = Math.min(...axes.map((axis) => max[axis] - min[axis]));
+  return Math.hypot(...aside) < TOLERANCE + smallest * 0.05;
+};
 
 /**
  * Names the new holes that did not land where the user clicked. Onshape can report such a hole as fine, so
