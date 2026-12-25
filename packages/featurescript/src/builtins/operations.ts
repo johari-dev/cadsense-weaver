@@ -59,6 +59,7 @@ import {
 } from "./faceEdit.ts";
 import { edgeConvexity } from "./edges.ts";
 import { patternFaces, tangentEdges } from "./faces.ts";
+import { roundEdges } from "./fillets.ts";
 import { offsetChamfers } from "./offsetChamfer.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
 import { regenError, stdEnum } from "./std.ts";
@@ -1390,9 +1391,9 @@ export const OPERATION_BUILTINS = {
         bodyEdges.map((edge) => edge.shape),
         "FILLET_FAILED",
         (shape, along) => {
-          const fillet = new oc.BRepFilletAPI_MakeFillet(shape);
-          for (const edge of along) fillet.Add(radius, oc.TopoDS.Edge(edge));
-          return { shape: fillet.Shape(), history: historyOf(oc, fillet) };
+          const made = roundEdges(oc, shape, along, radius);
+          if (!made) throw new Error("OpenCascade can't round these edges.");
+          return made;
         },
       );
       modifyBody(oc, model, body, result.shape, result.history, id);
