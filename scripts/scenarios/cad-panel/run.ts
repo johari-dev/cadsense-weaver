@@ -571,8 +571,11 @@ chapter("A new hole", async () => {
   await step("The same hole, sealed inside the part, is named before the merge", async (page) => {
     onshape.sealHoles(true);
     await apply();
-    await card(ANOTHER_SHAPE).waitFor();
-    await seesLiveModel(page);
+    await readyAndChecked(page);
+    // This computer cannot build a hole that hangs on a click, so there is no preview to compare with.
+    await sees(
+      "Not compared with the preview, because this computer cannot build all of this part.",
+    );
     await sees(WARNING);
     const said = await panel().getByText(WARNING).first().innerText();
     return [said, check("It names the hole", said.includes("Hole 1"), true)];
@@ -609,7 +612,9 @@ chapter("Onshape builds something else", async () => {
     await card(ANOTHER_SHAPE).waitFor();
     check("Ready to merge", await card("Ready to merge").count(), 0);
     await sees("The part on the temporary branch differs from the preview in one place.");
-    const place = "Onshape has less material around (22; -4; 6) mm, in an area of 6 × 6 × 12 mm.";
+    // As deep as the plate is thick, which other chapters change.
+    const thick = onshape.mainSize("thickness");
+    const place = `Onshape has less material around (22; -4; ${thick / 2}) mm, in an area of 6 × 6 × ${thick} mm.`;
     await sees(place);
     const orange = await orangeOnModel(page);
     return [place, check("It is marked", orange > 20, true)];
