@@ -1,4 +1,5 @@
 import type { CadAssembly, CadAssemblyPiece, CadAssemblyStatus } from "@t3tools/contracts";
+import { boughtLabel } from "@t3tools/shared/cadAssembly";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   BoxIcon,
@@ -23,7 +24,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
-import { type BoughtParts, boughtId, boughtLabel } from "./boughtParts";
+import { type BoughtParts, boughtId } from "./boughtParts";
 import { AddBoughtPart } from "./CadBoughtPart";
 import { groupsAround, noteOf, type PieceNote, type RobotRow, robotRows } from "./robotRows";
 
@@ -88,7 +89,7 @@ export function CadPartsList(props: {
   readonly pickedBought: string | null;
   readonly onPickBought: (id: string) => void;
   /** Onshape has answered, and the user can have gone on to something else since the click. */
-  readonly onLoadBought: (id: string) => void;
+  readonly onLoadBought: (id: string, before: string | null) => void;
 }) {
   const { assembly, status, count, clicked, newPieces, unbuilt, bought } = props;
   const gt = useGT();
@@ -150,7 +151,9 @@ export function CadPartsList(props: {
           className="h-7 min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
         />
       </label>
-      {bought === null ? null : <AddBoughtPart bought={bought} onLoaded={props.onLoadBought} />}
+      {bought === null ? null : (
+        <AddBoughtPart bought={bought} picked={props.pickedBought} onLoaded={props.onLoadBought} />
+      )}
       <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
         {newRows.length === 0 ? null : (
           <li className="mb-1 border-b pb-1">

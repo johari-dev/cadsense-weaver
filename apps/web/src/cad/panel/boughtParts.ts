@@ -18,10 +18,6 @@ import { cadEnvironment } from "./cadEnvironment";
 export const boughtId = ({ source, partId }: Pick<CadBoughtPart, "source" | "partId">) =>
   [source.documentId, source.versionId, source.elementId, partId].join(" ");
 
-/** What tells apart two of one name, such as two versions of a part. Agents see it so too. */
-export const boughtLabel = ({ name, tab, version }: CadBoughtPart) =>
-  `${name} (${tab}, ${version})`;
-
 type Choice = Extract<CadBoughtAnswer, { readonly _tag: "choose" }>;
 
 /** The parts of other documents that the user has loaded from links. Null where the server offers none. */
@@ -37,6 +33,7 @@ export function useBoughtParts({ environmentId, threadId }: ScopedThreadRef, { r
     /** What there is to choose from behind a link, until the user has. */
     readonly choice: Choice | null;
   }>({ isLoading: false, failure: null, choice: null });
+  const [forgetFailure, setForgetFailure] = useState<unknown>(null);
   const quiet = { reportFailure: false };
   const load = useAtomCommand(cadEnvironment.loadBoughtPart, quiet);
   const forget = useAtomCommand(cadEnvironment.forgetBoughtPart, quiet);
@@ -69,10 +66,15 @@ export function useBoughtParts({ environmentId, threadId }: ScopedThreadRef, { r
     },
     /** The user typed another link, which none of this is about. */
     startOver: () => setState({ isLoading: false, failure: null, choice: null }),
+    /** What went wrong with the last removal, apart from what the link's own failure is. */
+    forgetFailure,
     forget: async ({ source, partId }: CadBoughtPart) => {
       const result = await forget({ environmentId, input: { threadId, source, partId } });
-      if (result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result))
-        setState({ ...state, failure: squashAtomCommandFailure(result) });
+      setForgetFailure(
+        result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
+          ? squashAtomCommandFailure(result)
+          : null,
+      );
     },
   };
 }

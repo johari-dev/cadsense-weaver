@@ -337,6 +337,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let losesAnswers = false;
   let refusesSaves = false;
   let refusesPlacing = false;
+  let refusesForget = false;
   let placingEdits = 0;
   let placingAnswers = Promise.resolve();
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
@@ -520,10 +521,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       ),
     ),
     answerRpc(CAD_WS_METHODS.forgetBoughtPart, ({ partId }: Pick<CadBoughtPart, "partId">) =>
-      SubscriptionRef.update(world, (state) => ({
-        ...state,
-        bought: state.bought?.filter((one) => one.partId !== partId) ?? null,
-      })),
+      Effect.suspend(() => {
+        const isRefused = refusesForget;
+        refusesForget = false;
+        return isRefused
+          ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+          : SubscriptionRef.update(world, (state) => ({
+              ...state,
+              bought: state.bought?.filter((one) => one.partId !== partId) ?? null,
+            }));
+      }),
     ),
     answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
     answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
@@ -707,6 +714,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Edits of the placed parts get their answers only once `until` is over. */
     answerPlacing: (until: Promise<void>) => {
       placingAnswers = until;
+    },
+    refuseNextForget: () => {
+      refusesForget = true;
     },
     refuseNextPlacing: () => {
       refusesPlacing = true;

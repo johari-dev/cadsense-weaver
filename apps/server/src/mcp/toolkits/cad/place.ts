@@ -8,7 +8,7 @@ import {
   CadRequestError,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
-import { pieceId, quotedName } from "@t3tools/shared/cadAssembly";
+import { boughtLabel, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -142,10 +142,10 @@ export const asPlaceable = (
 ) =>
   parts
     .filter(({ source }) => source.documentId !== documentId)
-    .map(({ name, tab, version, source, partId }) => ({
-      name,
-      label: `${name} (${tab}, ${version})`,
-      part: { _tag: "known", source, partId } as const,
+    .map((one) => ({
+      name: one.name,
+      label: boughtLabel(one),
+      part: { _tag: "known", source: one.source, partId: one.partId } as const,
     }));
 
 /** What an agent may call a part. Two with one name are never told apart by a guess. */
@@ -174,13 +174,10 @@ const findPlaceable = (
       } as const;
       found.set(JSON.stringify(part), { name: withoutNumber(name), part });
     }
-  if (!byId) {
-    const labelled = others.filter(({ label }) => label !== undefined && isSame(label));
-    for (const { name, part } of labelled.length > 0
-      ? labelled
-      : others.filter((one) => isSame(one.name)))
-      if (part) found.set(JSON.stringify(part), { name, part });
-  }
+  if (!byId)
+    for (const { name, label, part } of others)
+      if (part && (isSame(name) || (label !== undefined && isSame(label))))
+        found.set(JSON.stringify(part), { name, part });
   return [...found.values()];
 };
 

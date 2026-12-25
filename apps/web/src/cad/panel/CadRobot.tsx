@@ -136,12 +136,18 @@ function OpenedRobot(props: {
   const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
   const pickedBought = bought?.parts.find((part) => boughtId(part) === pickedBoughtId) ?? null;
   const [isPlacing, setPlacing] = useState(false);
+  /** Something that is still there. The ids of what was taken back stay in `selected`. */
+  const hasPicked = selected.some(
+    (id) =>
+      newParts.parts.some(({ placedId }) => placedId === id) ||
+      assembly.pieces.some(({ path }) => pieceId(path) === id),
+  );
   /** Not while the user has something else by the time of an answer, such as an arrow in their hand. */
-  const pickLoaded = useStableCallback((id: string) => {
-    if (selected.length === 0) setPickedBoughtId(id);
+  const pickLoaded = useStableCallback((id: string, before: string | null) => {
+    if (!hasPicked && pickedBoughtId === before) setPickedBoughtId(id);
   });
   const pickPlaced = useStableCallback((id: string, of: string) => {
-    if (selected.length > 0 || pickedBoughtId !== of) return;
+    if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
     setSelected([id]);
   });
@@ -211,7 +217,7 @@ function OpenedRobot(props: {
     "mergedInto" in batch.state &&
     assembly.ref.microversionId === batch.checkedAgainst;
   const boughtOnRobot =
-    !newParts.isKnown || mayBeSent || isBeforeMerge
+    !newParts.isKnown || !batchQuery.isSuccess || mayBeSent || isBeforeMerge
       ? null
       : new Set([
           ...newParts.parts.flatMap(({ part }) => (part._tag === "known" ? boughtId(part) : [])),
@@ -374,6 +380,7 @@ function OpenedRobot(props: {
         <BoughtPartCard
           part={pickedBought}
           canPlace={canPlaceBought}
+          failure={bought.forgetFailure}
           onPlace={() => void placeBought(pickedBought)}
           onForget={() => void bought.forget(pickedBought)}
         />

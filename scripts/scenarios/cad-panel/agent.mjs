@@ -192,15 +192,16 @@ const runTurn = async (threadId, turnId, prompt) => {
     } else if (place) {
       const [, name, places] = place;
       const { placed, canPlace } = await use("cad_read_robot", {});
+      const called = name === "the part" ? "Tower brace" : name;
       const edits = places.split(" and ").map((at) => ({
         action: "place",
         part: name === "the part" ? JSON.parse(canPlace[0]) : name,
-        name: "Tower brace",
+        name: called,
         at: at.split(",").map(Number),
         turn: [{ axis: "X", degrees: 90 }],
       }));
       const { notes } = await use("cad_place", { revision: placed.revision, edits });
-      const seen = await use("cad_view_robot", { highlight: ["Tower brace"] });
+      const seen = await use("cad_view_robot", { highlight: [called] });
       const file = NodePath.join(folders.get(threadId), "placed.jpg");
       await NodeFSP.writeFile(file, Buffer.from(picture.data, "base64"));
       await say(["I placed them.", ...notes, seen.robot].join("\n\n"));

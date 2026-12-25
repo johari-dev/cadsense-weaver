@@ -677,6 +677,42 @@ live("offers and places a loaded part while the draft is being rebuilt", () =>
   }),
 );
 
+live("L15 long names and long lists hide neither a version nor the draft's own parts", () =>
+  Effect.gen(function* () {
+    const documentId = OnshapeDocumentId.make("7".repeat(24));
+    const long = "Gas spring with a very long name ".repeat(5);
+    const bought = Array.from({ length: 45 }, (_, at) => ({
+      source: {
+        ...assembly.sources[0]!,
+        documentId,
+        versionId: OnshapeVersionId.make(String(at).padStart(24, "0")),
+      },
+      partId: "JHD",
+      name: long,
+      tab: "A tab with a long name too, longer than most",
+      version: `V${at}`,
+    }));
+    const { place, read } = yield* connect({ status, bodies: [long], bought });
+    const { canPlace, notes } = (yield* read()).structuredContent;
+    expect(new Set(canPlace).size).toBe(41);
+    expect(canPlace.slice(0, 2).map((line) => /, (V\d+)\)"$/.exec(line)?.[1])).toEqual([
+      "V0",
+      "V1",
+    ]);
+    expect(notes.join()).toContain("5 more parts can be placed by their name.");
+    const at = [0, 0, 0];
+    const one = yield* place(0, { action: "place", part: JSON.parse(canPlace[1]!), at });
+    expect(one.isError).toBe(false);
+    // All of one name, whoever they are from, are never told apart by a guess.
+    const unclear = yield* place(one.structuredContent.revision, {
+      action: "place",
+      part: JSON.parse(canPlace.at(-1)!),
+      at,
+    });
+    expect(unclear.text).toContain("different parts are called");
+  }),
+);
+
 live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
   Effect.gen(function* () {
     const bodies = ["Arm plate", "Rib", "Rib"];

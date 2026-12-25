@@ -50,6 +50,7 @@ import {
 } from "./app.ts";
 import recordedBracket from "../../../apps/web/src/cad/edit/fixtures/bracket-features.json" with { type: "json" };
 import recordedAgentHole from "./agent-hole.json" with { type: "json" };
+import { GAS_SPRING_LINK } from "./robot.ts";
 import * as Onshape from "./onshape.ts";
 import * as Report from "./report.ts";
 
@@ -1799,6 +1800,73 @@ chapter("New parts on the robot", async () => {
         robot.placed().join(" | "),
         "JHD at 60, 60, 410 | JHD at -140, 60, 350 | PART at 0, 60, 500",
       ),
+    ];
+  });
+});
+
+chapter("A bought part on the robot", async () => {
+  const { robot } = onshape;
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
+  const ready = () => card("Ready to merge");
+  const onRobot = robot.placed().length;
+  await step(
+    "The user loads a gas spring from the shop's link, at its newest version",
+    async () => {
+      await openThread("Gas springs");
+      await openCadPanel();
+      await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+      await button("Open").click();
+      await sees("Mates are not checked");
+      // New parts go to Onshape together with an open part.
+      await parts().getByRole("searchbox").fill("bracket");
+      await row("Bracket <1>").click();
+      await button("Open part").click();
+      await button("14 features").waitFor();
+      await button("Back to Practice robot").click();
+      await panel().getByLabel("Link of a bought part").fill(GAS_SPRING_LINK);
+      await button("Load").click();
+      await sees("From another document, version V4. It never changes by itself.");
+      await sees("not placed");
+    },
+  );
+  await step("They place one themselves, over the robot, and move it by a number", async (page) => {
+    const before = onshape.asked();
+    await button("Place it myself").click();
+    await sees("1 new part, not in Onshape.");
+    const field = panel().getByRole("textbox", { name: "Moved Up, in millimeters" });
+    await field.fill("40");
+    await field.press("Enter");
+    await until("the exact number", async () => (await field.inputValue()) === "40");
+    await seesLiveModel(page);
+    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+  });
+  await step("The agent places another one, by the name in its list", async (page) => {
+    const before = onshape.asked();
+    await sendMessage("Place Gas spring on the robot at 130, 60, 500");
+    await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
+    await sees("2 new parts, not in Onshape.");
+    await seesLiveModel(page);
+    return [check("Calls to Onshape since", onshape.asked() - before, 0)];
+  });
+  await step("Both go into Onshape at that version with one merge", async (page) => {
+    await apply();
+    await ready().getByText("The 2 new parts are where you placed them.").waitFor();
+    await button("Merge 2 new parts").click();
+    await confirm("Merge 2 new parts");
+    await card("Merged").waitFor();
+    await button("Done").click();
+    await parts().waitFor();
+    // It can be used again later, and is no longer called unplaced.
+    await parts().getByText("Bought parts").waitFor();
+    await until(
+      "the two on the robot",
+      async () => !(await parts().getByText("not placed").count()),
+    );
+    await seesLiveModel(page);
+    return [
+      check("New on the robot in main", robot.placed().length - onRobot, 2),
+      check("At the shop's version", robot.versions().slice(onRobot).join(), "V4,V4"),
     ];
   });
 });

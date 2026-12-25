@@ -64,8 +64,12 @@ const SHAPES: Readonly<Record<string, Shape>> = {
     color: STEEL!,
   },
 };
+/** Where a teammate would copy it from: the shop's workspace, which can change any time. */
+export const GAS_SPRING_LINK = `https://cad.onshape.com/documents/${SHOP.documentId}/w/${id("4")}/e/${id("c9")}`;
 /** What the shop's document has. */
 const BOUGHT: Readonly<Record<string, Shape>> = {
+  /** On nobody's robot yet. */
+  [id("c9")]: { name: "Gas spring", size: [0.26, 0.022, 0.022], radius: 0.011, color: STEEL! },
   [id("c1")]: {
     name: "Drive motor",
     size: [0.06, 0.06, 0.1],
@@ -357,6 +361,28 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
     ],
     /** Onshape's answer about one of these parts, null for any other path. */
     answerTo: (path: string) => {
+      // The shop's versions, of which the first comes with every document, and the newest one's tabs.
+      if (path === `/documents/d/${SHOP.documentId}/versions`)
+        return {
+          json: [
+            [id("7"), "Start", ""],
+            [SHOP.versionId, "V4", id("7")],
+          ].map(([id, name, parent], at) => ({
+            id,
+            name,
+            parent,
+            microversion: at === 0 ? id! : SHOP.microversionId,
+            createdAt: `2026-03-1${at}T19:12:28.000+00:00`,
+          })),
+        };
+      if (path === `/documents/d/${SHOP.documentId}/v/${SHOP.versionId}/elements`)
+        return {
+          json: Object.entries(BOUGHT).map(([id, { name }]) => ({
+            id,
+            name,
+            elementType: "PARTSTUDIO",
+          })),
+        };
       const tab = /\/e\/([0-9a-f]{24})(?:\/|$)/.exec(path)?.[1];
       const shape = tab === undefined ? undefined : shapeOf(tab);
       if (shape === undefined) return null;
@@ -383,6 +409,7 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24) => {
     },
     /** The shop's document, which is in nobody's list of tabs. */
     shopId: SHOP.documentId,
+    shopVersionId: SHOP.versionId,
     partCount: groups.reduce((sum, [, pieces]) => sum + pieces.length, 0),
     kindCount: new Set(groups.flatMap(([, pieces]) => pieces.map(({ name }) => name))).size,
   };

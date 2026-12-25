@@ -485,6 +485,15 @@ export const start = async (options: {
           const rows = typeof transform === "function" ? [] : transform;
           return `${partId} at ${[3, 7, 11].map((at) => Math.round(rows[at]! * 1000)).join(", ")}`;
         }),
+      /** The version that each of them is from, none for the robot's own document. */
+      versions: () =>
+        (documents[ROBOT]!.fake.main().robots[ROBOT_TAB.id] ?? []).map(({ source }) =>
+          source?.versionId === undefined
+            ? "own"
+            : source.versionId === robot.shopVersionId
+              ? "V4"
+              : "?",
+        ),
       /** Every answer about one of its parts takes this long from now on. */
       slowDown: (milliseconds: number) => void (robotDelay = milliseconds),
     },
