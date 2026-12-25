@@ -32,14 +32,22 @@ const NOT_COMPARED = {
 
 /** The last send of this draft, as long as it waits for the user's merge, and whether its shape is the one built here. */
 export const describeSent = (
-  { plan, state, featureIds }: Pick<CadBatch, "plan" | "state" | "featureIds">,
+  {
+    plan,
+    state,
+    featureIds,
+    mayBeInMain = false,
+  }: Pick<CadBatch, "plan" | "state" | "featureIds" | "mayBeInMain">,
   { manifest, revision, workingFeatures }: CadDraft,
 ): ReadonlyArray<string> => {
   if (state._tag !== "ready-to-merge") return [];
   // An import can bring another part while the last one's branch is still open.
   if (manifest?.source.elementId !== plan.source.elementId) return [];
   const { shape } = state;
-  const sent = `The user sent revision ${plan.draftRevision} of this draft. Onshape rebuilt it on a temporary branch, and it is not merged.`;
+  const landed = mayBeInMain
+    ? "A merge of it was sent, and nobody knows whether main has it."
+    : "It is not merged.";
+  const sent = `The user sent revision ${plan.draftRevision} of this draft, and Onshape rebuilt it on a temporary branch. ${landed}`;
   const since =
     revision === plan.draftRevision ? [] : ["The draft has changed since, so this may be fixed."];
   if (shape === undefined) return [sent];
@@ -63,7 +71,7 @@ export const describeSent = (
   return [
     sent,
     ...since,
-    `Onshape's shape there differs from the one built here from the same features, in ${placeCount} ${placeCount === 1 ? "place" : "places"}. Onshape's is the real one, so the user would merge something they did not see.`,
+    `Onshape's shape there differs from the one built here from the same features, in ${placeCount} ${placeCount === 1 ? "place" : "places"}. Onshape's is the real one, so a merge brings something the user did not see here.`,
     ...(parts.here === parts.onshape
       ? []
       : [`Onshape has ${parts.onshape} parts, and this computer ${parts.here}.`]),
@@ -77,7 +85,10 @@ export const describeSent = (
     ...(placeCount > shown.length
       ? [`${placeCount - shown.length} more places are not shown.`]
       : []),
-    "Find what makes the difference, such as a pick that finds more in Onshape than it does here, and change the draft so that both agree. Then the user can discard the branch and send again.",
+    "Find what makes the difference, such as a pick that finds more in Onshape than it does here, and change the draft so that both agree.",
+    mayBeInMain
+      ? "Before anything is sent again, the user has to look in Onshape what main has."
+      : "Then the user can discard the branch and send again.",
   ];
 };
 

@@ -205,6 +205,43 @@ it("says how far a hole is off, and where it was", async () => {
   );
 });
 
+it("finds a hole in the middle of a face, also in a thin sheet", async () => {
+  for (const [thickness, diameter] of [
+    [0.3, 10],
+    [6, 30],
+  ] as const) {
+    const sheet = extruded("sheet", box("side", [-60, -40], [60, 40]), thickness);
+    const here = await shapeOf(...sheet);
+    const hole = extruded("hole", [circle("c", [0, 0], diameter)], thickness, "REMOVE");
+    const { places, placeCount } = placesOf(here, await shapeOf(...sheet, ...hole));
+    assert.strictEqual(placeCount, 1);
+    const { middle, size: around } = inMillimeters(places[0]!);
+    assert.deepEqual(middle.slice(0, 2), [0, 0]);
+    for (const wide of around.slice(0, 2)) assert.closeTo(wide, diameter, 1);
+    // What is farthest from Onshape's surface is the middle of what was cut away.
+    assert.closeTo(places[0]!.off * 1000, diameter / 2, 1);
+    assert.strictEqual(places[0]!.material, "less");
+  }
+});
+
+it("says where, also when the surface is the same and only what is in it is not", async () => {
+  const solid = await shapeOf(...PLATE);
+  const bytes = Buffer.from(solid);
+  const start = 8 + bytes.readUInt32LE(4);
+  const header = bytes.subarray(8, start).toString().trimEnd();
+  const hollow = header.replace('"isSolid":true', '"isSolid":false');
+  assert.notStrictEqual(hollow, header);
+  const padded = hollow.padEnd(Math.ceil(hollow.length / 4) * 4);
+  const lead = Buffer.from(bytes.subarray(0, 8));
+  lead.writeUInt32LE(padded.length, 4);
+  const skin = Buffer.concat([lead, Buffer.from(padded), bytes.subarray(start)]);
+
+  const { places, placeCount } = placesOf(solid, skin);
+  assert.strictEqual(placeCount, 1);
+  assert.deepEqual(inMillimeters(places[0]!), { middle: [0, 0, 3], size: [120, 80, 6] });
+  assert.strictEqual(places[0]!.material, "other");
+});
+
 it("finds what became of several parts, and leaves the others out", async () => {
   const block = (name: string, x: number, depth = 10) =>
     extruded(name, box(name, [x, 0], [x + 10, 10]), depth);
