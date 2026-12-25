@@ -142,11 +142,13 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   };
   let withoutKeyring: Pick<Observed, "noKeyring" | "apply" | "applyTurns">;
   let shared: Pick<Observed, "twoChecks" | "otherUser" | "accountSwitch" | "challenged">;
+  let atFirewall: Pick<Observed, "passesChallengeOnPage" | "staysAtChallenge">;
   let switchedAndClosed: Observed["accountSwitch"];
 
-  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- starts Electron and a server nineteen times
+  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- starts Electron and a server twenty times
   beforeAll(async () => {
-    const [computer, bare, family, kept, resting] = await Promise.all([
+    const [computer, bare, family, kept, resting, challenged] = await Promise.all([
+      makeComputer(),
       makeComputer(),
       makeComputer(),
       makeComputer(),
@@ -184,7 +186,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         ...(await resting(["idle"], ["--refresh-saved-every=100", "--ask-when-quiet-for=900"])),
       };
     };
-    [seen, withoutKeyring, shared, keeper] = await Promise.all([
+    [seen, withoutKeyring, shared, keeper, atFirewall] = await Promise.all([
       computer([
         "signInAndRead",
         "refusedCalls",
@@ -197,6 +199,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       bare(["noKeyring", "apply", "applyTurns"], ["--keyring=none", "--password-store=basic"]),
       runShared(),
       runKept(),
+      challenged(["signInAndRead", "passesChallengeOnPage", "staysAtChallenge"]),
     ]);
     // Signed in as ada from here on, so first back to bob.
     await family(["otherUser"]);
@@ -637,6 +640,31 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
       const noticed = { meanwhile: signedOut, openedAgain: true, signedIn: true };
       // Also when Onshape's refusal arrives only after the user is back.
       expect(shared.challenged).toEqual({ stopped: noticed, waiting: noticed });
+    });
+
+    it("goes on once the user moves on from a challenge that also met the app's question", () => {
+      const { blocked, meanwhile, sent, after, stillSignedIn } = atFirewall.passesChallengeOnPage;
+      expect(blocked).toMatchObject({ error: "OnshapeBlockedError" });
+      expect(meanwhile).toMatchObject({ outcome: { error: "OnshapeBlockedError" }, sent: [] });
+      // One question, about who is signed in, and no other call before its answer.
+      const api = sent.filter(({ url }) => url.startsWith("/api/"));
+      expect(api).toMatchObject([{ url: "/api/v17/users/sessioninfo" }]);
+      expect({ after, stillSignedIn }).toEqual({ after: answeredFor("ada"), stillSignedIn: true });
+    });
+
+    it("asks during a challenge only when the page moves on, and only a few times", () => {
+      const { asked, shortestGap } = atFirewall.staysAtChallenge;
+      expect(asked).toEqual({
+        atFirst: 1,
+        withoutMoving: 1,
+        whileMoving: 6,
+        openedAgain: 7,
+        openedAgainAtOnce: 8,
+        closed: 8,
+        outOfCalls: 9,
+        outOfCallsAndMoved: 9,
+      });
+      expect(shortestGap).toBeGreaterThanOrEqual(2_900);
     });
 
     it("believes the check that succeeds when two run at once", () => {
