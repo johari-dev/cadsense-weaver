@@ -348,6 +348,25 @@ live("names and colors a part, says which there are, and which name goes to none
   }),
 );
 
+live("takes a name and a color for a part that the same call draws", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    yield* agent.copies.mirror.startPart({ threadId: mine }, "user");
+    const { revision } = yield* agent.call("cad_read");
+    const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness);
+    yield* agent.call("cad_edit", {
+      revision,
+      edits: [
+        { action: "add", feature: { ...variable, featureId: "new" } },
+        { action: "set_part", featureId: "new", name: "Side plate" },
+        { action: "set_part", featureId: "new", color: "#010203" },
+      ],
+    });
+    const { partLooks } = yield* agent.copies.mirror.readDraft({ threadId: mine });
+    expect(partLooks).toEqual([{ madeBy: "new", nth: 0, name: "Side plate", color: [1, 2, 3] }]);
+  }),
+);
+
 live("starts a new part where there is none, and never in the place of another", () =>
   Effect.gen(function* () {
     const agent = yield* connect(null);

@@ -4328,6 +4328,7 @@
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
+  "eafcfc8dcaa2795f": "La fusion a atteint votre espace de travail principal, mais Weaver n'y voit pas tous les noms et couleurs de vos pièces. Votre brouillon les a encore, et la synchronisation les supprime.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
   "1646208e61508e73": "Après la fusion, il n'y a aucune nouvelle erreur dans ce Part Studio. Les autres onglets n'ont pas été vérifiés.",
   "7fe4bf2ebae0131f": "Les modifications sont arrivées dans votre espace de travail principal et n'ont causé aucune nouvelle erreur dans ce Part Studio. Les autres onglets n'ont pas été vérifiés.",

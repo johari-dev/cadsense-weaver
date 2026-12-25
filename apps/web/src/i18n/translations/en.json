@@ -4270,6 +4270,7 @@
   "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
+  "eafcfc8dcaa2795f": "The merge reached your main workspace, but Weaver does not see every name and color of your parts there. Your draft still has them, and syncing drops them.",
   "a9a190b01e92c420": "The merge reached your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",
   "1646208e61508e73": "There are no new errors in this Part Studio after the merge. Other tabs were not checked.",
   "7fe4bf2ebae0131f": "The changes reached your main workspace and caused no new errors in this Part Studio. Other tabs were not checked.",

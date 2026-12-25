@@ -1,4 +1,4 @@
-import type { CadOperation, CadPartLook, OnshapeFeature } from "@t3tools/contracts";
+import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
 
@@ -6,7 +6,7 @@ import { cn } from "~/lib/utils";
 
 import { textDirection } from "../../textDirection";
 import type { ValueChange } from "../edit/sharedSizes";
-import { type CadChange, cadChanges, fieldLabel } from "./cadChanges";
+import { type CadChange, cadChanges, fieldLabel, type LookChange } from "./cadChanges";
 
 const KIND_ICONS = { added: PlusIcon, edited: PencilIcon, deleted: Trash2Icon };
 
@@ -66,7 +66,7 @@ export function CadChangeList(props: {
   readonly baseFeatures: ReadonlyArray<OnshapeFeature>;
   /** What it does to sizes in Variable Studios. */
   readonly values: ReadonlyArray<ValueChange>;
-  readonly looks: ReadonlyArray<CadPartLook> | undefined;
+  readonly looks: ReadonlyArray<LookChange> | undefined;
 }) {
   const gt = useGT();
   const makers = new Map(
@@ -116,14 +116,16 @@ export function CadChangeList(props: {
           </li>
         );
       })}
-      {(props.looks ?? []).map(({ madeBy, nth, name, color }) => (
+      {(props.looks ?? []).map(({ madeBy, nth, name, color, isGone }) => (
         <li key={`look ${madeBy} ${nth}`} className={ROW_CLASS}>
           <TagIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
           <span className="min-w-0 truncate" dir={textDirection(name ?? "")}>
             {name ?? makers.get(madeBy) ?? madeBy}
           </span>
           <span className={cn(DETAIL_CLASS, "flex items-center gap-1.5")}>
-            {name === undefined ? (
+            {isGone ? (
+              <T>Not in the draft now</T>
+            ) : name === undefined ? (
               <T>New color</T>
             ) : color === undefined ? (
               <T>New name</T>

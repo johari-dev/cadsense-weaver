@@ -33,6 +33,8 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
     else if (operation._tag === "delete-feature") known.delete(operation.featureId);
   const bodies = yield* bodiesBefore;
   const looks = new Map(partLooks.map((one) => [`${one.nth} ${one.madeBy}`, one]));
+  /** Those of this very call, which are for the same part as the next one. */
+  const own = new Set<string>();
   for (const { featureId, number = 1, name, color } of wanted) {
     const madeBy = known.get(featureId);
     if (madeBy === undefined)
@@ -43,10 +45,14 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
     const rgb = color?.match(/[0-9a-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16));
     const [red, green, blue] = rgb ?? [];
     const among = amongOf(bodies, { madeBy, nth });
-    const before = looks.get(`${nth} ${madeBy}`);
-    // What another body was called stays with that one, also if this has its number now.
-    const isSame = before !== undefined && bodyFor(before, bodies) !== null;
-    looks.set(`${nth} ${madeBy}`, {
+    const key = `${nth} ${madeBy}`;
+    const before = looks.get(key);
+    // What another body was called is not for this one, also if this has its number now.
+    const isKnown = bodies.some(({ part }) => part?.madeBy === madeBy);
+    const isSame =
+      before !== undefined && (own.has(key) || !isKnown || bodyFor(before, bodies) !== null);
+    own.add(key);
+    looks.set(key, {
       ...(isSame && before),
       ...(among && { among }),
       madeBy,

@@ -1177,6 +1177,22 @@ const widthOfMilestone = async (page: Page, name: string | null) => {
   const { bounds } = decodeModelHeader(file.toString("utf8", 8, 8 + file.readUInt32LE(4)));
   return Math.round((bounds.max[0] - bounds.min[0]) * 1_000);
 };
+/** The parts of this computer's shape of the draft, once that is of the newest edit. */
+const localParts = async (page: Page) => {
+  const threadId = await currentThread(page);
+  const { modelId } = await ask(page, (client) =>
+    client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+      Stream.filter(({ rebuilding }) => rebuilding === null),
+      Stream.map(({ result }) => result!),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    ),
+  );
+  const file = NodeFS.readFileSync(
+    NodePath.join(home.data, "userdata/cad-models", `${modelId}.cadm`),
+  );
+  return decodeModelHeader(file.toString("utf8", 8, 8 + file.readUInt32LE(4))).parts;
+};
 const milestones = () =>
   panel()
     .getByRole("button", { name: /, a milestone$/ })
@@ -1908,8 +1924,16 @@ chapter("A new part for the robot", async () => {
         }),
       }));
       await sendMessage("What is the part called?");
-      await agentSaid(page, /^The part is "Tower gusset"; part 1 of/);
+      // The second one, because the agent said so before the merge as well.
+      const answers = page.getByText(/^The part is "Tower gusset"; part 1 of/);
+      await answers.nth(1).waitFor();
+      const [part] = await localParts(page);
       return [
+        check(
+          "On this computer",
+          [part?.name, part?.color],
+          ["Tower gusset", [107, 112, 117, 255]],
+        ),
         check("In main", look, {
           name: "Tower gusset",
           appearance: {

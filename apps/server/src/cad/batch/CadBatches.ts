@@ -1781,7 +1781,8 @@ const make = Effect.gen(function* () {
       const [only, ...others] = inOnshape.filter(
         ({ part }) => part?.madeBy === (batch.featureIds[madeBy] ?? madeBy),
       );
-      return nth === 0 && others.length === 0 ? (only?.partId ?? null) : null;
+      const isOnly = nth === 0 && look.among === undefined && others.length === 0;
+      return isOnly ? (only?.partId ?? null) : null;
     };
     const found = partLooks.flatMap((wanted) => {
       const { madeBy, nth, among: _, ...look } = wanted;
@@ -2308,7 +2309,8 @@ const make = Effect.gen(function* () {
     // Also when somebody may have renamed one since: main takes the draft's place, and nobody else has them.
     const hasLooks = yield* hasLooksInMain(job, main);
     if ((yield* hasValuesInMain(job)) !== true || hasLooks !== true) {
-      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      const lacks = hasLooks === true ? {} : ({ lacksLooks: true } as const);
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...lacks });
       return false;
     }
     const { placed } = job.saved.batch.plan;

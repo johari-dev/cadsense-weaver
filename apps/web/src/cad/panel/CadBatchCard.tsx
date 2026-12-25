@@ -1017,7 +1017,7 @@ function AfterMergeButtons(props: BatchCardProps) {
         syncedAt={null}
         merged={{
           revision: batch.plan.draftRevision,
-          mixed: isMixedMerge(batch),
+          mixed: isMixedMerge(batch) || ("lacksLooks" in batch.state && batch.state.lacksLooks),
           savedMeanwhile: isSavedMeanwhile(batch),
         }}
         unreadableEdits={props.unreadableEdits}
@@ -1498,10 +1498,17 @@ export function CadBatchCard(props: BatchCardProps) {
           }
         >
           <p>
-            <T>
-              The merge reached your main workspace. Weaver has not confirmed yet that every feature
-              still rebuilds there.
-            </T>
+            {state.lacksLooks ? (
+              <T>
+                The merge reached your main workspace, but Weaver does not see every name and color
+                of your parts there. Your draft still has them, and syncing drops them.
+              </T>
+            ) : (
+              <T>
+                The merge reached your main workspace. Weaver has not confirmed yet that every
+                feature still rebuilds there.
+              </T>
+            )}
           </p>
           <MixedMerge batch={batch} />
           <LeftToDo batch={batch} draft={draft} />

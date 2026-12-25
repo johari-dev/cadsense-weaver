@@ -66,18 +66,22 @@ export const changeCount = ({
 }: Pick<CadPlan, "operations" | "variableChanges" | "partLooks">) =>
   operations.length + variableChanges.length + partLooks.length;
 
-/** Those of the first that the second does not have just so, and that it has and the first lacks. */
+export interface LookChange extends CadPartLook {
+  /** It was given before, and is not in the draft now. */
+  readonly isGone?: true;
+}
+/** What became of the names and colors since `before`. */
 export const changedLooks = (
   now: ReadonlyArray<CadPartLook> = [],
   before: ReadonlyArray<CadPartLook> = [],
-): ReadonlyArray<CadPartLook> => {
+): ReadonlyArray<LookChange> => {
   const isIn = (looks: ReadonlyArray<CadPartLook>, look: CadPartLook) =>
     looks.some((one) => Equal.equals(one, look));
   const news = now.filter((look) => !isIn(before, look));
   const gone = before.filter(
     ({ madeBy, nth }) => !now.some((one) => one.madeBy === madeBy && one.nth === nth),
   );
-  return [...news, ...gone];
+  return [...news, ...gone.map((look) => ({ ...look, isGone: true }) as const)];
 };
 
 export interface CadChange {

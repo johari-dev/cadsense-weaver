@@ -10938,7 +10938,7 @@ placing(
       // Two here and one there: nobody knows which of them it is.
       world.placing.here = [body("a", 0, 0), body("b", 1, 2), boss];
       world.placing.inOnshape = [body("Extrude/1+0", 0, 0), boss];
-      const among = { count: 2, middle: [2.5, 0.5, 0.5] } as const;
+      const among = { count: 2, min: [2, 0, 0], max: [3, 1, 1] } as const;
       world.look(
         named,
         lookOf("Extrude/1+0", { name: "Second plate", among }, 1),
@@ -10960,21 +10960,35 @@ placing(
 );
 
 for (const [title, now] of [
-  ["its neighbor is the only one left", [2]],
-  ["another one came on the other side", [2, 6]],
+  ["its neighbor is the only one left", [[2, 3]]],
+  [
+    "another one came on the other side",
+    [
+      [2, 3],
+      [6, 7],
+    ],
+  ],
+  [
+    "it moved past one that is all around it",
+    [
+      [-5, 5],
+      [3, 4],
+    ],
+  ],
+  ["this computer has no shape to compare with", null],
 ] as const)
   placing(`N1 a name does not go to the body that has its number now: ${title}`, (world) =>
     Effect.gen(function* () {
-      const bodies = now.map((x, nth): DraftBody => ({
+      const bodies = (now ?? [[2, 3]]).map(([from, to], nth): DraftBody => ({
         partId: "Extrude/1+0",
         name: "Plate",
-        box: { min: [x, 0, 0], max: [x + 1, 1, 1] },
+        box: { min: [from, 0, 0], max: [to, 1, 1] },
         part: { ...ofDraft, madeBy: OnshapeFeatureId.make("Extrude/1+0"), nth },
       }));
-      world.placing.here = bodies;
+      world.placing.here = now === null ? [] : bodies;
       world.placing.inOnshape = bodies;
       // It was the left one of two, from 0 to 1.
-      const among = { count: 2, middle: [0.5, 0.5, 0.5] } as const;
+      const among = { count: 2, min: [0, 0, 0], max: [1, 1, 1] } as const;
       world.look(lookOf("Extrude/1+0", { name: "Left plate", among }));
       world.change(addBrace);
       yield* world.apply;
@@ -11081,7 +11095,8 @@ placing("N7 a merge that leaves the names behind is not called done", (world) =>
     yield* world.apply;
     yield* world.settled;
     yield* world.merge;
-    assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+    const { state } = yield* world.settled;
+    assert.isTrue(state._tag === "merged-unverified" && state.lacksLooks);
     assert.deepEqual(world.draft().partLooks, [named]);
     // Nor later, when main is another version for a reason of its own.
     world.onshape.editElsewhere(world.onshape.mainId);

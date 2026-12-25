@@ -42,6 +42,7 @@ export const CadVariableChange = Schema.Struct({
 });
 export type CadVariableChange = typeof CadVariableChange.Type;
 
+const Corner = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
 const Channel = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }));
 /**
  * The name and color that one of the part's bodies gets, which Onshape keeps apart from the features. The
@@ -55,13 +56,14 @@ export const CadPartLook = Schema.Struct({
   /** sRGB red, green and blue. */
   color: Schema.optionalKey(Schema.Tuple([Channel, Channel, Channel])),
   /**
-   * How many bodies the feature made when this was given, and where the middle of this one was, in meters.
+   * How many bodies the feature made when this was given, and the box around this one, in meters.
    * Absent when it was the only one, and then it has to be the only one still.
    */
   among: Schema.optionalKey(
     Schema.Struct({
       count: NonNegativeInt,
-      middle: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]),
+      min: Corner,
+      max: Corner,
     }),
   ),
 });
@@ -334,6 +336,8 @@ const mergedFields = {
    * merge, or Onshape's answer was lost.
    */
   unchecked: Schema.Boolean,
+  /** Main does not have all names and colors that were sent, or did not show them. The draft has them still. */
+  lacksLooks: Schema.optionalKey(Schema.Literal(true)),
 };
 
 /** What a send does to the assemblies of the same document that use this Part Studio. */
