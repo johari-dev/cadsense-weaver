@@ -7,7 +7,7 @@ import {
   type OnshapeFeature,
   type OnshapeFeatureId,
 } from "@t3tools/contracts";
-import { shownName, showsNoValue, templateOf } from "@t3tools/shared/cadNames";
+import { isOldVariable, shownName, templateOf } from "@t3tools/shared/cadNames";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -138,17 +138,24 @@ export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) 
  * in Onshape's form already, and shows of its parameters what that one does.
  */
 export const nameToSend = (feature: OnshapeFeature, base: ReadonlyArray<OnshapeFeature>) =>
-  base.some(({ name }) => name === feature.name) && !showsNoValue(feature)
+  base.some(({ name }) => name === feature.name) && !isOldVariable(feature)
     ? feature.name
     : templateOf(feature);
 
 /** One write to the branch. `operationIndex` points into the plan the user approved. */
-export type BatchStep = { readonly operationIndex: number } & (
-  | { readonly _tag: "add"; readonly feature: OnshapeFeature }
-  /** `from` is the feature in main, `to` is that same feature with only the draft's changes. */
-  | { readonly _tag: "update"; readonly from: OnshapeFeature; readonly to: OnshapeFeature }
-  | { readonly _tag: "delete"; readonly featureId: OnshapeFeatureId }
-);
+export type BatchStep = { readonly operationIndex: number } &
+  /** `written` is the name in the draft. An older version of Weaver has sent it like that. */
+  (
+    | { readonly _tag: "add"; readonly feature: OnshapeFeature; readonly written: string }
+    /** `from` is the feature in main, `to` is that same feature with only the draft's changes. */
+    | {
+        readonly _tag: "update";
+        readonly from: OnshapeFeature;
+        readonly to: OnshapeFeature;
+        readonly written: string;
+      }
+    | { readonly _tag: "delete"; readonly featureId: OnshapeFeatureId }
+  );
 
 /** A reference that is nothing but its ids, as in a sketch, and has lost them. */
 const isEmptyReference = (value: JsonObject) =>
@@ -294,7 +301,7 @@ export const planSteps = (input: {
     if (operation._tag === "add-feature") {
       if (hasPickWithoutIds(operation.feature)) hasMissingPick = true;
       const feature = { ...operation.feature, name: nameToSend(operation.feature, input.base) };
-      steps.push({ _tag: "add", operationIndex, feature });
+      steps.push({ _tag: "add", operationIndex, feature, written: operation.feature.name });
       return;
     }
     const featureId =
@@ -354,15 +361,18 @@ export const planSteps = (input: {
       to = write(to, field, values.local);
     }
     if (to === main) return;
-    // An older version sent it so that Onshape shows a `?`. Only a variable is worth a call that replaces
-    // the feature. Any other is put right when that call is needed anyway.
-    const isRepaired = to.featureType === "assignVariable" || !changesOnlyParameters(main, to);
-    if (to.name === main.name && showsNoValue(to) && isRepaired)
-      to = { ...to, name: templateOf(to) };
+    // Onshape shows it as `?`, so it gets its name now that it is sent anyway.
+    if (to.name === main.name && isOldVariable(main)) to = { ...to, name: templateOf(main) };
     const filled = withReferences(to, main, base, isMainUnread);
     if (hidesReferences || filled.result === "unreadable") unreadable.push(featureId);
     if (filled.result === "missing") hasMissingPick = true;
-    steps.push({ _tag: "update", operationIndex, from: main, to: filled.feature });
+    steps.push({
+      _tag: "update",
+      operationIndex,
+      from: main,
+      to: filled.feature,
+      written: local.name,
+    });
   });
   return { conflicts, steps, unreadable, hasMissingPick };
 };
@@ -526,13 +536,6 @@ const isBlank = (value: Json | undefined) => typeof value !== "string" || value.
  */
 const keptOnlyIds = (answer: JsonObject) => isBlank(answer.queryString) && hasIds(answer);
 
-/** The step landed before an update of Weaver, with a name that Onshape shows as `?`. */
-const isSentByOlderVersion = (sent: JsonObject, stored: JsonObject) => {
-  if (typeof sent.name !== "string" || typeof stored.name !== "string") return false;
-  const before = { ...stored, name: stored.name };
-  return "featureType" in sent && showsNoValue(before) && templateOf(before) === sent.name;
-};
-
 /**
  * The first place where Onshape did not store what was sent, or null. It adds fields of its own, so
  * only the ones we sent count, and it recomputes a quantity's `value` and `units` from its
@@ -571,7 +574,6 @@ const findDifference = (
     const isStored =
       key === "nodeId" ||
       isSketchNumber(key, sent, stored) ||
-      (key === "name" && isSentByOlderVersion(sent, stored)) ||
       (key === "queryString" && (isBlank(value) || (isInConstraint && keptOnlyIds(stored)))) ||
       (key === "deterministicIds" && !(exactIds && isBlank(sent.queryString))) ||
       ((key === "value" || key === "units") && !isBlank(sent.expression));
@@ -615,11 +617,14 @@ export const findUnstored = (input: {
 }): CadMismatch | null => {
   for (const step of input.steps.slice(0, input.count)) {
     if (step._tag === "delete") continue;
-    const sent = toSend(step._tag === "add" ? step.feature : step.to, input.featureIds);
+    const planned = toSend(step._tag === "add" ? step.feature : step.to, input.featureIds);
     const from = step._tag === "add" ? null : step.from;
-    if (input.lost.has(sent.featureId)) continue;
-    const answer = input.answers[sent.featureId];
-    if (answer === undefined) return mismatchIn(sent, null);
+    if (input.lost.has(planned.featureId)) continue;
+    const answer = input.answers[planned.featureId];
+    if (answer === undefined) return mismatchIn(planned, null);
+    // The step landed before an update of Weaver, with the name as it is in the draft.
+    const isOlder = answer.name === step.written;
+    const sent = isOlder ? { ...planned, name: step.written } : planned;
     const exact = findDifference(sent, answer, { exactIds: true });
     if (exact === null) continue;
     // With another id than the one sent, only a feature that did change can hold the update.

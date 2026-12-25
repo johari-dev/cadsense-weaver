@@ -1964,12 +1964,63 @@ scenario(
   ],
 );
 
-scenario("GO an older version sent a variable, and this one checks and merges it", (world) =>
+scenario(
+  "GO an older version sent names as they are, and this one checks and merges them",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(
+        all(
+          addLast(variable("new-rib", "rib", "5 mm")),
+          addLast(extrude("new-bore", "Bore ##10", "Sketch", "1 mm")),
+        ),
+      );
+      onshape.storeAs(TEMPLATE, (usual) => ({ ...usual, name: "#rib" }));
+      onshape.storeAs("Bore ####10", (usual) => ({ ...usual, name: "Bore ##10" }));
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.deepEqual(onshape.namesShown().slice(-2), ["?", "Bore #10"]);
+    }),
+);
+
+scenario(
+  "R1 names Onshape gives by itself and names of one's own stay as they are",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(
+        all(
+          suppress("Bore", true),
+          suppress("Mixed", true),
+          renameFeature("Vgap", "#Clearance"),
+          addLast(namedVariable("new-play", "play", "1 mm", "#Play")),
+          addLast(feature("new-hole", "hole", "#featureName", [])),
+        ),
+      );
+      yield* applyAndMerge(world);
+      const names = world.onshape.readMain().map(({ name }) => name);
+      const kept = ["#featureName", "Boss #depth, #10 and ##2", "##Clearance", "##Play"];
+      assert.deepEqual(names.slice(plate.length), [...kept, "#featureName"]);
+    }),
+  [
+    ...plate,
+    // Onshape works this name out and keeps it in no parameter.
+    feature("Bore", "hole", "#featureName", []),
+    extrude("Mixed", "Boss #depth, #10 and ##2", "Sketch", "2 mm"),
+    namedVariable("Vgap", "gap", "5 mm", TEMPLATE),
+  ],
+);
+
+scenario("L10 a restored variable is not taken for another new one", (world) =>
   Effect.gen(function* () {
+    const { onshape } = world;
     world.change(addLast(variable("new-rib", "rib", "5 mm")));
-    world.onshape.storeAs(TEMPLATE, (usual) => ({ ...usual, name: "#rib" }));
-    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
-    assert.strictEqual(world.onshape.namesShown().at(-1), "?");
+    yield* applyAndMerge(world);
+    const merged = onshape.readMain();
+    onshape.edit(onshape.mainId, "deletes it", (features) => features.slice(0, -1));
+    world.sync();
+    world.change(addLast(variable("new-gap", "gap", "6 mm")));
+    onshape.edit(onshape.mainId, "restores it", () => merged);
+    yield* applyAndMerge(world);
+    assert.deepEqual(onshape.namesShown().slice(-2), ["#rib = 5 mm", "#gap = 6 mm"]);
   }),
 );
 

@@ -234,7 +234,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const lines = workingFeatures.flatMap((feature, index) => {
         const { name, featureType } = feature;
         const change = changed.get(feature.featureId);
-        return [name, featureType, feature.featureId].some((text) =>
+        return [name, shownName(feature), featureType, feature.featureId].some((text) =>
           text.toLowerCase().includes(wanted),
         )
           ? [featureLine(feature, index, change === undefined ? [] : [change])]

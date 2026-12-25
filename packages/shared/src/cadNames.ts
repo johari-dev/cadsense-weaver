@@ -31,23 +31,27 @@ export const shownName = (feature: Feature): string => {
   return variable === null ? feature.name.replaceAll("##", "#") : `#${variable}`;
 };
 
-/** Whether Onshape shows a `?` in the name, as in all that Weaver sent before it knew of templates. */
-export const showsNoValue = (feature: Feature): boolean => {
-  const parameters = parametersOf(feature);
-  return [...feature.name.matchAll(/##|#(\w+)/g)].some(
-    ([, id]) => id !== undefined && !parameters.has(id) && !(isVariable(feature) && id === "value"),
-  );
+/**
+ * Whether a variable has the name Weaver sent before it knew of templates. Onshape shows it as `?`, unless
+ * the variable is called like one of its own parameters.
+ */
+export const isOldVariable = (feature: Feature): boolean => {
+  const variable = variableIn(feature);
+  return variable !== null && feature.name === `#${variable}`;
 };
 
-/** The template that makes Onshape show the name as somebody wrote it. A variable gets Onshape's own. */
-export const templateOf = (feature: Feature): string => {
-  const { name } = feature;
-  const variable = variableIn(feature);
-  const isItsOwn =
-    name === VARIABLE_TEMPLATE ||
-    name === variable ||
-    name === `#${variable}` ||
-    // Named after what the variable was called before.
-    (/^#[A-Za-z_]\w*$/.test(name) && showsNoValue(feature));
-  return variable !== null && isItsOwn ? VARIABLE_TEMPLATE : name.replaceAll("#", "##");
-};
+/** Other names Onshape gives by itself. Some show a value that is in no parameter. */
+const ONSHAPE_TEMPLATES = new Set([
+  VARIABLE_TEMPLATE,
+  "#featureName",
+  "Name #entityName",
+  "Routing curve (#curveLength)",
+]);
+
+/** The template that makes Onshape show a name as somebody wrote it. A variable gets Onshape's own. */
+export const templateOf = (feature: Feature): string =>
+  isOldVariable(feature) || feature.name === variableIn(feature)
+    ? VARIABLE_TEMPLATE
+    : ONSHAPE_TEMPLATES.has(feature.name)
+      ? feature.name
+      : feature.name.replaceAll("#", "##");

@@ -248,9 +248,9 @@ const nameShown = (feature: OnshapeFeature) =>
   feature.name.replaceAll(/##|#(\w+)/g, (text, id: string | undefined) => {
     if (id === undefined) return text.slice(1);
     // A variable's value stands in the parameter for its kind.
+    const kind = String(valueOf(feature, "variableType") ?? "LENGTH").toLowerCase();
     const isValue = feature.featureType === "assignVariable" && id === "value";
-    const kinds = ["lengthValue", "angleValue", "numberValue", "anyValue"];
-    const [value] = (isValue ? kinds : [id]).flatMap((key) => valueOf(feature, key) ?? []);
+    const value = valueOf(feature, isValue ? `${kind}Value` : id);
     return value === undefined ? "?" : String(value);
   });
 

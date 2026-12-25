@@ -785,6 +785,8 @@ const addedBefore = (
 ) => {
   const earlier = new Set(earlierFeatureIds);
   const known = new Set(idsOf(baseFeatures));
+  const shownAsSent = (feature: OnshapeFeature) =>
+    shownName({ ...feature, name: nameToSend(feature, baseFeatures) });
   return main.flatMap((one): ReadonlyArray<CadFeatureProblem> => {
     const { featureId, featureType } = one;
     const name = shownName(one);
@@ -794,8 +796,7 @@ const addedBefore = (
     const operationIndex = operations.findIndex(
       (operation) =>
         operation._tag === "add-feature" &&
-        (nameToSend(operation.feature, baseFeatures) === one.name ||
-          operation.feature.name === one.name ||
+        (shownAsSent(operation.feature) === name ||
           operation.feature.featureId === madeFor[featureId]),
     );
     if (operationIndex === -1) return [];
