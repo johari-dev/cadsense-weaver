@@ -135,6 +135,8 @@ const CadPickedId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
 const CadPickedIds = Schema.Array(CadPickedId).check(Schema.isMaxLength(100));
 const CadPieceId = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
 
+const CadPickedFeature = Schema.Struct({ featureId: OnshapeFeatureId, name: ContextLabel });
+
 const CadReach = Schema.Tuple([
   Schema.NullOr(Schema.Finite),
   Schema.NullOr(Schema.Finite),
@@ -146,9 +148,15 @@ const CadReach = Schema.Tuple([
  * coordinates.
  */
 export const CadCircledSpot = Schema.Struct({
-  partId: CadPickedId,
-  /** Null for the cut face of a section view, which is no face of the model. */
+  /** Null on this computer's own rebuild, whose ids Onshape does not know. */
+  partId: Schema.NullOr(CadPickedId),
+  /** Null for the cut face of a section view, which is no face of the model, and with `madeBy`. */
   faceId: Schema.NullOr(CadPickedId),
+  /**
+   * Set for a face of this computer's own rebuild: the draft's features that made it, in build order.
+   * Empty when nobody knows, or none of them is in the draft any more.
+   */
+  madeBy: Schema.optionalKey(Schema.Array(CadPickedFeature).check(Schema.isMaxLength(5))),
   /** What is behind it was circled as well, and the user may mean that. */
   isSeeThrough: Schema.Boolean,
   middle: CadMillimeters,
@@ -179,9 +187,7 @@ export const CadContextRecord = Schema.Struct({
    */
   source: Schema.NullOr(CadPartStudioRef),
   /** The features that made what is picked, in build order. */
-  features: Schema.Array(Schema.Struct({ featureId: OnshapeFeatureId, name: ContextLabel })).check(
-    Schema.isMaxLength(50),
-  ),
+  features: Schema.Array(CadPickedFeature).check(Schema.isMaxLength(50)),
   faceIds: CadPickedIds,
   edgeIds: CadPickedIds,
   /** Set when an area was circled, the largest surfaces first. Messages from before this have none. */
@@ -198,6 +204,13 @@ export const CadContextRecord = Schema.Struct({
       /** How many of the draft's features the shape does not have. */
       missing: NonNegativeInt,
     }),
+  ),
+  /**
+   * Where a face or edge of this computer's own rebuild was clicked, in mm in the Part Studio's
+   * coordinates. For an edge, `features` made the faces that were in sight beside it.
+   */
+  clicked: Schema.optionalKey(
+    Schema.Struct({ kind: Schema.Literals(["face", "edge"]), at: CadMillimeters }),
   ),
   /**
    * Set when it was picked on the thread's robot, an assembly. `source` is that

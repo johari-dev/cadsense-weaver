@@ -292,26 +292,30 @@ class StandInViewer implements CadEditViewer {
     ) => void;
     readonly fail: () => void;
   }> = [];
-  readonly #spots: Array<PromiseWithResolvers<ReadonlyArray<CadEditSpot>>> = [];
+  readonly #spots = new Map<
+    ReadonlyArray<ScreenPoint>,
+    PromiseWithResolvers<ReadonlyArray<CadEditSpot>>
+  >();
   readonly pickInside = (outline: ReadonlyArray<ScreenPoint>) =>
     new Promise<ReadonlyArray<CadEditFound>>((answer, reject) => {
-      const area = this.areas.length;
+      // Not everybody who asks what is inside asks where it is.
+      const spots = () => this.#spots.get(outline);
       this.areas.push({
         outline,
-        answer: (found, spots) => {
+        answer: (found, where) => {
           answer(found);
-          if (spots === undefined) this.#spots[area]!.reject(new Error("lost"));
-          else this.#spots[area]!.resolve(spots);
+          if (where === undefined) spots()?.reject(new Error("lost"));
+          else spots()?.resolve(where);
         },
         fail: () => {
           reject(new Error("lost"));
-          this.#spots[area]!.reject(new Error("lost"));
+          spots()?.reject(new Error("lost"));
         },
       });
     });
-  readonly spotsInside = () => {
+  readonly spotsInside = (outline: ReadonlyArray<ScreenPoint>) => {
     const spots = Promise.withResolvers<ReadonlyArray<CadEditSpot>>();
-    this.#spots.push(spots);
+    this.#spots.set(outline, spots);
     return spots.promise;
   };
 
@@ -2032,13 +2036,7 @@ it("edits sizes on this computer's shape, and lets none of its ids out", async (
   await using panel = await openWithChat();
   const { asked, screen, server, viewer } = panel;
   await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
-  for (const name of [
-    "Add hole",
-    "Extrude a face",
-    "Add fillet",
-    "Add chamfer",
-    "Circle an area to ask about",
-  ]) {
+  for (const name of ["Add hole", "Extrude a face", "Add fillet", "Add chamfer"]) {
     const off = screen.getByRole("button", { name });
     await expect.element(off).toHaveAttribute("aria-disabled", "true");
     // Forced, because a click otherwise waits until the button is no longer off.
@@ -2051,12 +2049,6 @@ it("edits sizes on this computer's shape, and lets none of its ids out", async (
   }
 
   const ask = screen.getByRole("button", { name: "Ask about this" });
-  await viewer.click({ kind: "edge", id: "KWRB" });
-  await expect.element(ask).not.toBeInTheDocument();
-  // Made by a feature that has left the draft since, so nobody can say more.
-  await viewer.clickFace(["gone"]);
-  await expect.element(screen.getByText("Not known which feature made this face")).toBeVisible();
-  await expect.element(ask).not.toBeInTheDocument();
   await viewer.clickFace([BORE]);
   await ask.click();
   expect(asked.map(({ record }) => record)).toMatchObject([
@@ -2089,6 +2081,122 @@ it("edits sizes on this computer's shape, and lets none of its ids out", async (
   await expect.element(screen.getByText(/may be from before your latest changes/)).toBeVisible();
   await ask.click();
   expect(formatCadSelection(asked[1]!.record, "Face")).toContain("later edits");
+});
+
+/** No id of the shape that this computer built, wherever it could be told. */
+const expectNoLocalIds = (record: CadContextRecord) => {
+  expect(record).toMatchObject({ faceIds: [], edgeIds: [] });
+  expect(formatCadSelection(record, "it")).not.toMatch(/JUC|JXK|JXO|KWRB|JHD/);
+};
+
+it.each(["in Onshape", "a new part"])(
+  "asks about a circled area on this computer's shape, %s",
+  async (which) => {
+    await using panel = await openWithChat();
+    const { asked, screen, server, viewer } = panel;
+    server.inOnshape = which === "in Onshape";
+    await act(() => server.deliver("draft"));
+    const shape = rebuiltHere(server);
+    await screen.rerender(panel.panel({ shows: shape }));
+    const circle = screen.getByRole("button", { name: "Circle an area to ask about" });
+    await circle.click();
+    await expect.element(circle).toHaveAttribute("aria-pressed", "true");
+    await drawAround(...AREA);
+    await act(() =>
+      viewer.areas[0]!.answer(
+        [faceInside("JUC", BOSS, BORE), faceInside("JXK", "gone"), faceInside("JXO", BASE)],
+        [spotOn("JUC", 0.03), spotOn("JXK", 0.01), spotOn("unlisted", 0), spotOn(null, 0.05)],
+      ),
+    );
+    // The draft moves on while the request is typed, and the shape on screen does not.
+    await act(() =>
+      server.save("agent", change(server.features, BORE, "holeDiameterV3", "9.5 mm")),
+    );
+    await expect.element(circle).toHaveAttribute("aria-pressed", "true");
+    await userEvent.keyboard("Too bulky here{Enter}");
+    const [{ record, text }] = asked as [(typeof asked)[number]];
+    expect(text).toBe("Too bulky here");
+    expectNoLocalIds(record);
+    const [boss, bore, base] = [
+      { featureId: BOSS, name: "Boss" },
+      { featureId: BORE, name: "Bore" },
+      { featureId: BASE, name: "Base" },
+    ];
+    expect(record.features).toEqual([base, boss, bore]);
+    expect(record.spots).toMatchObject([
+      { partId: null, faceId: null, madeBy: [boss, bore], middle: [30, 20, 6], min: [20, 15, 6] },
+      // Its feature has left the draft, and of the next one the viewer said nothing.
+      { madeBy: [] },
+      { madeBy: [] },
+      { partId: null, faceId: null, middle: [50, 20, 6] },
+    ]);
+    expect(record.spots![3]).not.toHaveProperty("madeBy");
+    expect(record.localShape).toMatchObject({ draftRevision: shape.draftRevision, isOlder: true });
+    const told = formatCadSelection(record, "Circled area");
+    expect(told).toContain(`on a face made by Boss (${BOSS}) and Bore (${BORE}): middle 30, 20, 6`);
+    expect(told).toContain("on a cut through the part that the user's section view made");
+    expect(told).toContain("The draft had later edits that this shape does not show.");
+    expect(told).toMatch(/not in this shape: \d+ of the draft's features/);
+    expect(told).toContain("on the shape above.");
+    expect(told).not.toMatch(/without the draft's changes|null|undefined/);
+  },
+);
+
+it("tells where a face or edge of this computer's shape was clicked, and what made it", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, server, viewer } = panel;
+  await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
+  const ask = screen.getByRole("button", { name: "Ask about this" });
+  // One of several equal holes is known by its place only.
+  await viewer.click({ id: "JUC", featureIds: [BORE], point: [0.0123, -0, 0.006] });
+  await ask.click();
+  // Made by a feature that has left the draft since.
+  await viewer.clickFace(["gone"]);
+  await expect.element(screen.getByText("Not known which feature made this face")).toBeVisible();
+  await ask.click();
+  // An edge is known by the faces beside it, on its own part.
+  await viewer.click({ kind: "edge", id: "KWRB", point: [0.01, 0.01, 0.012] });
+  expect(viewer.areas).toHaveLength(1);
+  const { x, y } = viewer.project([0.01, 0.01, 0.012])!;
+  const { outline } = viewer.areas[0]!;
+  expect(Math.min(...outline.map((point) => point.x))).toBeCloseTo(x - 6);
+  expect(Math.max(...outline.map((point) => point.y))).toBeCloseTo(y + 6);
+  await act(() =>
+    viewer.areas[0]!.answer([
+      faceInside("JUC", BOSS),
+      faceInside("JXO", BASE),
+      { ...faceInside("JXK", BORE), partId: "other" },
+    ]),
+  );
+  await ask.click();
+  expect(asked.map(({ record }) => record)).toMatchObject([
+    { features: [{ featureId: BORE }], clicked: { kind: "face", at: [12.3, 0, 6] } },
+    { features: [], clicked: { kind: "face", at: [0, 0, 0] } },
+    {
+      features: [{ featureId: BASE }, { featureId: BOSS }],
+      clicked: { kind: "edge", at: [10, 10, 12] },
+    },
+  ]);
+  for (const { record } of asked) expectNoLocalIds(record);
+  expect(formatCadSelection(asked[0]!.record, "Face")).toContain("clicked: a face at 12.3, 0, 6");
+  expect(formatCadSelection(asked[2]!.record, "Edge")).toContain(
+    "clicked: an edge at 10, 10, 12 in mm in the Part Studio's coordinates. The features above made",
+  );
+
+  // An answer about the last edge is not about this one, and without any there is still the place.
+  await viewer.click({ kind: "edge", id: "KWRB", point: [0, 0, 0] });
+  await viewer.click({ kind: "edge", id: "KWRC", point: [0.02, 0, 0] });
+  await act(() => viewer.areas[1]!.answer([faceInside("JUC", BORE)]));
+  await act(() => viewer.areas[2]!.fail());
+  await ask.click();
+  expect(asked[3]!.record).toMatchObject({ features: [], clicked: { at: [20, 0, 0] } });
+
+  // Onshape's own shape has ids, and nothing changes there.
+  await screen.rerender(panel.panel());
+  await viewer.click({ kind: "edge", id: "KWRB" });
+  await ask.click();
+  expect(asked[4]!.record).toMatchObject({ edgeIds: ["KWRB"] });
+  expect(asked[4]!.record).not.toHaveProperty("clicked");
 });
 
 it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {
