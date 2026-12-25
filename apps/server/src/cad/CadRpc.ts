@@ -5,6 +5,7 @@ import {
   CadLocalRpcGroup,
   CadMirrorRpcGroup,
   CadModelRpcGroup,
+  CadNotAvailableError,
   CadSessionRpcGroup,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import * as CadPlacedDrawing from "./assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./assembly/CadPlacedParts.ts";
 import * as CadPlacedSends from "./assembly/CadPlacedSends.ts";
 import * as CadBatches from "./batch/CadBatches.ts";
+import { CAD_PLACING_ENABLED } from "./enabled.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
 import * as CadModels from "./models/CadModels.ts";
@@ -90,9 +92,12 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.stepPlacing]: (input) => placed.step(input),
         [CAD_WS_METHODS.subscribePlacing]: (input) =>
           Stream.merge(placed.status(input), drawing.follow(input)),
-        [CAD_WS_METHODS.loadBoughtPart]: (input) => bought.load(input),
+        // Without it the panel offers no field, because nothing could come of it.
+        [CAD_WS_METHODS.loadBoughtPart]: (input) =>
+          CAD_PLACING_ENABLED ? bought.load(input) : Effect.fail(new CadNotAvailableError()),
         [CAD_WS_METHODS.forgetBoughtPart]: (input) => bought.forget(input),
-        [CAD_WS_METHODS.subscribeBoughtParts]: (input) => bought.status(input),
+        [CAD_WS_METHODS.subscribeBoughtParts]: (input) =>
+          CAD_PLACING_ENABLED ? bought.status(input) : Stream.fail(new CadNotAvailableError()),
       });
     }),
   ),
