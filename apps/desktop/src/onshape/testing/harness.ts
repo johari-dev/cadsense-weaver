@@ -76,6 +76,11 @@ const layer = OnshapeHost.layer.pipe(
       ? Layer.empty
       : Layer.succeed(OnshapeProfile.RefreshSavedEvery, Number(option("refresh-saved-every"))),
   ),
+  Layer.provideMerge(
+    option("ask-when-quiet-for") === ""
+      ? Layer.empty
+      : Layer.succeed(OnshapeProfile.AskWhenQuietFor, Number(option("ask-when-quiet-for"))),
+  ),
   Layer.provideMerge(BrowserSession.layer),
   Layer.provideMerge(DesktopBrowserHost.layer),
   Layer.provideMerge(option("keyring") === "none" ? ElectronSafeStorage.layer : layerKeyring),
@@ -1396,6 +1401,54 @@ const play = async () => {
         return { questions: asked.signedIn, newest: await isSavedNewest() };
       };
       return { appCloses: await signInSlowly(false), userCloses: await signInSlowly(true) };
+    },
+
+    /** Nobody uses Onshape for a while. The run's options make "a while" a second. */
+    idle: async () => {
+      const questionsDuring = async (work: () => Promise<unknown>) => {
+        const { sent } = await requestsDuring(work);
+        return sent.filter(({ url }) => url === `/api/v17${SESSION_INFO}`).length;
+      };
+      const wait = () => sleep(3_000);
+      await sessionsSeen(1);
+      const signedOut = await questionsDuring(wait);
+
+      await signIn("ada");
+      const afterSignIn = await questionsDuring(wait);
+      await until("the newest value to be saved", isSavedNewest);
+      const busy = await questionsDuring(async () => {
+        for (let count = 0; count < 15; count++) {
+          await read(MICROVERSION);
+          await sleep(200);
+        }
+      });
+
+      site.replies.set(SESSION_INFO, (_request, response) => site.json(response, 500, {}));
+      const failing = await questionsDuring(wait);
+      site.replies.clear();
+      const again = await questionsDuring(wait);
+      const sessions = await server.sessions();
+
+      site.replies.set(EDGES, (_request, response) => site.json(response, 402, {}));
+      const limit = await read(EDGES);
+      const limited = await questionsDuring(wait);
+      // Looking at Onshape lets calls through again.
+      const { window, result } = await openSignIn();
+      window.close();
+      await result;
+      // The page itself also makes the app ask, soon after it opened.
+      await sleep(1_000);
+
+      site.revokeAll();
+      const ended = { sessions: await sessionsSeen(3), saved: saved() };
+      const afterEnd = await questionsDuring(wait);
+      return {
+        questions: { signedOut, afterSignIn, busy, failing, again, limited, afterEnd },
+        sessions,
+        limit,
+        ended,
+        next: { signedIn: await signIn("bob"), questions: await questionsDuring(wait) },
+      };
     },
 
     quitDuringSave: async () => {

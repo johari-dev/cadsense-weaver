@@ -128,7 +128,13 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   >;
   let keeper: Pick<
     Observed,
-    "valueReplaced" | "quitDuringSave" | "crash" | "savesThatLose" | "startSignedOut" | "asksOnce"
+    | "valueReplaced"
+    | "quitDuringSave"
+    | "crash"
+    | "savesThatLose"
+    | "startSignedOut"
+    | "asksOnce"
+    | "idle"
   > & {
     readonly afterQuit: Observed["stillSignedIn"];
     readonly afterQuitDuringSave: Observed["stillSignedIn"];
@@ -138,9 +144,10 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
   let shared: Pick<Observed, "twoChecks" | "otherUser" | "accountSwitch" | "challenged">;
   let switchedAndClosed: Observed["accountSwitch"];
 
-  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- starts Electron and a server eighteen times
+  // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- starts Electron and a server nineteen times
   beforeAll(async () => {
-    const [computer, bare, family, kept] = await Promise.all([
+    const [computer, bare, family, kept, resting] = await Promise.all([
+      makeComputer(),
       makeComputer(),
       makeComputer(),
       makeComputer(),
@@ -174,6 +181,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         afterCrash: lost.stillSignedIn,
         savesThatLose: lost.savesThatLose,
         ...(await kept(["startSignedOut", "asksOnce"])),
+        ...(await resting(["idle"], ["--refresh-saved-every=100", "--ask-when-quiet-for=900"])),
       };
     };
     [seen, withoutKeyring, shared, keeper] = await Promise.all([
@@ -560,6 +568,29 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
     it("keeps the last regular save through a crash", () => {
       expect(keeper.crash).toEqual({ intact: true, newest: false });
       expect(keeper.afterCrash).toMatchObject({ read: answerFor("ada"), sessions: [ada] });
+    });
+
+    it("asks now and then who is signed in while nothing else reaches Onshape", () => {
+      const { questions, sessions, next } = keeper.idle;
+      // Three seconds each, with a question after 900 ms without a new cookie.
+      for (const count of [questions.afterSignIn, questions.again, next.questions]) {
+        expect(count).toBeGreaterThanOrEqual(1);
+        expect(count).toBeLessThanOrEqual(4);
+      }
+      expect(questions).toMatchObject({ signedOut: 0, busy: 0, limited: 0, afterEnd: 0 });
+      // An answer that says nothing about the sign-in changes nothing, and is asked for again.
+      expect(questions.failing).toBeGreaterThanOrEqual(2);
+      expect(sessions).toEqual([{ _tag: "signed-out" }, ada]);
+    });
+
+    it("notices by itself that the sign-in has ended, and leaves room for the next", () => {
+      const { limit, ended, next } = keeper.idle;
+      expect(limit).toMatchObject({ error: "OnshapeBlockedError" });
+      expect(ended).toEqual({
+        sessions: [{ _tag: "signed-out" }, ada, { _tag: "signed-out", ended: true }],
+        saved: false,
+      });
+      expect(next.signedIn).toBe(true);
     });
 
     it("saves nothing once the user has switched accounts or signed out", () => {
