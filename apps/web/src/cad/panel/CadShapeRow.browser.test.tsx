@@ -1429,6 +1429,82 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await expect.element(link).toHaveValue("https://cad.onshape.com/documents/d/w/w/e/e");
 });
 
+it("renames the user's own new parts in the list of changes, and nobody else's", async () => {
+  const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+  const lookAt = (madeBy: string) => ({ madeBy: OnshapeFeatureId.make(madeBy), nth: 0, given });
+  const color = [110, 115, 120] as const;
+  const gusset = { ...lookAt("gusset"), name: "Gusset", color };
+  const plate = { ...lookAt("plate"), name: "Plate of theirs" };
+  const ownParts = [
+    { label: "Gusset", look: gusset },
+    { label: "Part 2", look: lookAt("spacer") },
+  ];
+  const drawn = { ...draftOf(CHANGES, 30), partLooks: [plate, gusset] };
+  const rebuildOf = (revision: number, parts: typeof ownParts) => ({
+    rebuilding: null,
+    result: rebuiltHere(revision, null, { ownParts: parts }),
+  });
+  await using app = await openPanel(
+    { draft: drawn, rebuild: rebuildOf(30, ownParts) },
+    { on: threadWithHistory("thread-rename", 1) },
+  );
+  const { cad } = app;
+  // The one without a name is no change.
+  await button("5 changes").click();
+  const changes = page.getByRole("list", { name: "Changes" });
+  await expect.element(changes.getByText("Plate of theirs")).toBeVisible();
+  await expect.element(button("Rename Plate of theirs")).not.toBeInTheDocument();
+  const field = changes.getByRole("textbox", { name: "Name of the part" });
+
+  // Escape, an empty name and the same name save nothing.
+  for (const [text, key] of [
+    ["Something else", "{Escape}"],
+    ["  ", "{Enter}"],
+    ["Gusset", "{Enter}"],
+  ] as const) {
+    await button("Rename Gusset").click();
+    await field.fill(text);
+    await userEvent.keyboard(key);
+    await expect.element(field).not.toBeInTheDocument();
+  }
+  await expect.element(button("Rename Gusset")).toBeVisible();
+
+  await button("Rename Gusset").click();
+  await field.fill(" Tower gusset ");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(button("Rename Tower gusset")).toBeVisible();
+  // Before the next rebuild is there. Leaving the field saves too.
+  await button("Rename Part 2").click();
+  await field.fill("Spacer");
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-part.png" });
+  await changes.getByText("Plate of theirs").click();
+  await expect.element(button("Rename Spacer")).toBeVisible();
+  await expect.element(button("6 changes")).toBeVisible();
+  const spacer = { ...lookAt("spacer"), name: "Spacer" };
+  const both = [plate, { ...gusset, name: "Tower gusset" }, spacer];
+  const saved = () => cad.draft()?.partLooks;
+  expect(saved()).toEqual(both);
+
+  // The agent names it while the user types. Neither name replaces the other without a word.
+  await button("Rename Spacer").click();
+  await field.fill("Long spacer");
+  const byAgent = [plate, gusset, { ...spacer, name: "Agent's spacer" }];
+  await act(() => cad.set({ draft: { ...drawn, revision: 40, partLooks: byAgent } }));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(changes.getByRole("alert")).toHaveTextContent("just changed somewhere else");
+  await expect.element(field).toHaveValue("Long spacer");
+  expect(saved()).toEqual(byAgent);
+  // Once it is rebuilt, the user has seen it, and Enter saves.
+  const seen = [
+    { label: "Gusset", look: gusset },
+    { label: "Agent's spacer", look: byAgent[2]! },
+  ];
+  await act(() => cad.set({ rebuild: rebuildOf(40, seen) }));
+  await field.click();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(button("Rename Long spacer")).toBeVisible();
+});
+
 // Last, because the app keeps a failed list until the user tries again, also for the threads before.
 it("says so when the milestones cannot be read, instead of showing none", async () => {
   // Also without any change, when nothing else would be in the row.
