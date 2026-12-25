@@ -115,21 +115,27 @@ const patchesOf = (
  * The edges that only one side has, for shapes with the same surface: one of them is split along other
  * lines. Of all, if even those agree, as for a solid and its skin.
  */
-const edgesOf = (ours: ReadonlyArray<Part>, theirs: ReadonlyArray<Part>) => {
-  const patchOf =
+const edgesOf = (ours: ReadonlyArray<Part>, theirs: ReadonlyArray<Part>, size: number) => {
+  /** In pieces no longer than `size`. */
+  const patchesAlong =
     (part: Part, isOnshapes: boolean) =>
-    ({ from, to }: Chord): Patch => ({
-      corners: [from, to, to],
-      middle: middleOf(from, to),
-      part,
-      face: null,
-      isOnshapes,
-    });
+    ({ from, to }: Chord): ReadonlyArray<Patch> => {
+      const count = Math.max(1, Math.ceil(lengthOf(from, to) / size));
+      const at = (index: number) =>
+        from.map(
+          (value, axis) => value + (index / count) * (to[axis]! - value),
+        ) as unknown as Vector;
+      return Array.from({ length: count }, (_, index) => {
+        const [start, end] = [at(index), at(index + 1)];
+        const middle = middleOf(start, end);
+        return { corners: [start, end, end], middle, part, face: null, isOnshapes };
+      });
+    };
   const read = theirs.map((part) => ({ part, by: ours.map((one) => readEdges(one, part)) }));
   const known = treeOf(read.flatMap(({ by }) => by.flatMap(({ edges }) => edges)));
   const all = {
-    ours: ours.flatMap((part) => part.drawn().chords.map(patchOf(part, false))),
-    theirs: theirs.flatMap((part) => part.drawn().chords.map(patchOf(part, true))),
+    ours: ours.flatMap((part) => part.drawn().chords.flatMap(patchesAlong(part, false))),
+    theirs: theirs.flatMap((part) => part.drawn().chords.flatMap(patchesAlong(part, true))),
   };
   const only = [
     ...all.ours.filter(({ corners, middle }) =>
@@ -139,7 +145,7 @@ const edgesOf = (ours: ReadonlyArray<Part>, theirs: ReadonlyArray<Part>) => {
       part
         .drawn()
         .chords.filter((chord) => by.every(({ unread }) => unread.includes(chord)))
-        .map(patchOf(part, true)),
+        .flatMap(patchesAlong(part, true)),
     ),
   ];
   return only.length > 0 ? only : [...all.ours, ...all.theirs];
@@ -288,7 +294,7 @@ export const differingPlaces = (
   const [ourBare, theirBare] = [treeOf(here.pieces), treeOf(there.pieces)];
 
   const surfaces = [...onlyHere.patches, ...onlyThere.patches];
-  const found = surfaces.length > 0 ? surfaces : edgesOf(difference.ours, difference.theirs);
+  const found = surfaces.length > 0 ? surfaces : edgesOf(difference.ours, difference.theirs, size);
   const places = togetherOf(found, size).map((group) => {
     const spots = some(group, MAX_SPOTS);
     // Surface that only Onshape has lies in our material where it took some away, and outside where it

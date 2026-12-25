@@ -36,7 +36,7 @@ export const describeSent = (
     plan,
     state,
     featureIds,
-    mayBeInMain = false,
+    mayBeInMain,
   }: Pick<CadBatch, "plan" | "state" | "featureIds" | "mayBeInMain">,
   { manifest, revision, workingFeatures }: CadDraft,
 ): ReadonlyArray<string> => {
