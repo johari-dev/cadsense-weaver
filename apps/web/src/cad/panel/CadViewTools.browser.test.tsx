@@ -232,10 +232,37 @@ it.each([
     await using app = await openBlock(width);
     await expect.element(clay).toHaveAttribute("aria-pressed", "true");
     expect(app.shown.viewer!.isClay()).toBe(true);
-    await clay.click();
-    await vi.waitFor(() => expect(app.shown.viewer!.isClay()).toBe(false), SLOW);
+    // Another tab turns it off while no panel shows the model here.
+    const viewer = app.shown.viewer!;
+    await app.close();
+    localStorage.setItem("t3code:cad-clay-view", "false");
+    window.dispatchEvent(new StorageEvent("storage", { key: "t3code:cad-clay-view" }));
+    expect(viewer.isClay()).toBe(false);
+    await app.reopen();
+    await expect.element(clay, SLOW).toHaveAttribute("aria-pressed", "false");
   },
 );
+
+it("keeps every tool within reach in a small window", async () => {
+  await using app = await openBlock(380);
+  await page.viewport(400, 700);
+  onTestFinished(() => page.viewport(1500, 700));
+  const tools = page.getByRole("toolbar", { name: "Model tools" });
+  await expect.element(tools.getByRole("button", { name: "Clay view" }), SLOW).toBeEnabled();
+  await vi.waitFor(() => {
+    const bar = tools.element();
+    const panel = bar.closest('[role="region"]')!.getBoundingClientRect();
+    const buttons = [...bar.querySelectorAll("button")];
+    expect(buttons.length).toBeGreaterThan(11);
+    for (const each of buttons) {
+      const { left, right, bottom } = each.getBoundingClientRect();
+      expect(left).toBeGreaterThanOrEqual(Math.max(panel.left, 0));
+      expect(right).toBeLessThanOrEqual(Math.min(panel.right, 400));
+      expect(bottom).toBeLessThanOrEqual(Math.min(panel.bottom, 700));
+    }
+  }, SLOW);
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/tools-small-window.png" });
+});
 
 // A thread's revisions only go up, so the second run starts above where the first one ended.
 it.each([
