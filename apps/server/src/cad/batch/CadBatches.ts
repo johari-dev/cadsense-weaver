@@ -1419,7 +1419,7 @@ const make = Effect.gen(function* () {
           faceFeatureIds: faceMakers ?? new Map(),
         })
         .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));
-      return model && { modelId: model.modelId, partIds: [...geometry.solidParts.keys()] };
+      return model && { modelId: model.modelId, partIds: [...shape.solidParts.keys()] };
     }).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
