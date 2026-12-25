@@ -2507,7 +2507,7 @@
       }
     ]
   ],
-  "483c7b999594a850": "Onshape's shape is different",
+  "483c7b999594a850": "Onshape의 형상이 다릅니다",
   "cd5ecc149906cb2e": "병합할 수 있음",
   "f76849bae0544ee1": "기본 작업공간에 병합 중",
   "dfad555b47820975": "병합됨, 아직 확인 안 됨",
@@ -2544,8 +2544,8 @@
   "77e61803c4ce2d69": "Onshape에서 임시 브랜치에 한 편집도 함께 삭제됩니다.",
   "24894c6827082fb9": "브랜치 삭제",
   "2fbd421139ce3c29": "돌아가기",
-  "165278edef959fdd": "Onshape built another shape than the preview.",
-  "b4979a9656d9f46a": "Use cad_check to see every place, find out why, and fix it in the draft.",
+  "165278edef959fdd": "Onshape가 미리보기와 다른 형상을 만들었습니다.",
+  "b4979a9656d9f46a": "cad_check로 모든 위치를 확인하고 원인을 찾아 초안에서 수정하세요.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4159,7 +4159,7 @@
   "c6dfec830a803fac": "재생성된 모델을 불러와 확인하면 병합할 수 있습니다.",
   "2926ff17aaf8f56a": "그곳에 새로운 오류는 없지만 Weaver에는 표시되지 않습니다.",
   "83ceb96c5f367aa8": "부품이 없어지는 어셈블리가 있는지 모두 확인하지는 못했습니다.",
-  "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
+  "b7a81eacea8e3cb7": "Onshape가 만든 형상이 전달되며, 이는 미리보기와 다릅니다.",
   "db2491c45e7d72ff": "이 작업은 취소할 수 없습니다.",
   "a9a190b01e92c420": "병합이 기본 작업공간에 전달되었습니다. 그곳에서 모든 피처가 계속 재생성되는지는 아직 확인하지 못했습니다.",
   "1646208e61508e73": "병합 후 이 Part Studio에 새로 생긴 오류는 없습니다. 다른 탭은 확인하지 않았습니다.",
@@ -4370,38 +4370,33 @@
   "463eb2816817a907": "뒤집기",
   "b819d267c8cdffcc": "단면 닫기",
   "925dceca29b713ad": "다음에 Onshape에서 변경 사항이 올 때까지 부품이 속이 빈 것처럼 보입니다.",
-  "766287c78aa00bfb": ["Onshape has less material around ", ["at"], ", within ", ["size"], "."],
-  "dff208bc5e55cf1e": ["Onshape has more material around ", ["at"], ", within ", ["size"], "."],
-  "cb96737a050f4250": [
-    "Onshape's surface is another one around ",
-    ["at"],
-    ", within ",
-    ["size"],
-    "."
-  ],
+  "03ac87dc8fd83f1c": ["Onshape에는 ", ["at"], " 주변 ", ["size"], " 영역에 재료가 더 적습니다."],
+  "f6c197f7f1b25bdc": ["Onshape에는 ", ["at"], " 주변 ", ["size"], " 영역에 재료가 더 많습니다."],
+  "0cc8a32f455d4682": ["Onshape의 표면은 ", ["at"], " 주변 ", ["size"], " 영역에서 다릅니다."],
   "ad422f7f44e12e5b": [
     [
       "count",
       "plural",
       {
-        "one": "The part on the temporary branch differs from the preview in one place.",
-        "other": [
-          "The part on the temporary branch differs from the preview in ",
-          ["count"],
-          " places."
-        ]
+        "other": ["임시 브랜치의 파트가 ", ["count"], "곳에서 미리보기와 다릅니다."]
       }
     ]
   ],
-  "1140e72c8a4c18f3": ["Onshape has ", ["onshape"], " parts, and the preview has ", ["here"], "."],
-  "031ba0f5699da951": "The largest:",
-  "f9ecd3da9a5eec18": "Orange shows where.",
-  "fa2e186dd01d8441": "A merge brings Onshape's shape. Look at it first, or let the agent fix the draft.",
-  "eb5d8567c3ccc236": "Onshape built the same shape you saw here.",
-  "7617dd4e150eaa1c": "Not compared with the preview, because this computer cannot build all of this part. Look at the model before you merge.",
-  "fdc10b2cdb055171": "Not compared with the preview, because Onshape did not send the shape of every part.",
-  "e1eb14b438011540": "Not compared with the preview, because it took too long. Look at the model before you merge.",
-  "1304a7520495d927": "Not compared with the preview, because the part has changed in Onshape since. Look at the model before you merge.",
+  "1140e72c8a4c18f3": [
+    "파트가 Onshape에는 ",
+    ["onshape"],
+    "개, 미리보기에는 ",
+    ["here"],
+    "개 있습니다."
+  ],
+  "031ba0f5699da951": "가장 큰 곳:",
+  "f9ecd3da9a5eec18": "주황색으로 표시된 곳입니다.",
+  "b9051a0c8a181f6a": "병합하면 Onshape의 형상이 기본 작업공간에 들어갑니다. 먼저 확인하거나 에이전트가 초안을 수정하게 하세요.",
+  "eb5d8567c3ccc236": "Onshape가 여기서 본 것과 같은 형상을 만들었습니다.",
+  "7617dd4e150eaa1c": "이 컴퓨터에서 파트 전체를 만들 수 없어 미리보기와 비교하지 않았습니다. 병합하기 전에 모델을 확인하세요.",
+  "fdc10b2cdb055171": "Onshape가 모든 파트의 형상을 보내지 않아 미리보기와 비교하지 않았습니다.",
+  "e1eb14b438011540": "시간이 너무 오래 걸려 미리보기와 비교하지 않았습니다. 병합하기 전에 모델을 확인하세요.",
+  "1304a7520495d927": "그 사이 Onshape에서 파트가 변경되어 미리보기와 비교하지 않았습니다. 병합하기 전에 모델을 확인하세요.",
   "5ce0a9e744bc0d05": "형상",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "기본",
@@ -4414,7 +4409,7 @@
   "289cfba8e660964f": "최근 변경 사항 미포함",
   "3d08eca2d7d43f67": "불완전",
   "419f0d628cf40808": "브랜치",
-  "8bf16630c6413c51": "Branch, from Onshape. It differs from the preview",
+  "8bf16630c6413c51": "브랜치, Onshape에서. 미리보기와 다릅니다",
   "cd57cd90108802af": "브랜치, Onshape에서",
   "177bcd7ffb068e4d": "마일스톤 저장",
   "2d185cc11c991d67": "형상 표시",
@@ -7825,7 +7820,7 @@
     ]
   ],
   "1c40409da2de624c": "모두 병합",
-  "04b0c238a7120771": "Merge anyway",
+  "04b0c238a7120771": "그래도 병합",
   "facd55e537db0fe3": [
     [
       "count",

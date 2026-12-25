@@ -67,7 +67,10 @@ export function ShapeDifference(props: {
         <p>{gt`Onshape has ${{ onshape: parts.onshape }} parts, and the preview has ${{ here: parts.here }}.`}</p>
       )}
       <p>
-        <T>A merge brings Onshape's shape. Look at it first, or let the agent fix the draft.</T>
+        <T>
+          Merging brings Onshape's shape into your main workspace. Look at it first, or let the
+          agent fix the draft.
+        </T>
       </p>
     </>
   );

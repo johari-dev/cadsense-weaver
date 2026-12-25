@@ -719,16 +719,22 @@ function ReadyToMerge(
           isMarked={props.rebuiltModel !== null && props.rebuiltModel !== NO_MODEL}
         />
       ) : null}
-      <p>
-        {problems.length === 0 ? (
-          <T>Every feature rebuilt on the temporary branch.</T>
-        ) : problems.some(({ brokenBefore }) => !brokenBefore) ? (
-          <T>Some features have warnings. Look at them before you merge.</T>
-        ) : (
-          <T>Your changes caused no new errors in this Part Studio.</T>
-        )}{" "}
-        {another ? null : <ShapeAgrees shape={shape} />} <T>Merging updates your main workspace.</T>
-      </p>
+      {another && problems.length === 0 ? null : (
+        <p>
+          {problems.length === 0 ? (
+            <T>Every feature rebuilt on the temporary branch.</T>
+          ) : problems.some(({ brokenBefore }) => !brokenBefore) ? (
+            <T>Some features have warnings. Look at them before you merge.</T>
+          ) : (
+            <T>Your changes caused no new errors in this Part Studio.</T>
+          )}{" "}
+          {another ? null : (
+            <>
+              <ShapeAgrees shape={shape} /> <T>Merging updates your main workspace.</T>
+            </>
+          )}
+        </p>
+      )}
       {props.leavesCopies ? (
         <p className="text-warning-foreground">
           <T>

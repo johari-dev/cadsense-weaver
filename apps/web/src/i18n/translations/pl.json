@@ -2775,7 +2775,7 @@
       }
     ]
   ],
-  "483c7b999594a850": "Onshape's shape is different",
+  "483c7b999594a850": "Kształt z Onshape jest inny",
   "cd5ecc149906cb2e": "Gotowe do scalenia",
   "f76849bae0544ee1": "Scalanie z głównym obszarem roboczym",
   "dfad555b47820975": "Scalono, jeszcze nie sprawdzono",
@@ -2815,8 +2815,8 @@
   "77e61803c4ce2d69": "Zmiany wprowadzone na tymczasowej gałęzi w Onshape zostaną usunięte razem z nią.",
   "24894c6827082fb9": "Usuń gałąź",
   "2fbd421139ce3c29": "Wróć",
-  "165278edef959fdd": "Onshape built another shape than the preview.",
-  "b4979a9656d9f46a": "Use cad_check to see every place, find out why, and fix it in the draft.",
+  "165278edef959fdd": "Onshape zbudował inny kształt niż podgląd.",
+  "b4979a9656d9f46a": "Użyj cad_check, aby zobaczyć wszystkie miejsca, znajdź przyczynę i popraw ją w wersji roboczej.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4576,7 +4576,7 @@
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
   "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
-  "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
+  "b7a81eacea8e3cb7": "Otrzymają kształt zbudowany przez Onshape, który różni się od Twojego podglądu.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
   "a9a190b01e92c420": "Scalenie dotarło do głównego obszaru roboczego. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",
   "1646208e61508e73": "Po scaleniu nie ma nowych błędów w tym Part Studio. Inne karty nie zostały sprawdzone.",
@@ -4810,12 +4810,18 @@
   "463eb2816817a907": "Odwróć",
   "b819d267c8cdffcc": "Zamknij przekrój",
   "925dceca29b713ad": "Części wyglądają na puste do następnej zmiany z Onshape.",
-  "766287c78aa00bfb": ["Onshape has less material around ", ["at"], ", within ", ["size"], "."],
-  "dff208bc5e55cf1e": ["Onshape has more material around ", ["at"], ", within ", ["size"], "."],
-  "cb96737a050f4250": [
-    "Onshape's surface is another one around ",
+  "03ac87dc8fd83f1c": ["Onshape ma mniej materiału wokół ", ["at"], ", w obszarze ", ["size"], "."],
+  "f6c197f7f1b25bdc": [
+    "Onshape ma więcej materiału wokół ",
     ["at"],
-    ", within ",
+    ", w obszarze ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "Powierzchnia w Onshape jest inna wokół ",
+    ["at"],
+    ", w obszarze ",
     ["size"],
     "."
   ],
@@ -4824,24 +4830,22 @@
       "count",
       "plural",
       {
-        "one": "The part on the temporary branch differs from the preview in one place.",
-        "other": [
-          "The part on the temporary branch differs from the preview in ",
-          ["count"],
-          " places."
-        ]
+        "one": "Część na tymczasowej gałęzi różni się od podglądu w jednym miejscu.",
+        "few": ["Część na tymczasowej gałęzi różni się od podglądu w ", ["count"], " miejscach."],
+        "many": ["Część na tymczasowej gałęzi różni się od podglądu w ", ["count"], " miejscach."],
+        "other": ["Część na tymczasowej gałęzi różni się od podglądu w ", ["count"], " miejsca."]
       }
     ]
   ],
-  "1140e72c8a4c18f3": ["Onshape has ", ["onshape"], " parts, and the preview has ", ["here"], "."],
-  "031ba0f5699da951": "The largest:",
-  "f9ecd3da9a5eec18": "Orange shows where.",
-  "fa2e186dd01d8441": "A merge brings Onshape's shape. Look at it first, or let the agent fix the draft.",
-  "eb5d8567c3ccc236": "Onshape built the same shape you saw here.",
-  "7617dd4e150eaa1c": "Not compared with the preview, because this computer cannot build all of this part. Look at the model before you merge.",
-  "fdc10b2cdb055171": "Not compared with the preview, because Onshape did not send the shape of every part.",
-  "e1eb14b438011540": "Not compared with the preview, because it took too long. Look at the model before you merge.",
-  "1304a7520495d927": "Not compared with the preview, because the part has changed in Onshape since. Look at the model before you merge.",
+  "1140e72c8a4c18f3": ["Liczba części w Onshape: ", ["onshape"], ", w podglądzie: ", ["here"], "."],
+  "031ba0f5699da951": "Największe:",
+  "f9ecd3da9a5eec18": "Kolor pomarańczowy pokazuje gdzie.",
+  "b9051a0c8a181f6a": "Scalenie przeniesie kształt z Onshape do głównego obszaru roboczego. Najpierw go obejrzyj albo pozwól agentowi poprawić wersję roboczą.",
+  "eb5d8567c3ccc236": "Onshape zbudował ten sam kształt, który był widoczny tutaj.",
+  "7617dd4e150eaa1c": "Nie porównano z podglądem, bo ten komputer nie potrafi zbudować całej części. Obejrzyj model przed scaleniem.",
+  "fdc10b2cdb055171": "Nie porównano z podglądem, bo Onshape nie przesłał kształtu wszystkich części.",
+  "e1eb14b438011540": "Nie porównano z podglądem, bo trwało to zbyt długo. Obejrzyj model przed scaleniem.",
+  "1304a7520495d927": "Nie porównano z podglądem, bo część zmieniła się w tym czasie w Onshape. Obejrzyj model przed scaleniem.",
   "5ce0a9e744bc0d05": "Kształty",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Główny",
@@ -4854,7 +4858,7 @@
   "289cfba8e660964f": "Bez Twoich ostatnich zmian",
   "3d08eca2d7d43f67": "Niepełny",
   "419f0d628cf40808": "Gałąź",
-  "8bf16630c6413c51": "Branch, from Onshape. It differs from the preview",
+  "8bf16630c6413c51": "Gałąź, z Onshape. Różni się od podglądu",
   "cd57cd90108802af": "Gałąź, z Onshape",
   "177bcd7ffb068e4d": "Zapisz kamień milowy",
   "2d185cc11c991d67": "Pokaż kształty",
@@ -8611,7 +8615,7 @@
     ]
   ],
   "1c40409da2de624c": "Scal wszystko",
-  "04b0c238a7120771": "Merge anyway",
+  "04b0c238a7120771": "Scal mimo to",
   "facd55e537db0fe3": [
     [
       "count",

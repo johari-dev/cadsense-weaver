@@ -4494,12 +4494,24 @@
   "463eb2816817a907": "Turn around",
   "b819d267c8cdffcc": "Close section",
   "925dceca29b713ad": "Parts look hollow until the next change from Onshape.",
-  "766287c78aa00bfb": ["Onshape has less material around ", ["at"], ", within ", ["size"], "."],
-  "dff208bc5e55cf1e": ["Onshape has more material around ", ["at"], ", within ", ["size"], "."],
-  "cb96737a050f4250": [
+  "03ac87dc8fd83f1c": [
+    "Onshape has less material around ",
+    ["at"],
+    ", in an area of ",
+    ["size"],
+    "."
+  ],
+  "f6c197f7f1b25bdc": [
+    "Onshape has more material around ",
+    ["at"],
+    ", in an area of ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
     "Onshape's surface is another one around ",
     ["at"],
-    ", within ",
+    ", in an area of ",
     ["size"],
     "."
   ],
@@ -4520,7 +4532,7 @@
   "1140e72c8a4c18f3": ["Onshape has ", ["onshape"], " parts, and the preview has ", ["here"], "."],
   "031ba0f5699da951": "The largest:",
   "f9ecd3da9a5eec18": "Orange shows where.",
-  "fa2e186dd01d8441": "A merge brings Onshape's shape. Look at it first, or let the agent fix the draft.",
+  "b9051a0c8a181f6a": "Merging brings Onshape's shape into your main workspace. Look at it first, or let the agent fix the draft.",
   "eb5d8567c3ccc236": "Onshape built the same shape you saw here.",
   "7617dd4e150eaa1c": "Not compared with the preview, because this computer cannot build all of this part. Look at the model before you merge.",
   "fdc10b2cdb055171": "Not compared with the preview, because Onshape did not send the shape of every part.",
