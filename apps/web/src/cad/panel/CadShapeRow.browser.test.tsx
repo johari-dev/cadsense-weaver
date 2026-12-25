@@ -1194,9 +1194,17 @@ it("keeps the shape and the request about it when the last change is taken back"
 
   // A sync that discards the changes starts the draft over, and there is nothing left to ask about.
   const startedOver = { ...draftOf([], 63), historySince: 63 };
-  await act(() => app.cad.set({ draft: startedOver, ...rebuilt(rebuiltHere(63)) }));
+  await act(() => app.cad.set({ draft: startedOver, ...rebuilt(rebuiltHere(62)) }));
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(request).not.toBeInTheDocument();
+  // Nor does the next edit bring it back, for as long as its own shape is being built.
+  const next = { ...draft, revision: 64, historySince: 63 };
+  await act(() => app.cad.set({ draft: next, ...rebuilt(rebuiltHere(62), 64) }));
+  await expect.element(button("3 changes")).toBeVisible();
+  await expect.element(now).not.toHaveAttribute("aria-pressed", "true");
+  expect(app.model()).toBe("synced");
+  await act(() => app.cad.set(rebuilt(rebuiltHere(64))));
+  await expect.poll(app.model, SLOW).toBe("local");
 });
 
 it("Y3 asks for Onshape's shape again once a sync has brought it back", async () => {

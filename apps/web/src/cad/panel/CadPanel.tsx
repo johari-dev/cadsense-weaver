@@ -118,8 +118,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly source: CadModelSource;
     readonly result: CadLocalResult | null;
-    /** Of the draft then. Another one means that it was started over since. */
-    readonly historySince: number | null;
   } | null>(null);
   /** The user wants to say where the part goes, as soon as the batch in the old place is discarded. */
   const [asking, setAsking] = useState<{
@@ -247,7 +245,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (copy === null) {
       return <OpenPartStudio key={threadKey} threadRef={threadRef} syncing={syncing} />;
     }
-    const rebuild = rebuildQuery.data;
+    /** Not of changes that a sync has discarded, whose result can stay until the next one is done. */
+    const isOfDraft = (made: CadLocalResult | null | undefined) =>
+      made != null && (historySince === null || made.draftRevision >= historySince);
+    const rebuild = rebuildQuery.data && {
+      ...rebuildQuery.data,
+      result: isOfDraft(rebuildQuery.data.result) ? rebuildQuery.data.result : null,
+    };
     const hasChanges = copy.operationCount > 0;
     // Null also means no batch, so only a first answer says which model to open on.
     const isBatchKnown = batchQuery.isSuccess || batchQuery.error !== null;
@@ -265,8 +269,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
       synced: true,
-      // Also once the last change was taken back, but not when they were all discarded.
-      local: rebuild?.result != null && held?.historySince === historySince,
+      // Also once the last change was taken back.
+      local: rebuild?.result != null && isOfDraft(held?.result),
       batch: hasBranch,
       // Nothing on it is in use for longer than a click, because there is nothing to edit.
       milestone: false,
@@ -395,9 +399,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               const again = { ...choice, id: Symbol(), isRepeat: true };
               setLookingAt((now) => now && { ...now, choice: again });
             }}
-            onHoldModel={(isOn) =>
-              setHeld(isOn ? { threadKey, branch, source, result, historySince } : null)
-            }
+            onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
           />
         )}
       </cadPanelSlots.Model>
