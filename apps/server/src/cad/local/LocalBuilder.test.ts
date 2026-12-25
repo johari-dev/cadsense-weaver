@@ -68,6 +68,7 @@ const setUp = Effect.fn("setUp")(function* (
       variables,
       sketchText: null,
       mayFail: [],
+      looks: [],
       modelPath,
       onshape: null,
     });

@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- the hash that the model worker makes too
+import * as NodeCrypto from "node:crypto";
+
 import {
   type CadAssembly,
   type CadAssemblyModelFile,
@@ -6,6 +9,7 @@ import {
   type CadColor,
   type CadLocalError,
   CadMilestoneId,
+  type CadPartLook,
   type CadModelFile,
   type CadModelSource,
   type CadOnshapeModelFile,
@@ -41,6 +45,7 @@ import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { forkParked } from "../../serverActivation.ts";
 import { RobotAnswer, type RobotRequest } from "../assembly/writeRobotFile.ts";
+import { withPartLooks } from "./partLooks.ts";
 import { cadModelPath } from "./modelPath.ts";
 import type { ModelDetails } from "./writeModelFile.ts";
 
@@ -89,6 +94,15 @@ export class CadModels extends Context.Service<
         readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
       },
     ) => Effect.Effect<CadModelFile | null, CadLocalError>;
+    /**
+     * Gives parts of the batch's model the names and colors that they have in Onshape by now, by their ids.
+     * Says which model that is then, null without one.
+     */
+    readonly lookBatch: (
+      input: CadBatchInput & {
+        readonly looks: ReadonlyMap<string, Pick<CadPartLook, "name" | "color">>;
+      },
+    ) => Effect.Effect<string | null, CadLocalError>;
     /**
      * For a copy that Onshape has no model of: of `base`, or of a part that was started here.
      * `partsWithoutShape` is how many parts it lists all the same, null when that is not known.
@@ -520,6 +534,42 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const lookBatch: CadModels["Service"]["lookBatch"] = Effect.fn("CadModels.lookBatch")(
+    function* ({ threadId, batchId, looks }) {
+      const recordPath = yield* threadPath(threadId);
+      const folder = yield* makeBuildFolder;
+      const modelId = yield* Effect.gen(function* () {
+        const { batch } = yield* readThreadModels(recordPath);
+        if (batch?.batchId !== batchId) return null;
+        const file = withPartLooks(yield* fs.readFile(modelPath(batch.modelId)), ({ partId }) =>
+          looks.get(partId),
+        );
+        const output = path.join(folder, "model.cadm");
+        yield* fs.writeFile(output, file);
+        yield* fs.open(output, { flag: "r+" }).pipe(
+          Effect.flatMap((written) => written.sync),
+          Effect.scoped,
+        );
+        const next = NodeCrypto.createHash("sha256").update(file).digest("hex");
+        yield* publish(output, modelPath(next));
+        yield* update(threadId, (models) =>
+          models.batch?.batchId === batchId
+            ? { ...models, batch: { ...models.batch, modelId: next } }
+            : models,
+        );
+        return next;
+      }).pipe(files.withPermit);
+      yield* cleanUp;
+      return modelId;
+    },
+    Effect.scoped,
+    Effect.catch((cause) =>
+      Effect.logError("Could not name the parts of a CAD model.", { cause }).pipe(
+        Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
+      ),
+    ),
+  );
+
   const dropFailed = (cause: unknown) =>
     Effect.logError("Could not drop a CAD model.", { cause }).pipe(
       Effect.andThen(new CadRequestError({ reason: "storage-failed" })),
@@ -790,7 +840,7 @@ const make = Effect.gen(function* () {
 
   return Context.make(
     CadModels,
-    CadModels.of({ read, save, saveLocal, dropLocal, shapesOf, dropSynced, dropBatch }),
+    CadModels.of({ read, save, lookBatch, saveLocal, dropLocal, shapesOf, dropSynced, dropBatch }),
   ).pipe(
     Context.add(
       CadShapes,

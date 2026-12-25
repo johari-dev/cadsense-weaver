@@ -19,9 +19,9 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { moveAlong } from "../moveAlong";
-import type { CadViewer } from "../viewer/cadViewerTypes";
+import { CAMERA_MOVED_BY_USER, type CadShownModel, type CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
-import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
+import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { BoughtPartCard } from "./CadBoughtPart";
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
@@ -37,15 +37,26 @@ import type { LinkQuestion } from "./linkQuestion";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
+import { noteRobotView, robotViewOf } from "./robotOrPart";
 import { countParts, countShapeless, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
-import { type CadModelPhase, cadPanelSlots } from "./slots";
+import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, useCadActions } from "./useCadActions";
 
 const SHOWN = { _tag: "assembly" } as const;
 const NO_ROBOT = "none";
+
+/** Whether a view of the whole box from before leaves out a good part of the one now. */
+const outgrows = (now: CadShownModel, before: CadShownModel) => {
+  const across = Math.hypot(...before.max.map((end, axis) => end - before.min[axis]!));
+  const beyond = now.max.flatMap((end, axis) => [
+    end - before.max[axis]!,
+    before.min[axis]! - now.min[axis]!,
+  ]);
+  return Math.max(...beyond) > across / 4;
+};
 
 /** The thread's assembly, to look at. The model fills the panel and everything else floats over it. */
 export function CadRobot(props: {
@@ -88,7 +99,7 @@ export function CadRobot(props: {
       revision={status.robot?.modelId ?? NO_ROBOT}
       facts={null}
     >
-      {(phase, viewer) => (
+      {(phase, viewer, _onScreen, failure) => (
         <OpenedRobot
           threadRef={threadRef}
           status={status}
@@ -96,6 +107,7 @@ export function CadRobot(props: {
           // The list comes a moment after the status, whose states are for the pieces of its own revision.
           isListCurrent={revision === status.revision}
           phase={phase}
+          failure={failure}
           viewer={viewer}
           copy={copy}
           syncing={props.syncing}
@@ -114,6 +126,7 @@ function OpenedRobot(props: {
   readonly assembly: CadAssembly;
   readonly isListCurrent: boolean;
   readonly phase: CadModelPhase;
+  readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
   readonly copy: CadLocalCopyStatus["copy"];
   /** Whether that part is being read from Onshape. */
@@ -310,38 +323,41 @@ function OpenedRobot(props: {
     return () => viewer?.setPickMode("geometry");
   }, [viewer, measuring]);
 
-  /** Whether the user has turned or moved it. Until then a robot that grows is framed anew. */
-  const isViewTheirs = useRef(false);
+  const { documentId, elementId } = assembly.ref;
+  const viewed = `${scopedThreadKey(props.threadRef)} ${documentId} ${elementId}`;
   const root = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the canvas is no React element, and can be turned while its next file loads, when there is no viewer to ask
   useEffect(() => {
     const panel = root.current?.closest("section");
-    const take = ({ target }: Event) => {
-      if ((target as Element).tagName === "CANVAS") isViewTheirs.current = true;
-    };
-    panel?.addEventListener("pointerdown", take);
-    panel?.addEventListener("wheel", take, { passive: true });
-    return () => {
-      panel?.removeEventListener("pointerdown", take);
-      panel?.removeEventListener("wheel", take);
-    };
-  }, []);
+    const take = () => noteRobotView(viewed, { isTheirs: true });
+    panel?.addEventListener(CAMERA_MOVED_BY_USER, take);
+    return () => panel?.removeEventListener(CAMERA_MOVED_BY_USER, take);
+  }, [viewed]);
   const { robot } = status;
-  const last = useRef(robot);
+  /** Frames a robot that has grown, until the user has turned or moved it. */
   const frameAnew = useEffectEvent(() => {
-    const before = last.current;
-    last.current = robot;
-    const hasGrown =
-      before?.isWhole === false &&
-      before.revision === robot?.revision &&
-      before.modelId !== robot.modelId;
-    if (hasGrown && !isViewTheirs.current) viewer?.setView("fit");
+    // The next file is still on its way.
+    if (viewer === null && robot !== null) return;
+    const { isTheirs, isFraming, last } = robotViewOf(viewed);
+    const box = viewer?.model() ?? null;
+    const isSame = last !== null && last.robot?.modelId === robot?.modelId;
+    if (!isSame) noteRobotView(viewed, { last: { robot, box } });
+    if (viewer === null || last === null || isTheirs) return;
+    const isGrowing = last.robot?.isWhole === false && last.robot.revision === robot?.revision;
+    // As when a sync brings the shapes that Onshape did not give before.
+    const isLarger = box !== null && (last.box === null || outgrows(box, last.box));
+    if (!isFraming && (isSame || !(isGrowing || isLarger))) return;
+    noteRobotView(viewed, { isFraming: true });
+    viewer.setView("fit");
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer keeps its view for every new file, and draws outside React
   useEffect(() => {
-    if (viewer !== null) frameAnew();
+    // Whoever leaves before the camera is there finds it framed when they come back.
+    const stop = viewer?.onCameraSettled(() => noteRobotView(viewed, { isFraming: false }));
+    frameAnew();
+    return stop;
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each file that is on screen
-  }, [viewer, robot?.modelId]);
+  }, [viewer, viewed, robot?.modelId]);
 
   const count = countParts(assembly);
   const picked = pickedPart(assembly, lit);
@@ -362,7 +378,7 @@ function OpenedRobot(props: {
         status={status}
         withoutShape={isListCurrent ? countShapeless(assembly, status) : 0}
         isDone={isDone}
-        phase={phase}
+        failure={props.failure}
         actions={actions}
       >
         {session?._tag === "signed-out" ? <SignInButton /> : null}
@@ -710,17 +726,20 @@ function Notices(props: {
   /** How many parts belong on screen, and Onshape gave no shape for. */
   readonly withoutShape: number;
   readonly isDone: boolean;
-  readonly phase: CadModelPhase;
+  readonly failure: CadModelFailure | null;
   readonly actions: CadActions;
   readonly children: ReactNode;
 }) {
-  const { status, actions, isDone, withoutShape } = props;
+  const { status, actions, isDone, failure, withoutShape } = props;
   const gt = useGT();
   const messages = useMessages();
   const { all } = progressOf(status);
   const loaded = status.shapes.filter((state) => state === "ready" || state === "empty").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
-  const canGoOn = !status.isLoading && (!isDone || failed > 0 || status.shapes.includes("empty"));
+  /** Reading from Onshape again may help, which also puts the parts together again. */
+  const canGoOn =
+    !status.isLoading &&
+    (!isDone || failed > 0 || status.isDrawingBroken || status.shapes.includes("empty"));
   const lines = [
     status.isLoading || isDone
       ? null
@@ -750,10 +769,9 @@ function Notices(props: {
             other: part`${{ count: withoutShape }} parts are not shown: Onshape gave no shape for them.`,
           },
         )}`,
-    status.isDrawingBroken
-      ? gt`The parts could not be put together on this computer. Sync to try again.`
-      : null,
-    props.phase === "failed" ? gt`The model could not be shown.` : null,
+    status.isDrawingBroken ? gt`The parts could not be put together on this computer.` : null,
+    failure === null ? null : gt`The model could not be shown.`,
+    failure === null ? null : modelFailureText(failure.error, messages),
     isDone && status.robot === null && !status.isDrawingBroken && failed === 0 && withoutShape === 0
       ? gt`Nothing in this assembly has a shape to show.`
       : null,
@@ -773,14 +791,18 @@ function Notices(props: {
       />
       <ActionFailure actions={actions} />
       {props.children}
-      {!canGoOn ? null : (
+      {!canGoOn && failure === null ? null : (
         <Button
           size="xs"
           variant="outline"
-          disabled={actions.pending !== null}
-          onClick={() => void actions.syncAssembly()}
+          disabled={canGoOn && actions.pending !== null}
+          onClick={() => {
+            // Without anything to read, showing it again asks Onshape for nothing.
+            failure?.retry();
+            if (canGoOn) void actions.syncAssembly();
+          }}
         >
-          {isDone ? <T>Try again</T> : <T>Load the rest</T>}
+          {isDone || !canGoOn ? <T>Try again</T> : <T>Load the rest</T>}
         </Button>
       )}
     </div>

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   type CadModelBase,
+  type CadPartLook,
   CadRequestError,
   CadTargetNotEmptyError,
   type OnshapeCall,
@@ -338,6 +339,7 @@ const makeModels = () => {
           localRevision: null,
           milestoneId: null,
         })),
+      lookBatch: () => Effect.die("unused"),
       dropBatch: () => Effect.void,
     }),
   };
@@ -546,6 +548,104 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(Option.getOrThrow(status).copy).toMatchObject({ onshape: null, operationCount: 2 });
         expect(world.onshape.calls).toEqual([]);
       }),
+    );
+
+    // N6: names and colors of parts are part of the draft, and go wherever it goes.
+    it.effect("N6 an undo leads back to a name that was given after a color", () =>
+      Effect.gen(function* () {
+        const { mirror, ...world } = yield* makeWorld;
+        yield* world.startPart();
+        const add = { _tag: "add-feature", feature: added("first"), afterFeatureId: null } as const;
+        const first = yield* world.update((yield* world.draft).revision, add);
+        const given = { min: [0, 0, 0], max: [1, 1, 1], count: 1 };
+        const look = {
+          color: [1, 2, 3],
+          given,
+          madeBy: added("first").featureId,
+          nth: 0,
+          name: "Plate",
+        };
+        const named = yield* mirror.updateDraft(
+          {
+            threadId,
+            revision: first.revision,
+            operations: [],
+            partLooks: [look as unknown as CadPartLook],
+          },
+          "agent",
+        );
+        const second = { ...add, feature: added("second") };
+        const { revision } = yield* world.update(named.revision, second);
+        const { partLooks = [] } = yield* mirror.readDraftVersion({
+          threadId,
+          revision: named.revision,
+        });
+        const gone = { _tag: "delete-feature", featureId: added("second").featureId } as const;
+        yield* mirror.updateDraft({ threadId, revision, operations: [gone], partLooks }, "user");
+        expect((yield* world.history)[0]).toMatchObject({
+          undoTo: first.revision,
+          redoTo: revision,
+        });
+      }),
+    );
+
+    it.effect(
+      "keeps the names of parts through milestones, a new place and a deleted feature",
+      () =>
+        Effect.gen(function* () {
+          const { mirror, ...world } = yield* makeWorld;
+          const looksNow = Effect.map(world.draft, ({ partLooks }) => partLooks);
+          yield* world.startPart();
+          const add = (id: string) =>
+            ({ _tag: "add-feature", feature: added(id), afterFeatureId: null }) as const;
+          const first = yield* world.update((yield* world.draft).revision, add("first"));
+          const milestone = yield* mirror.saveMilestone(
+            { threadId, revision: first.revision, name: "Bare" },
+            "user",
+          );
+          const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+          const look = { madeBy: added("first").featureId, nth: 0, name: "Side plate", given };
+          const nameIt = (revision: number, ...partLooks: ReadonlyArray<CadPartLook>) =>
+            mirror.updateDraft({ threadId, revision, operations: [], partLooks }, "agent");
+          // Of two for one body the last counts, and one of no feature goes.
+          const named = yield* nameIt(first.revision, { ...look, name: "Plate" }, look, {
+            ...look,
+            madeBy: added("nothing").featureId,
+          });
+          expect(yield* looksNow).toEqual([look]);
+          const status = yield* mirror.status({ threadId }).pipe(Stream.runHead);
+          expect(Option.getOrThrow(status).copy?.operationCount).toBe(2);
+          const again = yield* world.restart;
+          expect((yield* again.readDraft({ threadId })).partLooks).toEqual([look]);
+
+          const { milestoneId } = milestone;
+          const bare = yield* mirror.restoreMilestone({
+            threadId,
+            milestoneId,
+            revision: named.revision,
+          });
+          expect(yield* looksNow).toBeUndefined();
+          // What the draft was before is a milestone of its own, with the name.
+          const kept = yield* mirror.milestones({ threadId }).pipe(Stream.runHead);
+          const before = Option.getOrThrow(kept).find(({ name }) => name === null)!;
+          const back = { threadId, milestoneId: before.milestoneId, revision: bare.revision };
+          const { revision } = yield* mirror.restoreMilestone(back);
+          expect(yield* looksNow).toEqual([look]);
+
+          world.onshape.edit([]);
+          const placed = yield* world.setTarget(revision);
+          expect(yield* world.draft).toMatchObject({ partLooks: [look], baseFeatures: [] });
+          yield* world.sync();
+          expect(yield* looksNow).toEqual([look]);
+
+          const gone = { _tag: "delete-feature", featureId: look.madeBy } as const;
+          yield* world.update((yield* world.draft).revision, gone);
+          expect(yield* looksNow).toBeUndefined();
+          const { revision: at } = placed;
+          expect((yield* mirror.readDraftVersion({ threadId, revision: at })).partLooks).toEqual([
+            look,
+          ]);
+        }),
     );
 
     // G5, G7: what an agent only started is no edit of its, nor is what the user then draws in it.
@@ -3394,9 +3494,12 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const draft = yield* mirror.readDraft({ threadId });
       const { operations, baseFeatures, workingFeatures } = draft;
       // What the panel compares and what this computer builds is what going back gives.
-      expect(shown).toEqual({ baseFeatures, workingFeatures, variableChanges: [] });
+      expect(shown).toEqual({ baseFeatures, workingFeatures, variableChanges: [], partLooks: [] });
       const { manifest } = now;
-      expect(rebuilt).toEqual({ draft: { ...draft, revision, manifest }, canRestore: true });
+      expect(rebuilt).toEqual({
+        draft: { ...draft, revision, manifest, partLooks: [] },
+        canRestore: true,
+      });
       expect(operations).toMatchObject([{ _tag: "add-feature", feature: { name: "First" } }]);
     }),
   );

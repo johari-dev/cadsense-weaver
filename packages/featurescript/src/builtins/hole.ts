@@ -4,6 +4,7 @@ import {
   mayHaveMade,
   replaceBodies,
   type Entity,
+  ofOutline,
   type TopologyName,
 } from "../geometry/Model.ts";
 import { distance } from "../geometry/Query.ts";
@@ -535,6 +536,12 @@ function holeResult(hits: readonly Hit[], placement: Extract<Placement, { ok: tr
   ]);
 }
 
+/**
+ * More holes than this at a face's own corners are hardly meant, and take minutes and the kernel's
+ * whole memory: a plate with pockets has hundreds. (The recorded plate has 72.)
+ */
+const MAX_CORNERS = 100;
+
 export const HOLE_BUILTINS = {
   /**
    * Builds one hole tool per axis and subtracts them from the targets (minus any excluded), keeping
@@ -579,6 +586,13 @@ export const HOLE_BUILTINS = {
             (query) => resolveFirst(call, model, oc, query)?.id ?? null,
           );
     if (identities.length !== axes.length) return call.fail("opHole needs one identity per axis.");
+    const atCorners = identities.filter(
+      (id) => id !== null && ofOutline(model.geometry, id),
+    ).length;
+    if (model.exact && atCorners > MAX_CORNERS)
+      return call.unsupported(
+        `These holes would also be drilled at ${atCorners} corners of the face their points are sketched on, as its outline is part of the sketch. That many aren't built locally. To drill only at the drawn points, pick them with qBodyType(..., BodyType.POINT). If the corners are meant, split them over several hole features.`,
+      );
     const solidBodies = (name: string) => {
       const query = field(name);
       if (query === undefined) return [];

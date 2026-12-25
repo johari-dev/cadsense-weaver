@@ -717,7 +717,7 @@ export const applyOperations = (
 
 /** What one saved step did, for naming it. */
 export type DraftStep =
-  | { readonly kind: "none" }
+  | { readonly kind: "none" | "looks" }
   | { readonly kind: "several"; readonly count: number }
   | { readonly kind: "add" | "delete" | "suppress" | "unsuppress" | "edit"; readonly name: string }
   | { readonly kind: "rename"; readonly from: string; readonly to: string }
@@ -755,6 +755,8 @@ export const draftStep = (
   before: Features,
   after: Features,
   values: ReadonlyArray<ValueChange> = [],
+  /** Of the names and colors of parts. */
+  areLooksSame = true,
 ): DraftStep => {
   const changed = new Map<OnshapeFeatureId, DraftStep>();
   const old = new Map(before.map((feature) => [feature.featureId, feature]));
@@ -774,6 +776,7 @@ export const draftStep = (
       );
     }
   }
+  if (!areLooksSame && changed.size + values.length === 0) return { kind: "looks" };
   const [value] = values;
   if (value !== undefined)
     return changed.size + values.length === 1 && value.to !== null

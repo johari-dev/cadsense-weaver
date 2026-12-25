@@ -160,6 +160,8 @@ export class CadViewerError extends Schema.TaggedError<CadViewerError>()("CadVie
     /** See `onLost`. */
     "lost",
     "disposed",
+    /** Nothing the viewer knows of. `detail` has the error. */
+    "unexpected",
   ]),
   detail: Schema.optionalKey(Schema.String),
 }) {
@@ -170,6 +172,12 @@ export class CadViewerError extends Schema.TaggedError<CadViewerError>()("CadVie
 }
 export const isCadViewerError = Schema.is(CadViewerError);
 export type CadViewerFailure = CadViewerError["reason"];
+
+/**
+ * Bubbles from the canvas when the user begins to turn or move the camera, or zooms, but not for a click.
+ * An event, because the canvas can be used while there is no `CadViewer` to ask.
+ */
+export const CAMERA_MOVED_BY_USER = "cadcameramovedbyuser";
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.

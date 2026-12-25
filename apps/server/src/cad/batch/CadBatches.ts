@@ -11,6 +11,8 @@ import {
   type CadMergeInput,
   CadOtherTabs,
   type CadPartStudioRef,
+  CadLooksCheck,
+  CadPartLook,
   CadPlaceablePart,
   CadPlacedCheck,
   CadPlacedId,
@@ -67,6 +69,7 @@ import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
+import { bodyFor, isAround } from "../models/partLooks.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { mayUse, readUses, usersOf } from "../variableUsers.ts";
@@ -158,6 +161,18 @@ const Robot = Schema.Struct({
   pieces: CadAssembly.fields.pieces,
 });
 const Corner = Schema.Array(Schema.Finite);
+const DrawnBody = Schema.Struct({
+  partId: Schema.String,
+  box: Schema.Struct({ min: Corner, max: Corner }),
+  part: Schema.NullOr(CadPlaceablePart),
+});
+const SentLook = Schema.Struct({
+  partId: Schema.String,
+  name: CadPartLook.fields.name,
+  color: CadPartLook.fields.color,
+  /** It was so before, so main having it says nothing about a merge. */
+  isAsBefore: Schema.Boolean,
+});
 const UnsureInsert = Schema.Struct({
   before: Schema.Array(Schema.String),
   parts: Schema.Array(Schema.Struct({ what: Schema.String, placedId: CadPlacedId })),
@@ -203,13 +218,7 @@ const SavedBatch = Schema.Struct({
     Schema.Struct({
       parts: Schema.Array(CadPlacedPart),
       /** The draft's bodies as they were here. Empty when none of them is placed. */
-      bodies: Schema.Array(
-        Schema.Struct({
-          partId: Schema.String,
-          box: Schema.Struct({ min: Corner, max: Corner }),
-          part: Schema.NullOr(CadPlaceablePart),
-        }),
-      ),
+      bodies: Schema.Array(DrawnBody),
       /** Whether the user saw the draft's parts as the draft makes them. */
       isWhole: Schema.Boolean,
       /** The assembly as the user knew it when they clicked Apply, and the version it was from. */
@@ -221,6 +230,24 @@ const SavedBatch = Schema.Struct({
       isSending: Schema.Boolean,
       /** By Onshape's id of every copy, on any branch, the part as it was sent. Found in main, they prove a merge. */
       inserted: Schema.Record(Schema.String, CadPlacedPart),
+    }),
+  ),
+  /** For the names and colors in `batch.plan.partLooks`. Absent when there are none. */
+  looks: Schema.optionalKey(
+    Schema.Struct({
+      /** The draft's bodies as they were here, to tell those of one feature apart. */
+      bodies: Schema.Array(DrawnBody),
+      /** They may be on this branch, whether Onshape answered or not. */
+      isSending: Schema.Boolean,
+      /** What each part had to be called and look like in main afterwards. */
+      sent: Schema.Array(SentLook),
+      /**
+       * Of the last checked branch, once applying has started over: somebody may have merged that one by hand.
+       * `isAll` when no name was missing on it.
+       */
+      earlier: Schema.optionalKey(
+        Schema.Struct({ sent: Schema.Array(SentLook), isAll: Schema.Boolean }),
+      ),
     }),
   ),
   /** Inserts of this batch and earlier ones that nobody heard back from. See `UnsureInsert`. */
@@ -276,6 +303,7 @@ const SavedBatch = Schema.Struct({
       assemblies: Schema.optionalKey(CadAssemblyCheck),
       alsoChanges: Schema.optionalKey(CadOtherTabs),
       placed: Schema.optionalKey(CadPlacedCheck),
+      looks: Schema.optionalKey(CadLooksCheck),
     }),
   ),
   /** Saved before a branch is created. If the answer is lost, the branch is looked up by name. */
@@ -445,13 +473,16 @@ const changedTables = (saved: SavedBatch) => {
 const hasOtherWork = ({ firstSeen }: SavedBatch, now: OnshapeMicroversionId) =>
   firstSeen !== undefined && firstSeen !== now;
 
+const hasAllLooks = ({ looks }: NonNullable<SavedBatch["checked"]>) =>
+  (looks?.missing ?? []).length === 0;
+
 /**
  * The same plan on a new branch, from main as it is by then. The old branch must not be merged. It is
  * kept with the version after our last write, so that cleaning up leaves it alone if anyone has changed
  * anything there since, in any tab. The check has only seen this Part Studio.
  */
 const startedOver = (saved: SavedBatch): SavedBatch => {
-  const { batch, versionAfter, retiredBranches, tables, places } = saved;
+  const { batch, versionAfter, retiredBranches, tables, places, looks, checked } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
   // When Onshape did not name it, one that cannot match, because something was written since.
   const microversionId = versionAfter ?? checkedAgainst;
@@ -472,6 +503,14 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
     start: null,
     ...(tables && { tables: { ...tables, start: null, isSent: false, checked: [] } }),
     ...(places && { places: { ...places, start: null, isSending: false } }),
+    ...(looks && {
+      looks: {
+        ...looks,
+        isSending: false,
+        sent: [],
+        ...(checked && { earlier: { sent: looks.sent, isAll: hasAllLooks(checked) } }),
+      },
+    }),
     movedRollbackBar: false,
     landedSteps: 0,
     answers: {},
@@ -818,8 +857,11 @@ const isFrom = ({ batch: { plan } }: SavedBatch, source: CadPartStudioRef) =>
   isSamePart(plan.source, source) && plan.source.microversionId === source.microversionId;
 
 /** Weaver sent a merge, or the branch holds new features and someone may have merged it by hand. */
-const mayBeMerged = ({ createdFeatureIds, mergeSentAt, places }: SavedBatch) =>
-  mergeSentAt !== null || createdFeatureIds.length > 0 || insertedIn(places).length > 0;
+const mayBeMerged = ({ createdFeatureIds, mergeSentAt, places, looks }: SavedBatch) =>
+  mergeSentAt !== null ||
+  createdFeatureIds.length > 0 ||
+  insertedIn(places).length > 0 ||
+  (looks?.sent.length ?? 0) > 0;
 
 /** What this batch and those before it made of the draft's own features. */
 const newIdsOf = ({
@@ -856,13 +898,27 @@ const isShownIn = (saved: SavedBatch, main: Features) => {
 const isAllInMain = (saved: SavedBatch, main: Features) =>
   saved.checked !== null && holdsPlan(planIn(saved, main));
 
+/** For a merge that main has: until somebody has looked, its parts may lack what they were sent. */
+const looksInDoubt = ({ batch: { plan } }: SavedBatch) =>
+  (plan.partLooks ?? []).length > 0 ? ({ lacksLooks: true } as const) : {};
+
+/** Whether a part is called and looks as it was sent. */
+const hasLook = (parts: ReadonlyArray<BatchOnshape.OnshapePart>, look: typeof SentLook.Type) => {
+  const part = parts.find(({ partId }) => partId === look.partId);
+  return (
+    part !== undefined &&
+    (look.name === undefined || look.name === part.name) &&
+    (look.color === undefined || sameJson(look.color, part.color))
+  );
+};
+
 /** Which of the copies this batch made are on main's assembly. `unclear` when it could not be read. */
 type PlacedInMain = ReadonlyMap<string, CadPlacedPart> | "unclear";
 
 /**
  * Whether a merge whose answer was lost did land. Ids Onshape made for this batch reach main no other
  * way. Without any, main must hold the whole result; less than that proves nothing. `unclear` when all
- * that is missing is a look at the draft's values, or at the sketch references it changed.
+ * that is missing is a look at the draft's values, its parts' names, or the sketch references it changed.
  */
 const didLand = (
   saved: SavedBatch,
@@ -875,7 +931,9 @@ const didLand = (
   if (saved.start === null || saved.checked === null) return false;
   // A branch that differs from its start by ids alone, or not at all, leaves nothing to recognize.
   const isChanged =
-    changedTables(saved).length > 0 || !sameFeaturesButForIds(saved.start, saved.checked.features);
+    changedTables(saved).length > 0 ||
+    saved.looks?.sent.some(({ isAsBefore }) => !isAsBefore) === true ||
+    !sameFeaturesButForIds(saved.start, saved.checked.features);
   if (!isChanged || hasValues === false || !isAllInMain(saved, main)) return false;
   return hasValues === "unclear" ? hasValues : isShownIn(saved, main);
 };
@@ -1391,7 +1449,8 @@ const make = Effect.gen(function* () {
       // without an answer the panel says it could not check. The wait takes no time from the shape.
       // What made each face also tells which part a placed one is.
       const isPlacing = places?.parts.some(({ part }) => part._tag === "draft") ?? false;
-      const asked = isPlacing ? features : addedHoles(batch);
+      const isNaming = batch.plan.partLooks !== undefined;
+      const asked = isPlacing || isNaming ? features : addedHoles(batch);
       const faceMakers =
         asked.length === 0
           ? null
@@ -1625,7 +1684,7 @@ const make = Effect.gen(function* () {
     if (microversionId !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
     if (presentIn(start, places.inserted).size > 0) {
       const merged = { mergedInto: null, microversionId, unchecked: true };
-      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
       return false;
     }
     const sent = [...presentIn(start, earlierPlaces).values()];
@@ -1696,7 +1755,10 @@ const make = Effect.gen(function* () {
         if (versionId === null) {
           const known =
             listed.get(elementId) ??
-            (yield* job.onshape.partIds(microversionId, elementId).pipe(rejected("check")));
+            (yield* job.onshape.parts(microversionId, elementId).pipe(
+              Effect.map((parts) => parts.map(({ partId }) => partId)),
+              rejected("check"),
+            ));
           listed.set(elementId, known);
           if (documentId !== source.documentId || !known.includes(part.partId))
             return yield* stopped("placed-part-gone", null, name);
@@ -1712,6 +1774,114 @@ const make = Effect.gen(function* () {
         return { source: from, partId, place, isAsDrawn };
       }),
     );
+  });
+
+  /**
+   * Names and colors the branch's parts, once their features are checked. One that Onshape does not have,
+   * or that could not be told apart, is left out and said: a wrong name would be worse than none. Null when
+   * there is nothing to name. Cut off after the first save, applying starts over on a new branch.
+   */
+  const sendLooks = Effect.fn("CadBatches.sendLooks")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    { microversionId, now, modelId }: PlacesOn,
+  ) {
+    const { looks, batch } = job.saved;
+    const { partLooks = [], operations, source } = batch.plan;
+    if (looks === undefined || partLooks.length === 0) return null;
+    const inOnshape =
+      modelId === null
+        ? []
+        : yield* placedSends.bodiesIn({ modelId, buildOrder: idsOf(now.features) });
+    const parts = yield* job.onshape
+      .parts(microversionId, source.elementId)
+      .pipe(rejected("check"));
+    const partIdOf = (look: CadPartLook) => {
+      const { madeBy, nth } = look;
+      if (looks.bodies.length > 0) {
+        // Another body can have its number by now.
+        const here = bodyFor(look, looks.bodies);
+        if (here === null) return null;
+        const wanted = { _tag: "draft", madeBy, nth, since: 0 } as const;
+        const body = findBody(wanted, looks.bodies, inOnshape, batch.featureIds);
+        if (!("partId" in body)) return null;
+        // The feature's only one there can be another one too, after somebody's change in main.
+        const there = inOnshape.find(({ partId }) => partId === body.partId);
+        const isIt = there && isAround(there.box, here.box) && isAround(there.box, look.given);
+        return isIt ? body.partId : null;
+      }
+      // This computer has no shape to compare with, so Onshape's has to do.
+      const there = bodyFor({ ...look, madeBy: batch.featureIds[madeBy] ?? madeBy }, inOnshape);
+      return there?.partId ?? null;
+    };
+    const found = partLooks.flatMap((wanted) => {
+      const { madeBy, nth, given: _, ...look } = wanted;
+      const id = partIdOf(wanted);
+      const part = parts.find(({ partId }) => partId === id);
+      if (part === undefined || !BatchOnshape.isPartId(part.partId)) return [];
+      const sent = { partId: part.partId, ...look };
+      const isAsBefore = hasLook(parts, { ...sent, isAsBefore: false });
+      return [{ madeBy, nth, part, sent: { ...sent, isAsBefore } }];
+    });
+    const isFound = ({ madeBy, nth }: CadPartLook) =>
+      found.some((one) => one.madeBy === madeBy && one.nth === nth);
+    const nameOf = new Map(job.saved.workingFeatures.map((one) => [one.featureId, one.name]));
+    const check = {
+      count: found.length,
+      missing: partLooks.flatMap((look) =>
+        isFound(look)
+          ? []
+          : {
+              madeBy: look.madeBy,
+              nth: look.nth,
+              name: look.name ?? nameOf.get(look.madeBy) ?? look.madeBy,
+            },
+      ),
+    };
+    const news = found.filter(({ sent }) => !sent.isAsBefore);
+    const sent = found.map((one) => one.sent);
+    if (news.length === 0) {
+      yield* job.set({ ...job.saved, looks: { ...looks, sent } });
+      return { microversionId, modelId, looks: check };
+    }
+    if ((yield* job.onshape.microversion(branchId).pipe(rejected("check"))) !== microversionId)
+      return yield* stopped("branch-changed");
+    // Not `checking`, because then every change is on the branch.
+    const applying = { _tag: "applying", appliedOperations: operations.length } as const;
+    yield* job.set({
+      ...withState(job.saved, applying),
+      looks: { ...looks, isSending: true, sent },
+    });
+    for (const { part, sent: look } of news)
+      yield* job.onshape.setLook(branchId, part, look).pipe(rejected("look"));
+    yield* job.setState({ _tag: "checking" });
+    // One entry for each call, on the version before them, or somebody else has worked there meanwhile.
+    const history = yield* job.onshape.history(branchId).pipe(rejected("check"));
+    const own = history.slice(0, news.length);
+    if (own.length < news.length || own.at(-1)?.before !== microversionId)
+      return yield* stopped("branch-changed");
+    const [{ microversionId: after }] = history;
+    yield* job.set({
+      ...own.toReversed().reduce((saved, one) => wrote(saved, one.microversionId), job.saved),
+      firstSeen: after,
+    });
+    const named = yield* job.onshape.parts(after, source.elementId).pipe(rejected("check"));
+    if (!sent.every((look) => hasLook(named, look))) return yield* stopped("unexpected-result");
+    // What the user looks at before they merge has them too. A shape is worth having, not worth failing for.
+    const shown = yield* models
+      .lookBatch({
+        threadId: job.threadId,
+        batchId: batch.batchId,
+        looks: new Map(sent.map((look) => [look.partId, look])),
+      })
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not name the parts of a batch's shape", { error }).pipe(
+            Effect.as(modelId),
+          ),
+        ),
+      );
+    return { microversionId: after, modelId: shown, looks: check };
   });
 
   /** The branch with everything else on it, checked, and the model of its shape. */
@@ -1838,8 +2008,15 @@ const make = Effect.gen(function* () {
     const warnings = [...doubts, ...others.values()];
     const alsoChanges = yield* checkOthers(job, branchId, microversionId);
     const modelId = yield* saveShape(job, branchId, microversionId, now.features);
-    const inserted = yield* sendPlaces(job, branchId, { microversionId, now, modelId });
-    const checkedVersion = inserted?.microversionId ?? microversionId;
+    // First, because a copy on the assembly is called after its part.
+    const named = yield* sendLooks(job, branchId, { microversionId, now, modelId });
+    const namedVersion = named?.microversionId ?? microversionId;
+    const inserted = yield* sendPlaces(job, branchId, {
+      microversionId: namedVersion,
+      now,
+      modelId: named === null ? modelId : named.modelId,
+    });
+    const checkedVersion = inserted?.microversionId ?? namedVersion;
     const { accountId, batch } = job.saved;
     // After the shape, because a refusal can stop every later read, and the shape matters more.
     const assemblies = yield* checkAssemblies({
@@ -1856,6 +2033,7 @@ const make = Effect.gen(function* () {
       ...(hasNews && { assemblies }),
       ...(alsoChanges && { alsoChanges }),
       ...(inserted && { placed: inserted.placed }),
+      ...(named && { looks: named.looks }),
     };
     yield* job.set({
       ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
@@ -1896,6 +2074,7 @@ const make = Effect.gen(function* () {
         mergedInto: null,
         microversionId: now.microversionId,
         unchecked: true,
+        ...looksInDoubt(job.saved),
       });
       return null;
     }
@@ -2012,6 +2191,31 @@ const make = Effect.gen(function* () {
           ),
         );
 
+  /** Whether main's parts are called and look as they were sent. `unclear` as for the values. */
+  const hasLooksInMain = Effect.fn("CadBatches.hasLooksInMain")(function* (
+    job: Job,
+    { microversionId }: Pick<BatchOnshape.BranchFeatures, "microversionId">,
+    /** Onshape has answered the user's merge, and that had said which names would be left out. */
+    isAnswered: boolean,
+  ): Effect.fn.Return<boolean | "unclear"> {
+    const { batch, checked, looks } = job.saved;
+    if ((batch.plan.partLooks ?? []).length === 0) return true;
+    // Before a check nobody knows which of them the branch has.
+    const onBranch =
+      checked === null ? looks?.earlier : { sent: looks?.sent ?? [], isAll: hasAllLooks(checked) };
+    if (onBranch === undefined || !(onBranch.isAll || isAnswered)) return false;
+    const { sent } = onBranch;
+    if (sent.length === 0) return true;
+    return yield* job.onshape.parts(microversionId, batch.plan.source.elementId).pipe(
+      Effect.map((parts) => sent.every((look) => hasLook(parts, look))),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not look at the parts' names in main", { error }).pipe(
+          Effect.as("unclear" as const),
+        ),
+      ),
+    );
+  });
+
   /** Which of this batch's copies main's assembly has. `unclear` as for the values. */
   const placedInMain = (job: Job): Effect.Effect<PlacedInMain> => {
     const { placed } = job.saved.batch.plan;
@@ -2032,7 +2236,8 @@ const make = Effect.gen(function* () {
 
   /** From wherever the saved batch stands to `ready-to-merge`, or a reason why not. */
   const applyBatch = Effect.fn("CadBatches.applyBatch")(function* (job: Job, wait: number) {
-    if (job.saved.places?.isSending) yield* job.set(startedOver(job.saved));
+    if (job.saved.places?.isSending || job.saved.looks?.isSending)
+      yield* job.set(startedOver(job.saved));
     if (job.saved.start !== null && job.saved.firstSeen === undefined) {
       const isAllSent = !hasStepsLeft(job.saved);
       // Then only the last move of the bar can still be on its way.
@@ -2136,12 +2341,15 @@ const make = Effect.gen(function* () {
       unchecked: result.unchecked || main.microversionId !== result.microversionId,
     };
     if (!main.isRolledToEnd) {
-      yield* job.setState({ _tag: "merged-unverified", ...merged });
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
       return false;
     }
     // What Onshape does not show may still be missing.
-    if ((yield* hasValuesInMain(job)) !== true) {
-      yield* job.setState({ _tag: "merged-unverified", ...merged });
+    // Also when somebody may have renamed one since: main takes the draft's place, and nobody else has them.
+    const hasLooks = yield* hasLooksInMain(job, main, result.mergedInto !== null);
+    if ((yield* hasValuesInMain(job)) !== true || hasLooks !== true) {
+      const lacks = hasLooks === true ? {} : looksInDoubt(job.saved);
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...lacks });
       return false;
     }
     const { placed } = job.saved.batch.plan;
@@ -2277,7 +2485,7 @@ const make = Effect.gen(function* () {
       microversionId,
       unchecked: mergedInto !== batch.checkedAgainst || mergedFrom !== checked?.microversionId,
     };
-    yield* job.setState({ _tag: "merged-unverified", ...result });
+    yield* job.setState({ _tag: "merged-unverified", ...result, ...looksInDoubt(job.saved) });
     const main = yield* job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked);
     return yield* finishMerge(job, main, result);
   });
@@ -2307,7 +2515,11 @@ const make = Effect.gen(function* () {
     if (mergeSentAt !== null && now !== mergeSentAt) yield* rememberDoubt(job);
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
-      const hasValues = yield* hasValuesInMain(job);
+      const [values, looks] = [
+        yield* hasValuesInMain(job),
+        yield* hasLooksInMain(job, main, false),
+      ];
+      const hasValues = values === true ? looks : looks === false ? false : values;
       const placed = yield* placedInMain(job);
       // Main may have had the features and the values one after the other, and never together.
       const isOneVersion =
@@ -2333,13 +2545,14 @@ const make = Effect.gen(function* () {
       }
     }
     if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
-      const { problems = [], assemblies, alsoChanges, placed } = checked ?? {};
+      const { problems = [], assemblies, alsoChanges, placed, looks } = checked ?? {};
       yield* job.setState({
         _tag: "ready-to-merge",
         problems,
         ...(assemblies === undefined ? {} : { assemblies }),
         ...(alsoChanges === undefined ? {} : { alsoChanges }),
         ...(placed === undefined ? {} : { placed }),
+        ...(looks === undefined ? {} : { looks }),
       });
     }
     return { mayRefresh: false, isUnknown: hasMoved };
@@ -2661,14 +2874,18 @@ const make = Effect.gen(function* () {
       const operations = yield* Effect.fromResult(
         diffFeatures(now.baseFeatures, now.workingFeatures),
       );
-      const { variableChanges, variableStudios } = now;
+      const { variableChanges, variableStudios, partLooks = [] } = now;
       if (previous !== null) yield* noteNewIds(threadId, previous);
       const taken =
         placing && (yield* placedSends.take({ threadId, ...placing, draftRevision: now.revision }));
 
       const count = taken?.parts.length ?? 0;
-      if (operations.length === 0 && variableChanges.length === 0 && count === 0)
-        return yield* requestError("nothing-to-apply");
+      const bodies =
+        partLooks.length === 0
+          ? null
+          : yield* placedSends.draftBodies({ threadId, draftRevision: now.revision });
+      const isEmpty = operations.length + variableChanges.length + partLooks.length + count === 0;
+      if (isEmpty) return yield* requestError("nothing-to-apply");
       const base = variableStudios.filter((table) =>
         variableChanges.some(({ elementId }) => elementId === table.elementId),
       );
@@ -2681,6 +2898,7 @@ const make = Effect.gen(function* () {
             draftRevision: now.revision,
             operations,
             ...(variableChanges.length > 0 && { variableChanges }),
+            ...(partLooks.length > 0 && { partLooks }),
             ...(taken && count > 0 && { placed: { ...placing, assembly: taken.assembly, count } }),
           },
           state: { _tag: "draft" },
@@ -2697,6 +2915,7 @@ const make = Effect.gen(function* () {
         historySince: now.historySince,
         start: null,
         ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
+        ...(bodies && { looks: { bodies, isSending: false, sent: [] } }),
         ...(taken &&
           count > 0 && {
             places: {

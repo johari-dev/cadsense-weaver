@@ -8,14 +8,15 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, userEvent } from "vite-plus/test/browser";
 
 import { createCadViewer } from "./cadViewer";
-import type {
-  CadCamera,
-  CadHintVolume,
-  CadMeasurement,
-  CadPick,
-  CadSpot,
-  CadViewer,
-  Vec3,
+import {
+  CAMERA_MOVED_BY_USER,
+  type CadCamera,
+  type CadHintVolume,
+  type CadMeasurement,
+  type CadPick,
+  type CadSpot,
+  type CadViewer,
+  type Vec3,
 } from "./cadViewerTypes";
 
 // oxlint-disable-next-line t3code/no-test-timeout-or-unreasoned-skip -- CI draws in software, where a test that draws and clicks several views took over 15 s. What it checks through `until` still has 10 s.
@@ -1879,6 +1880,26 @@ it("fits and picks the model where its parts are now, also after a capture while
   expect(viewer.model()?.max[0]).toBeCloseTo(0.02, 6);
 });
 
+it("tells when the user moves the camera, and takes no click or view of the app for that", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const moved = vi.fn<() => void>();
+  viewer.canvas.parentElement!.addEventListener(CAMERA_MOVED_BY_USER, moved);
+  await click(viewer, 200, 150);
+  viewer.setView("front");
+  const wheel = (deltaX: number, deltaY: number) =>
+    viewer.canvas.dispatchEvent(new WheelEvent("wheel", { deltaX, deltaY, cancelable: true }));
+  wheel(100, 0);
+  expect(moved).not.toHaveBeenCalled();
+  await userEvent.dragAndDrop(viewer.canvas, viewer.canvas, {
+    sourcePosition: { x: 200, y: 150 },
+    targetPosition: { x: 260, y: 170 },
+  });
+  expect(moved).toHaveBeenCalledTimes(1);
+  wheel(0, 100);
+  expect(moved).toHaveBeenCalledTimes(2);
+});
+
 it("zooms out, never in, once a part is far from where the file has it or back there", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
@@ -2726,11 +2747,28 @@ it("says why a call failed instead of leaving it open", async () => {
     file.slice(0, -40),
   ])
     await expect(viewer.load("broken", bytes)).rejects.toMatchObject({ reason: "invalid-model" });
+  // Only the upload notices that a mesh lacks its points, and nobody expected that.
+  const odd = new Uint8Array(file.slice(0));
+  const name = new TextDecoder("latin1").decode(odd).indexOf('"positions"');
+  expect(name).toBeGreaterThan(0);
+  odd[name + 1] = 113;
+  await expect(viewer.load("broken", odd.buffer)).rejects.toMatchObject({ reason: "unexpected" });
   await expect(viewer.show("broken", null)).rejects.toMatchObject({ reason: "not-loaded" });
   const pending = viewer.load("cubes", file);
   viewer.dispose();
   await expect(pending).rejects.toMatchObject({ reason: "disposed" });
   await expect(viewer.capture()).rejects.toMatchObject({ reason: "disposed" });
+});
+
+it("blames the graphics only for what they did when it cannot start", async () => {
+  // It arrives in the worker like a canvas, and nobody expected that it has no `getContext`.
+  using _canvas = vi
+    .spyOn(HTMLCanvasElement.prototype, "transferControlToOffscreen")
+    .mockReturnValue(new MessageChannel().port1 as never);
+  using opened = open();
+  await expect(opened.viewer.load("cubes", cubes(THREE_CUBES))).rejects.toMatchObject({
+    reason: "unexpected",
+  });
 });
 
 it("draws at its size in a popped-out window while the main window draws nothing", async () => {

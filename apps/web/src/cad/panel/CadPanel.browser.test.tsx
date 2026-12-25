@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CadBatchId,
+  type CadDraft,
   type CadBatchFailure,
   type CadBatchState,
   CAD_WS_METHODS,
@@ -43,12 +44,14 @@ import {
   answerRpc,
   ENVIRONMENT_ID,
   installFakeEnvironment,
+  noteAgent,
   streamReply,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
-import type { CadViewer } from "../viewer/cadViewerTypes";
+import { CadServerLostError } from "../store/downloadModel";
+import { type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
 import {
   type CadEditSlotProps,
   type CadModelPhase,
@@ -65,7 +68,9 @@ import {
 vi.setConfig({ testTimeout: 60_000 });
 
 /** How far the stand-in for the viewer has come. */
-const usePhase = create<{ readonly phase: CadModelPhase }>(() => ({ phase: "live" }));
+const usePhase = create<{ readonly phase: CadModelPhase; readonly error?: unknown }>(() => ({
+  phase: "live",
+}));
 
 const renders: Array<string> = [];
 
@@ -75,7 +80,7 @@ const viewer = { boundsOf: () => Promise.resolve(null) } as Partial<CadViewer> a
 /** Stands where the viewer will be: a plate that says which version it shows. */
 function StandInModel({ source, facts, children }: CadModelSlotProps) {
   renders.push(source._tag);
-  const { phase } = usePhase();
+  const { phase, error } = usePhase();
   const drawn = phase === "live" || phase === "still";
   return (
     <>
@@ -104,6 +109,7 @@ function StandInModel({ source, facts, children }: CadModelSlotProps) {
         phase,
         phase === "live" ? viewer : null,
         phase === "live" || phase === "still" ? facts : null,
+        phase === "failed" ? { error, retry: () => usePhase.setState({ phase: "live" }) } : null,
       )}
     </>
   );
@@ -120,7 +126,7 @@ const StandInEditLayer = ({ readOnly, notes, toolbar }: CadEditSlotProps) => (
 
 /** The panel as it ships, with the stand-in in the viewer's slot. */
 function fillSlots(): Disposable {
-  usePhase.setState({ phase: "live" });
+  usePhase.setState({ phase: "live", error: undefined });
   const shipped = { ...cadPanelSlots };
   Object.assign(cadPanelSlots, {
     Model: StandInModel,
@@ -537,6 +543,7 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
     show: {},
     phase: "failed",
     says: "The model could not be shown. Your draft is safe.",
+    next: "Try again",
   },
   {
     name: "viewing",
@@ -668,7 +675,8 @@ const LINK = "https://cad.onshape.com/documents/1/w/2/e/3";
 const linkField = page.getByRole("textbox", { name: "Onshape Part Studio link" });
 
 it("starts a part signed in or not", async () => {
-  using _environment = installFakeEnvironment([thread]);
+  const sideChat = { ...threadWithHistory("thread-aside", 1), sideChatOf: thread.id };
+  using _environment = installFakeEnvironment([thread, sideChat]);
   using _slots = fillSlots();
   using cad = installFakeCad({ session: { _tag: "signed-out" } });
   await using _app = await openPanel(WIDE);
@@ -695,6 +703,62 @@ it("starts a part signed in or not", async () => {
   await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
   await expect.element(button("Sign in to Onshape")).not.toBeInTheDocument();
   await page.screenshot({ path: "__screenshots__/cad-panel/new-part-empty.png" });
+
+  // It has been told already, and would only wonder about a second request.
+  await act(() => noteAgent(thread.id, "running"));
+  await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+  await expect.element(page.getByText(/Nothing built yet/)).not.toBeInTheDocument();
+  await page.screenshot({ path: "__screenshots__/cad-panel/new-part-agent-working.png" });
+  for (const other of ["user_input", "command", "queued"] as const) {
+    await act(() => noteAgent(thread.id, other));
+    await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
+    await act(() => noteAgent(thread.id, "running"));
+    await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+  }
+  // A side chat at work changes nothing, until the user has to answer there.
+  await act(() => noteAgent(sideChat.id, "running"));
+  await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+  await act(() => noteAgent(sideChat.id, "command"));
+  await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
+  await act(() => noteAgent(sideChat.id, "running"));
+  await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
+});
+
+const WHY_NOT_SHOWN = [
+  [new CadViewerError({ reason: "unsupported" }), /3D graphics \(WebGL 2\) did not work/],
+  [new CadViewerError({ reason: "invalid-model" }), /Weaver could not read its file\./],
+  [new CadViewerError({ reason: "out-of-memory" }), /does not have enough free memory/],
+  [new CadViewerError({ reason: "lost" }), /The 3D graphics stopped more than once\./],
+  [new CadServerLostError(), /Loading it broke off several times\./],
+  [new CadRequestError({ reason: "storage-failed" }), /could not read or save the local copy/],
+] as const;
+
+it("says why the model could not be shown, and shows it again on request", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({ session: signedIn, draft });
+  await using _app = await openPanel(WIDE);
+  const note = page.getByRole("alert").filter({ hasText: "The model could not be shown." });
+  for (const [error, says] of WHY_NOT_SHOWN) {
+    await act(() => usePhase.setState({ phase: "failed", error }));
+    await expect.element(note).toMatchTextContent(says);
+    await expect.element(note).toMatchTextContent(/Your draft is safe\.$/);
+  }
+  await page.screenshot({ path: "__screenshots__/cad-panel/model-failed-why.png" });
+  // Nobody knows what this one means, so nothing is made up.
+  for (const error of [new Error("A bug."), new CadViewerError({ reason: "unexpected" })]) {
+    await act(() => usePhase.setState({ error }));
+    await expect
+      .element(note)
+      .toHaveTextContent("The model could not be shown. Your draft is safe.");
+  }
+
+  button("Try again").element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(note).not.toBeInTheDocument();
+  await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
+  expect(document.activeElement).not.toBe(document.body);
+  expect(cad.calls).toEqual([]);
 });
 
 it("sends a new part to the link the user gives, as it is on screen then", async () => {
@@ -1891,4 +1955,70 @@ it("does not call a merge failed when only its answer was lost", async () => {
 
   await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
   await expect.element(page.getByText("This cannot be cancelled.")).toBeVisible();
+});
+
+it("lists, counts and sends names and colors of parts, and says which one goes to none", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+  const color = [110, 115, 120] as const;
+  const partLooks: CadDraft["partLooks"] = [
+    { madeBy: OnshapeFeatureId.make("plate"), nth: 0, name: "Side plate", color, given },
+    { madeBy: OnshapeFeatureId.make("bore"), nth: 0, color: [1, 2, 3], given },
+  ];
+  const looked = { ...draftOf([], 903), partLooks };
+  using cad = installFakeCad({ session: signedIn, draft: looked });
+  await using _app = await openPanel(WIDE);
+  await button("2 changes").click();
+  const changes = page.getByRole("list", { name: "Changes" });
+  await expect.element(changes.getByText("Side plate")).toBeVisible();
+  await expect.element(changes.getByText("New name and color")).toBeVisible();
+  // One without a name of its own goes by the feature that makes it.
+  await expect.element(changes.getByText("Bearing bore")).toBeVisible();
+  await expect.element(changes.getByText("New color")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/names-and-colors.png" });
+  await button("Apply").click();
+  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "apply" }]));
+
+  const { plan } = batchOf({ _tag: "checking" });
+  const lost = { madeBy: OnshapeFeatureId.make("bore"), nth: 0, name: "Bearing bore" };
+  const looks = { count: 1, missing: [lost] };
+  const ready = batchOf(
+    { _tag: "ready-to-merge", problems: [], looks },
+    {
+      batchId: CadBatchId.make("batch-names"),
+      plan: { ...plan, draftRevision: 903, operations: [], partLooks },
+    },
+  );
+  await act(() => cad.set({ batch: ready }));
+  await expect.element(page.getByText(/could not tell which: Bearing bore\./)).toBeVisible();
+  await button("Merge 1 change").click();
+  const question = page.getByRole("alertdialog");
+  await expect.element(question.getByText("Side plate")).toBeVisible();
+  await expect.element(question.getByText("Bearing bore")).not.toBeInTheDocument();
+  await question.getByRole("button", { name: "Cancel" }).click();
+
+  // The merge left one behind. Whoever syncs then has to know that it goes from the draft as well.
+  const unverified = { _tag: "merged-unverified", ...merge, lacksLooks: true } as const;
+  await act(() => cad.set({ batch: { ...ready, state: unverified } }));
+  await expect.element(page.getByText(/has not seen every name and color/)).toBeVisible();
+  await button("Sync").click();
+  await expect
+    .element(question.getByText(/Your draft still has it, and syncing drops it\./))
+    .toBeVisible();
+});
+
+// At the end, because after two losses in a row the app waits before it connects again, and a click
+// in a scenario after this one would come too soon.
+it("does not say that the agent works while nobody knows", async () => {
+  using _environment = installFakeEnvironment([{ ...thread, agent: "running" }]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({ session: signedIn, draft: newPart(11, []) });
+  usePhase.setState({ phase: "empty" });
+  await using _app = await openPanel(WIDE);
+  const working = page.getByText(/^The agent is working\./);
+  await expect.element(working).toBeVisible();
+  socket.drop();
+  await expect.element(working).not.toBeInTheDocument();
+  await expect.element(working).toBeVisible();
 });

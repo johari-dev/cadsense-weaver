@@ -1,4 +1,4 @@
-import type { CadOperation, CadPlan, OnshapeFeature } from "@t3tools/contracts";
+import type { CadOperation, CadPartLook, CadPlan, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -63,7 +63,27 @@ export const fieldLabel = (field: string) =>
 export const changeCount = ({
   operations,
   variableChanges = [],
-}: Pick<CadPlan, "operations" | "variableChanges">) => operations.length + variableChanges.length;
+  partLooks = [],
+}: Pick<CadPlan, "operations" | "variableChanges" | "partLooks">) =>
+  operations.length + variableChanges.length + partLooks.length;
+
+export interface LookChange extends CadPartLook {
+  /** It was given before, and is not in the draft now. */
+  readonly isGone?: true;
+}
+/** What became of the names and colors since `before`. */
+export const changedLooks = (
+  now: ReadonlyArray<CadPartLook> = [],
+  before: ReadonlyArray<CadPartLook> = [],
+): ReadonlyArray<LookChange> => {
+  const isIn = (looks: ReadonlyArray<CadPartLook>, look: CadPartLook) =>
+    looks.some((one) => Equal.equals(one, look));
+  const news = now.filter((look) => !isIn(before, look));
+  const gone = before.filter(
+    ({ madeBy, nth }) => !now.some((one) => one.madeBy === madeBy && one.nth === nth),
+  );
+  return [...news, ...gone.map((look) => ({ ...look, isGone: true }) as const)];
+};
 
 export interface CadChange {
   readonly featureId: string;
