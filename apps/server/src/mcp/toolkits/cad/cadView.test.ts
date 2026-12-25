@@ -41,7 +41,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import { importParts } from "./localCopies.testkit.ts";
+import { importParts, type TestTable } from "./localCopies.testkit.ts";
 import { plate, plateIds } from "./plate.testkit.ts";
 
 // Every call goes through the MCP server's HTTP route with an issued credential, and the drafts are the
@@ -53,6 +53,18 @@ const empty = ThreadId.make("thread-without-a-part");
 const CHECKED = OnshapeMicroversionId.make("c".repeat(24));
 const EARLIER = OnshapeMicroversionId.make("e".repeat(24));
 const batchId = CadBatchId.make("batch-1");
+
+const SIZES = OnshapeElementId.make("f".repeat(24));
+const sizes = (values: Readonly<Record<string, string>>): TestTable => ({
+  variableStudioReference: { referenceElementId: SIZES },
+  variables: Object.entries(values).map(([name, expression]) => ({
+    type: "LENGTH",
+    name,
+    value: "0.08 m",
+    expression,
+    description: "",
+  })),
+});
 
 const layerSessions = McpSessionRegistry.layer.pipe(
   Layer.provide(
@@ -75,12 +87,17 @@ interface View {
   readonly screenshot: { readonly mimeType: string; readonly width: number };
 }
 
-const connect = Effect.fn("connect")(function* (threadId = mine) {
+const connect = Effect.fn("connect")(function* (
+  threadId = mine,
+  tables: ReadonlyArray<TestTable> = [],
+  features: ReadonlyArray<object> = plate,
+) {
   const copies = yield* importParts(
     new Map([
-      [mine, plate],
+      [mine, features],
       [other, plate],
     ]),
+    tables,
   );
   const draft = copies.mirror.readDraft({ threadId: mine });
   const synced = (yield* draft).manifest?.source.microversionId ?? null;
@@ -97,6 +114,10 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
       CadLocalError
     >,
     rebuilds: 0,
+    /** The same for a milestone, given the draft it was. */
+    rebuildMilestone: (_draft: CadDraft): Effect.Effect<CadLocalResult, CadLocalError> =>
+      Effect.die("Looking at the draft rebuilds no milestone."),
+    milestonesBuilt: [] as Array<string>,
     rebuiltRevision: -1,
     /** Why saved working files were refused. */
     problem: null as string | null,
@@ -159,7 +180,13 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
           }),
           Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
             watch: () => Stream.never,
-            rebuildMilestone: () => Effect.die("Looking shows the draft, never a milestone."),
+            rebuildMilestone: (input) =>
+              Effect.andThen(
+                Effect.sync(() => world.milestonesBuilt.push(input.milestoneId)),
+                Effect.flatMap(copies.mirror.milestoneDraft(input), (read) =>
+                  world.rebuildMilestone(read.draft),
+                ),
+              ),
             rebuild: () =>
               Effect.suspend(() => {
                 world.rebuilds += 1;
@@ -260,6 +287,23 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
         };
       }),
     edit: (...operations: ReadonlyArray<CadOperation>) => copies.editAsUser(mine, operations),
+    /** The user sets values in Variable Studios, and takes back the others. */
+    setValues: Effect.fn("setValues")(function* (values: Readonly<Record<string, string>>) {
+      const { revision } = yield* draft;
+      const variableChanges = Object.entries(values).map(([name, expression]) => ({
+        elementId: SIZES,
+        name,
+        expression,
+      }));
+      const input = { threadId: mine, revision, operations: [], variableChanges };
+      yield* copies.mirror.updateDraft(input, "user");
+    }),
+    syncFeatures: (features: unknown) => copies.syncFeatures(mine, features),
+    syncTables: (changed: ReadonlyArray<TestTable>) => copies.syncTables(mine, changed),
+    keep: Effect.fn("keep")(function* (name: string, threadId = mine) {
+      const { revision } = yield* copies.mirror.readDraft({ threadId });
+      return yield* copies.mirror.saveMilestone({ threadId, revision, name }, "agent");
+    }),
     startPart: copies.mirror.startPart({ threadId: mine }, "user"),
   };
 });
@@ -914,5 +958,261 @@ live("tells a thread without a Part Studio what to do", () =>
     const result = yield* call();
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("Only the user can import one");
+  }),
+);
+
+// Milestones, by the failures 34 to 44 in the lane's list.
+
+const asKept = (draft: CadDraft) =>
+  Effect.succeed(rebuilt(draft, undefined, { modelId: `milestone at ${draft.revision}` }));
+
+live("shows a milestone as what it is, and says what changed in the draft since", () =>
+  Effect.gen(function* () {
+    const { look, edit, draft, world, keep } = yield* connect();
+    yield* edit(resize("7 mm"));
+    const { revision } = yield* draft;
+    yield* keep("Thick plate");
+    world.rebuildMilestone = asKept;
+    const same = yield* look({ milestone: "Thick plate" });
+    expect(same.notes).toEqual([
+      `The draft, now at revision ${revision}, has the same features and sizes.`,
+    ]);
+
+    yield* edit(resize("9 mm"), remove(plateIds.group));
+    const view = yield* look({ milestone: " Thick plate " });
+    expect(view.modelId).toBe(`milestone at ${revision}`);
+    expect(view.draftRevision).toBe(revision);
+    for (const text of [view.shape, view.caption]) {
+      expect(text).toMatch(/^MILESTONE "Thick plate", saved .*not the draft as it is now/);
+      expect(text).toContain("ONSHAPE HAS NOT CHECKED IT");
+    }
+    expect(view.caption).toContain("Every change in the milestone is in this picture.");
+    // From the milestone's 7 mm, not from the 6 mm in Onshape.
+    const { notes } = view;
+    expect(notes).toEqual([expect.stringMatching(/^Changed in the draft since.*Edited "Plate"/)]);
+    expect(notes[0]).toMatch(/7 mm.*9 mm/);
+    expect(notes[0]).toContain('Deleted "Group"');
+    expect(notes[0]).not.toContain("6 mm");
+    // Blue would say that these changed since.
+    expect(view.request.highlight).toEqual([]);
+    expect(world.rebuilds).toBe(0);
+    expect((yield* draft).revision).toBe(revision + 1);
+  }),
+);
+
+live("shows the last of two milestones with one name, and lists the names for a wrong one", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, world, keep } = yield* connect();
+    world.rebuildMilestone = asKept;
+    const none = yield* call({ milestone: "Frame" });
+    expect(none.isError).toBe(true);
+    expect(none.content[0]?.text).toContain("none with a name is saved");
+
+    yield* keep("Theirs", other);
+    yield* keep("Frame");
+    yield* edit(resize("7 mm"));
+    const last = yield* keep("Frame");
+    yield* keep("Frame with holes");
+    yield* look({ milestone: "Frame" });
+    expect(world.milestonesBuilt).toEqual([last.milestoneId]);
+
+    const wrong = (yield* call({ milestone: "Theirs" })).content[0]?.text;
+    expect(wrong).toContain('no milestone "Theirs"');
+    expect(wrong).toContain('"Frame with holes"');
+    const both = yield* call({ milestone: "Frame", onshape: true });
+    expect(both.isError).toBe(true);
+    expect(world.milestonesBuilt).toHaveLength(1);
+  }),
+);
+
+live("says what is not in a milestone's shape, or why it has none", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, world, keep, syncFeatures } = yield* connect();
+    yield* edit(resize("7 mm"), rename(plateIds.loft, "Long neck"));
+    yield* keep("Start");
+    world.rebuildMilestone = (draft) => Effect.succeed(rebuilt(draft, plateIds.edges));
+    const { caption, notShown } = yield* look({ milestone: "Start" });
+    expect(notShown).toEqual([expect.stringContaining('Edited "Neck"')]);
+    expect(caption).toContain("NOT SHOWN, 1 milestone change");
+    expect(caption).toContain('NOT BUILT, so not in this shape, 3 features: "Slot edges"');
+    expect(caption).not.toContain("Every change");
+
+    const stop = { featureId: null, reason: "not-compared", message: "Of an older part." } as const;
+    world.rebuildMilestone = (draft) =>
+      Effect.succeed(rebuilt(draft, undefined, { stop, modelId: null }));
+    yield* TestClock.adjust("1 minute");
+    yield* syncFeatures(plate.slice(0, 2));
+    const older = yield* call({ milestone: "Start" });
+    expect(older.isError).toBe(true);
+    expect(older.content[0]?.text).toContain('no shape to show of the milestone "Start"');
+    expect(older.content[0]?.text).toContain("Of an older part.");
+  }),
+);
+
+live("stops the rebuild of a milestone that takes too long", () =>
+  Effect.gen(function* () {
+    const { call, world, keep } = yield* connect();
+    yield* keep("Start");
+    const [asked, ended] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    world.rebuildMilestone = () =>
+      Effect.andThen(Deferred.succeed(asked, undefined), Effect.never).pipe(
+        Effect.onInterrupt(() => Deferred.succeed(ended, undefined)),
+      );
+    const looking = yield* Effect.forkChild(call({ milestone: "Start" }));
+    yield* Deferred.await(asked);
+    yield* TestClock.adjust("40 seconds");
+    const result = yield* Fiber.join(looking);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("needs too long");
+    yield* Deferred.await(ended);
+  }),
+);
+
+live("counts values in Variable Studios like any other change of the draft", () =>
+  Effect.gen(function* () {
+    const table = sizes({ span: "80 mm", gap: "4 mm" });
+    const { look, draft, world, setValues } = yield* connect(mine, [table]);
+    yield* setValues({ span: "120 mm" });
+    const old = yield* look();
+    expect(old.modelId).toBe("thread-mine synced");
+    expect(old.notShown).toEqual([expect.stringMatching(/^Set #span .*80 mm -> 120 mm$/)]);
+
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    const local = yield* look();
+    expect(local.modelId).toMatch(/^thread-mine local/);
+    expect(local.notShown).toEqual([]);
+    expect(local.caption).toContain("Every change in the draft is in this picture.");
+  }),
+);
+
+live("compares a milestone's values in Variable Studios and the order of its features", () =>
+  Effect.gen(function* () {
+    const table = sizes({ span: "80 mm", gap: "4 mm" });
+    const world = yield* connect(mine, [table]);
+    const { look, edit, setValues, keep } = world;
+    world.world.rebuildMilestone = asKept;
+    const twin = (featureId: string, after: string): CadOperation => ({
+      _tag: "add-feature",
+      feature: decodeFeature({ ...plate.at(-1)!, featureId, name: featureId }),
+      afterFeatureId: OnshapeFeatureId.make(after),
+    });
+    yield* edit(twin("FOne", plateIds.group), twin("FTwo", "FOne"));
+    yield* setValues({ span: "120 mm" });
+    yield* keep("Wide");
+    const same = yield* look({ milestone: "Wide" });
+    expect(same.notShown).toEqual([]);
+    expect(same.caption).toContain("Every change in the milestone is in this picture.");
+    expect(same.notes).toEqual([expect.stringContaining("has the same features and sizes")]);
+
+    yield* setValues({ gap: "5 mm" });
+    const { notes } = yield* look({ milestone: "Wide" });
+    expect(notes[0]).toMatch(/Set #span in Variable Studio "Sizes".*120 mm -> 80 mm/);
+    expect(notes[0]).toMatch(/Set #gap in Variable Studio "Sizes".*4 mm -> 5 mm/);
+
+    yield* setValues({ span: "120 mm" });
+    yield* edit(remove("FOne"));
+    yield* edit(twin("FOne", "FTwo"));
+    const moved = yield* look({ milestone: "Wide" });
+    expect(moved.notes).toEqual([expect.stringMatching(/: Put features in another order$/)]);
+    world.world.problem = "The working file cannot be read.";
+    expect((yield* look({ milestone: "Wide" })).notes).toContain(
+      "The working file cannot be read.",
+    );
+  }),
+);
+
+live("says that a milestone can follow newer values in Variable Studios than it had", () =>
+  Effect.gen(function* () {
+    const { look, call, world, keep, syncTables } = yield* connect(mine, [
+      sizes({ span: "80 mm" }),
+    ]);
+    world.rebuildMilestone = asKept;
+    yield* TestClock.adjust("1 minute");
+    yield* keep("Start");
+    expect((yield* look({ milestone: "Start" })).caption).not.toContain(
+      "can be newer than the milestone",
+    );
+    yield* TestClock.adjust("1 minute");
+    yield* syncTables([sizes({ span: "100 mm" })]);
+    expect((yield* look({ milestone: "Start" })).caption).toContain(
+      "can be newer than the milestone",
+    );
+
+    // During the rebuild, the picture and the comparison would be of different values.
+    world.rebuildMilestone = (draft) =>
+      TestClock.adjust("1 second").pipe(
+        Effect.andThen(Effect.orDie(syncTables([sizes({ span: "120 mm" })]))),
+        Effect.andThen(asKept(draft)),
+      );
+    const meanwhile = yield* call({ milestone: "Start" });
+    expect(meanwhile.isError).toBe(true);
+    expect(meanwhile.content[0]?.text).toContain("synced or replaced while");
+  }),
+);
+
+live("says that a milestone's sketches can follow newer references than it had", () =>
+  Effect.gen(function* () {
+    // Onshape lists such a constraint without its text, and at times without its ids.
+    const queries = [{ queryString: "", deterministicIds: [] }];
+    const constraint = { entityId: "c1", parameters: [{ parameterId: "externalSecond", queries }] };
+    const features = plate.map((one) =>
+      one.featureId === plateIds.outline ? { ...one, constraints: [constraint] } : one,
+    );
+    const { look, world, keep, syncTables } = yield* connect(mine, [], features);
+    world.rebuildMilestone = asKept;
+    yield* keep("Start");
+    const before = yield* look({ milestone: "Start" });
+    expect(before.caption).toContain("Every change in the milestone is in this picture.");
+    yield* TestClock.adjust("1 minute");
+    yield* syncTables([]);
+    const after = yield* look({ milestone: "Start" });
+    expect(after.caption).toContain("What sketches refer to by Onshape's ids alone");
+  }),
+);
+
+live("describes no shape with a milestone that only became readable during its rebuild", () =>
+  Effect.gen(function* () {
+    const { call, world, keep, syncFeatures } = yield* connect();
+    yield* keep("Start");
+    yield* TestClock.adjust("1 minute");
+    yield* syncFeatures(plate.slice(0, 2));
+    world.rebuildMilestone = (draft) =>
+      TestClock.adjust("1 second").pipe(
+        Effect.andThen(Effect.orDie(syncFeatures(plate))),
+        Effect.andThen(asKept(draft)),
+      );
+    const meanwhile = yield* call({ milestone: "Start" });
+    expect(meanwhile.isError).toBe(true);
+    expect(meanwhile.content[0]?.text).toContain("synced or replaced while");
+  }),
+);
+
+live("says when a pick was cleared since a milestone", () =>
+  Effect.gen(function* () {
+    const { look, edit, world, keep } = yield* connect();
+    world.rebuildMilestone = asKept;
+    const picking = (deterministicIds: ReadonlyArray<string>) =>
+      decodeFeature({
+        ...plate.at(-1)!,
+        featureId: "FPick",
+        name: "Pick",
+        parameters: [{ parameterId: "entities", queries: [{ queryString: "", deterministicIds }] }],
+      });
+    const afterFeatureId = OnshapeFeatureId.make(plateIds.group);
+    yield* edit({ _tag: "add-feature", feature: picking(["JHB"]), afterFeatureId });
+    yield* keep("Picked");
+    yield* edit({ _tag: "update-feature", feature: picking([]) });
+    const { notes } = yield* look({ milestone: "Picked" });
+    expect(notes).toEqual([expect.stringContaining('Edited "Pick"')]);
+  }),
+);
+
+live("rebuilds a part that only a value in a Variable Studio makes solid", () =>
+  Effect.gen(function* () {
+    const { look, draft, world, setValues } = yield* connect(mine, [sizes({ span: "0 mm" })]);
+    world.synced = null;
+    yield* setValues({ span: "80 mm" });
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    expect((yield* look()).modelId).toMatch(/^thread-mine local/);
   }),
 );

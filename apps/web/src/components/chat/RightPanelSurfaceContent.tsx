@@ -1,7 +1,7 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { lazy, Suspense, useState } from "react";
-import { loadCadPanel, loadedCadPanel } from "../../cad/store/cadPanelModule";
+import { lazy, Suspense } from "react";
+import { CadTab } from "../../cad/CadTab";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -15,18 +15,7 @@ import {
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
-const LazyCadPanel = lazy(loadCadPanel);
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-
-function CadPanel(props: { readonly threadRef: ScopedThreadRef; readonly visible: boolean }) {
-  // Chosen once: switching from the lazy one to the loaded one would mount the panel again.
-  const [Panel] = useState(() => loadedCadPanel() ?? LazyCadPanel);
-  return (
-    <Suspense fallback={null}>
-      <Panel {...props} />
-    </Suspense>
-  );
-}
 
 interface RightPanelFileProps {
   readonly onAttachFile?: ((readFile: () => Promise<File>) => Promise<void>) | undefined;
@@ -66,7 +55,7 @@ export function RightPanelSurfaceContent(props: {
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "cad":
-      return <CadPanel threadRef={threadRef} visible={visible} />;
+      return <CadTab threadRef={threadRef} visible={visible} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

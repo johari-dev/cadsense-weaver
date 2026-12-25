@@ -362,6 +362,7 @@ export class ModelContext {
     const apart = covered.every(({ builtin }) => APART.has(builtin));
     const all = [...this.state.operations.values()];
     const since = covered.length ? all.slice(all.indexOf(covered[0]!)) : [];
+    const now = this.geometry;
     return {
       id: named,
       partly: covered.length < ofFeature.length,
@@ -372,6 +373,17 @@ export class ModelContext {
         const type = String(untag(fields.getField("operationType")));
         return type === "UNION" ? "union" : type === "SUBTRACTION" ? "cut" : "common";
       }),
+      // Only worked out when asked: it goes through everything there was.
+      get madeParts() {
+        return covered.some((one) => {
+          const after = all[all.indexOf(one) + 1]?.before ?? now;
+          return [...after.entities.values()].some(
+            ({ type, createdBy, alsoCreatedBy = [] }) =>
+              type === "BODY" &&
+              [createdBy, ...alsoCreatedBy].some((maker) => under(maker, one.id)),
+          );
+        });
+      },
     };
   }
 
