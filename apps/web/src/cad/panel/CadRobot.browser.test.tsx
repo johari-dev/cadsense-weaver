@@ -5,10 +5,14 @@ import {
   type CadAssemblyPiece,
   type CadAssemblyStatus,
   CadContextRecord,
+  CadPlacedId,
+  type CadPlacedPart,
+  type CadPlacing,
   CadRequestError,
   OnshapeBlockedError,
   OnshapeDocumentId,
   OnshapeElementId,
+  OnshapeFeatureId,
   OnshapeMicroversionId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
@@ -36,7 +40,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
-import type { CadPick, CadViewer } from "../viewer/cadViewerTypes";
+import type { CadFocus, CadPick, CadPlaces, CadViewer } from "../viewer/cadViewerTypes";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 // The failures (R5.1 to R5.11) are in the lane's list for the panel.
@@ -127,6 +131,8 @@ const makeViewer = () => {
     lit: [] as ReadonlyArray<string>,
     mode: "geometry",
     models: [] as string[],
+    focus: null as CadFocus | null,
+    places: null as CadPlaces | null,
     /** How often the whole model was framed. */
     fits: 0,
   };
@@ -137,6 +143,8 @@ const makeViewer = () => {
       if (view === "fit") asked.fits += 1;
     },
     select: (ids) => (asked.lit = ids),
+    setFocus: (focus) => (asked.focus = focus),
+    setPlaces: (places) => (asked.places = places),
     setPickMode: (mode) => (asked.mode = mode),
     onSelect: (listener) => {
       onSelect = listener;
@@ -158,7 +166,12 @@ const makeViewer = () => {
   return { viewer, asked, click, turn };
 };
 
-async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 760, at = thread) {
+async function openRobot(
+  world: Parameters<typeof installFakeCad>[0],
+  width = 760,
+  at = thread,
+  keepsChoices = false,
+) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, at.id);
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([at]));
@@ -187,6 +200,7 @@ async function openRobot(world: Parameters<typeof installFakeCad>[0], width = 76
     signIn: () => {},
   });
   localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
+  if (!keepsChoices) localStorage.removeItem(`t3code:cad-shows-robot:${scopedThreadKey(ref)}`);
   useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
@@ -728,4 +742,236 @@ it("R7.12 R7.13 R7.16 takes any name, says nothing of whose a lost part is, and 
   expect(many).toMatch(/ids: b0, .*b19, and 10 more\]$/);
   expect(gone).not.toMatch(/own|another document/);
   expect(deep).toContain("ids: too long to give");
+});
+
+// Parts that were placed here. The failures (N1 to N17) are in the lane's list for the panel.
+
+const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const at = (x: number) => UNMOVED.with(12, x);
+const newPart = (nth: number, name: string, x: number, madeBy = "own-1"): CadPlacedPart => ({
+  placedId: CadPlacedId.make(`placed-${nth}`),
+  part: { _tag: "draft", madeBy: OnshapeFeatureId.make(madeBy), nth: 0, since: 1 },
+  name,
+  place: at(x),
+  placedBy: "agent",
+});
+const BRACES = [newPart(1, "Tower brace", 0.1), newPart(2, "Tower brace", 0.2)];
+/** The robot with these parts on it. Those that are `unbuilt` have no shape in its file. */
+const withNew = (parts: ReadonlyArray<CadPlacedPart>, unbuilt: ReadonlyArray<string> = []) => {
+  const { status, pieces } = robot();
+  // Its mesh lies a meter along X in its own file.
+  const placed = parts
+    .filter(({ placedId }) => !unbuilt.includes(placedId))
+    .map(({ placedId }) => ({ placedId, own: at(1) }));
+  const { documentId, workspaceId, elementId } = status.ref;
+  const placing: CadPlacing = {
+    on: { documentId, workspaceId, elementId },
+    revision: 7,
+    parts,
+    movedTooLate: [],
+    canUndo: false,
+    canRedo: false,
+  };
+  return {
+    assembly: { pieces, status: { ...status, robot: { ...status.robot!, placed } } },
+    placing,
+  };
+};
+const card = (name: string) =>
+  page.getByRole("status").filter({ hasText: name }).filter({ hasText: "New, not sent." });
+
+it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and stays", async () => {
+  const world = withNew(BRACES);
+  {
+    await using app = await openRobot(world);
+    await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+    await expect.element(page.getByText("Nothing checks if they fit.")).toBeVisible();
+    expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
+    expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
+    // On top of the list, and not counted as the robot's own.
+    expect(rows().slice(0, 1)).toEqual(["New, not sent2Tower brace <1>Tower brace <2>"]);
+    await expect.element(list.getByPlaceholder("Search 10 parts")).toBeVisible();
+    await shot("robot-new-parts");
+
+    await app.click("placed-2");
+    await expect
+      .element(list.getByRole("button", { name: "Tower brace <2>" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(card("Tower brace <2>")).toBeVisible();
+    await expect.element(page.getByText(/Placed by the agent\./)).toBeVisible();
+    await expect.element(button("Open part")).not.toBeInTheDocument();
+    await shot("robot-new-picked");
+
+    await button("Show the robot").click();
+    expect(app.asked.focus).toBeNull();
+    await shot("robot-new-whole");
+  }
+  {
+    // It stays so for these parts, also when the panel opens again.
+    await using app = await openRobot(world, 760, thread, true);
+    await expect.element(button("Fade the robot")).toBeVisible();
+    expect(app.asked.focus).toBeNull();
+    const { placing } = world;
+    await act(() =>
+      app.cad.set({ ...withNew([]), placing: { ...placing, revision: 8, parts: [] } }),
+    );
+    await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+    expect(app.asked.places).toBeNull();
+    // The next ones stand out again.
+    await act(() => app.cad.set({ ...withNew(BRACES), placing: { ...placing, revision: 9 } }));
+    await expect.element(button("Show the robot")).toBeVisible();
+    expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
+    await button("Show the robot").click();
+    await expect.element(button("Fade the robot")).toBeVisible();
+  }
+  {
+    // Also when the last ones went while nobody looked.
+    await using app = await openRobot(withNew([]), 760, thread, true);
+    await expect.element(page.getByText("Mates are not checked")).toBeVisible();
+    await act(() =>
+      app.cad.set({ ...withNew(BRACES), placing: { ...world.placing, revision: 8 } }),
+    );
+    await expect.element(button("Show the robot")).toBeVisible();
+  }
+});
+
+it("N6 N7 takes back the picked piece only, and brings it back", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  await button("Take back").click();
+  await expect.element(card("Tower brace")).not.toBeInTheDocument();
+  await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
+  expect(app.asked.focus).toEqual({ clear: ["placed-2"] });
+  await button("Undo placing").click();
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await expect.element(button("Undo placing")).toBeDisabled();
+  expect(page.getByText(/was moved here after you sent it/).elements()).toEqual([]);
+  await button("Redo placing").click();
+  await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
+});
+
+it("N4 N5 an edit on an old list is refused and says so, and quick ones follow each other", async () => {
+  const parts = [...BRACES, newPart(3, "Hook", 0.3, "own-2")];
+  await using app = await openRobot(withNew(parts));
+  await app.click("placed-1");
+  const first = button("Take back");
+  await expect.element(first).toBeVisible();
+  // Two clicks before any answer: the second one is about a part that is gone by then.
+  await act(async () => {
+    (first.element() as HTMLElement).click();
+    (first.element() as HTMLElement).click();
+  });
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  expect(page.getByText(/changed a moment ago/).elements()).toEqual([]);
+
+  // An agent was faster, and the panel has not heard of it.
+  app.cad.refuseNextPlacing();
+  await app.click("placed-3");
+  await button("Take back").click();
+  await expect
+    .element(page.getByText("The new parts changed a moment ago. Look at them and try again."))
+    .toBeVisible();
+  await button("Take back").click();
+  await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
+  await expect.element(page.getByText(/changed a moment ago/)).not.toBeInTheDocument();
+});
+
+it("N3 N10 without a shape for any of them the robot does not fade, and the list says why", async () => {
+  await using app = await openRobot(withNew(BRACES, ["placed-1", "placed-2"]));
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  expect(app.asked.focus).toBeNull();
+  await expect.element(button("Show the robot")).not.toBeInTheDocument();
+  await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
+  await shot("robot-new-unbuilt");
+  await expect.element(card("Tower brace <1>").getByText(/^Not drawn now\./)).toBeVisible();
+});
+
+it("says that the model is behind while the robot from before a sync still shows what was taken back", async () => {
+  const world = withNew(BRACES);
+  const { status, pieces } = world.assembly;
+  const revision = status.revision + 1;
+  await using app = await openRobot({
+    placing: world.placing,
+    assembly: {
+      pieces: { ...pieces, revision },
+      status: { ...status, revision, shapes: ["waiting", "ready", "ready"] },
+    },
+  });
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  const behind = page.getByText(
+    "The last changes to the new parts are drawn once the robot has loaded.",
+  );
+  expect(behind.elements()).toEqual([]);
+  await app.click("placed-1");
+  await button("Take back").click();
+  await expect.element(behind).toBeVisible();
+  await app.click("placed-2");
+  await button("Take back").click();
+  await expect.element(page.getByText(/not in Onshape\./)).not.toBeInTheDocument();
+  await expect.element(behind).toBeVisible();
+  expect(page.getByText("From Onshape").elements()).toEqual([]);
+  // Also of the same sync, such as after one that was cut off, and until the new file is there.
+  await act(() => app.cad.set({ assembly: world.assembly }));
+  await expect.element(behind).toBeVisible();
+  await act(() => app.cad.set({ assembly: withNew([]).assembly }));
+  await expect.element(behind).not.toBeInTheDocument();
+  await expect.element(page.getByText("From Onshape")).toBeVisible();
+});
+
+it("brings a part back also when nothing else has a shape", async () => {
+  const { assembly, placing } = withNew([newPart(1, "Tower brace", 0.1)]);
+  await using app = await openRobot({ assembly, placing });
+  await app.click("placed-1");
+  await button("Take back").click();
+  const { status } = assembly;
+  await act(() => app.cad.set({ assembly: { ...assembly, status: { ...status, robot: null } } }));
+  await expect.element(button("Undo placing")).toBeVisible();
+  await button("Undo placing").click();
+  await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
+});
+
+it("says that the new parts cannot be read, keeps those it knows, and tries again", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await act(() => app.cad.set({ isPlacingUnreadable: true }));
+  const retry = button("Try again");
+  await expect.element(retry).toBeVisible();
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await act(() => app.cad.set({ isPlacingUnreadable: false }));
+  await retry.click();
+  await expect.element(retry).not.toBeInTheDocument();
+});
+
+it("N1 leaves nothing pale or moved behind when the part is shown instead", async () => {
+  await using app = await openRobot({ ...withNew(BRACES), draft: draftOf(CHANGES, 4) });
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  expect(app.asked.focus).not.toBeNull();
+  await button(/^Back to /).click();
+  await vi.waitFor(() => expect(app.asked.focus).toBeNull());
+  expect(app.asked.places).toBeNull();
+});
+
+it("says that a move came too late for its merge, until the user has read it", async () => {
+  const world = withNew([]);
+  const late = [newPart(1, "Tower brace", 0.4)];
+  await using app = await openRobot({
+    ...world,
+    placing: { ...world.placing, movedTooLate: late },
+  });
+  await expect
+    .element(page.getByText(/^Tower brace was moved here after you sent it\./))
+    .toBeVisible();
+  await shot("robot-new-too-late");
+  await button("Got it").click();
+  await expect.element(page.getByText(/was moved here after you sent it/)).not.toBeInTheDocument();
+  expect(app.asked.focus).toBeNull();
+});
+
+it("asks the agent about a new part by the id that it can move", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-2");
+  await button("Ask about this").click();
+  const [line] = asked();
+  expect(line).toContain("so cad_place can move it or take it back");
+  expect(line).toContain("ids: placed-2");
 });

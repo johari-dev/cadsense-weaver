@@ -18,10 +18,12 @@ import type { CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
+import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
+import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
 import { countParts, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
@@ -100,6 +102,7 @@ function OpenedRobot(props: {
 }) {
   const { status, assembly, phase, viewer, isListCurrent, copy, onShowPart } = props;
   const gt = useGT();
+  const messages = useMessages();
   const session = useOnshapeSession(props.threadRef).data;
   const actions = useCadActions(
     props.threadRef,
@@ -115,8 +118,37 @@ function OpenedRobot(props: {
   const [cutting, setCutting] = useState(false);
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
+  const newParts = useNewParts(props.threadRef, assembly);
+  const drawn = drawnParts(status);
+  const newPieces = asPieces(newParts.parts);
+  const drawnNew = newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? placedId : []));
+  const { showsRobot, show, forget } = useShowsRobot(props.threadRef, assembly);
+  const forgetShown = useEffectEvent(forget);
+  const hasNew = newParts.parts.length > 0;
+  // A draft that makes nothing now can make them again, so only the list counts.
+  const hasNoneLeft = newParts.isKnown && !hasNew;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- kept outside React, and the last new part can go by a merge or by an agent
+  useEffect(() => {
+    if (hasNoneLeft) forgetShown();
+  }, [hasNoneLeft]);
+  // Without any on screen, a pale robot would have no reason.
+  const clear = showsRobot ? [] : drawnNew;
+  const focusViewer = useEffectEvent(() => viewer?.setFocus(clear.length === 0 ? null : { clear }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
+  useEffect(() => {
+    focusViewer();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the ids are a new list in every render
+  }, [viewer, clear.join("\n")]);
+  const places = placesOf(newParts.parts, drawn);
+  const placeParts = useEffectEvent(() => viewer?.setPlaces(places.size === 0 ? null : places));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React
+  useEffect(() => {
+    placeParts();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- as above, and only their content moves anything
+  }, [viewer, JSON.stringify([...places])]);
+
   // A sync can take a piece away, and its place may go to nobody.
-  const known = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
+  const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
   const lit = measuring ? [] : selected.filter((id) => known.has(id));
   const showLit = useEffectEvent(() => viewer?.select(lit));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
@@ -135,6 +167,8 @@ function OpenedRobot(props: {
       stop();
       // Threads share one viewer, so whatever is lit up here would stay lit in the next one.
       viewer.select([]);
+      viewer.setFocus(null);
+      viewer.setPlaces(null);
     };
   }, [viewer]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a setting of the viewer, which a Part Studio after this one needs back as it was
@@ -179,6 +213,15 @@ function OpenedRobot(props: {
 
   const count = countParts(assembly);
   const picked = pickedPart(assembly, lit);
+  const litIds = new Set(lit);
+  const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
+  /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
+  const isGoneDrawn = drawnNew.length < drawn.size;
+  // The robot from before stays for as long as the next one loads, with the new parts it had then. One that is
+  // not in it may also just have no shape, unless the whole robot is of an older sync.
+  const isOlder = robot !== null && robot.revision !== status.revision;
+  const isBehind =
+    newParts.isKnown && (isGoneDrawn || (isOlder && drawnNew.length < newParts.parts.length));
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -204,7 +247,55 @@ function OpenedRobot(props: {
           onShowPart={onShowPart}
         />
       )}
-      {status.isLoading ? null : <RobotLabel status={status} phase={phase} />}
+      {pickedNew.length === 0 ? null : (
+        <NewPartCard
+          threadRef={props.threadRef}
+          assembly={assembly}
+          pieces={newPieces}
+          picked={pickedNew}
+          drawn={drawn}
+          onTakeBack={() =>
+            void newParts.edit(
+              pickedNew.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
+            )
+          }
+        />
+      )}
+      <MovedTooLate
+        parts={newParts.movedTooLate}
+        onRead={() =>
+          void newParts.edit(
+            newParts.movedTooLate.map(({ placedId }) => ({ _tag: "take-back", placedId }) as const),
+          )
+        }
+      />
+      {newParts.broken === null ? null : (
+        <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+          <p role="alert">{cadFailureText(newParts.broken.failure, messages)}</p>
+          <RetryButton onClick={newParts.broken.retry} />
+        </div>
+      )}
+      {isBehind ? (
+        <p role="status" className={CAD_NOTE_CLASS}>
+          <T>The last changes to the new parts are drawn once the robot has loaded.</T>
+        </p>
+      ) : null}
+      {newParts.failure === null ? null : (
+        <p role="alert" className={CAD_NOTE_CLASS}>
+          {cadFailureText(newParts.failure, messages)}
+        </p>
+      )}
+      {hasNew ? (
+        <NewPartsTag
+          count={newParts.parts.length}
+          showsRobot={showsRobot}
+          isNoneDrawn={drawnNew.length === 0}
+          onShowRobot={show}
+        />
+      ) : null}
+      {status.isLoading || ((hasNew || isGoneDrawn) && phase === "live") ? null : (
+        <RobotLabel status={status} phase={phase} />
+      )}
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
       ) : null}
@@ -222,6 +313,10 @@ function OpenedRobot(props: {
           assembly={assembly}
           status={isListCurrent ? status : null}
           count={count}
+          newPieces={newPieces}
+          unbuilt={
+            new Set(newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? [] : placedId)))
+          }
           selected={lit}
           clicked={clicked}
           onSelect={(ids) => {
@@ -250,20 +345,23 @@ function OpenedRobot(props: {
       </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
-        {viewer === null ? null : (
+        {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
           <div
             role="toolbar"
             aria-label={gt`Model tools`}
             onKeyDown={moveAlong}
             className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
           >
-            <CadViewTools
-              viewer={viewer}
-              measuring={measuring}
-              onMeasure={setMeasuring}
-              cutting={cutting}
-              onCut={setCutting}
-            />
+            <NewPartsHistory newParts={newParts} />
+            {viewer === null ? null : (
+              <CadViewTools
+                viewer={viewer}
+                measuring={measuring}
+                onMeasure={setMeasuring}
+                cutting={cutting}
+                onCut={setCutting}
+              />
+            )}
           </div>
         )}
       </div>

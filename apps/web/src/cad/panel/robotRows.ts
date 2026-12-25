@@ -99,7 +99,10 @@ export function robotRows(
 }
 
 /** A piece's name as in the list, which has its number only among others of that name. */
-export const nameAmong = (pieces: CadAssembly["pieces"], { name, path }: CadAssemblyPiece) => {
+export const nameAmong = (
+  pieces: ReadonlyArray<CadAssemblyPiece>,
+  { name, path }: CadAssemblyPiece,
+) => {
   const short = withoutNumber(name);
   const around = pieceId(path.slice(0, -1));
   const isAlone = pieces.every(
@@ -157,7 +160,9 @@ export type PieceNote =
   | "lost"
   | "unreadable"
   | "hidden"
-  | "suppressed";
+  | "suppressed"
+  /** A new part that the draft does not make now. */
+  | "unbuilt";
 export function noteOf(
   { path, state, shape }: CadAssemblyPiece,
   { shapes, robot, revision }: Pick<CadAssemblyStatus, "shapes" | "robot" | "revision">,

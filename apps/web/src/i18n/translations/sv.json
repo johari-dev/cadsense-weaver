@@ -2090,6 +2090,16 @@
   "8ff51b08b0915a60": "Part Studio har ändrats i Onshape sedan den här milstolpen, så du kan se vad som har ändrats men inte gå tillbaka till den.",
   "461c9ff56144b839": "Dina ändringar har slagits samman i Onshape, och ditt utkast är från innan dess. Synkronisera det först.",
   "e9787fb7160934a0": "Du kan inte gå tillbaka medan dina ändringar är på väg till Onshape. När de har slagits samman kan du fortfarande se vad som har ändrats sedan dess.",
+  "8455422b0528b5f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ny del, inte i Onshape."],
+        "other": [["count"], " nya delar, inte i Onshape."]
+      }
+    ]
+  ],
   "ed51fdcbb49c93c1": "Länken kunde inte öppnas.",
   "8d870b2068d01d62": "Delen kunde inte öppnas.",
   "e0f68c2e11d6a0a1": "Startar om…",
@@ -4391,6 +4401,7 @@
   "b433f99c466e8844": "Onshape säger inte tillräckligt för att visa den.",
   "5fbfec0c734c31cf": "Dolt i Onshape",
   "2afe95e18ac58b48": "Avstängt i Onshape",
+  "092c8763f3b0a1a4": "Ritas inte just nu. Den byggs fortfarande, eller så skapar din del den inte längre.",
   "7babc2cceaf32bd5": "Delar",
   "8e46e326dde961df": [
     [
@@ -4405,6 +4416,7 @@
   "da160fc1ca06fab5": ["Stäng ", ["name"]],
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
   "a30bab612a9993f9": "Delar",
+  "9be426e640eebca3": "Nya, inte skickade",
   "5b9a5d5bab8d0285": "Sammanställningen är tom.",
   "207fdb9952893c4f": "Ingen del heter så.",
   "71e76e863097aec0": "Från ett annat dokument",
@@ -4512,6 +4524,29 @@
   "ade87c0b94288d1a": "Kopplingar kontrolleras inte",
   "00468ccfa8a2ee1b": "Läs in resten",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "6580f3cb89bf5670": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ta tillbaka",
+        "other": ["Ta tillbaka ", ["count"]]
+      }
+    ]
+  ],
+  "9de32eab2e830001": [
+    ["names"],
+    " flyttades här efter att du skickade den. I Onshape är den kvar där du skickade den. Flytta den där."
+  ],
+  "7f65a96032220666": "Ångra placering",
+  "58166bcf8fb42af3": "Gör om placering",
+  "d7447ac64dd53b0f": "Inget kontrollerar om de passar.",
+  "6209e8087d5fbe12": "Tona ned roboten",
+  "14698c3ab01e81c9": "Visa roboten",
+  "81b714281467b343": "Ny, inte skickad.",
+  "5493ac1df23dbf78": "Placerad av agenten.",
+  "3f43171afdb752a5": "Ritas inte just nu. Den byggs fortfarande, eller så skapar din del den inte längre.",
+  "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
   "6c7a041009211754": "Läser in delar",
@@ -4548,6 +4583,7 @@
   "8b8d3e8f3faa2477": "Delarna kunde inte sättas ihop på den här datorn. Synka för att försöka igen.",
   "9b724fe5f9568900": "Modellen kunde inte visas.",
   "eabfd405fc468135": "Inget i sammanställningen har en form att visa.",
+  "3cbbfd1c64127ac0": "De senaste ändringarna av de nya delarna ritas när roboten har lästs in.",
   "4fecf13bd3938bde": "Kasta dina tidigare versioner och synkronisera?",
   "93907bfdcd618aba": "Ersätta ditt utkast med det som finns i Onshape?",
   "97aa021f60c451e1": "Kassera dina nyare ändringar och synkronisera?",

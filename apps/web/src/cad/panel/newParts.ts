@@ -1,0 +1,160 @@
+import {
+  isAtomCommandOutcomeUnknown,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import type {
+  CadAssembly,
+  CadAssemblyPiece,
+  CadAssemblyStatus,
+  CadPlacedPart,
+  CadPlacing,
+  CadPlacingEdit,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { combined } from "@t3tools/shared/cadAssembly";
+import * as Schema from "effect/Schema";
+import { useRef, useState } from "react";
+
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useEnvironmentQuery } from "../../state/query";
+import { useAtomCommand } from "../../state/use-atom-command";
+import type { CadPlaces } from "../viewer/cadViewerTypes";
+import { cadEnvironment } from "./cadEnvironment";
+
+const NONE: CadPlacing["parts"] = [];
+
+/** Whether the list belongs to the robot on screen. Right after another one is opened it does not. */
+const isOf = (placing: CadPlacing | null, { ref }: CadAssembly) =>
+  placing?.on.documentId === ref.documentId &&
+  placing.on.workspaceId === ref.workspaceId &&
+  placing.on.elementId === ref.elementId;
+
+/** The parts that were put on the robot here and are not in Onshape, and all that can be done with them. */
+export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
+  const { environmentId, threadId } = threadRef;
+  const query = useEnvironmentQuery(cadEnvironment.placing({ environmentId, input: { threadId } }));
+  /** The answer to an edit, which can come before the server tells everybody. */
+  const [answered, setAnswered] = useState<CadPlacing | null>(null);
+  const [failure, setFailure] = useState<unknown>(null);
+  const update = useAtomCommand(cadEnvironment.updatePlacing, { reportFailure: false });
+  const step = useAtomCommand(cadEnvironment.stepPlacing, { reportFailure: false });
+  const newest = (...lists: ReadonlyArray<CadPlacing | null>) =>
+    lists.reduce(
+      (last, one) =>
+        one !== null && isOf(one, assembly) && one.revision > (last?.revision ?? -1) ? one : last,
+      null,
+    );
+  const placing = newest(query.data, answered);
+  /** The list that the last edit left. */
+  const last = useRef<Promise<CadPlacing | null>>(Promise.resolve(null));
+
+  /** One after the other, each on what the one before it left or what the user has seen since. */
+  const run = (
+    /** Null when there is nothing left to do. */
+    call: (seen: CadPlacing) => ReturnType<typeof update> | ReturnType<typeof step> | null,
+  ) => {
+    last.current = last.current.then(async (left) => {
+      const seen = newest(placing, left);
+      if (seen === null) return null;
+      const result = await call(seen);
+      if (result === null) return seen;
+      if (result._tag === "Success") {
+        setAnswered(result.value);
+        setFailure(null);
+        return result.value;
+      }
+      // Without an answer the list says what became of it.
+      setFailure(isAtomCommandOutcomeUnknown(result) ? null : squashAtomCommandFailure(result));
+      return seen;
+    });
+    return last.current;
+  };
+  return {
+    isKnown: placing !== null,
+    parts: placing?.parts ?? NONE,
+    movedTooLate: placing?.movedTooLate ?? NONE,
+    canUndo: placing?.canUndo ?? false,
+    canRedo: placing?.canRedo ?? false,
+    /** Of the last thing the user did. */
+    failure,
+    /** The list could not be read. What is known of it stays, and may be old. */
+    broken: query.error === null ? null : { failure: query.failure, retry: query.refresh },
+    /** Moves or takes back what is still there by then. */
+    edit: (edits: ReadonlyArray<Exclude<CadPlacingEdit, { readonly _tag: "place" }>>) =>
+      run(({ on, revision, parts, movedTooLate }) => {
+        const known = new Set([...parts, ...movedTooLate].map(({ placedId }) => placedId));
+        const left = edits.filter(({ placedId }) => known.has(placedId));
+        const input = { threadId, on, revision, edits: left };
+        return left.length === 0 ? null : update({ environmentId, input });
+      }),
+    step: (which: "undo" | "redo") =>
+      run(({ on, revision }) =>
+        step({ environmentId, input: { threadId, on, revision, step: which } }),
+      ),
+  };
+}
+export type NewParts = ReturnType<typeof useNewParts>;
+
+/** Which of them have a shape in the robot's file, by their id, with the transform the file adds to it. */
+export const drawnParts = ({ robot }: Pick<CadAssemblyStatus, "robot">) =>
+  new Map(robot?.placed.map(({ placedId, own }) => [placedId, own]));
+
+/** Where each of them is now. The file has them where they were when it was made. */
+export const placesOf = (
+  parts: ReadonlyArray<CadPlacedPart>,
+  drawn: ReturnType<typeof drawnParts>,
+): CadPlaces =>
+  new Map(
+    parts.flatMap(({ placedId, place }) => {
+      const own = drawn.get(placedId);
+      return own === undefined ? [] : [[placedId, combined(place, own)] as const];
+    }),
+  );
+
+/** As pieces, for the list of parts. Alike when they are copies of one part. */
+export const asPieces = (parts: ReadonlyArray<CadPlacedPart>): ReadonlyArray<CadAssemblyPiece> => {
+  const kinds = new Map<string, number>();
+  const named = new Map<string, number>();
+  return parts.map(({ placedId, name, part }) => {
+    const nth = (named.get(name) ?? 0) + 1;
+    named.set(name, nth);
+    const kind = JSON.stringify(part);
+    const source = kinds.get(kind) ?? kinds.size;
+    kinds.set(kind, source);
+    return {
+      path: [placedId],
+      name: `${name} <${nth}>`,
+      kind: "part",
+      state: "shown",
+      isHidden: false,
+      transform: null,
+      shape: { source, partId: "new" },
+    };
+  });
+};
+
+const ShownRobot = Schema.NullOr(Schema.String);
+/**
+ * Whether the rest of the robot is there to see beside the new parts, instead of faded. Remembered on this
+ * device for as long as there are new parts on that robot.
+ */
+export function useShowsRobot(threadRef: ScopedThreadRef, assembly: CadAssembly) {
+  const [shown, setShown] = useLocalStorage<string | null, string | null>(
+    `t3code:cad-shows-robot:${scopedThreadKey(threadRef)}`,
+    null,
+    ShownRobot,
+    { keepRejected: true },
+  );
+  const { documentId, workspaceId, elementId } = assembly.ref;
+  const robot = `${documentId} ${workspaceId} ${elementId}`;
+  const isShown = shown === robot;
+  return {
+    showsRobot: isShown,
+    show: (isOn: boolean) => setShown(isOn ? robot : null),
+    /** Call it when the last new part is gone. The next ones stand out again. */
+    forget: () => {
+      if (isShown) setShown(null);
+    },
+  };
+}

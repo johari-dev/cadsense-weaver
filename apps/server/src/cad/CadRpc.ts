@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as CadAssemblies from "./assembly/CadAssemblies.ts";
 import * as CadPlacedDrawing from "./assembly/CadPlacedDrawing.ts";
@@ -73,15 +74,22 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadAssemblyRpcGroup.toLayer(
-    Effect.map(CadAssemblies.CadAssemblies, (assemblies) =>
-      CadAssemblyRpcGroup.of({
+    Effect.gen(function* () {
+      const assemblies = yield* CadAssemblies.CadAssemblies;
+      const placed = yield* CadPlacedParts.CadPlacedParts;
+      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+      return CadAssemblyRpcGroup.of({
         [CAD_WS_METHODS.openAssembly]: (input) => assemblies.open(input),
         [CAD_WS_METHODS.syncAssembly]: (input) => assemblies.sync(input),
         [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
         [CAD_WS_METHODS.readAssemblyModel]: (input) => assemblies.readModel(input),
         [CAD_WS_METHODS.subscribeAssembly]: (input) => assemblies.status(input),
-      }),
-    ),
+        [CAD_WS_METHODS.updatePlacing]: (input) => placed.edit(input, "user"),
+        [CAD_WS_METHODS.stepPlacing]: (input) => placed.step(input),
+        [CAD_WS_METHODS.subscribePlacing]: (input) =>
+          Stream.merge(placed.status(input), drawing.follow(input)),
+      });
+    }),
   ),
 );
 

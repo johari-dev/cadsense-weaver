@@ -58,6 +58,20 @@ export const cadEnvironment = {
     label: "environment-command:cad:sync-assembly",
     tag: CAD_WS_METHODS.syncAssembly,
   }),
+  /** Only for whoever shows the robot: the server draws the placed parts for as long as somebody listens. */
+  placing: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:placing",
+    tag: CAD_WS_METHODS.subscribePlacing,
+    idleTtlMs: 5_000,
+  }),
+  updatePlacing: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:update-placing",
+    tag: CAD_WS_METHODS.updatePlacing,
+  }),
+  stepPlacing: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:step-placing",
+    tag: CAD_WS_METHODS.stepPlacing,
+  }),
   batch: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:batch",
     tag: CAD_WS_METHODS.subscribeBatch,

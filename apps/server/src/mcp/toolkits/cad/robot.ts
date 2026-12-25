@@ -9,7 +9,7 @@ import {
   NonNegativeInt,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
-import { pieceId, quotedName } from "@t3tools/shared/cadAssembly";
+import { combined, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,7 +20,6 @@ import { Tool, Toolkit } from "effect/ai";
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
-import { combined } from "../../../cad/assembly/writeRobotFile.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";

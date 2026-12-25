@@ -93,6 +93,42 @@ export function cadContextRecord(
   };
 }
 
+const robotRecord = (
+  assembly: CadAssembly,
+  label: string,
+  ids: ReadonlyArray<string>,
+  robotPart: Omit<NonNullable<CadContextRecord["robotPart"]>, "robot" | "count" | "pieceIds">,
+): CadContextRecord => ({
+  version: 1,
+  kind: "cad",
+  contextId: toKindScopedComposerContextId("cad", randomUUID()),
+  label: sanitizeComposerContextLabel(label, "cad"),
+  source: assembly.ref,
+  features: [],
+  faceIds: [],
+  edgeIds: [],
+  robotPart: {
+    ...robotPart,
+    robot: sanitizeComposerContextLabel(assembly.name, "cad"),
+    count: ids.length,
+    pieceIds: ids.filter((id) => id.length <= MAX_PIECE_ID_LENGTH).slice(0, MAX_PIECES),
+  },
+  leftOut: 0,
+});
+
+/** The same for parts that were put on the robot here. */
+export const newPartContextRecord = (
+  ids: ReadonlyArray<string>,
+  assembly: CadAssembly,
+  label: string,
+) =>
+  robotRecord(assembly, label, ids, {
+    group: null,
+    partStudio: null,
+    isLinked: false,
+    isNew: true,
+  });
+
 /** The same for a part of the robot, or several alike. `label` is what the panel calls them. */
 export function robotContextRecord(
   { piece, ids, isTogether }: PickedPart,
@@ -101,24 +137,12 @@ export function robotContextRecord(
 ): CadContextRecord {
   const group = isTogether ? groupOf(assembly, piece) : undefined;
   const studio = studioOf(assembly, piece);
-  const nameOf = (name: string) => sanitizeComposerContextLabel(name, "cad");
-  return {
-    version: 1,
-    kind: "cad",
-    contextId: toKindScopedComposerContextId("cad", randomUUID()),
-    label: nameOf(label),
-    source: assembly.ref,
-    features: [],
-    faceIds: [],
-    edgeIds: [],
-    robotPart: {
-      robot: nameOf(assembly.name),
-      group: group === undefined ? null : nameOf(nameAmong(assembly.pieces, group)),
-      partStudio: studio?.elementId ?? null,
-      isLinked: piece.shape !== null && studio === null,
-      count: ids.length,
-      pieceIds: ids.filter((id) => id.length <= MAX_PIECE_ID_LENGTH).slice(0, MAX_PIECES),
-    },
-    leftOut: 0,
-  };
+  return robotRecord(assembly, label, ids, {
+    group:
+      group === undefined
+        ? null
+        : sanitizeComposerContextLabel(nameAmong(assembly.pieces, group), "cad"),
+    partStudio: studio?.elementId ?? null,
+    isLinked: piece.shape !== null && studio === null,
+  });
 }

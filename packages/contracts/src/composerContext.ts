@@ -183,6 +183,8 @@ export const CadContextRecord = Schema.Struct({
       pieceIds: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(1_000))).check(
         Schema.isMaxLength(20),
       ),
+      /** Put on the robot here and not in Onshape yet. The ids are those that `cad_place` takes. */
+      isNew: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   /** How many picked features, faces and edges did not fit above. */

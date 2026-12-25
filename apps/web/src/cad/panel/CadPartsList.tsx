@@ -1,4 +1,4 @@
-import type { CadAssembly, CadAssemblyStatus } from "@t3tools/contracts";
+import type { CadAssembly, CadAssemblyPiece, CadAssemblyStatus } from "@t3tools/contracts";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   BoxIcon,
@@ -33,8 +33,15 @@ export const PIECE_NOTES = {
   unreadable: msg("Onshape does not say enough to show it."),
   hidden: msg("Hidden in Onshape"),
   suppressed: msg("Switched off in Onshape"),
+  unbuilt: msg("Not drawn now. It is still being built, or your part does not make it any more."),
 } satisfies Record<PieceNote, unknown>;
-const WARNINGS: ReadonlySet<PieceNote> = new Set(["failed", "no-shape", "lost", "unreadable"]);
+const WARNINGS: ReadonlySet<PieceNote> = new Set([
+  "failed",
+  "no-shape",
+  "lost",
+  "unreadable",
+  "unbuilt",
+]);
 /** Deeper ones stay in line with it, or their names would have no room. */
 const DEEPEST_INDENT = 6;
 
@@ -42,11 +49,12 @@ const DEEPEST_INDENT = 6;
  * The rows, and what the user opened and searched for. A hook of its own, as only then the compiler keeps
  * the rows for as long as these three are the same, and `PartRow` needs that.
  */
-function useRows(assembly: CadAssembly) {
+function useRows(assembly: CadAssembly, newPieces: ReadonlyArray<CadAssemblyPiece>) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [search, setSearch] = useState("");
   const rows = robotRows(assembly, opened, search);
-  return { rows, setOpened, search, setSearch };
+  const newRows = robotRows({ pieces: newPieces }, opened, search);
+  return { rows, newRows, setOpened, search, setSearch };
 }
 
 export interface ClickedPart {
@@ -59,6 +67,10 @@ export function CadPartsList(props: {
   /** Null for a moment after a sync, while the list is still the one before it. */
   readonly status: CadAssemblyStatus | null;
   readonly count: number;
+  /** The parts that were put on it here, above the others. */
+  readonly newPieces: ReadonlyArray<CadAssemblyPiece>;
+  /** Those of them that cannot be shown now. */
+  readonly unbuilt: ReadonlySet<string>;
   /** The parts that are lit up. */
   readonly selected: ReadonlyArray<string>;
   /** The last click, when it was on a part of the model. A new one for every click. */
@@ -66,9 +78,9 @@ export function CadPartsList(props: {
   readonly onSelect: (partIds: ReadonlyArray<string>) => void;
   readonly onClose: () => void;
 }) {
-  const { assembly, status, count, clicked } = props;
+  const { assembly, status, count, clicked, newPieces, unbuilt } = props;
   const gt = useGT();
-  const { rows, setOpened, search, setSearch } = useRows(assembly);
+  const { rows, newRows, setOpened, search, setSearch } = useRows(assembly, newPieces);
   const list = useRef<HTMLUListElement>(null);
   // A click on the model has to find its row, also in a closed group or one that a search hides.
   // After a sync the model can have a part before the list does. It is lit up only then, so this waits.
@@ -76,7 +88,7 @@ export function CadPartsList(props: {
   if (clicked !== null && clicked !== shown && props.selected.includes(clicked.id)) {
     const { id } = clicked;
     setShown(clicked);
-    if (!rows.some((row) => row.isOpen === null && row.partIds.includes(id))) {
+    if (![...newRows, ...rows].some((row) => row.isOpen === null && row.partIds.includes(id))) {
       setOpened((opened) => new Set([...opened, ...groupsAround(id)]));
       setSearch("");
     }
@@ -122,6 +134,30 @@ export function CadPartsList(props: {
         />
       </label>
       <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
+        {newRows.length === 0 ? null : (
+          <li className="mb-1 border-b pb-1">
+            <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
+              <span className="flex-1">
+                <T>New, not sent</T>
+              </span>
+              <span className="tabular-nums">{newPieces.length}</span>
+            </h3>
+            <ul>
+              {newRows.map((row) => (
+                <PartRow
+                  key={row.id}
+                  row={row}
+                  isLit={isLit(row)}
+                  isLinked={false}
+                  note={row.partIds.some((id) => unbuilt.has(id)) ? "unbuilt" : null}
+                  isAllLit={lit.size === row.partIds.length && isLit(row)}
+                  onSelect={props.onSelect}
+                  setOpened={setOpened}
+                />
+              ))}
+            </ul>
+          </li>
+        )}
         {rows.map((row) => (
           <PartRow
             key={row.id}
@@ -137,7 +173,7 @@ export function CadPartsList(props: {
             setOpened={setOpened}
           />
         ))}
-        {rows.length === 0 ? (
+        {rows.length === 0 && newRows.length === 0 ? (
           <li className="px-2.5 py-1.5 text-muted-foreground">
             {search.trim() === "" ? <T>This assembly is empty.</T> : <T>No part has this name.</T>}
           </li>
