@@ -103,6 +103,7 @@ it("keeps the chat when the panel crashes, and starts the panel again on request
   // It may well crash again, and says so as often as that happens.
   await retry.click();
   await expect.element(crash).toBeVisible();
+  await expect.element(retry).toHaveFocus();
 
   // Another thread's panel has nothing to do with it.
   await act(() => app.goTo(other));
@@ -118,8 +119,7 @@ it("keeps the chat when the panel crashes, and starts the panel again on request
   retry.element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(panel).toBeVisible();
-  const tab = panel.element().parentElement!;
-  expect(tab.contains(document.activeElement)).toBe(true);
+  await expect.element(panel).toHaveFocus();
 });
 
 it("offers to load the app again when an update removed one of its files", async () => {

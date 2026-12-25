@@ -1,7 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T } from "gt-react";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { RenderErrorBoundary } from "../components/RenderErrorBoundary";
 import { Button } from "../components/ui/button";
@@ -19,16 +19,20 @@ export function CadTab(props: { readonly threadRef: ScopedThreadRef; readonly vi
   const [attempt, setAttempt] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   const retry = () => {
-    // The button goes away, and the keyboard has to go on from here.
-    root.current?.focus({ preventScroll: true });
     setPanel(panelNow);
     setAttempt(attempt + 1);
   };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pressed button is gone, and the keyboard goes on in the new panel, or on the button of the next crash
+  useEffect(() => {
+    if (attempt === 0) return;
+    const next = root.current?.querySelector<HTMLElement>("section[tabindex], button");
+    next?.focus({ preventScroll: true });
+  }, [attempt]);
   const renderCrash = (error: unknown) => <Crashed error={error} onRetry={retry} />;
   return (
     // Around everything, because the keyboard waits for a tab that is still empty.
     <Suspense fallback={null}>
-      <div ref={root} tabIndex={-1} className="flex h-full min-h-0 min-w-0 flex-1 outline-none">
+      <div ref={root} className="flex h-full min-h-0 min-w-0 flex-1">
         <RenderErrorBoundary
           // What broke may be about one thread only.
           resetKeys={[scopedThreadKey(props.threadRef), attempt]}
