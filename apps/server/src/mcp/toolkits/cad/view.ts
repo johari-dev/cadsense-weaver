@@ -4,6 +4,7 @@ import {
   type CadMilestone,
   CadMillimeters,
   type CadOperation,
+  type CadVariableChange,
   CadPictureCamera,
   CadPictureView,
   NonNegativeInt,
@@ -131,8 +132,11 @@ const firstOf = (lines: ReadonlyArray<string>) =>
     ? [...lines.slice(0, MAX_LISTED), `${lines.length - MAX_LISTED} more.`]
     : lines;
 const count = (many: number, what: string) => `${many} ${what}${many === 1 ? "" : "s"}`;
-const linesFor = (draft: CadDraft, operations: ReadonlyArray<CadOperation>) =>
-  changeLines({ ...draft, operations }).map((line) => clip(line, 300));
+const linesFor = (
+  draft: CadDraft,
+  operations: ReadonlyArray<CadOperation>,
+  variableChanges: ReadonlyArray<CadVariableChange>,
+) => changeLines({ ...draft, operations, variableChanges }).map((line) => clip(line, 300));
 
 /**
  * Agents' tool calls end at about 60 seconds. This covers all of a call: reading the draft can wait for
@@ -156,7 +160,8 @@ interface Shown {
   readonly milestone: { readonly saved: CadMilestone; readonly since: string } | null;
 }
 
-const unlikeDraft = ({ missing, outdated }: LatestShape) => missing.length + outdated.length;
+const unlikeDraft = ({ missing, outdated, missingValues, outdatedValues }: LatestShape) =>
+  missing.length + outdated.length + missingValues.length + outdatedValues.length;
 
 /**
  * Onshape's shape where it has all of the draft, since only that one counts. Otherwise the draft as
@@ -185,21 +190,40 @@ const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
     : shown(now, current, reasons);
 });
 
-type Values = Pick<CadDraft, "variableStudios" | "variableChanges">;
-/** Values in Variable Studios that are not the same in both. */
-const changedValues = (before: Values, now: Values) => {
-  const valuesOf = ({ variableStudios, variableChanges }: Values) =>
-    new Map([
-      ...variableStudios.flatMap(({ elementId, variables }) =>
-        variables.map((one) => [`${elementId} #${one.name}`, one] as const),
-      ),
-      ...variableChanges.map((one) => [`${one.elementId} #${one.name}`, one] as const),
-    ]);
-  const then = valuesOf(before);
-  return [...valuesOf(now)].flatMap(([key, { name, expression }]) => {
-    const old = then.get(key)?.expression;
-    return old === undefined || old === expression ? [] : [`Set #${name}: ${old} -> ${expression}`];
-  });
+/** What turned `before`, a milestone's draft, into `now`. Both have the same tables. */
+const linesSince = (before: CadDraft, now: CadDraft) => {
+  const { workingFeatures: baseFeatures } = before;
+  const valueIn = (draft: CadDraft, elementId: string, name: string) =>
+    draft.variableChanges.find((one) => one.elementId === elementId && one.name === name)
+      ?.expression;
+  const variableStudios = now.variableStudios.map((studio) => ({
+    ...studio,
+    variables: studio.variables.map((one) => ({
+      ...one,
+      expression: valueIn(before, studio.elementId, one.name) ?? one.expression,
+    })),
+  }));
+  const values = now.variableStudios.flatMap(({ elementId, variables }) =>
+    variables.flatMap(({ name, expression: synced }) => {
+      const expression = valueIn(now, elementId, name) ?? synced;
+      return expression === (valueIn(before, elementId, name) ?? synced)
+        ? []
+        : [{ elementId, name, expression }];
+    }),
+  );
+  const idsOf = (list: CadDraft["workingFeatures"], others: CadDraft["workingFeatures"]) =>
+    list.map((one) => one.featureId).filter((id) => others.some((one) => one.featureId === id));
+  const isReordered =
+    idsOf(baseFeatures, now.workingFeatures).join() !==
+    idsOf(now.workingFeatures, baseFeatures).join();
+  return [
+    ...linesFor(
+      { ...now, baseFeatures, variableStudios },
+      diffFeatures(baseFeatures, now.workingFeatures),
+      values,
+    ),
+    ...(isReordered ? ["Put features in another order"] : []),
+  ];
 };
 
 const milestoneToShow = Effect.fn("CadView.milestoneToShow")(function* (
@@ -207,21 +231,9 @@ const milestoneToShow = Effect.fn("CadView.milestoneToShow")(function* (
   name: string,
 ) {
   const mirror = yield* CadMirror.CadMirror;
-  const {
-    milestone: saved,
-    draft,
-    shape,
-    reason,
-  } = yield* milestoneShape(threadId, name).pipe(
-    Effect.catchTags({ MilestoneNotFound: (error) => invalid(error.message) }),
-  );
+  const { milestone: saved, draft, shape, reason } = yield* milestoneShape(threadId, name);
   const now = yield* mirror.readDraft({ threadId });
-  const { workingFeatures: baseFeatures } = draft;
-  const operations = diffFeatures(baseFeatures, now.workingFeatures);
-  const changes = [
-    ...changedValues(draft, now),
-    ...linesFor({ ...now, baseFeatures, variableChanges: [] }, operations),
-  ];
+  const changes = linesSince(draft, now);
   const since =
     changes.length === 0
       ? `The draft, now at revision ${now.revision}, has the same features and sizes.`
@@ -254,19 +266,19 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
         const { threadId } = thread;
-        const { draft, shape, reasons, milestone } = yield* (
-          wanted === undefined ? shapeToShow(threadId, onshape) : milestoneToShow(threadId, wanted)
-        ).pipe(
-          Effect.mapError((error) =>
-            error._tag === "OrchestratorMcpFailure" ? error : toFailure(error),
-          ),
-        );
+        const { draft, shape, reasons, milestone }: Shown =
+          wanted === undefined
+            ? yield* shapeToShow(threadId, onshape).pipe(Effect.mapError(toFailure))
+            : yield* milestoneToShow(threadId, wanted).pipe(
+                Effect.mapError((error) =>
+                  error._tag === "MilestoneNotFound" ? invalid(error.message) : toFailure(error),
+                ),
+              );
         if (shape === null && milestone !== null)
           return yield* invalid(
             [
               `There is no shape to show of the milestone "${milestone.saved.name}".`,
               ...reasons,
-              milestone.since,
             ].join("\n"),
           );
         if (shape === null)
@@ -277,12 +289,12 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
                 : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, or its shape could not be stored then, which a sync does again. No shape of the draft's changes is here either.`,
               ...reasons,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
-              ...firstOf(linesFor(draft, draft.operations)),
+              ...firstOf(linesFor(draft, draft.operations, draft.variableChanges)),
             ].join("\n"),
           );
 
-        const notShown = linesFor(draft, shape.missing);
-        const outdated = linesFor(draft, shape.outdated);
+        const notShown = linesFor(draft, shape.missing, shape.missingValues);
+        const outdated = linesFor(draft, shape.outdated, shape.outdatedValues);
         const what =
           milestone === null
             ? TITLES[shape.source](draft)

@@ -126,7 +126,11 @@ it.live.skipIf(!BROWSER)("shows a part and an edit of it that Onshape has not se
     const kept = yield* look("milestone", "Thick");
     expect(kept.size).toEqual(thick.size);
     expect(kept.shape.doubts).toEqual([]);
-    expect((yield* look("8 mm again")).shape.modelId).toBe(thin.shape.modelId);
+    const { revision: draftRevision } = yield* mirror.readDraft({ threadId: thread });
+    const { modelId } = thin.shape;
+    const source = { _tag: "local", draftRevision, modelId } as const;
+    // Fails when that is no longer the draft's shape. Looking at the draft would only build it again.
+    yield* Context.get(context, CadModels.CadModels).read({ threadId: thread, source });
     expect(calls.length).toBe(callsBefore);
   }).pipe(
     Effect.scoped,

@@ -1232,6 +1232,8 @@ chapter("Milestones", async () => {
     "The agent sees the first one as it was, and hears what changed since",
     async (page) => {
       await sendMessage("Look at the milestone Plate");
+      // Longer than usual, because it starts the browser that draws.
+      await page.getByText("I looked at the milestone.").first().waitFor({ timeout: 60_000 });
       await agentSaid(page, /^MILESTONE "Plate", saved .*not the draft as it is now/);
       await agentSaid(page, /^Changed in the draft since.*80 mm.*100 mm.*12 mm.*20 mm/);
       NodeFS.copyFileSync(

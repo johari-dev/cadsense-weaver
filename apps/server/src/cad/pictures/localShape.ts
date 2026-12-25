@@ -93,6 +93,9 @@ export const shapeFrom = (
     missing: draft.operations.filter((one) => !isShown(one)),
     included: draft.operations.filter(isShown),
     outdated: [],
+    // The rebuild starts from them.
+    missingValues: [],
+    outdatedValues: [],
     doubts: [
       ...refusedEdits(draft),
       ...(reason === null ? [] : [reason]),

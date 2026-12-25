@@ -22,13 +22,13 @@ const MAX_LISTED = 20;
 
 export class MilestoneNotFound extends Schema.TaggedError<MilestoneNotFound>()(
   "MilestoneNotFound",
-  { name: Schema.String, saved: Schema.Array(CadMilestoneName) },
+  { wanted: Schema.String, saved: Schema.Array(CadMilestoneName) },
 ) {
   override get message() {
     const latest = this.saved.slice(-MAX_LISTED);
     return this.saved.length === 0
-      ? `There is no milestone "${this.name}": none with a name is saved in this thread.`
-      : `There is no milestone "${this.name}". Saved, latest last: ${latest.map((one) => `"${one}"`).join(", ")}.`;
+      ? `There is no milestone "${this.wanted}": none with a name is saved in this thread.`
+      : `There is no milestone "${this.wanted}". Saved, latest last: ${latest.map((one) => `"${one}"`).join(", ")}.`;
   }
 }
 
@@ -58,7 +58,10 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
   );
   const milestone = saved.findLast((one) => one.name === name.trim());
   if (milestone === undefined)
-    return yield* new MilestoneNotFound({ name, saved: saved.flatMap((one) => one.name ?? []) });
+    return yield* new MilestoneNotFound({
+      wanted: name,
+      saved: saved.flatMap((one) => one.name ?? []),
+    });
 
   const input = { threadId, milestoneId: milestone.milestoneId };
   // On its own, because parts of it cannot be interrupted, and a wait for it must be.
@@ -77,14 +80,32 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
       reason: "This computer needs too long to rebuild it for a picture.",
     };
   const { modelId, stop } = result.value;
+  if (modelId === null)
+    return {
+      milestone,
+      draft,
+      shape: null,
+      reason: reasonOf(draft, stop) ?? "It has no solid part.",
+    };
+  const shape = shapeFrom(draft, result.value, modelId);
+  // A milestone keeps the tables only if it changed a value in them.
+  const syncedAt = draft.manifest?.syncedAt;
+  const mayFollowNewer =
+    draft.variableTables.length > 0 &&
+    draft.variableChanges.length === 0 &&
+    syncedAt !== undefined &&
+    syncedAt > milestone.savedAt;
+  const doubts = mayFollowNewer
+    ? [
+        "Variable Studios were read again after this milestone was saved, so sizes that follow them can differ from then.",
+      ]
+    : [];
   // Not looked up again: the panel can have had another one built since, but the id names the content,
   // and its file stays for a while.
-  return modelId === null
-    ? { milestone, draft, shape: null, reason: reasonOf(draft, stop) ?? "It has no solid part." }
-    : {
-        milestone,
-        draft,
-        shape: shapeFrom(draft, result.value, modelId),
-        reason: null,
-      };
+  return {
+    milestone,
+    draft,
+    shape: { ...shape, doubts: [...shape.doubts, ...doubts] },
+    reason: null,
+  };
 });

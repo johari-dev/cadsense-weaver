@@ -41,7 +41,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import { importParts } from "./localCopies.testkit.ts";
+import { importParts, type TestTable } from "./localCopies.testkit.ts";
 import { plate, plateIds } from "./plate.testkit.ts";
 
 // Every call goes through the MCP server's HTTP route with an issued credential, and the drafts are the
@@ -53,6 +53,18 @@ const empty = ThreadId.make("thread-without-a-part");
 const CHECKED = OnshapeMicroversionId.make("c".repeat(24));
 const EARLIER = OnshapeMicroversionId.make("e".repeat(24));
 const batchId = CadBatchId.make("batch-1");
+
+const SIZES = OnshapeElementId.make("f".repeat(24));
+const sizes = (values: Readonly<Record<string, string>>): TestTable => ({
+  variableStudioReference: { referenceElementId: SIZES },
+  variables: Object.entries(values).map(([name, expression]) => ({
+    type: "LENGTH",
+    name,
+    value: "0.08 m",
+    expression,
+    description: "",
+  })),
+});
 
 const layerSessions = McpSessionRegistry.layer.pipe(
   Layer.provide(
@@ -75,12 +87,16 @@ interface View {
   readonly screenshot: { readonly mimeType: string; readonly width: number };
 }
 
-const connect = Effect.fn("connect")(function* (threadId = mine) {
+const connect = Effect.fn("connect")(function* (
+  threadId = mine,
+  tables: ReadonlyArray<TestTable> = [],
+) {
   const copies = yield* importParts(
     new Map([
       [mine, plate],
       [other, plate],
     ]),
+    tables,
   );
   const draft = copies.mirror.readDraft({ threadId: mine });
   const synced = (yield* draft).manifest?.source.microversionId ?? null;
@@ -270,6 +286,18 @@ const connect = Effect.fn("connect")(function* (threadId = mine) {
         };
       }),
     edit: (...operations: ReadonlyArray<CadOperation>) => copies.editAsUser(mine, operations),
+    /** The user sets values in Variable Studios, and takes back the others. */
+    setValues: Effect.fn("setValues")(function* (values: Readonly<Record<string, string>>) {
+      const { revision } = yield* draft;
+      const variableChanges = Object.entries(values).map(([name, expression]) => ({
+        elementId: SIZES,
+        name,
+        expression,
+      }));
+      const input = { threadId: mine, revision, operations: [], variableChanges };
+      yield* copies.mirror.updateDraft(input, "user");
+    }),
+    syncTables: (changed: ReadonlyArray<TestTable>) => copies.syncTables(mine, changed),
     keep: Effect.fn("keep")(function* (name: string, threadId = mine) {
       const { revision } = yield* copies.mirror.readDraft({ threadId });
       return yield* copies.mirror.saveMilestone({ threadId, revision, name }, "agent");
@@ -1033,5 +1061,67 @@ live("stops the rebuild of a milestone that takes too long", () =>
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("needs too long");
     yield* Deferred.await(ended);
+  }),
+);
+
+live("counts values in Variable Studios like any other change of the draft", () =>
+  Effect.gen(function* () {
+    const table = sizes({ span: "80 mm", gap: "4 mm" });
+    const { look, draft, world, setValues } = yield* connect(mine, [table]);
+    yield* setValues({ span: "120 mm" });
+    const old = yield* look();
+    expect(old.modelId).toBe("thread-mine synced");
+    expect(old.notShown).toEqual([expect.stringMatching(/^Set #span .*80 mm -> 120 mm$/)]);
+
+    world.rebuild = Effect.succeed(rebuilt(yield* draft));
+    const local = yield* look();
+    expect(local.modelId).toMatch(/^thread-mine local/);
+    expect(local.notShown).toEqual([]);
+    expect(local.caption).toContain("Every change in the draft is in this picture.");
+  }),
+);
+
+live("compares a milestone's values in Variable Studios and the order of its features", () =>
+  Effect.gen(function* () {
+    const table = sizes({ span: "80 mm", gap: "4 mm" });
+    const world = yield* connect(mine, [table]);
+    const { look, edit, setValues, keep } = world;
+    world.world.rebuildMilestone = asKept;
+    const twin = (featureId: string, after: string): CadOperation => ({
+      _tag: "add-feature",
+      feature: decodeFeature({ ...plate.at(-1)!, featureId, name: featureId }),
+      afterFeatureId: OnshapeFeatureId.make(after),
+    });
+    yield* edit(twin("FOne", plateIds.group), twin("FTwo", "FOne"));
+    yield* setValues({ span: "120 mm" });
+    yield* keep("Wide");
+    const same = yield* look({ milestone: "Wide" });
+    expect(same.notShown).toEqual([]);
+    expect(same.caption).toContain("Every change in the milestone is in this picture.");
+    expect(same.notes).toEqual([expect.stringContaining("has the same features and sizes")]);
+
+    yield* setValues({ gap: "5 mm" });
+    const { notes } = yield* look({ milestone: "Wide" });
+    expect(notes[0]).toMatch(/Set #span in Variable Studio "Sizes".*120 mm -> 80 mm/);
+    expect(notes[0]).toMatch(/Set #gap in Variable Studio "Sizes".*4 mm -> 5 mm/);
+
+    yield* setValues({ span: "120 mm" });
+    yield* edit(remove("FOne"));
+    yield* edit(twin("FOne", "FTwo"));
+    const moved = yield* look({ milestone: "Wide" });
+    expect(moved.notes).toEqual([expect.stringMatching(/: Put features in another order$/)]);
+  }),
+);
+
+live("says that a milestone can follow newer values in Variable Studios than it had", () =>
+  Effect.gen(function* () {
+    const { look, world, keep, syncTables } = yield* connect(mine, [sizes({ span: "80 mm" })]);
+    world.rebuildMilestone = asKept;
+    yield* TestClock.adjust("1 minute");
+    yield* keep("Start");
+    expect((yield* look({ milestone: "Start" })).caption).not.toContain("can differ from then");
+    yield* TestClock.adjust("1 minute");
+    yield* syncTables([sizes({ span: "100 mm" })]);
+    expect((yield* look({ milestone: "Start" })).caption).toContain("can differ from then");
   }),
 );
