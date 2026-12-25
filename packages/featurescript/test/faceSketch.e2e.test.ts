@@ -150,6 +150,22 @@ describe("sketches on a face", () => {
     expect(drilled(pocketed, everyPoint, sketch("Points", blockTop, inside))).toBeCloseTo(6, 6);
   });
 
+  it("says so at once when a hole feature would drill at every corner of a plate's pockets", () => {
+    // 5 x 5 pockets of 10 mm, with the plate's own 4 corners.
+    const pockets = [0, 1, 2, 3, 4].flatMap((i) =>
+      [0, 1, 2, 3, 4].flatMap((j) => rectangle(`p${i}${j}`, 5 + 15 * i, 5 + 15 * j, 10, 10)),
+    );
+    const plate = [
+      sketch("Block_sketch", TOP, rectangle("r", 0, 0, 80, 80)),
+      extrude("Block", "NEW"),
+      sketch("Pockets_sketch", TOP, pockets),
+      extrude("Pockets", "REMOVE"),
+      sketch("Points", blockTop, [point("a", 17.5, 17.5)]),
+    ];
+    expect(rebuild([...plate, holes(everyPoint)]).why).toMatch(/at 104 corners of the face/);
+    expect(rebuild([...plate, holes(drawnPoints)]).why).toBe("");
+  });
+
   it("gives the outline to other features, and stops where it isn't known what counts", () => {
     const points = sketch("Points", blockTop, [point("a", 30, 5)]);
     // The sketch drew no region of its own.

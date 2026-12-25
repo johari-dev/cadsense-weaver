@@ -2,7 +2,7 @@ import { axisSense } from "./axisSense.ts";
 import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
-import { flatNormal } from "../geometry/Model.ts";
+import { flatNormal, ofOutline } from "../geometry/Model.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
 import {
   alike,
@@ -761,11 +761,7 @@ export const EVALUATOR_BUILTINS = {
     const { origin, direction } = axisOf(call, input.oc, entity);
     // A solid's straight edge runs the way its kernel has it, and OpenCascade's isn't Onshape's. In a
     // sketch on a face, the edges of that face are such edges too.
-    const { origins, entities } = input.model.geometry;
-    const [made] = origins.get(entity.id) ?? [];
-    const ofPart =
-      entity.bodyType === "SOLID" ||
-      (made?.kind === "IMPRINT" && !made.from.some((id) => entities.get(id)?.sketch));
+    const ofPart = entity.bodyType === "SOLID" || ofOutline(input.model.geometry, entity.id);
     if (input.model.exact && ofPart && isStraight(input.oc, entity))
       return call.unsupported(
         "Which way Onshape takes this straight edge isn't known locally; what turns about it or runs along it could go the wrong way.",
