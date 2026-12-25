@@ -729,8 +729,20 @@ live("L15 two bought parts never have one name, however long theirs are", () =>
         tab: "Springs",
         version: "Release 2026-01-22",
       },
-      { source, partId: "JHH", name: `${screw} 1/2`, tab: "Screws", version: "V4" },
-      { source, partId: "JHL", name: `${screw} 3/4`, tab: "Screws", version: "V4" },
+      {
+        source,
+        partId: "JHH",
+        name: `${screw} 1/2`,
+        tab: "Socket head screws, metric and imperial",
+        version: "V4",
+      },
+      {
+        source,
+        partId: "JHL",
+        name: `${screw} 3/4`,
+        tab: "Socket head screws, metric and imperial",
+        version: "V4",
+      },
       // Nothing but their ids is different.
       { source, partId: "JHP", name: "Part 1", tab: "Tab", version: "V4" },
       { source, partId: "JHT", name: "Part 1", tab: "Tab", version: "V4" },
@@ -738,6 +750,14 @@ live("L15 two bought parts never have one name, however long theirs are", () =>
     const { place, read } = yield* connect({ status, bought });
     const { canPlace } = (yield* read()).structuredContent;
     expect(new Set(canPlace).size).toBe(6);
+    // Whole where there is room, and with what tells them apart in any case.
+    const names = canPlace.map((line): string => JSON.parse(line));
+    expect(names.slice(0, 2)).toEqual([
+      "Gas spring (Springs, Release 2026-01-15)",
+      "Gas spring (Springs, Release 2026-01-22)",
+    ]);
+    expect(names[2]).toContain("1/2 (");
+    expect(names[3]).toContain("3/4 (");
     expect(canPlace.join()).not.toContain('…"');
     const edits = canPlace.map((line) => ({
       action: "place",

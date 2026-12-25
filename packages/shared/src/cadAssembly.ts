@@ -13,20 +13,31 @@ export const combined = (outer: ReadonlyArray<number>, inner: ReadonlyArray<numb
 const MAX_NAME = 80;
 const cutAt = (name: string, length: number) =>
   name.length > length ? `${name.slice(0, length - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : name;
-const plainLabel = ({ name, tab, version }: CadBoughtPart) =>
-  `${cutAt(name, 32)} (${cutAt(tab, 14)}, ${cutAt(version, 14)})`;
+/** Without its middle, because what tells two apart is mostly at the end: a size, a date, a number. */
+const withoutMiddle = (text: string, length: number) => {
+  if (text.length <= length) return text;
+  const end = Math.floor((length - 1) / 2);
+  const start = text.slice(0, length - 1 - end).replace(/[\uD800-\uDBFF]$/, "");
+  return `${start}…${text.slice(-end).replace(/^[\uDC00-\uDFFF]/, "")}`;
+};
+/** Whole if there is room for it. */
+const labelIn = ({ name, tab, version }: CadBoughtPart, room: number) => {
+  const whole = `${name} (${tab}, ${version})`;
+  if (whole.length <= room) return whole;
+  return `${withoutMiddle(name, room - 35)} (${withoutMiddle(tab, 14)}, ${withoutMiddle(version, 16)})`;
+};
 /**
- * What the panel and agents call bought parts, in the order of the list. No two are the same: those that would
- * be, such as two sizes of a screw with a long name, get a piece of their ids as well. Short enough that
- * `quotedName` never cuts one.
+ * What the panel and agents call bought parts, in the order of the list. Those that would still be the same get
+ * a piece of their ids as well. Short enough that `quotedName` never cuts one.
  */
 export const boughtLabels = (parts: ReadonlyArray<CadBoughtPart>) => {
-  const plain = parts.map(plainLabel);
-  return parts.map(({ source, partId }, at) => {
-    const label = plain[at]!;
-    if (plain.indexOf(label) === plain.lastIndexOf(label)) return label;
-    const id = `${source.versionId?.slice(-3)}${source.elementId.slice(-3)}`;
-    return `${label} #${id}-${partId.slice(0, 6)}`;
+  const labels = parts.map((part) => labelIn(part, MAX_NAME));
+  return parts.map((part, at) => {
+    const label = labels[at]!;
+    if (labels.indexOf(label) === labels.lastIndexOf(label)) return label;
+    const { source, partId } = part;
+    const id = `${source.versionId?.slice(-3)}${source.elementId.slice(-3)}-${partId.slice(0, 6)}`;
+    return `${labelIn(part, MAX_NAME - 15)} #${id}`;
   });
 };
 

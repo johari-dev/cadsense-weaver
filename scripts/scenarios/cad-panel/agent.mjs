@@ -194,7 +194,7 @@ const runTurn = async (threadId, turnId, prompt) => {
       const { placed, canPlace } = await use("cad_read_robot", {});
       const called = name === "the part" ? "Tower brace" : name;
       // As a real one would: by the full name in the list, if it is there.
-      const offered = canPlace.map((line) => JSON.parse(line));
+      const offered = (canPlace ?? []).map((line) => JSON.parse(line));
       const listed = offered.find((one) => one.startsWith(`${name} (`)) ?? name;
       const edits = places.split(" and ").map((at) => ({
         action: "place",

@@ -65,6 +65,7 @@ export function useBoughtParts({ environmentId, threadId }: ScopedThreadRef, { r
         return null;
       }
       const answer = result.value;
+      setForgetFailure(null);
       setState({
         isLoading: false,
         failure: null,
@@ -78,6 +79,7 @@ export function useBoughtParts({ environmentId, threadId }: ScopedThreadRef, { r
     forgetFailureOf: (part: CadBoughtPart) =>
       forgetFailure?.id === boughtId(part) ? forgetFailure.error : null,
     forget: async ({ source, partId }: CadBoughtPart) => {
+      setForgetFailure(null);
       const result = await forget({ environmentId, input: { threadId, source, partId } });
       setForgetFailure(
         result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result)
