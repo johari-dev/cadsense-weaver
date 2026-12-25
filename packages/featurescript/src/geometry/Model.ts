@@ -128,6 +128,15 @@ export interface Origin {
   readonly unsure?: string;
 }
 
+/**
+ * Whether `id` is an edge or corner that a sketch has only from the outline of the face it's on, and
+ * from none of its own curves.
+ */
+export function ofOutline({ entities, origins }: GeometryState, id: string): boolean {
+  const [made] = origins.get(id) ?? [];
+  return made?.kind === "IMPRINT" && !made.from.some((from) => entities.get(from)?.sketch);
+}
+
 /** Everything geometric in a context. Immutable, so rolling back a feature is keeping a reference. */
 export interface GeometryState {
   readonly entities: ReadonlyMap<string, Entity>;
