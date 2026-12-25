@@ -4710,7 +4710,6 @@
   "da160fc1ca06fab5": ["Zwiń ", ["name"]],
   "b7fc3c8b11777d62": ["Rozwiń ", ["name"]],
   "a30bab612a9993f9": "Części",
-  "9be426e640eebca3": "Nowe, niewysłane",
   "252afd47fd479350": "Kupione części",
   "b2b5ab84bf342e8b": "nieumieszczona",
   "5b9a5d5bab8d0285": "To złożenie jest puste.",
@@ -4725,6 +4724,18 @@
         "few": [["count"], " części"],
         "many": [["count"], " części"],
         "other": [["count"], " części"]
+      }
+    ]
+  ],
+  "5f9ce1ef87b09f67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część, nie ma jej w Onshape"],
+        "few": [["count"], " nowe części, nie ma ich w Onshape"],
+        "many": [["count"], " nowych części, nie ma ich w Onshape"],
+        "other": [["count"], " nowej części, nie ma jej w Onshape"]
       }
     ]
   ],
@@ -4856,7 +4867,6 @@
   "d7447ac64dd53b0f": "Nic nie sprawdza, czy pasują.",
   "6209e8087d5fbe12": "Przygaś robota",
   "14698c3ab01e81c9": "Pokaż robota",
-  "81b714281467b343": "Nowa, niewysłana.",
   "5493ac1df23dbf78": "Umieszczona przez agenta.",
   "3f43171afdb752a5": "Teraz nie jest rysowana. Jest jeszcze budowana albo Twoja część już jej nie tworzy.",
   "a28dff6e4d10f8e1": "Rozumiem",
@@ -8484,7 +8494,9 @@
   "e15df13f77603ecd": "Brak podglądu tej zmiany. Zobaczysz ją po przebudowie.",
   "e062eeb3c88c6d94": "Nowe części zmieniły się od tego czasu, więc nie można tego kontynuować. Wróć do szkicu i zastosuj ponownie.",
   "4dacce77e010579a": "Nowe, może już w Onshape",
+  "5f161ebdf6ca68a5": "Nowe, nie ma ich w Onshape",
   "852b649af9d06325": "Nowa, może już w Onshape.",
+  "7101e928fb8b879a": "Nowe, nie ma ich w Onshape.",
   "56314eef0bc1ea89": "Nowe części mogą już być w Onshape.",
   "3bdc5ea999fefa89": "W prawo",
   "5125a8bd4d1401a7": "W tył",

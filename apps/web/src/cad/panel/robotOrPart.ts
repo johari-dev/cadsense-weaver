@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import { readLocalStorageValue, useLocalStorage } from "../../hooks/useLocalStorage";
 
 const RobotOrPart = Schema.Literals(["robot", "part"]);
-type RobotOrPart = typeof RobotOrPart.Type;
+export type RobotOrPart = typeof RobotOrPart.Type;
 const keyOf = (threadRef: ScopedThreadRef) => `t3code:cad-view:${scopedThreadKey(threadRef)}`;
 
 /** The assembly that the panel shows, null when it shows the thread's part, or neither is open. */

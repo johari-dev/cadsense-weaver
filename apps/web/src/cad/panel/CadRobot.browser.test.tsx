@@ -39,6 +39,7 @@ import { batchOf, CHANGES, draftOf, installFakeCad, LOADED } from "../../../test
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
+  noteUserMessage,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
@@ -218,7 +219,7 @@ async function openRobot(
   });
   localStorage.removeItem(`t3code:cad-view:${scopedThreadKey(ref)}`);
   if (!keepsChoices)
-    for (const choice of ["cad-shows-robot", "cad-parts-list"])
+    for (const choice of ["cad-shows-robot", "cad-parts-list", "cad-agent-seen", "cad-view-chosen"])
       localStorage.removeItem(`t3code:${choice}:${scopedThreadKey(ref)}`);
   useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
@@ -799,7 +800,7 @@ const withNew = (parts: ReadonlyArray<CadPlacedPart>, unbuilt: ReadonlyArray<str
   };
 };
 const card = (name: string) =>
-  page.getByRole("status").filter({ hasText: name }).filter({ hasText: "New, not sent." });
+  page.getByRole("status").filter({ hasText: name }).filter({ hasText: "New, not in Onshape." });
 
 it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and stays", async () => {
   const world = withNew(BRACES);
@@ -809,9 +810,9 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     await expect.element(page.getByText(/Nothing checks if they fit\./)).toBeVisible();
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
     expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
-    // On top of the list, and not counted as the robot's own.
-    expect(rows().slice(0, 1)).toEqual(["New, not sent2Tower brace <1>Tower brace <2>"]);
-    await expect.element(list.getByPlaceholder("Search 10 parts")).toBeVisible();
+    // On top of the list, and counted with the others.
+    expect(rows().slice(0, 1)).toEqual(["New, not in Onshape2Tower brace <1>Tower brace <2>"]);
+    await expect.element(list.getByPlaceholder("Search 12 parts")).toBeVisible();
     await shot("robot-new-parts");
 
     await app.click("placed-2");
@@ -1302,7 +1303,7 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
   await expect.element(card("Gear 40T")).toBeVisible();
   // The copy and what it is a copy of are not in one group.
   const [placed, , loaded] = rows();
-  expect(placed).toMatch(/^New, not sent1Gear 40T/);
+  expect(placed).toMatch(/^New, not in Onshape1Gear 40T/);
   expect(loaded).toMatch(/^Bought partsGear 40T/);
   // It can be used again, and leaving the list takes no copy off the robot.
   await list.getByRole("button", { name: /^Gear 40T\s*From another document/ }).click();
@@ -1597,7 +1598,7 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   await button("Remove from list").click();
   await expect.element(picked).not.toBeInTheDocument();
   // An arrow in the hand stays there.
-  await button(/parts$/).click();
+  await button(/^\d+ parts/).click();
   await app.click("placed-2");
   await field.fill(url);
   await button("Load").click();
@@ -1763,4 +1764,117 @@ it("F13 never offers to merge a part away from its copies", async () => {
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
   await expect.element(linkField).not.toBeInTheDocument();
   await expect.element(button("Apply")).toBeVisible();
+});
+
+// The failures G1 to G9 are in the lane's list for placing parts.
+
+it("G1 counts the new parts beside Onshape's, also when there is nothing else", async () => {
+  {
+    await using _app = await openRobot(withNew(BRACES));
+    await list.getByRole("button", { name: "Close" }).click();
+    await expect.element(button("10 parts, 2 new parts, not in Onshape")).toBeVisible();
+  }
+  const { assembly, placing } = withNew(BRACES);
+  const pieces = { ...assembly.pieces, assembly: assemblyOf([]) };
+  await using _app = await openRobot({ assembly: { ...assembly, pieces }, placing });
+  await expect.element(list.getByPlaceholder("Search 2 parts")).toBeVisible();
+  await expect.element(page.getByText("This assembly is empty.")).not.toBeInTheDocument();
+  await list.getByRole("button", { name: "Close" }).click();
+  await expect.element(button("2 new parts, not in Onshape")).toBeVisible();
+});
+
+const minute = (nth: number) => `2026-04-01T10:${String(nth).padStart(2, "0")}:00.000Z`;
+/** What the agent does on the server, a minute after what it did before. */
+const agentIn = (app: Awaited<ReturnType<typeof openRobot>>, world: ReturnType<typeof withNew>) => {
+  let now = 0;
+  let { placing } = world;
+  return {
+    draws: () => {
+      now += 1;
+      return act(() =>
+        app.cad.set({ draft: draftOf(CHANGES, 10 + now), draftEditedAt: minute(now) }),
+      );
+    },
+    places: () => {
+      now += 1;
+      placing = { ...placing, revision: placing.revision + 1, agentEditedAt: minute(now) };
+      return act(() => app.cad.set({ placing }));
+    },
+  };
+};
+const onPart = () => expect.element(button("Back to Practice robot")).toBeVisible();
+const onRobot = () => expect.element(button(/^Back to Gearbox plate/)).toBeVisible();
+
+it("G3 G4 G5 goes along with the agent until the user goes elsewhere, and again after their next message", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf([], 4) });
+  const agent = agentIn(app, world);
+  await onRobot();
+  // The user's own edit, and a part that the agent has only just started.
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
+  await act(() => app.cad.set({ draft: draftOf([], 6), draftEditedAt: minute(0) }));
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  await agent.places();
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  await button("Back to Practice robot").click();
+  await agent.draws();
+  await agent.draws();
+  await onRobot();
+  await act(() => noteUserMessage(thread.id, minute(30)));
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  // Back at the robot, and then to the agent again, they go along once more.
+  await button("Back to Practice robot").click();
+  await button(/^Back to Gearbox plate/).click();
+  await agent.places();
+  await onRobot();
+});
+
+it("G2 stays while the user has something going", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
+  const row = list.getByRole("button", { name: "Tower brace <1>" });
+  await row.click();
+  await agent.draws();
+  await onRobot();
+  await row.click();
+  await agent.draws();
+  await onPart();
+  await button("Back to Practice robot").click();
+  await act(() => noteUserMessage(thread.id, minute(30)));
+
+  await button("Measure").click();
+  await agent.draws();
+  await onRobot();
+  await button("Measure").click();
+
+  // What was picked before the message goes with it.
+  await row.click();
+  await act(() => noteUserMessage(thread.id, minute(31)));
+  await list.getByRole("searchbox").fill("brace");
+  await agent.draws();
+  await onRobot();
+  await act(() => (document.activeElement as HTMLElement).blur());
+  await act(() => noteUserMessage(thread.id, minute(32)));
+  await agent.draws();
+  await onPart();
+});
+
+it("G6 an edit from before does not change the view when the thread is opened again", async () => {
+  const world = { ...withNew(BRACES), draft: draftOf(CHANGES, 4), draftEditedAt: minute(1) };
+  {
+    await using _app = await openRobot(world);
+    await onPart();
+    await button("Back to Practice robot").click();
+    await act(() => noteUserMessage(thread.id, minute(30)));
+  }
+  await using _app = await openRobot(world, 760, thread, true);
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await onRobot();
 });

@@ -4458,7 +4458,6 @@
   "da160fc1ca06fab5": ["Fermer ", ["name"]],
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
   "a30bab612a9993f9": "Pièces",
-  "9be426e640eebca3": "Nouvelles, non envoyées",
   "252afd47fd479350": "Pièces achetées",
   "b2b5ab84bf342e8b": "non placée",
   "5b9a5d5bab8d0285": "Cet assemblage est vide.",
@@ -4471,6 +4470,17 @@
       {
         "one": [["count"], " pièce"],
         "other": [["count"], " pièces"]
+      }
+    ]
+  ],
+  "5f9ce1ef87b09f67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle pièce, pas dans Onshape"],
+        "many": [["count"], " nouvelles pièces, pas dans Onshape"],
+        "other": [["count"], " nouvelles pièces, pas dans Onshape"]
       }
     ]
   ],
@@ -4594,7 +4604,6 @@
   "d7447ac64dd53b0f": "Rien ne vérifie si elles s'ajustent.",
   "6209e8087d5fbe12": "Estomper le robot",
   "14698c3ab01e81c9": "Afficher le robot",
-  "81b714281467b343": "Nouvelle, non envoyée.",
   "5493ac1df23dbf78": "Placée par l'agent.",
   "3f43171afdb752a5": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
   "a28dff6e4d10f8e1": "Compris",
@@ -8061,7 +8070,9 @@
   "e15df13f77603ecd": "Pas d'aperçu pour cette modification. Vous la verrez une fois reconstruite.",
   "e062eeb3c88c6d94": "Les nouvelles pièces ont changé depuis, cela ne peut donc pas continuer. Revenez au brouillon et appliquez à nouveau.",
   "4dacce77e010579a": "Nouvelles, peut-être dans Onshape",
+  "5f161ebdf6ca68a5": "Nouvelles, pas dans Onshape",
   "852b649af9d06325": "Nouvelle, peut-être dans Onshape.",
+  "7101e928fb8b879a": "Nouvelles, pas dans Onshape.",
   "56314eef0bc1ea89": "Les nouvelles pièces sont peut-être déjà dans Onshape.",
   "3bdc5ea999fefa89": "Droite",
   "5125a8bd4d1401a7": "Arrière",

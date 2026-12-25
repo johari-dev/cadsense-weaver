@@ -239,6 +239,8 @@ export const milestoneOf = (
 export interface CadWorld {
   readonly session: OnshapeSession;
   readonly draft: CadDraft | null;
+  /** When an agent last changed the draft. */
+  readonly draftEditedAt: string | null;
   readonly syncing: boolean;
   readonly batch: CadBatch | null;
   /** What this computer made of the draft. Null on a server that cannot rebuild one. */
@@ -297,7 +299,12 @@ type OnshapeWork =
   | { readonly method: "checkMerge"; readonly input: CadBatchInput }
   | { readonly method: "discard"; readonly input: CadDiscardInput };
 
-const statusOf = ({ draft, syncing, shapeStoredAt }: CadWorld): CadLocalCopyStatus => ({
+const statusOf = ({
+  draft,
+  draftEditedAt,
+  syncing,
+  shapeStoredAt,
+}: CadWorld): CadLocalCopyStatus => ({
   copy: draft && {
     onshape: draft.manifest && {
       name: draft.manifest.name,
@@ -307,6 +314,7 @@ const statusOf = ({ draft, syncing, shapeStoredAt }: CadWorld): CadLocalCopyStat
     },
     draftRevision: draft.revision,
     operationCount: draft.operations.length + draft.variableChanges.length,
+    ...(draftEditedAt !== null && { agentEditedAt: draftEditedAt }),
     workingFilesProblem: draft.workingFilesProblem,
     faceMakersKnown: true,
     shapeStoredAt,
@@ -317,6 +325,7 @@ const statusOf = ({ draft, syncing, shapeStoredAt }: CadWorld): CadLocalCopyStat
 const EMPTY: CadWorld = {
   session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
   draft: null,
+  draftEditedAt: null,
   syncing: false,
   batch: null,
   rebuild: null,

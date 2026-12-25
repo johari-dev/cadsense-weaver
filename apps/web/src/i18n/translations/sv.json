@@ -4431,7 +4431,6 @@
   "da160fc1ca06fab5": ["Stäng ", ["name"]],
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
   "a30bab612a9993f9": "Delar",
-  "9be426e640eebca3": "Nya, inte skickade",
   "252afd47fd479350": "Köpta delar",
   "b2b5ab84bf342e8b": "inte placerad",
   "5b9a5d5bab8d0285": "Sammanställningen är tom.",
@@ -4444,6 +4443,16 @@
       {
         "one": [["count"], " del"],
         "other": [["count"], " delar"]
+      }
+    ]
+  ],
+  "5f9ce1ef87b09f67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ny del, inte i Onshape"],
+        "other": [["count"], " nya delar, inte i Onshape"]
       }
     ]
   ],
@@ -4560,7 +4569,6 @@
   "d7447ac64dd53b0f": "Inget kontrollerar om de passar.",
   "6209e8087d5fbe12": "Tona ned roboten",
   "14698c3ab01e81c9": "Visa roboten",
-  "81b714281467b343": "Ny, inte skickad.",
   "5493ac1df23dbf78": "Placerad av agenten.",
   "3f43171afdb752a5": "Ritas inte just nu. Den byggs fortfarande, eller så skapar din del den inte längre.",
   "a28dff6e4d10f8e1": "Jag förstår",
@@ -7995,7 +8003,9 @@
   "e15df13f77603ecd": "Ingen förhandsvisning för den här ändringen. Du ser den när den har byggts om.",
   "e062eeb3c88c6d94": "De nya delarna har ändrats sedan dess, så det här kan inte fortsätta. Gå tillbaka till utkastet och tillämpa igen.",
   "4dacce77e010579a": "Nya, kanske i Onshape",
+  "5f161ebdf6ca68a5": "Nya, inte i Onshape",
   "852b649af9d06325": "Ny, kanske i Onshape.",
+  "7101e928fb8b879a": "Nya, inte i Onshape.",
   "56314eef0bc1ea89": "De nya delarna kan redan finnas i Onshape.",
   "3bdc5ea999fefa89": "Höger",
   "5125a8bd4d1401a7": "Bakåt",

@@ -752,6 +752,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   return (
     <div
       ref={root}
+      // Then the panel does not go along with the agent to the robot. See `followAgent.ts`.
+      data-cad-in-use={isHeld ? "tool" : selection ? "picked" : undefined}
       className="pointer-events-none absolute inset-0 overflow-hidden text-foreground text-xs"
     >
       {viewer !== null && circling !== null ? (

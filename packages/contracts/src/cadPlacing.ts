@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadShapeSource } from "./cadAssembly.ts";
 import {
   OnshapeDocumentId,
@@ -75,6 +75,8 @@ export const CadPlacing = Schema.Struct({
    * these say, and only the user can still do it there. `take-back` removes the note.
    */
   movedTooLate: Schema.Array(CadPlacedPart),
+  /** When an agent last changed the list, missing if never. */
+  agentEditedAt: Schema.optionalKey(IsoDateTime),
   canUndo: Schema.Boolean,
   canRedo: Schema.Boolean,
 });

@@ -4401,7 +4401,7 @@
   "b7fc3c8b11777d62": ["Open ", ["name"]],
   "a30bab612a9993f9": "Parts",
   "4dacce77e010579a": "New, maybe in Onshape",
-  "9be426e640eebca3": "New, not sent",
+  "5f161ebdf6ca68a5": "New, not in Onshape",
   "252afd47fd479350": "Bought parts",
   "b2b5ab84bf342e8b": "not placed",
   "5b9a5d5bab8d0285": "This assembly is empty.",
@@ -4414,6 +4414,16 @@
       {
         "one": [["count"], " part"],
         "other": [["count"], " parts"]
+      }
+    ]
+  ],
+  "5f9ce1ef87b09f67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " new part, not in Onshape"],
+        "other": [["count"], " new parts, not in Onshape"]
       }
     ]
   ],
@@ -4537,7 +4547,7 @@
   "6209e8087d5fbe12": "Fade the robot",
   "14698c3ab01e81c9": "Show the robot",
   "852b649af9d06325": "New, maybe in Onshape.",
-  "81b714281467b343": "New, not sent.",
+  "7101e928fb8b879a": "New, not in Onshape.",
   "5493ac1df23dbf78": "Placed by the agent.",
   "3f43171afdb752a5": "Not drawn now. It is still being built, or your part does not make it any more.",
   "a28dff6e4d10f8e1": "Got it",

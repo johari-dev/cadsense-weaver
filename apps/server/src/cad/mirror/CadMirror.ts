@@ -714,6 +714,7 @@ const make = Effect.gen(function* () {
       const { storedAt } = yield* models.shapesOf(threadId, source);
       return [opened, storedAt] as const;
     }).pipe((read) => copyLock.withLock(threadId, read));
+    const byAgent = copy?.history.find(({ author }) => author === "agent");
     return {
       copy: copy && {
         onshape: copy.manifest && {
@@ -724,6 +725,7 @@ const make = Effect.gen(function* () {
         },
         draftRevision: copy.revision,
         operationCount: operationsOf(copy).length + copy.variableChanges.length,
+        ...(byAgent && { agentEditedAt: byAgent.savedAt }),
         workingFilesProblem: copy.problem,
         faceMakersKnown: copy.faceMakersKnown,
         shapeStoredAt,

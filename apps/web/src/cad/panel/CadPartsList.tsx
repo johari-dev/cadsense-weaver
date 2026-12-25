@@ -93,6 +93,7 @@ export function CadPartsList(props: {
 }) {
   const { assembly, status, count, clicked, newPieces, unbuilt, bought } = props;
   const gt = useGT();
+  const all = count + newPieces.length;
   const { rows, newRows, setOpened, search, setSearch } = useRows(assembly, newPieces);
   const list = useRef<HTMLUListElement>(null);
   // A click on the model has to find its row, also in a closed group or one that a search hides.
@@ -145,8 +146,11 @@ export function CadPartsList(props: {
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder={gt`${plural(
-            { count },
-            { one: part`Search ${{ count }} part`, other: part`Search ${{ count }} parts` },
+            { count: all },
+            {
+              one: part`Search ${{ count: all }} part`,
+              other: part`Search ${{ count: all }} parts`,
+            },
           )}`}
           className="h-7 min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
         />
@@ -159,7 +163,7 @@ export function CadPartsList(props: {
           <li className="mb-1 border-b pb-1">
             <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
               <span className="flex-1">
-                {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not sent</T>}
+                {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not in Onshape</T>}
               </span>
               <span className="tabular-nums">{newPieces.length}</span>
             </h3>
