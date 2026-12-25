@@ -3,6 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
+  CadContextRecord,
   COMPOSER_CONTEXT_KINDS,
   ComposerContextRecord,
   OrchestrationMessageContext,
@@ -109,5 +110,24 @@ describe("OrchestrationMessageContext", () => {
       ],
     });
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "mention"]);
+  });
+});
+
+describe("CadContextRecord", () => {
+  const spot = {
+    partId: "JHD",
+    faceId: "JUC",
+    middle: [12.5, 0, 6],
+    isMiddleOnIt: true,
+    min: [2.5, -10, 6],
+    max: [22.5, 10, 6],
+    onRobot: [{ pieceId: "arm p2", middle: [112.5, 0, 306] }],
+    moreOnRobot: 2,
+  };
+
+  it("keeps where an area was circled, and reads a message from before that", () => {
+    const decodeCad = Schema.decodeUnknownSync(CadContextRecord);
+    expect(decodeCad({ ...knownRecords.cad, spots: [spot] }).spots).toEqual([spot]);
+    expect(decodeCad(knownRecords.cad)).not.toHaveProperty("spots");
   });
 });

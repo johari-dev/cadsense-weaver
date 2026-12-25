@@ -6,7 +6,7 @@ import { createPortal } from "react-dom";
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
 
-import type { CadEditFound, CadEditViewer, ScreenPoint } from "./cadEditing";
+import type { CadEditFound, CadEditSpot, CadEditViewer, ScreenPoint } from "./cadEditing";
 
 /** Closer points add nothing to the outline. */
 const STEP_PX = 3;
@@ -18,9 +18,15 @@ const VIEW_MARKS = [
   [0.1, 0.2, 0.3],
 ] as const;
 
+/** What is in a circled area, and where. No spots when only the place could not be read. */
+export interface CadCircled {
+  readonly found: ReadonlyArray<CadEditFound>;
+  readonly spots: ReadonlyArray<CadEditSpot>;
+}
+
 type Search =
   | { readonly state: "searching" }
-  | { readonly state: "found"; readonly found: ReadonlyArray<CadEditFound> }
+  | ({ readonly state: "found" } & CadCircled)
   | { readonly state: "failed" };
 
 const pathOf = (outline: ReadonlyArray<ScreenPoint>) =>
@@ -41,7 +47,7 @@ const isArea = (outline: ReadonlyArray<ScreenPoint>) => {
 export function CadCircle(props: {
   readonly viewer: CadEditViewer;
   /** Puts the request in the chat box. False when it could not, and the request stays here. */
-  readonly onAsk: (found: ReadonlyArray<CadEditFound>, request: string) => boolean;
+  readonly onAsk: (circled: CadCircled, request: string) => boolean;
   readonly onClose: () => void;
   /** Where to say what to do, among the notes above the toolbar. */
   readonly prompt: HTMLElement | null;
@@ -79,9 +85,13 @@ export function CadCircle(props: {
     latest.current = id;
     drawnIn.current = viewNow();
     setSearch({ state: "searching" });
-    const found = await viewer.pickInside(drawn).catch(() => null);
+    // Asked together, so both are about the picture that was drawn on.
+    const [found, spots] = await Promise.all([
+      viewer.pickInside(drawn).catch(() => null),
+      viewer.spotsInside(drawn).catch(() => []),
+    ]);
     if (latest.current !== id) return;
-    setSearch(found === null ? { state: "failed" } : { state: "found", found });
+    setSearch(found === null ? { state: "failed" } : { state: "found", found, spots });
     viewer.select((found ?? []).map((each) => each.id));
   };
 
@@ -150,7 +160,7 @@ export function CadCircle(props: {
  */
 function RequestCard(props: {
   readonly search: Search;
-  readonly onAsk: (found: ReadonlyArray<CadEditFound>, request: string) => boolean;
+  readonly onAsk: (circled: CadCircled, request: string) => boolean;
   readonly onClose: () => void;
 }) {
   const { search } = props;
@@ -162,7 +172,8 @@ function RequestCard(props: {
   const found = search.state === "found" ? search.found : [];
   const count = (kind: CadEditFound["kind"]) => found.filter((each) => each.kind === kind).length;
   const ask = () => {
-    if (found.length > 0 && props.onAsk(found, request.trim())) props.onClose();
+    if (search.state !== "found" || found.length === 0) return;
+    if (props.onAsk(search, request.trim())) props.onClose();
   };
   return (
     <form

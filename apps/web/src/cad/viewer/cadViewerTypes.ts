@@ -44,6 +44,20 @@ export type CadFound = Pick<CadPick, "id" | "partId" | "featureIds"> & {
   readonly kind: "face" | "edge";
 };
 
+/** Where an outline on the canvas is on one surface of the assembled model, in meters. */
+export interface CadSpot {
+  readonly partId: string;
+  /** Null for the cut face that a section gives a part, which is no face of the model. */
+  readonly faceId: string | null;
+  /** Of what can be seen of the surface inside the outline. On a curved one, the nearest point of it. */
+  readonly middle: Vec3;
+  /** False where the surface has a hole there, ends, or is behind something. */
+  readonly isMiddleOnIt: boolean;
+  /** The box around what can be seen of it inside the outline. */
+  readonly min: Vec3;
+  readonly max: Vec3;
+}
+
 /** Hides everything on the side of the plane that `normal` points to. */
 export interface CadSection {
   /** Of length one. */
@@ -213,6 +227,13 @@ export interface CadViewer {
   pickInside(
     outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,
   ): Promise<ReadonlyArray<CadFound>>;
+  /**
+   * Where such an outline is on each surface in sight inside it, the largest in the picture first. Sizes
+   * are within a few percent. See-through parts count like any other, so nothing behind one is listed.
+   */
+  spotsInside(
+    outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,
+  ): Promise<ReadonlyArray<CadSpot>>;
   /**
    * The box around the faces a feature made, as the model is assembled. Null if it made none, or
    * no model is shown. Asks the model given to the last `show` that did not fail, so await `show` first.

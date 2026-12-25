@@ -1,6 +1,7 @@
 import {
   CAD_PICTURE_MAX_VIEWS,
   type CadDraft,
+  CadMillimeters,
   type CadOperation,
   CadPictureCamera,
   CadPictureView,
@@ -50,6 +51,12 @@ export const CadViewTool = Tool.make("cad_view", {
       }),
     ),
     names: Schema.optional(Schema.Boolean.annotate({ description: "Write part names on it." })),
+    mark: Schema.optional(
+      CadMillimeters.annotate({
+        description:
+          "Draw a ring around this X, Y, Z in mm, such as the middle of what the user circled.",
+      }),
+    ),
     onshape: Schema.optional(
       Schema.Boolean.annotate({
         description: "Only the last shape Onshape itself built, to compare with your draft.",
@@ -167,6 +174,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
       hide = [],
       highlight,
       names = false,
+      mark,
       onshape = false,
     }) =>
       Effect.gen(function* () {
@@ -248,12 +256,21 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
                     ? "Blue: faces the draft's changes made."
                     : "Blue: faces this branch changed.",
               names,
+              ...(mark && { mark }),
               caption: [
                 { text: `${what}. Draft revision ${draft.revision}.`, warning: isLocal },
                 ...(warnings.length === 0 && !isPartial
                   ? [{ text: "Every change in the draft is in this picture.", warning: false }]
                   : warnings.map((text) => ({ text: clip(text, MAX_CAPTION), warning: true }))),
                 ...removal.map((text) => ({ text: clip(text, MAX_CAPTION), warning: false })),
+                ...(mark
+                  ? [
+                      {
+                        text: `Pink ring: ${mark.join(", ")} mm. It is drawn over the model, also where the model hides that point.`,
+                        warning: false,
+                      },
+                    ]
+                  : []),
               ],
             },
             deadline,

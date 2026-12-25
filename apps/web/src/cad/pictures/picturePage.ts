@@ -250,6 +250,29 @@ function drawNames(
   }
 }
 
+/** Whether a point is in a view. If so, a ring goes around it, with a dark line so that it shows on anything. */
+function drawMark(
+  context: Context2d,
+  [x, y, z]: NonNullable<CadPictureRequest["mark"]>,
+  camera: CadCamera,
+  tile: { x: number; y: number; width: number; height: number },
+) {
+  const at = projectPoint(camera, [x / 1e3, y / 1e3, z / 1e3], tile.width, tile.height);
+  const isInside = at && at.x > 0 && at.y > 0 && at.x < tile.width && at.y < tile.height;
+  if (!isInside) return false;
+  for (const [color, line] of [
+    ["#0b0d11", 9],
+    ["#ff4fd8", 5],
+  ] as const) {
+    context.strokeStyle = color;
+    context.lineWidth = line;
+    context.beginPath();
+    context.arc(tile.x + at.x, tile.y + at.y, 15, 0, 2 * Math.PI);
+    context.stroke();
+  }
+  return true;
+}
+
 function wrap(context: Context2d, text: string, width: number) {
   const lines: Array<string> = [];
   let line = "";
@@ -387,9 +410,16 @@ async function draw(request: CadPictureRequest): Promise<CadPictureResult> {
       drawNames(context, named, camera, { x, y, ...tile });
       drawAxes(context, camera, x + 52, y + tile.height - 52);
       const pose = describeCamera(camera);
-      const title =
+      const isMarked = !request.mark || drawMark(context, request.mark, camera, { x, y, ...tile });
+      const name =
         typeof view === "string" ? view : `azimuth ${pose.azimuth}, elevation ${pose.elevation}`;
-      drawTag(context, title, x + 8, y + 8, 16);
+      drawTag(
+        context,
+        isMarked ? name : `${name}. THE MARK IS OUTSIDE THIS VIEW`,
+        x + 8,
+        y + 8,
+        16,
+      );
       cameras.push(pose);
       slowest = Math.max(slowest, performance.now() - start);
     }

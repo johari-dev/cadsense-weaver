@@ -1,4 +1,5 @@
 import {
+  type CadAssembly,
   CadBatch,
   CadBatchId,
   CadContextRecord,
@@ -10,6 +11,7 @@ import {
   OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
+  OnshapeVersionId,
   ThreadId,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -32,6 +34,7 @@ import type {
   CadBounds,
   CadEditFound,
   CadEditPick,
+  CadEditSpot,
   CadEditViewer,
   CadHintVolume,
   ScreenPoint,
@@ -282,13 +285,35 @@ class StandInViewer implements CadEditViewer {
   /** Outlines asked about, each answered when the test does. */
   readonly areas: Array<{
     readonly outline: ReadonlyArray<ScreenPoint>;
-    readonly answer: (found: ReadonlyArray<CadEditFound>) => void;
+    /** Without spots, their call fails. */
+    readonly answer: (
+      found: ReadonlyArray<CadEditFound>,
+      spots?: ReadonlyArray<CadEditSpot>,
+    ) => void;
     readonly fail: () => void;
   }> = [];
+  readonly #spots: Array<PromiseWithResolvers<ReadonlyArray<CadEditSpot>>> = [];
   readonly pickInside = (outline: ReadonlyArray<ScreenPoint>) =>
     new Promise<ReadonlyArray<CadEditFound>>((answer, reject) => {
-      this.areas.push({ outline, answer, fail: () => reject(new Error("lost")) });
+      const area = this.areas.length;
+      this.areas.push({
+        outline,
+        answer: (found, spots) => {
+          answer(found);
+          if (spots === undefined) this.#spots[area]!.reject(new Error("lost"));
+          else this.#spots[area]!.resolve(spots);
+        },
+        fail: () => {
+          reject(new Error("lost"));
+          this.#spots[area]!.reject(new Error("lost"));
+        },
+      });
     });
+  readonly spotsInside = () => {
+    const spots = Promise.withResolvers<ReadonlyArray<CadEditSpot>>();
+    this.#spots.push(spots);
+    return spots.promise;
+  };
 
   /** Lights up what was clicked, or nothing, before it reports the click, as the real one does. */
   click(pick: Partial<CadEditPick> | null) {
@@ -315,6 +340,7 @@ function Panel(props: {
   batch?: CadBatch | null;
   shows?: CadEditLayerProps["shows"];
   thread?: string;
+  robot?: CadAssembly;
   /** The chat box. Without one there is nowhere to ask. */
   composer?: Pick<ChatComposerHandle, "addContextAtEnd">;
 }) {
@@ -344,6 +370,7 @@ function Panel(props: {
             onStopMeasuring={() => {}}
             readOnly={props.readOnly ?? false}
             readVersion={server.readVersion}
+            robot={props.robot ?? null}
             toolbar
             updateDraft={server.updateDraft}
             viewer={viewer}
@@ -1620,6 +1647,126 @@ it("puts a circled area and its request in the chat box, with ids and names", as
   await expect.element(add).not.toBeInTheDocument();
   expect(drawnPath()).toBeNull();
   expect(viewer.selected).toEqual([]);
+});
+
+/** A flat spot of 20 by 10 mm, in meters as the viewer has it. */
+const spotOn = (faceId: string | null, x: number): CadEditSpot => ({
+  partId: "JHD",
+  faceId,
+  middle: [x, 0.0200004, 0.006],
+  isMiddleOnIt: true,
+  min: [x - 0.01, 0.015, 0.006],
+  max: [x + 0.01, 0.025, 0.006],
+});
+
+it("tells where an area was circled, in millimeters, and only of the newest one", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  const circle = screen.getByRole("button", { name: "Circle an area to ask about" });
+  await circle.click();
+  await drawAround(...AREA);
+  await drawAround({ x: 400, y: 200 }, { x: 460, y: 260 });
+  const cut = { ...spotOn(null, 0.05), isMiddleOnIt: false };
+  await act(() => viewer.areas[1]!.answer([faceInside("JXO", BOSS)], [spotOn("JXO", 0.03), cut]));
+  await act(() => viewer.areas[0]!.answer([faceInside("JUC", BORE)], [spotOn("JUC", 0.01)]));
+  await userEvent.keyboard("Too bulky here{Enter}");
+  const onIt = { partId: "JHD", onRobot: [], moreOnRobot: 0 };
+  expect(asked[0]!.record.spots).toEqual([
+    {
+      ...onIt,
+      faceId: "JXO",
+      middle: [30, 20, 6],
+      isMiddleOnIt: true,
+      min: [20, 15, 6],
+      max: [40, 25, 6],
+    },
+    {
+      ...onIt,
+      faceId: null,
+      middle: [50, 20, 6],
+      isMiddleOnIt: false,
+      min: [40, 15, 6],
+      max: [60, 25, 6],
+    },
+  ]);
+
+  // Without a place the request still goes out, and so it does with more than the message can carry.
+  await circle.click();
+  await drawAround(...AREA);
+  await act(() => viewer.areas[2]!.answer([faceInside("JUC", BORE)]));
+  await userEvent.keyboard("{Enter}");
+  expect(asked[1]!.record).toMatchObject({ faceIds: ["JUC"] });
+  expect(asked[1]!.record).not.toHaveProperty("spots");
+  await circle.click();
+  await drawAround(...AREA);
+  const many = ["F".repeat(65), ..."ABCDEFGH"].map((id) => spotOn(id, 0));
+  await act(() => viewer.areas[3]!.answer([faceInside("JUC", BORE)], many));
+  await userEvent.keyboard("{Enter}");
+  expect(asked[2]!.record.spots!.map(({ faceId }) => faceId)).toEqual([..."ABCDE"]);
+
+  // A click has no outline, so there is no size to tell.
+  await viewer.clickFace([BORE]);
+  await screen.getByRole("button", { name: "Ask about this" }).click();
+  expect(asked[3]!.record).not.toHaveProperty("spots");
+});
+
+it("tells where a circled area is on the robot, once for each copy of that very part", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  const { source } = panel.server.state.draft.manifest!;
+  const own = { ...source, versionId: null, configuration: "default" };
+  /** Turned a quarter around Z, then moved. Column by column. */
+  const turned = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0.1, 0.2, 0.3, 1];
+  const piece = (id: string, change: Partial<CadAssembly["pieces"][number]> = {}) => ({
+    path: ["arm", id],
+    name: `Plate <${id}>`,
+    kind: "part" as const,
+    state: "shown" as const,
+    isHidden: false,
+    transform: turned,
+    shape: { source: 0, partId: "JHD" },
+    ...change,
+  });
+  const robot: CadAssembly = {
+    formatVersion: 1,
+    name: "Practice robot",
+    ref: { ...source, elementId: OnshapeElementId.make("f".repeat(24)) },
+    sources: [
+      own,
+      { ...own, elementId: OnshapeElementId.make("e".repeat(24)) },
+      { ...own, versionId: OnshapeVersionId.make("d".repeat(24)) },
+      { ...own, configuration: "Length=20" },
+    ],
+    pieces: [
+      piece("other part", { shape: { source: 0, partId: "JKD" } }),
+      piece("other tab", { shape: { source: 1, partId: "JHD" } }),
+      piece("fixed version", { shape: { source: 2, partId: "JHD" } }),
+      piece("other size", { shape: { source: 3, partId: "JHD" } }),
+      piece("lost", { state: "lost", shape: null }),
+      piece("suppressed", { state: "suppressed" }),
+      piece("no place", { transform: null }),
+      piece("1"),
+      piece("2", { state: "hidden", transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }),
+      ...["3", "4", "5"].map((id) => piece(id)),
+    ],
+  };
+  await screen.rerender(panel.panel({ robot }));
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await drawAround(...AREA);
+  await act(() => viewer.areas[0]!.answer([faceInside("JUC", BORE)], [spotOn("JUC", 0.03)]));
+  await userEvent.keyboard("{Enter}");
+  expect(asked[0]!.record.spots).toMatchObject([
+    {
+      middle: [30, 20, 6],
+      onRobot: [
+        // 30 along X points along Y now, and 20 along Y against X.
+        { pieceId: "arm 1", middle: [80, 230, 306] },
+        { pieceId: "arm 2", middle: [30, 20, 6] },
+        { pieceId: "arm 3", middle: [80, 230, 306] },
+      ],
+      moreOnRobot: 2,
+    },
+  ]);
 });
 
 it("keeps the request when the chat box is busy", async () => {

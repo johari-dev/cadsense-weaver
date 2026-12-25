@@ -1,4 +1,5 @@
 import type {
+  CadAssembly,
   CadBatch,
   CadDraft,
   CadDraftVersionSummary,
@@ -115,6 +116,8 @@ export interface CadEditLayerProps {
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly updateDraft: UpdateDraft;
+  /** The robot the part is open beside, null without one or while it is not known. */
+  readonly robot: CadAssembly | null;
 }
 
 type Selection =
@@ -314,7 +317,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     setCircling(circling === null ? modelVersion : null);
   };
   const askInChat = (selected: CadSelected, request?: string) =>
-    ask?.(cadContextRecord(selected, draft, local), request) ?? false;
+    ask?.(cadContextRecord(selected, draft, local, props.robot), request) ?? false;
   const askButton = (selected: CadSelected) => {
     const isKnown =
       local === null
@@ -753,12 +756,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     >
       {viewer !== null && circling !== null ? (
         <CadCircle
-          onAsk={(found, request) =>
+          onAsk={({ found, spots }, request) =>
             askInChat(
               {
                 label: gt`Circled area`,
                 found,
                 featureIds: found.flatMap(({ featureIds }) => featureIds),
+                spots,
               },
               request,
             )

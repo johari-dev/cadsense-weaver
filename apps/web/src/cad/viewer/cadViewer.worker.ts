@@ -48,6 +48,7 @@ import {
   type CadGpuModel,
   type CadScene,
 } from "./cadRenderer";
+import { findSpots } from "./cadSpots";
 
 /** How long, in milliseconds, the camera takes to cover most of the way to where it is headed. */
 const EASE = { drag: 22, wheel: 45, view: 90 };
@@ -410,6 +411,14 @@ function answer(message: CadViewerCall) {
       if (!onCanvas || !rows?.length) return post({ type: "answer", call, output: [] });
       const { model, size: drawn } = onCanvas;
       const output = describeCorners(model.geometry, renderer.look(model, onCanvas, drawn, rows));
+      return post({ type: "answer", call, output });
+    }
+    case "spotsInside": {
+      const rows = onCanvas && pixelsInside(message.input.outline, onCanvas.size);
+      const output =
+        onCanvas && rows?.length
+          ? findSpots(onCanvas.model.geometry, onCanvas, onCanvas.size, rows)
+          : [];
       return post({ type: "answer", call, output });
     }
     case "boundsOf": {

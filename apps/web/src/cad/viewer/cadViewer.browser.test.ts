@@ -1283,6 +1283,146 @@ it("copes with a scribble that crosses every row thousands of times", async () =
   expect(found.map(({ id }) => id)).toContain(`near-face${FRONT}`);
 });
 
+const boxAround = (x: number, y: number, width: number, height: number) => [
+  { x, y },
+  { x: x + width, y },
+  { x: x + width, y: y + height },
+  { x, y: y + height },
+];
+/** Within 0.3 mm, which is two pixels in these views. An outline is not looked at in every pixel. */
+const expectNear = (point: Vec3, expected: Vec3, within = 3e-4) => {
+  for (const [axis, value] of point.entries())
+    expect(Math.abs(value - expected[axis]!), `${point} is not ${expected}`).toBeLessThan(within);
+};
+
+it("says where on a face an outline is, and how far it reaches there", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const [spot, ...others] = await viewer.spotsInside(boxAround(190, 135, 30, 20));
+  expect(others).toEqual([]);
+  expect(spot).toMatchObject({ partId: "near", faceId: `near-face${FRONT}`, isMiddleOnIt: true });
+  const [x, z] = [5 / PIXELS_PER_METER, 5 / PIXELS_PER_METER];
+  expectNear(spot!.middle, [x, -0.005, z]);
+  expectNear(spot!.min, [x - 0.0025, -0.005, z - 10 / PIXELS_PER_METER]);
+  expectNear(spot!.max, [x + 0.0025, -0.005, z + 10 / PIXELS_PER_METER]);
+
+  // Half beside the part, only the half on it counts.
+  const [partly] = await viewer.spotsInside(boxAround(215, 140, 60, 20));
+  expectNear(partly!.middle, [0.00375, -0.005, 0]);
+  expectNear(partly!.max, [0.005, -0.005, 20 / 2 / PIXELS_PER_METER]);
+
+  expect(await viewer.spotsInside(boxAround(250, 20, 40, 40))).toEqual([]);
+  expect(await viewer.spotsInside([])).toEqual([]);
+});
+
+it("gives each surface in an outline a place of its own, the largest first", async () => {
+  using opened = await openCubes([
+    ...THREE_CUBES.slice(0, 2),
+    // In front of the middle of the first one, and one right behind it, out of sight.
+    { id: "knob", at: [0, -0.0075, 0], color: BLUE, half: true },
+    { id: "hidden", at: [0, 0.02, 0], color: BLUE },
+  ]);
+  const spots = await opened.viewer.spotsInside(boxAround(160, 110, 200, 80));
+  const fronts = spots.filter(({ faceId }) => faceId?.endsWith(`face${FRONT}`));
+  expect(fronts.map(({ partId }) => partId)).toEqual(["near", "knob", "beside"]);
+  expect(spots.map(({ partId }) => partId)).not.toContain("hidden");
+  // The knob stands there, so the middle of what is around it cannot be seen. A place is within a few
+  // percent of the outline's size, which is 33 mm here.
+  expectNear(fronts[0]!.middle, [0, -0.005, 0], 6e-4);
+  expect(fronts[0]!.isMiddleOnIt).toBe(false);
+  expect(fronts[2]!.isMiddleOnIt).toBe(true);
+  expectNear(fronts[2]!.max, [0.03 - 0.005 + 10 / PIXELS_PER_METER, -0.005, 0.005], 6e-4);
+});
+
+it("finds the true middle from an angle, on a turned part, and while exploded", async () => {
+  const [cos, sin] = [Math.cos(0.4), Math.sin(0.4)];
+  using opened = await openCubes([
+    { id: "near", at: [0, 0, 0], color: RED },
+    {
+      id: "tilted",
+      at: [0.03, 0, 0],
+      color: GREEN,
+      turned: [
+        [cos, 0, sin],
+        [0, 1, 0],
+        [-sin, 0, cos],
+      ],
+    },
+  ]);
+  const { viewer } = opened;
+  const middle: Vec3 = [0.031, -0.005, 0.0005];
+  const around = () =>
+    Array.from({ length: 40 }, (_, i) => {
+      const angle = (i / 40) * 2 * Math.PI;
+      const [x, z] = [0.003 * Math.cos(angle), 0.003 * Math.sin(angle)];
+      return viewer.project([middle[0] + x, middle[1], middle[2] + z], "tilted")!;
+    });
+  const check = async () => {
+    const [spot] = await viewer.spotsInside(around());
+    expect(spot).toMatchObject({ partId: "tilted", isMiddleOnIt: true });
+    expectNear(spot!.middle, middle);
+    expectNear(spot!.min, [0.028, -0.005, -0.0025]);
+    expectNear(spot!.max, [0.034, -0.005, 0.0035]);
+  };
+  // Close by and flat, where the near half takes far more of the picture than the other.
+  const camera = { target: middle, azimuth: -Math.PI / 2 + 0.9, elevation: 0.3, distance: 0.03 };
+  await viewer.show("cubes", camera);
+  await check();
+  viewer.setExplode(1);
+  await until(() => expect(viewer.project(middle)).toBeNull());
+  await viewer.show("cubes", { ...camera, target: [0.045, 0, 0], distance: 0.08 });
+  await check();
+});
+
+it("says that the middle of a ring is in its hole, and finds one on a round wall", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  const parts: ReadonlyArray<TestPart> = [{ id: "tube", at: [0, 0, 0], color: RED }];
+  await viewer.load("tube", cubes(parts, { round: "bored" }));
+  await viewer.show("tube", {
+    ...FRONT_CAMERA,
+    target: [0, 0, 0.005],
+    elevation: Math.PI / 2,
+  });
+  const [top] = await viewer.spotsInside(boxAround(170, 120, 60, 60));
+  expect(top!.isMiddleOnIt).toBe(false);
+  expectNear(top!.middle, [0, 0, 0.005]);
+  expectNear(top!.max, [0.005, 0.005, 0.005]);
+
+  await viewer.show("tube", FRONT_CAMERA);
+  const [wall] = await viewer.spotsInside(boxAround(185, 140, 30, 20));
+  expect(wall!.isMiddleOnIt).toBe(true);
+  expectNear(wall!.middle, [0, -0.005, 0]);
+});
+
+it("finds the cut face of a section, and nothing that it took away", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  viewer.setSection({ normal: [0, -1, 0], offset: 0 });
+  const middle = boxAround(190, 140, 20, 20);
+  await until(async () => {
+    const [cut, ...others] = await viewer.spotsInside(middle);
+    // The cut face has no id in the model.
+    expect(cut).toMatchObject({ partId: "near", faceId: null, isMiddleOnIt: true });
+    expectNear(cut!.middle, [0, 0, 0]);
+    expect(others).toEqual([]);
+  });
+  // Past the first cube, the one behind is in sight.
+  viewer.setSection({ normal: [0, -1, 0], offset: -0.02 });
+  await until(async () => {
+    const [behind] = await viewer.spotsInside(middle);
+    expect(behind).toMatchObject({ partId: "behind", faceId: `behind-face${FRONT}` });
+    expect(behind!.middle[1]).toBeCloseTo(0.045, 5);
+  });
+});
+
+it("finds the places in a scribble over everything without a long wait", async () => {
+  using opened = await openCubes();
+  const scribble = Array.from({ length: 3000 }, (_, i) => ({ x: i * 0.132, y: i % 2 ? 299 : 1 }));
+  const spots = await opened.viewer.spotsInside(scribble);
+  expect(spots.map(({ faceId }) => faceId)).toContain(`near-face${FRONT}`);
+});
+
 it("has no place for points while exploded, and says when that changes", async () => {
   using opened = await openCubes();
   const { viewer } = opened;

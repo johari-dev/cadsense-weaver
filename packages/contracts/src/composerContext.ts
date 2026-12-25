@@ -11,6 +11,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { CadPartStudioRef, OnshapeElementId, OnshapeFeatureId } from "./cadDocument.ts";
+import { CadMillimeters } from "./cadPicture.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -130,9 +131,31 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
-const CadPickedIds = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).check(
-  Schema.isMaxLength(100),
-);
+const CadPickedId = TrimmedNonEmptyString.check(Schema.isMaxLength(64));
+const CadPickedIds = Schema.Array(CadPickedId).check(Schema.isMaxLength(100));
+const CadPieceId = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
+
+/**
+ * Where an outline that the user drew by hand is on one surface of the model, in mm in the Part Studio's
+ * coordinates.
+ */
+export const CadCircledSpot = Schema.Struct({
+  partId: CadPickedId,
+  /** Null for the cut face of a section view, which is no face of the model. */
+  faceId: Schema.NullOr(CadPickedId),
+  middle: CadMillimeters,
+  /** False where the surface has a hole there, ends, or was behind something. */
+  isMiddleOnIt: Schema.Boolean,
+  /** The box around what was circled of the surface. */
+  min: CadMillimeters,
+  max: CadMillimeters,
+  /** The same middle in the coordinates of the thread's robot, for the first copies of the part on it. */
+  onRobot: Schema.Array(Schema.Struct({ pieceId: CadPieceId, middle: CadMillimeters })).check(
+    Schema.isMaxLength(3),
+  ),
+  moreOnRobot: NonNegativeInt,
+});
+export type CadCircledSpot = typeof CadCircledSpot.Type;
 
 /**
  * What the user picked or circled on a thread's CAD model. The message is the only way an agent
@@ -153,6 +176,8 @@ export const CadContextRecord = Schema.Struct({
   ),
   faceIds: CadPickedIds,
   edgeIds: CadPickedIds,
+  /** Set when an area was circled, the largest surfaces first. Messages from before this have none. */
+  spots: Schema.optionalKey(Schema.Array(CadCircledSpot).check(Schema.isMaxLength(5))),
   /**
    * Set when it was picked on this computer's own rebuild of the draft (see `CadLocalResult`). There
    * are no face or edge ids then, because Onshape does not know them.
@@ -180,9 +205,7 @@ export const CadContextRecord = Schema.Struct({
       isLinked: Schema.Boolean,
       /** How many of the same part are picked, and the ids of the first of them. */
       count: PositiveInt,
-      pieceIds: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(1_000))).check(
-        Schema.isMaxLength(20),
-      ),
+      pieceIds: Schema.Array(CadPieceId).check(Schema.isMaxLength(20)),
       /** Put on the robot here and not in Onshape yet. The ids are those that `cad_place` takes. */
       isNew: Schema.optionalKey(Schema.Literal(true)),
     }),
