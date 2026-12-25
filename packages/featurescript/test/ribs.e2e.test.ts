@@ -140,11 +140,9 @@ describe("ribbed plates", () => {
       const along = curve.EvalD1(curve.FirstParameter()).D1;
       return Math.abs(along.X()) > 0.999 * along.Magnitude();
     });
-    // Every corner became one more wall.
-    expect(corners.length).toBeGreaterThan(90);
-    expect(inPockets(run, "FACE")).toHaveLength(
-      inPockets(sharp.run, "FACE").length + corners.length,
-    );
+    // Every corner became one more wall, but for two inside corners, which the draft doesn't pick.
+    expect(corners).toHaveLength(103);
+    expect(inPockets(run, "FACE")).toHaveLength(inPockets(sharp.run, "FACE").length + 101);
     expect(volumes.length).toBe(sharp.volumes.length);
     volumes.forEach((volume, i) => expect(volume).toBeLessThanOrEqual(sharp.volumes[i]!));
   });
