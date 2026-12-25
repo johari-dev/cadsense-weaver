@@ -247,11 +247,13 @@ it("keeps every tool within reach in a small window", async () => {
   await using app = await openBlock(380);
   await page.viewport(400, 700);
   onTestFinished(() => page.viewport(1500, 700));
-  const tools = page.getByRole("toolbar", { name: "Model tools" });
+  // Here the panel opens over the page, and so is mounted again.
+  const sheet = page.getByRole("dialog");
+  const tools = sheet.getByRole("toolbar", { name: "Model tools" });
   await expect.element(tools.getByRole("button", { name: "Clay view" }), SLOW).toBeEnabled();
   await vi.waitFor(() => {
     const bar = tools.element();
-    const panel = bar.closest('[role="region"]')!.getBoundingClientRect();
+    const panel = sheet.element().getBoundingClientRect();
     const buttons = [...bar.querySelectorAll("button")];
     expect(buttons.length).toBeGreaterThan(11);
     for (const each of buttons) {
@@ -261,7 +263,7 @@ it("keeps every tool within reach in a small window", async () => {
       expect(bottom).toBeLessThanOrEqual(Math.min(panel.bottom, 700));
     }
   }, SLOW);
-  await app.panel.screenshot({ path: "__screenshots__/cad-panel/tools-small-window.png" });
+  await page.screenshot({ path: "__screenshots__/cad-panel/tools-small-window.png" });
 });
 
 // A thread's revisions only go up, so the second run starts above where the first one ended.
