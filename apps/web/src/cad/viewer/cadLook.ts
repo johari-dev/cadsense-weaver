@@ -129,6 +129,7 @@ export const CAD_LOOK: CadLook = {
   hint: {
     cut: { color: "#e5484d", inSight: 0.6, hidden: 0.2, dash: 7 },
     add: { color: "#30a46c", inSight: 0.4, hidden: 0.2, dash: 0 },
+    mark: { color: "#f08a24", inSight: 0.4, hidden: 0.2, dash: 0 },
     width: 1.5,
   },
 };

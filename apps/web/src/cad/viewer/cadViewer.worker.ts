@@ -3,9 +3,11 @@ import {
   isCadViewerError,
   type CadCamera,
   type CadFocus,
+  type CadHintVolume,
   type CadPickMode,
   type CadPlaces,
   type CadSection,
+  type Vec3,
 } from "./cadViewerTypes";
 import type { CadViewerCall, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
 import {
@@ -52,6 +54,8 @@ import { findSpots } from "./cadSpots";
 
 /** How long, in milliseconds, the camera takes to cover most of the way to where it is headed. */
 const EASE = { drag: 22, wheel: 45, view: 90 };
+/** In meters, how far around a place its frame is drawn. */
+const BOX_MARGIN = 3e-4;
 /** How close to an edge, in CSS pixels, still picks it. */
 const EDGE_REACH = 5;
 /** A pause this long, in milliseconds, starts a new scroll gesture. */
@@ -78,6 +82,8 @@ interface Shown extends CadScene {
   readonly model: CadGpuModel;
   readonly places: CadPlaces | null;
   readonly focus: CadFocus | null;
+  /** Of an edit, without the frames that a focus adds. */
+  readonly hint: ReadonlyArray<CadHintVolume> | null;
   readonly measuring: boolean;
   /** Up to two picks being measured. */
   readonly measured: ReadonlyArray<CadHit>;
@@ -324,12 +330,42 @@ function placed(file: CadGpuModel, places: CadPlaces | null, last = file): CadGp
   return [last, file].find((known) => known.geometry === geometry) ?? { ...file, geometry };
 }
 
-function looksOf({ header }: CadGeometry, focus: CadFocus | null) {
-  if (!focus) return null;
-  const [clear, marked] = [new Set(focus.clear), new Set(focus.marked)];
-  return Uint8Array.from(header.parts, ({ partId }) =>
-    marked.has(partId) ? LOOKS.marked : clear.has(partId) ? LOOKS.clear : LOOKS.faded,
-  );
+/** A frame around a place, which has to be seen even where it is as flat as a face. */
+function frameOf({ min, max }: NonNullable<CadFocus["boxes"]>[number]): CadHintVolume {
+  const [left, front, low] = min.map((value) => value - BOX_MARGIN) as [number, number, number];
+  const [right, back, high] = max.map((value) => value + BOX_MARGIN) as [number, number, number];
+  const base: ReadonlyArray<Vec3> = [
+    [left, front, low],
+    [right, front, low],
+    [right, back, low],
+    [left, back, low],
+  ];
+  return { effect: "mark", loops: [base], along: [0, 0, high - low] };
+}
+
+/** What a focus makes of a model's highlights. A hint of an edit is drawn beside its frames. */
+function focused(
+  geometry: CadGeometry,
+  focus: CadFocus | null,
+  hint: ReadonlyArray<CadHintVolume> | null,
+) {
+  const boxes = focus?.boxes?.map(frameOf) ?? [];
+  if (!focus) return { looks: null, marked: [], hint };
+  const [clear, marked] = [
+    focus.clear === "all" ? null : new Set(focus.clear),
+    new Set(focus.marked),
+  ];
+  return {
+    looks: Uint8Array.from(geometry.header.parts, ({ partId }) =>
+      marked.has(partId)
+        ? LOOKS.marked
+        : clear === null || clear.has(partId)
+          ? LOOKS.clear
+          : LOOKS.faded,
+    ),
+    marked: findEntities(geometry, focus.marked ?? []).filter(({ kind }) => kind === "face"),
+    hint: boxes.length === 0 ? hint : [...(hint ?? []), ...boxes],
+  };
 }
 
 function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
@@ -362,7 +398,8 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
       focus,
       explode: kept?.explode ?? 0,
       section: kept?.section ?? null,
-      highlights: { ...NO_HIGHLIGHTS, looks: looksOf(model.geometry, focus) },
+      hint: null,
+      highlights: { ...NO_HIGHLIGHTS, ...focused(model.geometry, focus, null) },
       measuring: false,
       measured: [],
       // Until the next frame, which fits it.
@@ -561,8 +598,8 @@ function receive(message: CadViewerMessage) {
       return requestFrame();
     case "focus": {
       const { focus } = message;
-      const looks = looksOf(shown.model.geometry, focus);
-      shown = { ...shown, focus, highlights: { ...shown.highlights, looks } };
+      const looks = focused(shown.model.geometry, focus, shown.hint);
+      shown = { ...shown, focus, highlights: { ...shown.highlights, ...looks } };
       return requestFrame();
     }
     case "places": {
@@ -580,7 +617,14 @@ function receive(message: CadViewerMessage) {
       return requestFrame();
     }
     case "hint":
-      shown = { ...shown, highlights: { ...shown.highlights, hint: message.volumes } };
+      shown = {
+        ...shown,
+        hint: message.volumes,
+        highlights: {
+          ...shown.highlights,
+          ...focused(shown.model.geometry, shown.focus, message.volumes),
+        },
+      };
       return requestFrame();
     case "lookAcross": {
       // Nothing to turn to while another model or view is on its way.
