@@ -30,6 +30,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
@@ -125,6 +126,9 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
 /** The file that the browser is still loading, while the one before it stays on screen. */
 const useLate = create<{ readonly late: string | null }>(() => ({ late: null }));
 
+/** Another window than this one while a test shows the thread as popped out. */
+let shownIn: Window = window;
+
 /** All that the panel asks of the viewer, and a way to click on the model. */
 const makeViewer = () => {
   const asked = {
@@ -197,7 +201,9 @@ async function openRobot(
               host?.append(viewer.canvas);
             }}
           />
-          {children(phase, isLive ? viewer : null, null)}
+          <OwnerWindowContext value={shownIn}>
+            {children(phase, isLive ? viewer : null, null)}
+          </OwnerWindowContext>
         </>
       );
     },
@@ -1193,6 +1199,26 @@ it("puts the part back when the view turns away from the arrow, or another finge
         new PointerEvent("pointerdown", { pointerId: 2, bubbles: true }),
       ),
     );
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  });
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  expect(app.cad.placingEdits()).toBe(0);
+});
+
+it("hears a second finger also in the window of a popped out thread", async () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  shownIn = frame.contentWindow!;
+  using _ = {
+    [Symbol.dispose]: () => {
+      shownIn = window;
+      frame.remove();
+    },
+  };
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  await drag(slider("Up").element(), { x: 0, y: -60 }, async () => {
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+    await act(() => shownIn.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 2 })));
     expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
   });
   expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
