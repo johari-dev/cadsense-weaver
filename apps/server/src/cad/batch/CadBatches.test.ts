@@ -11263,7 +11263,7 @@ for (const [what, missing] of [
   );
 
 placing(
-  "N19 a name missing on the second branch is not given up by a merge of the first",
+  "N19 a name missing on the second branch is not given up by a merge of the first that got lost",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
@@ -11311,4 +11311,23 @@ placing("N20 the whole branch is merged by hand, and Weaver finds the names in m
     assert.strictEqual(looksInMain(world).Boss?.name, "Front wheel");
     assert.isFalse(onshape.calls.some(isMerge));
   }),
+);
+
+placing(
+  "N22 a name does not go on step by step to a part that is not where it was given",
+  (world) =>
+    Effect.gen(function* () {
+      const sheet = (partId: string, from: number, to: number): DraftBody => ({
+        ...bodyAt("Boss", partId, 0),
+        box: { min: [0, 0, from], max: [1, 1, to] },
+      });
+      // It was thinner when it got its name. What Onshape has fits what it is now, and not what it was.
+      world.look({ ...named, given: { count: 1, min: [0, 0, 0], max: [1, 1, 0.0002] } });
+      world.placing.here = [sheet("here", 0, 0.0008)];
+      world.placing.inOnshape = [sheet("Boss", 0.0003, 0.0005)];
+      world.change(addBrace);
+      yield* world.apply;
+      assert.strictEqual(looksOn((yield* world.settled).state)?.missing.length, 1);
+      assert.isFalse(world.onshape.calls.some(isSetLook));
+    }),
 );

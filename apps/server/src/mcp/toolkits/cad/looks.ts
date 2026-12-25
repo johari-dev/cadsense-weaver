@@ -33,6 +33,10 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
       return yield* invalid(
         `Feature ${featureId} is new, so its part cannot be named in the same call. Nothing was saved. Save the features without set_part, look at the parts in cad_check, then name them.`,
       );
+    if (operations.some((one) => one._tag === "delete-feature" && one.featureId === featureId))
+      return yield* invalid(
+        `Feature ${featureId} is deleted in the same call, so it has no part to name. Nothing was saved.`,
+      );
     const madeBy = workingFeatures.find((one) => one.featureId === featureId)?.featureId;
     if (madeBy === undefined)
       return yield* invalid(`The draft has no feature ${featureId}. Nothing was saved.`);

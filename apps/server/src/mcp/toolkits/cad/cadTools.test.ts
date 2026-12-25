@@ -384,6 +384,19 @@ live("names a part once it is drawn, and it keeps the name through a new size", 
     const { revision: now } = yield* agent.call("cad_read");
     yield* agent.call("cad_edit", { revision: now, edits: [name] });
     expect((yield* looksNow)?.[0]?.given).not.toEqual(before);
+
+    const { revision: last } = yield* agent.call("cad_read");
+    const remove = { action: "delete", featureId };
+    expect(yield* agent.refusal("cad_edit", { revision: last, edits: [remove, name] })).toContain(
+      "deleted in the same call",
+    );
+    // So thin, it is not surely the same part, and the agent hears that its name goes to none.
+    const thin = update(ids.thickness, quantity("lengthValue", "2 mm"));
+    yield* agent.call("cad_edit", { revision: last, edits: [thin] });
+    expect((yield* agent.call("cad_check")).parts).toEqual([
+      expect.stringMatching(/^NO PART is surely number 1 .*"Side plate" goes to none/),
+      expect.stringContaining(part),
+    ]);
   }),
 );
 

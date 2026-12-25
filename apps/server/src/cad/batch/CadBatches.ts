@@ -1800,7 +1800,8 @@ const make = Effect.gen(function* () {
         if (!("partId" in body)) return null;
         // The feature's only one there can be another one too, after somebody's change in main.
         const there = inOnshape.find(({ partId }) => partId === body.partId);
-        return there !== undefined && isAround(there.box, here.box) ? body.partId : null;
+        const isIt = there && isAround(there.box, here.box) && isAround(there.box, look.given);
+        return isIt ? body.partId : null;
       }
       // This computer has no shape to compare with, so Onshape's has to do.
       const there = bodyFor({ ...look, madeBy: batch.featureIds[madeBy] ?? madeBy }, inOnshape);
