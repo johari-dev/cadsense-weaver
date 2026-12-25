@@ -1,12 +1,21 @@
 import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
+import { useRef, useState } from "react";
+import { BoxIcon, PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
 import { textDirection } from "../../textDirection";
+import type { EditProblem } from "../edit/cadEditing";
 import type { ValueChange } from "../edit/sharedSizes";
-import { type CadChange, cadChanges, fieldLabel, type LookChange } from "./cadChanges";
+import {
+  type CadChange,
+  cadChanges,
+  fieldLabel,
+  isSameBody,
+  type LookChange,
+  type OwnParts,
+} from "./cadChanges";
 
 const KIND_ICONS = { added: PlusIcon, edited: PencilIcon, deleted: Trash2Icon };
 
@@ -60,6 +69,87 @@ const FromTo = ({ from, to }: Pick<ValueChange, "from" | "to">) => {
   );
 };
 
+/** Says why the name was not saved, null when it was. */
+export type RenamePart = (part: OwnParts[number], name: string) => Promise<EditProblem>;
+
+/**
+ * A name that becomes a field on a click. Enter or leaving the field saves, Escape puts the old one back. What the
+ * user typed stays until it is saved.
+ */
+function PartName(props: {
+  readonly name: string;
+  readonly onSave: (name: string) => Promise<EditProblem>;
+}) {
+  const { name } = props;
+  const gt = useGT();
+  const [typed, setTyped] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  /** Enter and leaving the field both save. */
+  const saving = useRef(false);
+  const close = () => {
+    setTyped(null);
+    setProblem(null);
+  };
+  const save = async () => {
+    if (typed === null || saving.current) return;
+    const next = typed.trim();
+    if (next === "" || next === name) return close();
+    saving.current = true;
+    const failure = await props.onSave(next);
+    saving.current = false;
+    if (failure === null) close();
+    else setProblem(failure);
+  };
+  if (typed === null)
+    return (
+      <button
+        type="button"
+        aria-label={gt`Rename ${{ name }}`}
+        dir={textDirection(name)}
+        onClick={() => setTyped(name)}
+        className="group/name -mx-1 flex min-w-0 items-center gap-1 rounded px-1 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <span className="truncate">{name}</span>
+        <PencilIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      </button>
+    );
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <input
+        // The click that opened it is what asks for the focus.
+        autoFocus
+        aria-label={gt`Name of the part`}
+        aria-invalid={problem !== null}
+        value={typed}
+        maxLength={256}
+        dir={textDirection(typed)}
+        onFocus={(event) => event.target.select()}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          setProblem(null);
+        }}
+        onBlur={() => {
+          // What was refused is not sent again until the user says so.
+          if (problem === null) void save();
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          if (event.key === "Enter") void save();
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          close();
+        }}
+        className="h-6 w-full min-w-0 rounded border bg-background px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      />
+      {problem === null ? null : (
+        <span role="alert" className="py-0.5 text-warning-foreground">
+          {problem}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** Every change in the draft, in the order Apply sends them, whether a person or an agent made it. */
 export function CadChangeList(props: {
   readonly operations: ReadonlyArray<CadOperation>;
@@ -67,14 +157,29 @@ export function CadChangeList(props: {
   /** What it does to sizes in Variable Studios. */
   readonly values: ReadonlyArray<ValueChange>;
   readonly looks: ReadonlyArray<LookChange> | undefined;
+  /** With `onRename`, for the draft as it is now. Those without a name of their own are listed too. */
+  readonly ownParts?: OwnParts | undefined;
+  readonly onRename?: RenamePart;
 }) {
   const gt = useGT();
+  const { looks = [], ownParts = [], onRename } = props;
+  const unnamed = ownParts.filter(({ look }) => !looks.some((one) => isSameBody(one, look)));
   const makers = new Map(
     [
       ...props.baseFeatures,
       ...props.operations.flatMap((one) => ("feature" in one ? one.feature : [])),
     ].map(({ featureId, name }) => [featureId, name]),
   );
+  const nameOf = (body: Parameters<typeof isSameBody>[0], name: string) => {
+    const part = ownParts.find(({ look }) => isSameBody(look, body));
+    return part === undefined || onRename === undefined ? (
+      <span className="min-w-0 truncate" dir={textDirection(name)}>
+        {name}
+      </span>
+    ) : (
+      <PartName name={name} onSave={(next) => onRename(part, next)} />
+    );
+  };
   return (
     <ul
       aria-label={gt`Changes`}
@@ -116,12 +221,10 @@ export function CadChangeList(props: {
           </li>
         );
       })}
-      {(props.looks ?? []).map(({ madeBy, nth, name, color, isGone }) => (
+      {looks.map(({ madeBy, nth, name, color, isGone }) => (
         <li key={`look ${madeBy} ${nth}`} className={ROW_CLASS}>
           <TagIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
-          <span className="min-w-0 truncate" dir={textDirection(name ?? "")}>
-            {name ?? makers.get(madeBy) ?? madeBy}
-          </span>
+          {nameOf({ madeBy, nth }, name ?? makers.get(madeBy) ?? madeBy)}
           <span className={cn(DETAIL_CLASS, "flex items-center gap-1.5")}>
             {isGone ? (
               <T>Not in the draft now</T>
@@ -142,6 +245,17 @@ export function CadChangeList(props: {
           </span>
         </li>
       ))}
+      {onRename === undefined
+        ? null
+        : unnamed.map(({ label, look }) => (
+            <li key={`look ${look.madeBy} ${look.nth}`} className={ROW_CLASS}>
+              <BoxIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              {nameOf(look, label)}
+              <span className={DETAIL_CLASS}>
+                <T>New part</T>
+              </span>
+            </li>
+          ))}
     </ul>
   );
 }

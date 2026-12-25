@@ -1,4 +1,6 @@
 import type {
+  CadDraft,
+  CadLocalResult,
   CadModelHeader,
   CadPart,
   CadPartLook,
@@ -79,6 +81,25 @@ export const looksIn = (
         given,
       },
     ];
+  });
+};
+
+/** The parts that features of the draft make and Onshape's do not, as in `CadLocalResult`. */
+export const ownPartsIn = (
+  header: Pick<CadModelHeader, "parts" | "meshes">,
+  { baseFeatures, workingFeatures, partLooks = [] }: CadDraft,
+): NonNullable<CadLocalResult["ownParts"]> => {
+  const fromOnshape = new Set(baseFeatures.map(({ featureId }) => featureId));
+  const order = workingFeatures.map(({ featureId }) => featureId);
+  const bodies = draftBodies(header, order, 0);
+  return bodies.flatMap((body) => {
+    const { part, name: label } = body;
+    if (part === null || fromOnshape.has(part.madeBy)) return [];
+    const { madeBy, nth } = part;
+    const given = givenIn(bodies, part);
+    if (given === null) return [];
+    const look = partLooks.find((one) => bodyFor(one, bodies) === body);
+    return [{ label, look: { ...look, madeBy, nth, given } }];
   });
 };
 

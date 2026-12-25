@@ -1934,8 +1934,15 @@ chapter("A new part for the robot", async () => {
     await button("Back to Practice robot").waitFor();
     await agentSaid(page, "The bracket is built on this computer");
     await seesLocalShape(page);
-    await sendMessage("Name the part Tower gusset, color #6b7075");
-    await agentSaid(page, /^The part is "Tower gusset"; .*#6b7075\.$/);
+    await sendMessage("Name the part Gusset, color #6b7075");
+    await agentSaid(page, /^The part is "Gusset"; .*#6b7075\.$/);
+    // The user has another name for it, and the color stays.
+    await button(`${NEW_FEATURES + 1} changes`).click();
+    await button("Rename Gusset").click();
+    await panel().getByRole("textbox", { name: "Name of the part" }).fill("Tower gusset");
+    await page.keyboard.press("Enter");
+    await button("Rename Tower gusset").waitFor();
+    await button(`${NEW_FEATURES + 1} changes`).click();
     const [part] = await localParts(page);
     check("Here", [part?.name, part?.color], ["Tower gusset", [107, 112, 117, 255]]);
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
@@ -1998,9 +2005,7 @@ chapter("A new part for the robot", async () => {
         }),
       }));
       await sendMessage("What is the part called?");
-      // The second one, because the agent said so before the merge as well.
-      const answers = page.getByText(/^The part is "Tower gusset"; part 1 of/);
-      await answers.nth(1).waitFor();
+      await agentSaid(page, /^The part is "Tower gusset"; part 1 of/);
       return [
         check("In main", look, {
           name: "Tower gusset",

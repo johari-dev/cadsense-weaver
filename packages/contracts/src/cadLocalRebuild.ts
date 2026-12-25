@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CadPartLook } from "./cadBatch.ts";
 import { OnshapeFeatureId } from "./cadDocument.ts";
 
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
@@ -69,6 +70,17 @@ export const CadLocalResult = Schema.Struct({
    * as Onshape's.
    */
   modelId: Schema.NullOr(TrimmedNonEmptyString),
+  /** The parts in the shape that the draft adds. Absent from an older server. */
+  ownParts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        /** Its name in the shape, also when nobody has given it one. */
+        label: Schema.String,
+        /** What the draft says of it and how to find it. With another name, this is what to save. */
+        look: CadPartLook,
+      }),
+    ),
+  ),
 }).check(
   Schema.makeFilter(({ features, stop, leftOut, modelId }) => {
     // What is built is the start of the list, so the first feature that is not ends it.

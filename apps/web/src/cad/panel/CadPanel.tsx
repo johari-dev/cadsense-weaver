@@ -41,7 +41,7 @@ import { NO_MODEL } from "../edit/useBatchChecks";
 import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
-import { CadChangeList } from "./CadChangeList";
+import { CadChangeList, type RenamePart } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
@@ -67,7 +67,8 @@ import { canSendWith, needsLinkFor } from "./CadRobotSend";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { changeCount, lengthUnit } from "./cadChanges";
+import { changeCount, lengthUnit, type OwnParts, renamed } from "./cadChanges";
+import { changedElsewhere, saveProblem } from "../edit/cadEditing";
 import { type InUse, useFollowAgent } from "./followAgent";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { isOn } from "./newParts";
@@ -394,6 +395,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             source={source}
             hasRow={row !== null}
             localResult={result}
+            lastRebuild={rebuild?.result ?? null}
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
@@ -611,6 +613,8 @@ function OpenedPartStudio(props: {
   readonly hasRow: boolean;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
+  /** The draft's last one, whatever is on screen. */
+  readonly lastRebuild: CadLocalResult | null;
   /** The one on screen, null while that is another shape. */
   readonly milestone: CadMilestone | null;
   /** What can be seen, which is not `source` yet while that loads. */
@@ -937,6 +941,15 @@ function OpenedPartStudio(props: {
             unreadableEdits={unreadableEdits}
             actions={actions}
             newOnRobot={props.newOnRobot}
+            ownParts={props.lastRebuild?.ownParts}
+            onRename={async (part, name) => {
+              const builtFrom = props.lastRebuild?.draftRevision;
+              const partLooks = renamed(draft, part, name, builtFrom);
+              if (partLooks === null) return changedElsewhere(gt);
+              const input = { threadId, revision: draft.revision, operations: [], partLooks };
+              const saved = await updateDraft({ environmentId, input });
+              return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
+            }}
           />
         )}
         {batch === null && hasNotices ? (
@@ -1001,6 +1014,8 @@ function DraftControls(props: {
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
   readonly newOnRobot: number;
+  readonly ownParts: OwnParts | undefined;
+  readonly onRename: RenamePart;
 }) {
   const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
   const gt = useGT();
@@ -1060,6 +1075,8 @@ function DraftControls(props: {
             baseFeatures={draft.baseFeatures}
             values={valueChanges(draft.variableStudios, draft.variableChanges)}
             looks={draft.partLooks}
+            ownParts={props.ownParts}
+            onRename={props.onRename}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
             {/* Until its first merge, a part can still go elsewhere. */}

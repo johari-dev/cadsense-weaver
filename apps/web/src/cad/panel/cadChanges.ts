@@ -1,4 +1,11 @@
-import type { CadOperation, CadPartLook, CadPlan, OnshapeFeature } from "@t3tools/contracts";
+import type {
+  CadDraft,
+  CadLocalResult,
+  CadOperation,
+  CadPartLook,
+  CadPlan,
+  OnshapeFeature,
+} from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -82,6 +89,31 @@ export const changedLooks = (
     ({ madeBy, nth }) => !now.some((one) => one.madeBy === madeBy && one.nth === nth),
   );
   return [...news, ...gone.map((look) => ({ ...look, isGone: true }) as const)];
+};
+
+/** The draft's own parts, which the user can rename. */
+export type OwnParts = NonNullable<CadLocalResult["ownParts"]>;
+export const isSameBody = (
+  one: Pick<CadPartLook, "madeBy" | "nth">,
+  other: Pick<CadPartLook, "madeBy" | "nth">,
+) => one.madeBy === other.madeBy && one.nth === other.nth;
+
+/**
+ * The draft's looks with another name for one part of its last rebuild. Null when somebody has named or colored
+ * that part since the rebuild, which the user has not seen.
+ */
+export const renamed = (
+  { revision, partLooks = [] }: Pick<CadDraft, "revision" | "partLooks">,
+  { look }: OwnParts[number],
+  name: string,
+  /** The revision that the rebuild was of. */
+  builtFrom: number | undefined,
+): ReadonlyArray<CadPartLook> | null => {
+  const now = partLooks.find((one) => isSameBody(one, look));
+  const isAsBuilt = now?.name === look.name && Equal.equals(now?.color, look.color);
+  return revision === builtFrom || isAsBuilt
+    ? [...partLooks.filter((one) => !isSameBody(one, look)), { ...look, name }]
+    : null;
 };
 
 export interface CadChange {

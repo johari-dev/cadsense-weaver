@@ -7,6 +7,7 @@ import {
   type CadMilestoneId,
   CadLocalResult,
   type CadOperation,
+  type CadPartLook,
   CadRequestError,
   OnshapeElementId,
   OnshapeFeature,
@@ -581,6 +582,48 @@ it.live("U2 S5 listening works before there is a copy, and an empty part is no f
         leftOut: [],
         modelId: null,
       });
+    }),
+  ),
+);
+
+it.live("R1 R2 R6 lists the parts that the draft adds, with what to save for a new name", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [empty, []],
+      ]);
+      // Onshape's own part is not the draft's.
+      yield* world.edit(mine, [thickness("20 mm")]);
+      assert.isUndefined((yield* world.rebuild()).ownParts);
+
+      const base = bracket.findIndex(({ name }) => name === "Base");
+      const { featureId } = bracket[base]!;
+      yield* world.edit(
+        empty,
+        bracket.slice(0, base + 1).map((feature, at) => ({
+          _tag: "add-feature",
+          feature,
+          afterFeatureId: bracket[at - 1]?.featureId ?? null,
+        })),
+      );
+      const [part, ...others] = (yield* world.rebuild(empty)).ownParts ?? [];
+      assert.deepEqual(others, []);
+      assert.isNotEmpty(part!.label);
+      assert.deepEqual(Object.keys(part!.look).toSorted(), ["given", "madeBy", "nth"]);
+      assert.strictEqual(part!.look.madeBy, featureId);
+
+      const name = Effect.fn(function* (look: CadPartLook) {
+        const { revision } = yield* world.mirror.readDraft({ threadId: empty });
+        const input = { threadId: empty, revision, operations: [], partLooks: [look] };
+        yield* world.mirror.updateDraft(input, "user");
+        return (yield* world.rebuild(empty)).ownParts;
+      });
+      const gusset = { ...part!.look, name: "Gusset", color: [1, 2, 3] } as const;
+      assert.deepEqual(yield* name(gusset), [{ label: "Gusset", look: gusset }]);
+      // One that has lost its part says nothing about the one that is there.
+      const lost = { ...gusset, given: { count: 1, min: [9, 9, 9], max: [10, 10, 10] } } as const;
+      assert.deepEqual(yield* name(lost), [part]);
     }),
   ),
 );

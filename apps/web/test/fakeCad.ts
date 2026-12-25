@@ -569,24 +569,27 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         ),
       ),
     ),
-    answerRpc(CAD_WS_METHODS.updateDraft, ({ revision, operations }: CadUpdateDraftInput) =>
-      Effect.gen(function* () {
-        const { draft } = yield* SubscriptionRef.get(world);
-        if (draft?.revision !== revision || refusesSaves) {
-          return yield* new CadRequestError({ reason: "draft-changed" });
-        }
-        const workingFeatures = applyOperations(draft.workingFeatures, operations);
-        const next: CadDraft = {
-          ...draft,
-          revision: revision + 1,
-          workingFeatures,
-          operations: draftOperations(draft.baseFeatures, workingFeatures),
-        };
-        if (versions.length === 0) versions.push(versionOf(draft, null));
-        versions.push(versionOf(next, revision));
-        yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
-        return { revision: next.revision };
-      }),
+    answerRpc(
+      CAD_WS_METHODS.updateDraft,
+      ({ revision, operations, partLooks }: CadUpdateDraftInput) =>
+        Effect.gen(function* () {
+          const { draft } = yield* SubscriptionRef.get(world);
+          if (draft?.revision !== revision || refusesSaves) {
+            return yield* new CadRequestError({ reason: "draft-changed" });
+          }
+          const workingFeatures = applyOperations(draft.workingFeatures, operations);
+          const next: CadDraft = {
+            ...draft,
+            revision: revision + 1,
+            workingFeatures,
+            operations: draftOperations(draft.baseFeatures, workingFeatures),
+            ...(partLooks && { partLooks }),
+          };
+          if (versions.length === 0) versions.push(versionOf(draft, null));
+          versions.push(versionOf(next, revision));
+          yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
+          return { revision: next.revision };
+        }),
     ),
     answerRpc(CAD_WS_METHODS.subscribeMilestones, () =>
       pick(({ milestones }) => milestones).pipe(
@@ -720,6 +723,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     milestonesLeft,
     set: (next: Partial<CadWorld>) =>
       Effect.runPromise(SubscriptionRef.update(world, (state) => ({ ...state, ...next }))),
+    /** The draft as the server has it now. */
+    draft: () => SubscriptionRef.getUnsafe(world).draft,
     /** Fails every later save, while on, as if someone else had just changed the draft. */
     refuseSaves: (on: boolean) => {
       refusesSaves = on;
