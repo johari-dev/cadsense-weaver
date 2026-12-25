@@ -30,7 +30,7 @@ const OUR_HEIGHT_METERS = 1e-4;
 /** So many pieces are looked at one by one. */
 const LEAF_SIZE = 8;
 
-type Vector = readonly [number, number, number];
+export type Vector = readonly [number, number, number];
 /** A face with what lies between its round edges and the chords of those, or without it in a hole. */
 interface Whole {
   readonly area: number;
@@ -49,13 +49,15 @@ interface Face {
   readonly whole: Whole;
 }
 /** What a mesh knows of the true surface of a part, where it stands in the Part Studio. */
-interface Drawn {
+export interface Drawn {
   /** Four numbers each: a place, and how far from it the true shape may be. A vertex is right on it. */
   readonly places: ReadonlyArray<number>;
   /** Ten numbers each: a triangle, and how far from it the true shape may be. A line has its end twice. */
   readonly pieces: ReadonlyArray<number>;
+  /** For each piece of a surface, which of the part's faces it is on. */
+  readonly faceOf: ReadonlyArray<number>;
 }
-interface Part {
+export interface Part extends Pick<CadModelHeader["parts"][number], "faceIds" | "faceFeatureIds"> {
   readonly faces: ReadonlyArray<Face>;
   /** Only worked out for a part whose faces are the same. */
   readonly drawn: () => { readonly surface: Drawn; readonly chords: ReadonlyArray<Chord> };
@@ -192,7 +194,7 @@ const withWhole = (
 };
 
 /** Every face of every part where it stands in the Part Studio, from the bytes of our file or Onshape's. */
-const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> => {
+export const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> => {
   const start = 8 + new DataView(file.buffer, file.byteOffset).getUint32(4, true);
   const { meshes, parts, sections } = JSON.parse(
     new TextDecoder().decode(file.subarray(8, start)),
@@ -347,7 +349,11 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       normals: beside.map(({ normals: [one, other] }) => [turned(one), turned(other)]),
     }));
 
-    const surface = { places: [] as Array<number>, pieces: [] as Array<number> };
+    const surface = {
+      places: [] as Array<number>,
+      pieces: [] as Array<number>,
+      faceOf: [] as Array<number>,
+    };
     const used = new Set<number>();
     let face = 0;
     for (let at = 0; at < own.indices.count; at += 3) {
@@ -368,6 +374,7 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       // In the middle of a triangle the surface is at most a third higher than over its sides.
       const slack = (isOurs ? OUR_HEIGHT_METERS : 0) + CURVE_MARGIN * (4 / 3) * highest;
       surface.pieces.push(...three.flatMap(place), slack);
+      surface.faceOf.push(face);
       surface.places.push(...place(middleOf(three)), slack);
       for (const [corner, vertex] of vertices.entries()) {
         if (used.has(vertex)) continue;
@@ -386,6 +393,8 @@ const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<Part> =>
       ) as unknown as Vector;
     return {
       isSolid,
+      faceIds: part.faceIds,
+      faceFeatureIds: part.faceFeatureIds,
       drawn: once(() => drawPart(part)),
       faces: facesOf[part.mesh]!.map(({ middle, whole, ...face }) => ({
         ...face,
@@ -417,7 +426,11 @@ const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => bool
     holders.set(given, one);
     return true;
   };
-  return (one: A) => place(one, new Set());
+  return {
+    findTwin: (one: A) => place(one, new Set()),
+    /** Whether nothing holds it by now. */
+    isFree: (item: A) => !holders.has(item),
+  };
 };
 
 /** Whether two faces are as large and in the same place, as far as their meshes can tell. */
@@ -446,14 +459,14 @@ const isSameFace = (ours: Face, theirs: Face) => {
 };
 
 const hasSameFaces = ({ faces: ours }: Part, { faces: theirs }: Part) =>
-  ours.length === theirs.length && theirs.every(makePairing(ours, isSameFace));
+  ours.length === theirs.length && theirs.every(makePairing(ours, isSameFace).findTwin);
 
 /** A closed surface has the faces of a solid, and what is cut from it comes out differently. */
 const isSameKind = (ours: Part, theirs: Part) =>
   ours.isSolid === undefined || theirs.isSolid === undefined || ours.isSolid === theirs.isSolid;
 
 /** The square of how far a point is from the triangle that starts at `at` in `list`. */
-const squaredDistance = (
+export const squaredDistance = (
   list: ReadonlyArray<number>,
   at: number,
   x: number,
@@ -494,7 +507,7 @@ const inMillimeters = (length: number) => `${Math.round(length * 1e5) / 100} mm`
 const nameOf = (at: Vector) => `(${at.map((value) => Math.round(value * 1e4) / 10).join(", ")}) mm`;
 
 /** Finds which of these pieces are near a place. */
-const treeOf = (pieces: ReadonlyArray<number>) => {
+export const treeOf = (pieces: ReadonlyArray<number>) => {
   const count = pieces.length / 10;
   // The box around each piece, as far as the true shape can be from it.
   const boxes = new Float64Array(count * 6);
@@ -592,7 +605,7 @@ const treeOf = (pieces: ReadonlyArray<number>) => {
     }
     return worst;
   };
-  return { find, holds, farthest };
+  return { find, holds, farthest, count };
 };
 type Tree = ReturnType<typeof treeOf>;
 
@@ -671,41 +684,67 @@ const readChord = (chord: Chord, ourChords: ReadonlyArray<Chord>, ours: Tree) =>
 const describe = (what: string, off: NonNullable<ReturnType<Tree["farthest"]>>) =>
   `${what} at ${nameOf(off.at)} is ${off.by === Infinity ? "missing" : `${inMillimeters(off.by)} off`}, where ${inMillimeters(off.allowed)} would count as the same`;
 
-/**
- * Faces can keep their size and middle and still be others, such as those of an oval that is turned.
- * But then some place of one surface, or of one's edges, is not on the other's. Null when all are.
- */
-const surfaceDifference = (ours: Part, theirs: Part): string | null => {
+/** What of a difference can be said to people, and where it is, when that is known. */
+export interface Difference {
+  readonly text: string;
+  readonly at: Vector | null;
+  /** How far off it is there. Null when that is not known, or something is missing altogether. */
+  readonly by: number | null;
+}
+const differenceAt = (
+  what: string,
+  off: NonNullable<ReturnType<Tree["farthest"]>>,
+): Difference => ({
+  text: describe(what, off),
+  at: off.at,
+  by: off.by === Infinity ? null : off.by,
+});
+
+/** Every one of Onshape's chords, read by our edges. */
+export const readEdges = (ours: Part, theirs: Part) => {
   const [one, other] = [ours.drawn(), theirs.drawn()];
   const ourEdges = treeOf(one.chords.flatMap(({ from, to }) => lineOf(from, to, 0)));
   const edges: Array<number> = [];
   /** Between an arc and its chord, where one mesh has surface and the other may have none. */
   const gaps: Array<number> = [];
+  /** Those that ours have nothing for. */
+  const unread: Array<Chord> = [];
   for (const chord of other.chords) {
-    const { from, to } = chord;
     const arcs = readChord(chord, one.chords, ourEdges);
-    if (arcs.length === 0) {
-      // Its ends are on Onshape's true edge. In between, an arc over it can be off by its height.
-      const places = [
-        0,
-        1,
-        ...Array.from({ length: ARC_PARTS }, (_, part) => part / ARC_PARTS),
-      ].map((share) => [...from.map((value, axis) => value + share * (to[axis]! - value)), 0]);
-      const off = ourEdges.farthest(places.slice(0, 2).flat()) ?? ourEdges.farthest(places.flat());
-      const which = `Onshape's edge from ${nameOf(from)} to ${nameOf(to)}`;
-      if (off !== null) return describe(`${which},`, off);
-      const bend = Math.max(
-        0,
-        ...chord.normals.map(([atFrom, atTo]) => Math.abs(heightOver(from, to, atFrom, atTo))),
-      );
-      return `${which} is another curve here, and ${inMillimeters(bend)} from a straight line there`;
-    }
+    if (arcs.length === 0) unread.push(chord);
     for (const { points, height } of arcs)
       for (const [at, next] of points.slice(1).entries()) {
         const slack = Math.max(toleranceAt(at, height), toleranceAt(at + 1, height));
         edges.push(...lineOf(points[at]!, next, slack));
-        if (height > LENGTH_METERS) gaps.push(...from, ...points[at]!, ...next, height);
+        if (height > LENGTH_METERS) gaps.push(...chord.from, ...points[at]!, ...next, height);
       }
+  }
+  return { ourEdges, edges, gaps, unread };
+};
+
+/**
+ * Faces can keep their size and middle and still be others, such as those of an oval that is turned.
+ * But then some place of one surface, or of one's edges, is not on the other's. Null when all are.
+ */
+const surfaceDifference = (ours: Part, theirs: Part): Difference | null => {
+  const [one, other] = [ours.drawn(), theirs.drawn()];
+  const { ourEdges, edges, gaps, unread } = readEdges(ours, theirs);
+  const [chord] = unread;
+  if (chord !== undefined) {
+    const { from, to } = chord;
+    // Its ends are on Onshape's true edge. In between, an arc over it can be off by its height.
+    const places = [0, 1, ...Array.from({ length: ARC_PARTS }, (_, part) => part / ARC_PARTS)].map(
+      (share) => [...from.map((value, axis) => value + share * (to[axis]! - value)), 0],
+    );
+    const off = ourEdges.farthest(places.slice(0, 2).flat()) ?? ourEdges.farthest(places.flat());
+    const which = `Onshape's edge from ${nameOf(from)} to ${nameOf(to)}`;
+    if (off !== null) return differenceAt(`${which},`, off);
+    const bend = Math.max(
+      0,
+      ...chord.normals.map(([atFrom, atTo]) => Math.abs(heightOver(from, to, atFrom, atTo))),
+    );
+    const text = `${which} is another curve here, and ${inMillimeters(bend)} from a straight line there`;
+    return { text, at: middleOf([from, to]), by: null };
   }
   const ourPlaces = one.chords.flatMap(({ from, to }) => [
     ...from,
@@ -722,7 +761,7 @@ const surfaceDifference = (ours: Part, theirs: Part): string | null => {
   ] as const;
   for (const [what, pieces, places] of checks) {
     const off = treeOf(pieces).farthest(places);
-    if (off !== null) return describe(what, off);
+    if (off !== null) return differenceAt(what, off);
   }
   return null;
 };
@@ -730,31 +769,34 @@ const surfaceDifference = (ours: Part, theirs: Part): string | null => {
 const TWO_FOR_ONE = "two of Onshape's parts are like the same one here";
 
 /** What tells two parts apart by the size, the middle and the number of their faces. */
-const faceDifference = ({ faces: ours }: Part, { faces: theirs }: Part): string | null => {
-  if (ours.length !== theirs.length) return `a part has ${ours.length} faces, not ${theirs.length}`;
-  const hasTwin = makePairing(ours, isSameFace);
-  const face = theirs.find((one) => !hasTwin(one));
+const faceDifference = ({ faces: ours }: Part, { faces: theirs }: Part): Difference | null => {
+  if (ours.length !== theirs.length)
+    return { text: `a part has ${ours.length} faces, not ${theirs.length}`, at: null, by: null };
+  const { findTwin } = makePairing(ours, isSameFace);
+  const face = theirs.find((one) => !findTwin(one));
   if (face === undefined) return null;
   // Two sides of a wall can share their middle, so their size counts as well.
   const strangeness = (one: Face) =>
     distance(one.middle, face.middle) + Math.abs(Math.sqrt(one.area) - Math.sqrt(face.area));
   const nearest = ours.reduce((best, one) => (strangeness(one) < strangeness(best) ? one : best));
   const area = (value: number) => `${Math.round(value * 1e8) / 100} mm²`;
-  return `a face of ${area(face.area)} in Onshape, with its middle at ${nameOf(face.middle)}, has ${area(nearest.area)} here and its middle ${inMillimeters(distance(nearest.middle, face.middle))} away`;
+  const text = `a face of ${area(face.area)} in Onshape, with its middle at ${nameOf(face.middle)}, has ${area(nearest.area)} here and its middle ${inMillimeters(distance(nearest.middle, face.middle))} away`;
+  return { text, at: face.middle, by: null };
 };
 
 /**
- * What tells the shape built here from Onshape's shape of the same features, or null when nothing
- * does. Every face that can be seen counts, by its size, its middle and where its surface is,
- * and so does whether a part is a solid. Null is a part without a shape.
+ * What tells the parts built here from Onshape's of the same features, and the parts that have no twin on
+ * the other side. Null when nothing tells them apart. Every face that can be seen counts, by its size,
+ * its middle and where its surface is, and so does whether a part is a solid.
  */
-export const shapeDifference = (
-  local: Uint8Array | null,
-  onshape: Uint8Array | null,
-): string | null => {
-  const ours = local === null ? [] : measureModel(local, true);
-  const theirs = onshape === null ? [] : measureModel(onshape, false);
-  if (ours.length !== theirs.length) return `it has ${ours.length} parts, not ${theirs.length}`;
+export const compareParts = (
+  ours: ReadonlyArray<Part>,
+  theirs: ReadonlyArray<Part>,
+): {
+  readonly first: Difference;
+  readonly ours: ReadonlyArray<Part>;
+  readonly theirs: ReadonlyArray<Part>;
+} | null => {
   /** The one of ours that a part of Onshape's most likely is. */
   const nearestTo = (part: Part) => {
     const middle = (one: Part) => middleOf(one.faces.map((face) => face.middle));
@@ -764,26 +806,62 @@ export const shapeDifference = (
       (one, other) =>
         strangeness(one) - strangeness(other) ||
         distance(middle(one), middle(part)) - distance(middle(other), middle(part)),
-    )[0]!;
+    )[0];
   };
   const without = (isSame: (one: Part, other: Part) => boolean) => {
-    const hasTwin = makePairing(ours, isSame);
-    return theirs.filter((part) => !hasTwin(part));
+    const { findTwin, isFree } = makePairing(ours, isSame);
+    const alone = theirs.filter((part) => !findTwin(part));
+    return { theirs: alone, ours: ours.filter(isFree) };
   };
-  const more = (different: ReadonlyArray<Part>) =>
-    different.length === 1 ? "" : `, and ${different.length - 1} more parts differ`;
-
-  const [face, ...others] = without(hasSameFaces);
-  if (face !== undefined)
-    return `${faceDifference(nearestTo(face), face) ?? TWO_FOR_ONE}${more([face, ...others])}`;
   const isLike = (one: Part, other: Part) => isSameKind(one, other) && hasSameFaces(one, other);
-  if (without(isLike).length > 0) return "a part is a surface in one and a solid in the other";
-  const different = without(
-    (one, other) => isLike(one, other) && surfaceDifference(one, other) === null,
-  );
-  const [first] = different;
-  if (first === undefined) return null;
-  const like = ours.filter((one) => isLike(one, first));
-  const differences = like.flatMap((one) => surfaceDifference(one, first) ?? []);
-  return `${differences[0] ?? TWO_FOR_ONE}${more(different)}`;
+  const known = new Map<Part, Map<Part, Difference | null>>();
+  const surfaces = (one: Part, other: Part) => {
+    const found = known.get(one) ?? new Map<Part, Difference | null>();
+    known.set(one, found);
+    if (!found.has(other)) found.set(other, surfaceDifference(one, other));
+    return found.get(other)!;
+  };
+  const different = without((one, other) => isLike(one, other) && surfaces(one, other) === null);
+  if (different.theirs.length === 0 && different.ours.length === 0) return null;
+
+  const more = (count: number) => (count === 1 ? "" : `, and ${count - 1} more parts differ`);
+  const say = ({ text, ...where }: Difference, count: number) => ({
+    ...different,
+    first: { ...where, text: `${text}${more(count)}` },
+  });
+  if (ours.length !== theirs.length)
+    return say(
+      { text: `it has ${ours.length} parts, not ${theirs.length}`, at: null, by: null },
+      1,
+    );
+  const byFaces = without(hasSameFaces).theirs;
+  const [face] = byFaces;
+  const twoForOne = { text: TWO_FOR_ONE, at: null, by: null };
+  if (face !== undefined) {
+    const nearest = nearestTo(face);
+    return say((nearest && faceDifference(nearest, face)) ?? twoForOne, byFaces.length);
+  }
+  const [other] = without(isLike).theirs;
+  if (other !== undefined) {
+    const text = "a part is a surface in one and a solid in the other";
+    return say({ text, at: middleOf(other.faces.map((one) => one.middle)), by: null }, 1);
+  }
+  const first = different.theirs[0]!;
+  const [found = twoForOne] = ours
+    .filter((one) => isLike(one, first))
+    .flatMap((one) => surfaces(one, first) ?? []);
+  return say(found, different.theirs.length);
 };
+
+/**
+ * What tells the shape built here from Onshape's shape of the same features, or null when nothing
+ * does. Null is a part without a shape.
+ */
+export const shapeDifference = (
+  local: Uint8Array | null,
+  onshape: Uint8Array | null,
+): string | null =>
+  compareParts(
+    local === null ? [] : measureModel(local, true),
+    onshape === null ? [] : measureModel(onshape, false),
+  )?.first.text ?? null;

@@ -1373,3 +1373,188 @@ it.live("R2 R3 a value that cannot be worked out is named, and no feature is bla
     }),
   ),
 );
+
+/** The draft as it is now, sent, with what this computer builds of `parts` as Onshape's answer. */
+const sendNow = Effect.fn("sendNow")(function* (world: Effect.Success<ReturnType<typeof startWorld>>) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const draft = yield* world.mirror.readDraft({ threadId: mine });
+  const file = path.join(world.stateDir, "userdata", "cad-models", "onshape.cadm");
+  yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+  /** Onshape's shape is the one last built for `mine`. */
+  const answer = Effect.suspend(() =>
+    fs.writeFile(file, Buffer.from(world.saved.get(mine)!.bytes, "base64")),
+  );
+  const ids = readIds(world.saved.get(mine)?.bytes);
+  const compare = (partIds = ids, isOnNewerMain = false) =>
+    world.rebuilds.compareSent({
+      threadId: mine,
+      base: draft.manifest!.source,
+      draft,
+      isOnNewerMain,
+      onshape: { modelId: "onshape", partIds },
+    });
+  return { answer, compare, file };
+});
+const readIds = (model: string | undefined) => {
+  if (model === undefined) return ["none"];
+  const bytes = Buffer.from(model, "base64");
+  const header: { readonly parts: ReadonlyArray<{ readonly partId: string }> } = JSON.parse(
+    bytes.subarray(8, 8 + bytes.readUInt32LE(4)).toString(),
+  );
+  return header.parts.map(({ partId }) => partId);
+};
+
+it.live("S1 S3 what was sent is compared, whatever became of the draft since", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      yield* world.edit(mine, [thickness("20 mm")]);
+      yield* world.rebuild();
+      const { answer, compare } = yield* sendNow(world);
+      yield* answer;
+      yield* world.edit(mine, [thickness("25 mm")]);
+      const now = yield* world.rebuild();
+      const preview = world.saved.get(mine)!;
+      assert.deepEqual(yield* compare(), { _tag: "same" });
+      // And as if Onshape had made it 5 mm thicker than what was sent.
+      yield* answer;
+      const check = yield* compare();
+      if (check._tag !== "differs") return assert.fail(JSON.stringify(check));
+      assert.deepEqual(check.parts, { here: 1, onshape: 1 });
+      const [place] = check.places;
+      // The rounding at the foot of the boss went up with it.
+      assert.closeTo(place!.max[2] - place!.min[2], 0.006, 1e-3);
+      assert.strictEqual(place!.material, "more");
+      // Neither the preview nor the draft noticed.
+      assert.strictEqual(world.saved.get(mine), preview);
+      assert.deepEqual(yield* world.rebuild(), now);
+      assert.strictEqual(world.onshapeCalls(), 0);
+    }),
+  ),
+);
+
+it.live("S2 nothing is called the same that was not compared", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [other, plate],
+      ]);
+      const why = (reason: string) => ({ _tag: "not-compared", reason });
+      yield* world.edit(mine, [thickness("20 mm")]);
+      yield* world.rebuild();
+      const { answer, compare, file } = yield* sendNow(world);
+      const fs = yield* FileSystem.FileSystem;
+      assert.deepEqual(yield* compare(), why("not-built-here"), "there is no file");
+      yield* answer;
+      assert.deepEqual(yield* compare(), { _tag: "same" });
+      const ids = readIds(world.saved.get(mine)!.bytes);
+      assert.deepEqual(yield* compare([...ids, "imported"]), why("no-shape"));
+      assert.deepEqual(yield* compare([]), why("no-shape"));
+      const bytes = yield* fs.readFile(file);
+      yield* fs.writeFile(file, bytes.subarray(0, bytes.length >> 1));
+      assert.deepEqual(yield* compare(), why("not-built-here"), "the file is cut off");
+      yield* answer;
+      assert.deepEqual(yield* compare(), { _tag: "same" });
+
+      // A feature that this computer cannot build.
+      yield* world.edit(mine, [addLast(custom("stop"), bracket.at(-1)!.featureId)]);
+      const stopped = yield* sendNow(world);
+      assert.deepEqual(yield* stopped.compare(), why("not-built-here"));
+
+      // The unedited part is not built as Onshape has it.
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      assert.deepEqual(yield* compare(), why("not-built-here"));
+    }),
+  ),
+);
+
+it.live("S3 a draft that was sent is not compared once another part took its place", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, plate],
+        [other, bracket],
+      ]);
+      yield* world.rebuild();
+      const { answer, compare } = yield* sendNow(world);
+      yield* answer;
+      assert.deepEqual(yield* compare(), { _tag: "same" });
+      yield* world.importInto(mine, 1);
+      assert.deepEqual(yield* compare(), { _tag: "not-compared", reason: "copy-changed" });
+    }),
+  ),
+);
+
+it.live("S2 a newer main can have other values in the Variable Studios", () =>
+  run(
+    Effect.gen(function* () {
+      const table = {
+        variableStudioReference: { referenceElementId: "b".repeat(24) },
+        variables: [],
+      };
+      for (const [variableTables, isCompared] of [
+        [[], true],
+        [[table], false],
+      ] as const) {
+        const world = yield* startWorld([[mine, plate]], { variableTables });
+        yield* world.rebuild();
+        const { answer, compare } = yield* sendNow(world);
+        yield* answer;
+        assert.deepEqual(yield* compare(), { _tag: "same" });
+        assert.strictEqual((yield* compare(undefined, true))._tag === "same", isCompared);
+      }
+    }),
+  ),
+);
+
+it.live("S9 a comparison that never ends is ended, and the preview goes on", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, plate]], { puppet: true });
+      yield* world.edit(mine, [addLast(custom("stuck"), plate.at(-1)!.featureId)]);
+      const fs = yield* FileSystem.FileSystem;
+      const { compare, file } = yield* sendNow(world);
+      // Only its header is read here, and the puppet reads nothing.
+      const header = JSON.stringify({ ...EMPTY_HEADER, parts: [PART] });
+      const start = Buffer.alloc(8);
+      start.writeUInt32LE(header.length, 4);
+      yield* fs.writeFile(file, Buffer.concat([start, Buffer.from(header)]));
+      assert.deepEqual(yield* compare([PART.partId]), {
+        _tag: "not-compared",
+        reason: "out-of-time",
+      });
+      yield* world.edit(mine, [{ _tag: "delete-feature", featureId: OnshapeFeatureId.make("stuck") }]);
+      assert.isNull((yield* world.rebuild()).stop);
+    }),
+  ),
+);
+
+const NOWHERE = { min: [0, 0, 0], max: [0, 0, 0] };
+const NO_BYTES = { byteOffset: 0, length: 0 };
+const EMPTY_HEADER = {
+  formatVersion: 1,
+  bounds: NOWHERE,
+  meshes: [],
+  sections: {
+    positions: NO_BYTES,
+    normals: NO_BYTES,
+    indices: NO_BYTES,
+    faceEnds: NO_BYTES,
+    edgePoints: NO_BYTES,
+    edgeEnds: NO_BYTES,
+  },
+};
+const PART = {
+  partId: "JHD",
+  name: "Plate",
+  mesh: 0,
+  transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  color: [255, 255, 255, 255],
+  faceColors: [],
+  faceIds: [],
+  edgeIds: [],
+  faceFeatureIds: [],
+};

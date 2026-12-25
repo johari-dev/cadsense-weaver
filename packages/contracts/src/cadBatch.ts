@@ -15,6 +15,7 @@ import {
 } from "./cadDocument.ts";
 import { OnshapeError } from "./cadOnshape.ts";
 import { CadPlacedOn } from "./cadPlacing.ts";
+import { CadShapeCheck } from "./cadShapeCheck.ts";
 
 /** One change to a feature list. Edits to the draft and the plan sent to Onshape use the same operations. */
 export const CadOperation = Schema.Union([
@@ -366,6 +367,8 @@ export const CadBatchState = Schema.Union([
     alsoChanges: Schema.optionalKey(CadOtherTabs),
     /** Absent when no parts were placed. */
     placed: Schema.optionalKey(CadPlacedCheck),
+    /** Absent only in a batch of an older version, which did not compare them. */
+    shape: Schema.optionalKey(CadShapeCheck),
   }),
   /** Saved before the merge is sent, so a restart knows to look for its result. */
   Schema.TaggedStruct("merging", {}),

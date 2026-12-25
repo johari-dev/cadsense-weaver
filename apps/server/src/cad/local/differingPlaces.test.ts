@@ -1,0 +1,234 @@
+import { assert, it } from "@effect/vitest";
+import { type CadShapePlace, OnshapeFeature } from "@t3tools/contracts";
+import { FeatureScriptRuntime } from "@t3tools/featurescript";
+import * as Schema from "effect/Schema";
+
+import { makeBuilder } from "./buildDraft.ts";
+import { differingPlaces } from "./differingPlaces.ts";
+
+// Failures these guard against: a difference that is not found, or said to be at another place, of
+// another size or the other way round; one hole that counts as many, or two as one; a whole face marked
+// because a corner of it changed; a part that is gone, new, moved or split in two; the right parts among them.
+
+const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
+type Point = readonly [x: number, y: number];
+
+const query = (parameterId: string, queryString: string) => ({
+  btType: "BTMParameterQueryList-148",
+  parameterId,
+  queries: [{ btType: "BTMIndividualQuery-138", queryString: `query=${queryString};` }],
+});
+const choice = (parameterId: string, enumName: string, value: string) => ({
+  btType: "BTMParameterEnum-145",
+  parameterId,
+  enumName,
+  value,
+});
+const size = (parameterId: string, millimeters: number) => ({
+  btType: "BTMParameterQuantity-147",
+  parameterId,
+  expression: `${millimeters} mm`,
+});
+const line = (entityId: string, [fromX, fromY]: Point, [toX, toY]: Point) => {
+  const length = Math.hypot(toX - fromX, toY - fromY);
+  return {
+    btType: "BTMSketchCurveSegment-155",
+    entityId,
+    startPointId: `${entityId}.start`,
+    endPointId: `${entityId}.end`,
+    startParam: 0,
+    endParam: length / 1000,
+    geometry: {
+      btType: "BTCurveGeometryLine-117",
+      pntX: fromX / 1000,
+      pntY: fromY / 1000,
+      dirX: (toX - fromX) / length,
+      dirY: (toY - fromY) / length,
+    },
+  };
+};
+const box = (name: string, [left, low]: Point, [right, high]: Point) => {
+  const corners: ReadonlyArray<Point> = [
+    [left, low],
+    [right, low],
+    [right, high],
+    [left, high],
+  ];
+  return corners.map((from, at) => line(`${name}${at}`, from, corners[(at + 1) % 4]!));
+};
+const circle = (entityId: string, [x, y]: Point, diameter: number) => ({
+  btType: "BTMSketchCurve-4",
+  entityId,
+  centerId: `${entityId}.center`,
+  geometry: {
+    btType: "BTCurveGeometryCircle-115",
+    radius: diameter / 2000,
+    xCenter: x / 1000,
+    yCenter: y / 1000,
+    xDir: 1,
+    yDir: 0,
+    clockwise: false,
+  },
+});
+/** A sketch on the ground, and the extrude of all of it. */
+const extruded = (
+  name: string,
+  entities: ReadonlyArray<object>,
+  depth: number,
+  operation: "NEW" | "ADD" | "REMOVE" = "NEW",
+) => [
+  {
+    btType: "BTMSketch-151",
+    featureId: `${name}Sketch`,
+    featureType: "newSketch",
+    name: `${name} sketch`,
+    parameters: [query("sketchPlane", 'qCreatedBy(makeId("Top"), EntityType.FACE)')],
+    entities,
+    constraints: [],
+  },
+  {
+    btType: "BTMFeature-134",
+    featureId: name,
+    featureType: "extrude",
+    name,
+    parameters: [
+      choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+      choice("operationType", "NewBodyOperationType", operation),
+      query("entities", `qSketchRegion(id + "${name}Sketch", false)`),
+      choice("endBound", "BoundingType", "BLIND"),
+      size("depth", depth),
+      { btType: "BTMParameterBoolean-144", parameterId: "defaultScope", value: true },
+    ],
+  },
+];
+const rounded = (of: string, radius: number) => ({
+  btType: "BTMFeature-134",
+  featureId: "corners",
+  featureType: "fillet",
+  name: "Corners",
+  parameters: [
+    query(
+      "entities",
+      `qParallelEdges(qCreatedBy(makeId("${of}"), EntityType.EDGE), vector(0, 0, 1))`,
+    ),
+    size("radius", radius),
+  ],
+});
+
+let builder: Promise<ReturnType<typeof makeBuilder>> | undefined;
+const shapeOf = async (...features: ReadonlyArray<object>) => {
+  const build = await (builder ??= FeatureScriptRuntime.withGeometry().then((runtime) =>
+    makeBuilder(runtime, { onFeature: () => undefined, onDrawing: () => undefined }),
+  ));
+  const { model, stop } = build({
+    draft: "test",
+    features: decodeFeatures(features),
+    references: [],
+    variables: [],
+    mayFail: [],
+  });
+  assert.isNull(stop, JSON.stringify(stop));
+  return model!;
+};
+const placesOf = (local: Uint8Array | null, onshape: Uint8Array | null) =>
+  differingPlaces(local, onshape)!.places;
+
+const PLATE = extruded("plate", box("side", [-60, -40], [60, 40]), 6);
+const inMillimeters = ({ min, max }: CadShapePlace) => ({
+  middle: min.map((low, axis) => Math.round((low + max[axis]!) * 500)),
+  size: min.map((low, axis) => Math.round((max[axis]! - low) * 1000)),
+});
+
+it("names the corners that a plate has lost to bores nobody meant to be there", async () => {
+  const plate = [...PLATE, rounded("plate", 8), ...extruded("bore", [circle("c", [0, 0], 28.6)], 6, "REMOVE")];
+  // Where each rounding begins and ends, as Onshape took the outline's own points for hole points.
+  const ends = [-1, 1].flatMap((x) =>
+    [-1, 1].flatMap((y): ReadonlyArray<Point> => [
+      [x * 60, y * 32],
+      [x * 52, y * 40],
+    ]),
+  );
+  // One sketch cannot have circles that cross each other and still be all inside.
+  const cuts = ends.flatMap((at, index) =>
+    extruded(`seat${index}`, [circle("c", at, 28.6)], 6, "REMOVE"),
+  );
+  const [here, onshape] = [await shapeOf(...plate), await shapeOf(...plate, ...cuts)];
+  assert.isNull(differingPlaces(here, here));
+
+  const { places, placeCount, parts } = placesOf(here, onshape);
+  assert.strictEqual(placeCount, 4);
+  assert.deepEqual(parts, { here: 1, onshape: 1 });
+  const corners = places.map((place) => {
+    const { middle, size: around } = inMillimeters(place);
+    assert.strictEqual(place.material, "less");
+    assert.deepEqual(around, [22, 22, 6]);
+    // The bores' own walls, and neither the plate's top nor its sides, which only end sooner.
+    assert.strictEqual(place.faceIds.length, 2);
+    assert.isTrue(place.featureIds.some((id) => id.startsWith("seat")));
+    return middle.map(Math.sign).join();
+  });
+  assert.sameMembers(corners, ["-1,-1,1", "-1,1,1", "1,-1,1", "1,1,1"]);
+
+  // The other way round, Onshape has what is not here.
+  const back = placesOf(onshape, here);
+  assert.strictEqual(back.placeCount, 4);
+  for (const { material } of back.places) assert.strictEqual(material, "more");
+});
+
+it("says how far a hole is off, and where it was", async () => {
+  const withHole = (at: Point, diameter: number) =>
+    shapeOf(...PLATE, ...extruded("hole", [circle("c", at, diameter)], 6, "REMOVE"));
+  const here = await withHole([20, 10], 10);
+  const wider = placesOf(here, await withHole([20, 10], 11));
+  assert.strictEqual(wider.placeCount, 1);
+  const [place] = wider.places;
+  assert.deepEqual(inMillimeters(place!), { middle: [20, 10, 3], size: [11, 11, 6] });
+  assert.closeTo(place!.off, 0.0005, 0.0001);
+  assert.strictEqual(place!.material, "less");
+  assert.deepEqual(place!.featureIds.map(String), ["hole"]);
+
+  // Two places, one filled and one drilled.
+  const moved = placesOf(here, await withHole([-40, 10], 10));
+  assert.strictEqual(moved.placeCount, 2);
+  const byX = moved.places.toSorted((one, other) => one.min[0] - other.min[0]);
+  assert.deepEqual(
+    byX.map(({ material }) => material),
+    ["less", "more"],
+  );
+  assert.deepEqual(byX.map((one) => inMillimeters(one).middle[0]), [-40, 20]);
+});
+
+it("finds what became of several parts, and leaves the others out", async () => {
+  const block = (name: string, x: number, depth = 10) =>
+    extruded(name, box(name, [x, 0], [x + 10, 10]), depth);
+  const here = await shapeOf(...block("a", 0), ...block("b", 30), ...block("c", 60));
+  const only = (check: ReturnType<typeof placesOf>) => {
+    assert.strictEqual(check.placeCount, 1, JSON.stringify(check.places));
+    return { ...check.places[0]!, ...inMillimeters(check.places[0]!), parts: check.parts };
+  };
+
+  const gone = only(placesOf(here, await shapeOf(...block("a", 0), ...block("c", 60))));
+  assert.deepEqual(gone.parts, { here: 3, onshape: 2 });
+  assert.deepEqual([gone.material, gone.middle, gone.faceIds.length], ["less", [35, 5, 5], 0]);
+
+  const added = only(
+    placesOf(await shapeOf(...block("a", 0), ...block("c", 60)), here),
+  );
+  assert.deepEqual([added.material, added.middle, added.faceIds.length], ["more", [35, 5, 5], 6]);
+
+  const taller = only(
+    placesOf(here, await shapeOf(...block("a", 0), ...block("b", 30, 12), ...block("c", 60))),
+  );
+  assert.deepEqual([taller.material, taller.middle, taller.size], ["more", [35, 5, 11], [10, 10, 2]]);
+
+  // A slot right through makes two parts of one.
+  const slot = extruded("slot", box("slot", [33, -5], [35, 15]), 10, "REMOVE");
+  const split = only(
+    placesOf(here, await shapeOf(...block("a", 0), ...block("b", 30), ...block("c", 60), ...slot)),
+  );
+  assert.deepEqual(split.parts, { here: 3, onshape: 4 });
+  assert.deepEqual([split.material, split.middle, split.size], ["less", [34, 5, 5], [2, 10, 10]]);
+
+  assert.strictEqual(placesOf(here, null).placeCount, 3);
+  assert.strictEqual(placesOf(null, here).placeCount, 3);
+});
