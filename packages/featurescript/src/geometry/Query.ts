@@ -222,6 +222,20 @@ const BY_ID = new Set([
   "OP_HOLE_PROFILE",
 ]);
 /**
+ * Whether a query asks for the parts a boolean made that only cuts. It makes none unless it cuts a
+ * part in pieces, so finding nothing is an answer, and no sign of something missing.
+ */
+function madeNoParts(env: QueryEnv, map: FsMap): boolean {
+  if (
+    text(map.getField("queryType")) !== "CREATED_BY" ||
+    text(map.getField("entityType")) !== "BODY"
+  )
+    return false;
+  const builtins = env.named?.(env.locate(idOf(map.getField("featureId"))))?.builtins ?? [];
+  return builtins.length > 0 && builtins.every((name) => name === "cut");
+}
+
+/**
  * Whether a pick names an extrude that cuts. Onshape counts none of its faces and edges as ends, as
  * recorded for a pocket and a hole right through: `qCapEntity` finds nothing.
  */
@@ -350,7 +364,7 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
           `${key} ${formatValue(name)}`,
         );
       }
-    } else env.picked?.(says, found.length > 0, key);
+    } else env.picked?.(says, found.length > 0 || madeNoParts(env, map), key);
   }
   return found;
 }
@@ -761,7 +775,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
             : taken
               ? evaluateQuery(env, member.getField("query1"))
               : [];
-          env.picked?.(pick, some.length > 0);
+          env.picked?.(pick, some.length > 0 || madeNoParts(env, member));
           return found;
         }),
       );
