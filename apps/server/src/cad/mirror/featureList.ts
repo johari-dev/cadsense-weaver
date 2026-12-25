@@ -253,7 +253,12 @@ export const workingListProblem = (base: Features, working: Features): string | 
  * exists before one that refers to it. Deletes follow, last feature first, so nothing that is
  * kept still refers to a feature when it goes.
  */
-export const diffFeatures = (base: Features, working: Features): ReadonlyArray<CadOperation> => {
+export const diffFeatures = (
+  base: Features,
+  working: Features,
+  /** Another rule when `base` is no copy from Onshape, which can lack ids. */
+  isChanged = isEdited,
+): ReadonlyArray<CadOperation> => {
   const before = new Map(base.map((feature) => [feature.featureId, feature]));
   const kept = new Set(working.map((feature) => feature.featureId));
   return [
@@ -267,7 +272,7 @@ export const diffFeatures = (base: Features, working: Features): ReadonlyArray<C
             afterFeatureId: working[index - 1]?.featureId ?? null,
           },
         ];
-      return !isEdited(original, feature) ? [] : [{ _tag: "update-feature", feature }];
+      return !isChanged(original, feature) ? [] : [{ _tag: "update-feature", feature }];
     }),
     ...base
       .filter((feature) => !kept.has(feature.featureId))
