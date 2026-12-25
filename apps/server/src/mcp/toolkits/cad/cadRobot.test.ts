@@ -146,7 +146,7 @@ const connect = Effect.fn("connect")(function* (
     /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
     readonly bodies?: ReadonlyArray<string>;
     /** The draft is being rebuilt, and that does not end. */
-    readonly isRebuilding?: boolean;
+    readonly isRebuilding?: () => boolean;
     readonly shapeless?: ReadonlyArray<string>;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
@@ -184,7 +184,7 @@ const connect = Effect.fn("connect")(function* (
             (placed) => ({
               inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [], isWhole: true }),
               bodies: () =>
-                world?.isRebuilding
+                world?.isRebuilding?.()
                   ? Effect.never
                   : Effect.succeed(
                       (world?.bodies ?? []).map((name, nth) => ({
@@ -217,7 +217,15 @@ const connect = Effect.fn("connect")(function* (
                   inFile = parts
                     .filter(({ name }) => !world?.shapeless?.includes(name))
                     .map(({ placedId }) => placedId);
-                }),
+                }).pipe(
+                  Effect.andThen(
+                    Effect.flatMap(placed.read({ threadId }), ({ parts }) =>
+                      world?.isRebuilding?.() && parts.some(({ part }) => part._tag === "draft")
+                        ? Effect.never
+                        : Effect.void,
+                    ),
+                  ),
+                ),
               follow: () => Stream.never,
             }),
           ),
@@ -639,16 +647,25 @@ const passingTime = <A, E, R>(call: Effect.Effect<A, E, R>) =>
 
 live("does not wait for ever for a part that is still being rebuilt", () =>
   Effect.gen(function* () {
-    const { place, read } = yield* connect({ status, isRebuilding: true });
-    const { parts, canPlace, notes } = (yield* passingTime(read())).structuredContent;
-    expect(parts.length).toBeGreaterThan(0);
-    expect(canPlace).toEqual([]);
-    expect(notes.join()).toContain("Your part is still being rebuilt");
+    let isRebuilding = false;
+    const world = { status, bodies: ["Tower brace"], isRebuilding: () => isRebuilding };
+    const { place, read } = yield* connect(world);
     const at = [0, 0, 0];
-    const named = yield* passingTime(place(0, { action: "place", part: "Tower brace", at }));
+    const own = yield* place(0, { action: "place", part: "Tower brace", at });
+    isRebuilding = true;
+    // One of its own parts is on the robot already, and drawing that would wait as well.
+    const { parts, canPlace, placed, notes } = (yield* passingTime(read())).structuredContent;
+    expect(parts.length).toBeGreaterThan(0);
+    expect(placed.parts).toHaveLength(1);
+    // Nothing would mean that the part makes nothing.
+    expect(canPlace).toBeUndefined();
+    expect(notes.join()).toContain("Your part is still being rebuilt");
+    expect(notes.join()).not.toContain("no longer makes");
+    const { revision } = own.structuredContent;
+    const named = yield* passingTime(place(revision, { action: "place", part: "Tower brace", at }));
     expect(named.text).toContain("Your part is still being rebuilt");
     // Nobody has to wait for a copy of what is on the robot.
-    expect((yield* place(0, { action: "place", part: "arm p1", at })).isError).toBe(false);
+    expect((yield* place(revision, { action: "place", part: "arm p1", at })).isError).toBe(false);
   }),
 );
 

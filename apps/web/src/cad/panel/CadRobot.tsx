@@ -453,7 +453,7 @@ function OpenedRobot(props: {
   );
 }
 
-/** Reads the assembly from Onshape again. It is only looked at, so there is nothing to lose. */
+/** Reads the assembly from Onshape again. The new parts are kept apart, so there is nothing to lose. */
 function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
   const { status, actions } = props;
   const gt = useGT();

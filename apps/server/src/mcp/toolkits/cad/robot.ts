@@ -145,13 +145,13 @@ interface Robot {
  * The thread's robot as of one moment. Reads nothing from Onshape. `bodies` is asked for once there is a robot,
  * and is none when the draft's rebuild takes too long to wait for.
  */
-const readRobot = <A>(
-  bodies: (
-    drawing: CadPlacedDrawing.CadPlacedDrawing["Service"],
-    threadId: ThreadId,
-  ) => Effect.Effect<Option.Option<A>, OrchestratorMcpFailure>,
-) =>
-  Effect.gen(function* () {
+const readRobot = Effect.fn("readRobot")(
+  function* <A>(
+    bodies: (
+      drawing: CadPlacedDrawing.CadPlacedDrawing["Service"],
+      threadId: ThreadId,
+    ) => Effect.Effect<Option.Option<A>, OrchestratorMcpFailure>,
+  ) {
     const { thread } = yield* McpInvocationContext.McpInvocationContext;
     const assemblies = yield* CadAssemblies.CadAssemblies;
     const { threadId } = thread;
@@ -175,19 +175,19 @@ const readRobot = <A>(
       return yield* invalid("The robot was synced just now. Try again.");
     const robot: Robot = { assembly, status: status.value, placing, isRebuilding };
     return { ...robot, made: Option.getOrNull(made) };
-  }).pipe(
-    Effect.catchTags({
-      CadRequestError: (error) =>
-        Effect.fail(
-          error.reason === "no-assembly"
-            ? invalid(
-                "This thread has no robot. Only the user can open one: by pasting the link of an Onshape assembly into the CAD panel of a new thread.",
-              )
-            : toFailure(error),
-        ),
-      CadNotAvailableError: (error) => Effect.fail(toFailure(error)),
-    }),
-  );
+  },
+  Effect.catchTags({
+    CadRequestError: (error) =>
+      Effect.fail(
+        error.reason === "no-assembly"
+          ? invalid(
+              "This thread has no robot. Only the user can open one: by pasting the link of an Onshape assembly into the CAD panel of a new thread.",
+            )
+          : toFailure(error),
+      ),
+    CadNotAvailableError: (error) => Effect.fail(toFailure(error)),
+  }),
+);
 
 /** Why a piece is not on screen, null when it is. */
 const reasonOf = ({ state, shape, path }: CadAssemblyPiece, { status }: Robot) => {
