@@ -43,7 +43,8 @@ export class CadBoughtParts extends Context.Service<
   CadBoughtParts,
   {
     /**
-     * Reads the part at the version that the link names, with its shape, and keeps it. Without `partId`, a link
+     * Reads the part at the version that the link names, or at the newest one if it names none, with its shape,
+     * and keeps it. Without `partId`, a link
      * to several parts changes nothing and names them. Loaded again, a part is in the list once.
      */
     readonly load: (
@@ -74,42 +75,54 @@ const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reas
 
 const LINK_PATH =
   /^\/documents\/(?<documentId>[^/]+)\/(?<kind>[wvm])\/(?<at>[^/]+)\/e\/(?<elementId>[^/]+)\/?$/;
-const VersionIds = Schema.Struct({
+const LinkIds = Schema.Struct({
   documentId: OnshapeDocumentId,
+  // Of a workspace or a microversion too, which only have to look like it here.
   at: OnshapeVersionId,
   elementId: OnshapeElementId,
 });
-const decodeVersionIds = Schema.decodeUnknownOption(VersionIds);
+const decodeLinkIds = Schema.decodeUnknownOption(LinkIds);
 
-/** The version of a tab that a browser address leads to, whatever kind of tab that is. */
+/** The tab that a browser address leads to, whatever its kind, and the version if it names one. */
 const parsePartLink = Effect.fn("parsePartLink")(function* (url: string) {
   const address = URL.parse(url);
   const ids =
     address?.origin === "https://cad.onshape.com"
       ? LINK_PATH.exec(address.pathname)?.groups
       : undefined;
-  const tab = Option.getOrNull(decodeVersionIds(ids));
+  const tab = Option.getOrNull(decodeLinkIds(ids));
   if (address === null || ids === undefined || tab === null)
     return yield* refuse("not-a-part-studio");
   // Its default size could be a wrong gear, and nobody would be told.
   const configuration = address.searchParams.get("configuration") ?? "";
   if (configuration !== "" && configuration !== "default")
     return yield* refuse("has-configurations");
-  if (ids.kind !== "v") return yield* refuse("not-a-fixed-version");
-  return { documentId: tab.documentId, versionId: tab.at, elementId: tab.elementId };
+  const { documentId, elementId, at } = tab;
+  return { documentId, elementId, versionId: ids.kind === "v" ? at : null };
 });
 
 const Part = Schema.Struct({
   partId: Schema.String.check(Schema.isMinLength(1)),
   name: Schema.String,
   bodyType: Schema.String,
-  microversionId: OnshapeMicroversionId,
   isHidden: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
 const decodeParts = Schema.decodeUnknownEffect(Schema.Array(Part));
 const decodeTabs = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.String, elementType: Schema.String }),
+  ),
 );
+const Version = Schema.Struct({
+  id: OnshapeVersionId,
+  name: Schema.String,
+  microversion: OnshapeMicroversionId,
+  /** Has a fixed form, so later ones come later in the alphabet too. */
+  createdAt: Schema.String,
+  /** The version before it. Onshape makes the first one by itself, with an empty document. */
+  parent: Schema.NullOr(Schema.String),
+});
+const decodeVersions = Schema.decodeUnknownEffect(Schema.Array(Version));
 
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -173,60 +186,77 @@ const make = Effect.gen(function* () {
     return yield* new OnshapeUnavailableError({ maybeSent: true });
   });
 
+  const notUnderstood = (cause: Schema.SchemaError) =>
+    Effect.logError("Onshape described a document in a way we do not understand.", { cause }).pipe(
+      Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
+    );
+
   const load: CadBoughtParts["Service"]["load"] = Effect.fn("CadBoughtParts.load")(function* ({
     threadId,
     url,
     partId,
   }) {
-    const { documentId, versionId, elementId } = yield* parsePartLink(url);
+    const link = yield* parsePartLink(url);
+    const { documentId, elementId } = link;
+    const robot = yield* assemblies.read({ threadId }).pipe(
+      Effect.map(({ assembly }) => assembly.ref.documentId),
+      Effect.orElseSucceed(() => null),
+    );
+    if (robot === documentId) return yield* refuse("of-this-document");
+    const document = `/documents/d/${documentId}`;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
+    const versions = yield* get(accountId, `${document}/versions`).pipe(
+      Effect.flatMap(decodeVersions),
+      Effect.catchTags({ SchemaError: notUnderstood }),
+    );
+    const version =
+      link.versionId === null
+        ? versions
+            .filter(({ parent }) => parent !== null && parent !== "")
+            .reduce<(typeof versions)[number] | undefined>(
+              (newest, one) =>
+                newest === undefined || one.createdAt > newest.createdAt ? one : newest,
+              undefined,
+            )
+        : versions.find(({ id }) => id === link.versionId);
+    if (version === undefined)
+      return yield* refuse(link.versionId === null ? "no-version" : "not-a-part-studio");
+    const tabs = yield* get(accountId, `${document}/v/${version.id}/elements`).pipe(
+      Effect.flatMap(decodeTabs),
+      Effect.catchTags({ SchemaError: notUnderstood }),
+    );
+    const tab = tabs.find(({ id }) => id === elementId);
+    if (tab === undefined) return yield* refuse("tab-not-in-version");
+    if (tab.elementType !== "PARTSTUDIO") return yield* refuse("not-a-part-studio");
     const listed = yield* get(
       accountId,
-      `/parts/d/${documentId}/v/${versionId}/e/${elementId}`,
-    ).pipe(
-      Effect.flatMap(decodeParts),
-      Effect.catchTags({
-        SchemaError: (cause) =>
-          Effect.logError("Onshape listed parts in a way we do not understand.", { cause }).pipe(
-            Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
-          ),
-      }),
-    );
-    const solids = listed.filter(({ bodyType, isHidden }) => bodyType === "solid" && !isHidden);
-    const [first] = solids;
-    if (first === undefined) return yield* refuse("no-such-part");
-    const { microversionId } = first;
-    const tabs = yield* get(
-      accountId,
-      `/documents/d/${documentId}/m/${microversionId}/elements`,
-    ).pipe(
-      Effect.flatMap(decodeTabs),
-      // Only for its name, which is not worth losing the part for.
-      Effect.catch((error) =>
-        Effect.logWarning("Onshape did not name a tab.", { error }).pipe(Effect.as([])),
-      ),
-    );
-    const tab = tabs.find(({ id }) => id === elementId)?.name ?? "";
-    const parts = solids.map((one) => ({
-      partId: one.partId,
-      name: one.name.trim().slice(0, MAX_NAME).trim() || "Part",
-    }));
+      `/parts/d/${documentId}/v/${version.id}/e/${elementId}`,
+    ).pipe(Effect.flatMap(decodeParts), Effect.catchTags({ SchemaError: notUnderstood }));
+    const parts = listed
+      .filter(({ bodyType, isHidden }) => bodyType === "solid" && !isHidden)
+      .map((one) => ({
+        partId: one.partId,
+        name: one.name.trim().slice(0, MAX_NAME).trim() || "Part",
+      }));
     const chosen = partId === undefined ? parts : parts.filter((one) => one.partId === partId);
     const [wanted] = chosen;
     if (wanted === undefined) return yield* refuse("no-such-part");
-    if (chosen.length > 1) return { _tag: "choose", tab, parts };
+    if (chosen.length > 1) {
+      const pinned = `https://cad.onshape.com/documents/${documentId}/v/${version.id}/e/${elementId}`;
+      return { _tag: "choose", url: pinned, tab: tab.name, version: version.name, parts };
+    }
 
     const source: CadShapeSource = {
       documentId,
       elementId,
-      microversionId,
-      versionId,
+      microversionId: version.microversion,
+      versionId: version.id,
       configuration: "default",
     };
     const state = yield* assemblies.loadShape({ threadId, accountId, source });
     if (state === "empty") return yield* refuse("no-such-part");
     if (state === "failed") return yield* refuse("no-model");
-    const part: CadBoughtPart = { source, ...wanted, tab };
+    const part: CadBoughtPart = { source, ...wanted, tab: tab.name, version: version.name };
     yield* change(threadId, (before) => {
       const others = before.filter((one) => !isPart(part)(one));
       return others.length >= MAX_PARTS

@@ -90,12 +90,13 @@ export type CadPlacingEdit = typeof CadPlacingEdit.Type;
 
 /** Somebody else's part that the user has loaded from a link, fixed at a version, to place it as often as wanted. */
 export const CadBoughtPart = Schema.Struct({
-  /** Its `versionId` is never null, so nobody can change the part under the user. */
+  /** At a version, always: `versionId` is not null here. */
   source: CadShapeSource,
   partId: TrimmedNonEmptyString,
   name: PartName,
-  /** Empty when Onshape did not name the tab. */
   tab: Schema.String,
+  /** What its owner called the version. */
+  version: Schema.String,
 });
 export type CadBoughtPart = typeof CadBoughtPart.Type;
 
@@ -103,7 +104,10 @@ export type CadBoughtPart = typeof CadBoughtPart.Type;
 export const CadBoughtAnswer = Schema.Union([
   Schema.TaggedStruct("loaded", { part: CadBoughtPart }),
   Schema.TaggedStruct("choose", {
+    /** To the version that these are from, because a newer one can call other parts by these ids. */
+    url: Schema.String,
     tab: Schema.String,
+    version: Schema.String,
     parts: Schema.Array(CadBoughtPart.mapFields(({ partId, name }) => ({ partId, name }))),
   }),
 ]);

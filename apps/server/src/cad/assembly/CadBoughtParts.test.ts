@@ -1,7 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { type CadBoughtPart, type OnshapeUserId, ThreadId } from "@t3tools/contracts";
+import {
+  type CadBoughtPart,
+  CadRequestError,
+  type OnshapeUserId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,7 +28,19 @@ const other = ThreadId.make("other");
 const link = (at: string, rest = "") =>
   `https://cad.onshape.com/documents/${id("d")}/${at}/e/${id("e")}${rest}`;
 const LINK = link(`v/${id("5")}`);
-/** As in lane I's recording, line 996. */
+/** As in lane I's recording, lines 746, 1125 and 1126. The first one comes with every document. */
+const version = (digit: string, name: string, createdAt: string, parent: string = id("0")) => ({
+  id: id(digit),
+  name,
+  microversion: id("1"),
+  createdAt: `2026-12-${createdAt}T03:20:17.243+00:00`,
+  parent,
+  type: "version",
+});
+const START = version("0", "Start", "01", "");
+const [V4, V5] = [version("5", "V4", "12"), version("6", "V5", "20")];
+const SPRINGS = { id: id("e"), name: "Springs", elementType: "PARTSTUDIO" };
+/** Line 996. */
 const part = (partId: string, name: string, more: object = {}) => ({
   name,
   partId,
@@ -38,6 +55,9 @@ const part = (partId: string, name: string, more: object = {}) => ({
 const makeWorld = Effect.gen(function* () {
   const onshape = {
     parts: [part("JHD", "Gas spring")] as ReadonlyArray<unknown>,
+    versions: [START, V4] as ReadonlyArray<unknown>,
+    tabs: [SPRINGS] as ReadonlyArray<object>,
+    robot: null as string | null,
     status: 200,
     shape: "ready" as "ready" | "empty" | "failed",
     session: { _tag: "signed-in", accountId: id("c"), name: "Someone" } as object,
@@ -50,7 +70,9 @@ const makeWorld = Effect.gen(function* () {
         onshape.calls.push(`${method} ${path}`);
         const body = path.startsWith("/parts/")
           ? onshape.parts
-          : [{ id: id("e"), name: "Springs", elementType: "PARTSTUDIO" }];
+          : path.endsWith("/versions")
+            ? onshape.versions
+            : onshape.tabs;
         return { status: onshape.status, headers: {}, body };
       }),
     session: Stream.suspend(() => Stream.make(onshape.session as never)),
@@ -58,6 +80,12 @@ const makeWorld = Effect.gen(function* () {
   const context = yield* Effect.context<Layer.Services<typeof CadBoughtParts.layer>>().pipe(
     Effect.provideService(OnshapeBridge.OnshapeBridge, bridge),
     Effect.provideService(CadAssemblies.CadAssemblies, {
+      read: () =>
+        Effect.suspend(() =>
+          onshape.robot === null
+            ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
+            : Effect.succeed({ assembly: { ref: { documentId: onshape.robot } } }),
+        ),
       loadShape: ({ source, accountId }: { source: object; accountId: OnshapeUserId }) =>
         Effect.sync(() => {
           onshape.shapes.push(JSON.stringify({ source, accountId }));
@@ -109,11 +137,18 @@ scenario(
         versionId: id("5"),
         configuration: "default",
       };
-      const loaded = { source, partId: "JHD", name: "Gas spring", tab: "Springs" };
+      const loaded = {
+        source,
+        partId: "JHD",
+        name: "Gas spring",
+        tab: "Springs",
+        version: "V4",
+      };
       assert.deepEqual(answer, { _tag: "loaded", part: loaded } as never);
       assert.deepEqual(onshape.calls, [
+        `GET /documents/d/${id("d")}/versions`,
+        `GET /documents/d/${id("d")}/v/${id("5")}/elements`,
         `GET /parts/d/${id("d")}/v/${id("5")}/e/${id("e")}`,
-        `GET /documents/d/${id("d")}/m/${id("1")}/elements`,
       ]);
       assert.deepEqual(onshape.shapes, [JSON.stringify({ source, accountId: id("c") })]);
       const again = yield* world.start;
@@ -123,29 +158,61 @@ scenario(
 );
 
 scenario(
-  "L1 L5 L8 a link that leads to no fixed part is refused before anything is read",
+  "L1 L2 L3 L14 takes the newest version of a workspace, and says when there is none",
   (world) =>
     Effect.gen(function* () {
       const { bought, onshape } = world;
-      const load = (url: string) => reasonOf(bought.load({ threadId: mine, url }));
-      for (const at of [`w/${id("9")}`, `m/${id("1")}`])
-        assert.strictEqual(yield* load(link(at)), "not-a-fixed-version");
-      assert.strictEqual(yield* load(`${LINK}?configuration=Size%3D20`), "has-configurations");
-      for (const url of [
-        "motor",
-        LINK.replace("cad.onshape.com", "cad.onshape.com.example"),
-        LINK.replace("https:", "http:"),
-        LINK.replace(id("e"), "../../x"),
-        `https://cad.onshape.com/documents/${id("d")}`,
-      ])
-        assert.strictEqual(yield* load(url), "not-a-part-studio");
-      onshape.session = { _tag: "signed-out" };
-      assert.strictEqual(yield* load(LINK), "OnshapeSignedOutError");
-      assert.deepEqual(onshape.calls, []);
-      // What the browser adds by itself is no reason.
-      onshape.session = { _tag: "signed-in", accountId: id("c"), name: "Someone" };
-      yield* bought.load({ threadId: mine, url: `${LINK}?configuration=default&renderMode=0` });
+      const inWorkspace = link(`w/${id("9")}`);
+      const load = (url: string) => bought.load({ threadId: mine, url });
+      // In whatever order they come.
+      for (const versions of [
+        [V5, V4, START],
+        [START, V4, V5],
+      ]) {
+        onshape.versions = versions;
+        for (const url of [inWorkspace, link(`m/${id("1")}`)]) {
+          const answer = yield* load(url);
+          assert.strictEqual(answer._tag === "loaded" ? answer.part.version : null, "V5");
+        }
+      }
+      onshape.versions = [START];
+      assert.strictEqual(yield* reasonOf(load(inWorkspace)), "no-version");
+      onshape.versions = [START, V4];
+      onshape.tabs = [{ ...SPRINGS, id: id("7") }];
+      assert.strictEqual(yield* reasonOf(load(inWorkspace)), "tab-not-in-version");
+      onshape.tabs = [{ ...SPRINGS, elementType: "ASSEMBLY" }];
+      assert.strictEqual(yield* reasonOf(load(inWorkspace)), "not-a-part-studio");
+      // One that is not of this document.
+      assert.strictEqual(yield* reasonOf(load(link(`v/${id("8")}`))), "not-a-part-studio");
+      onshape.tabs = [SPRINGS];
+      onshape.robot = id("d");
+      const before = onshape.calls.length;
+      assert.strictEqual(yield* reasonOf(load(LINK)), "of-this-document");
+      assert.strictEqual(onshape.calls.length, before);
     }),
+);
+
+scenario("L5 L8 a link that leads to no part is refused before anything is read", (world) =>
+  Effect.gen(function* () {
+    const { bought, onshape } = world;
+    const load = (url: string) => reasonOf(bought.load({ threadId: mine, url }));
+
+    assert.strictEqual(yield* load(`${LINK}?configuration=Size%3D20`), "has-configurations");
+    for (const url of [
+      "motor",
+      LINK.replace("cad.onshape.com", "cad.onshape.com.example"),
+      LINK.replace("https:", "http:"),
+      LINK.replace(id("e"), "../../x"),
+      `https://cad.onshape.com/documents/${id("d")}`,
+    ])
+      assert.strictEqual(yield* load(url), "not-a-part-studio");
+    onshape.session = { _tag: "signed-out" };
+    assert.strictEqual(yield* load(LINK), "OnshapeSignedOutError");
+    assert.deepEqual(onshape.calls, []);
+    // What the browser adds by itself is no reason.
+    onshape.session = { _tag: "signed-in", accountId: id("c"), name: "Someone" };
+    yield* bought.load({ threadId: mine, url: `${LINK}?configuration=default&renderMode=0` });
+  }),
 );
 
 scenario("L4 L6 asks which one when there are several, and offers solid parts only", (world) =>
@@ -157,10 +224,13 @@ scenario("L4 L6 asks which one when there are several, and offers solid parts on
       part("JHL", "Outline", { bodyType: "sheet" }),
       part("JHP", "Helper", { isHidden: true }),
     ];
-    const answer = yield* bought.load({ threadId: mine, url: LINK });
+    const answer = yield* bought.load({ threadId: mine, url: link(`w/${id("9")}`) });
     assert.deepEqual(answer, {
       _tag: "choose",
+      // Pinned, or a version made meanwhile could mean other parts by these ids.
+      url: LINK,
       tab: "Springs",
+      version: "V4",
       parts: [
         { partId: "JHD", name: "Gear 20T" },
         { partId: "JHH", name: "Gear 40T" },
@@ -182,6 +252,7 @@ scenario("L10 L12 has a part once however often it is loaded, and each version a
     const { bought } = world;
     const load = (url: string) => bought.load({ threadId: mine, url });
     yield* Effect.all([load(LINK), load(LINK)], { concurrency: 2 });
+    world.onshape.versions = [START, V4, V5];
     yield* load(link(`v/${id("6")}`));
     yield* load(LINK);
     const parts = yield* bought.read({ threadId: mine });
