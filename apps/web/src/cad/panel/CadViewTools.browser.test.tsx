@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -202,6 +202,68 @@ it.each([
   await button("Views").click();
   await expect.element(page.getByRole("menuitem", { name: "Isometric" })).toBeVisible();
   await page.screenshot({ path: `__screenshots__/cad-panel/tools-views-${label}.png` });
+});
+
+it.each([
+  ["narrow", 380],
+  ["wide", 760],
+] as const)(
+  "shows the model in clay until it is turned off, also next time, %s",
+  async (label, width) => {
+    onTestFinished(() => localStorage.removeItem("t3code:cad-clay-view"));
+    /** How far a spot on top of the block is from gray. */
+    const colorfulness = (app: Awaited<ReturnType<typeof openBlock>>) => {
+      const { red, green, blue } = app.colorAt([0.03, 0.02, 0.015]);
+      return Math.max(red, green, blue) - Math.min(red, green, blue);
+    };
+    const clay = button("Clay view");
+    {
+      await using app = await openBlock(width);
+      await app.lookFromTop();
+      await expect.element(clay).toHaveAttribute("aria-pressed", "false");
+      const before = app.colorAt([0.03, 0.02, 0.015]);
+      await clay.click();
+      await expect.element(clay).toHaveAttribute("aria-pressed", "true");
+      await vi.waitFor(() => expect(app.shown.viewer!.isClay()).toBe(true), SLOW);
+      await vi.waitFor(() => expect(app.colorAt([0.03, 0.02, 0.015])).not.toEqual(before), SLOW);
+      expect(colorfulness(app)).toBeLessThan(30);
+      await app.panel.screenshot({ path: `__screenshots__/cad-panel/clay-${label}.png` });
+    }
+    await using app = await openBlock(width);
+    await expect.element(clay).toHaveAttribute("aria-pressed", "true");
+    expect(app.shown.viewer!.isClay()).toBe(true);
+    // Another tab turns it off while no panel shows the model here.
+    const viewer = app.shown.viewer!;
+    await app.close();
+    localStorage.setItem("t3code:cad-clay-view", "false");
+    window.dispatchEvent(new StorageEvent("storage", { key: "t3code:cad-clay-view" }));
+    expect(viewer.isClay()).toBe(false);
+    await app.reopen();
+    await expect.element(clay, SLOW).toHaveAttribute("aria-pressed", "false");
+  },
+);
+
+it("keeps every tool within reach in a small window", async () => {
+  await using _app = await openBlock(380);
+  await page.viewport(400, 700);
+  onTestFinished(() => page.viewport(1500, 700));
+  // Here the panel opens over the page, and so is mounted again.
+  const sheet = page.getByRole("dialog");
+  const tools = sheet.getByRole("toolbar", { name: "Model tools" });
+  await expect.element(tools.getByRole("button", { name: "Clay view" }), SLOW).toBeEnabled();
+  await vi.waitFor(() => {
+    const bar = tools.element();
+    const panel = sheet.element().getBoundingClientRect();
+    const buttons = [...bar.querySelectorAll("button")];
+    expect(buttons.length).toBeGreaterThan(11);
+    for (const each of buttons) {
+      const { left, right, bottom } = each.getBoundingClientRect();
+      expect(left).toBeGreaterThanOrEqual(Math.max(panel.left, 0));
+      expect(right).toBeLessThanOrEqual(Math.min(panel.right, 400));
+      expect(bottom).toBeLessThanOrEqual(Math.min(panel.bottom, 700));
+    }
+  }, SLOW);
+  await page.screenshot({ path: "__screenshots__/cad-panel/tools-small-window.png" });
 });
 
 // A thread's revisions only go up, so the second run starts above where the first one ended.

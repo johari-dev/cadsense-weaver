@@ -82,6 +82,13 @@ export interface CadShownModel {
   readonly hasUnknownBodies: boolean;
 }
 
+export interface CadCapture {
+  readonly image: ImageBitmap;
+  /** The same in the parts' own colors, for pictures that outlive the setting. Null if `image` is that. */
+  readonly inColor: ImageBitmap | null;
+  readonly camera: CadCamera;
+}
+
 /** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
 export interface CadMeasurement {
   /** One pick measures itself, two measure between them. */
@@ -166,7 +173,7 @@ export type CadViewerFailure = CadViewerError["reason"];
 
 /**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
- * Pick mode is a setting of the viewer. Selection, section, explode, focus, places and measuring
+ * Pick mode and clay are settings of the viewer. Selection, section, explode, focus, places and measuring
  * belong to the model on screen and reset when another one is shown, except as `show` says.
  */
 export interface CadViewer {
@@ -193,7 +200,7 @@ export interface CadViewer {
    * such picture to come back to: nothing is on the canvas yet, the view is exploded, or the camera is
    * still moving.
    */
-  capture(): Promise<{ readonly image: ImageBitmap; readonly camera: CadCamera } | null>;
+  capture(): Promise<CadCapture | null>;
   /** Stops drawing and frees everything but the loaded models. */
   suspend(): void;
   resume(): void;
@@ -206,6 +213,12 @@ export interface CadViewer {
   /** Looks at the same spot from the other side of a plane with this normal, which has length one. */
   lookAcross(normal: Vec3): void;
   setPickMode(mode: CadPickMode): void;
+  /**
+   * Draws every part in one light, matte material, which shows the shape of dark parts. What has a
+   * meaning keeps its color: highlights, marked parts, cut faces and hints. See-through parts stay so.
+   */
+  setClay(on: boolean): void;
+  isClay(): boolean;
   /**
    * Highlights parts, faces and edges by Onshape id, and the faces a feature made by the feature's.
    * Ids the model does not have are ignored.
@@ -285,7 +298,7 @@ export interface CadViewer {
   project(point: Vec3, partId?: string): { readonly x: number; readonly y: number } | null;
   /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
-  /** The camera came to rest after the user or `setView` moved it. */
+  /** The camera came to rest after the user or `setView` moved it, or `setClay` changed a view at rest. */
   onCameraSettled(listener: () => void): Unsubscribe;
   onHover(listener: (pick: CadPick | null) => void): Unsubscribe;
   /** The user clicked. A click on nothing reports null. */
