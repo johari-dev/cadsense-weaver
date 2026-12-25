@@ -2764,11 +2764,28 @@ it("says why a call failed instead of leaving it open", async () => {
     file.slice(0, -40),
   ])
     await expect(viewer.load("broken", bytes)).rejects.toMatchObject({ reason: "invalid-model" });
+  // Only the upload notices that a mesh lacks its points, and nobody expected that.
+  const odd = new Uint8Array(file.slice(0));
+  const name = new TextDecoder("latin1").decode(odd).indexOf('"positions"');
+  expect(name).toBeGreaterThan(0);
+  odd[name + 1] = 113;
+  await expect(viewer.load("broken", odd.buffer)).rejects.toMatchObject({ reason: "unexpected" });
   await expect(viewer.show("broken", null)).rejects.toMatchObject({ reason: "not-loaded" });
   const pending = viewer.load("cubes", file);
   viewer.dispose();
   await expect(pending).rejects.toMatchObject({ reason: "disposed" });
   await expect(viewer.capture()).rejects.toMatchObject({ reason: "disposed" });
+});
+
+it("blames the graphics only for what they did when it cannot start", async () => {
+  // It arrives in the worker like a canvas, and nobody expected that it has no `getContext`.
+  using _canvas = vi
+    .spyOn(HTMLCanvasElement.prototype, "transferControlToOffscreen")
+    .mockReturnValue(new MessageChannel().port1 as never);
+  using opened = open();
+  await expect(opened.viewer.load("cubes", cubes(THREE_CUBES))).rejects.toMatchObject({
+    reason: "unexpected",
+  });
 });
 
 it("draws at its size in a popped-out window while the main window draws nothing", async () => {

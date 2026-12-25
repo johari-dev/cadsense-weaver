@@ -53,7 +53,13 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
-import type { CadFocus, CadPick, CadPlaces, CadViewer } from "../viewer/cadViewerTypes";
+import {
+  type CadFocus,
+  type CadPick,
+  type CadPlaces,
+  type CadViewer,
+  CadViewerError,
+} from "../viewer/cadViewerTypes";
 import { __forgetKeptViews } from "./robotOrPart";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
@@ -143,6 +149,9 @@ const robot = (fields: Partial<CadAssemblyStatus> = {}, pieces: CadAssembly["pie
 /** The file that the browser is still loading, while the one before it stays on screen. */
 const useLate = create<{ readonly late: string | null }>(() => ({ late: null }));
 
+/** Why the browser could not show the robot, for as long as that is so. */
+const useBroken = create<{ readonly error: Error | null }>(() => ({ error: null }));
+
 /** Another window than this one while a test shows the thread as popped out. */
 let shownIn: Window = window;
 
@@ -211,8 +220,10 @@ async function openRobot(
     Robot: ({ revision, children }: CadRobotSlotProps) => {
       if (asked.models.at(-1) !== revision) asked.models.push(revision);
       const isLate = useLate(({ late }) => late === revision);
-      const isLive = revision !== "none" && !isLate;
-      const phase = isLive ? "live" : isLate ? "loading" : "empty";
+      const { error } = useBroken();
+      const isLive = revision !== "none" && !isLate && error === null;
+      const phase = isLive ? "live" : isLate ? "loading" : error ? "failed" : "empty";
+      const failure = error && { error, retry: () => useBroken.setState({ error: null }) };
       return (
         <>
           <div
@@ -222,7 +233,7 @@ async function openRobot(
             }}
           />
           <OwnerWindowContext value={shownIn}>
-            {children(phase, isLive ? viewer : null, null)}
+            {children(phase, isLive ? viewer : null, null, failure)}
           </OwnerWindowContext>
         </>
       );
@@ -236,6 +247,7 @@ async function openRobot(
       localStorage.removeItem(`t3code:${choice}:${scopedThreadKey(ref)}`);
   useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
+  useBroken.setState({ error: null });
   localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
   __setClientSettingsForTests({
@@ -415,6 +427,38 @@ it("R5.19 says how many parts Onshape gave no shape for, and asks again with a c
   await expect.element(button("Try again")).not.toBeInTheDocument();
   await act(() => app.cad.set({ assembly: robot() }));
   await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("shows the robot again without Onshape, and puts its parts together again with a sync", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await expect.element(list).toBeVisible();
+  await act(() => useBroken.setState({ error: new CadViewerError({ reason: "out-of-memory" }) }));
+  const note = page.getByRole("alert");
+  await expect
+    .element(note)
+    .toHaveTextContent(
+      "The model could not be shown. The graphics card does not have enough free memory for it.",
+    );
+  await shot("robot-not-shown");
+  await button("Try again").click();
+  await expect.element(note).not.toBeInTheDocument();
+  expect(app.cad.calls).toEqual([]);
+
+  // While more of it is being read there is nothing to ask Onshape for, so it is only shown again.
+  const shapes = ["ready", "ready", "waiting"] as const;
+  await act(() => app.cad.set({ assembly: robot({ shapes, isLoading: true }) }));
+  await act(() => useBroken.setState({ error: new CadViewerError({ reason: "lost" }) }));
+  await expect.element(button("Load the rest")).not.toBeInTheDocument();
+  await button("Try again").click();
+  await expect.element(note).not.toBeInTheDocument();
+  expect(app.cad.calls).toEqual([]);
+
+  await act(() => app.cad.set({ assembly: robot({ robot: null, isDrawingBroken: true }) }));
+  await expect
+    .element(note)
+    .toHaveTextContent("The parts could not be put together on this computer.");
+  await button("Try again").click();
+  expect(app.cad.calls).toEqual([{ method: "syncAssembly", input: { threadId: thread.id } }]);
 });
 
 it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps what is gone", async () => {

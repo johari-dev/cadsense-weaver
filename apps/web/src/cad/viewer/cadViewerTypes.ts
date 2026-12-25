@@ -162,6 +162,8 @@ export class CadViewerError extends Schema.TaggedError<CadViewerError>()("CadVie
     /** See `onLost`. */
     "lost",
     "disposed",
+    /** Nothing the viewer knows of. `detail` has the error. */
+    "unexpected",
   ]),
   detail: Schema.optionalKey(Schema.String),
 }) {

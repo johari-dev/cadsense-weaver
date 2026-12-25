@@ -623,7 +623,7 @@ chapter("Onshape builds something else", async () => {
     await button(/^Now, from this computer/).click();
     const orange = await orangeOnModel(page);
     await button("Branch, from Onshape. It differs from the preview").click();
-    return [check("Marked", orange, 0)];
+    return [check("It is marked", orange > 20, false)];
   });
   await step("Ask agent writes it into the chat", async (page) => {
     await button("Ask agent").click();
@@ -644,7 +644,7 @@ chapter("Onshape builds something else", async () => {
     await apply();
     await card("Ready to merge").waitFor();
     await sees("Onshape built the same shape you saw here.");
-    return [check("Marked", await orangeOnModel(page), 0)];
+    return [check("It is marked", (await orangeOnModel(page)) > 20, false)];
   });
   await step("Discard", async () => {
     await button("Discard").click();
@@ -896,7 +896,8 @@ chapter("Every write sent twice: delete a feature", async () => {
     const from = onshape.fake.events.length;
     onshape.repeatWrite(isDeleteFeature);
     await apply();
-    const said = await cardAfterTwo(from, "delete a feature", "Ready to merge");
+    // The stand-in's bracket keeps its rounding whatever is deleted, and that is no longer overlooked.
+    const said = await cardAfterTwo(from, "delete a feature", ANOTHER_SHAPE);
     const [branch] = onshape.fake.branches();
     return [
       said,

@@ -167,10 +167,10 @@ function listen(onPhase: (props: CadModelSlotProps, phase: CadModelPhase) => voi
   Object.assign(cadPanelSlots, {
     Model: (props: CadModelSlotProps) => (
       <CadModelView {...props}>
-        {(phase, viewer, onScreen) => {
+        {(phase, viewer, onScreen, failure) => {
           onPhase(props, phase);
           expect(viewer !== null).toBe(phase === "live");
-          return props.children(phase, viewer, onScreen);
+          return props.children(phase, viewer, onScreen, failure);
         }}
       </CadModelView>
     ),

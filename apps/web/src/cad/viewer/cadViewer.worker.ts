@@ -498,10 +498,14 @@ function answer(message: CadViewerCall) {
   }
 }
 
-const fail = (call: number) => (cause: unknown) => {
-  const { reason, detail = "" } = isCadViewerError(cause)
+/** An error that the viewer did not throw itself says nothing about the graphics or the file. */
+const asViewerError = (cause: unknown) =>
+  isCadViewerError(cause)
     ? cause
-    : { reason: "unsupported" as const, detail: String(cause) };
+    : new CadViewerError({ reason: "unexpected", detail: String(cause) });
+
+const fail = (call: number) => (cause: unknown) => {
+  const { reason, detail = "" } = asViewerError(cause);
   post({ type: "failure", call, reason, detail });
 };
 
@@ -517,9 +521,7 @@ function receive(message: CadViewerMessage) {
       try {
         renderer = createCadRenderer(canvas);
       } catch (cause) {
-        unavailable = isCadViewerError(cause)
-          ? cause
-          : new CadViewerError({ reason: "unsupported", detail: String(cause) });
+        unavailable = asViewerError(cause);
       }
       return;
     case "call":
