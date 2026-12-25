@@ -1,6 +1,7 @@
 import { chainHistory, flatNormal, historyOf, imagesOf, type History } from "../geometry/Model.ts";
 import {
   curveKind,
+  sectionOf,
   ShapeSet,
   subShapes,
   surfaceKind,
@@ -77,7 +78,7 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
   if (!made) {
     // It may still build, like a round that takes a whole wall away, but not through something else.
     const other = round(shape, edges, radius, null);
-    const rooms = roomsOf(oc, corners, radius, kept(oc, other));
+    const rooms = roomsOf(oc, shape, corners, radius, kept(oc, other));
     if (rooms.includes("taken")) throw new Error("Something else is in the way of a round.");
     return other;
   }
@@ -158,17 +159,19 @@ function isPlain(
     before.every(
       (face) => imagesOf(made.history, face).filter((image) => faces.has(image)).length === 1,
     ) &&
-    roomsOf(oc, corners, radius, made).every((room) => room === "free")
+    roomsOf(oc, shape, corners, radius, made).every((room) => room === "free")
   );
 }
 
 /**
  * Whether anything else is where each of `corners` became a round in `made`: whether a face touches
- * the round without meeting it, or a point lies between the round and where the edge was. It's
- * "unknown" where the corner didn't become the one round that touches both walls.
+ * the round without meeting it, a point lies between the round and where the edge was, or a face is
+ * gone that wasn't all in there. It's "unknown" where the corner didn't become the one round that
+ * touches both walls.
  */
 function roomsOf(
   oc: Oc,
+  shape: Shape,
   corners: readonly Corner[],
   radius: number,
   made: Rounded,
@@ -183,6 +186,9 @@ function roomsOf(
   for (const { face } of faces) present.set(face, true);
   const pointOf = (end: Shape): Vec3 => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(end)));
   const points = subShapes(oc, made.shape, "VERTEX").map(pointOf);
+  const gone = subShapes(oc, shape, "FACE").filter(
+    (face) => !imagesOf(made.history, face).some((image) => present.has(image)),
+  );
   // Sizes come in meters or millimeters.
   const touching = radius * 1e-4;
   return corners.map(({ edge, walls }) => {
@@ -218,11 +224,12 @@ function roomsOf(
     });
     if (sides.some((side) => Math.abs(Math.abs(side(center)) - radius) > touching))
       return "unknown";
-    const within = (point: Vec3) => {
+    const reach = Math.max(size(a), size(b)) + touching;
+    const within = (point: Vec3, ends: number) => {
       const t = dot(minus(point, from), along);
-      // Where the edge ends on another part of the shape, that one keeps its corner.
-      if (t < touching || t > length - touching) return false;
+      if (t < -ends || t > length + ends) return false;
       const flat = seen(point);
+      if (size(flat) > reach) return false;
       const out = minus(flat, center);
       if (size(out) < radius + touching) return false;
       // Between the ways to where the round meets the walls, and on its side of both.
@@ -234,7 +241,17 @@ function roomsOf(
         sides.every((side) => side(flat) * Math.sign(side(center)) > -touching)
       );
     };
-    if (points.some(within)) return "taken";
+    // Where the edge ends on another part of the shape, that one keeps its corner.
+    if (points.some((point) => within(point, -touching))) return "taken";
+    // A round may take away a whole wall next to its own, but nothing else unless it's all in there.
+    const beside = new ShapeSet<true>(oc);
+    for (const wall of walls) for (const one of subShapes(oc, wall, "EDGE")) beside.set(one, true);
+    const lost = gone.some(
+      (face) =>
+        !subShapes(oc, face, "EDGE").some((one) => beside.has(one)) &&
+        !subShapes(oc, face, "VERTEX").every((end) => within(pointOf(end), touching)),
+    );
+    if (lost) return "taken";
     const own = new ShapeSet<true>(oc);
     for (const end of subShapes(oc, round, "VERTEX")) own.set(end, true);
     const box = boxOf(round);
@@ -243,7 +260,9 @@ function roomsOf(
         !box.IsOut(one.box) &&
         !one.face.IsSame(round) &&
         !subShapes(oc, one.face, "VERTEX").some((end) => own.has(end)) &&
-        distance(oc, one.face, round) < touching,
+        // The distance alone isn't enough: it's off where a round face like a ball's dips in.
+        (distance(oc, one.face, round) < touching ||
+          subShapes(oc, sectionOf(oc, one.face, round).Shape(), "EDGE").length > 0),
     )
       ? "taken"
       : "free";

@@ -212,6 +212,76 @@ describe("ribbed plates", () => {
     }
   });
 
+  it("stops where a round cuts a hollow ball, and leaves far holes alone", () => {
+    // Between two bosses that go on past the corner, and back round behind it.
+    const lens = [
+      sketch(
+        "Block_sketch",
+        outline([
+          [-25, -25],
+          [25, -25],
+          [25, 25],
+          [-25, 25],
+        ]),
+      ),
+      extrude("Block", "NEW", "6 mm"),
+      sketch("Bosses_sketch", [circle("a", [-8, 0], 10), circle("b", [8, 0], 10)]),
+      extrude("Bosses", "REMOVE", "6 mm"),
+    ];
+    const far = [
+      sketch("Far_sketch", [circle("c", [0, -18], 1)]),
+      extrude("Far", "REMOVE", "4 mm"),
+    ];
+    const top = `qContainsPoint(${upright}, vector(0, 6, 0.5) * millimeter)`;
+    const [without, beside] = [lens, [...lens, ...far]].map((features) => {
+      const round = rebuild([...features, rounded("1 mm", top)]);
+      expect(round.why).toBe("");
+      return rebuild(features).volumes[0]! - round.volumes[0]!;
+    });
+    expect(beside).toBeCloseTo(without!, 6);
+    // Seen from the round, the ball bulges into it by 0.016 mm.
+    const x = (13.2 ** 2 + 16 ** 2 - 4 ** 2) / (2 * 13.2);
+    const ball = [
+      sketch(
+        "Block_sketch",
+        outline([
+          [0, 0.5],
+          [30, 0.5],
+          [30, 18],
+          [0, 18],
+        ]),
+      ),
+      extrude("Block", "NEW", "6 mm"),
+      sketch("Bosses_sketch", [circle("a", [0, 0], 16), circle("b", [13.2, 0], 4)]),
+      extrude("Bosses", "REMOVE", "6 mm"),
+      feature("Middle", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        written("entities", TOP),
+        amount("offset", "3 mm"),
+        flag("oppositeDirection", false),
+      ]),
+      feature(
+        "Center",
+        "newSketch",
+        [written("sketchPlane", 'qCreatedBy(makeId("Middle"), EntityType.FACE)')],
+        { btType: "BTMSketch-151", entities: [circle("c", [15.81, 3.2], 1)], constraints: [] },
+      ),
+      feature("Ball", "sphere", [
+        written("center", 'sketchEntityQuery(makeId("Center"), EntityType.VERTEX, "c.center")'),
+        amount("radius", "0.04 mm"),
+      ]),
+      feature("Hollow", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Ball"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+        flag("keepTools", false),
+      ]),
+    ];
+    expect(rebuild(ball).why).toBe("");
+    const corner = `qContainsPoint(${upright}, vector(${x}, ${Math.sqrt(16 ** 2 - x ** 2)}, 0.5) * millimeter)`;
+    expect(rebuild([...ball, rounded("2.5 mm", corner)]).why).not.toBe("");
+  });
+
   it("says which wall is too narrow for its corners", () => {
     const step = [
       sketch(
@@ -268,8 +338,8 @@ describe("ribbed plates", () => {
 
   it("stops where a round meets something buried in the block", () => {
     // Beside a corner, across its round.
-    const buried = (at: number, radius: number) => {
-      const cut = extrude("Cut", "REMOVE", "4 mm");
+    const buried = (at: number, radius: number, through = false) => {
+      const cut = extrude("Cut", "REMOVE", through ? "6 mm" : "4 mm");
       return [
         sketch(
           "Block_sketch",
@@ -288,7 +358,7 @@ describe("ribbed plates", () => {
             ...cut.parameters,
             flag("startOffset", true),
             choice("startOffsetBound", "StartOffsetType", "BLIND"),
-            amount("startOffsetDistance", "1 mm"),
+            amount("startOffsetDistance", through ? "0 mm" : "1 mm"),
             flag("startOffsetOppositeDirection", false),
           ],
         },
@@ -299,6 +369,8 @@ describe("ribbed plates", () => {
     expect(rebuild(buried(1.17, 0.4)).why).not.toBe("");
     // What lies wholly in what the round takes away goes with it.
     expect(rebuild(buried(0.6, 0.2)).volumes[0]).toBeCloseTo(2400 - corner, 6);
+    // The kernel fills a hole the round cuts lengthwise, right through the block.
+    expect(rebuild(buried(1.17, 0.4, true)).why).not.toBe("");
     const clear = rebuild(buried(2, 0.4));
     expect(clear.why).toBe("");
     expect(clear.volumes[0]).toBeCloseTo(2400 - corner - Math.PI * 0.16 * 4, 3);
