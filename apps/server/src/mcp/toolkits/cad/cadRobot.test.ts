@@ -23,6 +23,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
@@ -168,7 +169,7 @@ const connect = Effect.fn("connect")(function* (
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(
       Layer.merge(
-        McpHttpServer.cadRobotToolkitWith({ canPlace: true, patience: "100 millis" }),
+        McpHttpServer.cadRobotToolkitWith({ canPlace: true }),
         McpHttpServer.layerCadPlaceToolkit,
       ),
     ).pipe(
@@ -626,15 +627,28 @@ live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
   }),
 );
 
-live("does not wait for a part that is still being rebuilt, where nobody asked about it", () =>
+/** Time passes faster until the call has its answer. */
+const passingTime = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(
+    call,
+    TestClock.withLive(Effect.sleep("20 millis")).pipe(
+      Effect.andThen(TestClock.adjust("5 seconds")),
+      Effect.forever,
+    ),
+  );
+
+live("does not wait for ever for a part that is still being rebuilt", () =>
   Effect.gen(function* () {
     const { place, read } = yield* connect({ status, isRebuilding: true });
-    const { parts, canPlace, notes } = (yield* read()).structuredContent;
+    const { parts, canPlace, notes } = (yield* passingTime(read())).structuredContent;
     expect(parts.length).toBeGreaterThan(0);
     expect(canPlace).toEqual([]);
     expect(notes.join()).toContain("Your part is still being rebuilt");
-    const copy = yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] });
-    expect(copy.isError).toBe(false);
+    const at = [0, 0, 0];
+    const named = yield* passingTime(place(0, { action: "place", part: "Tower brace", at }));
+    expect(named.text).toContain("Your part is still being rebuilt");
+    // Nobody has to wait for a copy of what is on the robot.
+    expect((yield* place(0, { action: "place", part: "arm p1", at })).isError).toBe(false);
   }),
 );
 

@@ -11,7 +11,6 @@ import {
 } from "@t3tools/contracts";
 import { combined, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
 import * as Clock from "effect/Clock";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -384,10 +383,7 @@ const whereLine = ({ id, name, place, min, max }: CadPlacedDrawing.Whereabouts) 
  * With `canPlace`, agents hear what `cad_place` could put on it. For that the draft is rebuilt, which can take
  * minutes, and nobody would wait so long to hear what the robot is made of.
  */
-export const layerWith = (options: {
-  readonly canPlace: boolean;
-  readonly patience?: Duration.Input;
-}) =>
+export const layerWith = (options: { readonly canPlace: boolean }) =>
   McpToolAccess.toLayer(CadRobotToolkit, {
     cad_read_robot: McpToolAccess.reads(({ search = "", cursor = 0, ids = [] }) =>
       Effect.gen(function* () {
@@ -399,10 +395,7 @@ export const layerWith = (options: {
         const rebuilt = options.canPlace
           ? yield* drawing
               .bodies({ threadId })
-              .pipe(
-                Effect.mapError(toFailure),
-                Effect.timeoutOption(options.patience ?? "20 seconds"),
-              )
+              .pipe(Effect.mapError(toFailure), Effect.timeoutOption("20 seconds"))
           : Option.some([]);
         const bodies = Option.getOrElse(rebuilt, () => []).filter(({ part }) => part !== null);
         const found =
