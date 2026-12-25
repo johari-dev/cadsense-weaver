@@ -250,6 +250,31 @@ describe("what an extrude goes up to", () => {
     expect(onto(15).volumes.at(-1)! / PIN).toBeCloseTo(20, 9);
     expect(onto(80).volumes.at(-1)! / PIN).toBeCloseTo(20.0002, 7);
     expect(onto(15, 80).why).toMatch(/whole profile lands on flat faces/);
+    // A roof that slopes by 0.5 micrometers under the pin.
+    const roof = [
+      sketch("Block_sketch", 'qCreatedBy(makeId("Front"), EntityType.FACE)', [
+        line("front", [0, 0], [40, 0]),
+        line("right", [40, 0], [40, 29.998]),
+        line("back", [40, 29.998], [0, 30]),
+        line("left", [0, 30], [0, 0]),
+      ]),
+      extrude("Block", "NEW", ...blind("40 mm")),
+      plane("Above", "50 mm"),
+      sketch("Pin_sketch", on("Above"), rectangle(15, -25, 10, 10)),
+    ];
+    for (const bound of ["UP_TO_BODY", "UP_TO_NEXT"])
+      expect(
+        rebuild([
+          ...roof,
+          extrude(
+            "Pin",
+            "NEW",
+            choice("endBound", "BoundingType", bound),
+            flag("oppositeDirection", true),
+            written("endBoundEntityBody", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+          ),
+        ]).why,
+      ).toMatch(/whole profile lands on flat faces/);
     // A plane that tilts by a millionth, ten meters from where it's measured.
     const tilted = [
       sketch("Tilt_sketch", 'qCreatedBy(makeId("Front"), EntityType.FACE)', [

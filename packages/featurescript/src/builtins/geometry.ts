@@ -152,18 +152,27 @@ function distanceToNext(
       "Extruding up to the next face with nothing ahead isn't known locally.",
     );
   const next = Math.min(...hits.map((hit) => -reach(oc, hit, back, call.unsupported))) - start;
-  // Each face by itself: one can land a hair later than another, or on two faces a hair apart, which
-  // the slice below doesn't show.
+  // Each face by itself: one can land a hair later than another, on two faces a hair apart, or on one
+  // that slopes a hair, which the slice below doesn't show.
   const together = swept(0, next + 2 * LANDING).every((path) => {
-    const landings = inside([path]).flatMap((hit) =>
-      subShapes(oc, hit, "FACE").flatMap((face) => {
+    const landings = inside([path])
+      .flatMap((hit) => subShapes(oc, hit, "FACE"))
+      .filter((face) => !runsAlong(oc, face, direction));
+    const ahead = landings.filter((face) => {
+      const normal = flatNormal(oc, face);
+      return !normal || dot(normal, direction) < 0;
+    });
+    return (
+      ahead.length > 0 &&
+      ahead.every((face) => {
         const normal = flatNormal(oc, face);
-        return normal && dot(normal, direction) < -0.5
-          ? [-reach(oc, face, back, call.unsupported) - start]
-          : [];
-      }),
+        return (
+          normal !== null &&
+          offSquare(normal, direction) <= SQUARE &&
+          Math.abs(-reach(oc, face, back, call.unsupported) - start - next) < NOWHERE
+        );
+      })
     );
-    return landings.length > 0 && landings.every((height) => Math.abs(height - next) < NOWHERE);
   });
   // Surfaces end an extrude too.
   const path = swept(0, next);
@@ -186,6 +195,20 @@ function distanceToNext(
     );
   return next;
 }
+/** Whether `face` is a wall along unit `direction`, like the sides of a straight extrude. */
+function runsAlong(oc: Oc, face: Shape, direction: Vec3): boolean {
+  const normal = flatNormal(oc, face);
+  if (normal) return Math.abs(dot(normal, direction)) < 1e-9;
+  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true);
+  const kind = surfaceKind(surface);
+  if (kind === "Cylinder")
+    return offSquare(xyz(surface.Cylinder().Axis().Direction()), direction) < 1e-9;
+  return kind === "SurfaceOfExtrusion" && offSquare(xyz(surface.Direction()), direction) < 1e-9;
+}
+/** The sine of the angle between two units: of a small angle the cosine says nothing. */
+const offSquare = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
+  Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
+
 /** How far along unit `direction` a flat `profile` lies that is square to it; others stop. */
 function levelOf(call: BuiltinCall, oc: Oc, profile: readonly Shape[], direction: Vec3): number {
   const back: Vec3 = [-direction[0], -direction[1], -direction[2]];
@@ -216,15 +239,7 @@ function distanceToFace(
   direction: Vec3,
 ): number {
   const normal = target.type === "FACE" ? flatNormal(oc, target.shape) : null;
-  // How far they are from square: of a small angle the cosine says nothing.
-  const tilt = normal
-    ? Math.hypot(
-        normal[1] * direction[2] - normal[2] * direction[1],
-        normal[2] * direction[0] - normal[0] * direction[2],
-        normal[0] * direction[1] - normal[1] * direction[0],
-      )
-    : 1;
-  if (!normal || tilt > SQUARE)
+  if (!normal || offSquare(normal, direction) > SQUARE)
     return call.unsupported(
       "Extruding up to a face is only supported locally for flat faces and planes square to the way.",
     );
