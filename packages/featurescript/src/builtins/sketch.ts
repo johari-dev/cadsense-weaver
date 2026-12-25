@@ -222,14 +222,16 @@ function outlineOf(
   }
   const faces = on.filter(({ type, construction }) => type === "FACE" && !construction);
   const drawn = faces.some(({ sketch }) => sketch !== null);
-  const holed = faces.some(({ shape }) => subShapes(oc, shape, "WIRE").length > 1);
+  const holed = faces
+    .map(({ shape }) => shape)
+    .filter((shape) => subShapes(oc, shape, "WIRE").length > 1);
   const cuts = faces.flatMap((face) => {
     const body = model.geometry.entities.get(face.body);
     const curved = [...outline.values()].some(
       (edge) => curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge))) !== "Line",
     );
     if (!body || !curved) return [];
-    const seams = seamCuts(oc, body);
+    const seams = seamCuts(oc, body, true);
     return subShapes(oc, face.shape, "VERTEX")
       .filter((vertex) => seams.has(vertex))
       .map((vertex) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex))));
@@ -240,10 +242,7 @@ function outlineOf(
       ...(drawn && {
         all: "Whether Onshape draws the outline of another sketch's region into a sketch isn't known.",
       }),
-      ...(holed && {
-        holes:
-          "Whether Onshape fills the holes of the face a sketch is on with regions isn't known.",
-      }),
+      holed,
       cuts,
     },
   };

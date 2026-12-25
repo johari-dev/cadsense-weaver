@@ -346,18 +346,13 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     return found;
   }
   // Saved picks stop by themselves unless each thing they name is there.
-  if (map.getField("savedPick") === true) return evaluatePick({ ...env, pick: undefined }, map);
+  if (map.getField("savedPick") === true)
+    return certain(env, evaluatePick({ ...env, pick: undefined }, map));
   const type = text(map.getField("queryType"));
   // What a filter leaves out doesn't matter; for anything else it could change what's found.
   const narrows = type !== null && NARROWING.has(type);
   const found = matches({ ...env, narrowed: narrows }, map);
-  if (env.pick !== undefined && !env.narrowed) {
-    const [why] = found.flatMap(({ id }) => env.state.origins.get(id)?.[0]?.unsure ?? []);
-    if (why !== undefined)
-      return env.unsupported(
-        `${why} Pick what the sketch itself drew: qSketchRegion for its regions, or sketchEntityQuery for a line or point.`,
-      );
-  }
+  if (env.pick !== undefined && !env.narrowed) certain(env, found);
   if (env.pick !== undefined && type !== null && BY_ID.has(type)) {
     // `makeId("Cut.boolean")` would be `makeId("Cut") + "boolean"`, unseen by the checks here, and an
     // empty id would match everything.
@@ -396,6 +391,16 @@ export function evaluateQuery(env: QueryEnv, query: FsValue): Entity[] {
     } else env.picked?.(says, found.length > 0 || madeNoParts(env, map), key);
   }
   return found;
+}
+
+/** `found`, unless it isn't known whether Onshape has all of it (see `Origin.unsure`). */
+function certain(env: QueryEnv, found: Entity[]): Entity[] {
+  const [why] = found.flatMap(({ id }) => env.state.origins.get(id)?.[0]?.unsure ?? []);
+  return why === undefined
+    ? found
+    : env.unsupported(
+        `${why} Pick what the sketch itself drew: qSketchRegion for its regions, or sketchEntityQuery for a line or point.`,
+      );
 }
 
 /**
@@ -504,9 +509,10 @@ export function tooMany(pick: string, things: readonly Entity[]): string {
 
 /**
  * Vertices of `body` where only OpenCascade ends an edge: on a round face's seam, or (on a curve its
- * merging can't rejoin) where one was, with just the edge's other piece going on from there.
+ * merging can't rejoin) where one was, with just the edge's other piece going on from there. That's
+ * only looked for in solids, unless in `surfaces` too.
  */
-export function seamCuts(oc: Oc, body: Entity): ShapeSet<true> {
+export function seamCuts(oc: Oc, body: Entity, surfaces = false): ShapeSet<true> {
   const ends = new ShapeSet<{ real: Shape[]; seam: boolean }>(oc);
   const real = new ShapeSet<true>(oc);
   for (const edge of topology(oc, body.shape).edges) real.set(edge, true);
@@ -526,7 +532,8 @@ export function seamCuts(oc: Oc, body: Entity): ShapeSet<true> {
   for (const vertex of subShapes(oc, body.shape, "VERTEX")) {
     const at = ends.get(vertex);
     if (at?.real.length !== 2) continue;
-    if (at.seam || (body.bodyType === "SOLID" && !at.real.some(rejoins))) cuts.set(vertex, true);
+    if (at.seam || ((surfaces || body.bodyType === "SOLID") && !at.real.some(rejoins)))
+      cuts.set(vertex, true);
   }
   return cuts;
 }
@@ -762,7 +769,10 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       const owned = (entity: Entity) =>
         bodies.has(entity.body) && (entityType === null || entity.type === entityType);
       // qOwnedByBody(query, body) keeps the query's entities that the body owns.
-      return map.getField("subquery") === undefined ? all(owned) : sub().filter(owned);
+      const query = map.getField("subquery");
+      return query === undefined
+        ? all(owned)
+        : evaluateQuery({ ...env, narrowed: true }, query).filter(owned);
     }
     case "CONSTRUCTION_FILTER": {
       const want = text(map.getField("constructionFilter")) === "YES";

@@ -3,7 +3,18 @@ import { describe, expect, it } from "vite-plus/test";
 import { surfaceKind, xyz } from "../src/geometry/occt.ts";
 import type { FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
-import { amount, choice, circle, feature, flag, line, regionsOf, written } from "./featureJson.ts";
+import {
+  amount,
+  choice,
+  circle,
+  feature,
+  flag,
+  line,
+  picks,
+  region,
+  regionsOf,
+  written,
+} from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 import recorded from "./recorded/holes-on-a-face.json" with { type: "json" };
 
@@ -142,8 +153,8 @@ describe("sketches on a face", () => {
   it("gives the outline to other features, and stops where it isn't known what counts", () => {
     const points = sketch("Points", blockTop, [point("a", 30, 5)]);
     // The sketch drew no region of its own.
-    const region = extrude("Boss", "NEW", written("entities", 'qSketchRegion(makeId("Points"))'));
-    expect(rebuild([...block, points, region]).why).not.toBe("");
+    const own = extrude("Boss", "NEW", written("entities", 'qSketchRegion(makeId("Points"))'));
+    expect(rebuild([...block, points, own]).why).not.toBe("");
     const faces = extrude(
       "Boss",
       "NEW",
@@ -163,6 +174,14 @@ describe("sketches on a face", () => {
     const drawnDisc = sketch("Points", blockTop, [circle("disc", [30, 5], 3)]);
     const disc = extrude("Boss", "NEW", written("entities", 'qSketchRegion(makeId("Points"))'));
     expect(rebuild([...pocketed, drawnDisc, disc]).volumes.at(-1)).toBeCloseTo(Math.PI * 9 * 6, 6);
+    // A line across the face parts it in two, which are regions whatever its holes are.
+    const parted = sketch("Points", blockTop, [line("across", [30, -5], [30, 45])]);
+    const sides = ([1, -1] as const).map((side) =>
+      extrude("Boss", "NEW", picks("entities", region("Points", "across", side))),
+    );
+    expect(
+      sides.reduce((sum, side) => sum + rebuild([...pocketed, parted, side]).volumes.at(-1)!, 0),
+    ).toBeCloseTo((60 * 40 - 10 * 10 - Math.PI * 25) * 6, 4);
     // A single line, but the pick takes the outline's edges along.
     const path = feature("Copies", "linearPattern", [
       choice("patternType", "PatternType", "PART"),
@@ -217,11 +236,21 @@ describe("sketches on a face", () => {
       ];
       const points = sketch("Points", blockTop, [point("a", 10, 0)]);
       const every = rebuild([...half, points, holes(everyPoint)]).why;
+      // The same on a surface.
+      const above = feature("Above", "offsetSurface", [
+        written("surfacesAndFaces", blockTop),
+        amount("offset", "2 mm"),
+      ]);
+      const onSurface = sketch("Points", 'qCreatedBy(makeId("Above"), EntityType.FACE)', [
+        point("a", 10, 0),
+      ]);
+      expect(rebuild([...half, above, onSurface, holes(everyPoint)]).why).toBe(every);
       // A line across the whole one, on its face and beside it in a sketch of its own.
       const across = line("across", [0, -35], [0, 35]);
       for (const crossed of [
         sketch("Points", blockTop, [across]),
         sketch("Points", TOP, [ellipse, across]),
+        sketch("Points", TOP, [ellipse, { ...ellipse, entityId: "same" }, across]),
       ])
         expect(rebuild([...whole, crossed, holes(everyPoint)]).why).toMatch(
           /where the local kernel/,

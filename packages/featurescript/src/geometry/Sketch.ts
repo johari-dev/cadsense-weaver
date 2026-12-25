@@ -328,8 +328,8 @@ export type SketchConstraint = {
 export interface OutlineUnsure {
   /** Whether it's drawn in at all. */
   readonly all?: string;
-  /** Whether the holes of the face are regions. */
-  readonly holes?: string;
+  /** The faces it's from that have holes: whether those are regions too. */
+  readonly holed?: readonly Shape[];
   /** Where OpenCascade ends an edge and Onshape may not. */
   readonly cuts?: readonly Vec3[];
 }
@@ -746,12 +746,25 @@ export function addSketch(
         ).faces,
       )
     : null;
+  /** How many edges of the regions meet at each vertex. */
+  const meetAt = new ShapeSet<number>(oc);
+  const edges = new ShapeSet<true>(oc);
+  for (const face of regions.faces)
+    for (const edge of subShapes(oc, face, "EDGE")) {
+      if (edges.has(edge)) continue;
+      edges.set(edge, true);
+      for (const end of subShapes(oc, edge, "VERTEX")) meetAt.set(end, (meetAt.get(end) ?? 0) + 1);
+    }
   const atVertex = new ShapeSet<Set<string>>(oc);
   for (const face of regions.faces)
     for (const edge of subShapes(oc, face, "EDGE"))
       for (const vertex of subShapes(oc, edge, "VERTEX"))
         atVertex.set(vertex, new Set([...(atVertex.get(vertex) ?? []), ...cutFrom(edge)]));
-  const { all, holes, cuts = [] } = sketch.unsure;
+  const { all, holed = [], cuts = [] } = sketch.unsure;
+  const onFace = holed.length ? loopsOf(oc, regions.faces, holed) : null;
+  /** Whether a region lies in a hole of the face, and in no loop the sketch drew. */
+  const fillsHole = (region: Shape) =>
+    onFace !== null && !onFace.has(region) && (loopOf?.get(region) ?? null) === null;
   const pointOf = (vertex: Shape): Vec3 => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)));
   const onOutline = (id: string) => sketch.outline.has(id);
   // A closed curve other than a circle starts somewhere here, which shows once another crosses it.
@@ -763,10 +776,11 @@ export function addSketch(
   );
   const isCut = (vertex: Shape) => {
     const at = pointOf(vertex);
-    const isAt = (cut: Vec3) => Math.hypot(...cut.map((c, i) => c - at[i]!)) < ON_CUT;
-    const from = [...(atVertex.get(vertex) ?? [])];
-    // Another curve there makes it a corner after all.
-    return (from.length === 1 && starts.some(isAt)) || (from.every(onOutline) && cuts.some(isAt));
+    return (
+      [...starts, ...cuts].some((cut) => Math.hypot(...cut.map((c, i) => c - at[i]!)) < ON_CUT) &&
+      // Where another curve comes in, it's a corner after all. One that only runs along doesn't.
+      (meetAt.get(vertex) ?? 0) < 3
+    );
   };
   /** Why Onshape may not have this part of the regions. */
   const unsureOf = (shape: Shape, type: EntityType): string | undefined => {
@@ -775,8 +789,8 @@ export function addSketch(
         ? [...(atVertex.get(shape) ?? [])]
         : (type === "EDGE" ? [shape] : subShapes(oc, shape, "EDGE")).flatMap(cutFrom);
     if (all && from.some(onOutline)) return all;
-    if (holes && (type === "BODY" || (type === "FACE" && (loopOf?.get(shape) ?? null) === null)))
-      return holes;
+    if (type === "BODY" ? regions.faces.some(fillsHole) : type === "FACE" && fillsHole(shape))
+      return "Whether Onshape fills the holes of the face a sketch is on with regions isn't known.";
     const ends =
       type === "VERTEX" ? [shape] : type === "EDGE" ? subShapes(oc, shape, "VERTEX") : [];
     return ends.some(isCut)
