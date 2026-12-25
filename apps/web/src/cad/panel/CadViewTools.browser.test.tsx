@@ -244,7 +244,7 @@ it.each([
 );
 
 it("keeps every tool within reach in a small window", async () => {
-  await using app = await openBlock(380);
+  await using _app = await openBlock(380);
   await page.viewport(400, 700);
   onTestFinished(() => page.viewport(1500, 700));
   // Here the panel opens over the page, and so is mounted again.
