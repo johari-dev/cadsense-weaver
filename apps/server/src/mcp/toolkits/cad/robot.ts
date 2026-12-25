@@ -8,6 +8,7 @@ import {
   CadPictureView,
   NonNegativeInt,
   OrchestratorMcpFailure,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { combined, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
 import * as Clock from "effect/Clock";
@@ -136,41 +137,57 @@ interface Robot {
   readonly assembly: CadAssembly;
   readonly status: CadAssemblyStatus;
   readonly placing: CadPlacing;
+  /** Nobody waited for the draft's rebuild, so its placed parts are drawn as they were, or not at all. */
+  readonly isRebuilding: boolean;
 }
 
-/** The thread's robot as of one moment. Reads nothing from Onshape. */
-const readRobot = Effect.gen(function* () {
-  const { thread } = yield* McpInvocationContext.McpInvocationContext;
-  const assemblies = yield* CadAssemblies.CadAssemblies;
-  const { threadId } = thread;
-  const placed = yield* CadPlacedParts.CadPlacedParts;
-  const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-  const placing = yield* placed.read({ threadId });
-  const readStatus = assemblies
-    .status({ threadId })
-    .pipe(Stream.runHead, Effect.map(Option.flatMap(Option.fromNullishOr)));
-  const isAnyDrawn = Option.exists(yield* readStatus, ({ robot }) => !!robot?.placed.length);
-  // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
-  if (placing.parts.length > 0 || isAnyDrawn) yield* drawing.draw({ threadId });
-  const status = yield* readStatus;
-  const { assembly, revision } = yield* assemblies.read({ threadId });
-  // A sync can come in between, and states are for the pieces of their own revision.
-  if (Option.isNone(status) || status.value.revision !== revision)
-    return yield* invalid("The robot was synced just now. Try again.");
-  return { assembly, status: status.value, placing } satisfies Robot;
-}).pipe(
-  Effect.catchTags({
-    CadRequestError: (error) =>
-      Effect.fail(
-        error.reason === "no-assembly"
-          ? invalid(
-              "This thread has no robot. Only the user can open one: by pasting the link of an Onshape assembly into the CAD panel of a new thread.",
-            )
-          : toFailure(error),
-      ),
-    CadNotAvailableError: (error) => Effect.fail(toFailure(error)),
-  }),
-);
+/**
+ * The thread's robot as of one moment. Reads nothing from Onshape. `bodies` is asked for once there is a robot,
+ * and is none when the draft's rebuild takes too long to wait for.
+ */
+const readRobot = <A>(
+  bodies: (
+    drawing: CadPlacedDrawing.CadPlacedDrawing["Service"],
+    threadId: ThreadId,
+  ) => Effect.Effect<Option.Option<A>, OrchestratorMcpFailure>,
+) =>
+  Effect.gen(function* () {
+    const { thread } = yield* McpInvocationContext.McpInvocationContext;
+    const assemblies = yield* CadAssemblies.CadAssemblies;
+    const { threadId } = thread;
+    const placed = yield* CadPlacedParts.CadPlacedParts;
+    const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+    const placing = yield* placed.read({ threadId });
+    const readStatus = assemblies
+      .status({ threadId })
+      .pipe(Stream.runHead, Effect.map(Option.flatMap(Option.fromNullishOr)));
+    const isAnyDrawn = Option.exists(yield* readStatus, ({ robot }) => !!robot?.placed.length);
+    // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
+    const made = yield* bodies(drawing, threadId);
+    // Drawing the draft's own ones waits for the same rebuild.
+    const isRebuilding = Option.isNone(made);
+    const canDraw = !isRebuilding || placing.parts.every(({ part }) => part._tag !== "draft");
+    if (canDraw && (placing.parts.length > 0 || isAnyDrawn)) yield* drawing.draw({ threadId });
+    const status = yield* readStatus;
+    const { assembly, revision } = yield* assemblies.read({ threadId });
+    // A sync can come in between, and states are for the pieces of their own revision.
+    if (Option.isNone(status) || status.value.revision !== revision)
+      return yield* invalid("The robot was synced just now. Try again.");
+    const robot: Robot = { assembly, status: status.value, placing, isRebuilding };
+    return { ...robot, made: Option.getOrNull(made) };
+  }).pipe(
+    Effect.catchTags({
+      CadRequestError: (error) =>
+        Effect.fail(
+          error.reason === "no-assembly"
+            ? invalid(
+                "This thread has no robot. Only the user can open one: by pasting the link of an Onshape assembly into the CAD panel of a new thread.",
+              )
+            : toFailure(error),
+        ),
+      CadNotAvailableError: (error) => Effect.fail(toFailure(error)),
+    }),
+  );
 
 /** Why a piece is not on screen, null when it is. */
 const reasonOf = ({ state, shape, path }: CadAssemblyPiece, { status }: Robot) => {
@@ -276,7 +293,7 @@ const titleOf = ({ assembly, status }: Robot) =>
 
 /** What keeps the picture from being the robot as it is, for the text and for the picture itself. */
 const warningsOf = (robot: Robot) => {
-  const { status, placing } = robot;
+  const { status, placing, isRebuilding } = robot;
   const drawn = new Set(status.robot?.placed.map(({ placedId }) => placedId));
   const shapeless = placing.parts.filter(({ placedId }) => !drawn.has(placedId));
   const missing = leftOut(robot).join(", ");
@@ -312,7 +329,11 @@ const warningsOf = (robot: Robot) => {
             shapeless.map(({ name, placedId }) => `${quotedName(name)} (${placedId})`),
             MAX_NAMED,
             ", ",
-          )}. It may be that the draft no longer makes ${shapeless.length === 1 ? "it" : "them"}.`,
+          )}. ${
+            isRebuilding
+              ? "Your part is still being rebuilt, so that can change."
+              : `It may be that the draft no longer makes ${shapeless.length === 1 ? "it" : "them"}.`
+          }`,
         ]),
     ...(status.isDrawingBroken ? ["The newest parts could not be put together here."] : []),
   ];
@@ -387,17 +408,18 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
   McpToolAccess.toLayer(CadRobotToolkit, {
     cad_read_robot: McpToolAccess.reads(({ search = "", cursor = 0, ids = [] }) =>
       Effect.gen(function* () {
-        const robot = yield* readRobot;
-        const { placing } = robot;
+        const robot = yield* readRobot((drawing, threadId) =>
+          options.canPlace
+            ? drawing
+                .bodies({ threadId })
+                .pipe(Effect.mapError(toFailure), Effect.timeoutOption("20 seconds"))
+            : Effect.succeedSome([]),
+        );
+        const { placing, isRebuilding } = robot;
         const { thread } = yield* McpInvocationContext.McpInvocationContext;
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const { threadId } = thread;
-        const rebuilt = options.canPlace
-          ? yield* drawing
-              .bodies({ threadId })
-              .pipe(Effect.mapError(toFailure), Effect.timeoutOption("20 seconds"))
-          : Option.some([]);
-        const bodies = Option.getOrElse(rebuilt, () => []).filter(({ part }) => part !== null);
+        const bodies = (robot.made ?? []).filter(({ part }) => part !== null);
         const found =
           ids.length === 0 || robot.status.robot === null
             ? []
@@ -422,9 +444,11 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
                 ),
             },
           }),
-          ...(options.canPlace && {
-            canPlace: bodies.slice(0, MAX_BODIES).map(({ name }) => quotedName(name)),
-          }),
+          // An empty list would say that the part makes nothing.
+          ...(options.canPlace &&
+            !isRebuilding && {
+              canPlace: bodies.slice(0, MAX_BODIES).map(({ name }) => quotedName(name)),
+            }),
           notes: [
             ...warningsOf(robot),
             ...(lost.length === 0
@@ -432,10 +456,10 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
               : [
                   `Not drawn at the moment, so nobody knows where: ${lost.map(quotedName).join(", ")}.`,
                 ]),
-            ...(Option.isSome(rebuilt)
+            ...(!isRebuilding
               ? []
               : [
-                  "Your part is still being rebuilt, so what it makes is not in `canPlace` yet. Read the robot again later.",
+                  "Your part is still being rebuilt, so there is no `canPlace` now. Read the robot again later.",
                 ]),
             ...(bodies.length > MAX_BODIES
               ? [
@@ -463,7 +487,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
       Effect.gen(function* () {
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
-        const robot = yield* readRobot;
+        const robot = yield* readRobot(() => Effect.succeedSome(null));
         const { status, placing } = robot;
         const warnings = warningsOf(robot);
         if (status.robot === null)
