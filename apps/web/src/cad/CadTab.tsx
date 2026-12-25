@@ -16,21 +16,18 @@ export function CadTab(props: { readonly threadRef: ScopedThreadRef; readonly vi
   const [Panel] = useState(() => loadedCadPanel() ?? LazyCadPanel);
   const [attempt, setAttempt] = useState(0);
   const root = useRef<HTMLDivElement>(null);
+  const retry = () => {
+    // The button goes away, and the keyboard has to go on from here.
+    root.current?.focus({ preventScroll: true });
+    setAttempt(attempt + 1);
+  };
+  const renderCrash = (error: unknown) => <Crashed error={error} onRetry={retry} />;
   return (
     <div ref={root} tabIndex={-1} className="flex h-full min-h-0 min-w-0 flex-1 outline-none">
       <RenderErrorBoundary
         // What broke may be about one thread only.
         resetKeys={[scopedThreadKey(props.threadRef), attempt]}
-        fallback={(error) => (
-          <Crashed
-            error={error}
-            onRetry={() => {
-              // The button goes away, and the keyboard has to go on from here.
-              root.current?.focus({ preventScroll: true });
-              setAttempt(attempt + 1);
-            }}
-          />
-        )}
+        fallback={renderCrash}
       >
         <Suspense fallback={null}>
           <Panel {...props} />
