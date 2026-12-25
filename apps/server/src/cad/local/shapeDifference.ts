@@ -94,6 +94,8 @@ export interface Chord {
   readonly maxHeight: number;
   /** Of each of Onshape's faces beside it, the normals at its two ends. Those are exact. */
   readonly normals: ReadonlyArray<readonly [Vector, Vector]>;
+  /** The faces beside it, as far as they share its two ends. */
+  readonly faces: ReadonlyArray<number>;
 }
 /** One of Onshape's chords and what is known of the faces that have it as a side. */
 interface Border extends Chord {
@@ -248,7 +250,15 @@ export const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<P
           bends.length === 0
             ? null
             : (bend.map((value) => (-value * length ** 2) / 8) as unknown as Vector);
-        chords.push({ from, to, maxHeight: share * length, normals: [], beside: [], over });
+        chords.push({
+          from,
+          to,
+          maxHeight: share * length,
+          normals: [],
+          faces: [],
+          beside: [],
+          over,
+        });
       }
     }
     return chords;
@@ -346,6 +356,7 @@ export const measureModel = (file: Uint8Array, isOurs: boolean): ReadonlyArray<P
       from: place(from),
       to: place(to),
       maxHeight,
+      faces: beside.map(({ face }) => face),
       normals: beside.map(({ normals: [one, other] }) => [turned(one), turned(other)]),
     }));
 

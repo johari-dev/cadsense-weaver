@@ -226,22 +226,55 @@ it("finds a hole in the middle of a face, also in a thin sheet", async () => {
   }
 });
 
-it("finds a small hole in a large thin sheet, also beside a larger one", async () => {
+it("finds small cuts in a large thin sheet, whatever their outline and place", async () => {
   const sheet = extruded("sheet", box("side", [-500, -250], [500, 250]), 0.3);
-  const cut = (name: string, x: number, diameter: number) =>
-    extruded(name, [circle("c", [x, 0], diameter)], 0.3, "REMOVE");
   const here = await shapeOf(...sheet);
-  const small = cut("small", 0, 3);
-  for (const others of [[], cut("large", 100, 20)]) {
-    const { places, placeCount } = placesOf(here, await shapeOf(...sheet, ...others, ...small));
-    assert.strictEqual(placeCount, others.length === 0 ? 1 : 2);
-    const place = places.at(-1)!;
-    assert.deepEqual(inMillimeters(place).middle.slice(0, 2), [0, 0]);
-    assert.closeTo((place.max[0] - place.min[0]) * 1000, 3, 0.2);
-    assert.closeTo(place.off * 1000, 1.5, 0.3);
-    assert.strictEqual(place.material, "less");
-    assert.deepEqual(place.featureIds.map(String), ["small"]);
+  const hole = (name: string, x: number, diameter: number) =>
+    extruded(name, [circle("c", [x, 0], diameter)], 0.3, "REMOVE");
+  /** Four millimeters each way, whose middle is still sheet. */
+  const corners: ReadonlyArray<Point> = [
+    [0, 0],
+    [4, 0],
+    [4, 1.33],
+    [1.33, 1.33],
+    [1.33, 4],
+    [0, 4],
+  ];
+  const outline = corners.map((from, at) => line(`l${at}`, from, corners[(at + 1) % 6]!));
+  for (const [cut, expected] of [
+    [hole("small", 0, 3), [[0, 0, 3, 1.5]]],
+    [hole("off", 102, 5), [[102, 0, 5, 2.5]]],
+    [
+      [...hole("large", 100, 20), ...hole("small", 0, 3)],
+      [
+        [100, 0, 20, 10],
+        [0, 0, 3, 1.5],
+      ],
+    ],
+    [extruded("bent", outline, 0.3, "REMOVE"), [[2, 2, 4, 0.67]]],
+  ] as const) {
+    const onshape = await shapeOf(...sheet, ...cut);
+    for (const [check, material] of [
+      [placesOf(here, onshape), "less"],
+      [placesOf(onshape, here), "more"],
+    ] as const) {
+      assert.strictEqual(check.placeCount, expected.length);
+      for (const [at, [x, y, wide, deep]] of expected.entries()) {
+        const { min, max, off, featureIds, ...place } = check.places[at]!;
+        assert.strictEqual(place.material, material);
+        assert.closeTo((min[0] + max[0]) * 500, x, 0.2);
+        assert.closeTo((min[1] + max[1]) * 500, y, 0.2);
+        for (const axis of [0, 1] as const)
+          assert.closeTo((max[axis] - min[axis]) * 1000, wide, 0.5);
+        assert.closeTo(off * 1000, deep, 0.4);
+        assert.strictEqual(featureIds.length, 1);
+      }
+    }
   }
+  // Closer together than what counts as one place on so large a sheet, and with sheet between them.
+  const two = placesOf(here, await shapeOf(...sheet, ...hole("a", -3, 2), ...hole("b", 3, 2)));
+  assert.isAtLeast(two.placeCount, 1);
+  for (const { material } of two.places) assert.strictEqual(material, "less");
 });
 
 /** The same file, whose first part is said to be a surface and no solid. */
@@ -271,63 +304,209 @@ it("names the whole part when only what is in it differs, whatever edges it has"
   }
 });
 
-it("does not call it another shape when only the lines on a flat side are others", () => {
-  /** A block whose upper side is one face, or two beside each other. */
-  const block = (cuts: ReadonlyArray<number>) => {
-    const [deep, high] = [0.02, 0.01];
-    const along = [0, ...cuts, 0.05];
-    type Corner = readonly [number, number, number];
-    const top = along.slice(1).map((to, index): ReadonlyArray<Corner> => {
-      const from = along[index]!;
-      return [
-        [from, 0, high],
-        [to, 0, high],
-        [to, deep, high],
-        [from, deep, high],
-      ];
-    });
-    const [low, up] = [0, high].map((z): ReadonlyArray<Corner> => [
-      [0, 0, z],
-      [0.05, 0, z],
-      [0.05, deep, z],
-      [0, deep, z],
-    ]) as [ReadonlyArray<Corner>, ReadonlyArray<Corner>];
-    const sides = [0, 1, 2, 3].map((at) => {
-      const next = (at + 1) % 4;
-      return [low[at]!, low[next]!, up[next]!, up[at]!];
-    });
-    const normals: ReadonlyArray<Corner> = [
-      ...top.map((): Corner => [0, 0, 1]),
-      [0, 0, -1],
-      [0, -1, 0],
-      [1, 0, 0],
-      [0, 1, 0],
-      [-1, 0, 0],
+type Corner = readonly [x: number, y: number, z: number];
+interface Sheet {
+  /** Where its lower left corner is, in meters like all here. */
+  readonly at?: Corner;
+  readonly long: number;
+  readonly deep: number;
+  readonly high: number;
+  /** Lines across its upper side, which only divide it into faces. */
+  readonly seams?: ReadonlyArray<number>;
+  /** A square hole through it: its middle, and how wide it is. */
+  readonly hole?: readonly [x: number, y: number, wide: number];
+  readonly isSolid?: boolean;
+}
+/** Boxes as Onshape could draw them, whatever faces they are divided into. */
+const drawn = (sheets: ReadonlyArray<Sheet>) => {
+  const bodies = sheets.map(({ at = [0, 0, 0], long, deep, high, seams = [], hole }, index) => {
+    const [x, y, wide] = hole ?? [0, 0, 0];
+    const sides = hole ? ([x - wide / 2, x + wide / 2] as const) : [];
+    const [columns, rows] = [
+      [0, ...seams, ...sides, long].toSorted((a, b) => a - b),
+      [0, ...(hole ? [y - wide / 2, y + wide / 2] : []), deep],
     ];
-    const faces = [...top, low.toReversed(), ...sides];
-    const edges = faces.flatMap((face) => face.map((from, at) => [from, face[(at + 1) % 4]!]));
-    const body = {
-      id: "block",
-      name: "Block",
-      faces: faces.map((_, face) => ({ id: `F${face}`, color: [255, 255, 255, 255] as const })),
-      positions: faces.flat(2),
-      normals: faces.flatMap((face, at) => face.flatMap(() => normals[at]!)),
-      faceVertexEnds: faces.map((_, at) => (at + 1) * 4),
-      indices: faces.flatMap((_, at) => [0, 1, 2, 0, 2, 3].map((corner) => at * 4 + corner)),
-      faceEnds: faces.map((_, at) => (at + 1) * 6),
+    const isHole = (column: number, row: number) =>
+      hole !== undefined &&
+      Math.abs((columns[column]! + columns[column + 1]!) / 2 - x) < wide / 2 &&
+      Math.abs((rows[row]! + rows[row + 1]!) / 2 - y) < wide / 2;
+    const cells = columns
+      .slice(1)
+      .flatMap((_, column) => rows.slice(1).map((_row, row) => [column, row] as const))
+      .filter(([column, row]) => !isHole(column, row));
+    const flat = (z: number, cellsOf: typeof cells) =>
+      cellsOf.map(([column, row]): ReadonlyArray<Corner> => {
+        const [left, right] = [columns[column]!, columns[column + 1]!];
+        const [front, back] = [rows[row]!, rows[row + 1]!];
+        const quad: ReadonlyArray<Corner> = [
+          [left, front, z],
+          [right, front, z],
+          [right, back, z],
+          [left, back, z],
+        ];
+        return z === 0 ? quad.toReversed() : quad;
+      });
+    const wall = (points: ReadonlyArray<readonly [number, number]>) =>
+      points.slice(1).map((to, step): ReadonlyArray<Corner> => {
+        const from = points[step]!;
+        return [
+          [...from, 0],
+          [...to, 0],
+          [...to, high],
+          [...from, high],
+        ];
+      });
+    const seamOf = (column: number) => seams.filter((seam) => seam <= columns[column]!).length;
+    const [upward, downward]: ReadonlyArray<Corner> = [
+      [0, 0, 1],
+      [0, 0, -1],
+    ];
+    const faces: Array<readonly [normal: Corner, quads: ReadonlyArray<ReadonlyArray<Corner>>]> = [
+      ...[...seams, 0].map(
+        (_, face) =>
+          [
+            upward!,
+            flat(
+              high,
+              cells.filter(([column]) => seamOf(column) === face),
+            ),
+          ] as const,
+      ),
+      [downward!, flat(0, cells)],
+      [[0, -1, 0], wall(columns.map((value) => [value, 0] as const))],
+      [[1, 0, 0], wall(rows.map((value) => [long, value] as const))],
+      [[0, 1, 0], wall(columns.toReversed().map((value) => [value, deep] as const))],
+      [[-1, 0, 0], wall(rows.toReversed().map((value) => [0, value] as const))],
+    ];
+    if (hole) {
+      const [left, right, front, back] = [x - wide / 2, x + wide / 2, y - wide / 2, y + wide / 2];
+      faces.push(
+        [
+          [0, 1, 0],
+          wall([
+            [right, front],
+            [left, front],
+          ]),
+        ],
+        [
+          [1, 0, 0],
+          wall([
+            [left, front],
+            [left, back],
+          ]),
+        ],
+        [
+          [0, -1, 0],
+          wall([
+            [left, back],
+            [right, back],
+          ]),
+        ],
+        [
+          [-1, 0, 0],
+          wall([
+            [right, back],
+            [right, front],
+          ]),
+        ],
+      );
+    }
+    const place = (corner: Corner) => corner.map((value, axis) => value + at[axis]!);
+    // A side that only one of its face's quads has is on an edge.
+    const edges = faces.flatMap(([, quads]) => {
+      const keyOf = (from: Corner, to: Corner) =>
+        [from, to]
+          .map((point) => point.join())
+          .toSorted()
+          .join(" ");
+      const all = quads.flatMap((quad) =>
+        quad.map((from, corner) => [from, quad[(corner + 1) % 4]!] as const),
+      );
+      const counts = Map.groupBy(all, ([from, to]) => keyOf(from, to));
+      return all.filter(([from, to]) => counts.get(keyOf(from, to))!.length === 1);
+    });
+    const id = `sheet ${index}`;
+    let [vertices, corners] = [0, 0];
+    return {
+      body: {
+        id,
+        name: id,
+        faces: faces.map((_, face) => ({
+          id: `${index} F${face}`,
+          color: [255, 255, 255, 255] as const,
+        })),
+        positions: faces.flatMap(([, quads]) => quads.flat().flatMap(place)),
+        normals: faces.flatMap(([normal, quads]) => quads.flat().flatMap(() => normal)),
+        faceVertexEnds: faces.map(([, quads]) => (vertices += quads.length * 4)),
+        indices: faces
+          .flatMap(([, quads]) => quads)
+          .flatMap((_, quad) => [0, 1, 2, 0, 2, 3].map((corner) => quad * 4 + corner)),
+        faceEnds: faces.map(([, quads]) => (corners += quads.length * 6)),
+      },
+      lines: {
+        ids: edges.map((_, edge) => `E${edge}`),
+        points: edges.flatMap((edge) => edge.flatMap(place)),
+        ends: edges.map((_, edge) => (edge + 1) * 2),
+      },
     };
-    const lines = {
-      ids: edges.map((_, edge) => `E${edge}`),
-      points: edges.flat(2),
-      ends: edges.map((_, edge) => (edge + 1) * 2),
-    };
-    const details = { partColors: {}, solidParts: { block: true }, faceFeatureIds: {} };
-    return writeModelFile([body], new Map([["block", lines]]), details);
-  };
-  const [whole, split] = [block([]), block([0.03])];
+  });
+  const solidParts = Object.fromEntries(
+    sheets.map(({ isSolid = true }, index) => [`sheet ${index}`, isSolid]),
+  );
+  return writeModelFile(
+    bodies.map(({ body }) => body),
+    new Map(bodies.map(({ body, lines }) => [body.id, lines])),
+    { partColors: {}, solidParts, faceFeatureIds: {} },
+  );
+};
+
+it("does not call it another shape when only the lines on a flat side are others", () => {
+  const block = { long: 0.05, deep: 0.02, high: 0.01 };
+  const [whole, split] = [drawn([block]), drawn([{ ...block, seams: [0.03] }])];
   assert.isString(shapeDifference(split, whole));
   assert.isNull(differingPlaces(split, whole));
   assert.isNull(differingPlaces(whole, split));
+});
+
+it("finds a hole beside such a line, or on it", () => {
+  const sheet = { long: 1, deep: 0.5, high: 0.0003 };
+  const whole = drawn([sheet]);
+  for (const seam of [0.505, 0.502, 0.5]) {
+    const cut = drawn([{ ...sheet, seams: [seam], hole: [0.5, 0.25, 0.003] }]);
+    for (const [check, material] of [
+      [placesOf(whole, cut), "less"],
+      [placesOf(cut, whole), "more"],
+    ] as const) {
+      assert.strictEqual(check.placeCount, 1);
+      const [place] = check.places;
+      assert.deepEqual(inMillimeters(place!).middle.slice(0, 2), [500, 250]);
+      for (const axis of [0, 1] as const)
+        assert.closeTo((place!.max[axis] - place!.min[axis]) * 1000, 3, 0.5);
+      assert.strictEqual(place!.material, material);
+    }
+  }
+});
+
+it("notices when another one of two parts is the solid one", () => {
+  const cubes = (solid: number) =>
+    drawn(
+      [0, 1].map((index) => ({
+        at: [index * 0.03, 0, 0],
+        long: 0.01,
+        deep: 0.01,
+        high: 0.01,
+        isSolid: index === solid,
+      })),
+    );
+  const { places, placeCount } = placesOf(cubes(0), cubes(1));
+  assert.strictEqual(placeCount, 2);
+  assert.sameDeepMembers(
+    places.map((place) => inMillimeters(place).middle),
+    [
+      [5, 5, 5],
+      [35, 5, 5],
+    ],
+  );
 });
 
 it("finds what became of several parts, and leaves the others out", async () => {
