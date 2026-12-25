@@ -226,6 +226,7 @@ describe("feature tools", () => {
     const top = {
       ...face([0.02, 0.01, 0.012], [0, 0, 1]),
       named: {
+        madeBy: named("Base"),
         face: 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)',
         part: 'qCreatedBy(makeId("Base"), EntityType.BODY)',
       },

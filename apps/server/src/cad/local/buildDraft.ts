@@ -115,7 +115,11 @@ const modelOf = ({ geometry, oc }: Rebuild, nameOf: (featureId: string) => strin
   return writeModelFile(bodies, edges, details);
 };
 
-/** Asked for all of them at once, which takes milliseconds, because the shape is gone after the build. */
+/**
+ * Asked for all of them at once, which takes milliseconds, because the shape is gone after the build. Only
+ * faces of the feature that their part began with: a size changed later can part any other from it, and
+ * then the two names are of different parts.
+ */
 const namedFacesOf = ({ geometry, pick }: Rebuild): Array<CadNamedFace> => {
   if (geometry === null) return [];
   const entitiesOf = entitiesByBody(geometry);
@@ -124,8 +128,13 @@ const namedFacesOf = ({ geometry, pick }: Rebuild): Array<CadNamedFace> => {
     const part = pick(id);
     if ("refused" in part) return [];
     return entitiesOf(id).FACE.flatMap((entity) => {
-      const face = pick(entity.id);
-      return "refused" in face ? [] : [{ faceId: entity.id, face: face.query, part: part.query }];
+      const [maker] = entity.createdBy;
+      const isOfFirst =
+        part.query === `qCreatedBy(makeId(${JSON.stringify(maker)}), EntityType.BODY)`;
+      const face = isOfFirst ? pick(entity.id) : null;
+      if (face === null || "refused" in face) return [];
+      const madeBy = maker as OnshapeFeatureId;
+      return [{ faceId: entity.id, madeBy, face: face.query, part: part.query }];
     });
   });
 };

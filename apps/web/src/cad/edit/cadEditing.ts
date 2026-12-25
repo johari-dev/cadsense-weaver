@@ -41,7 +41,7 @@ export interface CadEditPick {
    * On this computer's own shape: how a feature names the face and its part, because Onshape does not
    * know the ids.
    */
-  readonly named?: Pick<CadNamedFace, "face" | "part">;
+  readonly named?: Omit<CadNamedFace, "faceId">;
 }
 
 export interface CadBounds {

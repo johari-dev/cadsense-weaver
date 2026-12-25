@@ -2279,6 +2279,7 @@ it("adds a hole on this computer's shape by the face's name, and only where that
     namedFaces: [
       {
         faceId: "T65",
+        madeBy: OnshapeFeatureId.make(BASE),
         face: `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`,
         part: `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`,
       },
@@ -2297,6 +2298,10 @@ it("adds a hole on this computer's shape by the face's name, and only where that
     { ...whole, draftRevision: whole.draftRevision - 1 },
     /has changed since this shape/,
   );
+  // Also from a server that does not name any yet.
+  const { namedFaces: _names, ...unnamed } = whole;
+  await refused({ ...whole, namedFaces: [] }, /has no face that this tool can use yet/);
+  await refused(unnamed, /has no face that this tool can use yet/);
 
   await screen.rerender(panel.panel({ shows: whole }));
   await expect.element(hole).not.toHaveAttribute("aria-disabled", "true");
@@ -2304,8 +2309,11 @@ it("adds a hole on this computer's shape by the face's name, and only where that
   await expect
     .element(screen.getByRole("button", { name: "Add fillet" }))
     .toHaveAttribute("aria-disabled", "true");
-  await hole.click();
+  // Picked first, a face without a name is refused as soon as the tool opens.
   const top = { normal: [0, 0, 1], point: [0.02, 0.01, 0.012] } as const;
+  await viewer.click({ ...top, id: "T99" });
+  await hole.click();
+  await expect.element(screen.getByText(/^This face cannot be used yet/)).toBeVisible();
   await viewer.click({ ...top, id: "T99" });
   await expect.element(screen.getByText(/^This face cannot be used yet/)).toBeVisible();
   await viewer.click({ ...top, id: "T65" });

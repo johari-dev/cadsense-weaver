@@ -1,4 +1,4 @@
-import type { CadBatch, CadDraft } from "@t3tools/contracts";
+import type { CadBatch, CadDraft, OnshapeFeatureId } from "@t3tools/contracts";
 
 import type { CadBounds, CadEditPick, CadEditViewer } from "./cadEditing";
 import { applyOperations } from "./cadFeatures";
@@ -57,8 +57,8 @@ export const problemsByFeature = (
 
 type HoleSpot = Pick<CadEditPick, "point"> & {
   readonly normal: CadEditPick["point"];
-  /** The face has a name that follows it, so that a size changed since can move it. */
-  readonly faceMayMove?: boolean;
+  /** For a face with a name, which a size changed since can move: the feature that made it. */
+  readonly faceMadeBy?: OnshapeFeatureId;
 };
 
 const STORAGE_KEY = "t3code:cad-hole-spots";
@@ -79,7 +79,11 @@ const readSpots = (): Readonly<Record<string, HoleSpot>> => {
 export const rememberHole = (featureId: string, pick: CadEditPick) => {
   if (!pick.normal) return;
   const { point, normal, named } = pick;
-  const spot: HoleSpot = { point, normal, ...(named !== undefined && { faceMayMove: true }) };
+  const spot: HoleSpot = {
+    point,
+    normal,
+    ...(named !== undefined && { faceMadeBy: named.madeBy }),
+  };
   const spots = { ...readSpots(), [featureId]: spot };
   try {
     const kept = Object.fromEntries(Object.entries(spots).slice(-KEPT_SPOTS));
@@ -108,6 +112,13 @@ export const isHoleAt = (box: CadBounds, { point, normal }: HoleSpot, faceMoved 
     return point[axis] > min - slack && point[axis] < max + slack;
   });
 
+/** The spot where its face is now. It is an end of what the extrude made, so the box around that ends there. */
+const onFaceOf = ({ min, max }: CadBounds, { point, normal }: HoleSpot): HoleSpot["point"] => {
+  const along = (axis: 0 | 1 | 2) =>
+    Math.abs(normal[axis]) > 0.999 ? (normal[axis] > 0 ? max : min)[axis] : point[axis];
+  return [along(0), along(1), along(2)];
+};
+
 /**
  * Names the new holes that did not land where the user clicked. Onshape can report such a hole as fine, so
  * this looks at the rebuilt model. `viewer` must be showing that batch's model. Null when the model does
@@ -129,10 +140,19 @@ export const misplacedHoles = async (
   });
   const faceMoved = batch.plan.operations.some(({ _tag }) => _tag !== "add-feature");
   const built = await Promise.all(
-    holes.map(async (hole) => ({ ...hole, box: await viewer.boundsOf(hole.builtId) })),
+    holes.map(async ({ name, builtId, spot }) => {
+      const { faceMadeBy } = spot;
+      const [box, made] = await Promise.all([
+        viewer.boundsOf(builtId),
+        faceMadeBy === undefined
+          ? null
+          : viewer.boundsOf(batch.featureIds[faceMadeBy] ?? faceMadeBy),
+      ]);
+      const now = made === null ? spot : { ...spot, point: onFaceOf(made, spot) };
+      const isUnknown = faceMadeBy === undefined ? faceMoved : made === null;
+      return { name, box, isRight: box !== null && isHoleAt(box, now, isUnknown) };
+    }),
   );
   if (built.length > 0 && built.every(({ box }) => box === null)) return null;
-  return built
-    .filter(({ box, spot }) => box === null || !isHoleAt(box, spot, faceMoved || spot.faceMayMove))
-    .map(({ name }) => name);
+  return built.filter(({ isRight }) => !isRight).map(({ name }) => name);
 };

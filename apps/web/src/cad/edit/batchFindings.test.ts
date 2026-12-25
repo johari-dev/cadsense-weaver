@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vite-plus/test";
+import { CadBatch, OnshapeFeatureId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { isHoleAt } from "./batchFindings";
+import { isHoleAt, misplacedHoles, rememberHole } from "./batchFindings";
+import type { CadBounds } from "./cadEditing";
 
 type Vec3 = readonly [number, number, number];
 
@@ -71,7 +74,75 @@ const BUILT: ReadonlyArray<
   ],
 ];
 
+const decodeBatch = Schema.decodeUnknownSync(CadBatch);
+const sentHole = decodeBatch({
+  batchId: "batch-1",
+  plan: {
+    source: Object.fromEntries(
+      ["documentId", "workspaceId", "elementId", "microversionId"].map((key) => [
+        key,
+        "0123456789abcdef01234567",
+      ]),
+    ),
+    draftRevision: 3,
+    operations: ["Base", "Hole"].map((name) => ({
+      _tag: "add-feature",
+      afterFeatureId: null,
+      feature: {
+        btType: "BTMFeature-134",
+        featureId: `New${name}`,
+        featureType: name === "Hole" ? "hole" : "extrude",
+        name,
+        parameters: [],
+      },
+    })),
+  },
+  state: { _tag: "ready-to-merge", problems: [] },
+  branchWorkspaceId: null,
+  checkedAgainst: "0123456789abcdef01234567",
+  checkedBranch: "0123456789abcdef01234567",
+  replacedBranchIds: [],
+  featureIds: { NewBase: "FBase", NewHole: "FHole" },
+  createdAt: "2026-01-01T00:00:00.000Z",
+});
+
 describe("hole position check", () => {
+  it("finds a sealed pocket on a face with a name, also once that face has moved", async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    });
+    using _storage = { [Symbol.dispose]: () => void vi.unstubAllGlobals() };
+    rememberHole("NewHole", {
+      kind: "face",
+      id: "T65",
+      partId: "B1",
+      point: [0.022, 0, 0.012],
+      normal: [0, 0, 1],
+      named: { madeBy: OnshapeFeatureId.make("NewBase"), face: "the top", part: "the plate" },
+    });
+    /** What the check says of a hole up to this height, in a plate as thick as this. */
+    const found = (top: number, thickness: number | null) => {
+      const boxes: Record<string, CadBounds> = {
+        FHole: { min: [0.02, -0.002, 0], max: [0.024, 0.002, top] },
+        ...(thickness !== null && {
+          FBase: { min: [-0.04, -0.025, 0], max: [0.04, 0.025, thickness] },
+        }),
+      };
+      return misplacedHoles(sentHole, {
+        boundsOf: async (id) => (boxes[id] ? { ...boxes[id], partIds: ["JHD"] } : null),
+      });
+    };
+    expect(await found(0.012, 0.012)).toEqual([]);
+    expect(await found(0.009, 0.012)).toEqual(["Hole"]);
+    // The plate got thicker before it was sent.
+    expect(await found(0.014, 0.014)).toEqual([]);
+    expect(await found(0.012, 0.014)).toEqual(["Hole"]);
+    // Without its face to compare with, only the place on it counts.
+    expect(await found(0.009, null)).toEqual([]);
+  });
+
   it("accepts every hole that Onshape built where it was clicked", () => {
     const refused = BUILT.filter(
       ([, point, normal, min, max]) => !isHoleAt({ min, max }, { point, normal }),

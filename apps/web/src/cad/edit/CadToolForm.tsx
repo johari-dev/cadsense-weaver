@@ -44,7 +44,7 @@ export const TOOL_PROBLEMS = {
   position: msg("Type the position as a plain length, such as 12 mm."),
   "face-in-use": msg("Another new feature already uses this face. Apply that one first."),
   "unnamed-face": msg(
-    "This face cannot be used yet. On a shape from this computer, pick the flat start or end of an extrude.",
+    "This face cannot be used yet. On a shape from this computer, pick the flat start or end of the extrude that the part began with.",
   ),
   "draft-moved": msg(
     "The draft has changed since. Close this and pick the face again on the new shape.",

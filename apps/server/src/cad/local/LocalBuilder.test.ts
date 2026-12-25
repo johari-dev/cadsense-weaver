@@ -100,6 +100,19 @@ it.live("builds the recorded bracket into a model file, and only what changed af
         [true],
       );
 
+      // The boss was joined to the part that began with the base, and a later size can part them again.
+      const madeBy = bracket.features.find(({ name }) => name === "Base")!.featureId;
+      const cap = (end: string) =>
+        `qCapEntity(makeId("${madeBy}"), CapType.${end}, EntityType.FACE)`;
+      assert.sameDeepMembers(
+        first.namedFaces.map(({ faceId: _faceId, ...named }) => named),
+        ["START", "END"].map((end) => ({
+          madeBy,
+          face: cap(end),
+          part: `qCreatedBy(makeId("${madeBy}"), EntityType.BODY)`,
+        })),
+      );
+
       const second = yield* build("bracket", bracket.features.slice(0, -1));
       if (second.type !== "built") return assert.fail(second.reason);
       assert.strictEqual(second.reused, bracket.features.length - 1);

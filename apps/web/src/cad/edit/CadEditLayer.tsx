@@ -304,6 +304,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         return gt`The draft has changed since this shape was built. Try again when the new one is here.`;
       if (local.stop !== null)
         return gt`This computer could not build all of the draft, so nothing can be added to its shape.`;
+      if (!local.namedFaces?.length)
+        return gt`This shape has no face that this tool can use yet. Only the start or end of the extrude that a part began with works here.`;
       return null;
     }
     return draft.manifest === null
@@ -327,7 +329,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       id: Symbol(kind),
       tool: started,
       click: isSeeded ? picked : null,
-      problem: null,
+      // It was picked before the tool, and the user should not have to find out by picking it again.
+      problem:
+        seeded !== null && "problem" in seeded && seeded.problem === "unnamed-face"
+          ? m(TOOL_PROBLEMS[seeded.problem])
+          : null,
       saving: false,
       modelVersion,
     });
