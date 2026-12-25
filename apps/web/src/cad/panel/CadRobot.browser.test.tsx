@@ -915,6 +915,12 @@ it("says that the model is behind while the robot from before a sync still shows
   await expect.element(page.getByText(/not in Onshape\./)).not.toBeInTheDocument();
   await expect.element(behind).toBeVisible();
   expect(page.getByText("From Onshape").elements()).toEqual([]);
+  // Also of the same sync, such as after one that was cut off, and until the new file is there.
+  await act(() => app.cad.set({ assembly: world.assembly }));
+  await expect.element(behind).toBeVisible();
+  await act(() => app.cad.set({ assembly: withNew([]).assembly }));
+  await expect.element(behind).not.toBeInTheDocument();
+  await expect.element(page.getByText("From Onshape")).toBeVisible();
 });
 
 it("brings a part back also when nothing else has a shape", async () => {
@@ -1147,6 +1153,40 @@ it("keeps a drag that began before the last move was saved, and counts what was 
   await expect.element(slider("Up")).toHaveAttribute("aria-valuetext", "80 mm");
 });
 
+it("keeps to the finger that holds the part, wherever the view goes meanwhile", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const wheel = vi.fn<() => void>();
+  app.viewer.canvas.addEventListener("wheel", wheel);
+  await app.click("placed-1");
+  const up = slider("Up").element();
+  const shown = app.viewer.project;
+  await drag(up, { x: 0, y: -60 }, async () => {
+    await act(() => {
+      up.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, bubbles: true, cancelable: true }));
+      for (const type of ["pointermove", "pointercancel", "lostpointercapture"])
+        up.dispatchEvent(new PointerEvent(type, { pointerId: 2, bubbles: true }));
+    });
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+    // A second finger moves the view by 40 pixels, so the same spot is that much farther up.
+    app.viewer.project = (point) => {
+      const { x, y } = shown(point)!;
+      return { x, y: y + 40 };
+    };
+  });
+  expect(wheel).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 100]));
+});
+
+it("puts back a part that was held exactly where the one picked next is", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  await drag(slider("Right").element(), { x: 100, y: 0 }, async () => {
+    expect(placeOf(app, "placed-1")).toEqual([1_200, 0, 0]);
+    await app.click("placed-2");
+  });
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+});
+
 it("puts a dragged part under the pointer however it gets there, also far from the eye", async () => {
   await using app = await openRobot(withNew(BRACES));
   // The eye is two meters in front, and looks up a little: what goes up also goes away.
@@ -1163,6 +1203,13 @@ it("puts a dragged part under the pointer however it gets there, also far from t
     await button("Undo placing").click();
     await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
   }
+  // So near that a hundredth of the robot is behind the eye.
+  app.viewer.project = ([x, y, z]) => {
+    const depth = 0.01 - z;
+    return depth <= 0 ? null : { x: 380 + (x + y) * 1_000, y: 350 - (z * 10) / depth };
+  };
+  await drag(slider("Up").element(), { x: 0, y: -10 });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 5]));
 });
 
 /** The open part is in the robot's own document, so both can go together. */
@@ -1254,6 +1301,15 @@ it("N16 what others changed is orange while the card says so, with the robot fad
     .toBeVisible();
   expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"], marked: ["bumper"] });
   await shot("robot-new-orange");
+  // While a newer robot loads, nothing on screen is known to be what they changed.
+  const { status } = world.assembly;
+  await act(() =>
+    app.cad.set({ assembly: { ...world.assembly, status: { ...status, isLoading: true } } }),
+  );
+  await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
+  expect(page.getByText(/orange/).elements()).toEqual([]);
+  expect(app.asked.focus?.marked).toBeUndefined();
+  await act(() => app.cad.set({ assembly: world.assembly }));
   await button("Show the robot").click();
   expect(app.asked.focus?.marked).toEqual(["bumper"]);
   expect(app.asked.focus?.clear).toContain("arm p1");
@@ -1277,15 +1333,19 @@ it("sends a number that was still being typed, and nothing when an agent was fas
   await button("Apply").click();
   await expect.element(button("Apply")).toBeDisabled();
   expect(sent(app, "apply")).toEqual([]);
+  app.cad.refuse(new CadRequestError({ reason: "draft-changed" }));
   answer.resolve();
   await vi.waitFor(() =>
     expect(sent(app, "apply")).toMatchObject([{ input: { placing: { revision: 8 } } }]),
   );
+  // The new number is no reason to forget what became of the send.
+  await expect.element(page.getByText(/^The draft changed/)).toBeVisible();
+  app.cad.refuse(null);
 
   app.cad.refuseNextPlacing();
   await moved("Up").fill("30");
   await button("Apply").click();
-  await expect.element(page.getByText(/changed a moment ago/)).toBeVisible();
+  await expect.element(page.getByText(/^The new parts changed a moment ago/)).toBeVisible();
   await expect.element(button("Apply")).toBeEnabled();
   expect(sent(app, "apply")).toHaveLength(1);
 });
@@ -1308,12 +1368,15 @@ it("does not go on with a send whose parts have changed, nor merge without a wor
 it("does not call parts unsent while nobody knows if their merge arrived", async () => {
   const world = sendable(BRACES);
   const lost = { _tag: "interrupted", during: "merging" } as CadBatchState;
-  const batch = { ...sentBatch(world, null, lost), mayBeInMain: true as const };
+  const batch = sentBatch(world, null, lost);
   await using app = await openRobot({ ...world, batch });
   await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   await app.click("placed-1");
   await expect.element(page.getByText(/^New, maybe in Onshape\./)).toBeVisible();
   expect(page.getByText(/not in Onshape|not sent/).elements()).toEqual([]);
+  const gone = { _tag: "discarded", mayBeInMain: true } as CadBatchState;
+  await act(() => app.cad.set({ batch: { ...batch, state: gone } }));
+  await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   // The same assembly in another workspace is another robot.
   const { on } = world.placing;
   const workspaceId = OnshapeWorkspaceId.make(id("5"));

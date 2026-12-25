@@ -21,6 +21,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
+import { isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { canSendWith, isOfRobot, RobotSend } from "./CadRobotSend";
@@ -146,18 +147,21 @@ function OpenedRobot(props: {
   );
   const batch = batchQuery.data;
   // What others changed, for as long as the user has that before them on the card.
-  const marked =
+  const changed =
     batch?.state._tag === "ready-to-merge" &&
     isOfRobot(batch, assembly) &&
-    canSendWith(copy, assembly)
+    copy !== null &&
+    canSendWith(copy, assembly) &&
+    !isOfOtherPart(batch, copy)
       ? (batch.state.placed?.changedSinceSync ?? []).flatMap(({ pieceId, change }) =>
           change === "gone" ? [] : pieceId,
         )
       : [];
-  const mayBeSent =
-    batch !== null &&
-    isOfRobot(batch, assembly) &&
-    (batch.mayBeInMain || batch.state._tag === "merged-unverified");
+  // Not before the robot has them as they are now.
+  const pieces = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
+  const isNewest = !status.isLoading && status.robot?.revision === status.revision;
+  const marked = isNewest ? changed.filter((id) => pieces.has(id)) : [];
+  const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
   const isFaded = !showsRobot && drawnNew.length > 0;
   const clear = isFaded
     ? drawnNew
@@ -189,7 +193,7 @@ function OpenedRobot(props: {
   useEffect(() => {
     placeParts();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- as above, and only their content moves anything
-  }, [viewer, JSON.stringify([...places]), held?.join()]);
+  }, [viewer, JSON.stringify([...places]), move?.id, held?.join()]);
 
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
@@ -261,11 +265,11 @@ function OpenedRobot(props: {
   const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
   /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
   const isGoneDrawn = drawnNew.length < drawn.size;
-  // The robot from before a sync stays for as long as the next one loads, with the new parts it had then.
+  // The robot from before stays for as long as the next one loads, with the new parts it had then. One that is
+  // not in it may also just have no shape, unless the whole robot is of an older sync.
+  const isOlder = robot !== null && robot.revision !== status.revision;
   const isBehind =
-    robot !== null &&
-    robot.revision !== status.revision &&
-    (isGoneDrawn || drawnNew.length < newParts.parts.length);
+    newParts.isKnown && (isGoneDrawn || (isOlder && drawnNew.length < newParts.parts.length));
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
   const notes = (
     <>
@@ -408,6 +412,7 @@ function OpenedRobot(props: {
             syncing={props.syncing}
             batchQuery={batchQuery}
             newParts={newParts}
+            showsChanges={marked.length > 0 && marked.length === changed.length}
           />
         </div>
       )}

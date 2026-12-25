@@ -34,7 +34,7 @@ const FARTHEST = 100_000;
  * it moves on lets it. Null when that line points too much at the user, or ends before there.
  */
 function pulledAlong(viewer: CadViewer, point: Vec3, along: Vec3, x: number, y: number) {
-  const step = shortStep(viewer);
+  const step = shortStep(viewer, point);
   const [from, one, two] = [0, step, 2 * step].map((by) => viewer.project(add(point, along, by)));
   if (!from || !one || !two) return null;
   const first = Math.hypot(one.x - from.x, one.y - from.y);
@@ -49,10 +49,15 @@ function pulledAlong(viewer: CadViewer, point: Vec3, along: Vec3, x: number, y: 
   return left > first * 1e-3 ? (step * wanted) / left : null;
 }
 
-/** Short enough to stay in front of the camera, in meters. */
-function shortStep(viewer: CadViewer) {
+/** Two of them from the point stay in front of the camera, whichever way they go. In meters. */
+function shortStep(viewer: CadViewer, point: Vec3) {
   const model = viewer.model();
-  return model === null ? 0.01 : Math.hypot(...add(model.max, model.min, -1)) * 0.01;
+  let step = model === null ? 0.01 : Math.hypot(...add(model.max, model.min, -1)) * 0.01;
+  const isShort = () =>
+    DIRECTIONS.every((along) => viewer.project(add(point, along, 2 * step)) !== null);
+  // As close as the camera gets, a few of these are enough.
+  for (let tries = 0; tries < 8 && !isShort(); tries++) step /= 4;
+  return step;
 }
 
 /** What a move along each direction is called, for a part that moves along it. */
@@ -76,15 +81,20 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
   const names = useDirectionNames();
   const format = useMillimeters();
   const arrows = useRef<Array<HTMLDivElement | null>>([]);
-  /**
-   * The pointer that drags, and where it went down. `start` is where the part was at its first move, by
-   * which time a number that was still being typed counts too.
-   */
+  /** The pointer that drags, where it went down, and how far it has pulled the part. */
   const drag = useRef<{
     readonly id: number;
     readonly x: number;
     readonly y: number;
-    readonly start: MovePart["place"] | null;
+    /**
+     * Where the part was at the first move, by which time a number that was still being typed counts too,
+     * and how far from its middle the pointer holds it on screen.
+     */
+    readonly held: {
+      readonly start: MovePart["place"];
+      readonly x: number;
+      readonly y: number;
+    } | null;
     readonly by: number;
   } | null>(null);
   const [dragging, setDragging] = useState<Direction | null>(null);
@@ -92,7 +102,7 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
   const place = useEffectEvent(() => {
     const middle = move.middleOf(move.place);
     const from = viewer.project(middle);
-    const small = shortStep(viewer);
+    const small = shortStep(viewer, middle);
     const ends = DIRECTIONS.map((along) => {
       const end = viewer.project(add(middle, along, small));
       return from && end ? { x: (end.x - from.x) / small, y: (end.y - from.y) / small } : null;
@@ -124,6 +134,8 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
   useEffect(() => {
     const zoom = (event: WheelEvent) => {
       event.preventDefault();
+      // The part would no longer be where the user holds it.
+      if (drag.current !== null) return;
       viewer.canvas.dispatchEvent(new WheelEvent("wheel", event));
     };
     const all = arrows.current.filter((arrow) => arrow !== null);
@@ -139,6 +151,10 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     setDragging(null);
     move.cancel();
   };
+  /** Another finger on an arrow has no say in it. */
+  const lose = ({ pointerId }: PointerEvent) => {
+    if (drag.current?.id === pointerId) cancel();
+  };
   const cancelAtEnd = useEffectEvent(cancel);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the arrows can go while one is held, as when the next file of the robot loads
   useEffect(() => () => cancelAtEnd(), []);
@@ -148,22 +164,27 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     const { clientX: x, clientY: y, pointerId: id } = event;
-    drag.current = { id, x, y, start: null, by: 0 };
+    drag.current = { id, x, y, held: null, by: 0 };
   };
   /** Takes the part along to where the pointer is. */
   const pull = (at: Direction, event: PointerEvent<HTMLDivElement>) => {
     const last = drag.current;
     if (last?.id !== event.pointerId) return null;
-    const start = last.start ?? move.place;
-    const [x, y] = [event.clientX - last.x, event.clientY - last.y];
-    const pulled = pulledAlong(viewer, move.middleOf(start), DIRECTIONS[at], x, y);
+    const start = last.held?.start ?? move.place;
+    const middle = move.middleOf(start);
+    const now = viewer.project(middle);
+    if (now === null) return { start, by: last.by };
+    const held = last.held ?? { start, x: last.x - now.x, y: last.y - now.y };
+    // From where the part would be on screen by now without the drag, as the view can have moved under it.
+    const [x, y] = [event.clientX - held.x - now.x, event.clientY - held.y - now.y];
+    const pulled = pulledAlong(viewer, middle, DIRECTIONS[at], x, y);
     const by = pulled === null ? last.by : Math.round(pulled / STEP) * STEP;
-    drag.current = { ...last, start, by };
+    drag.current = { ...last, held, by };
     return { start, by };
   };
   const follow = (at: Direction) => (event: PointerEvent<HTMLDivElement>) => {
     // Released where the page could not see it.
-    if (event.buttons === 0) return cancel();
+    if (event.buttons === 0) return lose(event);
     const now = pull(at, event);
     if (now === null) return;
     setDragging(at);
@@ -210,9 +231,9 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
       onPointerDown={press}
       onPointerMove={follow(at)}
       onPointerUp={drop(at)}
-      onPointerCancel={cancel}
+      onPointerCancel={lose}
       // After a drop too, when there is nothing left to cancel.
-      onLostPointerCapture={cancel}
+      onLostPointerCapture={lose}
       onKeyDown={nudge(at)}
     >
       <svg
