@@ -2191,12 +2191,44 @@ it("tells where a face or edge of this computer's shape was clicked, and what ma
   await ask.click();
   expect(asked[3]!.record).toMatchObject({ features: [], clicked: { at: [20, 0, 0] } });
 
+  // While the view turns, something else is there by the time of the answer.
+  await viewer.click({ kind: "edge", id: "KWRD", point: [0, 0.01, 0] });
+  await act(() => viewer.turnTo({ x: 320, y: 200 }));
+  await act(() => viewer.areas[3]!.answer([faceInside("JUC", BORE)]));
+  await ask.click();
+  expect(asked[4]!.record).toMatchObject({ features: [], clicked: { at: [0, 10, 0] } });
+
   // Onshape's own shape has ids, and nothing changes there.
   await screen.rerender(panel.panel());
   await viewer.click({ kind: "edge", id: "KWRB" });
   await ask.click();
-  expect(asked[4]!.record).toMatchObject({ edgeIds: ["KWRB"] });
-  expect(asked[4]!.record).not.toHaveProperty("clicked");
+  expect(asked[5]!.record).toMatchObject({ edgeIds: ["KWRB"] });
+  expect(asked[5]!.record).not.toHaveProperty("clicked");
+});
+
+it.each(["synced", "local"])("asks about a cut face alone, on a %s shape", async (which) => {
+  await using panel = await openWithChat();
+  const { asked, screen, server, viewer } = panel;
+  if (which === "local") await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
+  await screen.getByRole("button", { name: "Circle an area to ask about" }).click();
+  await drawAround(...AREA);
+  await act(() => viewer.areas[0]!.answer([], [spotOn(null, 0.03)]));
+  await expect.element(screen.getByText("A cut through the part")).toBeVisible();
+  await userEvent.keyboard("Hollow this out{Enter}");
+  const [{ record }] = asked as [(typeof asked)[number]];
+  expect(record).toMatchObject({ features: [], faceIds: [], spots: [{ middle: [30, 20, 6] }] });
+  expect(record.localShape === undefined).toBe(which === "synced");
+  expect(formatCadSelection(record, "Circled area")).toContain("on a cut through");
+});
+
+it("tells of a feature that nobody has a name for by its id, cut to fit", async () => {
+  await using panel = await openWithChat();
+  const { asked, screen, viewer } = panel;
+  await viewer.clickFace(["F".repeat(300)]);
+  await screen.getByRole("button", { name: "Ask about this" }).click();
+  expect(asked[0]!.record.features).toEqual([
+    { featureId: "F".repeat(300), name: "F".repeat(200) },
+  ]);
 });
 
 it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {

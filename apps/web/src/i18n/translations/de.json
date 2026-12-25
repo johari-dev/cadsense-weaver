@@ -8207,5 +8207,6 @@
   "845bf824a0703849": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
   "392e065b22df15f5": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
   "6f8245f58e16d864": "Um sie zu senden, öffne eines deiner Teile dieses Roboters.",
-  "e255c55b01306c8d": "Dein offenes Teil ist nicht im Dokument des Roboters, daher können sie nicht damit gesendet werden."
+  "e255c55b01306c8d": "Dein offenes Teil ist nicht im Dokument des Roboters, daher können sie nicht damit gesendet werden.",
+  "a4245f5eb5270bca": "Ein Schnitt durch das Teil"
 }

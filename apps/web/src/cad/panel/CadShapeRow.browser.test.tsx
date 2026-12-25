@@ -42,6 +42,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
+import { drawAround } from "../../../test/drawAround";
 import { act, render } from "../../../test/render";
 import { applyOperations } from "../edit/cadFeatures";
 import blockUrl from "../store/fixtures/block.cadm?url";
@@ -1166,6 +1167,30 @@ it("P2 P3 says what is on screen for as long as it is, and not what comes next",
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(label).toHaveTextContent("From OnshapeWithout your changes");
   await expect.element(page.getByText(/you see the part as it is in Onshape/)).toBeVisible();
+});
+
+it("keeps the shape and the request about it when the last change is taken back", async () => {
+  const before = { ...draft, revision: 61 };
+  await using app = await openPanel({ draft: before, ...rebuilt(rebuiltHere(61)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
+  await button("Circle an area to ask about").click();
+  const { x, y, width, height } = app.panel
+    .element()
+    .querySelector("canvas")!
+    .getBoundingClientRect();
+  const middle = { x: x + width / 2, y: y + height * 0.4 };
+  await drawAround(middle, { x: middle.x + 40, y: middle.y + 40 });
+  const request = page.getByRole("textbox", { name: "Request" });
+  await expect.element(request).toHaveFocus();
+  await userEvent.keyboard("Too bulky");
+  await act(() => app.cad.set({ draft: draftOf([], 62), ...rebuilt(rebuiltHere(62)) }));
+  // Time for the panel to go to another shape, if it were to.
+  await expect.element(button(/changes?$/)).not.toBeInTheDocument();
+  await expect.element(request).toHaveValue("Too bulky");
+  expect(app.model()).toBe("local");
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(app.model, SLOW).toBe("synced");
 });
 
 it("Y3 asks for Onshape's shape again once a sync has brought it back", async () => {

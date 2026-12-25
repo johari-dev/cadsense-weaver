@@ -352,6 +352,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       { x: left, y: bottom },
     ];
     const found = await viewer.pickInside(around).catch(() => []);
+    // The view turned on, so this is what is there now, not what was beside the edge.
+    const now = viewer.project(pick.point);
+    if (now === null || Math.hypot(now.x - at.x, now.y - at.y) > 1) return;
     const featureIds = found.flatMap((one) => (one.partId === pick.partId ? one.featureIds : []));
     // Something else can be picked by now.
     setSelection((last) =>

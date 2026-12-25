@@ -155,7 +155,10 @@ export function cadContextRecord(
             featureId,
             name: sanitizeComposerContextLabel(name, "cad"),
           })),
-          ...[...wanted].map((id) => ({ featureId: OnshapeFeatureId.make(id), name: id })),
+          ...[...wanted].map((id) => ({
+            featureId: OnshapeFeatureId.make(id),
+            name: sanitizeComposerContextLabel(id, "cad"),
+          })),
         ]
       : namedInDraft(draft, featureIds);
   // Without Onshape's model the ids are this computer's own, and mean nothing to an agent.
@@ -187,7 +190,7 @@ export function cadContextRecord(
     source,
     ...kept,
     ...(spots.length > 0 && { spots }),
-    ...(local !== null && found.length > 0
+    ...(local !== null && found.length + spots.length > 0
       ? {
           localShape: {
             draftRevision: local.draftRevision,

@@ -260,7 +260,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
       synced: true,
-      local: hasChanges && rebuild !== null && rebuild.result !== null,
+      // Not only with changes left: an agent can take back the last one while the user asks about it.
+      local: rebuild !== null && rebuild.result !== null,
       batch: hasBranch,
       // Nothing on it is in use for longer than a click, because there is nothing to edit.
       milestone: false,
