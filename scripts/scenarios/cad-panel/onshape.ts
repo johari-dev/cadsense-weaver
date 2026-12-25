@@ -477,6 +477,8 @@ export const start = async (options: {
         fake.editElsewhere(fake.mainId);
         remember();
       },
+      /** Of its bracket in main, in millimeters. */
+      width: () => sizeOf(documents[ROBOT]!.fake.main().studio.features, "width"),
       /** What the app has put on it in main, with where each is in millimeters. */
       placed: () =>
         (documents[ROBOT]!.fake.main().robots[ROBOT_TAB.id] ?? []).map(({ partId, transform }) => {

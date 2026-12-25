@@ -129,7 +129,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
       case "unknown-placed-part":
         return "No placed part has this id. It may have been taken back, or it is in Onshape already.";
       case "not-placeable":
-        return "This cannot be placed. A part is of the assembly's own document or at a fixed version, and a place only turns and moves it.";
+        return "This cannot be placed. A part is of the assembly's own document or at a fixed version, without configurations, and a place only turns and moves it.";
       case "placed-part-gone":
         return "The draft no longer makes a part that is placed on the assembly. Take it back, or bring the part back.";
 

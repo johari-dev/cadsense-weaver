@@ -10655,7 +10655,10 @@ placing("P10 a turn that is not exact is refused as a whole, and main has none o
     });
     yield* world.apply;
     const { state } = yield* world.settled;
-    assert.strictEqual(state._tag, "failed");
+    assert.deepInclude(state._tag === "failed" ? state.failure : null, {
+      _tag: "rejected",
+      step: "place",
+    });
     assert.deepEqual(world.robotInMain(), untouched);
     assert.lengthOf(world.placing.parts, 2);
     // What the list of placed parts makes of the same turn goes in.

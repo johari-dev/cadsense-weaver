@@ -167,7 +167,7 @@ export const CadContextRecord = Schema.Struct({
     }),
   ),
   /**
-   * Set when it was picked on the thread's robot, an assembly that is only looked at. `source` is that
+   * Set when it was picked on the thread's robot, an assembly. `source` is that
    * assembly then, and there are no features, faces or edges.
    */
   robotPart: Schema.optionalKey(

@@ -24,6 +24,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
@@ -146,6 +147,8 @@ const connect = Effect.fn("connect")(function* (
     readonly pieces?: CadAssembly["pieces"];
     /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
     readonly bodies?: ReadonlyArray<string>;
+    /** The draft is being rebuilt, and that does not end. */
+    readonly isRebuilding?: () => boolean;
     readonly shapeless?: ReadonlyArray<string>;
     readonly bought?: ReadonlyArray<CadBoughtPart>;
     /** Then the robot's file stays as it is. */
@@ -184,23 +187,25 @@ const connect = Effect.fn("connect")(function* (
             (placed) => ({
               inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [], isWhole: true }),
               bodies: () =>
-                Effect.succeed(
-                  (world?.bodies ?? []).map((name, nth) => ({
-                    partId: name,
-                    name,
-                    box: { min: [0, 0, 0], max: [1, 1, 1] },
-                    part: {
-                      _tag: "draft",
-                      madeBy: OnshapeFeatureId.make("own-1"),
-                      nth,
-                      since: 1,
-                    } as const,
-                  })),
-                ),
+                world?.isRebuilding?.()
+                  ? Effect.never
+                  : Effect.succeed(
+                      (world?.bodies ?? []).map((name, nth) => ({
+                        partId: name,
+                        name,
+                        box: { min: [0, 0, 0], max: [1, 1, 1] },
+                        part: {
+                          _tag: "draft",
+                          madeBy: OnshapeFeatureId.make("own-1"),
+                          nth,
+                          since: 1,
+                        } as const,
+                      })),
+                    ),
               whereabouts: ({ ids }) =>
                 Effect.succeed(
                   ids
-                    .filter((id) => id === "arm p1")
+                    .filter((id) => id === "arm p1" || id.startsWith("placed-"))
                     .map((id) => ({
                       id,
                       name: "Arm plate <1>",
@@ -215,7 +220,15 @@ const connect = Effect.fn("connect")(function* (
                   inFile = parts
                     .filter(({ name }) => !world?.shapeless?.includes(name))
                     .map(({ placedId }) => placedId);
-                }),
+                }).pipe(
+                  Effect.andThen(
+                    Effect.flatMap(placed.read({ threadId }), ({ parts }) =>
+                      world?.isRebuilding?.() && parts.some(({ part }) => part._tag === "draft")
+                        ? Effect.never
+                        : Effect.void,
+                    ),
+                  ),
+                ),
               follow: () => Stream.never,
             }),
           ),
@@ -649,6 +662,21 @@ live(
     }),
 );
 
+live("offers and places a loaded part while the draft is being rebuilt", () =>
+  Effect.gen(function* () {
+    const versionId = OnshapeVersionId.make("5".repeat(24));
+    const documentId = OnshapeDocumentId.make("7".repeat(24));
+    const source = { ...assembly.sources[0]!, documentId, versionId };
+    const bought = [{ source, partId: "JHD", name: "Damper", tab: "Springs", version: "V4" }];
+    const { place, read } = yield* connect({ status, bought, isRebuilding: () => true });
+    const { canPlace, notes } = (yield* passingTime(read())).structuredContent;
+    expect(canPlace).toEqual(['"Damper (Springs, V4)"']);
+    expect(notes.join()).toContain("what it makes is not in `canPlace` now");
+    const part = "Damper (Springs, V4)";
+    expect((yield* place(0, { action: "place", part, at: [0, 0, 0] })).isError).toBe(false);
+  }),
+);
+
 live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
   Effect.gen(function* () {
     const bodies = ["Arm plate", "Rib", "Rib"];
@@ -673,6 +701,45 @@ live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
       false,
     );
     expect((yield* read()).structuredContent.placed.parts).toHaveLength(1);
+  }),
+);
+
+/** Time passes faster until the call has its answer. */
+const passingTime = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+  Effect.raceFirst(
+    call,
+    TestClock.withLive(Effect.sleep("20 millis")).pipe(
+      Effect.andThen(TestClock.adjust("5 seconds")),
+      Effect.forever,
+    ),
+  );
+
+live("does not wait for ever for a part that is still being rebuilt", () =>
+  Effect.gen(function* () {
+    let isRebuilding = false;
+    const world = { status, bodies: ["Tower brace"], isRebuilding: () => isRebuilding };
+    const { place, read } = yield* connect(world);
+    const at = [0, 0, 0];
+    const own = yield* place(0, { action: "place", part: "Tower brace", at });
+    isRebuilding = true;
+    // One of its own parts is on the robot already, and drawing that would wait as well.
+    const { revision, placed: mine } = own.structuredContent;
+    const [id] = mine.map(idIn);
+    const answer = yield* passingTime(read({ ids: [id, "arm p1"] }));
+    const { parts, canPlace, placed, where, notes } = answer.structuredContent;
+    // The sizes in the picture are those from before the rebuild.
+    expect(where!.map((line) => /; id ([^;]+);/.exec(line)![1])).toEqual(["arm p1"]);
+    expect(notes.join()).toContain(`is not known before your part is rebuilt: "${id}"`);
+    expect(parts.length).toBeGreaterThan(0);
+    expect(placed.parts).toHaveLength(1);
+    // Nothing would mean that the part makes nothing.
+    expect(canPlace).toBeUndefined();
+    expect(notes.join()).toContain("Your part is still being rebuilt");
+    expect(notes.join()).not.toContain("no longer makes");
+    const named = yield* passingTime(place(revision, { action: "place", part: "Tower brace", at }));
+    expect(named.text).toContain("Your part is still being rebuilt");
+    // Nobody has to wait for a copy of what is on the robot.
+    expect((yield* place(revision, { action: "place", part: "arm p1", at })).isError).toBe(false);
   }),
 );
 

@@ -1703,7 +1703,7 @@ chapter("New parts on the robot", async () => {
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });
   await step(
-    "They stand out in their own colors, and the robot fades behind them",
+    "The panel has both as new, and the pictures show them on a faded robot",
     async (page) => {
       await sees("2 new parts, not in Onshape.");
       await parts().getByRole("searchbox").fill("");
@@ -1712,7 +1712,7 @@ chapter("New parts on the robot", async () => {
       await sees("1 change, 2 new parts");
     },
   );
-  await step("One click brings the robot back", async (page) => {
+  await step("One click asks for the whole robot again", async (page) => {
     await button("Show the robot").click();
     await button("Fade the robot").waitFor();
     await seesLiveModel(page);
@@ -1769,6 +1769,7 @@ chapter("New parts on the robot", async () => {
         robot.placed().join(" | "),
         "JHD at 60, 60, 410 | JHD at -140, 60, 350",
       ),
+      check("The bracket's width in main", robot.width(), 90),
     ];
   });
   await step(
@@ -1788,11 +1789,17 @@ chapter("New parts on the robot", async () => {
       await seesLiveModel(page);
     },
   );
-  await step("It is merged all the same, and what was there stays", async () => {
+  await step("It is merged all the same, beside the two from before", async () => {
     await button("Merge 1 new part").click();
     await confirm("Merge 1 new part");
     await card("Merged").waitFor();
-    return [check("On the robot in main", robot.placed().length, 3)];
+    return [
+      check(
+        "On the robot in main",
+        robot.placed().join(" | "),
+        "JHD at 60, 60, 410 | JHD at -140, 60, 350 | PART at 0, 60, 500",
+      ),
+    ];
   });
 });
 
