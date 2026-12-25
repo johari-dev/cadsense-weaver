@@ -1119,14 +1119,30 @@ live("compares a milestone's values in Variable Studios and the order of its fea
 
 live("says that a milestone can follow newer values in Variable Studios than it had", () =>
   Effect.gen(function* () {
-    const { look, world, keep, syncTables } = yield* connect(mine, [sizes({ span: "80 mm" })]);
+    const { look, call, world, keep, syncTables } = yield* connect(mine, [
+      sizes({ span: "80 mm" }),
+    ]);
     world.rebuildMilestone = asKept;
     yield* TestClock.adjust("1 minute");
     yield* keep("Start");
-    expect((yield* look({ milestone: "Start" })).caption).not.toContain("can differ from then");
+    expect((yield* look({ milestone: "Start" })).caption).not.toContain(
+      "can be newer than the milestone",
+    );
     yield* TestClock.adjust("1 minute");
     yield* syncTables([sizes({ span: "100 mm" })]);
-    expect((yield* look({ milestone: "Start" })).caption).toContain("can differ from then");
+    expect((yield* look({ milestone: "Start" })).caption).toContain(
+      "can be newer than the milestone",
+    );
+
+    // During the rebuild, the picture and the comparison would be of different values.
+    world.rebuildMilestone = (draft) =>
+      TestClock.adjust("1 second").pipe(
+        Effect.andThen(syncTables([sizes({ span: "120 mm" })])),
+        Effect.andThen(asKept(draft)),
+      );
+    const meanwhile = yield* call({ milestone: "Start" });
+    expect(meanwhile.isError).toBe(true);
+    expect(meanwhile.content[0]?.text).toContain("synced or replaced while");
   }),
 );
 

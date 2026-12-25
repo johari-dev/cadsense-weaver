@@ -36,6 +36,8 @@ interface MilestoneShape {
   readonly milestone: CadMilestone;
   /** The draft it was, with its own revision. */
   readonly draft: CadDraft;
+  /** The thread's draft, from the same sync. */
+  readonly now: CadDraft;
   readonly shape: LatestShape | null;
   /** Why there is no shape. */
   readonly reason: string | null;
@@ -64,6 +66,7 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
     });
 
   const input = { threadId, milestoneId: milestone.milestoneId };
+  const { draft } = yield* mirror.milestoneDraft(input);
   // On its own, because parts of it cannot be interrupted, and a wait for it must be.
   const rebuilding = yield* Effect.forkDetach(rebuilds.rebuildMilestone(input));
   const result = yield* Fiber.join(rebuilding).pipe(
@@ -71,11 +74,22 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
     // Nobody can pick it up later, and the next one would wait for it.
     Effect.ensuring(Effect.forkDetach(Fiber.interrupt(rebuilding))),
   );
-  const { draft } = yield* mirror.milestoneDraft(input);
+  const now = yield* mirror.readDraft({ threadId });
+  // Then the shape, the milestone and the draft can each go by other tables.
+  if (now.manifest?.syncedAt !== draft.manifest?.syncedAt)
+    return {
+      milestone,
+      draft,
+      now,
+      shape: null,
+      reason:
+        "The part was synced or replaced while this computer rebuilt it. Look again to see it.",
+    };
   if (Option.isNone(result))
     return {
       milestone,
       draft,
+      now,
       shape: null,
       reason: "This computer needs too long to rebuild it for a picture.",
     };
@@ -84,27 +98,26 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
     return {
       milestone,
       draft,
+      now,
       shape: null,
       reason: reasonOf(draft, stop) ?? "It has no solid part.",
     };
   const shape = shapeFrom(draft, result.value, modelId);
-  // A milestone keeps no tables but those it changed a value in, and says nothing of the others.
-  const syncedAt = draft.manifest?.syncedAt;
-  const mayFollowNewer =
-    // The part's own variables are features, and those are the milestone's.
-    draft.variableTables.some((table) => table.variableStudioReference != null) &&
-    syncedAt !== undefined &&
-    syncedAt > milestone.savedAt;
-  const doubts = mayFollowNewer
-    ? [
-        "The part was synced after this milestone was saved. Sizes that follow Variable Studios are as of that sync, and can differ from then.",
-      ]
-    : [];
+  // It was saved with only those tables it changed a value in, if any. The part's own variables are features.
+  const usesStudios = draft.variableTables.some((table) => table.variableStudioReference != null);
+  const isSyncedSince = milestone.source?.microversionId !== draft.manifest?.source.microversionId;
+  const doubts =
+    usesStudios && isSyncedSince
+      ? [
+          "Values in Variable Studios that this milestone did not change are as of the last sync, which can be newer than the milestone.",
+        ]
+      : [];
   // Not looked up again: the panel can have had another one built since, but the id names the content,
   // and its file stays for a while.
   return {
     milestone,
     draft,
+    now,
     shape: { ...shape, doubts: [...shape.doubts, ...doubts] },
     reason: null,
   };

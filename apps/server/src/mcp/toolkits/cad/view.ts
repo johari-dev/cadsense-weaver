@@ -20,7 +20,7 @@ import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import { isAsAnswered } from "../../../cad/batch/sameFeatureJson.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
-import { diffFeatures } from "../../../cad/mirror/featureList.ts";
+import { diffFeatures, sameJson } from "../../../cad/mirror/featureList.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import { type LatestShape, latestShape, refusedEdits } from "../../../cad/pictures/latestShape.ts";
@@ -197,7 +197,7 @@ const shapeToShow = Effect.fn("CadView.shapeToShow")(function* (
     : shown(now, current, reasons);
 });
 
-/** What turned `before`, a milestone's draft, into `now`. Both have the same tables. */
+/** What turned `before`, a milestone's draft, into `now`. Both are from the same sync. */
 const linesSince = (before: CadDraft, now: CadDraft) => {
   const { workingFeatures: baseFeatures } = before;
   const valueIn = (draft: CadDraft, elementId: string, name: string) =>
@@ -220,9 +220,10 @@ const linesSince = (before: CadDraft, now: CadDraft) => {
   );
   const idsOf = (list: CadDraft["workingFeatures"], others: CadDraft["workingFeatures"]) =>
     list.map((one) => one.featureId).filter((id) => others.some((one) => one.featureId === id));
-  const isReordered =
-    idsOf(baseFeatures, now.workingFeatures).join() !==
-    idsOf(now.workingFeatures, baseFeatures).join();
+  const isReordered = !sameJson(
+    idsOf(baseFeatures, now.workingFeatures),
+    idsOf(now.workingFeatures, baseFeatures),
+  );
   return [
     ...linesFor(
       { ...now, baseFeatures, variableStudios },
@@ -238,9 +239,7 @@ const milestoneToShow = Effect.fn("CadView.milestoneToShow")(function* (
   threadId: ThreadId,
   name: string,
 ) {
-  const mirror = yield* CadMirror.CadMirror;
-  const { milestone: saved, draft, shape, reason } = yield* milestoneShape(threadId, name);
-  const now = yield* mirror.readDraft({ threadId });
+  const { milestone: saved, draft, now, shape, reason } = yield* milestoneShape(threadId, name);
   const changes = shape === null ? [] : linesSince(draft, now);
   const since =
     changes.length === 0
