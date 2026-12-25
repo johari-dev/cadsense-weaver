@@ -503,7 +503,7 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped),
   );
 
-  it("ends a worked-out edge at a corner, also where one face is on both sides of it", () => {
+  it("ends a worked-out edge at a corner, and draws each once, and none along a seam", () => {
     // A sheet of one face, 3 by 2, and a round one.
     const sheet = {
       positions: [0, 0, 0, 3, 0, 0, 3, 2, 0, 0, 2, 0],
@@ -515,13 +515,13 @@ it.layer(layerTest)("CadModels", (it) => {
       positions: [0, 0, 0, ...rim.flatMap((angle) => [Math.cos(angle), Math.sin(angle), 0])],
       indices: rim.flatMap((_, at) => [0, at + 1, ((at + 1) % steps) + 1]),
     };
-    const edgesOf = ({ positions, indices }: typeof sheet) => {
-      const faceEnds = [indices.length];
-      const { points, ends } = edgesFromFaces({ positions, indices, faceEnds });
-      return ends.map((end, at) => {
-        const start = at === 0 ? 0 : ends[at - 1]!;
+    const edgesOf = ({ positions, indices }: typeof sheet, ends: Array<number> = []) => {
+      const faceEnds = [...ends, indices.length];
+      const edges = edgesFromFaces({ positions, indices, faceEnds });
+      return edges.ends.map((end, at) => {
+        const start = at === 0 ? 0 : edges.ends[at - 1]!;
         return Array.from({ length: end - start }, (_, i) =>
-          points.slice((start + i) * 3, (start + i + 1) * 3),
+          edges.points.slice((start + i) * 3, (start + i + 1) * 3),
         );
       });
     };
@@ -531,6 +531,22 @@ it.layer(layerTest)("CadModels", (it) => {
     });
     expect(sides.toSorted((a, b) => a - b)).toEqual([2, 2, 3, 3]);
     expect(edgesOf(disc).map((points) => points.length)).toEqual([steps + 1]);
+    // A lid and the wall under it, around the origin. The wall's last points are its first ones again, but
+    // for the rounding of a sine, which gives -2.4e-16 where the first ones have 0. The lid's rim is the
+    // wall's upper one, a tenth of a nanometer off, as Onshape's numbers are.
+    const around = Array.from({ length: steps + 1 }, (_, at) => (at / steps) * 2 * Math.PI);
+    const wall = around.flatMap((angle) =>
+      [0, -1].flatMap((z) => [Math.cos(angle), Math.sin(angle), z]),
+    );
+    const ofWall = rim.flatMap((_, at) => [0, 1, 3, 0, 3, 2].map((corner) => at * 2 + corner));
+    const cup = {
+      positions: [...wall, ...disc.positions.map((value) => value + 1e-10)],
+      indices: [...ofWall, ...disc.indices.map((corner) => wall.length / 3 + corner)],
+    };
+    expect(edgesOf(cup, [ofWall.length]).map((points) => points.length)).toEqual([
+      steps + 1,
+      steps + 1,
+    ]);
   });
 
   it.effect("does not trust a shape that parts were missing from, or that nobody counted", () =>

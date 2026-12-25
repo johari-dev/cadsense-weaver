@@ -263,6 +263,44 @@ export function readEdges(path: string): Map<string, TessellatedEdges> {
   );
 }
 
+/** Points closer than this, in meters, are the same one. A float near 1 m is rounded to 6e-8. */
+const SAME = 1e-7;
+/** Far larger than `SAME`, so that nearly every point is well inside one cell. */
+const CELL = 1e-5;
+/**
+ * The first vertex at the same place, for each vertex. Onshape repeats a point for every face it is in,
+ * and along the seam of a round one, and rounds it anew each time.
+ */
+function joinedPoints(positions: ReadonlyArray<number>): Array<number> {
+  /** The points in or next to each cell. */
+  const cells = new Map<string, Array<number>>();
+  const cell = (value: number) => Math.floor(value / CELL);
+  const cellsNear = (value: number) => new Set([cell(value - SAME), cell(value + SAME)]);
+  return Array.from({ length: positions.length / 3 }, (_, vertex) => {
+    const x = positions[vertex * 3]!;
+    const y = positions[vertex * 3 + 1]!;
+    const z = positions[vertex * 3 + 2]!;
+    const known = cells
+      .get(`${cell(x)},${cell(y)},${cell(z)}`)
+      ?.find(
+        (other) =>
+          Math.abs(positions[other * 3]! - x) < SAME &&
+          Math.abs(positions[other * 3 + 1]! - y) < SAME &&
+          Math.abs(positions[other * 3 + 2]! - z) < SAME,
+      );
+    if (known !== undefined) return known;
+    for (const i of cellsNear(x))
+      for (const j of cellsNear(y))
+        for (const k of cellsNear(z)) {
+          const key = `${i},${j},${k}`;
+          const here = cells.get(key);
+          if (here) here.push(vertex);
+          else cells.set(key, [vertex]);
+        }
+    return vertex;
+  });
+}
+
 /** The cosine of 20 degrees. A curve turns less than that from one flat piece to the next. */
 const CORNER = 0.94;
 /**
@@ -275,15 +313,8 @@ export function edgesFromFaces({
   indices,
   faceEnds,
 }: Pick<TessellatedBody, "positions" | "indices" | "faceEnds">): TessellatedEdges {
-  // Onshape repeats a point for every face it is in, and along the seam of a round one.
   const count = positions.length / 3;
-  const firstAt = new Map<string, number>();
-  const pointOf = Array.from({ length: count }, (_, vertex) => {
-    const key = `${positions[vertex * 3]},${positions[vertex * 3 + 1]},${positions[vertex * 3 + 2]}`;
-    const known = firstAt.get(key);
-    if (known === undefined) firstAt.set(key, vertex);
-    return known ?? vertex;
-  });
+  const pointOf = joinedPoints(positions);
   /** A piece of an edge is known by its two points, the lower one first. */
   const pieceOf = (a: number, b: number) => Math.min(a, b) * count + Math.max(a, b);
   const endsOf = (piece: number) => [Math.floor(piece / count), piece % count] as const;
