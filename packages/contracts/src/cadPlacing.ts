@@ -23,7 +23,15 @@ export const CadPlaceablePart = Schema.Union([
    * Of the thread's open part, as its draft is now. Named by the feature that made it and its number among
    * that feature's bodies, because Onshape will call it something else than this computer does.
    */
-  Schema.TaggedStruct("draft", { madeBy: OnshapeFeatureId, nth: NonNegativeInt }),
+  Schema.TaggedStruct("draft", {
+    madeBy: OnshapeFeatureId,
+    nth: NonNegativeInt,
+    /**
+     * The draft's revision that its history began with, when this was placed. A merge gives new features other
+     * ids, and somebody may use an old one again, but never within one history.
+     */
+    since: NonNegativeInt,
+  }),
 ]);
 export type CadPlaceablePart = typeof CadPlaceablePart.Type;
 
@@ -62,6 +70,11 @@ export const CadPlacing = Schema.Struct({
   /** Goes up with every change, also with undo. Writers send the one they read. */
   revision: NonNegativeInt,
   parts: Schema.Array(CadPlacedPart),
+  /**
+   * In Onshape by now, where they were when they were sent. Somebody moved them here after that, to where
+   * these say, and only the user can still do it there. `take-back` removes the note.
+   */
+  movedTooLate: Schema.Array(CadPlacedPart),
   canUndo: Schema.Boolean,
   canRedo: Schema.Boolean,
 });

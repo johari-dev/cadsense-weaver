@@ -8,11 +8,15 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type CadApplyInput,
   type CadManifest,
   type CadBatch,
   CadBatchId,
   type CadBatchState,
   type CadDraft,
+  type CadPlaceablePart,
+  CadPlacedId,
+  type CadPlacedPart,
   CadRequestError,
   CadTargetNotEmptyError,
   OnshapeBlockedError,
@@ -21,9 +25,11 @@ import {
   OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
+  OnshapeMicroversionId,
   OnshapeSignedOutError,
   OnshapeUnavailableError,
   OnshapeUserId,
+  OnshapeVersionId,
   OnshapeVersionMismatchError,
   type OnshapeWorkspaceId,
   ThreadId,
@@ -45,12 +51,16 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
+import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
+import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
+import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
 import { referencesWithoutIds } from "./featureDiff.ts";
-import { withIdsFrom } from "../mirror/featureList.ts";
+import { sameJson, withIdsFrom } from "../mirror/featureList.ts";
+import type { Robot } from "./placing.ts";
 import { sameFeatureJson } from "./sameFeatureJson.ts";
 import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
@@ -58,9 +68,12 @@ import {
   isAskWhy,
   isAssemblyRead,
   isHistoryRead,
+  isInsert,
   isTableRead,
   isTableWrite,
+  type FakeCopy,
   type FakeRow,
+  rowsAt,
   isBarMove,
   isCreateBranch,
   isDeleteBranch,
@@ -227,6 +240,8 @@ const summary = (features: ReadonlyArray<OnshapeFeature>) =>
   );
 const describeState = (state: CadBatchState) => JSON.stringify(state);
 
+/** The tab of the first assembly in the stand-in. */
+const ROBOT = "0".padStart(24, "5");
 /** The tab of the Variable Studio in the tests that have one. */
 const SIZES = "b".repeat(24);
 const sizes: ReadonlyArray<FakeRow> = [
@@ -304,7 +319,10 @@ const startWorld = Effect.fn("startWorld")(function* (
   };
   /** The Part Studio the draft goes to. */
   let place: keyof typeof places = "here";
+  /** The revision that the draft's history began with. */
+  let historySince = 0;
   const importMain = (revision: number) => {
+    historySince = revision;
     const { onshape: target, documentId, elementId } = places[place];
     const main = target.main();
     const features = target.readMain();
@@ -339,6 +357,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       revision,
       operations: [],
       workingFilesProblem: null,
+      historySince,
     };
     return manifest;
   };
@@ -354,7 +373,116 @@ const startWorld = Effect.fn("startWorld")(function* (
     draft = { ...draft, workingFeatures, workingFilesProblem };
     return Effect.void;
   });
+  const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
+    call: (call) =>
+      Effect.suspend(() => {
+        if (isDead()) return Effect.never;
+        const isElsewhere = call.path.includes(places.elsewhere.documentId);
+        return (isElsewhere ? elsewhere : onshape).call(call);
+      }),
+    session: Stream.empty,
+  };
+  const on = {
+    documentId: OnshapeDocumentId.make(places.here.documentId),
+    workspaceId: onshape.mainId,
+    elementId: OnshapeElementId.make(ROBOT),
+  };
+  /** The parts placed on the robot, and what the draft and Onshape have for them. */
+  const placing = {
+    revision: 1,
+    parts: [] as ReadonlyArray<CadPlacedPart>,
+    /** The robot as of the last sync. */
+    robot: { sources: [], pieces: [] } as Robot,
+    robotAt: OnshapeMicroversionId.make("0".repeat(24)),
+    /** This computer could build all of the draft. */
+    isWhole: true,
+    /** Null for one body for each extrude, on both sides. */
+    here: null as ReadonlyArray<DraftBody> | null,
+    inOnshape: null as ReadonlyArray<DraftBody> | null,
+    syncs: 0,
+    movedTooLate: [] as ReadonlyArray<CadPlacedPart>,
+    /** New ids of features cannot be noted. */
+    isDiskFull: false,
+    newIds: [] as ReadonlyArray<NewId>,
+  };
+  const bodiesOf = (ids: ReadonlyArray<OnshapeFeatureId>, prefix = "") =>
+    ids.map((madeBy): DraftBody => ({
+      partId: `${prefix}${madeBy}`,
+      name: madeBy,
+      box: { min: [0, 0, 0], max: [1, 1, 1] },
+      part: { _tag: "draft", madeBy, nth: 0, since: historySince },
+    }));
+  const isExtrude = ({ featureType }: OnshapeFeature) => featureType === "extrude";
   const layerWorld = CadBatches.layer.pipe(
+    Layer.provide(
+      Layer.succeed(CadPlacedSends.CadPlacedSends)({
+        take: ({ revision, draftRevision }) =>
+          Effect.suspend(() => {
+            const { parts, robot, here } = placing;
+            if (draftRevision !== draft.revision)
+              return Effect.fail(new CadRequestError({ reason: "draft-changed" }));
+            if (revision !== placing.revision)
+              return Effect.fail(new CadRequestError({ reason: "places-changed" }));
+            const extrudes = draft.workingFeatures.filter(isExtrude);
+            const own = bodiesOf(
+              extrudes.map(({ featureId }) => featureId),
+              "here ",
+            );
+            const fromOnshape = new Set(draft.baseFeatures.map(({ featureId }) => featureId));
+            const inDraft = parts.flatMap((one) => {
+              const { part } = one;
+              if (part._tag === "known") return [one];
+              const now = asInDraft(part, { since: historySince, fromOnshape }, placing.newIds);
+              const isMade = (here ?? own).some((body) => sameJson(body.part, now));
+              return now && isMade ? [{ ...one, part: now }] : [];
+            });
+            if (inDraft.length < parts.length)
+              return Effect.fail(new CadRequestError({ reason: "placed-part-gone" }));
+            return Effect.succeed({
+              assembly: "Robot",
+              parts: inDraft,
+              robot,
+              robotAt: placing.robotAt,
+              isWhole: placing.isWhole,
+              bodies: here ?? own,
+            });
+          }),
+        rename: ({ newIds }) =>
+          Effect.suspend(() => {
+            if (placing.isDiskFull)
+              return Effect.fail(new CadRequestError({ reason: "storage-failed" }));
+            placing.newIds = [...placing.newIds, ...newIds];
+            return Effect.void;
+          }),
+        areAsTaken: ({ parts }) =>
+          Effect.sync(() =>
+            // A restart reads them from the disk.
+            parts.every(({ placedId, place }) =>
+              placing.parts.some((now) => now.placedId === placedId && sameJson(now.place, place)),
+            ),
+          ),
+        bodiesIn: ({ buildOrder }) =>
+          Effect.sync(() => {
+            const extrudes = onshape
+              .branches()
+              .flatMap(({ studio }) => studio.features.filter(isExtrude));
+            const isKnown = new Set(extrudes.map(({ featureId }) => featureId));
+            return placing.inOnshape ?? bodiesOf(buildOrder.filter((id) => isKnown.has(id)));
+          }),
+        refresh: () => Effect.sync(() => void (placing.syncs += 1)),
+        settle: ({ sent }) =>
+          Effect.sync(() => {
+            const isSent = (one: CadPlacedPart) =>
+              sent.some(({ placedId }) => placedId === one.placedId);
+            const isAsSent = (one: CadPlacedPart) =>
+              sent.some((other) => sameJson(other.place, one.place));
+            const moved = placing.parts.filter((one) => isSent(one) && !isAsSent(one));
+            placing.movedTooLate = [...placing.movedTooLate, ...moved];
+            placing.parts = placing.parts.filter((one) => !isSent(one));
+            placing.syncs += 1;
+          }),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
         sketchText: () => Effect.succeed(null),
@@ -422,6 +550,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             return Effect.succeed({
               source,
               microversionId,
+              modelId: "what Onshape rebuilt",
               url: "",
               details: { _tag: "none" },
             } as never);
@@ -445,18 +574,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
       }),
     ),
-    Layer.provide(
-      Layer.succeed(OnshapeBridge.OnshapeBridge)({
-        call: (call) =>
-          Effect.suspend(() => {
-            if (isDead()) return Effect.never;
-            const isElsewhere = call.path.includes(places.elsewhere.documentId);
-            const answered = (isElsewhere ? elsewhere : onshape).call(call);
-            return answered;
-          }),
-        session: Stream.empty,
-      }),
-    ),
+    Layer.provide(Layer.succeed(OnshapeBridge.OnshapeBridge)(bridge)),
     Layer.provide(Layer.succeed(ServerConfig.ServerConfig)(config)),
     Layer.provide(layerDyingFileSystem),
   );
@@ -519,6 +637,37 @@ const startWorld = Effect.fn("startWorld")(function* (
     settled,
     landed,
     draft: () => draft,
+    placing,
+
+    /** Puts parts on the robot, as the user sees it after a sync. */
+    place: Effect.fn("place")(function* (...parts: ReadonlyArray<CadPlacedPart>) {
+      const { workspaceId, ...tab } = on;
+      const robot = yield* readPieces({ bridge, accountId, tab: { ...tab, workspaceId } });
+      placing.robot = robot;
+      placing.robotAt = robot.microversionId;
+      const news = parts.map((one) =>
+        one.part._tag === "draft"
+          ? { ...one, part: { ...one.part, since: historySince } }
+          : one.part.source.versionId !== null
+            ? one
+            : {
+                ...one,
+                part: {
+                  ...one.part,
+                  source: { ...one.part.source, microversionId: robot.microversionId },
+                },
+              },
+      );
+      placing.parts = [...placing.parts, ...news];
+      placing.revision += 1;
+    }),
+    /** The copies on the robot in main that somebody placed, by the part, with how far along X they are. */
+    robotInMain: () =>
+      (onshape.main().robots[ROBOT] ?? []).map(({ partId, transform }) =>
+        typeof transform === "function"
+          ? partId
+          : `${partId} at ${Math.round(transform[3]! * 1000)}`,
+      ),
     change: (change: Change) => {
       draft = {
         ...draft,
@@ -629,8 +778,16 @@ const startWorld = Effect.fn("startWorld")(function* (
     apply: Effect.suspend(() => {
       click("Apply");
       ahead += 60_000;
-      return batches().apply({ threadId, revision: draft.revision });
+      const { parts, revision } = placing;
+      return batches().apply({
+        threadId,
+        revision: draft.revision,
+        ...(parts.length > 0 && { placing: { on, revision } }),
+      });
     }),
+    on,
+    applyWith: (placing: CadApplyInput["placing"]) =>
+      batches().apply({ threadId, revision: draft.revision, ...(placing && { placing }) }),
     applyAtOnce: Effect.suspend(() => {
       click("Apply");
       return batches().apply({ threadId, revision: draft.revision });
@@ -9494,6 +9651,995 @@ for (const isNew of [true, false]) {
       }),
     partBefore,
     everythingRebuilds,
+  );
+}
+
+// Parts placed on the robot. The failures (B1 to B16) are in the lane's list for sending them.
+
+const BOUGHT = { documentId: "7".repeat(24), elementId: "6".repeat(24), versionId: "8".repeat(24) };
+const extrudeOf = OnshapeFeatureId.make("new-brace");
+const ofDraft = { _tag: "draft", madeBy: extrudeOf, nth: 0, since: 0 } satisfies CadPlaceablePart;
+const known = (
+  partId: string,
+  source: { documentId: string; elementId: string; versionId?: string } = {
+    documentId: "d".repeat(24),
+    elementId: "e".repeat(24),
+  },
+) =>
+  ({
+    _tag: "known",
+    partId,
+    source: {
+      documentId: OnshapeDocumentId.make(source.documentId),
+      elementId: OnshapeElementId.make(source.elementId),
+      microversionId: OnshapeMicroversionId.make("1".repeat(24)),
+      versionId: source.versionId === undefined ? null : OnshapeVersionId.make(source.versionId),
+      configuration: "default",
+    },
+  }) satisfies CadPlaceablePart;
+/** Column by column, turned a quarter about Z, so that a place read the wrong way round shows. */
+const placedAt = (name: string, part: CadPlaceablePart, x: number): CadPlacedPart => ({
+  placedId: CadPlacedId.make(`placed-${name}`),
+  part,
+  name,
+  place: [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, x, 0, 0, 1],
+  placedBy: "agent",
+});
+const turnedAt = (x: number) => [0, -1, 0, x, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const copyOf = (id: string, partId: string, x: number): FakeCopy => ({
+  id,
+  name: `${id} <1>`,
+  partId,
+  transform: rowsAt(x),
+});
+const addBrace = addLast(extrude("new-brace", "Brace", "Sketch", "8 mm"));
+
+/** A robot with two pieces, and the draft adds the brace. */
+const placing = <E>(
+  title: string,
+  run: (world: World) => Effect.Effect<void, E, Scope.Scope>,
+  robot: ReadonlyArray<FakeCopy> = [copyOf("Base", "Extrude/1+0", 0), copyOf("Wheel", "Boss", 0.1)],
+) =>
+  scenario(
+    `placing: ${title}`,
+    (world) =>
+      Effect.gen(function* () {
+        yield* run(world);
+        const { onshape } = world;
+        // B14
+        const inserts = onshape.calls.filter(isInsert);
+        assert.isFalse(inserts.some(({ path }) => path.includes(onshape.mainId)));
+        // P2: whatever happened, no part of the robot is there twice.
+        const inMain = world.robotInMain();
+        assert.strictEqual(new Set(inMain).size, inMain.length, inMain.join(", "));
+      }),
+    undefined,
+    (onshape) => {
+      onshape.addAssembly({ name: "Robot", copies: [] });
+      onshape.editRobot(onshape.mainId, ROBOT, () => robot);
+    },
+  );
+const untouched = ["Extrude/1+0 at 0", "Boss at 100"];
+const twoBraces = [placedAt("Left", ofDraft, 0.2), placedAt("Right", ofDraft, 0.3)];
+const placedIn = (state: CadBatchState) => {
+  if (state._tag !== "ready-to-merge") assert.fail(describeState(state));
+  return state.placed;
+};
+/** Onshape's own id for the brace on the branch, once it is there. */
+const braceIn = ({ onshape }: World) =>
+  onshape.main().studio.features.find(({ name }) => name === "Brace")!.featureId;
+const stopReason = (state: CadBatchState) =>
+  state._tag === "failed" && state.failure._tag === "stopped" ? state.failure.reason : state;
+
+placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part they need", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addBrace);
+    yield* world.place(
+      ...twoBraces,
+      placedAt("Spare wheel", known("Boss"), 0.4),
+      placedAt("Motor", known("JHD", BOUGHT), 0.5),
+    );
+    yield* world.apply;
+    const ready = yield* world.settled;
+    const nothing = { changedSinceSync: [], alsoChanged: [], maybeDifferent: [] };
+    // The draft is of the Part Studio that the wheel is from, and may change it.
+    const maybeDifferent = ["Spare wheel"];
+    assert.deepEqual(placedIn(ready.state), { count: 4, others: 2, ...nothing, maybeDifferent });
+    assert.deepEqual(world.robotInMain(), untouched);
+    const own = { documentId: "d".repeat(24), elementId: "e".repeat(24) };
+    const whole = { isAssembly: false, isWholePartStudio: false };
+    const brace = onshape.branches()[0]!.studio.features.at(-1)!.featureId;
+    const [insert, ...others] = onshape.calls.filter(isInsert);
+    assert.deepEqual(others, []);
+    assert.deepEqual("body" in insert! && insert.body, {
+      transformGroups: [
+        { instances: [{ ...own, partId: brace, ...whole }], transform: turnedAt(0.2) },
+        { instances: [{ ...own, partId: brace, ...whole }], transform: turnedAt(0.3) },
+        { instances: [{ ...own, partId: "Boss", ...whole }], transform: turnedAt(0.4) },
+        { instances: [{ ...BOUGHT, partId: "JHD", ...whole }], transform: turnedAt(0.5) },
+      ],
+    });
+    assert.strictEqual(world.placing.parts.length, 4);
+
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    yield* world.refreshed;
+    assert.deepEqual(world.robotInMain(), [
+      ...untouched,
+      `${braceIn(world)} at 200`,
+      `${braceIn(world)} at 300`,
+      "Boss at 400",
+      "JHD at 500",
+    ]);
+    assert.deepEqual(world.placing.parts, []);
+    assert.deepEqual(onshape.branches(), []);
+  }),
+);
+
+placing("B13 places alone are enough to send, and without any nothing is", (world) =>
+  Effect.gen(function* () {
+    assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
+    const empty = { on: world.on, revision: world.placing.revision };
+    assert.strictEqual(yield* reasonOf(world.applyWith(empty)), "nothing-to-apply");
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+
+    // The next one goes in just the same.
+    yield* world.place(placedAt("Spare wheel 2", known("Boss"), 0.6));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400", "Boss at 600"]);
+  }),
+);
+
+placing("B13 without placed parts, nobody looks at the robot for them", (world) =>
+  Effect.gen(function* () {
+    world.change(addBrace);
+    yield* world.apply;
+    const { state, plan } = yield* world.settled;
+    assert.isUndefined(placedIn(state));
+    assert.notProperty(plan, "placed");
+    // One for the check of lost parts, which every send has.
+    assert.strictEqual(world.onshape.calls.filter(isAssemblyRead).length, 1);
+  }),
+);
+
+placing("B16 P9 the wrong robot or an old list is refused before anything is sent", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    const before = world.onshape.calls.length;
+    const { revision } = world.placing;
+    const { on } = world;
+    const documentId = OnshapeDocumentId.make("9".repeat(24));
+    const otherDocument = { on: { ...on, documentId }, revision };
+    assert.strictEqual(yield* reasonOf(world.applyWith(otherDocument)), "assembly-elsewhere");
+    const old = { on, revision: revision - 1 };
+    assert.strictEqual(yield* reasonOf(world.applyWith(old)), "places-changed");
+    assert.strictEqual(world.onshape.calls.length, before);
+  }),
+);
+
+for (const [how, interference] of [
+  ["never arrives", { lose: "request" }],
+  ["is lost after it took effect", { lose: "answer" }],
+  ["arrives twice", { twice: true }],
+] as const) {
+  placing(`B2 P2 the insert ${how}, and every part is in main once`, (world) =>
+    Effect.gen(function* () {
+      world.change(addBrace);
+      yield* world.place(...twoBraces);
+      world.onshape.interfere({ on: isInsert, ...interference });
+      yield* world.apply;
+      assert.notStrictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      assert.deepEqual(world.robotInMain(), untouched);
+      const { state } = yield* world.settled;
+      if (state._tag === "interrupted") {
+        yield* world.apply;
+        const ready = yield* world.settled;
+        // The first branch may hold them twice by now, so it was left alone.
+        assert.strictEqual(ready.replacedBranchIds.length, 1);
+      } else {
+        // Somebody else's work, as far as Weaver can tell.
+        assert.strictEqual(stopReason(state), "branch-changed");
+        yield* world.discard;
+        yield* world.apply;
+        yield* world.settled;
+      }
+      yield* world.merge;
+      yield* world.landed;
+      const brace = braceIn(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 200`, `${brace} at 300`]);
+    }),
+  );
+}
+
+const PLACING_SAVES = 17;
+for (let nth = 1; nth <= PLACING_SAVES; nth += 1) {
+  placing(`B2 B8 Weaver dies right after save ${nth} of ${PLACING_SAVES}`, (world) =>
+    Effect.gen(function* () {
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      const died = yield* world.dieAfterSave(nth);
+      const drive = Effect.gen(function* () {
+        yield* world.apply;
+        yield* world.settled;
+        yield* world.merge;
+        return yield* Effect.never;
+      });
+      yield* Effect.raceFirst(died, drive);
+      yield* world.restart;
+      yield* finish(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+      assert.deepEqual(world.placing.parts, []);
+    }),
+  );
+}
+placing("the saves that the scenarios above cut off are all there are", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    yield* applyAndMerge(world);
+    assert.strictEqual(world.saves(), PLACING_SAVES);
+  }),
+);
+
+for (const [when, before] of [
+  ["right before the insert", true],
+  ["right after it", false],
+] as const) {
+  placing(`B3 somebody works on the branch ${when}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      const act = Effect.sync(() => onshape.editElsewhere(onshape.branches()[0]!.id));
+      onshape.interfere({ on: isInsert, ...(before ? { before: act } : { after: act }) });
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    }),
+  );
+}
+
+for (const [what, warp] of [
+  [
+    "moves the new part",
+    (copies) => [...copies.slice(0, -1), { ...copies.at(-1)!, transform: rowsAt(9) }],
+  ],
+  [
+    "takes another part",
+    (copies) => [...copies.slice(0, -1), { ...copies.at(-1)!, partId: "Extrude/1+0" }],
+  ],
+  ["leaves the new part out", (copies) => copies.slice(0, -1)],
+  ["adds one more", (copies) => [...copies, copyOf("Extra", "Boss", 7)]],
+  [
+    "moves what was there",
+    (copies) => [{ ...copies[0]!, transform: rowsAt(5) }, ...copies.slice(1)],
+  ],
+  ["loses what was there", (copies) => copies.slice(1)],
+] satisfies ReadonlyArray<
+  readonly [string, (copies: ReadonlyArray<FakeCopy>) => ReadonlyArray<FakeCopy>]
+>) {
+  placing(`B4 P5 P6 Onshape answers 200 and ${what}, which is never offered for merge`, (world) =>
+    Effect.gen(function* () {
+      world.onshape.warpInserts(warp);
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "unexpected-result");
+      yield* world.discard;
+      assert.strictEqual(world.placing.parts.length, 1);
+    }),
+  );
+}
+
+const body = (partId: string, madeBy: string | null, nth: number, from: number): DraftBody => ({
+  partId,
+  name: partId,
+  box: { min: [from, 0, 0], max: [from + 0.05, 0.01, 0.01] },
+  part:
+    madeBy === null
+      ? null
+      : { _tag: "draft", madeBy: OnshapeFeatureId.make(madeBy), nth, since: 2 },
+});
+placing("B5 a part that came out in another size than on screen is named on the card", (world) =>
+  Effect.gen(function* () {
+    // Such as an edit that this computer cannot build, so the robot shows it as of the last sync.
+    world.placing.here = [body("here", "Boss", 0, 0)];
+    const longer = body("Boss", "Boss", 0, 0);
+    world.placing.inOnshape = [{ ...longer, box: { min: [0, 0, 0], max: [0.1, 0.01, 0.01] } }];
+    const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Boss") };
+    yield* world.place(
+      placedAt("Long spacer", part, 0.4),
+      placedAt("Spare base", known("Extrude/1+0"), 0.5),
+    );
+    yield* world.apply;
+    assert.deepEqual(placedIn((yield* world.settled).state)?.maybeDifferent, ["Long spacer"]);
+  }),
+);
+
+placing("B5 what a teammate may have reshaped since the sync is on the card", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Extrude/1+0") };
+    yield* world.place(
+      placedAt("Plate", part, 0.4),
+      placedAt("Spare wheel", known("Boss"), 0.5),
+      placedAt("Motor", known("JHD", BOUGHT), 0.6),
+    );
+    // A shape can change without any piece of the robot moving, such as by a hole.
+    onshape.edit(onshape.mainId, "makes the boss longer", setValue("Boss", "depth", "9 mm"));
+    yield* world.apply;
+    const placed = placedIn((yield* world.settled).state);
+    assert.deepEqual(placed?.changedSinceSync, []);
+    assert.deepEqual(placed?.maybeDifferent, ["Plate", "Spare wheel"]);
+    assert.strictEqual(world.placing.syncs, 1);
+  }),
+);
+
+placing(
+  "B5 a copy that was placed before main changed is on the card, also after a sync",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.5));
+      // By then the robot has no other part from there, whose new shape the copy could be drawn in.
+      onshape.edit(onshape.mainId, "makes the boss longer", setValue("Boss", "depth", "9 mm"));
+      onshape.editRobot(onshape.mainId, ROBOT, () => []);
+      world.sync();
+      yield* world.place();
+      yield* world.apply;
+      const placed = placedIn((yield* world.settled).state);
+      assert.deepEqual(placed?.changedSinceSync, []);
+      assert.deepEqual(placed?.maybeDifferent, ["Spare wheel"]);
+    }),
+);
+
+for (const [title, prepare, expected] of [
+  ["a draft that is built here is as drawn", () => undefined, []],
+  [
+    "one that is not is named, also when its size is the same",
+    (world) => (world.placing.isWhole = false),
+    ["Brace"],
+  ],
+  [
+    "a copy of a part that this very send changes is named",
+    (world) => world.change(setValue("Boss", "depth", "9 mm")),
+    ["Spare wheel"],
+  ],
+] satisfies ReadonlyArray<readonly [string, (world: World) => void, ReadonlyArray<string>]>) {
+  placing(`B5 what the robot cannot show for sure is on the card: ${title}`, (world) =>
+    Effect.gen(function* () {
+      const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Extrude/1+0") };
+      prepare(world);
+      yield* world.place(
+        placedAt("Brace", part, 0.4),
+        placedAt("Spare wheel", known("Boss"), 0.5),
+        placedAt("Motor", known("JHD", BOUGHT), 0.6),
+      );
+      yield* world.apply;
+      assert.deepEqual(placedIn((yield* world.settled).state)?.maybeDifferent, expected);
+      assert.strictEqual(world.placing.syncs, 0);
+    }),
+  );
+}
+
+for (const [title, here, inOnshape, expected] of [
+  // Somebody replaced the feature in Onshape by another one, which also makes one body.
+  ["is of another feature", ["Boss", 0], ["Extrude/1+0", 0], "placed-part-gone"],
+  ["has another size, and no feature is known", ["Boss", 0], [null, 0.2], "placed-part-unclear"],
+  // Such as a plate with other holes in it.
+  ["has the same size, and no feature is known", ["Boss", 0], [null, 0], "placed-part-unclear"],
+] as const) {
+  placing(`B5 P12 the only body ${title}`, (world) =>
+    Effect.gen(function* () {
+      world.placing.here = [body("here", here[0], 0, here[1])];
+      world.placing.inOnshape = [body("Boss", inOnshape[0], 0, inOnshape[1])];
+      const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Boss") };
+      yield* world.place(placedAt("Spare", part, 0.4));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.strictEqual(stopReason(state), expected);
+      assert.isFalse(world.onshape.calls.some(isInsert));
+    }),
+  );
+}
+
+/** `Boss` makes two bodies here, one at the start and one 100 mm along X. */
+const twoHere = [body("first", "Boss", 0, 0), body("second", "Boss", 1, 0.1)];
+for (const [title, inOnshape, expected] of [
+  // Not exactly where it is here, because Onshape draws round sides in other steps.
+  [
+    "are numbered the other way round",
+    [body("Extrude/1+0", "Boss", 0, 0.1003), body("Boss", "Boss", 1, 0)],
+    "Extrude/1+0",
+  ],
+  [
+    "are too close to tell apart",
+    [body("Boss", "Boss", 0, 0.1001), body("Extrude/1+0", "Boss", 1, 0.0999)],
+    "placed-part-unclear",
+  ],
+  ["are three in Onshape", [...twoHere, body("Boss", "Boss", 2, 0.3)], "placed-part-unclear"],
+  [
+    "have no known feature in Onshape",
+    [body("Boss", null, 0, 0.1), body("x", null, 0, 0)],
+    "placed-part-unclear",
+  ],
+  [
+    "are of another feature in Onshape",
+    [body("Boss", "Extrude/1+0", 0, 0.1)].concat(body("x", "Extrude/1+0", 1, 0)),
+    "placed-part-gone",
+  ],
+] as const) {
+  placing(`B5 P12 two bodies of one feature ${title}`, (world) =>
+    Effect.gen(function* () {
+      world.placing.here = twoHere;
+      world.placing.inOnshape = inOnshape;
+      const part = { ...ofDraft, madeBy: OnshapeFeatureId.make("Boss"), nth: 1 };
+      yield* world.place(placedAt("Second", part, 0.4));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      if (expected !== "Extrude/1+0") {
+        assert.strictEqual(stopReason(state), expected);
+        assert.isFalse(world.onshape.calls.some(isInsert));
+        return;
+      }
+      placedIn(state);
+      yield* world.merge;
+      yield* world.landed;
+      assert.deepEqual(world.robotInMain(), [...untouched, `${expected} at 400`]);
+    }),
+  );
+}
+
+placing(
+  "B5 two bodies that are nearly the same here are never both the same one in Onshape",
+  (world) =>
+    Effect.gen(function* () {
+      world.placing.here = [body("a", "Boss", 0, 0.1), body("b", "Boss", 1, 0.1008)];
+      world.placing.inOnshape = [
+        body("Boss", "Boss", 0, 0.1002),
+        body("Extrude/1+0", "Boss", 1, 0.3),
+      ];
+      const madeBy = OnshapeFeatureId.make("Boss");
+      yield* world.place(
+        placedAt("First", { ...ofDraft, madeBy }, 0.4),
+        placedAt("Second", { ...ofDraft, madeBy, nth: 1 }, 0.5),
+      );
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "placed-part-unclear");
+      assert.isFalse(world.onshape.calls.some(isInsert));
+    }),
+);
+
+placing("P2 the same part twice at the same place is never sent", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(
+      placedAt("Spare wheel", known("Boss"), 0.4),
+      placedAt("Spare wheel again", known("Boss"), 0.4),
+    );
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(stopReason(state), "placed-twice");
+    assert.include(describeState(state), "Spare wheel again");
+    assert.isFalse(world.onshape.calls.some(isInsert));
+  }),
+);
+
+/** The insert's answer is lost, and both parts get into main by somebody's own merge, who then does this. */
+const landUnheard = Effect.fn("landUnheard")(function* (
+  world: World,
+  meddle: (copy: FakeCopy) => FakeCopy,
+) {
+  const { onshape } = world;
+  yield* world.place(
+    placedAt("Spare wheel", known("Boss"), 0.4),
+    placedAt("Spare base", known("Extrude/1+0"), 0.5),
+  );
+  onshape.interfere({ on: isInsert, lose: "answer" });
+  yield* world.apply;
+  assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+  onshape.mergeByHand(onshape.branches()[0]!.id);
+  onshape.editRobot(onshape.mainId, ROBOT, (copies) =>
+    copies.map((one, at) => (at < 2 ? one : meddle(one))),
+  );
+});
+const moveIt = (one: FakeCopy) => ({ ...one, transform: rowsAt(one.partId === "Boss" ? 3 : 4) });
+
+for (const [title, meddle] of [
+  ["moves the parts", moveIt],
+  ["switches them off", (one) => ({ ...one, suppressed: true })],
+] satisfies ReadonlyArray<readonly [string, (copy: FakeCopy) => FakeCopy]>) {
+  placing(`B6 the insert's answer is lost, and somebody merges that branch and ${title}`, (world) =>
+    Effect.gen(function* () {
+      yield* landUnheard(world, meddle);
+      const landed = world.robotInMain();
+      assert.strictEqual(landed.length, 4);
+      const { parts } = world.placing;
+      const asks = Effect.fn("asks")(function* (names: string) {
+        yield* world.apply;
+        const { state } = yield* world.settled;
+        assert.strictEqual(stopReason(state), "maybe-placed");
+        // All of them are named, because the user answers for all of them.
+        assert.include(describeState(state), names);
+        assert.deepEqual(world.robotInMain(), landed);
+        yield* world.discard;
+      });
+      yield* asks("Spare wheel, Spare base");
+
+      // They are the user's own, who takes them back. Undo brings one of them here again.
+      world.placing.parts = [];
+      world.placing.revision += 1;
+      yield* world.restart;
+      world.placing.parts = [parts[0]!];
+      world.placing.revision += 1;
+      yield* asks("Spare wheel");
+      world.placing.parts = [];
+      yield* world.place(placedAt("One more", known("Boss"), 0.6));
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.robotInMain(), [...landed, "Boss at 600"]);
+    }),
+  );
+}
+
+const askAgain = Effect.fn("askAgain")(function* (world: World) {
+  yield* world.apply;
+  assert.strictEqual(stopReason((yield* world.settled).state), "maybe-placed");
+  yield* world.discard;
+});
+
+placing(
+  "B6 it was a teammate's part, and an answer about it says nothing about the next one",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      const add = (copy: FakeCopy) =>
+        onshape.editRobot(onshape.mainId, ROBOT, (copies) => [...copies, copy]);
+      onshape.interfere({ on: isInsert, lose: "request" });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      add(copyOf("Theirs", "Boss", 2));
+      yield* askAgain(world);
+
+      // The user knows that it is not theirs. Now this insert lands, and its answer is lost as well.
+      onshape.interfere({ on: isInsert, lose: "answer" });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      onshape.mergeByHand(onshape.branches()[0]!.id);
+      onshape.editRobot(onshape.mainId, ROBOT, (copies) => [
+        ...copies.slice(0, -1),
+        { ...copies.at(-1)!, transform: rowsAt(3) },
+      ]);
+      yield* askAgain(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 2000", "Boss at 3000"]);
+
+      // This one is a teammate's too, as far as the user knows. So it goes in.
+      yield* applyAndMerge(world);
+      assert.include(world.robotInMain(), "Boss at 400");
+      assert.deepEqual(world.placing.parts, []);
+    }),
+);
+
+placing("B6 an answer to the second try says nothing about the first one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    onshape.interfere({ on: isInsert, lose: "answer" });
+    yield* world.apply;
+    yield* world.settled;
+    const first = onshape.branches()[0]!.id;
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    // Now somebody merges the first one after all, and moves the part.
+    onshape.mergeByHand(first);
+    onshape.editRobot(onshape.mainId, ROBOT, (copies) => [
+      ...copies.slice(0, -1),
+      { ...copies.at(-1)!, transform: rowsAt(3) },
+    ]);
+    yield* world.merge;
+    assert.strictEqual(stopReason((yield* world.settled).state), "maybe-placed");
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 3000"]);
+  }),
+);
+
+const ASKING_SAVES = 7;
+for (let nth = 1; nth <= ASKING_SAVES; nth += 1) {
+  placing(`B6 Weaver dies right after save ${nth} of ${ASKING_SAVES} before it asks`, (world) =>
+    Effect.gen(function* () {
+      yield* landUnheard(world, moveIt);
+      const died = yield* world.dieAfterSave(nth);
+      yield* Effect.raceFirst(died, Effect.andThen(world.apply, Effect.never));
+      yield* world.restart;
+      if ((yield* world.settled).state._tag === "interrupted") yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "maybe-placed");
+      assert.strictEqual(world.robotInMain().length, 4);
+    }),
+  );
+}
+placing("B6 the saves before Weaver asks are all there are", (world) =>
+  Effect.gen(function* () {
+    yield* landUnheard(world, moveIt);
+    const before = world.saves();
+    yield* world.apply;
+    yield* world.settled;
+    assert.strictEqual(world.saves() - before, ASKING_SAVES);
+  }),
+);
+
+placing(
+  "B8 Weaver dies right after the merge, and the user only syncs and clears the branch away",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addBrace);
+      yield* world.place(placedAt("Left", ofDraft, 0.2));
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.place(placedAt("Right", ofDraft, 0.3));
+      const reached = yield* Deferred.make<void>();
+      const { mainId } = world.onshape;
+      world.onshape.interfere({
+        on: (call) => isListRead(call) && call.path.includes(mainId),
+        before: Deferred.succeed(reached, undefined).pipe(Effect.andThen(never)),
+      });
+      yield* world.merge;
+      yield* Deferred.await(reached);
+      yield* world.restart;
+      assert.strictEqual((yield* world.read)!.state._tag, "merged-unverified");
+      world.sync();
+      yield* world.discard;
+      yield* world.apply;
+      // The first one is known to be there, and only then does the other one go.
+      assert.strictEqual(stopReason((yield* world.settled).state), "already-placed");
+      yield* world.discard;
+      yield* applyAndMerge(world);
+      const brace = braceIn(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 200`, `${brace} at 300`]);
+    }),
+);
+
+placing(
+  "B8 the insert never arrives, somebody merges the branch as it is, and the user only syncs",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addBrace);
+      yield* world.place(...twoBraces);
+      onshape.interfere({ on: isInsert, lose: "request" });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      onshape.mergeByHand(onshape.branches()[0]!.id);
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+      world.sync();
+      yield* world.discard;
+      yield* applyAndMerge(world);
+      const brace = braceIn(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 200`, `${brace} at 300`]);
+    }),
+);
+
+placing(
+  "B13 a new id that cannot be noted stops no send, and is noted with the next one",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addBrace);
+      world.placing.isDiskFull = true;
+      yield* world.apply;
+      yield* world.settled;
+      // Placed later, so this send knows nothing of it.
+      yield* world.place(placedAt("Left", ofDraft, 0.2));
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      // One more send of features only, and still nothing can be noted.
+      world.change(setValue("Boss", "depth", "9 mm"));
+      const { parts } = world.placing;
+      world.placing.parts = [];
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.placing.newIds, []);
+      world.placing.parts = parts;
+      world.placing.isDiskFull = false;
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${braceIn(world)} at 200`]);
+    }),
+);
+
+placing(
+  "B8 a copy of the new part that was placed after the send goes in with the next one",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addBrace);
+      yield* world.place(placedAt("Left", ofDraft, 0.2));
+      yield* world.apply;
+      yield* world.settled;
+      // Onshape calls the feature something else, and the draft does so after the merge.
+      yield* world.place(placedAt("Right", ofDraft, 0.3));
+      yield* world.merge;
+      yield* world.landed;
+      yield* world.refreshed;
+      assert.deepEqual(
+        world.placing.parts.map(({ name }) => name),
+        ["Right"],
+      );
+      yield* applyAndMerge(world);
+      const brace = braceIn(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 200`, `${brace} at 300`]);
+    }),
+);
+
+placing("B6 the merge arrives twice when only places were sent", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    yield* world.apply;
+    yield* world.settled;
+    world.onshape.interfere({ on: isMerge, twice: true });
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+    assert.deepEqual(world.placing.parts, []);
+  }),
+);
+
+for (const how of [
+  "lands",
+  "is lost after it landed",
+  "arrives late",
+  "is made by hand",
+] as const) {
+  placing(`B7 a part is moved here before anybody knows of the merge, which ${how}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const moved = placedAt("Spare wheel", known("Boss"), 0.7);
+      const move = () => void (world.placing.parts = [moved]);
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      yield* world.apply;
+      const { branchWorkspaceId } = yield* world.settled;
+      if (how === "is made by hand") {
+        onshape.mergeByHand(branchWorkspaceId!);
+        move();
+        // What the user sees is not what this would merge.
+        assert.strictEqual(yield* reasonOf(world.merge), "places-changed");
+        yield* world.discard;
+      } else {
+        let sent: OnshapeCall | undefined;
+        onshape.interfere({
+          on: isMerge,
+          before: Effect.sync(() => {
+            sent = onshape.calls.at(-1);
+            move();
+          }),
+          ...(how === "is lost after it landed" && { lose: "answer" }),
+          ...(how === "arrives late" && { lose: "request" }),
+        });
+        yield* world.merge;
+        yield* world.settled;
+        if (how !== "lands") {
+          yield* world.restart;
+          yield* world.merge;
+        }
+        if (how === "arrives late") {
+          assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+          onshape.arriveLate(sent!);
+          yield* world.discard;
+        }
+      }
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      // It went in where it was sent. The user hears that the move did not, and it is not sent again.
+      assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+      assert.deepEqual(world.placing.parts, []);
+      assert.deepEqual(world.placing.movedTooLate, [moved]);
+    }),
+  );
+}
+
+placing("B6 P3 the user merges by hand in Onshape, and then clicks Merge as well", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    yield* world.apply;
+    const { branchWorkspaceId } = yield* world.settled;
+    onshape.mergeByHand(branchWorkspaceId!);
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.deepEqual(world.placing.parts, []);
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+  }),
+);
+
+placing("B6 the user merges by hand and discards, and then sends the same places again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    yield* world.apply;
+    const { branchWorkspaceId } = yield* world.settled;
+    onshape.mergeByHand(branchWorkspaceId!);
+    yield* world.discard;
+    assert.strictEqual((yield* world.read)!.state._tag, "merged");
+    assert.deepEqual(world.placing.parts, []);
+  }),
+);
+
+for (const lose of ["request", "answer"] as const) {
+  placing(`B6 the ${lose} of the merge is lost when only places were sent`, (world) =>
+    Effect.gen(function* () {
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      yield* world.apply;
+      yield* world.settled;
+      world.onshape.interfere({ on: isMerge, lose });
+      yield* world.merge;
+      yield* world.settled;
+      yield* world.merge;
+      if (lose === "request") {
+        assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+        yield* world.merge;
+      }
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+      assert.deepEqual(world.placing.parts, []);
+    }),
+  );
+}
+
+placing("B6 P2 the same part at the same place is not put there a second time", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    const same = { ...copyOf("Theirs", "Boss", 0), transform: turnedAt(0.4) };
+    onshape.editRobot(onshape.mainId, ROBOT, (copies) => [...copies, same]);
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(stopReason(state), "already-placed");
+    assert.include(describeState(state), "Spare wheel");
+    assert.isFalse(onshape.calls.some(isInsert));
+  }),
+);
+
+placing("B7 a sent part that moved since is not merged at its old place", (world) =>
+  Effect.gen(function* () {
+    const sent = placedAt("Spare wheel", known("Boss"), 0.4);
+    yield* world.place(sent);
+    yield* world.apply;
+    yield* world.settled;
+    for (const now of [[], [placedAt("Spare wheel", known("Boss"), 0.7)]]) {
+      world.placing.parts = now;
+      assert.strictEqual(yield* reasonOf(world.merge), "places-changed");
+    }
+    assert.isFalse(world.onshape.calls.some(isMerge));
+
+    // Moved back, and with one more that was not sent. That one stays for the next time.
+    const later = placedAt("Later", known("Boss"), 0.9);
+    world.placing.parts = [sent, later];
+    yield* world.merge;
+    yield* world.landed;
+    assert.deepEqual(world.placing.parts, [later]);
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+  }),
+);
+
+placing("B9 the merge is answered, and the robot in main has none of them", (world) =>
+  Effect.gen(function* () {
+    world.change(addBrace);
+    yield* world.place(...twoBraces);
+    yield* world.apply;
+    yield* world.settled;
+    world.onshape.forgetRobotsInMerges();
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+    assert.strictEqual(world.placing.parts.length, 2);
+
+    // They are still only here, so the user can move one and send both again.
+    yield* world.discard;
+    world.sync();
+    const [left, right] = world.placing.parts;
+    world.placing.parts = [{ ...left!, place: left!.place.with(12, 0.6) }, right!];
+    world.onshape.rememberRobotsInMerges();
+    yield* applyAndMerge(world);
+    const brace = braceIn(world);
+    assert.deepEqual(world.robotInMain(), [...untouched, `${brace} at 600`, `${brace} at 300`]);
+  }),
+);
+
+placing("B10 the robot is gone from Onshape, which is found before anything is sent", (world) =>
+  Effect.gen(function* () {
+    world.change(addBrace);
+    yield* world.place(...twoBraces);
+    world.onshape.removeAssembly();
+    yield* world.apply;
+    assert.strictEqual(stopReason((yield* world.settled).state), "assembly-missing");
+    assert.isFalse(world.onshape.calls.some(isAdd));
+  }),
+);
+
+placing("B10 the part of a placed copy is gone", (world) =>
+  Effect.gen(function* () {
+    world.change(remove("Boss"));
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(stopReason(state), "placed-part-gone");
+    assert.include(describeState(state), "Spare wheel");
+  }),
+);
+
+placing(
+  "B1 B11 P21 what others did to the robot is on the card, also when they do it late",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      onshape.editRobot(onshape.mainId, ROBOT, ([base, wheel]) => [
+        { ...base!, transform: rowsAt(0.05) },
+        wheel!,
+        copyOf("Arm", "Boss", 2),
+      ]);
+      yield* world.apply;
+      const moved = { pieceId: "Base", name: "Base <1>", change: "moved" } as const;
+      const added = { pieceId: "Arm", name: "Arm <1>", change: "added" } as const;
+      const first = placedIn((yield* world.settled).state);
+      assert.deepEqual(first?.changedSinceSync, [moved, added]);
+      assert.strictEqual(first?.others, 3);
+      // So that the robot on screen has it too.
+      assert.strictEqual(world.placing.syncs, 1);
+
+      // Somebody goes on after the check, so the user has to look again.
+      onshape.editRobot(onshape.mainId, ROBOT, (copies) =>
+        copies.filter(({ id }) => id !== "Wheel"),
+      );
+      yield* world.merge;
+      const again = placedIn((yield* world.settled).state);
+      const gone = { pieceId: "Wheel", name: "Wheel <1>", change: "gone" } as const;
+      assert.deepEqual(again?.changedSinceSync, [moved, added, gone]);
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.deepEqual(world.robotInMain(), ["Extrude/1+0 at 50", "Boss at 2000", "Boss at 400"]);
+    }),
+);
+
+placing(
+  "B12 a mate moves another piece when its part changes, and the card names it",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "9 mm"));
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      yield* world.apply;
+      const placed = placedIn((yield* world.settled).state);
+      const lid = { pieceId: "Lid", name: "Lid <1>", change: "moved" } as const;
+      assert.deepEqual(placed?.alsoChanged, [lid]);
+      assert.deepEqual(placed?.changedSinceSync, []);
+    }),
+  [
+    copyOf("Wheel", "Boss", 0.1),
+    {
+      ...copyOf("Lid", "Extrude/1+0", 0),
+      transform: (features) => {
+        const boss = features.find(({ featureId }) => featureId === "Boss");
+        return rowsAt(valueOf(boss, "depth") === "9 mm" ? 0.009 : 0.005);
+      },
+    },
+  ],
+);
+
+for (const [how, interference, expected] of [
+  ["refuses the places", { answer: { status: 400, body: { message: "Not there." } } }, "place"],
+  ["takes no more calls", { fail: new OnshapeBlockedError({ reason: "limited" }) }, "applying"],
+] as const) {
+  placing(`B15 Onshape ${how}, and nobody hears that all is on the branch`, (world) =>
+    Effect.gen(function* () {
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      world.onshape.interfere({ on: isInsert, ...interference });
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      const failure = state._tag === "failed" ? state.failure : null;
+      const where =
+        failure?._tag === "rejected"
+          ? failure.step
+          : failure?._tag === "onshape"
+            ? failure.during
+            : null;
+      assert.strictEqual(where, expected);
+      yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+    }),
   );
 }
 

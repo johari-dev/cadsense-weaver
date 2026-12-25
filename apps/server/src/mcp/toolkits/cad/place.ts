@@ -15,6 +15,7 @@ import { Tool, Toolkit } from "effect/ai";
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -133,7 +134,7 @@ const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 const findPlaceable = (
   wanted: string,
   { pieces, sources }: CadAssembly,
-  bodies: Effect.Success<ReturnType<CadPlacedDrawing.CadPlacedDrawing["Service"]["placeable"]>>,
+  bodies: ReadonlyArray<Pick<DraftBody, "name" | "part">>,
 ) => {
   // Two long names can look the same in the list, where they are cut off.
   const isSame = (name: string) =>
@@ -153,7 +154,7 @@ const findPlaceable = (
     }
   if (!byId)
     for (const { name, part } of bodies)
-      if (isSame(name)) found.set(JSON.stringify(part), { name, part });
+      if (part && isSame(name)) found.set(JSON.stringify(part), { name, part });
   return [...found.values()];
 };
 
@@ -170,7 +171,7 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       if (revision !== revisionOf(before))
         return yield* new CadRequestError({ reason: "places-changed" });
       const bodies = edits.some(({ action }) => action === "place")
-        ? yield* drawing.placeable({ threadId })
+        ? yield* drawing.bodies({ threadId })
         : [];
       const idOf = Effect.fnUntraced(function* (id: string) {
         const known = before.parts.find(({ placedId }) => placedId === id);

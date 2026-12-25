@@ -187,6 +187,10 @@ const isOf = (
   return sameJson(source, studio);
 };
 
+/** The oldest version that is kept is always the one that the history began with. */
+const historySinceOf = ({ history, revision }: LocalCopies.OpenCopy) =>
+  history.at(-1)?.revision ?? revision;
+
 const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   manifest: copy.manifest,
   baseFeatures: copy.baseFeatures,
@@ -195,6 +199,7 @@ const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   variableStudios: copy.variableStudios,
   variableChanges: copy.variableChanges,
   revision: copy.revision,
+  historySince: historySinceOf(copy),
   operations: operationsOf(copy),
   workingFilesProblem: copy.problem,
 });
@@ -845,6 +850,7 @@ const make = Effect.gen(function* () {
           variableTables: now?.variableTables ?? [],
           variableStudios: now?.variableStudios ?? found.variables?.studios ?? [],
           revision: found.milestone.draftRevision,
+          historySince: now === null ? found.milestone.draftRevision : historySinceOf(now),
           operations: operationsOf(features),
           workingFilesProblem: null,
         },

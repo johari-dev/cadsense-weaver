@@ -25,6 +25,7 @@ import {
 import { CadAssembly, CadAssemblyStatus } from "./cadAssembly.ts";
 import { CadAssemblyModelFile, CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
+import { CadPlacing } from "./cadPlacing.ts";
 
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
@@ -75,6 +76,9 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "places-changed",
     "unknown-placed-part",
     "not-placeable",
+    "placed-part-gone",
+
+    "assembly-elsewhere",
     "no-local-copy",
     "not-in-onshape",
     "already-in-onshape",
@@ -113,6 +117,11 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "No placed part has this id. It may have been taken back, or it is in Onshape already.";
       case "not-placeable":
         return "This cannot be placed. A part is of the assembly's own document or at a fixed version, and a place only turns and moves it.";
+      case "placed-part-gone":
+        return "The draft no longer makes a part that is placed on the assembly. Take it back, or bring the part back.";
+
+      case "assembly-elsewhere":
+        return "The open part and the assembly are not in the same Onshape document.";
       case "no-local-copy":
         return "Import a Part Studio into this thread first.";
       case "not-in-onshape":
@@ -310,6 +319,10 @@ export const CadApplyInput = Schema.Struct({
   ...CadThreadInput.fields,
   /** The draft the user reviewed. */
   revision: NonNegativeInt,
+  /** The placed parts the user reviewed, to send them too. Any others fail with `places-changed`. */
+  placing: Schema.optionalKey(
+    Schema.Struct({ on: CadPlacing.fields.on, revision: CadPlacing.fields.revision }),
+  ),
 });
 export type CadApplyInput = typeof CadApplyInput.Type;
 

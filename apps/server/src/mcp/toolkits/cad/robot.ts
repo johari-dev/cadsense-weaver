@@ -391,7 +391,9 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const { threadId } = thread;
         const bodies = options.canPlace
-          ? yield* drawing.placeable({ threadId }).pipe(Effect.mapError(toFailure))
+          ? (yield* drawing.bodies({ threadId }).pipe(Effect.mapError(toFailure))).filter(
+              ({ part }) => part !== null,
+            )
           : [];
         const found =
           ids.length === 0 || robot.status.robot === null
@@ -432,6 +434,12 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
                   `${bodies.length - MAX_BODIES} more parts of the draft can be placed by their name.`,
                 ]
               : []),
+            ...placing.movedTooLate
+              .slice(0, MAX_PLACED_LINES)
+              .map(
+                ({ name, place }) =>
+                  `${quotedName(name)} is in Onshape where it was when the user sent it. It was moved here after that, to: ${wordsOfPlace(place)}. Only the user can move it there, in Onshape.`,
+              ),
             ...(placing.parts.length > MAX_PLACED_LINES
               ? [`${placing.parts.length - MAX_PLACED_LINES} more placed parts are not listed.`]
               : []),

@@ -152,6 +152,7 @@ const connect = Effect.fn("connect")(function* (
 ) {
   /** Placed parts that are in the robot's file, each lying 10 mm off in its own shape. */
   let inFile: ReadonlyArray<CadPlacedId> = [];
+  let list: CadPlacedParts.CadPlacedParts["Service"] | null = null;
   const own = UNMOVED.with(12, 0.01);
   const asked: Array<{
     readonly modelId: string;
@@ -172,35 +173,49 @@ const connect = Effect.fn("connect")(function* (
       Layer.provide(
         Layer.effect(
           CadPlacedDrawing.CadPlacedDrawing,
-          Effect.map(CadPlacedParts.CadPlacedParts, (placed) => ({
-            placeable: () =>
-              Effect.succeed(
-                (world?.bodies ?? []).map((name, nth) => ({
-                  name,
-                  part: { _tag: "draft", madeBy: OnshapeFeatureId.make("own-1"), nth } as const,
-                })),
-              ),
-            whereabouts: ({ ids }) =>
-              Effect.succeed(
-                ids
-                  .filter((id) => id === "arm p1")
-                  .map((id) => ({
-                    id,
-                    name: "Arm plate <1>",
-                    place: UNMOVED.with(12, 0.138),
-                    min: [0.1, 0, -0.0123],
-                    max: [0.2, 0.05, 0],
+          Effect.map(
+            Effect.tap(CadPlacedParts.CadPlacedParts, (placed) => {
+              list = placed;
+              return Effect.void;
+            }),
+            (placed) => ({
+              inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [], isWhole: true }),
+              bodies: () =>
+                Effect.succeed(
+                  (world?.bodies ?? []).map((name, nth) => ({
+                    partId: name,
+                    name,
+                    box: { min: [0, 0, 0], max: [1, 1, 1] },
+                    part: {
+                      _tag: "draft",
+                      madeBy: OnshapeFeatureId.make("own-1"),
+                      nth,
+                      since: 1,
+                    } as const,
                   })),
-              ),
-            draw: ({ threadId }) =>
-              Effect.map(placed.read({ threadId }), ({ parts }) => {
-                if (world?.isSyncing?.()) return;
-                inFile = parts
-                  .filter(({ name }) => !world?.shapeless?.includes(name))
-                  .map(({ placedId }) => placedId);
-              }),
-            follow: () => Stream.never,
-          })),
+                ),
+              whereabouts: ({ ids }) =>
+                Effect.succeed(
+                  ids
+                    .filter((id) => id === "arm p1")
+                    .map((id) => ({
+                      id,
+                      name: "Arm plate <1>",
+                      place: UNMOVED.with(12, 0.138),
+                      min: [0.1, 0, -0.0123],
+                      max: [0.2, 0.05, 0],
+                    })),
+                ),
+              draw: ({ threadId }) =>
+                Effect.map(placed.read({ threadId }), ({ parts }) => {
+                  if (world?.isSyncing?.()) return;
+                  inFile = parts
+                    .filter(({ name }) => !world?.shapeless?.includes(name))
+                    .map(({ placedId }) => placedId);
+                }),
+              follow: () => Stream.never,
+            }),
+          ),
         ),
       ),
       Layer.provide(CadPlacedParts.layer),
@@ -297,6 +312,12 @@ const connect = Effect.fn("connect")(function* (
       }),
     );
   return {
+    /** Everything placed gets into Onshape by a merge, as it was sent, which is where nothing was moved. */
+    merge: Effect.suspend(() =>
+      Effect.flatMap(list!.read({ threadId }), ({ on, parts }) =>
+        list!.settle({ threadId, on, sent: parts.map((one) => ({ ...one, place: UNMOVED })) }),
+      ),
+    ),
     inFileNow: () => inFile,
     /** As a number, on this chat's robot. */
     place: (revision: number | string, ...edits: ReadonlyArray<object>) =>
@@ -629,6 +650,21 @@ live("T4 T6 T7 says where pieces are, which have no shape, and keeps a long list
     );
     expect(drawn!.request.caption).toContainEqual({ text: gone, warning: true });
   }),
+);
+
+live(
+  "T3 T4 hears of a move that came too late for its merge, which only the user can make up for",
+  () =>
+    Effect.gen(function* () {
+      const { place, read, merge } = yield* connect({ status });
+      yield* place(0, { action: "place", part: "arm p1", name: "Spare plate", at: [500, 0, 0] });
+      yield* merge;
+      const { placed, notes } = (yield* read()).structuredContent;
+      expect(placed.parts).toEqual([]);
+      expect(notes).toContain(
+        '"Spare plate" is in Onshape where it was when the user sent it. It was moved here after that, to: origin at 500, 0, 0 mm. Only the user can move it there, in Onshape.',
+      );
+    }),
 );
 
 live(

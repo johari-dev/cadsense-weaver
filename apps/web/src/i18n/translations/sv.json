@@ -2529,6 +2529,7 @@
   "6e9011b6403c3131": "Onshape skapade inte den tillfälliga grenen",
   "da36ce2d114e6e91": "Onshape avvisade ett nytt värde",
   "c7d49a59ffcb6d97": "Onshape avvisade en ändring",
+  "15eddf3aa254349a": "Onshape satte inte de nya delarna på roboten",
   "c03f53e1fd69f1af": "Onshape kunde inte kontrollera ändringarna",
   "e7f3379a0027ad26": "Onshape avvisade sammanslagningen",
   "cc16bd014629c258": "Onshape tog inte bort den tillfälliga grenen",
@@ -2540,6 +2541,12 @@
   "e9a79dddb8b1c0b2": "Ett val pekar inte längre på något",
   "a92649f460e029d7": "En annan version av Weaver påbörjade detta",
   "515c1bbe319fb5f3": "För många nya funktioner mellan andra på en gång",
+  "4111e93f4e21b9f8": "Roboten finns inte längre i Onshape",
+  "4287a95bbb84f2e9": "En ny del finns inte längre i Onshape",
+  "137622ae8d785cb9": "Weaver kan inte avgöra vilken del som ska placeras",
+  "38cd7ee87baf54ca": "En ny del finns redan på roboten",
+  "c6ce41211c74dafa": "En ny del kan redan finnas på roboten",
+  "c2a1166831515867": "Två nya delar är på samma plats",
   "7683681c6a90a6d1": "Ändringarna fungerar inte i Onshape",
   "1ff880aa9a0aabc3": [["name"], " fungerar inte i Onshape"],
   "5140c4d22efd080d": [["count"], " funktioner fungerar inte i Onshape"],
@@ -4210,6 +4217,45 @@
   "9151bed6f7e799cf": "En funktion du ändrade använder en yta eller kant som Onshape inte hittar. Gå tillbaka till ditt utkast och välj den igen.",
   "52c3161d5c9dd7b2": "Den här versionen kan inte fortsätta. Gå tillbaka till ditt utkast och tillämpa ändringarna igen.",
   "ef73e1929e61a47a": "Försök igen senare. Om det fortfarande inte räcker, skicka färre nya funktioner mellan andra åt gången.",
+  "7cbb2f88e0b56f46": "Någon har tagit bort den. Gå tillbaka till ditt utkast och öppna en annan robot.",
+  "59e7f01a3a6f7682": [
+    "Onshape har inte längre den del som ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är en kopia av. Gå tillbaka till ditt utkast och ta tillbaka den."
+  ],
+  "0b5376c6340677a8": [
+    "Weaver kan inte vara säker på vilken del i Onshape ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är och gissar inte. Gå tillbaka till ditt utkast och tillämpa igen. Om det inte hjälper tar du bort de nya delarna från roboten och placerar dem igen efter sammanslagningen."
+  ],
+  "7fccbe6df34b57e4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " finns redan på exakt den platsen i Onshape. En tidigare sändning kan ha satt den där. Gå tillbaka till ditt utkast och synkronisera roboten."
+  ],
+  "a76938e7696dfa9d": [
+    "Onshape svarade inte när Weaver placerade ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", och roboten har sedan dess en till av den. Gå tillbaka till ditt utkast och synkronisera roboten. Om den är din tar du tillbaka den nya delen. Annars tillämpar du igen."
+  ],
+  "02d05a0c7b1a4392": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " finns två gånger på samma ställe. Gå tillbaka till ditt utkast och ta tillbaka en."
+  ],
   "48690f9a3cc87e66": "Åtgärda de här först. Det som gick sönder på grund av dem kan då fungera igen.",
   "d31e8bf6d3330003": [
     "Onshape angav ingen orsak (kod ",
@@ -4558,6 +4604,8 @@
   "733d77ccfaca7178": "De nya delarna ändrades nyss. Titta på dem och försök igen.",
   "f64da5e66dac8533": "Den nya delen är borta. Den togs tillbaka eller finns redan i Onshape.",
   "5a5fdf7496bc5575": "Den här delen kan inte placeras där.",
+  "c516b7fdeee0d777": "Din del skapar inte längre en av de nya delarna på roboten. Ta tillbaka den eller ångra ändringen.",
+  "7e5779564397cc1f": "Roboten finns i ett annat Onshape-dokument än din del. Weaver kan bara skicka båda tillsammans när de är i samma.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "7706c6c8066799f4": "Den här delen finns bara på den här datorn. Den finns inte i Onshape än.",
   "71044d3530edb4e1": "Den här delen hör redan till en Part Studio i Onshape.",

@@ -37,6 +37,8 @@ const ALLOWED: ReadonlyArray<readonly [method: ApplyCall["method"], template: st
   ["POST", "/partstudios/d/{did}/w/{wid}/e/{eid}/features/rollback"],
   // Replaces the rows of a Variable Studio.
   ["POST", TABLE_WRITE],
+  // Puts copies of parts on an assembly.
+  ["POST", "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances"],
   // Computes without changing the document.
   ["POST", "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript"],
   ["POST", "/documents/{did}/workspaces/{wid}/merge"],

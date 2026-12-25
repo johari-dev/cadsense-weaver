@@ -2534,6 +2534,7 @@
   "6e9011b6403c3131": "Onshape n'a pas créé la branche temporaire",
   "da36ce2d114e6e91": "Onshape a refusé une nouvelle valeur",
   "c7d49a59ffcb6d97": "Onshape a refusé une modification",
+  "15eddf3aa254349a": "Onshape n'a pas mis les nouvelles pièces sur le robot",
   "c03f53e1fd69f1af": "Onshape n'a pas pu vérifier les modifications",
   "e7f3379a0027ad26": "Onshape a refusé la fusion",
   "cc16bd014629c258": "Onshape n'a pas supprimé la branche temporaire",
@@ -2545,6 +2546,12 @@
   "e9a79dddb8b1c0b2": "Une sélection ne désigne plus rien",
   "a92649f460e029d7": "Une autre version de Weaver a commencé ceci",
   "515c1bbe319fb5f3": "Trop de nouvelles fonctions entre d'autres à la fois",
+  "4111e93f4e21b9f8": "Le robot n'est plus dans Onshape",
+  "4287a95bbb84f2e9": "Une nouvelle pièce n'est plus dans Onshape",
+  "137622ae8d785cb9": "Weaver ne peut pas savoir quelle pièce placer",
+  "38cd7ee87baf54ca": "Une nouvelle pièce est déjà sur le robot",
+  "c6ce41211c74dafa": "Une nouvelle pièce est peut-être déjà sur le robot",
+  "c2a1166831515867": "Deux nouvelles pièces sont au même endroit",
   "7683681c6a90a6d1": "Les modifications ne fonctionnent pas dans Onshape",
   "1ff880aa9a0aabc3": [["name"], " ne fonctionne pas dans Onshape"],
   "5140c4d22efd080d": [["count"], " fonctions ne fonctionnent pas dans Onshape"],
@@ -4236,6 +4243,45 @@
   "9151bed6f7e799cf": "Une fonction que vous avez modifiée utilise une face ou une arête introuvable dans Onshape. Revenez à votre brouillon et sélectionnez-la à nouveau.",
   "52c3161d5c9dd7b2": "Cette version ne peut pas continuer. Revenez à votre brouillon et appliquez à nouveau les modifications.",
   "ef73e1929e61a47a": "Réessayez plus tard. Si cela ne suffit toujours pas, envoyez moins de nouvelles fonctions entre d'autres à la fois.",
+  "7cbb2f88e0b56f46": "Quelqu'un l'a supprimé. Revenez à votre brouillon et ouvrez un autre robot.",
+  "59e7f01a3a6f7682": [
+    "Onshape n'a plus la pièce dont ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est une copie. Revenez à votre brouillon et retirez-la."
+  ],
+  "0b5376c6340677a8": [
+    "Weaver ne peut pas être sûr de la pièce Onshape qui correspond à ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " et ne devine pas. Revenez à votre brouillon et appliquez à nouveau. Si cela persiste, retirez les nouvelles pièces du robot et placez-les à nouveau après la fusion."
+  ],
+  "7fccbe6df34b57e4": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est déjà à cet endroit précis dans Onshape. Un envoi précédent l'y a peut-être mise. Revenez à votre brouillon et synchronisez le robot."
+  ],
+  "a76938e7696dfa9d": [
+    "Onshape n'a pas répondu quand Weaver a placé ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", et le robot en a une de plus depuis. Revenez à votre brouillon et synchronisez le robot. Si c'est la vôtre, retirez la nouvelle pièce. Sinon, appliquez à nouveau."
+  ],
+  "02d05a0c7b1a4392": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est deux fois au même endroit. Revenez à votre brouillon et retirez-en une."
+  ],
   "48690f9a3cc87e66": "Corrigez d'abord ceux-ci. Ce qui est en erreur à cause d'eux refonctionnera peut-être ensuite.",
   "d31e8bf6d3330003": [
     "Onshape n'a pas donné de raison (code ",
@@ -4590,6 +4636,8 @@
   "733d77ccfaca7178": "Les nouvelles pièces viennent de changer. Regardez-les et réessayez.",
   "f64da5e66dac8533": "Cette nouvelle pièce n'est plus là. Elle a été retirée, ou elle est déjà dans Onshape.",
   "5a5fdf7496bc5575": "Cette pièce ne peut pas être placée à cet endroit.",
+  "c516b7fdeee0d777": "Votre pièce ne produit plus l'une des nouvelles pièces du robot. Retirez celle-ci ou annulez la modification.",
+  "7e5779564397cc1f": "Le robot est dans un autre document Onshape que votre pièce. Weaver ne peut envoyer les deux ensemble que s'ils sont dans le même.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
   "7706c6c8066799f4": "Cette pièce n'existe que sur cet ordinateur. Elle n'est pas encore dans Onshape.",
   "71044d3530edb4e1": "Cette pièce appartient déjà à un Part Studio dans Onshape.",

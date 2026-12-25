@@ -66,6 +66,9 @@ const standInSpec = {
       post: operation("updatePartStudioFeature", true),
       delete: operation("deletePartStudioFeature"),
     },
+    "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances": {
+      post: operation("insertTransformedInstances", true),
+    },
     "/variables/d/{did}/w/{wid}/e/{eid}/variables": { post: operation("setVariables", true) },
     "/partstudios/d/{did}/{wvm}/{wvmid}/e/{eid}/featurescript": {
       post: operation("evalFeatureScript", true),
@@ -136,7 +139,7 @@ const makeOnshape = Effect.fn("harness.makeOnshape")(function* (name: string) {
   session.protocol.handle("https", async (request) => {
     const url = new URL(request.url);
     if (url.origin !== ORIGIN) return new Response(null, { status: 204 });
-    if (!/^\/api\/v\d+\/(documents|partstudios|variables)\//.test(url.pathname)) {
+    if (!/^\/api\/v\d+\/(documents|partstudios|variables|assemblies)\//.test(url.pathname)) {
       return servePage(url.pathname);
     }
     const seen = {
@@ -329,6 +332,9 @@ const scenarios = {
       ADD,
       apply("POST", `${STUDIO}/features/updates`, { features: [] }),
       apply("POST", `${STUDIO}/features/rollback`, { rollbackIndex: 0 }),
+      apply("POST", `/assemblies/d/${DID}/w/${WID}/e/${EID}/transformedinstances`, {
+        transformGroups: [],
+      }),
       apply("POST", TABLE, [{ name: "width", type: "LENGTH", expression: "50 mm" }]),
       apply("POST", `${STUDIO}/features/featureid/${encodeURIComponent("Fa/b+c_0")}`, {
         feature: {},
