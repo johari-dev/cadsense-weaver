@@ -19,13 +19,14 @@ import * as Stream from "effect/Stream";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
-import { revisionOf, wordsOfPlace } from "./place.ts";
+import { asPlaceable, revisionOf, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
@@ -63,6 +64,7 @@ const CadReadRobotTool = Tool.make("cad_read_robot", {
     CadAssemblies.CadAssemblies,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
+    CadBoughtParts.CadBoughtParts,
   ],
 })
   .annotate(Tool.Title, "Read the robot")
@@ -105,6 +107,7 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
     CadAssemblies.CadAssemblies,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
+    CadBoughtParts.CadBoughtParts,
     CadPictures.CadPictures,
   ],
 })
@@ -421,7 +424,15 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
         const { thread } = yield* McpInvocationContext.McpInvocationContext;
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const { threadId } = thread;
-        const bodies = (robot.made ?? []).filter(({ part }) => part !== null);
+        const bought = yield* CadBoughtParts.CadBoughtParts;
+        const loaded = options.canPlace
+          ? asPlaceable(
+              yield* bought.read({ threadId }).pipe(Effect.mapError(toFailure)),
+              placing.on,
+            ).map(({ label, part }) => ({ name: label, part }))
+          : [];
+        // Loaded ones first, because the user has just chosen them, and there are few.
+        const bodies = [...loaded, ...(robot.made ?? []).filter(({ part }) => part !== null)];
         // The picture has the shape from before the rebuild, whose sizes would lead to wrong places.
         const isOld = new Set<string>(
           placing.parts.flatMap(({ placedId, part }) =>
@@ -456,7 +467,7 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
           }),
           // An empty list would say that the part makes nothing.
           ...(options.canPlace &&
-            !isRebuilding && {
+            (!isRebuilding || bodies.length > 0) && {
               canPlace: bodies.slice(0, MAX_BODIES).map(({ name }) => quotedName(name)),
             }),
           notes: [
@@ -474,12 +485,10 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
             ...(!isRebuilding
               ? []
               : [
-                  "Your part is still being rebuilt, so there is no `canPlace` now. Read the robot again later.",
+                  "Your part is still being rebuilt, so what it makes is not in `canPlace` now. Read the robot again later.",
                 ]),
             ...(bodies.length > MAX_BODIES
-              ? [
-                  `${bodies.length - MAX_BODIES} more parts of the draft can be placed by their name.`,
-                ]
+              ? [`${bodies.length - MAX_BODIES} more parts can be placed by their name.`]
               : []),
             ...placing.movedTooLate
               .slice(0, MAX_PLACED_LINES)

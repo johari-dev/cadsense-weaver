@@ -24,6 +24,7 @@ import * as CadLocalRebuilds from "../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../cad/mirror/CadMirror.ts";
 import * as CadModels from "../cad/models/CadModels.ts";
 import * as CadAssemblies from "../cad/assembly/CadAssemblies.ts";
+import * as CadBoughtParts from "../cad/assembly/CadBoughtParts.ts";
 import * as CadPlacedDrawing from "../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../cad/pictures/CadPictures.ts";
@@ -781,6 +782,7 @@ const registerCadViewRobot = Effect.fn("McpHttpServer.registerCadViewRobot")(fun
     | CadAssemblies.CadAssemblies
     | CadPlacedDrawing.CadPlacedDrawing
     | CadPlacedParts.CadPlacedParts
+    | CadBoughtParts.CadBoughtParts
     | CadPictures.CadPictures
   >();
   const built = yield* decodeAsAdvertised(CadRobot.CadViewRobotToolkit);

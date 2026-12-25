@@ -87,3 +87,28 @@ export const CadPlacingEdit = Schema.Union([
   Schema.TaggedStruct("take-back", { placedId: CadPlacedId }),
 ]);
 export type CadPlacingEdit = typeof CadPlacingEdit.Type;
+
+/** Somebody else's part that the user has loaded from a link, fixed at a version, to place it as often as wanted. */
+export const CadBoughtPart = Schema.Struct({
+  /** At a version, always: `versionId` is not null here. */
+  source: CadShapeSource,
+  partId: TrimmedNonEmptyString,
+  name: PartName,
+  tab: Schema.String,
+  /** What its owner called the version. */
+  version: Schema.String,
+});
+export type CadBoughtPart = typeof CadBoughtPart.Type;
+
+/** What a link leads to. Nothing is loaded before the user has chosen among several parts. */
+export const CadBoughtAnswer = Schema.Union([
+  Schema.TaggedStruct("loaded", { part: CadBoughtPart }),
+  Schema.TaggedStruct("choose", {
+    /** To the version that these are from, because a newer one can call other parts by these ids. */
+    url: Schema.String,
+    tab: Schema.String,
+    version: Schema.String,
+    parts: Schema.Array(CadBoughtPart.mapFields(({ partId, name }) => ({ partId, name }))),
+  }),
+]);
+export type CadBoughtAnswer = typeof CadBoughtAnswer.Type;

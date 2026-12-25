@@ -64,6 +64,19 @@ export const cadEnvironment = {
     tag: CAD_WS_METHODS.subscribePlacing,
     idleTtlMs: 5_000,
   }),
+  /** Fails with `CadNotAvailableError` where parts cannot be placed yet. */
+  boughtParts: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:bought-parts",
+    tag: CAD_WS_METHODS.subscribeBoughtParts,
+  }),
+  loadBoughtPart: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:load-bought-part",
+    tag: CAD_WS_METHODS.loadBoughtPart,
+  }),
+  forgetBoughtPart: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:forget-bought-part",
+    tag: CAD_WS_METHODS.forgetBoughtPart,
+  }),
   updatePlacing: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:update-placing",
     tag: CAD_WS_METHODS.updatePlacing,

@@ -23,6 +23,8 @@ import {
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
+import { type BoughtParts, boughtId, boughtLabel } from "./boughtParts";
+import { AddBoughtPart } from "./CadBoughtPart";
 import { groupsAround, noteOf, type PieceNote, type RobotRow, robotRows } from "./robotRows";
 
 export const PIECE_NOTES = {
@@ -79,8 +81,16 @@ export function CadPartsList(props: {
   readonly clicked: ClickedPart | null;
   readonly onSelect: (partIds: ReadonlyArray<string>) => void;
   readonly onClose: () => void;
+  /** Null where parts cannot be placed. */
+  readonly bought: BoughtParts | null;
+  /** The ids of those that are on the robot, in Onshape or only here. Null when that is not known. */
+  readonly boughtOnRobot: ReadonlySet<string> | null;
+  readonly pickedBought: string | null;
+  readonly onPickBought: (id: string) => void;
+  /** Onshape has answered, and the user can have gone on to something else since the click. */
+  readonly onLoadBought: (id: string) => void;
 }) {
-  const { assembly, status, count, clicked, newPieces, unbuilt } = props;
+  const { assembly, status, count, clicked, newPieces, unbuilt, bought } = props;
   const gt = useGT();
   const { rows, newRows, setOpened, search, setSearch } = useRows(assembly, newPieces);
   const list = useRef<HTMLUListElement>(null);
@@ -104,6 +114,10 @@ export function CadPartsList(props: {
     if (shown !== null) showRow();
   }, [shown]);
 
+  const wanted = search.trim().toLowerCase();
+  const boughtRows = (bought?.parts ?? []).filter(({ name }) =>
+    name.toLowerCase().includes(wanted),
+  );
   const lit = new Set(props.selected);
   // One of several alike lights up their row, and a group does only when all of it is lit.
   const isLit = ({ partIds, isOpen }: RobotRow) =>
@@ -136,6 +150,7 @@ export function CadPartsList(props: {
           className="h-7 min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
         />
       </label>
+      {bought === null ? null : <AddBoughtPart bought={bought} onLoaded={props.onLoadBought} />}
       <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
         {newRows.length === 0 ? null : (
           <li className="mb-1 border-b pb-1">
@@ -161,6 +176,47 @@ export function CadPartsList(props: {
             </ul>
           </li>
         )}
+        {boughtRows.length === 0 ? null : (
+          <li className="mb-1 border-b pb-1">
+            <h3 className="px-2.5 py-1 text-muted-foreground">
+              <T>Bought parts</T>
+            </h3>
+            <ul>
+              {boughtRows.map((part) => {
+                const id = boughtId(part);
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      aria-pressed={props.pickedBought === id}
+                      onClick={() => props.onPickBought(id)}
+                      className={cn(
+                        "flex min-h-6.5 w-full items-center gap-1.5 pr-2.5 pl-6.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                        props.pickedBought === id ? "bg-accent" : "hover:bg-accent/50",
+                      )}
+                    >
+                      <BoxIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {boughtRows.filter(({ name }) => name === part.name).length > 1
+                          ? boughtLabel(part)
+                          : part.name}
+                      </span>
+                      {props.boughtOnRobot === null || props.boughtOnRobot.has(id) ? null : (
+                        <span className="shrink-0 text-warning-foreground">
+                          <T>not placed</T>
+                        </span>
+                      )}
+                      <Link2Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="sr-only">
+                        <T>From another document</T>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        )}
         {rows.map((row) => (
           <PartRow
             key={row.id}
@@ -176,7 +232,9 @@ export function CadPartsList(props: {
             setOpened={setOpened}
           />
         ))}
-        {rows.length === 0 && newRows.length === 0 ? (
+        {rows.length === 0 &&
+        newRows.length === 0 &&
+        (search.trim() === "" || boughtRows.length === 0) ? (
           <li className="px-2.5 py-1.5 text-muted-foreground">
             {search.trim() === "" ? <T>This assembly is empty.</T> : <T>No part has this name.</T>}
           </li>

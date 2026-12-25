@@ -25,7 +25,7 @@ import {
 import { CadAssembly, CadAssemblyStatus } from "./cadAssembly.ts";
 import { CadAssemblyModelFile, CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
-import { CadPlacing, CadPlacingEdit } from "./cadPlacing.ts";
+import { CadBoughtAnswer, CadBoughtPart, CadPlacing, CadPlacingEdit } from "./cadPlacing.ts";
 
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
@@ -58,6 +58,9 @@ export const CAD_WS_METHODS = {
   updatePlacing: "cad.updatePlacing",
   stepPlacing: "cad.stepPlacing",
   subscribePlacing: "cad.subscribePlacing",
+  loadBoughtPart: "cad.loadBoughtPart",
+  forgetBoughtPart: "cad.forgetBoughtPart",
+  subscribeBoughtParts: "cad.subscribeBoughtParts",
 } as const;
 
 /** This build has the method but not the feature behind it. */
@@ -80,6 +83,13 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "unknown-placed-part",
     "not-placeable",
     "placed-part-gone",
+    "no-version",
+    "tab-not-in-version",
+    "versions-on-branches",
+    "has-configurations",
+    "of-this-document",
+    "no-such-part",
+    "too-many-parts",
 
     "assembly-elsewhere",
     "no-local-copy",
@@ -122,6 +132,21 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This cannot be placed. A part is of the assembly's own document or at a fixed version, without configurations, and a place only turns and moves it.";
       case "placed-part-gone":
         return "The draft no longer makes a part that is placed on the assembly. Take it back, or bring the part back.";
+
+      case "no-version":
+        return "This document has no version, so its parts can still change. Its owner has to make one.";
+      case "versions-on-branches":
+        return "This document has versions on several branches. Copy the link of the version that is meant.";
+      case "tab-not-in-version":
+        return "This tab is newer than the version of its document.";
+      case "has-configurations":
+        return "Parts with configurations cannot be placed yet.";
+      case "of-this-document":
+        return "This part is in the assembly's own document, so it is not a bought one.";
+      case "no-such-part":
+        return "This link leads to no solid part.";
+      case "too-many-parts":
+        return "Too many parts are loaded already. Remove some first.";
 
       case "assembly-elsewhere":
         return "The open part and the assembly are not in the same Onshape document.";
@@ -612,6 +637,38 @@ const CadSubscribePlacingRpc = Rpc.make(CAD_WS_METHODS.subscribePlacing, {
   stream: true,
 });
 
+/**
+ * Reads a part of another document at the version its link names, or else at the newest one. Only for a click of the user: no agent may
+ * load what the user never chose. Without `partId`, the answer to a link with several parts is to choose.
+ */
+const CadLoadBoughtPartRpc = Rpc.make(CAD_WS_METHODS.loadBoughtPart, {
+  payload: Schema.Struct({
+    ...CadThreadInput.fields,
+    url: Schema.String,
+    partId: Schema.optionalKey(CadBoughtPart.fields.partId),
+  }),
+  success: CadBoughtAnswer,
+  error,
+});
+
+/** Takes it off the list. Copies that are placed stay. */
+const CadForgetBoughtPartRpc = Rpc.make(CAD_WS_METHODS.forgetBoughtPart, {
+  payload: Schema.Struct({
+    ...CadThreadInput.fields,
+    source: CadBoughtPart.fields.source,
+    partId: CadBoughtPart.fields.partId,
+  }),
+  error: localError,
+});
+
+/** Sends the current list first, then every change. The newest is last. */
+const CadSubscribeBoughtPartsRpc = Rpc.make(CAD_WS_METHODS.subscribeBoughtParts, {
+  payload: CadThreadInput,
+  success: Schema.Array(CadBoughtPart),
+  error: localError,
+  stream: true,
+});
+
 /** An assembly to look at, and the parts placed on it here. Served by `apps/server/src/cad/assembly`. */
 export const CadAssemblyRpcGroup = RpcGroup.make(
   CadOpenAssemblyRpc,
@@ -622,6 +679,9 @@ export const CadAssemblyRpcGroup = RpcGroup.make(
   CadUpdatePlacingRpc,
   CadStepPlacingRpc,
   CadSubscribePlacingRpc,
+  CadLoadBoughtPartRpc,
+  CadForgetBoughtPartRpc,
+  CadSubscribeBoughtPartsRpc,
 );
 
 /**

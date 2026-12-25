@@ -6,6 +6,7 @@ import {
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  type CadBoughtPart,
   type CadPlace,
   type CadPlacedPart,
   type CadPlacing,
@@ -117,6 +118,18 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
         const input = { threadId, on, revision, edits };
         return edits.length === 0 ? null : update({ environmentId, input });
       }),
+    /** Puts a copy of a bought part there, and gives its id. Null when it was refused. */
+    place: async ({ source, partId, name }: CadBoughtPart, place: CadPlace) => {
+      const seen = refused.current;
+      const known = new Set(placing?.parts.map(({ placedId }) => placedId));
+      const list = await run(({ on, revision }) => {
+        const part = { _tag: "known", source, partId } as const;
+        const edits = [{ _tag: "place", part, name, place } as const];
+        return update({ environmentId, input: { threadId, on, revision, edits } });
+      });
+      if (refused.current !== seen) return null;
+      return list?.parts.findLast(({ placedId }) => !known.has(placedId))?.placedId ?? null;
+    },
     /** Refused when it is not at `from` any more, where the user saw it. */
     move: (placedId: CadPlacedPart["placedId"], from: CadPlace, place: CadPlace) =>
       run(({ on, revision, parts }) => {

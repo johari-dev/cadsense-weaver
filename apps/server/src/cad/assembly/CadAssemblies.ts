@@ -86,6 +86,17 @@ export class CadAssemblies extends Context.Service<
     readonly shapeOf: (
       input: CadThreadInput & { readonly source: CadShapeSource },
     ) => Effect.Effect<string | null, CadLocalError>;
+    /**
+     * Reads one shape from Onshape, unless it is here already, and keeps it for the thread whichever assembly
+     * is open, so that `shapeOf` always has it. For a part that is not of the assembly. False when it has
+     * nothing to draw.
+     */
+    readonly loadShape: (
+      input: CadThreadInput & {
+        readonly accountId: OnshapeUserId;
+        readonly source: CadShapeSource;
+      },
+    ) => Effect.Effect<boolean, CadError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
       input: CadThreadInput,
@@ -289,33 +300,37 @@ const make = Effect.gen(function* () {
     }),
   });
 
+  const readShape = Effect.fn("CadAssemblies.readShape")(function* (
+    threadId: ThreadId,
+    accountId: OnshapeUserId,
+    source: CadShapeSource,
+  ) {
+    // Another thread may have it by now: this one waited for its turn.
+    const kept = yield* knownShape(threadId, source);
+    if (kept !== null) return kept;
+    const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
+    if (geometry === null) return { state: "empty", modelId: null } satisfies Shape;
+    return yield* Effect.gen(function* () {
+      const known = yield* knownShape(threadId, source);
+      if (known !== null) return known;
+      const modelId = yield* models.saveShape({ threadId, ...geometry });
+      if (modelId === null) return { state: "empty", modelId } satisfies Shape;
+      const filePath = yield* fileOf("shapes", keyOf(source));
+      yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
+      return { state: "ready", modelId } satisfies Shape;
+    }).pipe((effect) => sourceLock.withLock(keyOf(source), effect));
+  }, Effect.scoped);
   /** One shape, from before or from Onshape. Fails only with what ends the whole load. */
-  const findShape = Effect.fn("CadAssemblies.findShape")(
-    function* (threadId: ThreadId, accountId: OnshapeUserId, source: CadShapeSource) {
-      // Another thread may have it by now: this one waited for its turn.
-      const kept = yield* knownShape(threadId, source);
-      if (kept !== null) return kept;
-      const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
-      if (geometry === null) return { state: "empty", modelId: null } satisfies Shape;
-      return yield* Effect.gen(function* () {
-        const known = yield* knownShape(threadId, source);
-        if (known !== null) return known;
-        const modelId = yield* models.saveShape({ threadId, ...geometry });
-        if (modelId === null) return { state: "empty", modelId } satisfies Shape;
-        const filePath = yield* fileOf("shapes", keyOf(source));
-        yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
-        return { state: "ready", modelId } satisfies Shape;
-      }).pipe((effect) => sourceLock.withLock(keyOf(source), effect));
-    },
-    Effect.scoped,
-    Effect.catchIf(
-      (error) => error._tag !== "LoadStopped",
-      (cause) =>
-        Effect.logWarning("Could not read a shape of a CAD assembly.", { cause }).pipe(
-          Effect.as<Shape>({ state: "failed", modelId: null }),
-        ),
-    ),
-  );
+  const findShape = (threadId: ThreadId, accountId: OnshapeUserId, source: CadShapeSource) =>
+    readShape(threadId, accountId, source).pipe(
+      Effect.catchIf(
+        (error) => error._tag !== "LoadStopped",
+        (cause) =>
+          Effect.logWarning("Could not read a shape of a CAD assembly.", { cause }).pipe(
+            Effect.as<Shape>({ state: "failed", modelId: null }),
+          ),
+      ),
+    );
 
   const changeSaved = (threadId: ThreadId, opened: Opened, next: Partial<Saved>) =>
     Effect.sync(() => {
@@ -532,6 +547,21 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const loadShape: CadAssemblies["Service"]["loadShape"] = Effect.fn("CadAssemblies.loadShape")(
+    function* ({ threadId, accountId, source }) {
+      const { modelId } = yield* readShape(threadId, accountId, source).pipe(
+        Effect.catchTags({
+          LoadStopped: ({ error }) => Effect.fail(error),
+          SchemaError: storageFailed,
+        }),
+      );
+      if (modelId === null) return false;
+      // Gone already only if the disk is full of others.
+      if (!(yield* models.pinShape({ threadId, modelId }))) return yield* refuse("no-model");
+      return true;
+    },
+  );
+
   const readModel: CadAssemblies["Service"]["readModel"] = Effect.fn("CadAssemblies.readModel")(
     function* ({ threadId }) {
       const opened = yield* find(threadId);
@@ -576,7 +606,16 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return CadAssemblies.of({ open, sync, read, drawWith, shapeOf, readModel, status });
+  return CadAssemblies.of({
+    open,
+    sync,
+    read,
+    drawWith,
+    shapeOf,
+    loadShape,
+    readModel,
+    status,
+  });
 });
 
 export const layer = Layer.effect(CadAssemblies, make);
