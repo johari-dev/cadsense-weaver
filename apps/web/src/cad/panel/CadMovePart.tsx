@@ -60,6 +60,20 @@ function shortStep(viewer: CadViewer, point: Vec3) {
   return step;
 }
 
+/** Where a part's middle is on screen, and which way each direction goes from there, in pixels for a meter. */
+function axesOnScreen(viewer: CadViewer, middle: Vec3) {
+  const from = viewer.project(middle);
+  if (from === null) return null;
+  const small = shortStep(viewer, middle);
+  const ends = DIRECTIONS.map((along) => {
+    const end = viewer.project(add(middle, along, small));
+    const [x, y] = end ? [(end.x - from.x) / small, (end.y - from.y) / small] : [0, 0];
+    return { x, y, length: Math.hypot(x, y) };
+  });
+  const longest = Math.max(...ends.map(({ length }) => length));
+  return { from, ends: ends.map((end) => ({ ...end, isLevel: end.length > longest * LEVEL })) };
+}
+
 /** What a move along each direction is called, for a part that moves along it. */
 function useDirectionNames() {
   const gt = useGT();
@@ -100,28 +114,22 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
   const [dragging, setDragging] = useState<Direction | null>(null);
 
   const place = useEffectEvent(() => {
-    const middle = move.middleOf(move.place);
-    const from = viewer.project(middle);
-    const small = shortStep(viewer, middle);
-    const ends = DIRECTIONS.map((along) => {
-      const end = viewer.project(add(middle, along, small));
-      return from && end ? { x: (end.x - from.x) / small, y: (end.y - from.y) / small } : null;
-    });
-    const longest = Math.max(...ends.map((end) => (end ? Math.hypot(end.x, end.y) : 0)));
+    const axes = axesOnScreen(viewer, move.middleOf(move.place));
     for (const at of EACH) {
-      const [arrow, end] = [arrows.current[at], ends[at]];
+      const arrow = arrows.current[at];
       if (!arrow) continue;
-      const length = end ? Math.hypot(end.x, end.y) : 0;
-      const isLevel = from !== null && length > longest * LEVEL;
+      const end = axes?.ends[at];
       // One that is being dragged stays, or the pointer would let go of it.
-      const isShown = isLevel || (from !== null && drag.current !== null && dragging === at);
+      const isShown =
+        end?.isLevel === true || (axes !== null && drag.current !== null && dragging === at);
       // Not `visibility`, which would take the keyboard's focus from it.
       arrow.style.opacity = isShown ? "1" : "0";
       arrow.style.pointerEvents = isShown ? "auto" : "none";
       arrow.setAttribute("aria-disabled", String(!isShown));
       // The field moves the part along that direction too.
       arrow.tabIndex = isShown ? 0 : -1;
-      if (!from || !end || !isLevel) continue;
+      if (axes === null || !end?.isLevel) continue;
+      const { from } = axes;
       const angle = Math.atan2(end.y, end.x);
       arrow.style.transform = `translate(${from.x}px, ${from.y}px) rotate(${angle}rad)`;
     }
@@ -156,8 +164,17 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     if (drag.current?.id === pointerId) cancel();
   };
   const cancelAtEnd = useEffectEvent(cancel);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the arrows can go while one is held, as when the next file of the robot loads
-  useEffect(() => () => cancelAtEnd(), []);
+  const letGo = useEffectEvent((event: globalThis.PointerEvent) => {
+    if (drag.current !== null && drag.current.id !== event.pointerId) cancel();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a second finger anywhere can turn the view, and the arrows can go while one is held, as when the next file of the robot loads
+  useEffect(() => {
+    window.addEventListener("pointerdown", letGo, true);
+    return () => {
+      window.removeEventListener("pointerdown", letGo, true);
+      cancelAtEnd();
+    };
+  }, []);
   const press = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || drag.current !== null) return;
     // What the user was typing counts first.
@@ -172,8 +189,13 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     if (last?.id !== event.pointerId) return null;
     const start = last.held?.start ?? move.place;
     const middle = move.middleOf(start);
-    const now = viewer.project(middle);
-    if (now === null) return { start, by: last.by };
+    const axes = axesOnScreen(viewer, middle);
+    // The view has turned so far that a pixel would be a long way.
+    if (axes === null || !axes.ends[at]!.isLevel) {
+      cancel();
+      return null;
+    }
+    const now = axes.from;
     const held = last.held ?? { start, x: last.x - now.x, y: last.y - now.y };
     // From where the part would be on screen by now without the drag, as the view can have moved under it.
     const [x, y] = [event.clientX - held.x - now.x, event.clientY - held.y - now.y];
