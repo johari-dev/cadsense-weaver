@@ -132,18 +132,31 @@ export const wordsOfPlace = (place: ReadonlyArray<number>) => {
 
 const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
 
-/** What the user has loaded from links, as parts to place. */
-export const asPlaceable = (parts: ReadonlyArray<CadBoughtPart>) =>
-  parts.map(({ name, source, partId }) => ({
-    name,
-    part: { _tag: "known", source, partId } as const,
-  }));
+/**
+ * What the user has loaded from links, as parts to place on this assembly. One of its own document could have
+ * been loaded before it was opened. `label` tells apart those of one name, such as two versions of a part.
+ */
+export const asPlaceable = (
+  parts: ReadonlyArray<CadBoughtPart>,
+  { documentId }: CadPlacing["on"],
+) =>
+  parts
+    .filter(({ source }) => source.documentId !== documentId)
+    .map(({ name, tab, version, source, partId }) => ({
+      name,
+      label: `${name} (${tab}, ${version})`,
+      part: { _tag: "known", source, partId } as const,
+    }));
 
 /** What an agent may call a part. Two with one name are never told apart by a guess. */
 const findPlaceable = (
   wanted: string,
   { pieces, sources }: CadAssembly,
-  others: ReadonlyArray<{ readonly name: string; readonly part: CadPlaceablePart | null }>,
+  others: ReadonlyArray<{
+    readonly name: string;
+    readonly label?: string;
+    readonly part: CadPlaceablePart | null;
+  }>,
 ) => {
   // Two long names can look the same in the list, where they are cut off.
   const isSame = (name: string) =>
@@ -161,9 +174,13 @@ const findPlaceable = (
       } as const;
       found.set(JSON.stringify(part), { name: withoutNumber(name), part });
     }
-  if (!byId)
-    for (const { name, part } of others)
-      if (part && isSame(name)) found.set(JSON.stringify(part), { name, part });
+  if (!byId) {
+    const labelled = others.filter(({ label }) => label !== undefined && isSame(label));
+    for (const { name, part } of labelled.length > 0
+      ? labelled
+      : others.filter((one) => isSame(one.name)))
+      if (part) found.set(JSON.stringify(part), { name, part });
+  }
   return [...found.values()];
 };
 
@@ -183,7 +200,7 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       const bodies = edits.some(({ action }) => action === "place")
         ? [
             ...(yield* drawing.bodies({ threadId })),
-            ...asPlaceable(yield* bought.read({ threadId })),
+            ...asPlaceable(yield* bought.read({ threadId }), before.on),
           ]
         : [];
       const idOf = Effect.fnUntraced(function* (id: string) {

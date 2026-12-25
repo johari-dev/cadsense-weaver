@@ -396,7 +396,10 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
         const bodies = options.canPlace
           ? [
               // First, because the user has just chosen them, and there are few.
-              ...asPlaceable(yield* bought.read({ threadId }).pipe(Effect.mapError(toFailure))),
+              ...asPlaceable(
+                yield* bought.read({ threadId }).pipe(Effect.mapError(toFailure)),
+                placing.on,
+              ).map(({ label, part }) => ({ name: label, part })),
               ...(yield* drawing.bodies({ threadId }).pipe(Effect.mapError(toFailure))).filter(
                 ({ part }) => part !== null,
               ),

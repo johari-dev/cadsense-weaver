@@ -941,6 +941,41 @@ it.layer(layerTest)("CadModels", (it) => {
       yield* fs.utimes(`${stateDir}/cad-models/${name}.cadm`, then, then);
   });
 
+  it.effect(
+    "L17 keeps a shape for good that the user has loaded, whatever the assembly needs",
+    () =>
+      Effect.gen(function* () {
+        const shapes = yield* CadModels.CadShapes;
+        const threadId = thread("buyer");
+        yield* TestClock.setTime(yield* realNow);
+        const [rail, spring, other] = [
+          yield* saveShape("buyer", "RAIL"),
+          yield* saveShape("buyer", "SPRING"),
+          yield* saveShape("buyer", "OTHER"),
+        ];
+        expect(yield* shapes.pinShape({ threadId, modelId: spring })).toBe(true);
+        // A sync without it, and after that no assembly at all.
+        yield* shapes.saveAssembly({
+          whenSaved,
+          threadId,
+          movable: [],
+          isWhole: true,
+          pieces: [pieceOf("Left", 0, "RAIL", 0)],
+          shapes: [rail],
+        });
+        yield* age;
+        yield* save("someone", synthetic([{ ...plate, id: "BEFORE" }]));
+        expect(yield* modelFiles).toContain(spring);
+        expect(yield* modelFiles).not.toContain(other);
+        yield* shapes.dropAssembly({ threadId });
+        yield* age;
+        yield* save("someone", synthetic([{ ...plate, id: "NEXT" }]));
+        expect(yield* modelFiles).toContain(spring);
+        expect(yield* modelFiles).not.toContain(rail);
+        expect(yield* shapes.pinShape({ threadId, modelId: rail })).toBe(false);
+      }),
+  );
+
   it.effect("S1 S3 S6 puts an assembly together while its shapes arrive", () =>
     Effect.gen(function* () {
       const shapes = yield* CadModels.CadShapes;

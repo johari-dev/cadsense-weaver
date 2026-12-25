@@ -4694,6 +4694,7 @@
   "5a5fdf7496bc5575": "Cette pièce ne peut pas être placée à cet endroit.",
   "c516b7fdeee0d777": "Votre pièce ne produit plus l'une des nouvelles pièces du robot. Retirez celle-ci ou annulez la modification.",
   "0f5fceb4e8ae99e8": "Ce document n'a pas encore de version, la pièce pourrait donc encore changer. Son propriétaire peut en créer une dans Onshape.",
+  "5d973515df2ecdb4": "Ce document a des versions sur plusieurs branches. Dans Onshape, ouvrez la version voulue et copiez ce lien.",
   "f7ffe95087c30a03": "Cet onglet est plus récent que la dernière version du document. Son propriétaire peut en créer une nouvelle dans Onshape.",
   "dd48e6152babdaaa": "Weaver ne peut pas encore placer de pièce avec des configurations.",
   "4b9d8dc58f13d8b9": "Cette pièce est dans le document du robot. Ouvrez-la dans Weaver, puis placez-la depuis là.",

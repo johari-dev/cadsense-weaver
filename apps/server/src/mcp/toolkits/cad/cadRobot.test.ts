@@ -606,20 +606,47 @@ live("T1 T5 T6 places, moves and takes back, and shows each at its newest place"
   }),
 );
 
-live("L9 L15 places a part that the user has loaded from a link, by the name in the list", () =>
-  Effect.gen(function* () {
-    const source = { ...assembly.sources[0]!, versionId: OnshapeVersionId.make("5".repeat(24)) };
-    const bought = [
-      { source, partId: "JHD", name: 'Gas "spring"\nhere', tab: "Springs", version: "V4" },
-    ];
-    const { place, read } = yield* connect({ status, bodies: ["Tower brace"], bought });
-    const { canPlace } = (yield* read()).structuredContent;
-    expect(canPlace).toEqual(['"Gas \\"spring\\"\\nhere"', '"Tower brace"']);
-    const edit = { action: "place", part: JSON.parse(canPlace[0]!), at: [0, 0, 0] };
-    const { isError, structuredContent } = yield* place(0, edit);
-    expect(isError).toBe(false);
-    expect(structuredContent.placed).toHaveLength(1);
-  }),
+live(
+  "L9 L15 places a part that the user has loaded from a link, and tells its versions apart",
+  () =>
+    Effect.gen(function* () {
+      const source = {
+        ...assembly.sources[0]!,
+        documentId: OnshapeDocumentId.make("7".repeat(24)),
+        versionId: OnshapeVersionId.make("5".repeat(24)),
+      };
+      const spring = { source, partId: "JHD", name: 'Gas "spring"\nhere', tab: "Springs" };
+      const newer = { ...source, versionId: OnshapeVersionId.make("6".repeat(24)) };
+      const bought = [
+        { ...spring, version: "V4" },
+        { ...spring, source: newer, version: "V5" },
+        { ...spring, partId: "JHH", name: "Damper", version: "V4" },
+        // Loaded before the robot of the same document was opened.
+        { ...spring, source: { ...source, documentId: assembly.ref.documentId }, version: "V1" },
+      ];
+      const { place, read } = yield* connect({ status, bodies: ["Tower brace"], bought });
+      const { canPlace } = (yield* read()).structuredContent;
+      expect(canPlace.map((one) => JSON.parse(one))).toEqual([
+        'Gas "spring"\nhere (Springs, V4)',
+        'Gas "spring"\nhere (Springs, V5)',
+        "Damper (Springs, V4)",
+        "Tower brace",
+      ]);
+      const at = [0, 0, 0];
+      const unclear = yield* place(0, { action: "place", part: spring.name, at });
+      expect(unclear.text).toContain("2 different parts are called");
+      // The short name does where there is only one.
+      const { isError, structuredContent } = yield* place(
+        0,
+        { action: "place", part: JSON.parse(canPlace[1]!), at },
+        { action: "place", part: "Damper", at },
+      );
+      expect(isError).toBe(false);
+      expect(structuredContent.placed.map((line) => line.split(";")[0])).toEqual([
+        '"Gas \\"spring\\"\\nhere"',
+        '"Damper"',
+      ]);
+    }),
 );
 
 live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
