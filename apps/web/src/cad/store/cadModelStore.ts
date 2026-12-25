@@ -275,7 +275,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (drawn === null) return;
       const { viewer, key, modelId } = drawn;
       const view = await viewer.capture().catch(() => null);
-      if (view) await stills.put(key, modelId, view.camera, view.image);
+      if (view) await stills.put(key, modelId, view);
     };
 
     const waitForNext = () => onState({ phase: "loading", onScreen: live?.request ?? null });
@@ -359,8 +359,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
         stopCapturing: viewer.onCameraSettled(() => void capture()),
       };
       onState({ phase: "live", viewer });
-      // The view may also have come from the thread's other model.
-      if (!hasStill || from !== last.camera) await capture();
+      // The view may also have come from the thread's other model, and the still can be from before the
+      // clay view was turned on or off. It was shown even so, because an empty panel would be worse, but
+      // only this once.
+      if (!hasStill || from !== last.camera || last.isClay !== viewer.isClay()) await capture();
     };
 
     /** Shows what the server has already said about this version, and nothing else. */

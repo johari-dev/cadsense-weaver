@@ -1,5 +1,7 @@
 export interface EncodeRequest {
   readonly image: ImageBitmap;
+  /** The same in the parts' own colors, for the tile. Null if `image` is that. */
+  readonly inColor: ImageBitmap | null;
   /** Gets an `EncodedStill`, or null if it could not be made. */
   readonly answer: MessagePort;
 }
@@ -58,14 +60,20 @@ function tileOf(picture: OffscreenCanvas) {
   return tile.convertToBlob({ type: "image/png" });
 }
 
-async function encode(image: ImageBitmap): Promise<EncodedStill> {
+function canvasOf(image: ImageBitmap) {
   const canvas = new OffscreenCanvas(image.width, image.height);
   canvas.getContext("bitmaprenderer")?.transferFromImageBitmap(image);
+  return canvas;
+}
+
+async function encode({ image, inColor }: EncodeRequest): Promise<EncodedStill> {
+  // Both at once, so that neither picture is left behind when one cannot be encoded.
+  const [canvas, colored] = [canvasOf(image), inColor && canvasOf(inColor)];
   // PNG, because the still has to match the live view pixel for pixel.
   const whole = await canvas.convertToBlob({ type: "image/png" });
-  return { image: whole, tile: await tileOf(canvas) };
+  return { image: whole, tile: await tileOf(colored ?? canvas) };
 }
 
 self.addEventListener("message", async ({ data }: MessageEvent<EncodeRequest>) => {
-  data.answer.postMessage(await encode(data.image).catch(() => null), []);
+  data.answer.postMessage(await encode(data).catch(() => null), []);
 });

@@ -170,9 +170,12 @@ function RequestCard(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the area was just drawn with the pointer, and its request is typed next
   useEffect(() => input.current?.focus(), []);
   const found = search.state === "found" ? search.found : [];
+  // The cut face that a section makes is no face of the model, and still a place to ask about.
+  const isCutOnly = search.state === "found" && found.length === 0 && search.spots.length > 0;
+  const isEmpty = found.length === 0 && !isCutOnly;
   const count = (kind: CadEditFound["kind"]) => found.filter((each) => each.kind === kind).length;
   const ask = () => {
-    if (search.state !== "found" || found.length === 0) return;
+    if (search.state !== "found" || isEmpty) return;
     if (props.onAsk(search, request.trim())) props.onClose();
   };
   return (
@@ -213,18 +216,15 @@ function RequestCard(props: {
             <T>Looking inside</T>
           ) : search.state === "failed" ? (
             <T>This area could not be read. Draw it again.</T>
-          ) : found.length === 0 ? (
+          ) : isCutOnly ? (
+            <T>A cut through the part</T>
+          ) : isEmpty ? (
             <T>Nothing in here. Draw around part of the model.</T>
           ) : (
             gt`Faces: ${{ faces: count("face") }}, edges: ${{ edges: count("edge") }}`
           )}
         </span>
-        <Button
-          aria-label={gt`Add to chat`}
-          disabled={found.length === 0}
-          size="icon-xs"
-          type="submit"
-        >
+        <Button aria-label={gt`Add to chat`} disabled={isEmpty} size="icon-xs" type="submit">
           <ArrowUpIcon />
         </Button>
       </div>

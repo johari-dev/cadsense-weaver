@@ -27,16 +27,19 @@ const MAX_PIECES = 20;
 const MAX_PIECE_ID_LENGTH = 1_000;
 const MAX_SPOTS = 5;
 const MAX_COPIES = 3;
+const MAX_MAKERS = 5;
 /** One id outside the schema would cost the message its whole record. */
 const fits = (id: string) => id !== "" && id.trim() === id && id.length <= MAX_ID_LENGTH;
 
 /** What the user points at: faces, edges, or features chosen in the list. */
 export interface CadSelected {
   readonly label: string;
-  readonly found: ReadonlyArray<Pick<CadEditFound, "kind" | "id">>;
+  readonly found: ReadonlyArray<Pick<CadEditFound, "kind" | "id" | "featureIds">>;
   readonly featureIds: ReadonlyArray<string>;
   /** Where a circled area is, the largest surfaces first. */
   readonly spots?: ReadonlyArray<CadEditSpot>;
+  /** Where a face or edge was clicked. */
+  readonly clickedAt?: Vec3;
 }
 
 /** To a tenth, which is finer than anybody draws. Adding 0 turns -0 into 0. */
@@ -74,21 +77,26 @@ const copiesOf = (partId: string, source: CadPartStudioRef, robot: CadAssembly) 
     return isCopy && isThere && transform !== null ? [{ id: pieceId(path), transform }] : [];
   });
 
-const circledSpot = (
-  { partId, faceId, isSeeThrough, middle, isMiddleOnIt, min, max }: CadEditSpot,
+const placeOf = ({ isSeeThrough, middle, isMiddleOnIt, min, max }: CadEditSpot) => ({
+  isSeeThrough,
+  middle: toMillimeters(middle),
+  isMiddleOnIt,
+  min: reachInMillimeters(min),
+  max: reachInMillimeters(max),
+});
+
+const spotOnSynced = (
+  spot: CadEditSpot,
   source: CadPartStudioRef,
   robot: CadAssembly | null,
 ): CadCircledSpot => {
+  const { partId, faceId, middle } = spot;
   const copies = robot === null ? [] : copiesOf(partId, source, robot);
   const told = copies.filter(({ id }) => id.length <= MAX_PIECE_ID_LENGTH).slice(0, MAX_COPIES);
   return {
     partId,
     faceId,
-    isSeeThrough,
-    middle: toMillimeters(middle),
-    isMiddleOnIt,
-    min: reachInMillimeters(min),
-    max: reachInMillimeters(max),
+    ...placeOf(spot),
     onRobot: told.map(({ id, transform }) => ({
       pieceId: id,
       middle: toMillimeters(moved(transform, middle)),
@@ -97,42 +105,78 @@ const circledSpot = (
   };
 };
 
+/** The draft's own names of features, in its order. Those that have left it are not among them. */
+const namedInDraft = ({ workingFeatures }: CadDraft, ids: ReadonlyArray<string>) =>
+  workingFeatures.flatMap(({ featureId, name }) =>
+    ids.includes(featureId) ? [{ featureId, name: sanitizeComposerContextLabel(name, "cad") }] : [],
+  );
+
+/** On this computer's own rebuild, a face is told by the features that made it. */
+const spotOnLocal = (
+  spot: CadEditSpot,
+  found: CadSelected["found"],
+  draft: CadDraft,
+): CadCircledSpot => {
+  const face = found.find(({ kind, id }) => kind === "face" && id === spot.faceId);
+  return {
+    partId: null,
+    faceId: null,
+    ...(spot.faceId !== null && {
+      madeBy: namedInDraft(draft, face?.featureIds ?? []).slice(0, MAX_MAKERS),
+    }),
+    ...placeOf(spot),
+    onRobot: [],
+    moreOnRobot: 0,
+  };
+};
+
 /**
  * The chat's record of a selection. It is the only way an agent learns what the user pointed at.
  * `local` is this computer's rebuild when that is on screen. Onshape does not know its faces and
- * edges, so their ids are left out and the record says which shape it was. `robot` is what the part is open
- * beside.
+ * edges, so their ids are left out, and the record says which shape it was, who made them and where
+ * they are. `robot` is what the part is open beside.
  */
 export function cadContextRecord(
-  { label, found: picked, featureIds, spots: circled = [] }: CadSelected,
+  { label, found, featureIds, spots: circled = [], clickedAt }: CadSelected,
   draft: CadDraft,
   local: CadLocalResult | null,
   robot: CadAssembly | null,
 ): CadContextRecord {
-  const found = local === null ? picked : [];
+  const source = draft.manifest?.source ?? null;
   const wanted = new Set(featureIds);
   // The draft's own name and order first. A feature it deletes still made faces on the old model.
   const known = [...draft.workingFeatures, ...draft.baseFeatures].filter(({ featureId }) =>
     wanted.delete(featureId),
   );
-  const features = [
-    ...known.map(({ featureId, name }) => ({ featureId, name })),
-    ...[...wanted].map((id) => ({ featureId: OnshapeFeatureId.make(id), name: id })),
-  ];
+  const features =
+    local === null
+      ? [
+          ...known.map(({ featureId, name }) => ({
+            featureId,
+            name: sanitizeComposerContextLabel(name, "cad"),
+          })),
+          ...[...wanted].map((id) => ({
+            featureId: OnshapeFeatureId.make(id),
+            name: sanitizeComposerContextLabel(id, "cad"),
+          })),
+        ]
+      : namedInDraft(draft, featureIds);
   // Without Onshape's model the ids are this computer's own, and mean nothing to an agent.
-  const source = draft.manifest?.source ?? null;
-  const named = source === null ? [] : found;
+  const named = source === null || local !== null ? [] : found;
   const idsOf = (kind: CadEditFound["kind"]) => [
     ...new Set(named.flatMap((each) => (each.kind === kind ? each.id : []))),
   ];
   const [faceIds, edgeIds] = [idsOf("face"), idsOf("edge")];
   const spots =
-    source === null || local !== null
-      ? []
-      : circled
-          .filter(({ partId, faceId }) => fits(partId) && (faceId === null || fits(faceId)))
-          .slice(0, MAX_SPOTS)
-          .map((spot) => circledSpot(spot, source, robot));
+    local !== null
+      ? circled.slice(0, MAX_SPOTS).map((spot) => spotOnLocal(spot, found, draft))
+      : source === null
+        ? []
+        : circled
+            .filter(({ partId, faceId }) => fits(partId) && (faceId === null || fits(faceId)))
+            .slice(0, MAX_SPOTS)
+            .map((spot) => spotOnSynced(spot, source, robot));
+  const [clicked] = found;
   const kept = {
     features: features.slice(0, MAX_FEATURES),
     faceIds: faceIds.filter(fits).slice(0, MAX_IDS),
@@ -144,14 +188,9 @@ export function cadContextRecord(
     contextId: toKindScopedComposerContextId("cad", randomUUID()),
     label: sanitizeComposerContextLabel(label, "cad"),
     source,
-    features: kept.features.map(({ featureId, name }) => ({
-      featureId,
-      name: sanitizeComposerContextLabel(name, "cad"),
-    })),
-    faceIds: kept.faceIds,
-    edgeIds: kept.edgeIds,
+    ...kept,
     ...(spots.length > 0 && { spots }),
-    ...(local !== null && picked.length > 0
+    ...(local !== null && found.length + spots.length > 0
       ? {
           localShape: {
             draftRevision: local.draftRevision,
@@ -160,6 +199,11 @@ export function cadContextRecord(
           },
         }
       : {}),
+    ...(local !== null &&
+      clickedAt !== undefined &&
+      clicked !== undefined && {
+        clicked: { kind: clicked.kind, at: toMillimeters(clickedAt) },
+      }),
     leftOut:
       features.length -
       kept.features.length +
