@@ -90,6 +90,36 @@ const found = (run: Rebuild, query: string) => {
 };
 
 describe("writing a pick", () => {
+  it("names a part by the feature that first made it, unless that made another one too", () => {
+    const names = (features: readonly FeatureJson[]) => {
+      const run = rebuild(features);
+      const solids = [...run.geometry!.entities.values()].filter(
+        ({ type, bodyType }) => type === "BODY" && bodyType === "SOLID",
+      );
+      return solids.map(({ id }) => run.pick(id));
+    };
+    const plate = { query: 'qCreatedBy(makeId("Plate_2"), EntityType.BODY)' };
+    // The boss was joined to it, and the hole cut from it.
+    expect(names(part())).toEqual([plate]);
+    const beside = (operation: string) => [
+      ...part(),
+      box("Beside_1", [100, 0], [120, 20]),
+      extrude("Beside_2", "Beside_1", operation, "10 mm"),
+    ];
+    expect(names(beside("NEW"))).toEqual([
+      plate,
+      { query: 'qCreatedBy(makeId("Beside_2"), EntityType.BODY)' },
+    ]);
+    // A slot right across makes two parts of it.
+    const slot = [
+      box("Slot_1", [10, -10], [14, 50]),
+      extrude("Slot_2", "Slot_1", "REMOVE", "80 mm"),
+    ];
+    const halves = names([...part(), ...slot]);
+    expect(halves).toHaveLength(2);
+    for (const half of halves) expect(half).toHaveProperty("refused");
+  });
+
   it("names planes, sketches and end faces the way an agent does, and leaves the rest", () => {
     const names = (run: Rebuild) => {
       const all = [...run.geometry!.entities.values()].filter(({ type }) => type !== "BODY");

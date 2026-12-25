@@ -109,7 +109,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   }
   fs.writeFileSync(modelPath, "shape");
   const built = features.map(({ featureId }) => ({ featureId, status: "OK", message: null, parameterId: null }));
-  send({ type: "built", id, features: built, stop: null, reused: 0, modelId: "shape", comparison: onshape === null ? { result: "not-compared" } : onshapePath === null ? { result: "same" } : { result: "differs", how: "it does" }, memoryBytes: 1 });
+  send({ type: "built", id, features: built, stop: null, reused: 0, modelId: "shape", namedFaces: [], comparison: onshape === null ? { result: "not-compared" } : onshapePath === null ? { result: "same" } : { result: "differs", how: "it does" }, memoryBytes: 1 });
 }
 `;
 

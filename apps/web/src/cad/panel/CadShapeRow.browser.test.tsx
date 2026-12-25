@@ -581,10 +581,10 @@ it("keeps the model under an open tool when an agent edits the draft", async () 
   await expect.poll(app.model, SLOW).toBe("local");
 
   // Forced, because a click otherwise waits until the button is no longer off.
-  await button("Add hole").click({ force: true });
+  await button("Add fillet").click({ force: true });
   await expect.element(page.getByRole("alert")).toMatchTextContent(/needs a shape from Onshape/);
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-tool-refused.png" });
-  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "false");
+  await expect.element(button("Add fillet")).toHaveAttribute("aria-pressed", "false");
 });
 
 it("folds away, stays folded, and still says when something is missing", async () => {
