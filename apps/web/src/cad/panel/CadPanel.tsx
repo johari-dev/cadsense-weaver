@@ -135,7 +135,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const robotOrPart = useRobotOrPart(threadRef);
   const { robotOnScreen } = robotOrPart;
   const partNow = localCopy.data?.copy ?? null;
-  const { choose, onTouch } = useFollowAgent(threadRef, robotOrPart, {
+  const { choose, onTouch, onPress } = useFollowAgent(threadRef, robotOrPart, {
     panel: root,
     isVisible: visible,
     view:
@@ -145,14 +145,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           ? "part"
           : "robot",
     agentAt: {
-      // One that was only just started has nothing to look at.
-      part: partNow !== null && partNow.operationCount > 0 ? partNow.agentEditedAt : undefined,
+      part: partNow?.agentEditedAt,
       robot:
         placing !== null && assembly !== null && isOn(placing.on, assembly)
           ? placing.agentEditedAt
           : undefined,
     },
-    isAsked: asking?.threadKey === threadKey || batchQuery.data?.state._tag === "ready-to-merge",
   });
   /** With a batch, only if the question waits for that one. */
   const stopAsking = (after?: CadBatchId) =>
@@ -438,7 +436,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs outline-none"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
-      onPointerDownCapture={onTouch}
+      onPointerDownCapture={onPress}
       onKeyDownCapture={onTouch}
     >
       {content()}

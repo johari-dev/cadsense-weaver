@@ -36,7 +36,14 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { batchOf, CHANGES, draftOf, installFakeCad, LOADED } from "../../../test/fakeCad";
+import {
+  batchOf,
+  CHANGES,
+  draftOf,
+  installFakeCad,
+  LOADED,
+  rebuiltHere,
+} from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -1820,9 +1827,8 @@ it("G3 G4 G5 goes along with the agent until the user goes elsewhere, and again 
   await using app = await openRobot({ ...world, draft: draftOf([], 4) });
   const agent = agentIn(app, world);
   await onRobot();
-  // The user's own edit, and a part that the agent has only just started.
+  // The user's own edit.
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
-  await act(() => app.cad.set({ draft: draftOf([], 6), draftEditedAt: minute(0) }));
   await onRobot();
   await agent.draws();
   await onPart();
@@ -1889,6 +1895,59 @@ it("G2 keeps a link of a bought part and the choice behind it", async () => {
   await expect.element(question).toBeVisible();
   await button("Gear 40T").click();
   await expect.element(field).toHaveValue("");
+});
+
+it("G2 stays through a drag with the middle button", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) });
+  const agent = agentIn(app, world);
+  const pointer = (type: string, target: EventTarget) =>
+    act(() =>
+      target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 1, buttons: 4 })),
+    );
+  await pointer("pointerdown", app.viewer.canvas);
+  await agent.draws();
+  await onRobot();
+  await pointer("pointerup", document.body);
+  await agent.draws();
+  await onPart();
+});
+
+it("G2 keeps the name of a milestone that is not saved yet", async () => {
+  const world = withNew(BRACES);
+  const rebuild = { rebuilding: null, result: rebuiltHere(4) };
+  const draft = draftOf(CHANGES, 4);
+  await using app = await openRobot({ ...world, draft, rebuild, milestones: [] });
+  const agent = agentIn(app, world);
+  await button(/^Back to Gearbox plate/).click();
+  await agent.hears();
+  await button("Save milestone").click();
+  const name = page.getByRole("textbox", { name: "Milestone name" });
+  await name.fill("Before the holes");
+  await act(() => (document.activeElement as HTMLElement).blur());
+  await agent.places();
+  await expect.element(name).toHaveValue("Before the holes");
+  await button("Cancel").click();
+  await agent.places();
+  await onRobot();
+});
+
+it("G4 a question that left the screen holds nothing back", async () => {
+  const world = { ...withNew(BRACES.slice(0, 1)), draft: drawnHere(43) };
+  await using app = await openRobot({
+    ...world,
+    placing: { ...world.placing, canUndo: true },
+  });
+  const drawsHere = (nth: number) =>
+    act(() => app.cad.set({ draft: drawnHere(43 + nth), draftEditedAt: minute(nth) }));
+  await button("Send to Onshape").click();
+  await expect.element(linkField).toBeVisible();
+  await drawsHere(1);
+  await expect.element(linkField).toBeVisible();
+  await act(() => app.cad.set({ placing: { ...world.placing, revision: 9, parts: [] } }));
+  await expect.element(linkField).not.toBeInTheDocument();
+  await drawsHere(2);
+  await onPart();
 });
 
 it("G3 stays where the user went before the agent did anything", async () => {

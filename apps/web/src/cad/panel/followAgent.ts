@@ -6,25 +6,29 @@ import { useQuietThreadShell } from "../../state/entities";
 import type { RobotOrPart, useRobotOrPart } from "./robotOrPart";
 
 /**
- * Marks what another view would take from the user: `tool` for something that is open, such as a section or
- * a form, and `picked` for what is lit up.
+ * What an element of the panel says in `data-cad-in-use`, for as long as another view would take it from the
+ * user: `tool` for something that is open, such as a section or a form, and `picked` for what they look at,
+ * such as a part that is lit up. Only what is on screen counts, so nothing can hold the panel unseen.
  */
 export type InUse = "tool" | "picked" | undefined;
 
 /** The user's last message at the time of their last click or key in a thread's panel. */
 const touchedAfter = new Map<string, string>();
+/** The panels with a mouse button or a finger down, any of them, which `:active` would not tell. */
+const pressed = new WeakSet<HTMLElement>();
 
 const isInUse = (panel: HTMLElement, isTouched: boolean) => {
   const { activeElement } = panel.ownerDocument;
   return (
-    // A finger or the mouse button is down on it.
-    panel.matches(":active") ||
+    pressed.has(panel) ||
     panel.querySelector('[data-cad-in-use="tool"]') !== null ||
     (isTouched && panel.querySelector('[data-cad-in-use="picked"]') !== null) ||
     (panel.contains(activeElement) && activeElement?.matches("input, textarea") === true) ||
     panel.ownerDocument.querySelector('[role="alertdialog"], [role="dialog"]') !== null
   );
 };
+
+const ENDS = ["pointerup", "pointercancel"] as const;
 
 /** Null also for what is no time, which nothing could ever be later than. */
 const timeOf = (text: string | undefined | null) => {
@@ -47,11 +51,9 @@ export function useFollowAgent(
     readonly view: RobotOrPart | null;
     /** When the agent last changed something on each. */
     readonly agentAt: Readonly<Record<RobotOrPart, string | undefined>>;
-    /** The user has to decide something on this view. */
-    readonly isAsked: boolean;
   },
 ) {
-  const { panel, isVisible, view, agentAt, isAsked } = options;
+  const { panel, isVisible, view, agentAt } = options;
   const key = scopedThreadKey(threadRef);
   const shell = useQuietThreadShell(threadRef);
   const lastMessage = shell?.latestUserAuthoredMessageAt ?? shell?.latestUserMessageAt ?? "none";
@@ -65,7 +67,6 @@ export function useFollowAgent(
       // Nobody saw it when it came, and the user has gone on since.
       at < (timeOf(lastMessage) ?? 0) ||
       leftAfter === lastMessage ||
-      isAsked ||
       (panel.current !== null && isInUse(panel.current, touchedAfter.get(key) === lastMessage));
     keep({ seen: at, ...(!stays && { view: agentsView }) });
   });
@@ -79,6 +80,20 @@ export function useFollowAgent(
     /** For a click of the user's. Whoever goes to where the agent works goes along with it again. */
     choose: (next: RobotOrPart) =>
       keep({ view: next, leftAfter: at !== null && next === agentsView ? null : lastMessage }),
+    /** For every click and key in the panel. */
     onTouch: () => void touchedAfter.set(key, lastMessage),
+    onPress: () => {
+      const { current } = panel;
+      if (current === null) return;
+      touchedAfter.set(key, lastMessage);
+      pressed.add(current);
+      const page = current.ownerDocument;
+      const release = () => {
+        pressed.delete(current);
+        for (const end of ENDS) page.removeEventListener(end, release, true);
+      };
+      // It can end anywhere on the page.
+      for (const end of ENDS) page.addEventListener(end, release, true);
+    },
   };
 }

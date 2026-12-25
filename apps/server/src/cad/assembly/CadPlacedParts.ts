@@ -135,12 +135,25 @@ const decodeStored = Schema.decodeUnknownEffect(Stored);
 const encodeStored = Schema.encodeEffect(Stored);
 const NOTHING: Saved = { revision: 0, parts: [], before: [], after: [] };
 
-/** Null for a number that stands for no part. */
+/** Null for a number that stands for no part, and for a part that no list has, which would be lost. */
 const savedOf = (stored: typeof Stored.Type): Saved | null => {
   const { formatVersion: _, ...rest } = stored;
-  if (!("known" in rest)) return rest;
+  if (!("known" in rest)) {
+    // Each once, as `storedOf` needs it.
+    const parts = new Map<string, CadPlacedPart>();
+    const once = (list: typeof Parts.Type) =>
+      list.map((part) => {
+        const text = JSON.stringify(part);
+        const same = parts.get(text) ?? part;
+        parts.set(text, same);
+        return same;
+      });
+    const lists = { before: rest.before.map(once), after: rest.after.map(once) };
+    return { ...rest, ...lists, parts: once(rest.parts) };
+  }
   const { known, parts, before, after, ...others } = rest;
-  if ([parts, ...before, ...after].flat().some((at) => at >= known.length)) return null;
+  const used = new Set([parts, ...before, ...after].flat());
+  if (used.size !== known.length || known.some((_, at) => !used.has(at))) return null;
   const listed = (numbers: typeof Numbers.Type) => numbers.map((at) => known[at]!);
   return { ...others, parts: listed(parts), before: before.map(listed), after: after.map(listed) };
 };

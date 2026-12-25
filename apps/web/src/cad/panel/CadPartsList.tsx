@@ -24,6 +24,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
+import type { InUse } from "./followAgent";
 import { type BoughtParts, boughtId } from "./boughtParts";
 import { AddBoughtPart } from "./CadBoughtPart";
 import { groupsAround, noteOf, type PieceNote, type RobotRow, robotRows } from "./robotRows";
@@ -130,6 +131,7 @@ export function CadPartsList(props: {
   return (
     <section
       aria-label={gt`Parts`}
+      data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
       // A narrow panel has no room for it beside a send's card, which is as wide as the panel there.
       className="@max-2xl:group-has-[[data-robot-send]_section]/robot:hidden pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-64 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-9.5rem)]"
     >

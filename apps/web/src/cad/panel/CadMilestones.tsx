@@ -20,6 +20,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { draftOperations } from "../edit/cadFeatures";
 import { valueChanges } from "../edit/sharedSizes";
+import type { InUse } from "./followAgent";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -68,6 +69,7 @@ export function SaveMilestone(props: {
   }
   return (
     <form
+      data-cad-in-use={"tool" satisfies InUse}
       className="flex flex-col gap-1.5 px-1"
       onSubmit={async (event) => {
         event.preventDefault();

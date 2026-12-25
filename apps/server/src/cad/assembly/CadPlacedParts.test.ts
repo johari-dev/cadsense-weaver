@@ -291,6 +291,8 @@ live(
         withRedo(step, "[0,2]"),
         // The same one twice, which would take the place of another.
         withRedo(step, "[0,0]"),
+        // One that no list has any more.
+        withRedo(step, "[0]"),
       ]) {
         yield* world.fs.writeFileString(file!, broken);
         const damaged = yield* world.start;
@@ -321,6 +323,8 @@ live("G8 a file of an older version opens with its undo and redo", (service, wor
     expect(redone.parts).toEqual(two.parts);
     const again = yield* world.start;
     expect(yield* again.read({ threadId })).toEqual(redone);
+    // "Left" is in two of its lists and only once in the new file.
+    expect(JSON.parse(yield* world.fs.readFileString(file!)).known).toHaveLength(2);
   }),
 );
 
