@@ -1166,7 +1166,7 @@ it("keeps to the finger that holds the part, wherever the view goes meanwhile", 
         up.dispatchEvent(new PointerEvent(type, { pointerId: 2, bubbles: true }));
     });
     expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
-    // A second finger moves the view by 40 pixels, so the same spot is that much farther up.
+    // The view moves by 40 pixels, as with a key, so the same spot is that much farther up.
     app.viewer.project = (point) => {
       const { x, y } = shown(point)!;
       return { x, y: y + 40 };
@@ -1174,6 +1174,29 @@ it("keeps to the finger that holds the part, wherever the view goes meanwhile", 
   });
   expect(wheel).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 100]));
+});
+
+it("puts the part back when the view turns away from the arrow, or another finger comes down", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  const shown = app.viewer.project;
+  await drag(slider("Right").element(), { x: 60, y: 0 }, () => {
+    expect(placeOf(app, "placed-1")).toEqual([1_160, 0, 0]);
+    // Nearly along X, so that the pixels of the drag would be a meter and a half.
+    app.viewer.project = ([x, y, z]) => shown([x * 0.04 + y, 0, z]);
+  });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
+  app.viewer.project = shown;
+  await drag(slider("Up").element(), { x: 0, y: -60 }, async () => {
+    await act(() =>
+      app.viewer.canvas.dispatchEvent(
+        new PointerEvent("pointerdown", { pointerId: 2, bubbles: true }),
+      ),
+    );
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  });
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]);
+  expect(app.cad.placingEdits()).toBe(0);
 });
 
 it("puts back a part that was held exactly where the one picked next is", async () => {
