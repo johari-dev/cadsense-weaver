@@ -818,8 +818,12 @@ it("sends nothing that the panel does not show yet", async () => {
 it("asks for the link when the discard is known, however its answer goes", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
-  const show = failed({ _tag: "target-not-empty", featureCount: 2 });
-  using cad = installFakeCad({ ...show, draft: { ...draft, revision: 43, baseFeatures: [] } });
+  const show = {
+    ...failed({ _tag: "target-not-empty", featureCount: 2 }),
+    // Only a part of which nothing is merged can fail like this.
+    draft: { ...draft, revision: 43, baseFeatures: [] },
+  };
+  using cad = installFakeCad(show);
   await using _app = await openPanel(WIDE);
   {
     // Onshape refused to delete the branch. The server answers with the batch that says so.
