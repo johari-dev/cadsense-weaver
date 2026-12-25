@@ -158,15 +158,13 @@ function isClear(
   }[],
 ): boolean {
   const meeting = subShapes(oc, edge, "VERTEX");
-  const [from, to] = meeting.map((end) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(end)))) as [
-    Vec3,
-    Vec3,
-  ];
-  const along = unit(from.map((c, i) => to[i]! - c) as unknown as Vec3);
+  const [from, to] = meeting.map((end) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(end))));
+  if (!from || !to) return false;
+  const along = unit(minus(to, from));
   /** The point of the edge's line beside `point`. */
   const besideOf = (point: Vec3): Vec3 => {
-    const t = dot(point.map((c, i) => c - from[i]!) as unknown as Vec3, along);
-    return from.map((c, i) => c + t * along[i]!) as unknown as Vec3;
+    const t = dot(minus(point, from), along);
+    return [from[0] + t * along[0], from[1] + t * along[1], from[2] + t * along[2]];
   };
   const cornersOf = (shape: Shape) =>
     subShapes(oc, shape, "VERTEX").map((end) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(end))));

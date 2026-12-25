@@ -190,11 +190,12 @@ describe("ribbed plates", () => {
         [15.82, 19],
         [15.77, 19],
       ]);
-    // Across the round, held in what it takes away, and just clear of it.
+    // Across the round (two), held in what it takes away, and clear of it by 0.04 mm and by far.
     for (const [cut, builds] of [
       [slot(3.13), false],
       [[circle("c", [15.79, 3.19], 0.08)], false],
-      [[circle("c", [15.75, 3.4], 0.02)], false],
+      [[circle("c", [15.738, 3.157], 0.02)], false],
+      [[circle("c", [15.75, 3.4], 0.02)], true],
       [[circle("c", [18, 8], 0.5)], true],
     ] as const) {
       const sharp = rebuild(inside(cut));
