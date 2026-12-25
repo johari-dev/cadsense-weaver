@@ -13,6 +13,7 @@ import {
 
 import { Button } from "../../components/ui/button";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { add } from "../viewer/cadCamera";
 import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
@@ -164,17 +165,19 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     if (drag.current?.id === pointerId) cancel();
   };
   const cancelAtEnd = useEffectEvent(cancel);
+  /** Another one than the global when the thread is popped out. */
+  const page = useOwnerWindow();
   const letGo = useEffectEvent((event: globalThis.PointerEvent) => {
     if (drag.current !== null && drag.current.id !== event.pointerId) cancel();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a second finger anywhere can turn the view, and the arrows can go while one is held, as when the next file of the robot loads
   useEffect(() => {
-    window.addEventListener("pointerdown", letGo, true);
+    page.addEventListener("pointerdown", letGo, true);
     return () => {
-      window.removeEventListener("pointerdown", letGo, true);
+      page.removeEventListener("pointerdown", letGo, true);
       cancelAtEnd();
     };
-  }, []);
+  }, [page]);
   const press = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || drag.current !== null) return;
     // What the user was typing counts first.
