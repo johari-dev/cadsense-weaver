@@ -1901,11 +1901,14 @@ chapter("A new part for the robot", async () => {
     "Its name and color are in main, and still there for the next change",
     async (page) => {
       const [look] = Object.values(newRobot.fake.main().looks);
-      await sendMessage("Set #width to 90 mm");
-      await untilWidth(page, 90);
+      await editDraft(page, (draft) => ({
+        _tag: "update-feature",
+        feature: withParameter(featureNamed(draft, "#width"), "lengthValue", {
+          expression: "90 mm",
+        }),
+      }));
       await sendMessage("What is the part called?");
       await agentSaid(page, /^The part is "Tower gusset"; part 1 of/);
-      await button("Back to Practice robot").click();
       return [
         check("In main", look, {
           name: "Tower gusset",
