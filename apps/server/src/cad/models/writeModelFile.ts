@@ -165,11 +165,13 @@ export function writeModelFile(
   // same file, which is what tells clients that nothing changed.
   for (const body of bodies.toSorted((a, b) => (a.id < b.id ? -1 : 1))) {
     const told = edges.get(body.id);
-    const bodyEdges = told?.ids.length ? told : edgesFromFaces(body);
+    const areTold = told !== undefined && told.ids.length > 0;
+    const bodyEdges = areTold ? told : edgesFromFaces(body);
     const shape = shapeOf(body, bodyEdges);
     bounds = grow(bounds, shape.points);
 
-    const known = fingerprint(shape);
+    // Edges that come from the faces can start elsewhere in a copy, and say nothing that those do not.
+    const known = fingerprint(areTold ? shape : { ...shape, edgePoints: [], edgeEnds: [] });
     const match = matcher.find(known);
     let shared = match?.mesh;
     if (shared === undefined) {
@@ -184,9 +186,10 @@ export function writeModelFile(
     }
     // The mesh fixes the order of faces and edges; a copy's own ids and colors follow it.
     const faces = match ? match.placement.faces.map((index) => body.faces[index]!) : body.faces;
-    const edgeIds = match
+    const toldIds = match
       ? match.placement.edges.map((index) => bodyEdges.ids[index]!)
       : bodyEdges.ids;
+    const edgeIds = areTold ? toldIds : shared.shape.edgeEnds.map(() => "");
 
     const { color, isPainted } = colorsOf(body, partColors[body.id]);
     const isSolid = solidParts[body.id];

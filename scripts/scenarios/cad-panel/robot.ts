@@ -81,7 +81,7 @@ const BOUGHT: Readonly<Record<string, Shape>> = {
 };
 /** As a large imported part: Onshape has no level of detail ready, and only draws it by tolerance. */
 const UNPREPARED = "Arm plate";
-/** Its faces are here at once, and its edges take minutes. */
+/** Its faces are here at once, and its edges can take minutes. */
 const SLOW_EDGES = "Bumper";
 const SLOW_EDGES_MS = 3 * 60_000;
 const NO_SUCH_LEVEL = {
@@ -274,6 +274,7 @@ export interface RobotBracket {
 export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) => {
   let isBatteryMoved = false;
   let withheld: string | null = null;
+  let isSlow = false;
   const groups = Object.entries(piecesOf(bolts))
     .map(([group, pieces]) => {
       const on = pieces.filter(({ name }) => hasBracket || name !== "Bracket");
@@ -380,9 +381,11 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) 
     withhold: (name: string | null) => void (withheld = name),
     countOf: (name: string) =>
       groups.flatMap(([, pieces]) => pieces).filter((piece) => piece.name === name).length,
+    /** From now on the edges of the bumpers take minutes, or no time again. */
+    slowEdges: (slow: boolean) => void (isSlow = slow),
     /** How long Onshape works on this, in milliseconds. */
     delayOf: (path: string) =>
-      path.endsWith(`/e/${tabOf(SLOW_EDGES)}/tessellatededges`) ? SLOW_EDGES_MS : 0,
+      isSlow && path.endsWith(`/e/${tabOf(SLOW_EDGES)}/tessellatededges`) ? SLOW_EDGES_MS : 0,
     /** Onshape's answer about one of these parts, null for any other path. `level` is the level of detail. */
     answerTo: (path: string, level: string | null) => {
       // The shop's versions, of which the first comes with every document, and the newest one's tabs.

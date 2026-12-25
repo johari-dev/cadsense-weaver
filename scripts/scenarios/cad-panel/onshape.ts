@@ -501,6 +501,7 @@ export const start = async (options: {
       kindCount: robot.kindCount,
       countOf: robot.countOf,
       withhold: robot.withhold,
+      slowEdges: robot.slowEdges,
       fake: documents[ROBOT]!.fake,
       /** Somebody moves its battery, in Onshape. */
       moveBattery: () => {

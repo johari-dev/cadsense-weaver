@@ -376,7 +376,7 @@ chapter("The ordinary way", async () => {
   await step("A sync brings the shape", async (page) => {
     onshape.withholdShape(false);
     onshape.reads.length = 0;
-    await button("Sync").click();
+    await button(/Sync/).click();
     await seesLiveModel(page);
     return [
       // Sorted, because the shape's two halves are asked for together.
@@ -1589,6 +1589,7 @@ chapter("The whole robot", async () => {
     async () => {
       robot.slowDown(700);
       robot.withhold("Cross tube");
+      robot.slowEdges(true);
       await openThread("Practice robot");
       await openCadPanel();
       await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
@@ -1605,8 +1606,9 @@ chapter("The whole robot", async () => {
   );
   await step("It says which parts Onshape gave no shape for", async () => {
     robot.slowDown(0);
-    // One of the others waits for its edges first, and is then drawn without them.
-    await loading().waitFor({ state: "detached" });
+    // The bumpers wait 10 seconds for their edges, and are then drawn without them.
+    await loading().waitFor({ state: "detached", timeout: 30_000 });
+    robot.slowEdges(false);
     const count = robot.countOf("Cross tube");
     await sees(`${count} parts are not shown: Onshape gave no shape for them.`);
     return [`${count} cross tubes`];
