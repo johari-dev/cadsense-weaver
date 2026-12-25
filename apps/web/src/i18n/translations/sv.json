@@ -4366,6 +4366,24 @@
   "eac3fdbd54f6745c": "Weaver läser den från Onshape.",
   "832d82ca1ef04aae": "Klistra in länken till en Part Studio eller en sammanställning. Ändringar i en del stannar här tills du tillämpar dem.",
   "4c889dc7c72a6eb9": "Onshape-länk",
+  "cda3af470671b6cc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Onshape gav ingen form för den ",
+          ["count"],
+          " delen i denna Part Studio. Synkronisera för att fråga igen."
+        ],
+        "other": [
+          "Onshape gav ingen form för de ",
+          ["count"],
+          " delarna i denna Part Studio. Synkronisera för att fråga igen."
+        ]
+      }
+    ]
+  ],
   "813f70dd17ad8496": "Klistra in en Onshape-länk",
   "dc738e49cbd17de8": ["Det finns flera delar i version ", ["version"], ". Vilken?"],
   "3de520a53632486c": [
@@ -4617,6 +4635,16 @@
       }
     ]
   ],
+  "60a501ab2692d198": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " del visas inte: Onshape gav ingen form för den."],
+        "other": [["count"], " delar visas inte: Onshape gav ingen form för dem."]
+      }
+    ]
+  ],
   "8b8d3e8f3faa2477": "Delarna kunde inte sättas ihop på den här datorn. Synka för att försöka igen.",
   "9b724fe5f9568900": "Modellen kunde inte visas.",
   "eabfd405fc468135": "Inget i sammanställningen har en form att visa.",
@@ -4688,6 +4716,7 @@
   "dd48e6152babdaaa": "Weaver kan inte placera delar med konfigurationer än.",
   "4b9d8dc58f13d8b9": "Den här delen finns i robotens eget dokument. Öppna den i Weaver och placera den därifrån.",
   "4a508aee7d0f917f": "Den här länken leder inte till någon solid del.",
+  "a72aa7bf25ceea93": "Onshape listar den här delen men gav ingen form för den. Det kan hjälpa att försöka igen senare.",
   "37dd9dea6e1d89c8": "För många delar är redan inlästa. Ta bort några först.",
   "7e5779564397cc1f": "Roboten finns i ett annat Onshape-dokument än din del. Weaver kan bara skicka båda tillsammans när de är i samma.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
@@ -7838,6 +7867,7 @@
   "3fffa7ab4089a713": "Den här funktionen har inga mått att skriva in.",
   "507903ff9c26a4c0": "Weaver känner inte till den här funktionstypen, så några av måtten kanske inte används.",
   "070a97557729ad69": "Modellen visar fortfarande den gamla formen. Den uppdateras när du har tillämpat ändringarna.",
+  "4ace8febc4d333dc": "Onshape har inte gett den här kanten något namn. Välj en yta bredvid.",
   "a0508f4bffb5b320": "Okänt vilken funktion som skapade ytan",
   "18f83bc13e9f8871": "Visa funktioner",
   "06c6bebd20ef472a": "Funktioner som skapade ytan",
@@ -7962,6 +7992,7 @@
   "a2577356bd3ed178": "Klicka på kanterna eller ytorna att runda av.",
   "653bd187ad170b53": "Klicka på kanterna eller ytorna att fasa.",
   "031e2b72bdb876fe": "Välj först en kant eller yta.",
+  "0b9c006714366f4f": "Onshape har inte gett den här kanten något namn. Välj en yta bredvid.",
   "88b4cfb6148a827a": "Välj en plan yta.",
   "ef9138f769e7b5f4": "Hål går just nu bara på vågräta eller lodräta ytor. Den här lutar.",
   "3d45cbd996d32d2a": "Skriv ett mått.",

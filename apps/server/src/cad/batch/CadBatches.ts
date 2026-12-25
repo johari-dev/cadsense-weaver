@@ -1388,11 +1388,11 @@ const make = Effect.gen(function* () {
     const { documentId, elementId } = batch.plan.source;
     const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
     return Effect.gen(function* () {
-      const [spent, geometry] = yield* reads
+      const [spent, { shape }] = yield* reads
         .geometry(microversionId)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
-      if (geometry === null) {
+      if (shape === null) {
         yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
         return null;
       }
@@ -1415,7 +1415,7 @@ const make = Effect.gen(function* () {
           threadId: job.threadId,
           source: { _tag: "batch", batchId: batch.batchId },
           microversionId,
-          ...geometry,
+          ...shape,
           faceFeatureIds: faceMakers ?? new Map(),
         })
         .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));

@@ -270,8 +270,8 @@ const make = Effect.gen(function* () {
       versionId: version.id,
       configuration: "default",
     };
-    if (!(yield* assemblies.loadShape({ threadId, accountId, source })))
-      return yield* refuse("no-such-part");
+    if (!(yield* assemblies.loadShape({ threadId, accountId, source, partId: wanted.partId })))
+      return yield* refuse("no-shape");
     const part: CadBoughtPart = { source, ...wanted, tab: tab.name, version: version.name };
     yield* change(threadId, (before) => {
       const others = before.filter((one) => !isPart(part)(one));

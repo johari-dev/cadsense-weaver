@@ -782,13 +782,19 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         <ModelAnchor click={selection.pick} pick={selection.pick} viewer={viewer}>
           <div className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl">
             <span className="px-1.5">
-              <T>Edge</T>
+              {selection.pick.id === "" ? (
+                <T>Onshape did not name this edge. Pick a face beside it.</T>
+              ) : (
+                <T>Edge</T>
+              )}
             </span>
-            {askButton({
-              label: gt`Edge`,
-              found: [{ kind: "edge", id: selection.pick.id }],
-              featureIds: [],
-            })}
+            {selection.pick.id === ""
+              ? null
+              : askButton({
+                  label: gt`Edge`,
+                  found: [{ kind: "edge", id: selection.pick.id }],
+                  featureIds: [],
+                })}
           </div>
         </ModelAnchor>
       ) : null}

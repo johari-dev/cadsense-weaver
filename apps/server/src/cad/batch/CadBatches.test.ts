@@ -586,6 +586,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             onshapePath: null,
             synced: "same",
             storedAt: null,
+            partsWithoutShape: 0,
             localRevision: null,
             milestoneId: null,
           }),

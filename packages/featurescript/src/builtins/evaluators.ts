@@ -759,8 +759,14 @@ export const EVALUATOR_BUILTINS = {
         );
     }
     const { origin, direction } = axisOf(call, input.oc, entity);
-    // A solid's straight edge runs the way its kernel has it, and OpenCascade's isn't Onshape's.
-    if (input.model.exact && entity.bodyType === "SOLID" && isStraight(input.oc, entity))
+    // A solid's straight edge runs the way its kernel has it, and OpenCascade's isn't Onshape's. In a
+    // sketch on a face, the edges of that face are such edges too.
+    const { origins, entities } = input.model.geometry;
+    const [made] = origins.get(entity.id) ?? [];
+    const ofPart =
+      entity.bodyType === "SOLID" ||
+      (made?.kind === "IMPRINT" && !made.from.some((id) => entities.get(id)?.sketch));
+    if (input.model.exact && ofPart && isStraight(input.oc, entity))
       return call.unsupported(
         "Which way Onshape takes this straight edge isn't known locally; what turns about it or runs along it could go the wrong way.",
       );

@@ -310,9 +310,13 @@ export function entityRange(geometry: CadGeometry, { kind, part, index }: CadEnt
   };
 }
 
-/** The parts, faces and edges with these ids, and the faces made by features with them. */
+/**
+ * The parts, faces and edges with these ids, and the faces made by features with them. An empty id finds
+ * nothing: it is that of every edge that Onshape did not name.
+ */
 export function findEntities(geometry: CadGeometry, ids: ReadonlyArray<string>): Array<CadEntity> {
   const wanted = new Set(ids);
+  wanted.delete("");
   if (wanted.size === 0) return [];
   return geometry.header.parts.flatMap(({ partId, faceIds, faceFeatureIds, edgeIds }, part) => [
     ...(wanted.has(partId) ? [{ kind: "part" as const, part, index: 0 }] : []),
@@ -919,12 +923,12 @@ export function describeCorners(
         partId,
         featureIds: faceFeatureIds[face]!,
       })),
-      ...inOrder(inPart.edges).map((edge) => ({
-        kind: "edge" as const,
-        id: edgeIds[edge]!,
-        partId,
-        featureIds: [],
-      })),
+      // An edge that Onshape did not name cannot be told to anybody.
+      ...inOrder(inPart.edges).flatMap((edge) =>
+        edgeIds[edge] === ""
+          ? []
+          : [{ kind: "edge" as const, id: edgeIds[edge]!, partId, featureIds: [] }],
+      ),
     ];
   });
 }

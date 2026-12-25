@@ -366,10 +366,18 @@ chapter("The ordinary way", async () => {
     await button("Open").click();
     await sees("This link does not open an Onshape Part Studio or assembly.");
   });
-  await step("The Part Studio opens", async () => {
+  await step("The Part Studio opens, and says that Onshape gave no shape", async () => {
+    onshape.withholdShape(true);
     await panel().getByLabel("Onshape link").fill(Onshape.PART_STUDIO_LINK);
     await button("Open").click();
     await button("14 features").waitFor();
+    await sees("Onshape gave no shape for the 1 part of this Part Studio. Sync to ask again.");
+  });
+  await step("A sync brings the shape", async (page) => {
+    onshape.withholdShape(false);
+    onshape.reads.length = 0;
+    await button(/Sync/).click();
+    await seesLiveModel(page);
     return [
       // Sorted, because the shape's two halves are asked for together.
       check("Reads", onshape.reads.toSorted(), [
@@ -1580,6 +1588,8 @@ chapter("The whole robot", async () => {
     "An assembly opens from its link, and its parts arrive one after another",
     async () => {
       robot.slowDown(700);
+      robot.withhold("Cross tube");
+      robot.slowEdges(true);
       await openThread("Practice robot");
       await openCadPanel();
       await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
@@ -1594,8 +1604,19 @@ chapter("The whole robot", async () => {
       return [check("Kinds of parts", await loading().getAttribute("aria-valuemax"), "11")];
     },
   );
-  await step("All of it is there", async (page) => {
+  await step("It says which parts Onshape gave no shape for", async () => {
     robot.slowDown(0);
+    // The bumpers wait 10 seconds for their edges, and are then drawn without them.
+    await loading().waitFor({ state: "detached", timeout: 30_000 });
+    robot.slowEdges(false);
+    const count = robot.countOf("Cross tube");
+    await sees(`${count} parts are not shown: Onshape gave no shape for them.`);
+    return [`${count} cross tubes`];
+  });
+  await step("All of it is there after another try", async (page) => {
+    robot.withhold(null);
+    await button("Try again").click();
+    await panel().getByText("Onshape gave no shape").waitFor({ state: "detached" });
     await loading().waitFor({ state: "detached" });
     await sees("Mates are not checked");
     await seesLiveModel(page);

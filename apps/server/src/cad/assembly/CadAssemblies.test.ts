@@ -91,8 +91,11 @@ const makeOnshape = () => {
     partIds: {} as Record<string, string>,
     calls: [] as Array<OnshapeCall>,
     before: (_path: string): Effect.Effect<void> => Effect.void,
-    fails: (_path: string): OnshapeError | null => null,
+    fails: (_path: string, _query?: OnshapeCall["query"]): OnshapeError | null => null,
     status: (_path: string): number => 200,
+    /** Tabs that lack this level of detail, or every one, as a large imported one does. */
+    unprepared: [] as ReadonlyArray<string>,
+    lacks: "every",
   };
   const definition = (tab: string) => {
     const instances = onshape.assemblies[tab]!.map((piece) => ({
@@ -137,8 +140,16 @@ const makeOnshape = () => {
         const { path } = call;
         onshape.calls.push(call);
         yield* onshape.before(path);
-        const error = onshape.fails(path);
+        const error = onshape.fails(path, call.query);
         if (error) return yield* error;
+        const level = call.query?.["precomputedLevelOfDetail"];
+        const isLacking = level !== undefined && [level, "every"].includes(onshape.lacks);
+        if (isLacking && onshape.unprepared.some((tab) => path.includes(`/e/${tab}/`)))
+          return {
+            status: 404,
+            headers: {},
+            body: { message: "Could not find requested precomputed level of detail." },
+          };
         const status = onshape.status(path);
         return { status, headers: {}, ...(status === 200 ? answer(path) : { body: {} }) };
       }),
@@ -412,6 +423,46 @@ robotTest("R4.3 says once that Onshape does not answer, after trying again", (wo
       shapes: ["ready", "ready", "ready"],
       stoppedBy: null,
     });
+  }),
+);
+
+robotTest("R2.10 draws a tab that lacks a level, and waits for no edges for long", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.unprepared = [PLATE];
+    onshape.before = (path) =>
+      path.endsWith(`/e/${ARM}/tessellatededges`) ? Effect.never : Effect.void;
+    // By tolerance it takes too long, and another level is ready.
+    onshape.lacks = "FINE";
+    onshape.fails = (path, query) =>
+      path.endsWith(`/e/${MOTOR}/tessellatededges`) || query?.["angleTolerance"] !== undefined
+        ? new OnshapeUnavailableError({ maybeSent: true })
+        : null;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const status = yield* passTime(settled(assemblies));
+    assert.deepInclude(status, { shapes: ["ready", "ready", "ready"], stoppedBy: null });
+    assert.deepEqual(status.robot?.missing, []);
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+
+    onshape.now = id("7");
+    onshape.lacks = "every";
+    onshape.fails = () => null;
+    yield* assemblies.sync({ threadId });
+    assert.deepEqual((yield* passTime(settled(assemblies))).shapes, ["ready", "ready", "ready"]);
+  }),
+);
+
+robotTest("R2.11 a limit on the edges ends the load, and says so", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const limited = new OnshapeBlockedError({ reason: "limited" });
+    onshape.fails = (path) => (path.endsWith("/tessellatededges") ? limited : null);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const { shapes, stoppedBy } = yield* settled(assemblies);
+    assert.deepEqual(stoppedBy, limited);
+    assert.notInclude(shapes, "failed");
   }),
 );
 
@@ -764,7 +815,11 @@ robotTest(
         versionId: OnshapeVersionId.make(id("5")),
       };
       const accountId = OnshapeUserId.make(id("c"));
-      assert.isTrue(yield* assemblies.loadShape({ threadId, accountId, source }));
+      const load = (partId: string) =>
+        assemblies.loadShape({ threadId, accountId, source, partId });
+      assert.isTrue(yield* load("PART"));
+      // Onshape can list a part, and draw only the others of its tab. Those have to stay.
+      assert.isFalse(yield* load("LISTED"));
       const modelId = (yield* assemblies.shapeOf({ threadId, source }))!;
       yield* settled(assemblies);
       yield* assemblies.sync({ threadId });

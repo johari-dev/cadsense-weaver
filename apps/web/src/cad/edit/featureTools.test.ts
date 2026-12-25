@@ -57,6 +57,8 @@ describe("feature tools", () => {
   it("names the first missing input and adds nothing until all are there", () => {
     const fillet = startTool("fillet", []);
     expect(finishTool(fillet, draft())).toEqual({ problem: "pick-edge" });
+    // Worked out from the faces, an edge has no id that Onshape knows.
+    expect(pickWithTool(fillet, edge(""))).toEqual({ problem: "edge-without-name" });
     const picked = pick(fillet, edge("a"));
     expect(finishTool(picked, draft())).toEqual({ problem: "size" });
     expect(finishTool({ ...picked, size: "3" }, draft())).toEqual({ problem: "size-unit" });
