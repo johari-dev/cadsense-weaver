@@ -1439,7 +1439,9 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
     { label: "Gusset", look: gusset },
     { label: "Part 2", look: lookAt("spacer") },
   ];
-  const drawn = { ...draftOf(CHANGES, 30), partLooks: [plate, gusset] };
+  const changed = draftOf(CHANGES, 30);
+  const workingFeatures = applyOperations(changed.baseFeatures, CHANGES);
+  const drawn = { ...changed, workingFeatures, partLooks: [plate, gusset] };
   const rebuildOf = (revision: number, parts: typeof ownParts) => ({
     rebuilding: null,
     result: rebuiltHere(revision, null, { ownParts: parts }),

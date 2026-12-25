@@ -1943,7 +1943,9 @@ chapter("A new part for the robot", async () => {
     await page.keyboard.press("Enter");
     await button("Rename Tower gusset").waitFor();
     await button(`${NEW_FEATURES + 1} changes`).click();
-    const [part] = await localParts(page);
+    const named = async () => (await localParts(page))[0];
+    await until("the shape with the new name", async () => (await named())?.name !== "Gusset");
+    const part = await named();
     check("Here", [part?.name, part?.color], ["Tower gusset", [107, 112, 117, 255]]);
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // The same way as the panel shows.
