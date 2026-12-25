@@ -443,6 +443,19 @@ robotTest("R2.10 draws a tab that lacks a level, and waits for no edges for long
   }),
 );
 
+robotTest("R2.11 a limit on the edges ends the load, and says so", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const limited = new OnshapeBlockedError({ reason: "limited" });
+    onshape.fails = (path) => (path.endsWith("/tessellatededges") ? limited : null);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const { shapes, stoppedBy } = yield* settled(assemblies);
+    assert.deepEqual(stoppedBy, limited);
+    assert.notInclude(shapes, "failed");
+  }),
+);
+
 robotTest("R2.9 R4.1 the robot from before stays whole until all of the new one is here", (world) =>
   Effect.gen(function* () {
     const { onshape, shapeReads } = world;
@@ -792,7 +805,11 @@ robotTest(
         versionId: OnshapeVersionId.make(id("5")),
       };
       const accountId = OnshapeUserId.make(id("c"));
-      assert.isTrue(yield* assemblies.loadShape({ threadId, accountId, source }));
+      const load = (partId: string) =>
+        assemblies.loadShape({ threadId, accountId, source, partId });
+      // Onshape can list a part, and draw only the others of its tab.
+      assert.isFalse(yield* load("LISTED"));
+      assert.isTrue(yield* load("PART"));
       const modelId = (yield* assemblies.shapeOf({ threadId, source }))!;
       yield* settled(assemblies);
       yield* assemblies.sync({ threadId });

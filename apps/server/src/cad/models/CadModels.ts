@@ -91,12 +91,12 @@ export class CadModels extends Context.Service<
     ) => Effect.Effect<CadModelFile | null, CadLocalError>;
     /**
      * For a copy that Onshape has no model of: of `base`, or of a part that was started here.
-     * `partsWithoutShape` is how many parts it lists all the same.
+     * `partsWithoutShape` is how many parts it lists all the same, null when that is not known.
      */
     readonly dropSynced: (
       input: CadThreadInput & {
         readonly base: CadModelBase | null;
-        readonly partsWithoutShape: number;
+        readonly partsWithoutShape: number | null;
       },
     ) => Effect.Effect<void, CadLocalError>;
     /**
@@ -207,8 +207,8 @@ const ThreadModels = Schema.Struct({
   syncedBase: Schema.optionalKey(Schema.NullOr(CadModelBase)),
   /** When that was. */
   syncedStoredAt: Schema.optionalKey(Schema.String),
-  /** How many parts Onshape lists there and has no shape for. Absent when nobody asked. */
-  partsWithoutShape: Schema.optionalKey(NonNegativeInt),
+  /** How many parts Onshape lists there and has no shape for. Null or absent when that is not known. */
+  partsWithoutShape: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
   /** The draft as rebuilt on this computer. Absent in records from before there was one. */
   local: Schema.optionalKey(
@@ -499,7 +499,8 @@ const make = Effect.gen(function* () {
                 synced: saved,
                 syncedBase: source.base,
                 syncedStoredAt,
-                partsWithoutShape: saved ? 0 : input.solidParts.size,
+                // An empty list can also be one that Onshape did not give.
+                partsWithoutShape: saved ? 0 : input.solidParts.size || null,
                 ...NOTHING_LOCAL,
               }
             : { ...models, batch: saved && { ...saved, batchId: source.batchId } },

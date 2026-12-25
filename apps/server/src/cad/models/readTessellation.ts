@@ -263,6 +263,8 @@ export function readEdges(path: string): Map<string, TessellatedEdges> {
   );
 }
 
+/** The cosine of 40 degrees. A curve turns less than that from one flat piece to the next. */
+const CORNER = 0.766;
 /**
  * The edges of a body, worked out from its faces: a side of a triangle that no other triangle of its face
  * has is on an edge. For when Onshape does not tell the edges in time. They lie on the faces exactly, and
@@ -272,7 +274,7 @@ export function edgesFromFaces({
   positions,
   indices,
   faceEnds,
-}: TessellatedBody): TessellatedEdges {
+}: Pick<TessellatedBody, "positions" | "indices" | "faceEnds">): TessellatedEdges {
   // Onshape repeats a point for every face it is in, and along the seam of a round one.
   const count = positions.length / 3;
   const firstAt = new Map<string, number>();
@@ -308,11 +310,27 @@ export function edgesFromFaces({
       if (here) here.push(piece);
       else around.set(point, [piece]);
     }
+  const farEnd = (piece: number, point: number) => {
+    const [low, high] = endsOf(piece);
+    return low === point ? high : low;
+  };
+  const isCorner = (from: number, point: number, to: number) => {
+    let [along, before, after] = [0, 0, 0];
+    for (let axis = 0; axis < 3; axis += 1) {
+      const at = positions[point * 3 + axis]!;
+      const [into, out] = [at - positions[from * 3 + axis]!, positions[to * 3 + axis]! - at];
+      along += into * out;
+      before += into * into;
+      after += out * out;
+    }
+    return along < CORNER * Math.sqrt(before * after);
+  };
   /** The piece that goes on from a point, null where an edge ends: at a corner, or between other faces. */
   const next = (point: number, from: number) => {
     const here = around.get(point)!;
-    const other = here[0] === from ? here[1] : here[0];
-    return here.length === 2 && besides.get(other!) === besides.get(from) ? other! : null;
+    const other = here[0] === from ? here[1]! : here[0]!;
+    if (here.length !== 2 || besides.get(other) !== besides.get(from)) return null;
+    return isCorner(farEnd(from, point), point, farEnd(other, point)) ? null : other;
   };
   const edges: TessellatedEdges = { ids: [], points: [], ends: [] };
   const drawn = new Set<number>();
@@ -323,8 +341,7 @@ export function edgesFromFaces({
     add(point);
     for (let piece: number | null = first; piece !== null && !drawn.has(piece);) {
       drawn.add(piece);
-      const [low, high] = endsOf(piece);
-      point = low === point ? high : low;
+      point = farEnd(piece, point);
       add(point);
       piece = next(point, piece);
     }

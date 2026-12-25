@@ -287,7 +287,7 @@ const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
   /** What the synced model is of, as `CadModels` keeps it. */
-  const stored: { base: CadModelBase | null; partsWithoutShape: number } = {
+  const stored: { base: CadModelBase | null; partsWithoutShape: number | null } = {
     base: null,
     partsWithoutShape: 0,
   };
@@ -326,7 +326,7 @@ const makeModels = () => {
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
           onshapePath: null,
-          partsWithoutShape: stored.partsWithoutShape,
+          partsWithoutShape: stored.partsWithoutShape ?? 0,
           ...(stored.partsWithoutShape === 0 &&
           stored.base?.elementId === base?.elementId &&
           stored.base?.microversionId === base?.microversionId
@@ -1041,6 +1041,19 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         const reads = asked(world, "/gltf").length;
         yield* world.sync();
         expect(asked(world, "/gltf")).toHaveLength(reads);
+      }),
+    );
+
+    it.effect("asks again after Onshape refused both the shape and the list of parts", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.status = (path) =>
+          path.endsWith("/gltf") ? 400 : path.startsWith("/parts/") ? 403 : 200;
+        yield* world.import();
+        expect(world.models.saves).toEqual([]);
+        world.onshape.status = () => 200;
+        yield* world.sync();
+        expect(drawn(world)).toEqual([["gltf FINE", "tessellatededges FINE"]]);
       }),
     );
 

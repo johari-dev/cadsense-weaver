@@ -35,6 +35,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { layerAssetRoute } from "../../http.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { edgesFromFaces } from "./readTessellation.ts";
 import * as CadModels from "./CadModels.ts";
 import recordedEdges from "./fixtures/repeated-part-edges.json" with { type: "json" };
 import {
@@ -495,6 +496,36 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped),
   );
 
+  it("ends a worked-out edge at a corner, also where one face is on both sides of it", () => {
+    // A sheet of one face, 3 by 2, and a round one.
+    const sheet = {
+      positions: [0, 0, 0, 3, 0, 0, 3, 2, 0, 0, 2, 0],
+      indices: [0, 1, 2, 0, 2, 3],
+    };
+    const steps = 48;
+    const rim = Array.from({ length: steps }, (_, at) => (at / steps) * 2 * Math.PI);
+    const disc = {
+      positions: [0, 0, 0, ...rim.flatMap((angle) => [Math.cos(angle), Math.sin(angle), 0])],
+      indices: rim.flatMap((_, at) => [0, at + 1, ((at + 1) % steps) + 1]),
+    };
+    const edgesOf = ({ positions, indices }: typeof sheet) => {
+      const faceEnds = [indices.length];
+      const { points, ends } = edgesFromFaces({ positions, indices, faceEnds });
+      return ends.map((end, at) => {
+        const start = at === 0 ? 0 : ends[at - 1]!;
+        return Array.from({ length: end - start }, (_, i) =>
+          points.slice((start + i) * 3, (start + i + 1) * 3),
+        );
+      });
+    };
+    const sides = edgesOf(sheet).map(([from, to, ...more]) => {
+      expect(more).toEqual([]);
+      return Math.hypot(...from!.map((v, axis) => v - to![axis]!));
+    });
+    expect(sides.toSorted((a, b) => a - b)).toEqual([2, 2, 3, 3]);
+    expect(edgesOf(disc).map((points) => points.length)).toEqual([steps + 1]);
+  });
+
   it.effect("does not trust a shape that parts were missing from, or that nobody counted", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;
@@ -502,7 +533,7 @@ it.layer(layerTest)("CadModels", (it) => {
       const path = yield* Path.Path;
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const threadId = thread("missing");
-      const drop = (partsWithoutShape: number) =>
+      const drop = (partsWithoutShape: number | null) =>
         models.dropSynced({ threadId, base, partsWithoutShape });
       yield* drop(35);
       const missing = { onshapePath: null, synced: "other", storedAt: null };
@@ -513,6 +544,11 @@ it.layer(layerTest)("CadModels", (it) => {
       // The count is of that version alone.
       const later = { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) };
       expect((yield* models.shapesOf(threadId, later)).partsWithoutShape).toBe(0);
+      yield* drop(null);
+      expect(yield* models.shapesOf(threadId, base)).toMatchObject({
+        ...missing,
+        partsWithoutShape: 0,
+      });
       yield* drop(0);
       expect((yield* models.shapesOf(threadId, base)).synced).toBe("same");
       const folder = path.join(stateDir, "cad-models", "threads");

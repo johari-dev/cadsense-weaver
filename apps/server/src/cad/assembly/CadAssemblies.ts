@@ -41,6 +41,8 @@ import { sameJson } from "../mirror/featureList.ts";
 import { parseTabUrl } from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
+import { cadModelPath } from "../models/modelPath.ts";
+import { readModelHeader } from "../models/readModelHeader.ts";
 import { readGeometry } from "../readGeometry.ts";
 import { keyOf, placeOf, readAssembly } from "./readAssembly.ts";
 
@@ -88,13 +90,14 @@ export class CadAssemblies extends Context.Service<
     ) => Effect.Effect<string | null, CadLocalError>;
     /**
      * Reads one shape from Onshape, unless it is here already, and keeps it for the thread whichever assembly
-     * is open, so that `shapeOf` always has it. For a part that is not of the assembly. False when it has
-     * nothing to draw.
+     * is open, so that `shapeOf` always has it. For a part that is not of the assembly. False when Onshape
+     * gave no shape for this part.
      */
     readonly loadShape: (
       input: CadThreadInput & {
         readonly accountId: OnshapeUserId;
         readonly source: CadShapeSource;
+        readonly partId: string;
       },
     ) => Effect.Effect<boolean, CadError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
@@ -287,8 +290,10 @@ const make = Effect.gen(function* () {
             Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
             Effect.tapError((error) =>
               Effect.sync(() => {
-                // The lines can also be worked out from the faces.
-                const isExtra = call.path.endsWith("/tessellatededges");
+                // The lines can also be worked out from the faces. Any other refusal is about more.
+                const isExtra =
+                  error._tag === "OnshapeUnavailableError" &&
+                  call.path.endsWith("/tessellatededges");
                 if (error._tag !== "OnshapeTooLargeError" && !isExtra) ended.push(error);
               }),
             ),
@@ -550,7 +555,7 @@ const make = Effect.gen(function* () {
   );
 
   const loadShape: CadAssemblies["Service"]["loadShape"] = Effect.fn("CadAssemblies.loadShape")(
-    function* ({ threadId, accountId, source }) {
+    function* ({ threadId, accountId, source, partId }) {
       const { modelId } = yield* readShape(threadId, accountId, source).pipe(
         Effect.catchTags({
           LoadStopped: ({ error }) => Effect.fail(error),
@@ -558,6 +563,11 @@ const make = Effect.gen(function* () {
         }),
       );
       if (modelId === null) return false;
+      const { parts } = yield* readModelHeader(cadModelPath(path, stateDir, modelId)).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.catch(storageFailed),
+      );
+      if (!parts.some((part) => part.partId === partId)) return false;
       // Gone already only if the disk is full of others.
       if (!(yield* models.pinShape({ threadId, modelId }))) return yield* refuse("no-model");
       return true;

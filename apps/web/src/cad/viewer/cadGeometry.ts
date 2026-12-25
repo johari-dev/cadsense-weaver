@@ -923,12 +923,12 @@ export function describeCorners(
         partId,
         featureIds: faceFeatureIds[face]!,
       })),
-      ...inOrder(inPart.edges).map((edge) => ({
-        kind: "edge" as const,
-        id: edgeIds[edge]!,
-        partId,
-        featureIds: [],
-      })),
+      // An edge that Onshape did not name cannot be told to anybody.
+      ...inOrder(inPart.edges).flatMap((edge) =>
+        edgeIds[edge] === ""
+          ? []
+          : [{ kind: "edge" as const, id: edgeIds[edge]!, partId, featureIds: [] }],
+      ),
     ];
   });
 }

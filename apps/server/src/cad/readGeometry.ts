@@ -67,8 +67,8 @@ const lacksLevel = (body: unknown) =>
 
 /**
  * The shapes of one Part Studio as Onshape has them, unparsed, for `CadModels`. `shape` is null when Onshape
- * has nothing to draw, and `partsWithoutShape` is how many parts it lists all the same. `edgesJson` is null
- * when Onshape did not give the edges in time. A part from another document can only be read at its version.
+ * has nothing to draw, and `partsWithoutShape` is how many parts it lists all the same, null when it does not
+ * list them either. `edgesJson` is null when Onshape did not give the edges in time. A part from another document can only be read at its version.
  */
 export const readGeometry = Effect.fn("readGeometry")(function* (input: {
   readonly bridge: OnshapeBridge["Service"];
@@ -156,36 +156,47 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
         ),
       })),
     );
-  const noDetails = {
-    partColors: new Map<string, CadColor>(),
-    solidParts: new Map<string, boolean>(),
-  };
-  const unlisted = (cause: unknown) =>
-    Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(Effect.as(noDetails));
-
   let tooLarge: OnshapeTooLargeError | null = null;
   for (const detail of DETAILS) {
     const answer = yield* readBoth(detail).pipe(
       Effect.catchTags({ OnshapeTooLargeError: (error) => Effect.succeed(error) }),
     );
-    if (answer === "no such level") continue;
+    if (answer === "no such level") {
+      yield* Effect.logInfo("Onshape lacks a level of detail of a tab.", { elementId, ...detail });
+      continue;
+    }
     if (answer === "nothing") {
       tooLarge = null;
       break;
     }
     if ("facesGlb" in answer) {
-      const details = yield* listParts.pipe(Effect.catch(unlisted));
+      const details = yield* listParts.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
+            Effect.as({
+              partColors: new Map<string, CadColor>(),
+              solidParts: new Map<string, boolean>(),
+            }),
+          ),
+        ),
+      );
       return { shape: { ...answer, ...details }, partsWithoutShape: 0 };
     }
     tooLarge = answer;
   }
   if (tooLarge !== null) return yield* tooLarge;
-  // Whether something is missing depends on the list, so without it nobody could tell.
-  const { solidParts } = yield* listParts.pipe(Effect.catchTags({ SchemaError: unlisted }));
-  if (solidParts.size > 0)
-    yield* Effect.logWarning("Onshape lists parts, and has no shape for them.", {
+  // Whether something is missing depends on the list, so without it nobody can tell.
+  const partsWithoutShape = yield* listParts.pipe(
+    Effect.map(({ solidParts }) => solidParts.size),
+    Effect.catchTags({
+      SchemaError: (cause) =>
+        Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(Effect.as(null)),
+    }),
+  );
+  if (partsWithoutShape !== 0)
+    yield* Effect.logWarning("Onshape has no shape for a tab that is not known to be empty.", {
       elementId,
-      parts: solidParts.size,
+      partsWithoutShape,
     });
-  return { shape: null, partsWithoutShape: solidParts.size };
+  return { shape: null, partsWithoutShape };
 });
