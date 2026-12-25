@@ -1087,7 +1087,7 @@ scenario("L6 L7 R7 every kind of change reaches main in the draft's order", (wor
     assert.include(picks, pocket.featureId);
     assert.notInclude(JSON.stringify(features), "qCompressed", "L7: a pick was frozen");
     assert.strictEqual(onshape.branches().length, 0);
-    assert.deepEqual(world.draft().baseFeatures, features);
+    assert.deepEqual(world.draft().baseFeatures, onshape.readMain());
   }),
 );
 

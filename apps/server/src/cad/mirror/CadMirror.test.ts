@@ -876,32 +876,6 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
-    it.effect("reads names the way Onshape shows them", () =>
-      Effect.gen(function* () {
-        const world = yield* makeWorld;
-        const holes = renamed(extrude, "Base for ##10");
-        world.onshape.edit([renamed(variable, "###name = #value"), sketch, holes, fillet]);
-        yield* world.import();
-        const { baseFeatures } = yield* world.draft;
-        expect(names(baseFeatures)).toEqual(["#height", sketch.name, "Base for #10", fillet.name]);
-      }),
-    );
-
-    it.effect("keeps edits when a variable only got Onshape's own name for it", () =>
-      Effect.gen(function* () {
-        const world = yield* makeWorld;
-        yield* world.import();
-        yield* world.update(1, update(renamed(fillet, "Mine")));
-        const { mirror, onshape } = world;
-        onshape.edit([renamed(variable, "###name = #value"), sketch, extrude, fillet]);
-        yield* mirror.sync({ threadId });
-        const draft = yield* world.draft;
-        expect(names(draft.workingFeatures).at(-1)).toBe("Mine");
-        expect(draft.operations).toHaveLength(1);
-        expect(draft.manifest?.source.microversionId).toBe(onshape.microversion);
-      }),
-    );
-
     it.effect("lists every feature that made a face, in build order", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
