@@ -904,7 +904,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         {props.toolbar ? (
           <div
             aria-label={gt`Model tools`}
-            className="pointer-events-auto flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
+            className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
             onKeyDown={moveAlong}
             role="toolbar"
           >

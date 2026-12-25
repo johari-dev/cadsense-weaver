@@ -67,10 +67,11 @@ function canvasOf(image: ImageBitmap) {
 }
 
 async function encode({ image, inColor }: EncodeRequest): Promise<EncodedStill> {
-  const canvas = canvasOf(image);
+  // Both at once, so that neither picture is left behind when one cannot be encoded.
+  const [canvas, colored] = [canvasOf(image), inColor && canvasOf(inColor)];
   // PNG, because the still has to match the live view pixel for pixel.
   const whole = await canvas.convertToBlob({ type: "image/png" });
-  return { image: whole, tile: await tileOf(inColor ? canvasOf(inColor) : canvas) };
+  return { image: whole, tile: await tileOf(colored ?? canvas) };
 }
 
 self.addEventListener("message", async ({ data }: MessageEvent<EncodeRequest>) => {

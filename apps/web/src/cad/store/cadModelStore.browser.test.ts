@@ -60,7 +60,6 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
   const paint = (painted: Color) => {
     context.fillStyle = `rgb(${COLORS[painted].join()})`;
     context.fillRect(0, 0, canvas.width, canvas.height);
-    return createImageBitmap(canvas);
   };
   const when = async (check: () => boolean) => {
     while (!check()) await frame();
@@ -76,6 +75,7 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
     drew: (name: Color) => when(() => color === name),
     loaded,
     mostLoaded: 0,
+    captures: 0,
     shows: [] as Array<{ readonly modelId: string; readonly camera: CadCamera | "current" | null }>,
     orbit: (azimuth: number) => {
       camera = view(azimuth);
@@ -110,18 +110,26 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
       blank = false;
       shown = modelId;
       color = model.color;
-      void paint(isClay ? "clay" : color);
+      paint(isClay ? "clay" : color);
       await answers;
     },
     setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => {
       if (camera === null || color === null) return null;
-      const inColor = isClay ? await paint(color) : null;
-      return { image: await paint(isClay ? "clay" : color), inColor, camera };
+      fake.captures += 1;
+      const at = camera;
+      const taken = (isClay ? [color, "clay" as const] : [color]).map((look) => {
+        paint(look);
+        return createImageBitmap(canvas);
+      });
+      const [first, second] = await Promise.all(taken);
+      return second
+        ? { image: second, inColor: first!, camera: at }
+        : { image: first!, inColor: null, camera: at };
     },
     setClay: (on) => {
       isClay = on;
-      if (color !== null) void paint(on ? "clay" : color);
+      if (color !== null) paint(on ? "clay" : color);
     },
     isClay: () => isClay,
     suspend: () => {},
@@ -377,8 +385,20 @@ it("switches threads without a flash of color in the clay view, and keeps thumbn
   expect(await visit("b")).toEqual([null, "clay"]);
   // Its still is from before, once. Then it is taken anew.
   expect(await visit("a")).toEqual(["red", "clay"]);
+  const { captures } = app.fake;
   expect(await visit("b")).toEqual(["clay"]);
   expect(await visit("a")).toEqual(["clay"]);
+  // What is kept was good, so nothing is taken again.
+  expect(app.fake.captures).toBe(captures);
+  expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
+
+  // After a restart too, from the database. The new viewer starts out in color.
+  app.restart();
+  expect(await visit("a")).toEqual([null, "clay", "red"]);
+  expect(app.fake.captures).toBe(1);
+  app.fake.viewer.setClay(true);
+  expect(await visit("b")).toEqual(["clay"]);
+  await visit("a");
   expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
   app.fake.viewer.setClay(false);
   await visit("b");

@@ -216,6 +216,7 @@ export function createCadViewer(): CadViewer {
     lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     setClay: (on) => {
+      if (on === isClay) return;
       isClay = on;
       send({ type: "clay", on });
     },

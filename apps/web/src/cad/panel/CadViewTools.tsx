@@ -40,7 +40,7 @@ export function CadViewTools(props: {
   const gt = useGT();
   const m = useMessages();
   const disabled = viewer === null;
-  const [clay, setClay] = useClayView(viewer);
+  const [clay, setClay] = useClayView();
   return (
     <>
       <SharedTooltipTrigger

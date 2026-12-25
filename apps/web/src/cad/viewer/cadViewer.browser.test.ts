@@ -1698,6 +1698,7 @@ it("draws every part in one light material as clay, except for colors that mean 
     expect(Math.abs(black[channel] - black[0])).toBeLessThan(30);
   }
   expect(glass[3]).toBeLessThan(200);
+  expect(glass[3]).toBeGreaterThan(50);
   expect(Math.abs(glass[0] - glass[2])).toBeLessThan(40);
 
   // Pictures are of what is on screen, with one in color beside it.
