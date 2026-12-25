@@ -143,6 +143,8 @@ export const CadCircledSpot = Schema.Struct({
   partId: CadPickedId,
   /** Null for the cut face of a section view, which is no face of the model. */
   faceId: Schema.NullOr(CadPickedId),
+  /** What is behind it was circled as well, and the user may mean that. */
+  isSeeThrough: Schema.Boolean,
   middle: CadMillimeters,
   /** False where the surface has a hole there, ends, or was behind something. */
   isMiddleOnIt: Schema.Boolean,

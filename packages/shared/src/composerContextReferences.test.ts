@@ -325,6 +325,7 @@ describe("provider projection", () => {
     const spot = {
       partId: "JHD",
       faceId: "JUC",
+      isSeeThrough: false,
       middle: [12.5, 0, 6],
       isMiddleOnIt: true,
       min: [2.5, -10, 6],
@@ -356,7 +357,7 @@ describe("provider projection", () => {
     const told = tell([
       spot,
       { ...spot, faceId: "JXK", isMiddleOnIt: false, onRobot: [], moreOnRobot: 0 },
-      { ...spot, faceId: null, onRobot: [], moreOnRobot: 0 },
+      { ...spot, faceId: null, isSeeThrough: true, onRobot: [], moreOnRobot: 0 },
     ]);
     expect(told).toContain("drew around it by hand");
     expect(told).toContain("not dimensions");
@@ -369,6 +370,8 @@ describe("provider projection", () => {
     );
     const [flat, holed, cut] = told.split("\n").filter((line) => line.startsWith("on "));
     expect(flat).not.toContain("not on");
+    expect(flat).not.toContain("see-through");
+    expect(cut).toContain("it is see-through, so the user may mean what is behind it");
     expect(holed).toContain("face JXK");
     expect(told).toContain("that middle is not on it");
     expect(told).toContain("on a cut through part JHD");

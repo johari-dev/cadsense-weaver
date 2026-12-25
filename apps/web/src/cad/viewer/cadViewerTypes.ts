@@ -49,7 +49,8 @@ export interface CadSpot {
   readonly partId: string;
   /** Null for the cut face that a section gives a part, which is no face of the model. */
   readonly faceId: string | null;
-  /** Of what can be seen of the surface inside the outline. On a curved one, the nearest point of it. */
+  readonly isSeeThrough: boolean;
+  /** Of what can be seen of the surface inside the outline. Beside it only if `isMiddleOnIt` is false. */
   readonly middle: Vec3;
   /** False where the surface has a hole there, ends, or is behind something. */
   readonly isMiddleOnIt: boolean;
@@ -229,7 +230,7 @@ export interface CadViewer {
   ): Promise<ReadonlyArray<CadFound>>;
   /**
    * Where such an outline is on each surface in sight inside it, the largest in the picture first. Sizes
-   * are within a few percent. See-through parts count like any other, so nothing behind one is listed.
+   * are within a few percent. Behind see-through parts, the first other surface is listed as well.
    */
   spotsInside(
     outline: ReadonlyArray<{ readonly x: number; readonly y: number }>,

@@ -54,6 +54,7 @@ export interface CadEditSpot extends CadBounds {
   readonly partId: string;
   /** Null for the cut face of a section, which is no face of the model. */
   readonly faceId: string | null;
+  readonly isSeeThrough: boolean;
   readonly middle: Vec3;
   /** False where the surface has a hole there, ends, or is behind something. */
   readonly isMiddleOnIt: boolean;

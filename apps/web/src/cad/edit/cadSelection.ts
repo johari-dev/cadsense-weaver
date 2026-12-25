@@ -73,7 +73,7 @@ const copiesOf = (partId: string, source: CadPartStudioRef, robot: CadAssembly) 
   });
 
 const circledSpot = (
-  { partId, faceId, middle, isMiddleOnIt, min, max }: CadEditSpot,
+  { partId, faceId, isSeeThrough, middle, isMiddleOnIt, min, max }: CadEditSpot,
   source: CadPartStudioRef,
   robot: CadAssembly | null,
 ): CadCircledSpot => {
@@ -82,6 +82,7 @@ const circledSpot = (
   return {
     partId,
     faceId,
+    isSeeThrough,
     middle: toMillimeters(middle),
     isMiddleOnIt,
     min: toMillimeters(min),

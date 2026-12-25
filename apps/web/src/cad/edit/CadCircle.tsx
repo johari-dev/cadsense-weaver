@@ -85,7 +85,7 @@ export function CadCircle(props: {
     latest.current = id;
     drawnIn.current = viewNow();
     setSearch({ state: "searching" });
-    // Asked together, so both are about the picture that was drawn on.
+    // Without a place the request can still go out.
     const [found, spots] = await Promise.all([
       viewer.pickInside(drawn).catch(() => null),
       viewer.spotsInside(drawn).catch(() => []),

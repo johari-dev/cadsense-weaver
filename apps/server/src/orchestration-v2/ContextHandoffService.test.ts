@@ -326,6 +326,7 @@ it.layer(layerTest)("ContextHandoffService token cap", (it) => {
           {
             partId: "JHD",
             faceId: "JUC",
+            isSeeThrough: false,
             middle: [12.5, 0, 6],
             isMiddleOnIt: true,
             min: [2.5, -10, 6],

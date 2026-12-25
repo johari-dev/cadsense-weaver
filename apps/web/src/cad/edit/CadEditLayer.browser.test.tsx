@@ -1653,6 +1653,7 @@ it("puts a circled area and its request in the chat box, with ids and names", as
 const spotOn = (faceId: string | null, x: number): CadEditSpot => ({
   partId: "JHD",
   faceId,
+  isSeeThrough: false,
   middle: [x, 0.0200004, 0.006],
   isMiddleOnIt: true,
   min: [x - 0.01, 0.015, 0.006],
@@ -1670,7 +1671,7 @@ it("tells where an area was circled, in millimeters, and only of the newest one"
   await act(() => viewer.areas[1]!.answer([faceInside("JXO", BOSS)], [spotOn("JXO", 0.03), cut]));
   await act(() => viewer.areas[0]!.answer([faceInside("JUC", BORE)], [spotOn("JUC", 0.01)]));
   await userEvent.keyboard("Too bulky here{Enter}");
-  const onIt = { partId: "JHD", onRobot: [], moreOnRobot: 0 };
+  const onIt = { partId: "JHD", isSeeThrough: false, onRobot: [], moreOnRobot: 0 };
   expect(asked[0]!.record.spots).toEqual([
     {
       ...onIt,

@@ -1384,8 +1384,10 @@ it("says that the middle of a ring is in its hole, and finds one on a round wall
     target: [0, 0, 0.005],
     elevation: Math.PI / 2,
   });
-  const [top] = await viewer.spotsInside(boxAround(170, 120, 60, 60));
-  expect(top!.isMiddleOnIt).toBe(false);
+  const [top, bore] = await viewer.spotsInside(boxAround(170, 120, 60, 60));
+  // The wall of the hole goes around that middle as well, so no point of it is the middle.
+  expect([top!.isMiddleOnIt, bore!.isMiddleOnIt]).toEqual([false, false]);
+  expectNear([bore!.middle[0], bore!.middle[1], 0], [0, 0, 0]);
   expectNear(top!.middle, [0, 0, 0.005]);
   expectNear(top!.max, [0.005, 0.005, 0.005]);
 
@@ -1416,7 +1418,62 @@ it("finds the cut face of a section, and nothing that it took away", async () =>
   });
 });
 
-it("finds the places in a scribble over everything without a long wait", async () => {
+it("tells how thick a thin face is, however large the outline", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  // Seen from the front it is 0.6 mm high, which is 4 pixels, and 10 mm wide.
+  const thin: TestPart = {
+    id: "strip",
+    at: [0, 0, 0],
+    color: RED,
+    turned: [
+      [1, 0, 0],
+      [0, 0, 1],
+      [0, -1, 0],
+    ],
+  };
+  await viewer.load("strip", cubes([thin], { depth: 0.0006 }));
+  for (const height of [0, 0.0011, 0.0023, 0.0037]) {
+    await viewer.show("strip", { ...FRONT_CAMERA, target: [0, -0.005, height] });
+    const [front] = await viewer.spotsInside(boxAround(5, 5, 390, 290));
+    expect(front!.partId).toBe("strip");
+    expectNear(front!.min, [-0.005, -0.005, -0.0003], 2e-4);
+    expectNear(front!.max, [0.005, -0.005, 0.0003], 2e-4);
+  }
+});
+
+it("finds what is behind a see-through part too, and says which one is", async () => {
+  using opened = await openCubes([
+    { id: "glass", at: [0, -0.02, 0], color: [230, 230, 60, 120] },
+    { id: "bearing", at: [0, 0, 0], color: RED, half: true },
+    { id: "wall", at: [0, 0.03, 0], color: BLUE },
+  ]);
+  const { viewer } = opened;
+  const seen = async (outline: ReturnType<typeof boxAround>) =>
+    (await viewer.spotsInside(outline)).map((spot) => [
+      spot.partId,
+      spot.isSeeThrough,
+      spot.isMiddleOnIt,
+      Math.round(spot.middle[1] * 1e4) / 10,
+    ]);
+  expect(await seen(boxAround(195, 145, 10, 10))).toEqual([
+    ["glass", true, true, -25],
+    ["bearing", false, true, -2.5],
+  ]);
+  // Cut open, both parts show a cut face, one behind the other.
+  viewer.setSection({ normal: [1, 0, 0], offset: 0 });
+  await viewer.show("cubes", { ...FRONT_CAMERA, azimuth: -0.5, distance: 0.2 });
+  const { x, y } = viewer.project([0, -0.02, 0])!;
+  await until(async () =>
+    expect((await viewer.spotsInside(boxAround(x - 4, y - 4, 8, 8)))[0]).toMatchObject({
+      partId: "glass",
+      faceId: null,
+      isSeeThrough: true,
+    }),
+  );
+});
+
+it("finds the places in a scribble over everything", async () => {
   using opened = await openCubes();
   const scribble = Array.from({ length: 3000 }, (_, i) => ({ x: i * 0.132, y: i % 2 ? 299 : 1 }));
   const spots = await opened.viewer.spotsInside(scribble);
