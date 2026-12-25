@@ -623,7 +623,7 @@ it.live("R1 R2 R6 lists the parts that the draft adds, with what to save for a n
       assert.deepEqual(yield* name(gusset), [{ label: "Gusset", look: gusset }]);
       // One that has lost its part says nothing about the one that is there.
       const lost = { ...gusset, given: { count: 1, min: [9, 9, 9], max: [10, 10, 10] } } as const;
-      assert.deepEqual(yield* name(lost), [part]);
+      assert.deepEqual(yield* name(lost), [part!]);
     }),
   ),
 );
