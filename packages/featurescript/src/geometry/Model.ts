@@ -121,6 +121,11 @@ export interface Origin {
    * sketch's own curves make it's part of, or null for the rest of the face.
    */
   readonly loop?: number | null;
+  /**
+   * For what a sketch's regions are made of: why it isn't known whether Onshape has it too. A pick
+   * that comes to it stops.
+   */
+  readonly unsure?: string;
 }
 
 /** Everything geometric in a context. Immutable, so rolling back a feature is keeping a reference. */
