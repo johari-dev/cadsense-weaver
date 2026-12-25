@@ -1864,6 +1864,8 @@ chapter("A new part for the robot", async () => {
     await seesLocalShape(page);
     await sendMessage("Name the part Tower gusset, color #6b7075");
     await agentSaid(page, /^The part is "Tower gusset"; .*#6b7075\.$/);
+    const [part] = await localParts(page);
+    check("Here", [part?.name, part?.color], ["Tower gusset", [107, 112, 117, 255]]);
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // The same way as the panel shows.
     await page
@@ -1927,13 +1929,7 @@ chapter("A new part for the robot", async () => {
       // The second one, because the agent said so before the merge as well.
       const answers = page.getByText(/^The part is "Tower gusset"; part 1 of/);
       await answers.nth(1).waitFor();
-      const [part] = await localParts(page);
       return [
-        check(
-          "On this computer",
-          [part?.name, part?.color],
-          ["Tower gusset", [107, 112, 117, 255]],
-        ),
         check("In main", look, {
           name: "Tower gusset",
           appearance: {
