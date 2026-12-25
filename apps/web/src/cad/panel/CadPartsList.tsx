@@ -83,7 +83,7 @@ export function CadPartsList(props: {
   readonly onClose: () => void;
   /** Null where parts cannot be placed. */
   readonly bought: BoughtParts | null;
-  /** The ids of those that a new part here is a copy of. */
+  /** The ids of those that are on the robot, in Onshape or only here. */
   readonly boughtOnRobot: ReadonlySet<string>;
   readonly pickedBought: string | null;
   readonly onPickBought: (id: string) => void;
@@ -150,15 +150,13 @@ export function CadPartsList(props: {
       </label>
       {bought === null ? null : <AddBoughtPart bought={bought} onLoaded={props.onPickBought} />}
       <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
-        {newRows.length === 0 && boughtRows.length === 0 ? null : (
+        {newRows.length === 0 ? null : (
           <li className="mb-1 border-b pb-1">
             <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
               <span className="flex-1">
                 {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not sent</T>}
               </span>
-              {newPieces.length === 0 ? null : (
-                <span className="tabular-nums">{newPieces.length}</span>
-              )}
+              <span className="tabular-nums">{newPieces.length}</span>
             </h3>
             <ul>
               {newRows.map((row) => (
@@ -173,6 +171,15 @@ export function CadPartsList(props: {
                   setOpened={setOpened}
                 />
               ))}
+            </ul>
+          </li>
+        )}
+        {boughtRows.length === 0 ? null : (
+          <li className="mb-1 border-b pb-1">
+            <h3 className="px-2.5 py-1 text-muted-foreground">
+              <T>Bought parts</T>
+            </h3>
+            <ul>
               {boughtRows.map((part) => {
                 const id = boughtId(part);
                 return (

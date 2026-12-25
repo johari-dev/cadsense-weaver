@@ -134,9 +134,14 @@ function OpenedRobot(props: {
   const bought = useBoughtParts(props.threadRef);
   const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
   const pickedBought = bought?.parts.find((part) => boughtId(part) === pickedBoughtId) ?? null;
-  const boughtOnRobot = new Set(
-    newParts.parts.flatMap(({ part }) => (part._tag === "known" ? boughtId(part) : [])),
-  );
+  const boughtOnRobot = new Set([
+    ...newParts.parts.flatMap(({ part }) => (part._tag === "known" ? boughtId(part) : [])),
+    ...assembly.pieces.flatMap(({ shape }) =>
+      shape === null
+        ? []
+        : boughtId({ source: assembly.sources[shape.source]!, partId: shape.partId }),
+    ),
+  ]);
   const placeBought = async (part: CadBoughtPart) => {
     // Over the middle of the robot, where the user can see it and take it from there.
     const { min, max } = viewer?.model() ?? { min: [0, 0, 0], max: [0, 0, 0] };
