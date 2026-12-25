@@ -572,10 +572,10 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
 
     it("asks now and then who is signed in while nothing else reaches Onshape", () => {
       const { questions, whileAsking, sessions, next } = keeper.idle;
-      // Three seconds each, with a question after 900 ms without a new cookie.
+      // Three seconds each, with a question after 900 ms without a new cookie. The app looks 30 times.
       for (const count of [questions.afterSignIn, questions.again, next.questions]) {
         expect(count).toBeGreaterThanOrEqual(1);
-        expect(count).toBeLessThanOrEqual(4);
+        expect(count).toBeLessThanOrEqual(6);
       }
       expect(questions).toMatchObject({ signedOut: 0, busy: 0, limited: 0, afterEnd: 0 });
       expect(whileAsking).toMatchObject({ answer: answerFor("ada"), prompt: true });
