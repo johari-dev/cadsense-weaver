@@ -360,7 +360,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
       };
       onState({ phase: "live", viewer });
       // The view may also have come from the thread's other model, and the still can be from before the
-      // clay view was turned on or off. Left like that, it would flash at every visit.
+      // clay view was turned on or off. It was shown even so, because an empty panel would be worse, but
+      // only this once.
       if (!hasStill || from !== last.camera || last.isClay !== viewer.isClay()) await capture();
     };
 

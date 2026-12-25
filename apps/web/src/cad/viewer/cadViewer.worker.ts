@@ -522,7 +522,10 @@ function receive(message: CadViewerMessage) {
     }
     case "clay":
       clay = message.on;
-      return requestFrame();
+      requestFrame();
+      // For whoever keeps a picture of every view, because the last one now has the other look.
+      if (shown && !showing && !moving() && !dragging) post({ type: "settled" });
+      return;
     case "pickMode":
       pickMode = message.mode;
       hoverPending = true;

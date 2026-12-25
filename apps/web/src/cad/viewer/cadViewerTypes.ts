@@ -298,7 +298,7 @@ export interface CadViewer {
   project(point: Vec3, partId?: string): { readonly x: number; readonly y: number } | null;
   /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
-  /** The camera came to rest after the user or `setView` moved it. */
+  /** The camera came to rest after the user or `setView` moved it, or `setClay` changed a view at rest. */
   onCameraSettled(listener: () => void): Unsubscribe;
   onHover(listener: (pick: CadPick | null) => void): Unsubscribe;
   /** The user clicked. A click on nothing reports null. */

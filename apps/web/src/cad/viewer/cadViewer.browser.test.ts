@@ -1689,8 +1689,13 @@ it("draws every part in one light material as clay, except for colors that mean 
   expect(viewer.isClay()).toBe(false);
   expect((await viewer.capture())!.inColor).toBeNull();
 
+  const settled = vi.fn<() => void>();
+  viewer.onCameraSettled(settled);
+  viewer.setClay(false);
   viewer.setClay(true);
   await until(() => expect(coverAt(viewer, middle, 160)[0]).toBeGreaterThan(120));
+  // Once, and not for the value it had already.
+  expect(settled).toHaveBeenCalledTimes(1);
   const [black, painted, glass] = spots() as [Cover, Cover, Cover];
   // Both solid ones the same light gray, whatever they are painted with.
   for (const channel of [0, 1, 2] as const) {

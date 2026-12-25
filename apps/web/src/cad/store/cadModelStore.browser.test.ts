@@ -127,7 +127,9 @@ function createFakeViewer(sizes: ReadonlyMap<string, number>, diesOnLoad: () => 
     },
     setClay: (on) => {
       isClay = on;
-      if (color !== null) paint(on ? "clay" : color);
+      if (color === null) return;
+      paint(on ? "clay" : color);
+      for (const listener of settled) listener();
     },
     isClay: () => isClay,
     suspend: () => {},
@@ -378,11 +380,13 @@ it("switches threads without a flash of color in the clay view, and keeps thumbn
     await app.saved();
     return pictures;
   };
+  await visit("b");
   await visit("a");
   app.fake.viewer.setClay(true);
-  expect(await visit("b")).toEqual([null, "clay"]);
-  // Its still is from before, once. Then it is taken anew.
-  expect(await visit("a")).toEqual(["red", "clay"]);
+  await app.saved();
+  // The one on screen was taken anew at once, and the other's is from before, for this one visit.
+  expect(await visit("b")).toEqual(["blue", "clay"]);
+  expect(await visit("a")).toEqual(["clay"]);
   expect(await visit("b")).toEqual(["clay"]);
   expect(await visit("a")).toEqual(["clay"]);
   expect([await app.tile("a"), await app.tile("b")]).toEqual(["red", "blue"]);
@@ -390,6 +394,7 @@ it("switches threads without a flash of color in the clay view, and keeps thumbn
   // After a restart too, from the database. The new viewer starts out in color.
   app.restart();
   expect(await visit("a")).toEqual([null, "clay", "red"]);
+  expect(await visit("a")).toEqual(["red"]);
   app.fake.viewer.setClay(true);
   expect(await visit("b")).toEqual([null, "clay"]);
   await visit("a");
