@@ -748,6 +748,42 @@ robotTest("R4.15 a shape whose file is gone is read again with a sync", (world) 
   }),
 );
 
+robotTest(
+  "L17 a shape that the user loaded stays with the chat through syncs and other robots",
+  (world) =>
+    Effect.gen(function* () {
+      const { fs, fileOf } = world;
+      const assemblies = yield* world.start;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const { sources } = (yield* assemblies.read({ threadId })).assembly;
+      const source = {
+        ...sources[0]!,
+        elementId: OnshapeElementId.make(id("8")),
+        versionId: OnshapeVersionId.make(id("5")),
+      };
+      const accountId = OnshapeUserId.make(id("c"));
+      assert.isTrue(yield* assemblies.loadShape({ threadId, accountId, source }));
+      const modelId = (yield* assemblies.shapeOf({ threadId, source }))!;
+      yield* settled(assemblies);
+      yield* assemblies.sync({ threadId });
+      yield* settled(assemblies);
+      yield* assemblies.open({ threadId, url: linkTo(SECOND) });
+      yield* settled(assemblies);
+      // What the clean-up goes by.
+      const folder = fileOf("").replace(/cad-models.*$/, "cad-models");
+      const names = yield* fs.readDirectory(folder, { recursive: true });
+      const records = yield* Effect.forEach(
+        names.filter((name) => name.endsWith(".json")),
+        (name) => fs.readFileString(`${folder}/${name}`),
+      );
+      assert.deepEqual(
+        records.flatMap((text) => JSON.parse(text).pinned ?? []),
+        [modelId],
+      );
+      assert.strictEqual(yield* assemblies.shapeOf({ threadId, source }), modelId);
+    }),
+);
+
 robotTest("R4.16 a shape that somebody else got meanwhile is not read again", (world) =>
   Effect.gen(function* () {
     const { onshape, shapeReads } = world;

@@ -151,6 +151,14 @@ export class CadShapes extends Context.Service<
       readonly modelId: string;
     }) => Effect.Effect<boolean, CadLocalError>;
     /**
+     * The same for a shape that the thread needs whichever assembly it has, and as long as there is a thread:
+     * no save and no drop lets go of it.
+     */
+    readonly pinShape: (input: {
+      readonly threadId: ThreadId;
+      readonly modelId: string;
+    }) => Effect.Effect<boolean, CadLocalError>;
+    /**
      * Puts the pieces together from the shapes there are, null for one that is not here yet, and makes that
      * the thread's assembly. `modelId` is null when there is nothing to draw. `missing` are the ids of
      * pieces whose part is not in its shape. For the `movable` ones, by id, `own` is how they lie in it.
@@ -209,13 +217,16 @@ const ThreadModels = Schema.Struct({
       }),
     ),
   ),
+  /** Of parts that the user has loaded for good. Absent when there are none. */
+  pinned: Schema.optionalKey(Schema.Array(savedModel.modelId)),
 });
 type ThreadModels = typeof ThreadModels.Type;
 /** Every model the thread needs. */
-const modelsOf = ({ synced, batch, local, milestone, assembly }: ThreadModels) => [
+const modelsOf = ({ synced, batch, local, milestone, assembly, pinned }: ThreadModels) => [
   ...[synced, batch, local, milestone].flatMap((model) => model?.modelId ?? []),
   ...(assembly?.modelId ? [assembly.modelId] : []),
   ...(assembly?.shapes ?? []),
+  ...(pinned ?? []),
 ];
 /** Both were compared with the synced model, and go with it. */
 const NOTHING_LOCAL = { local: null, milestone: null };
@@ -662,6 +673,21 @@ const make = Effect.gen(function* () {
     Effect.catch(localFailed),
   );
 
+  const pinShape: CadShapes["Service"]["pinShape"] = Effect.fn("CadShapes.pinShape")(
+    function* ({ threadId, modelId }) {
+      if (!(yield* fs.exists(modelPath(modelId)))) return false;
+      yield* update(threadId, (models) =>
+        models.pinned?.includes(modelId)
+          ? models
+          : { ...models, pinned: [...(models.pinned ?? []), modelId] },
+      );
+      return true;
+    },
+    Effect.uninterruptible,
+    files.withPermit,
+    Effect.catch(localFailed),
+  );
+
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
     function* ({ threadId, pieces, shapes, movable, isWhole, whenSaved }) {
       const startedAt = ++lastTurn;
@@ -743,7 +769,7 @@ const make = Effect.gen(function* () {
   ).pipe(
     Context.add(
       CadShapes,
-      CadShapes.of({ saveShape, keepShape, saveAssembly, readAssembly, dropAssembly }),
+      CadShapes.of({ saveShape, keepShape, pinShape, saveAssembly, readAssembly, dropAssembly }),
     ),
   );
 });

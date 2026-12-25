@@ -34,6 +34,12 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
           "This document has no version yet, so the part could still change. Whoever owns it can make one in Onshape.",
         ),
       );
+    case "versions-on-branches":
+      return resolve(
+        msg(
+          "This document has versions on several branches. In Onshape, open the version you want and copy that link.",
+        ),
+      );
     case "tab-not-in-version":
       return resolve(
         msg(

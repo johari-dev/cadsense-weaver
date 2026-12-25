@@ -85,6 +85,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "placed-part-gone",
     "no-version",
     "tab-not-in-version",
+    "versions-on-branches",
     "has-configurations",
     "of-this-document",
     "no-such-part",
@@ -134,6 +135,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
 
       case "no-version":
         return "This document has no version, so its parts can still change. Its owner has to make one.";
+      case "versions-on-branches":
+        return "This document has versions on several branches. Copy the link of the version that is meant.";
       case "tab-not-in-version":
         return "This tab is newer than the version of its document.";
       case "has-configurations":

@@ -124,6 +124,16 @@ const Version = Schema.Struct({
 });
 const decodeVersions = Schema.decodeUnknownEffect(Schema.Array(Version));
 
+/** Whether all versions led to this one, each with the one before it as its parent. */
+const isInOneLine = (versions: ReadonlyArray<typeof Version.Type>, last: typeof Version.Type) => {
+  const left = new Map(versions.map((one) => [String(one.id), one]));
+  for (let one: typeof last | undefined = last; one !== undefined;) {
+    left.delete(one.id);
+    one = one.parent === null ? undefined : left.get(one.parent);
+  }
+  return left.size === 0;
+};
+
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const bridge = yield* OnshapeBridge.OnshapeBridge;
@@ -200,7 +210,10 @@ const make = Effect.gen(function* () {
     const { documentId, elementId } = link;
     const robot = yield* assemblies.read({ threadId }).pipe(
       Effect.map(({ assembly }) => assembly.ref.documentId),
-      Effect.orElseSucceed(() => null),
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-assembly",
+        () => Effect.succeed(null),
+      ),
     );
     if (robot === documentId) return yield* refuse("of-this-document");
     const document = `/documents/d/${documentId}`;
@@ -221,6 +234,9 @@ const make = Effect.gen(function* () {
         : versions.find(({ id }) => id === link.versionId);
     if (version === undefined)
       return yield* refuse(link.versionId === null ? "no-version" : "not-a-part-studio");
+    // The newest one can be of a branch that the user has never seen, and nothing in the link tells.
+    if (link.versionId === null && !isInOneLine(versions, version))
+      return yield* refuse("versions-on-branches");
     const tabs = yield* get(accountId, `${document}/v/${version.id}/elements`).pipe(
       Effect.flatMap(decodeTabs),
       Effect.catchTags({ SchemaError: notUnderstood }),
@@ -253,9 +269,8 @@ const make = Effect.gen(function* () {
       versionId: version.id,
       configuration: "default",
     };
-    const state = yield* assemblies.loadShape({ threadId, accountId, source });
-    if (state === "empty") return yield* refuse("no-such-part");
-    if (state === "failed") return yield* refuse("no-model");
+    if (!(yield* assemblies.loadShape({ threadId, accountId, source })))
+      return yield* refuse("no-such-part");
     const part: CadBoughtPart = { source, ...wanted, tab: tab.name, version: version.name };
     yield* change(threadId, (before) => {
       const others = before.filter((one) => !isPart(part)(one));

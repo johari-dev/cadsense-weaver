@@ -4624,6 +4624,7 @@
   "5a5fdf7496bc5575": "This part cannot be placed there.",
   "c516b7fdeee0d777": "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
   "0f5fceb4e8ae99e8": "This document has no version yet, so the part could still change. Whoever owns it can make one in Onshape.",
+  "5d973515df2ecdb4": "This document has versions on several branches. In Onshape, open the version you want and copy that link.",
   "f7ffe95087c30a03": "This tab is newer than the document's last version. Whoever owns it can make a new one in Onshape.",
   "dd48e6152babdaaa": "Weaver cannot place a part with configurations yet.",
   "4b9d8dc58f13d8b9": "This part is in the robot's own document. Open it in Weaver, then place it from there.",

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   type CadBoughtPart,
   CadRequestError,
+  OnshapeTooLargeError,
   type OnshapeUserId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -38,7 +39,7 @@ const version = (digit: string, name: string, createdAt: string, parent: string 
   type: "version",
 });
 const START = version("0", "Start", "01", "");
-const [V4, V5] = [version("5", "V4", "12"), version("6", "V5", "20")];
+const [V4, V5] = [version("5", "V4", "12"), version("6", "V5", "20", id("5"))];
 const SPRINGS = { id: id("e"), name: "Springs", elementType: "PARTSTUDIO" };
 /** Line 996. */
 const part = (partId: string, name: string, more: object = {}) => ({
@@ -59,7 +60,8 @@ const makeWorld = Effect.gen(function* () {
     tabs: [SPRINGS] as ReadonlyArray<object>,
     robot: null as string | null,
     status: 200,
-    shape: "ready" as "ready" | "empty" | "failed",
+    /** Whether there is something to draw, or what went wrong. */
+    shape: true as boolean | OnshapeTooLargeError,
     session: { _tag: "signed-in", accountId: id("c"), name: "Someone" } as object,
     calls: [] as Array<string>,
     shapes: [] as Array<string>,
@@ -87,9 +89,10 @@ const makeWorld = Effect.gen(function* () {
             : Effect.succeed({ assembly: { ref: { documentId: onshape.robot } } }),
         ),
       loadShape: ({ source, accountId }: { source: object; accountId: OnshapeUserId }) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           onshape.shapes.push(JSON.stringify({ source, accountId }));
-          return onshape.shape;
+          const { shape } = onshape;
+          return typeof shape === "boolean" ? Effect.succeed(shape) : Effect.fail(shape);
         }),
     } as never),
   );
@@ -175,6 +178,10 @@ scenario(
           assert.strictEqual(answer._tag === "loaded" ? answer.part.version : null, "V5");
         }
       }
+      // The newest is of a branch, and the link does not tell of which.
+      onshape.versions = [START, V4, { ...V5, parent: START.id }];
+      assert.strictEqual(yield* reasonOf(load(inWorkspace)), "versions-on-branches");
+      assert.strictEqual((yield* load(LINK))._tag, "loaded");
       onshape.versions = [START];
       assert.strictEqual(yield* reasonOf(load(inWorkspace)), "no-version");
       onshape.versions = [START, V4];
@@ -270,11 +277,11 @@ scenario("L7 L8 a part that cannot be read or has no shape is not in the list", 
   Effect.gen(function* () {
     const { bought, onshape } = world;
     const load = reasonOf(bought.load({ threadId: mine, url: LINK }));
-    onshape.shape = "failed";
-    assert.strictEqual(yield* load, "no-model");
-    onshape.shape = "empty";
+    onshape.shape = new OnshapeTooLargeError({ limitBytes: 1 });
+    assert.strictEqual(yield* load, "OnshapeTooLargeError");
+    onshape.shape = false;
     assert.strictEqual(yield* load, "no-such-part");
-    onshape.shape = "ready";
+    onshape.shape = true;
     for (const [status, reason] of [
       [403, "not-a-part-studio"],
       [404, "not-a-part-studio"],
