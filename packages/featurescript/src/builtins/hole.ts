@@ -591,7 +591,7 @@ export const HOLE_BUILTINS = {
     ).length;
     if (model.exact && atCorners > MAX_CORNERS)
       return call.unsupported(
-        `These holes would also be drilled at ${atCorners} corners of the face their points are sketched on, as its outline is part of the sketch. That many aren't built locally. To drill only at the drawn points, pick them with qBodyType(..., BodyType.POINT).`,
+        `These holes would also be drilled at ${atCorners} corners of the face their points are sketched on, as its outline is part of the sketch. That many aren't built locally. To drill only at the drawn points, pick them with qBodyType(..., BodyType.POINT). If the corners are meant, split them over several hole features.`,
       );
     const solidBodies = (name: string) => {
       const query = field(name);
