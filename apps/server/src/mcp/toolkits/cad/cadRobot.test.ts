@@ -144,6 +144,8 @@ const connect = Effect.fn("connect")(function* (
     readonly pieces?: CadAssembly["pieces"];
     /** Bodies of the open draft, by name. Those of `shapeless` cannot be drawn. */
     readonly bodies?: ReadonlyArray<string>;
+    /** The draft is being rebuilt, and that does not end. */
+    readonly isRebuilding?: boolean;
     readonly shapeless?: ReadonlyArray<string>;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
@@ -166,7 +168,7 @@ const connect = Effect.fn("connect")(function* (
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(
       Layer.merge(
-        McpHttpServer.cadRobotToolkitWith({ canPlace: true }),
+        McpHttpServer.cadRobotToolkitWith({ canPlace: true, patience: "100 millis" }),
         McpHttpServer.layerCadPlaceToolkit,
       ),
     ).pipe(
@@ -181,19 +183,21 @@ const connect = Effect.fn("connect")(function* (
             (placed) => ({
               inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [], isWhole: true }),
               bodies: () =>
-                Effect.succeed(
-                  (world?.bodies ?? []).map((name, nth) => ({
-                    partId: name,
-                    name,
-                    box: { min: [0, 0, 0], max: [1, 1, 1] },
-                    part: {
-                      _tag: "draft",
-                      madeBy: OnshapeFeatureId.make("own-1"),
-                      nth,
-                      since: 1,
-                    } as const,
-                  })),
-                ),
+                world?.isRebuilding
+                  ? Effect.never
+                  : Effect.succeed(
+                      (world?.bodies ?? []).map((name, nth) => ({
+                        partId: name,
+                        name,
+                        box: { min: [0, 0, 0], max: [1, 1, 1] },
+                        part: {
+                          _tag: "draft",
+                          madeBy: OnshapeFeatureId.make("own-1"),
+                          nth,
+                          since: 1,
+                        } as const,
+                      })),
+                    ),
               whereabouts: ({ ids }) =>
                 Effect.succeed(
                   ids
@@ -619,6 +623,18 @@ live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
       false,
     );
     expect((yield* read()).structuredContent.placed.parts).toHaveLength(1);
+  }),
+);
+
+live("does not wait for a part that is still being rebuilt, where nobody asked about it", () =>
+  Effect.gen(function* () {
+    const { place, read } = yield* connect({ status, isRebuilding: true });
+    const { parts, canPlace, notes } = (yield* read()).structuredContent;
+    expect(parts.length).toBeGreaterThan(0);
+    expect(canPlace).toEqual([]);
+    expect(notes.join()).toContain("Your part is still being rebuilt");
+    const copy = yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] });
+    expect(copy.isError).toBe(false);
   }),
 );
 

@@ -170,15 +170,26 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       const before = yield* placed.read({ threadId });
       if (revision !== revisionOf(before))
         return yield* new CadRequestError({ reason: "places-changed" });
-      const bodies = edits.some(({ action }) => action === "place")
-        ? yield* drawing.bodies({ threadId })
+      const isPiece = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
+      // Only for a name that can be one of the draft's, because the draft is rebuilt for it.
+      const bodies = edits.some((edit) => edit.action === "place" && !isPiece.has(edit.part))
+        ? yield* drawing.bodies({ threadId }).pipe(
+            Effect.timeoutOrElse({
+              duration: "50 seconds",
+              orElse: () =>
+                Effect.fail(
+                  invalid(
+                    "Your part is still being rebuilt, so what it makes cannot be placed yet. Try again later, or place a copy of a part on the robot by its id. Nothing was changed.",
+                  ),
+                ),
+            }),
+          )
         : [];
       const idOf = Effect.fnUntraced(function* (id: string) {
         const known = before.parts.find(({ placedId }) => placedId === id);
         if (known) return known.placedId;
-        const isThere = assembly.pieces.some(({ path }) => pieceId(path) === id);
         return yield* invalid(
-          isThere
+          isPiece.has(id)
             ? `${quotedName(id)} is in Onshape already, so only the user can move or remove it there. Nothing was changed.`
             : `No placed part has the id ${quotedName(id)}. Read the robot again. Nothing was changed.`,
         );
@@ -237,7 +248,7 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
                 )
               : error.reason === "not-placeable"
                 ? invalid(
-                    "Nothing was changed. A part has to be from the robot's own document or at a fixed version, a place at most 100 m away, and there is room for 1000 new parts.",
+                    "Nothing was changed. A part has to be from the robot's own document or at a fixed version, a place at most 100 m away, and there is room for 1000 new parts. A part with configurations cannot be placed yet.",
                   )
                 : toFailure(error),
           ),
