@@ -1623,8 +1623,9 @@ const play = async () => {
         site.json(response, 200, { id: user && USERS[user], name: user });
       });
       const { window } = await openSignIn();
+      // As after any sign-in, the page moves on. The app asks again then, if it had already asked about ada.
       await window.webContents.executeJavaScript(
-        `fetch("/sign-in-as", { method: "POST", body: "bob" }).then(() => {})`,
+        `fetch("/sign-in-as", { method: "POST", body: "bob" }).then(() => { location = "/documents" })`,
       );
       switching.resolve();
       await until("that save to land", () => savedCookie()["value"] !== savedBefore);
