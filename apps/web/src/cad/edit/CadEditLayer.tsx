@@ -571,7 +571,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       if (last?._tag === "add-feature") {
         added = last.feature.featureId;
         if (adding.tool.kind === "hole" && adding.tool.pick !== null) {
-          rememberHole(added, adding.tool.pick);
+          rememberHole(added, adding.tool.pick, latest);
         }
       }
       return { operations: finished.operations };

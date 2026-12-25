@@ -46,8 +46,6 @@ export type CadLocalStop = typeof CadLocalStop.Type;
  */
 export const CadNamedFace = Schema.Struct({
   faceId: TrimmedNonEmptyString,
-  /** The extrude that made the face, and that its part began with. */
-  madeBy: OnshapeFeatureId,
   /** Queries, for the face and for the part it is on. */
   face: TrimmedNonEmptyString,
   part: TrimmedNonEmptyString,

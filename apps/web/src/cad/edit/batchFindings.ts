@@ -1,4 +1,4 @@
-import type { CadBatch, CadDraft, OnshapeFeatureId } from "@t3tools/contracts";
+import { type CadBatch, type CadDraft, canonicalJsonDigest } from "@t3tools/contracts";
 
 import type { CadBounds, CadEditPick, CadEditViewer } from "./cadEditing";
 import { applyOperations } from "./cadFeatures";
@@ -57,8 +57,11 @@ export const problemsByFeature = (
 
 type HoleSpot = Pick<CadEditPick, "point"> & {
   readonly normal: CadEditPick["point"];
-  /** For a face with a name, which a size changed since can move: the feature that made it. */
-  readonly faceMadeBy?: OnshapeFeatureId;
+  /**
+   * For a face with a name, which a size changed since can move: a digest of the draft that it was
+   * picked on. While that is what the hole is built on, the face is where it was.
+   */
+  readonly pickedOn?: string;
 };
 
 const STORAGE_KEY = "t3code:cad-hole-spots";
@@ -72,19 +75,25 @@ const readSpots = (): Readonly<Record<string, HoleSpot>> => {
   }
 };
 
+const digestOf = (
+  operations: CadDraft["operations"],
+  variableChanges: CadDraft["variableChanges"] = [],
+) => canonicalJsonDigest([operations, variableChanges]);
+
 /**
  * Remembers where the user clicked for a hole, until Apply has built it. Onshape's own feature has no
  * place for this. A hole added in another browser is not checked.
  */
-export const rememberHole = (featureId: string, pick: CadEditPick) => {
+export const rememberHole = (
+  featureId: string,
+  pick: CadEditPick,
+  draft: Pick<CadDraft, "operations" | "variableChanges">,
+) => {
   if (!pick.normal) return;
   const { point, normal, named } = pick;
-  const spot: HoleSpot = {
-    point,
-    normal,
-    ...(named !== undefined && { faceMadeBy: named.madeBy }),
-  };
-  const spots = { ...readSpots(), [featureId]: spot };
+  const pickedOn =
+    named === undefined ? {} : { pickedOn: digestOf(draft.operations, draft.variableChanges) };
+  const spots = { ...readSpots(), [featureId]: { point, normal, ...pickedOn } };
   try {
     const kept = Object.fromEntries(Object.entries(spots).slice(-KEPT_SPOTS));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
@@ -112,13 +121,6 @@ export const isHoleAt = (box: CadBounds, { point, normal }: HoleSpot, faceMoved 
     return point[axis] > min - slack && point[axis] < max + slack;
   });
 
-/** The spot where its face is now. It is an end of what the extrude made, so the box around that ends there. */
-const onFaceOf = ({ min, max }: CadBounds, { point, normal }: HoleSpot): HoleSpot["point"] => {
-  const along = (axis: 0 | 1 | 2) =>
-    Math.abs(normal[axis]) > 0.999 ? (normal[axis] > 0 ? max : min)[axis] : point[axis];
-  return [along(0), along(1), along(2)];
-};
-
 /**
  * Names the new holes that did not land where the user clicked. Onshape can report such a hole as fine, so
  * this looks at the rebuilt model. `viewer` must be showing that batch's model. Null when the model does
@@ -129,30 +131,27 @@ export const misplacedHoles = async (
   viewer: Pick<CadEditViewer, "boundsOf">,
 ): Promise<ReadonlyArray<string> | null> => {
   const spots = readSpots();
-  const holes = batch.plan.operations.flatMap((operation) => {
+  const { operations, variableChanges } = batch.plan;
+  const isOnlyAdded = operations.every(({ _tag }) => _tag === "add-feature");
+  const holes = operations.flatMap((operation, index) => {
     if (operation._tag !== "add-feature") return [];
     const { featureId, name, suppressed } = operation.feature;
     const spot = spots[featureId];
     const builtId = batch.featureIds[featureId];
-    return suppressed === true || spot === undefined || builtId === undefined
-      ? []
-      : [{ name, spot, builtId }];
+    if (suppressed === true || spot === undefined || builtId === undefined) return [];
+    // The sketch with its point comes right before it.
+    const before = operations.slice(0, index - 1);
+    const faceMoved =
+      spot.pickedOn === undefined
+        ? !isOnlyAdded
+        : spot.pickedOn !== digestOf(before, variableChanges);
+    return [{ name, spot, builtId, faceMoved }];
   });
-  const faceMoved = batch.plan.operations.some(({ _tag }) => _tag !== "add-feature");
   const built = await Promise.all(
-    holes.map(async ({ name, builtId, spot }) => {
-      const { faceMadeBy } = spot;
-      const [box, made] = await Promise.all([
-        viewer.boundsOf(builtId),
-        faceMadeBy === undefined
-          ? null
-          : viewer.boundsOf(batch.featureIds[faceMadeBy] ?? faceMadeBy),
-      ]);
-      const now = made === null ? spot : { ...spot, point: onFaceOf(made, spot) };
-      const isUnknown = faceMadeBy === undefined ? faceMoved : made === null;
-      return { name, box, isRight: box !== null && isHoleAt(box, now, isUnknown) };
-    }),
+    holes.map(async (hole) => ({ ...hole, box: await viewer.boundsOf(hole.builtId) })),
   );
   if (built.length > 0 && built.every(({ box }) => box === null)) return null;
-  return built.filter(({ isRight }) => !isRight).map(({ name }) => name);
+  return built
+    .filter(({ box, spot, faceMoved }) => box === null || !isHoleAt(box, spot, faceMoved))
+    .map(({ name }) => name);
 };

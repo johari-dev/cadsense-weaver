@@ -107,7 +107,6 @@ it.live("builds the recorded bracket into a model file, and only what changed af
       assert.sameDeepMembers(
         first.namedFaces.map(({ faceId: _faceId, ...named }) => named),
         ["START", "END"].map((end) => ({
-          madeBy,
           face: cap(end),
           part: `qCreatedBy(makeId("${madeBy}"), EntityType.BODY)`,
         })),

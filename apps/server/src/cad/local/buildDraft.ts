@@ -132,9 +132,9 @@ const namedFacesOf = ({ geometry, pick }: Rebuild): Array<CadNamedFace> => {
       const isOfFirst =
         part.query === `qCreatedBy(makeId(${JSON.stringify(maker)}), EntityType.BODY)`;
       const face = isOfFirst ? pick(entity.id) : null;
-      if (face === null || "refused" in face) return [];
-      const madeBy = maker as OnshapeFeatureId;
-      return [{ faceId: entity.id, madeBy, face: face.query, part: part.query }];
+      return face === null || "refused" in face
+        ? []
+        : [{ faceId: entity.id, face: face.query, part: part.query }];
     });
   });
 };

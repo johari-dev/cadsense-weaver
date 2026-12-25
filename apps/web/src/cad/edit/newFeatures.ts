@@ -175,7 +175,8 @@ export const newHole = (
   },
 ): readonly [OnshapeFeature, OnshapeFeature] => {
   const { spot, depth } = input;
-  // A feature can make a sketch body too, and a hole goes into solids.
+  // A feature can make a sketch body too, and a hole goes into solids. If a later edit cuts the part in
+  // pieces, it goes into each that it meets, as it went through all of it before.
   const scope =
     "id" in input.part ? input.part : { query: `qBodyType(${input.part.query}, BodyType.SOLID)` };
   return [

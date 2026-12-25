@@ -2279,7 +2279,6 @@ it("adds a hole on this computer's shape by the face's name, and only where that
     namedFaces: [
       {
         faceId: "T65",
-        madeBy: OnshapeFeatureId.make(BASE),
         face: `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`,
         part: `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`,
       },
