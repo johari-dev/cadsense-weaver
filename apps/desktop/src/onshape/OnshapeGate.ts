@@ -12,6 +12,7 @@ export const DEFAULT_PAUSE_SECONDS = 60;
 export const make = () => {
   /** Ends only when the user acts, by opening Onshape. */
   let stopped: OnshapeBlockedError | undefined;
+  let timesActed = 0;
   /** Onshape counts calls per endpoint, so one that is used up does not stop the others. */
   const pausedUntil = new Map<string, number>();
 
@@ -21,7 +22,11 @@ export const make = () => {
   });
 
   return {
-    /** Runs `send` unless calls are stopped, and stops them when it reports a block or a limit. */
+    /**
+     * Runs `send` unless calls are stopped, and stops them when it reports a block or a limit. A block
+     * without an end does not, if the user acted while `send` ran: the next call finds out whether it
+     * still holds.
+     */
     guard: Effect.fnUntraced(function* <A, E, R>(endpoint: string, send: Effect.Effect<A, E, R>) {
       if (stopped !== undefined) return yield* stopped;
       const waitMs = (pausedUntil.get(endpoint) ?? 0) - (yield* Clock.currentTimeMillis);
@@ -31,6 +36,7 @@ export const make = () => {
           retryAfterSeconds: Math.ceil(waitMs / 1000),
         });
       }
+      const actedBefore = timesActed;
       return yield* send.pipe(
         Effect.tapError((error) => {
           if (!isBlocked(error)) return Effect.void;
@@ -38,7 +44,7 @@ export const make = () => {
           if (error.retryAfterSeconds !== undefined)
             return pause(endpoint, error.retryAfterSeconds);
           return Effect.sync(() => {
-            stopped = error;
+            if (timesActed === actedBefore) stopped = error;
           });
         }),
       );
@@ -49,6 +55,7 @@ export const make = () => {
         ? pause(endpoint, DEFAULT_PAUSE_SECONDS)
         : Effect.void,
     userActed: () => {
+      timesActed += 1;
       stopped = undefined;
     },
   };
