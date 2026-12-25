@@ -46,17 +46,22 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
     for (const edge of edges) fillet.Add(radius, oc.TopoDS.Edge(edge));
     return { shape: fillet.Shape(), history: historyOf(oc, fillet) };
   };
-  const corners = upright(oc, shape, edges);
-  if (!corners) return round(shape, edges, radius, null);
-  const bossed = corners.filter(({ walls }) => walls.every((wall) => cylinderIn(oc, wall)));
+  const corners = uprightAmong(oc, shape, edges);
+  const bossed = corners.filter((corner) => isBetweenBosses(oc, corner));
   if (bossed.length > 0) {
     const first = roundBetweenBosses(oc, shape, bossed, radius);
-    const others = corners.flatMap(({ edge }) =>
+    const others = edges.flatMap((edge) =>
       bossed.some((corner) => corner.edge.IsSame(edge)) ? [] : imagesOf(first.history, edge),
     );
     if (others.length === 0) return first;
     const second = roundEdges(oc, first.shape, others, radius);
     return { shape: second.shape, history: chainHistory(first.history, second.history) };
+  }
+  if (corners.length < edges.length) {
+    // OpenCascade's round there would be freeform, and pass for something else than a cylinder.
+    if (cornersOf(oc, shape, edges).some((corner) => isBetweenBosses(oc, corner)))
+      throw new Error("A round between two round walls ends where it isn't built exactly.");
+    return round(shape, edges, radius, null);
   }
   const plainly = (
     shape: Shape,
@@ -84,7 +89,7 @@ export function roundEdges(oc: Oc, shape: Shape, edges: readonly Shape[], radius
   const enlarged = edges.flatMap((edge) => imagesOf(large.history, edge));
   const made = plainly(
     large.shape,
-    upright(oc, large.shape, enlarged) ?? [],
+    uprightAmong(oc, large.shape, enlarged),
     radius * 1000,
     LENGTH * 1000,
   );
@@ -108,6 +113,36 @@ const cylinderIn = (oc: Oc, face: Shape) => {
 };
 
 /**
+ * A corner between two round walls, seen along its edge from the edge's start: each wall's middle,
+ * and whether the corner sticks out. Null for walls that aren't both round, or meet smoothly.
+ */
+function betweenBosses(oc: Oc, { edge, walls }: Corner) {
+  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+  if (curveKind(curve) !== "Line") return null;
+  const [first, last] = [curve.FirstParameter(), curve.LastParameter()];
+  const [from, to] = [xyz(curve.Value(first)), xyz(curve.Value(last))];
+  const along = unit(minus(to, from));
+  const sides = walls.flatMap((wall) => {
+    const cylinder = cylinderIn(oc, wall);
+    if (!cylinder) return [];
+    const away = minus(xyz(cylinder.Axis().Location()), from);
+    const middle = minus(away, scale(along, dot(away, along)));
+    const { normal } = normalNear(oc, wall, xyz(curve.Value((first + last) / 2)));
+    return [{ wall, middle, radius: cylinder.Radius(), normal }];
+  });
+  const [one, other] = sides;
+  if (!one || !other) return null;
+  const way = scale(along, reversedInFace(oc, other.wall, edge) ? -1 : 1);
+  const turn = dot(one.normal, cross(other.normal, way));
+  if (Math.abs(turn) < 1e-6) return null;
+  return { from, along, length: size(minus(to, from)), one, other, convex: turn < 0 };
+}
+const isBetweenBosses = (oc: Oc, corner: Corner) => betweenBosses(oc, corner) !== null;
+
+/** How far behind the walls the tool of {@link roundBetweenBosses} reaches, in meters. */
+const BEHIND = 1e-5;
+
+/**
  * `shape` with upright corners between two round walls rounded; throws when that isn't exact.
  * OpenCascade makes such a round a freeform surface with freeform edges, a little off, which nothing
  * after it would know for a cylinder. But the ball's way is known: it touches both walls, so a tool
@@ -122,94 +157,89 @@ function roundBetweenBosses(
   const inexact = (): never => {
     throw new Error("A round between two round walls doesn't fit.");
   };
-  const tools = corners.map(({ edge, walls }) => {
-    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
-    const [first, last] = [curve.FirstParameter(), curve.LastParameter()];
-    const [from, to] = [xyz(curve.Value(first)), xyz(curve.Value(last))];
-    const along = unit(minus(to, from));
-    const length = size(minus(to, from));
-    // Seen along the edge, from the edge: each wall's middle, and which way it faces.
-    const sides = walls.map((wall) => {
-      const cylinder = cylinderIn(oc, wall)!;
-      const away = minus(xyz(cylinder.Axis().Location()), from);
-      const middle = minus(away, scale(along, dot(away, along)));
-      const { normal } = normalNear(oc, wall, xyz(curve.Value((first + last) / 2)));
-      return { wall, middle, radius: cylinder.Radius(), normal };
-    });
-    const [one, other] = sides as [(typeof sides)[number], (typeof sides)[number]];
-    const way = scale(along, reversedInFace(oc, other.wall, edge) ? -1 : 1);
-    const turn = dot(one.normal, cross(other.normal, way));
-    if (Math.abs(turn) < 1e-6) return inexact();
-    /** Whether the corner sticks out, so that the ball rolls inside the part. */
-    const convex = turn < 0;
-    // The ball's middle stays a radius from both walls, on the part's side or the open one.
-    const [a, b] = [one, other].map(({ middle, normal, radius: wall }) => {
-      const outward = dot(normal, middle) < 0;
-      return wall + (outward === convex ? -radius : radius);
-    }) as [number, number];
-    const apart = minus(other.middle, one.middle);
-    const d = size(apart);
-    if (d < 1e-9 || a <= 0 || b <= 0) return inexact();
-    const x = (d * d + a * a - b * b) / (2 * d);
-    if (a * a <= x * x) return inexact();
-    const ahead = unit(apart);
-    const aside = scale(cross(along, ahead), Math.sqrt(a * a - x * x));
-    const base = plus(one.middle, scale(ahead, x));
-    const centers = [plus(base, aside), minus(base, aside)];
-    const center = centers.reduce((p, q) => (size(q) < size(p) ? q : p));
-    // From there to where it touches each wall.
-    const touches = [one, other].map(({ middle, radius: wall }) =>
-      minus(plus(middle, scale(unit(minus(center, middle)), wall)), center),
-    ) as [Vec3, Vec3];
-    const flat = unit(touches[0]);
-    const upwards = cross(along, flat);
-    const angleOf = (v: Vec3) => Math.atan2(dot(v, upwards), dot(v, flat));
-    const [angle, corner] = [angleOf(touches[1]), angleOf(scale(center, -1))];
-    if (corner * angle <= 0 || Math.abs(corner) >= Math.abs(angle)) return inexact();
-    const [start, end] = angle > 0 ? [0, angle] : [angle, 0];
-    const frame = new oc.gp_Ax2(
-      new oc.gp_Pnt(...plus(from, center)),
-      new oc.gp_Dir(...along),
-      new oc.gp_Dir(...flat),
-    );
-    const arc = (radius: number) =>
-      new oc.BRepBuilderAPI_MakeEdge(new oc.gp_Circ(frame, radius), start, end).Edge();
-    const at = (radius: number, angle: number) =>
-      new oc.gp_Pnt(
-        ...plus(
-          plus(from, center),
-          plus(scale(flat, radius * Math.cos(angle)), scale(upwards, radius * Math.sin(angle))),
-        ),
+  const tools = corners.map((corner) => {
+    const seen = betweenBosses(oc, corner);
+    if (!seen) return inexact();
+    const { from, along, length, one, other, convex } = seen;
+    /** 1 where the ball is outside of a wall's cylinder, -1 inside. */
+    const [p, q] = [one, other].map(({ middle, normal }) =>
+      dot(normal, middle) < 0 === convex ? -1 : 1,
+    ) as [number, number];
+    /** The place nearest the edge that's `by` from both walls, on the ball's side. */
+    const meet = (by: number): Vec3 => {
+      const [a, b] = [one.radius + p * by, other.radius + q * by];
+      const apart = minus(other.middle, one.middle);
+      const d = size(apart);
+      const x = (d * d + a * a - b * b) / (2 * d);
+      if (!(d > 1e-9 && a > 0 && b > 0 && a * a > x * x)) return inexact();
+      const ahead = scale(apart, 1 / d);
+      const aside = scale(cross(along, ahead), Math.sqrt(a * a - x * x));
+      const base = plus(one.middle, scale(ahead, x));
+      const [left, right] = [plus(base, aside), minus(base, aside)];
+      return size(left) < size(right) ? left : right;
+    };
+    const center = meet(radius);
+    const tip = meet(-BEHIND);
+    /** Where the ball touches a wall, and right behind it. */
+    const touch = ({ middle, radius: wall }: typeof one, side: number) => {
+      const out = unit(minus(center, middle));
+      return [wall, wall - side * BEHIND].map((by) => plus(middle, scale(out, by))) as [Vec3, Vec3];
+    };
+    const [[a, behindA], [b, behindB]] = [touch(one, p), touch(other, q)];
+    const at = (point: Vec3) => new oc.gp_Pnt(...plus(from, point));
+    const lineTo = (start: Vec3, end: Vec3) =>
+      new oc.BRepBuilderAPI_MakeEdge(at(start), at(end)).Edge();
+    /** The shorter arc about `middle`, with its angle. */
+    const arcTo = (middle: Vec3, start: Vec3, end: Vec3) => {
+      const [u, v] = [minus(start, middle), minus(end, middle)];
+      const sine = dot(cross(u, v), along);
+      const angle = Math.atan2(Math.abs(sine), dot(u, v));
+      const frame = new oc.gp_Ax2(
+        at(middle),
+        new oc.gp_Dir(...scale(along, sine < 0 ? -1 : 1)),
+        new oc.gp_Dir(...unit(u)),
       );
-    // Beyond the corner by a little, where there's only what's beside the walls already.
-    const beyond = size(center) + 0.05 * radius;
-    const inside = arc(radius);
+      const circle = new oc.gp_Circ(frame, size(u));
+      return { edge: new oc.BRepBuilderAPI_MakeEdge(circle, 0, angle).Edge(), angle };
+    };
+    const inside = arcTo(center, a, b);
+    // The corner lies within the ball's arc.
+    const [ua, ub, ue] = [minus(a, center), minus(b, center), scale(center, -1)].map(unit) as [
+      Vec3,
+      Vec3,
+      Vec3,
+    ];
+    if (Math.min(dot(ua, ue), dot(ub, ue)) <= dot(ua, ub)) return inexact();
     const outline = new oc.BRepBuilderAPI_MakeWire();
-    outline.Add(inside);
-    outline.Add(new oc.BRepBuilderAPI_MakeEdge(at(radius, end), at(beyond, end)).Edge());
-    outline.Add(arc(beyond));
-    outline.Add(new oc.BRepBuilderAPI_MakeEdge(at(beyond, start), at(radius, start)).Edge());
-    const prism = new oc.BRepPrimAPI_MakePrism(
+    for (const side of [
+      inside.edge,
+      lineTo(b, behindB),
+      arcTo(other.middle, behindB, tip).edge,
+      arcTo(one.middle, tip, behindA).edge,
+      lineTo(behindA, a),
+    ])
+      outline.Add(oc.TopoDS.Edge(side));
+    const solid = new oc.BRepPrimAPI_MakePrism(
       new oc.BRepBuilderAPI_MakeFace(outline.Wire(), true).Face(),
       new oc.gp_Vec(...scale(along, length)),
       false,
       true,
-    );
-    const solid = prism.Shape();
+    ).Shape();
     const faces = sidesOf(oc, solid, along);
-    const isInside = (face: Shape) => {
+    const [round, ...more] = faces.filter((face) => {
       const cylinder = cylinderIn(oc, face);
-      return cylinder !== null && Math.abs(cylinder.Radius() - radius) < 0.01 * radius;
-    };
-    const [round, ...more] = faces.filter(isInside);
+      if (!cylinder || Math.abs(cylinder.Radius() - radius) > 1e-9) return false;
+      const away = minus(minus(xyz(cylinder.Axis().Location()), from), center);
+      return size(minus(away, scale(along, dot(away, along)))) < 1e-9;
+    });
     if (!round || more.length > 0) return inexact();
     return {
-      edge,
+      edge: corner.edge,
       convex,
       solid,
       round,
       others: faces.filter((face) => !face.IsSame(round)),
-      area: radius * Math.abs(angle) * length,
+      area: radius * inside.angle * length,
     };
   });
   const rounds = new ShapeSet<Shape>(oc);
@@ -276,47 +306,56 @@ interface Corner {
   readonly walls: readonly [Shape, Shape];
 }
 
-/**
- * `edges` as corners like those of a plate's pockets, or null if one isn't: straight, each between
- * two walls that are flat or cylinders, ending on flat faces square to it, and no two meeting. A
- * ball rolls along such an edge as a cylinder as long as the edge.
- */
-function upright(oc: Oc, shape: Shape, edges: readonly Shape[]): readonly Corner[] | null {
-  const chosen = new ShapeSet<true>(oc);
-  /** Which way the edge at each end runs. */
-  const ends = new ShapeSet<Vec3>(oc);
-  for (const edge of edges) {
-    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
-    if (curveKind(curve) !== "Line") return null;
-    const along = unit(xyz(curve.EvalD1(curve.FirstParameter()).D1));
-    chosen.set(edge, true);
-    for (const end of subShapes(oc, edge, "VERTEX")) {
-      if (ends.has(end)) return null;
-      ends.set(end, along);
-    }
-  }
-  const walls = new ShapeSet<readonly Shape[]>(oc);
-  for (const face of subShapes(oc, shape, "FACE")) {
-    const along = subShapes(oc, face, "EDGE").filter((edge) => chosen.has(edge));
-    const normal = flatNormal(oc, face);
-    const kind = surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true));
-    if (along.length > 0 && !normal && kind !== "Cylinder") return null;
-    for (const edge of along) walls.set(edge, [...(walls.get(edge) ?? []), face]);
-    // Any face an edge ends on without running along it.
-    const beside = new ShapeSet<true>(oc);
-    for (const edge of along)
-      for (const end of subShapes(oc, edge, "VERTEX")) beside.set(end, true);
-    for (const end of subShapes(oc, face, "VERTEX")) {
-      const way = ends.get(end);
-      if (!way || beside.has(end)) continue;
-      if (!normal || Math.abs(dot(normal, way)) < 1 - 1e-12) return null;
-    }
-  }
-  const corners = edges.flatMap((edge): Corner[] => {
+/** Those of `edges` that lie between two faces, with these. */
+function cornersOf(oc: Oc, shape: Shape, edges: readonly Shape[]): Corner[] {
+  const walls = new ShapeSet<Shape[]>(oc);
+  for (const edge of edges) walls.set(edge, []);
+  for (const face of subShapes(oc, shape, "FACE"))
+    for (const edge of subShapes(oc, face, "EDGE")) walls.get(edge)?.push(face);
+  return edges.flatMap((edge) => {
     const [one, other, ...more] = walls.get(edge) ?? [];
     return one && other && more.length === 0 ? [{ edge, walls: [one, other] }] : [];
   });
-  return corners.length === edges.length ? corners : null;
+}
+
+/**
+ * Those of `edges` that are corners like a plate's pockets have: straight, each between two walls
+ * that are flat or cylinders, ending on flat faces square to it, and not where another of `edges`
+ * ends. A ball rolls along such an edge as a cylinder as long as the edge.
+ */
+function uprightAmong(oc: Oc, shape: Shape, edges: readonly Shape[]): readonly Corner[] {
+  /** The edges that end at each vertex, and which way each runs; null for a curved one. */
+  const ends = new ShapeSet<{ readonly edge: Shape; readonly along: Vec3 | null }[]>(oc);
+  const others = new ShapeSet<true>(oc);
+  for (const edge of edges) {
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+    const straight = curveKind(curve) === "Line";
+    if (!straight) others.set(edge, true);
+    const along = straight ? unit(xyz(curve.EvalD1(curve.FirstParameter()).D1)) : null;
+    for (const end of subShapes(oc, edge, "VERTEX"))
+      ends.set(end, [...(ends.get(end) ?? []), { edge, along }]);
+  }
+  for (const face of subShapes(oc, shape, "FACE")) {
+    const normal = flatNormal(oc, face);
+    const isWall = normal !== null || cylinderIn(oc, face) !== null;
+    const along = new ShapeSet<true>(oc);
+    for (const edge of subShapes(oc, face, "EDGE")) along.set(edge, true);
+    for (const end of subShapes(oc, face, "VERTEX")) {
+      const here = ends.get(end) ?? [];
+      for (const { edge, along: way } of here) {
+        // A wall it runs along, or any other face it ends on.
+        const fits = along.has(edge)
+          ? isWall
+          : normal !== null && way !== null && Math.abs(dot(normal, way)) >= 1 - 1e-12;
+        if (!fits || here.length > 1) others.set(edge, true);
+      }
+    }
+  }
+  return cornersOf(
+    oc,
+    shape,
+    edges.filter((edge) => !others.has(edge)),
+  );
 }
 
 /**
@@ -469,7 +508,10 @@ function roomsOf(
   });
 }
 
-/** `made` with a history that holds on to what's still there: OpenCascade calls everything a fillet doesn't touch deleted. */
+/**
+ * `made` with a history that holds on to what's still there. OpenCascade calls everything a fillet
+ * doesn't touch deleted, and what was joined after a boolean, though it says what became of it.
+ */
 function kept(oc: Oc, made: Rounded): Rounded {
   const present = new ShapeSet<true>(oc);
   for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
@@ -477,7 +519,11 @@ function kept(oc: Oc, made: Rounded): Rounded {
   const { history } = made;
   return {
     shape: made.shape,
-    history: { ...history, deleted: (part) => !present.has(part) && history.deleted(part) },
+    history: {
+      ...history,
+      deleted: (part) =>
+        history.deleted(part) && !imagesOf(history, part).some((image) => present.has(image)),
+    },
   };
 }
 
