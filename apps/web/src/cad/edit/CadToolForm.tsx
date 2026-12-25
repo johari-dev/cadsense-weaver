@@ -43,6 +43,12 @@ export const TOOL_PROBLEMS = {
   comma: msg("Write this number without a comma, such as 1500 or 1.5."),
   position: msg("Type the position as a plain length, such as 12 mm."),
   "face-in-use": msg("Another new feature already uses this face. Apply that one first."),
+  "unnamed-face": msg(
+    "This face cannot be used yet. On a shape from this computer, pick the flat start or end of the extrude that the part began with.",
+  ),
+  "draft-moved": msg(
+    "The draft has changed since. Close this and pick the face again on the new shape.",
+  ),
   "variable-below": msg("This variable is defined further down. Apply it first."),
   depth: msg("Type a depth, or drill through."),
   "depth-unit": msg("Add a unit to the depth, such as 6 mm or 0.25 in."),

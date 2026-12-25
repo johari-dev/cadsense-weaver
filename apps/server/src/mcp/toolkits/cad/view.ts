@@ -25,7 +25,7 @@ import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import { type LatestShape, latestShape, refusedEdits } from "../../../cad/pictures/latestShape.ts";
 import { localShape } from "../../../cad/pictures/localShape.ts";
-import { milestoneShape } from "../../../cad/pictures/milestoneShape.ts";
+import { milestoneName, milestoneShape } from "../../../cad/pictures/milestoneShape.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
@@ -284,7 +284,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         if (shape === null && milestone !== null)
           return yield* invalid(
             [
-              `There is no shape to show of the milestone "${milestone.saved.name}".`,
+              `There is no shape to show of the milestone "${milestoneName(milestone.saved)}".`,
               ...reasons,
             ].join("\n"),
           );
@@ -312,7 +312,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const what =
           milestone === null
             ? TITLES[shape.source](draft)
-            : `MILESTONE "${milestone.saved.name}", saved ${milestone.saved.savedAt}, not the draft as it is now. Rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT`;
+            : `MILESTONE "${milestoneName(milestone.saved)}", saved ${milestone.saved.savedAt}, not the draft as it is now. Rebuilt on this computer. ONSHAPE HAS NOT CHECKED IT`;
         const isLocal = shape.source === "local";
         const whole = milestone === null ? "draft" : "milestone";
         const warnings = [

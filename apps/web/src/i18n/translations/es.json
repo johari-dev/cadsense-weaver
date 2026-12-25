@@ -8198,5 +8198,10 @@
   "392e065b22df15f5": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
   "6f8245f58e16d864": "Para enviarlas, abre una de tus piezas de este robot.",
   "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella.",
-  "a4245f5eb5270bca": "Un corte a través de la pieza"
+  "a4245f5eb5270bca": "Un corte a través de la pieza",
+  "13637234b136936e": "El borrador ha cambiado desde entonces. Cierra esto y vuelve a elegir la cara en la forma nueva.",
+  "1c29588db7bc3623": "El borrador ha cambiado desde que se generó esta forma. Inténtalo de nuevo cuando esté la nueva.",
+  "41e939bc5d50f7de": "Este ordenador no pudo generar todo el borrador, así que no se puede añadir nada a su forma.",
+  "0ffaf0f03ad5f732": "Esta cara todavía no se puede usar. En una forma de este ordenador, elige la cara plana inicial o final de la extrusión con la que empezó la pieza.",
+  "21ce29ba6958c96a": "Esta forma aún no tiene ninguna cara que esta herramienta pueda usar. Aquí solo sirve el inicio o el final de la extrusión con la que empezó una pieza."
 }

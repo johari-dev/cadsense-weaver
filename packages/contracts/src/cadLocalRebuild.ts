@@ -42,6 +42,18 @@ export const CadLocalStop = Schema.Struct({
 export type CadLocalStop = typeof CadLocalStop.Type;
 
 /**
+ * A face of a shape rebuilt on this computer, as a feature's input names it: by the feature that made it,
+ * so that it is the same face in Onshape and after a size changes. `faceId` is the shape's own.
+ */
+export const CadNamedFace = Schema.Struct({
+  faceId: TrimmedNonEmptyString,
+  /** Queries, for the face and for the part it is on. */
+  face: TrimmedNonEmptyString,
+  part: TrimmedNonEmptyString,
+});
+export type CadNamedFace = typeof CadNamedFace.Type;
+
+/**
  * One version of the draft, rebuilt on this computer. Never show it as Onshape's: only the check on a
  * temporary branch says what Onshape makes of the draft.
  */
@@ -81,6 +93,8 @@ export const CadLocalResult = Schema.Struct({
       }),
     ),
   ),
+  /** The faces of that shape a new feature can start from. The rest cannot be named for certain. */
+  namedFaces: Schema.optionalKey(Schema.Array(CadNamedFace)),
 }).check(
   Schema.makeFilter(({ features, stop, leftOut, modelId }) => {
     // What is built is the start of the list, so the first feature that is not ends it.

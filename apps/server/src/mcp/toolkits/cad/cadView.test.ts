@@ -7,6 +7,7 @@ import {
   type CadLocalError,
   CadLocalResult,
   type CadDraft,
+  type CadMilestone,
   type CadOperation,
   type CadPictureRequest,
   type CadPictureResult,
@@ -313,6 +314,11 @@ const connect = Effect.fn("connect")(function* (
     keep: Effect.fn("keep")(function* (name: string, threadId = mine) {
       const { revision } = yield* copies.mirror.readDraft({ threadId });
       return yield* copies.mirror.saveMilestone({ threadId, revision, name }, "agent");
+    }),
+    /** The user goes back to a milestone, and Weaver keeps the present first. */
+    goBackTo: Effect.fn("goBackTo")(function* ({ milestoneId }: CadMilestone) {
+      const { revision } = yield* draft;
+      yield* copies.mirror.restoreMilestone({ threadId: mine, milestoneId, revision });
     }),
     startPart: copies.mirror.startPart({ threadId: mine }, "user"),
   };
@@ -1020,7 +1026,7 @@ live("shows the last of two milestones with one name, and lists the names for a 
     world.rebuildMilestone = asKept;
     const none = yield* call({ milestone: "Frame" });
     expect(none.isError).toBe(true);
-    expect(none.content[0]?.text).toContain("none with a name is saved");
+    expect(none.content[0]?.text).toContain("none is saved");
 
     yield* keep("Theirs", other);
     yield* keep("Frame");
@@ -1036,6 +1042,27 @@ live("shows the last of two milestones with one name, and lists the names for a 
     const both = yield* call({ milestone: "Frame", onshape: true });
     expect(both.isError).toBe(true);
     expect(world.milestonesBuilt).toHaveLength(1);
+  }),
+);
+
+live("finds what Weaver kept when the user went back, by the name the panel gives it", () =>
+  Effect.gen(function* () {
+    const { look, call, edit, draft, world, keep, goBackTo } = yield* connect();
+    world.rebuildMilestone = asKept;
+    const start = yield* keep("Start");
+    yield* edit(resize("7 mm"));
+    yield* goBackTo(start);
+    yield* edit(resize("9 mm"));
+    const { revision } = yield* draft;
+    yield* goBackTo(start);
+
+    const view = yield* look({ milestone: "Before going back" });
+    // The later of the two.
+    expect(view.modelId).toBe(`milestone at ${revision}`);
+    expect(view.shape).toMatch(/^MILESTONE "Before going back", saved /);
+    expect(view.notes[0]).toMatch(/Edited "Plate".*9 mm.*6 mm/);
+    const wrong = (yield* call({ milestone: "Frame" })).content[0]?.text;
+    expect(wrong).toContain('Saved, latest last: "Start", "Before going back".');
   }),
 );
 
