@@ -1239,6 +1239,7 @@ const sentBatch = (
     ...placed,
   };
   return batchOf(state ?? { _tag: "ready-to-merge", problems: [], placed: check }, {
+    checkedAgainst: OnshapeMicroversionId.make(id("1")),
     plan: {
       source: draft.manifest.source,
       draftRevision: 3,
@@ -1307,8 +1308,29 @@ it("N16 what others changed is orange while the card says so, with the robot fad
     app.cad.set({ assembly: { ...world.assembly, status: { ...status, isLoading: true } } }),
   );
   await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
-  expect(page.getByText(/orange/).elements()).toEqual([]);
-  expect(app.asked.focus?.marked).toBeUndefined();
+  const isUnmarked = () => {
+    expect(page.getByText(/orange/).elements()).toEqual([]);
+    expect(app.asked.focus?.marked).toBeUndefined();
+  };
+  isUnmarked();
+  // Or when it could not be read, and the one from before is still whole and there.
+  const batch = sentBatch(world, { changedSinceSync });
+  const checkedAgainst = OnshapeMicroversionId.make(id("2"));
+  await act(() => app.cad.set({ assembly: world.assembly, batch: { ...batch, checkedAgainst } }));
+  await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
+  isUnmarked();
+  // Or one of them has no shape to be seen by.
+  await act(() =>
+    app.cad.set({
+      batch,
+      assembly: {
+        ...world.assembly,
+        status: { ...status, robot: { ...status.robot!, missing: ["bumper"] } },
+      },
+    }),
+  );
+  await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
+  isUnmarked();
   await act(() => app.cad.set({ assembly: world.assembly }));
   await button("Show the robot").click();
   expect(app.asked.focus?.marked).toEqual(["bumper"]);
