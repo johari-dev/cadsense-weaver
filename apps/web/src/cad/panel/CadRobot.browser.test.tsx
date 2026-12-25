@@ -164,14 +164,17 @@ const makeViewer = () => {
     setMeasuring: () => {},
     onMeasure: () => () => {},
   } as Partial<CadViewer> as CadViewer;
-  const click = (partId: string | null) =>
-    act(() =>
+  const click = async (partId: string | null) => {
+    // The panel listens once it has the robot.
+    await vi.waitFor(() => expect(onSelect).not.toBeNull());
+    await act(() =>
       onSelect?.(
         partId === null
           ? null
           : { kind: "part", id: partId, partId, point: [0, 0, 0], normal: null, featureIds: [] },
       ),
     );
+  };
   const turn = () =>
     viewer.canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   return { viewer, asked, click, turn };

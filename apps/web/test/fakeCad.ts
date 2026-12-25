@@ -463,16 +463,13 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
                   ? now.map((one) =>
                       one.placedId === edit.placedId ? { ...one, place: edit.place } : one,
                     )
-                  : [
-                      ...now,
-                      {
-                        placedId: CadPlacedId.make(`placed-${now.length + 1}`),
-                        part: edit.part,
-                        name: edit.name,
-                        place: edit.place,
-                        placedBy: "user",
-                      },
-                    ],
+                  : now.concat({
+                      placedId: CadPlacedId.make(`placed-${now.length + 1}`),
+                      part: edit.part,
+                      name: edit.name,
+                      place: edit.place,
+                      placedBy: "user",
+                    }),
             parts,
           ),
         ),
