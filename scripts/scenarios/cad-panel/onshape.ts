@@ -280,7 +280,10 @@ export const start = async (options: {
     [EMPTY.first]: { name: "First place", fake: Fake.makeFakeOnshape([]) },
     [EMPTY.second]: { name: "Second place", fake: Fake.makeFakeOnshape([]) },
     [SHARED]: { name: "Shared bracket", fake: sharedDocument() },
-    [ROBOT]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
+    [ROBOT]: {
+      name: "Bracket",
+      fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures), () => [bracket.body]),
+    },
   };
   const robot = makeRobot({ documentId: ROBOT, tab: EID, partId: bracket.body }, options.bolts);
   const { fake } = documents[DID]!;
@@ -330,8 +333,14 @@ export const start = async (options: {
       const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
       const features = pinned === undefined ? undefined : states.get(`${documentId} ${pinned}`);
       const answer = (value: unknown) => site.json(response, 200, value, headers);
-      if (documentId === ROBOT && path.startsWith("/assemblies/"))
-        return answer(robot.definition(fake.main().microversion));
+      if (documentId === ROBOT && request.method === "GET" && path.startsWith("/assemblies/")) {
+        const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1] ?? "";
+        const workspace = fake.workspace(OnshapeWorkspaceId.make(workspaceId));
+        if (workspace === undefined)
+          return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
+        const placed = workspace.robots[ROBOT_TAB.id] ?? [];
+        return answer(robot.definition(workspace.microversion, placed));
+      }
       if (pinned !== undefined && features === undefined) {
         return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
       }
@@ -461,6 +470,19 @@ export const start = async (options: {
       partCount: robot.partCount,
       kindCount: robot.kindCount,
       fake: documents[ROBOT]!.fake,
+      /** Somebody moves its battery, in Onshape. */
+      moveBattery: () => {
+        const { fake } = documents[ROBOT]!;
+        robot.moveBattery();
+        fake.editElsewhere(fake.mainId);
+        remember();
+      },
+      /** What the app has put on it in main, with where each is in millimeters. */
+      placed: () =>
+        (documents[ROBOT]!.fake.main().robots[ROBOT_TAB.id] ?? []).map(({ partId, transform }) => {
+          const rows = typeof transform === "function" ? [] : transform;
+          return `${partId} at ${[3, 7, 11].map((at) => Math.round(rows[at]! * 1000)).join(", ")}`;
+        }),
       /** Every answer about one of its parts takes this long from now on. */
       slowDown: (milliseconds: number) => void (robotDelay = milliseconds),
     },
