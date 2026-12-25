@@ -270,7 +270,7 @@ interface LoadBought extends CadThreadInput {
   readonly url: string;
   readonly partId?: string;
 }
-const BOUGHT: CadBoughtPart = {
+export const LOADED: CadBoughtPart = {
   source: {
     documentId: OnshapeDocumentId.make(id("7")),
     elementId: OnshapeElementId.make(id("6")),
@@ -511,7 +511,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
               version: "V4",
               parts: wanted,
             });
-          const loaded = { ...BOUGHT, ...part! };
+          const loaded = { ...LOADED, ...part! };
           return SubscriptionRef.update(world, (state) => ({
             ...state,
             bought: [...(bought ?? []), loaded],

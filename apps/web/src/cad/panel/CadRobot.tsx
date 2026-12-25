@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { moveAlong } from "../moveAlong";
@@ -131,25 +132,32 @@ function OpenedRobot(props: {
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   const newParts = useNewParts(props.threadRef, assembly);
-  const bought = useBoughtParts(props.threadRef);
+  const bought = useBoughtParts(props.threadRef, assembly);
   const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
   const pickedBought = bought?.parts.find((part) => boughtId(part) === pickedBoughtId) ?? null;
-  const boughtOnRobot = new Set([
-    ...newParts.parts.flatMap(({ part }) => (part._tag === "known" ? boughtId(part) : [])),
-    ...assembly.pieces.flatMap(({ shape }) =>
-      shape === null
-        ? []
-        : boughtId({ source: assembly.sources[shape.source]!, partId: shape.partId }),
-    ),
-  ]);
-  const placeBought = async (part: CadBoughtPart) => {
-    // Over the middle of the robot, where the user can see it and take it from there.
-    const { min, max } = viewer?.model() ?? { min: [0, 0, 0], max: [0, 0, 0] };
-    const at = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]];
-    const id = await newParts.place(part, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1]);
-    if (id === null) return;
+  const [isPlacing, setPlacing] = useState(false);
+  /** Not while the user has something else by the time of an answer, such as an arrow in their hand. */
+  const pickLoaded = useStableCallback((id: string) => {
+    if (selected.length === 0) setPickedBoughtId(id);
+  });
+  const pickPlaced = useStableCallback((id: string, of: string) => {
+    if (selected.length > 0 || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
     setSelected([id]);
+  });
+  // Without one, there is nothing to place it over, or the next file is still on its way to the screen.
+  const hasNoPicture = phase === "failed" || (status.robot === null && !status.isLoading);
+  const canPlaceBought = newParts.isKnown && !isPlacing && (viewer !== null || hasNoPicture);
+  const placeBought = async (part: CadBoughtPart) => {
+    const box = viewer?.model() ?? null;
+    if (viewer !== null && box === null) return;
+    // Over the middle of the robot, where the user can see it and take it from there.
+    const { min, max } = box ?? { min: [0, 0, 0], max: [0, 0, 0] };
+    const at = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]];
+    setPlacing(true);
+    const id = await newParts.place(part, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1]);
+    setPlacing(false);
+    if (id !== null) pickPlaced(id, boughtId(part));
   };
   const drawn = drawnParts(status);
   const newPieces = asPieces(newParts.parts);
@@ -196,6 +204,23 @@ function OpenedRobot(props: {
   );
   const marked = changed.filter((id) => inSight.has(id));
   const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
+  // Merged parts leave the list before the robot is read again, and that can fail.
+  const isBeforeMerge =
+    batch !== null &&
+    isOfRobot(batch, assembly) &&
+    "mergedInto" in batch.state &&
+    assembly.ref.microversionId === batch.checkedAgainst;
+  const boughtOnRobot =
+    !newParts.isKnown || mayBeSent || isBeforeMerge
+      ? null
+      : new Set([
+          ...newParts.parts.flatMap(({ part }) => (part._tag === "known" ? boughtId(part) : [])),
+          ...assembly.pieces.flatMap(({ shape }) =>
+            shape === null
+              ? []
+              : boughtId({ source: assembly.sources[shape.source]!, partId: shape.partId }),
+          ),
+        ]);
   const isFaded = !showsRobot && drawnNew.length > 0;
   const clear = isFaded
     ? drawnNew
@@ -348,9 +373,9 @@ function OpenedRobot(props: {
       {bought === null || pickedBought === null ? null : (
         <BoughtPartCard
           part={pickedBought}
-          canPlace={newParts.isKnown}
+          canPlace={canPlaceBought}
           onPlace={() => void placeBought(pickedBought)}
-          onForget={() => bought.forget(pickedBought)}
+          onForget={() => void bought.forget(pickedBought)}
         />
       )}
       <MovedTooLate
@@ -422,6 +447,7 @@ function OpenedRobot(props: {
           bought={bought}
           boughtOnRobot={boughtOnRobot}
           pickedBought={pickedBoughtId}
+          onLoadBought={pickLoaded}
           onPickBought={(id) => {
             setPickedBoughtId(id);
             setSelected([]);

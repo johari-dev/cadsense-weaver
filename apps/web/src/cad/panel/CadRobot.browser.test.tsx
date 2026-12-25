@@ -34,7 +34,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { batchOf, CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
+import { batchOf, CHANGES, draftOf, installFakeCad, LOADED } from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -1521,6 +1521,59 @@ it("does not call parts unsent while nobody knows if their merge arrived", async
   const placed = { ...batch.plan.placed!, on: { ...on, workspaceId } };
   await act(() => app.cad.set({ batch: { ...batch, plan: { ...batch.plan, placed } } }));
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+});
+
+it("L18 says of a bought part that it is not placed only when that is known, and tells versions apart", async () => {
+  const world = sendable([]);
+  const source = { ...LOADED.source, versionId: OnshapeVersionId.make(id("6")) };
+  const bought = [LOADED, { ...LOADED, source, version: "V5" }];
+  await using app = await openRobot({ ...world, bought }, 760, buyer);
+  await expect.element(page.getByText("Gear 20T (Gears, V5)")).toBeVisible();
+  expect(page.getByText("not placed").elements()).toHaveLength(2);
+  // Merged, so it has left the list, and the robot on screen is still the one from before.
+  const merged = { mergedInto: null, microversionId: id("7"), unchecked: false } as never;
+  const landed = { _tag: "merged", ...(merged as object) } as CadBatchState;
+  await act(() => app.cad.set({ batch: sentBatch(world, null, landed) }));
+  await expect.element(page.getByText("not placed").first()).not.toBeInTheDocument();
+  // The next one is read, with one of them on it.
+  const { status, pieces } = world.assembly;
+  const revision = status.revision + 1;
+  const ref = { ...status.ref, microversionId: OnshapeMicroversionId.make(id("7")) };
+  const shape = { source: pieces.assembly.sources.length, partId: LOADED.partId };
+  const next = {
+    ...pieces.assembly,
+    ref,
+    sources: [...pieces.assembly.sources, LOADED.source],
+    pieces: [
+      ...pieces.assembly.pieces,
+      { ...pieces.assembly.pieces.at(-1)!, path: ["gear"], shape },
+    ],
+  };
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        pieces: { revision, assembly: next },
+        status: {
+          ...status,
+          ref,
+          revision,
+          shapes: [...status.shapes, "ready"],
+          robot: { ...status.robot!, modelId: "next", revision },
+        },
+      },
+    }),
+  );
+  await vi.waitFor(() => expect(page.getByText("not placed").elements()).toHaveLength(1));
+  // Not over a robot that is not on the screen yet.
+  await list.getByRole("button", { name: /^Gear 20T \(Gears, V5\)/ }).click();
+  await expect.element(button("Place it myself")).toBeEnabled();
+  await act(() => useLate.setState({ late: "next" }));
+  await expect.element(button("Place it myself")).toBeDisabled();
+  await act(() => useLate.setState({ late: null }));
+  // A search that only finds bought parts finds something.
+  await list.getByRole("searchbox").fill("gear 20");
+  await expect.element(page.getByText("Gear 20T (Gears, V4)")).toBeVisible();
+  expect(page.getByText("No part has this name.").elements()).toEqual([]);
 });
 
 it("names what a merge would do besides, and what looks different in Onshape", async () => {

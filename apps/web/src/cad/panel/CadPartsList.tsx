@@ -23,7 +23,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
-import { type BoughtParts, boughtId } from "./boughtParts";
+import { type BoughtParts, boughtId, boughtLabel } from "./boughtParts";
 import { AddBoughtPart } from "./CadBoughtPart";
 import { groupsAround, noteOf, type PieceNote, type RobotRow, robotRows } from "./robotRows";
 
@@ -83,10 +83,12 @@ export function CadPartsList(props: {
   readonly onClose: () => void;
   /** Null where parts cannot be placed. */
   readonly bought: BoughtParts | null;
-  /** The ids of those that are on the robot, in Onshape or only here. */
-  readonly boughtOnRobot: ReadonlySet<string>;
+  /** The ids of those that are on the robot, in Onshape or only here. Null when that is not known. */
+  readonly boughtOnRobot: ReadonlySet<string> | null;
   readonly pickedBought: string | null;
   readonly onPickBought: (id: string) => void;
+  /** Onshape has answered, and the user can have gone on to something else since the click. */
+  readonly onLoadBought: (id: string) => void;
 }) {
   const { assembly, status, count, clicked, newPieces, unbuilt, bought } = props;
   const gt = useGT();
@@ -148,7 +150,7 @@ export function CadPartsList(props: {
           className="h-7 min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
         />
       </label>
-      {bought === null ? null : <AddBoughtPart bought={bought} onLoaded={props.onPickBought} />}
+      {bought === null ? null : <AddBoughtPart bought={bought} onLoaded={props.onLoadBought} />}
       <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
         {newRows.length === 0 ? null : (
           <li className="mb-1 border-b pb-1">
@@ -194,8 +196,12 @@ export function CadPartsList(props: {
                       )}
                     >
                       <BoxIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate">{part.name}</span>
-                      {props.boughtOnRobot.has(id) ? null : (
+                      <span className="min-w-0 flex-1 truncate">
+                        {boughtRows.filter(({ name }) => name === part.name).length > 1
+                          ? boughtLabel(part)
+                          : part.name}
+                      </span>
+                      {props.boughtOnRobot === null || props.boughtOnRobot.has(id) ? null : (
                         <span className="shrink-0 text-warning-foreground">
                           <T>not placed</T>
                         </span>
@@ -226,7 +232,9 @@ export function CadPartsList(props: {
             setOpened={setOpened}
           />
         ))}
-        {rows.length === 0 && newRows.length === 0 ? (
+        {rows.length === 0 &&
+        newRows.length === 0 &&
+        (search.trim() === "" || boughtRows.length === 0) ? (
           <li className="px-2.5 py-1.5 text-muted-foreground">
             {search.trim() === "" ? <T>This assembly is empty.</T> : <T>No part has this name.</T>}
           </li>

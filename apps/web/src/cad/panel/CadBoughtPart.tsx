@@ -4,7 +4,7 @@ import { useId, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
-import { type BoughtParts, boughtId } from "./boughtParts";
+import { type BoughtParts, boughtId, boughtLabel } from "./boughtParts";
 import { AskAgent } from "./CadBatchCard";
 import { cadFailureText } from "./cadErrorText";
 import { CadLinkField } from "./CadLinkField";
@@ -106,7 +106,7 @@ export function BoughtPartCard(props: {
       </div>
       <AskAgent
         isOfOtherPart={false}
-        text={`${gt`Place this bought part on the robot: ${{ name: part.name }}`} `}
+        text={`${gt`Place this bought part on the robot: ${{ name: boughtLabel(part) }}`} `}
       />
       <Button size="xs" variant="outline" disabled={!props.canPlace} onClick={props.onPlace}>
         <T>Place it myself</T>
