@@ -297,7 +297,8 @@ describe("ribbed plates", () => {
     };
     const corner = (4 - Math.PI) * 4 * 6;
     expect(rebuild(buried(1.17, 0.4)).why).not.toBe("");
-    expect(rebuild(buried(0.6, 0.2)).why).not.toBe("");
+    // What lies wholly in what the round takes away goes with it.
+    expect(rebuild(buried(0.6, 0.2)).volumes[0]).toBeCloseTo(2400 - corner, 6);
     const clear = rebuild(buried(2, 0.4));
     expect(clear.why).toBe("");
     expect(clear.volumes[0]).toBeCloseTo(2400 - corner - Math.PI * 0.16 * 4, 3);

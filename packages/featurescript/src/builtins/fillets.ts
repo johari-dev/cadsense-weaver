@@ -106,7 +106,7 @@ function upright(oc: Oc, shape: Shape, edges: readonly Shape[]): readonly Corner
   for (const edge of edges) {
     const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
     if (curveKind(curve) !== "Line") return null;
-    const along = xyz(curve.Line().Direction());
+    const along = unit(xyz(curve.EvalD1(curve.FirstParameter()).D1));
     chosen.set(edge, true);
     for (const end of subShapes(oc, edge, "VERTEX")) {
       if (ends.has(end)) return null;
@@ -220,7 +220,8 @@ function roomsOf(
       return "unknown";
     const within = (point: Vec3) => {
       const t = dot(minus(point, from), along);
-      if (t < -touching || t > length + touching) return false;
+      // Where the edge ends on another part of the shape, that one keeps its corner.
+      if (t < touching || t > length - touching) return false;
       const flat = seen(point);
       const out = minus(flat, center);
       if (size(out) < radius + touching) return false;
