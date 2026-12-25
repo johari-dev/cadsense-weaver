@@ -65,6 +65,7 @@ import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButt
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit } from "./cadChanges";
+import { type InUse, useFollowAgent } from "./followAgent";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { isOn } from "./newParts";
 import { useRobotOrPart } from "./robotOrPart";
@@ -131,7 +132,26 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     }
   });
   const threadKey = scopedThreadKey(threadRef);
-  const { choose, robotOnScreen } = useRobotOrPart(threadRef);
+  const robotOrPart = useRobotOrPart(threadRef);
+  const { robotOnScreen } = robotOrPart;
+  const partNow = localCopy.data?.copy ?? null;
+  const { choose, onTouch, onPress } = useFollowAgent(threadRef, robotOrPart, {
+    panel: root,
+    isVisible: visible,
+    view:
+      assembly === null || partNow === null
+        ? null
+        : robotOnScreen(assembly, partNow) === null
+          ? "part"
+          : "robot",
+    agentAt: {
+      part: partNow?.agentEditedAt,
+      robot:
+        placing !== null && assembly !== null && isOn(placing.on, assembly)
+          ? placing.agentEditedAt
+          : undefined,
+    },
+  });
   /** With a batch, only if the question waits for that one. */
   const stopAsking = (after?: CadBatchId) =>
     setAsking((now) =>
@@ -235,7 +255,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A new check rebuilds the model again, and the user has not turned that one off.
     const isWanted =
       picked?.threadKey === threadKey && (branch === null || picked.branch === branch);
-    const wanted = (isWanted ? find(picked.shape) : undefined) ?? openingSource(shapes);
+    const opening = openingSource(shapes);
+    const wanted = (isWanted ? find(picked.shape) : undefined) ?? opening;
     // Only what is needed to go on showing it, so also when the newest rebuild has no shape at all.
     const canStay = {
       synced: true,
@@ -280,7 +301,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
       if (isSame && milestoneModelId !== null && milestoneShape.isLatest) setHeld(null);
     };
-    const show = (shape: CadShape) => {
+    const showShape = (shape: CadShape) => {
       setPicked({ threadKey, shape, branch });
       setLookingAt((now) => now && { ...now, isWanted: false });
       const next = find(shape);
@@ -329,7 +350,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           shapes={shapes}
           shown={source._tag}
           seen={onScreen && { shape: onScreen.facts.source._tag, isCurrent: onScreen.isCurrent }}
-          onShow={show}
+          onShow={showShape}
         />
       ) : null;
     const model = (
@@ -357,7 +378,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
-            onCompare={hasBranch && row === null ? show : null}
+            onCompare={hasBranch && row === null ? showShape : null}
             onMerging={setMerging}
             newOnRobot={assembly !== null && canSendWith(copy, assembly) ? newOnRobot : 0}
             robot={pieces?.assembly ?? null}
@@ -374,7 +395,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       </cadPanelSlots.Model>
     );
     return (
-      <div className="flex h-full flex-col">
+      <div
+        // The user has chosen another shape than the one it opens with, to compare.
+        data-cad-in-use={(wanted._tag === opening._tag ? undefined : "picked") satisfies InUse}
+        className="flex h-full flex-col"
+      >
         {assembly === null ? null : (
           <CadRobotBar
             threadRef={threadRef}
@@ -416,6 +441,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs outline-none"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
+      onPointerDownCapture={onPress}
+      onKeyDownCapture={onTouch}
     >
       {content()}
     </section>
@@ -812,6 +839,7 @@ function OpenedPartStudio(props: {
     <div
       ref={root}
       tabIndex={-1}
+      data-cad-in-use={(cutting || measuring ? "tool" : undefined) satisfies InUse}
       className="pointer-events-none absolute inset-0 outline-none"
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}

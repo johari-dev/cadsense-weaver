@@ -24,6 +24,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
+import type { InUse } from "./followAgent";
 import { type BoughtParts, boughtId } from "./boughtParts";
 import { AddBoughtPart } from "./CadBoughtPart";
 import { groupsAround, noteOf, type PieceNote, type RobotRow, robotRows } from "./robotRows";
@@ -93,6 +94,7 @@ export function CadPartsList(props: {
 }) {
   const { assembly, status, count, clicked, newPieces, unbuilt, bought } = props;
   const gt = useGT();
+  const all = count + newPieces.length;
   const { rows, newRows, setOpened, search, setSearch } = useRows(assembly, newPieces);
   const list = useRef<HTMLUListElement>(null);
   // A click on the model has to find its row, also in a closed group or one that a search hides.
@@ -129,6 +131,7 @@ export function CadPartsList(props: {
   return (
     <section
       aria-label={gt`Parts`}
+      data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
       // A narrow panel has no room for it beside a send's card, which is as wide as the panel there.
       className="@max-2xl:group-has-[[data-robot-send]_section]/robot:hidden pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-64 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-9.5rem)]"
     >
@@ -145,8 +148,11 @@ export function CadPartsList(props: {
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           placeholder={gt`${plural(
-            { count },
-            { one: part`Search ${{ count }} part`, other: part`Search ${{ count }} parts` },
+            { count: all },
+            {
+              one: part`Search ${{ count: all }} part`,
+              other: part`Search ${{ count: all }} parts`,
+            },
           )}`}
           className="h-7 min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
         />
@@ -159,7 +165,7 @@ export function CadPartsList(props: {
           <li className="mb-1 border-b pb-1">
             <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
               <span className="flex-1">
-                {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not sent</T>}
+                {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not in Onshape</T>}
               </span>
               <span className="tabular-nums">{newPieces.length}</span>
             </h3>

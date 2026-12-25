@@ -9,6 +9,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { CadLinkField } from "./CadLinkField";
+import type { InUse } from "./followAgent";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { cadPanelSlots } from "./slots";
@@ -113,6 +114,7 @@ export function CadFirstSend(props: {
   return (
     <section
       ref={root}
+      data-cad-in-use={"tool" satisfies InUse}
       aria-label={gt`Where should it go in Onshape?`}
       className={cn("flex shrink-0 flex-col gap-2 border-t p-3", props.className)}
     >

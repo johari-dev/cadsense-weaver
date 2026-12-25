@@ -7,6 +7,7 @@ import {
   type CadPlacing,
   type CadPlacingEdit,
   CadRequestError,
+  IsoDateTime,
   NonNegativeInt,
   type ThreadId,
   type CadThreadInput,
@@ -16,6 +17,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -93,32 +95,96 @@ const NewIds = Schema.fromJsonString(
 );
 const decodeNewIds = Schema.decodeUnknownEffect(NewIds);
 const encodeNewIds = Schema.encodeEffect(NewIds);
-const Saved = Schema.fromJsonString(
-  Schema.Struct({
-    formatVersion: Schema.Literal(1),
-    revision: NonNegativeInt,
-    parts: Parts,
-    /** What undo and redo lead to, the next step last. */
-    before: Schema.Array(Parts),
-    after: Schema.Array(Parts),
-    movedTooLate: Schema.optionalKey(Parts),
-  }),
+const noted = {
+  revision: NonNegativeInt,
+  movedTooLate: Schema.optionalKey(Parts),
+  agentEditedAt: Schema.optionalKey(IsoDateTime),
+};
+const Numbers = Schema.Array(NonNegativeInt);
+/** Hundreds of parts are in every one of the steps, so the file has each once, and lists of their numbers. */
+const Stored = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      ...noted,
+      formatVersion: Schema.Literal(2),
+      known: Parts,
+      parts: Numbers,
+      before: Schema.Array(Numbers),
+      after: Schema.Array(Numbers),
+    }),
+    // As older versions wrote it.
+    Schema.Struct({
+      ...noted,
+      formatVersion: Schema.Literal(1),
+      parts: Parts,
+      before: Schema.Array(Parts),
+      after: Schema.Array(Parts),
+    }),
+  ]),
 );
-type Saved = typeof Saved.Type;
-const decodeSaved = Schema.decodeUnknownEffect(Saved);
-const encodeSaved = Schema.encodeEffect(Saved);
-const NOTHING: Saved = { formatVersion: 1, revision: 0, parts: [], before: [], after: [] };
+interface Saved {
+  readonly revision: number;
+  readonly parts: typeof Parts.Type;
+  /** What undo and redo lead to, the next step last. */
+  readonly before: ReadonlyArray<typeof Parts.Type>;
+  readonly after: ReadonlyArray<typeof Parts.Type>;
+  readonly movedTooLate?: typeof Parts.Type;
+  readonly agentEditedAt?: string;
+}
+const decodeStored = Schema.decodeUnknownEffect(Stored);
+const encodeStored = Schema.encodeEffect(Stored);
+const NOTHING: Saved = { revision: 0, parts: [], before: [], after: [] };
+
+/** Null for a number that stands for no part, and for a part that no list has, which would be lost. */
+const savedOf = (stored: typeof Stored.Type): Saved | null => {
+  const { formatVersion: _, ...rest } = stored;
+  if (!("known" in rest)) {
+    // Each once, as `storedOf` needs it.
+    const parts = new Map<string, CadPlacedPart>();
+    const once = (list: typeof Parts.Type) =>
+      list.map((part) => {
+        const text = JSON.stringify(part);
+        const same = parts.get(text) ?? part;
+        parts.set(text, same);
+        return same;
+      });
+    const lists = { before: rest.before.map(once), after: rest.after.map(once) };
+    return { ...rest, ...lists, parts: once(rest.parts) };
+  }
+  const { known, parts, before, after, ...others } = rest;
+  const used = new Set([parts, ...before, ...after].flat());
+  if (used.size !== known.length || known.some((_, at) => !used.has(at))) return null;
+  const listed = (numbers: typeof Numbers.Type) => numbers.map((at) => known[at]!);
+  return { ...others, parts: listed(parts), before: before.map(listed), after: after.map(listed) };
+};
+const storedOf = ({ parts, before, after, ...others }: Saved): typeof Stored.Type => {
+  // An edit leaves the parts it does not touch as they are, so one part is one object in all steps.
+  const numbers = new Map<CadPlacedPart, number>();
+  const numbered = (list: typeof Parts.Type) =>
+    list.map((part) => {
+      const at = numbers.get(part) ?? numbers.size;
+      numbers.set(part, at);
+      return at;
+    });
+  const lists = {
+    parts: numbered(parts),
+    before: before.map(numbered),
+    after: after.map(numbered),
+  };
+  return { ...others, formatVersion: 2, known: [...numbers.keys()], ...lists };
+};
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
 const shown = (
   assembly: CadAssembly,
-  { revision, parts, before, after, movedTooLate = [] }: Saved,
+  { revision, parts, before, after, movedTooLate = [], agentEditedAt }: Saved,
 ): CadPlacing => ({
   on: placeOf(assembly),
   revision,
   parts,
   movedTooLate,
+  ...(agentEditedAt !== undefined && { agentEditedAt }),
   canUndo: before.length > 0,
   canRedo: after.length > 0,
 });
@@ -131,14 +197,21 @@ const isConfigured = ({ part }: Pick<CadPlacedPart, "part">) =>
   part._tag === "known" && part.source.configuration !== "default";
 
 /** Whether edits could have led here. Otherwise undo would bring back what no edit is allowed to make. */
-const isSound = (on: CadPlacedOn, { parts, before, after }: Saved) =>
-  before.length + after.length <= MAX_STEPS &&
-  [parts, ...before, ...after].every(
-    (list) =>
-      list.length <= MAX_PARTS &&
-      // An exact place comes back as the same one.
-      list.every((one) => canGoOn(on, one) && rigidPlace(one.place) === one.place),
+const isSound = (on: CadPlacedOn, { parts, before, after }: Saved) => {
+  const lists = [parts, ...before, ...after];
+  return (
+    before.length + after.length <= MAX_STEPS &&
+    lists.every(
+      (list) =>
+        list.length <= MAX_PARTS &&
+        new Set(list.map(({ placedId }) => placedId)).size === list.length,
+    ) &&
+    // An exact place comes back as the same one.
+    [...new Set(lists.flat())].every(
+      (one) => canGoOn(on, one) && rigidPlace(one.place) === one.place,
+    )
   );
+};
 
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -178,9 +251,10 @@ const make = Effect.gen(function* () {
   const loadOn = Effect.fnUntraced(function* ({ threadId, on }: PlacedOn) {
     const file = yield* fileOf(threadId, on);
     const saved = (yield* fs.exists(file))
-      ? yield* fs.readFileString(file).pipe(Effect.flatMap(decodeSaved))
+      ? savedOf(yield* fs.readFileString(file).pipe(Effect.flatMap(decodeStored)))
       : NOTHING;
-    if (!isSound(on, saved)) return yield* Effect.fail(`${file} holds unknown changes.`);
+    if (saved === null || !isSound(on, saved))
+      return yield* Effect.fail(`${file} holds unknown changes.`);
     return { file, saved };
   }, Effect.catch(storageFailed));
   const load = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -196,7 +270,7 @@ const make = Effect.gen(function* () {
       Effect.andThen(PubSub.publish(changes, threadId)),
     );
   const save = (threadId: ThreadId, file: string, changed: Saved) =>
-    write(threadId, file, encodeSaved(changed));
+    write(threadId, file, encodeStored(storedOf(changed)));
 
   /** One change, seen by nobody before it is saved. `next` gives null when it changes nothing. */
   const change = Effect.fn("CadPlacedParts.change")(
@@ -205,7 +279,7 @@ const make = Effect.gen(function* () {
       next: (
         saved: Saved,
         assembly: CadAssembly,
-      ) => Effect.Effect<Omit<Saved, "revision" | "formatVersion"> | null, CadLocalError>,
+      ) => Effect.Effect<Omit<Saved, "revision"> | null, CadLocalError>,
     ) {
       const { assembly, file, saved } = yield* load(threadId);
       if (saved.revision !== revision || !sameJson(placeOf(assembly), on))
@@ -258,7 +332,9 @@ const make = Effect.gen(function* () {
           return { ...saved, movedTooLate };
         if (isSame) return null;
         const before = [...saved.before, saved.parts].slice(-MAX_STEPS);
-        return { parts, before, after: [], movedTooLate };
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const byAgent = author === "agent" && { agentEditedAt: now };
+        return { parts, before, after: [], movedTooLate, ...byAgent };
       }),
     );
   });

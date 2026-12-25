@@ -273,20 +273,26 @@ live(
       expect(undone.parts).toEqual(one.parts);
       const [file] = yield* world.files;
       const text = yield* world.fs.readFileString(file!);
-      /** The part that only redo brings back, changed by hand. */
+      /** The part that only redo brings back, which is the last one in the file, changed by hand. */
       const withRedo = (from: string, to: string) => {
-        const at = text.indexOf('"after"');
+        const at = text.lastIndexOf(from);
         const changed = text.slice(0, at) + text.slice(at).replace(from, to);
         expect(changed).not.toBe(text);
         return changed;
       };
-      const step = text.slice(text.indexOf('"after":[') + 9, text.lastIndexOf("]}"));
+      const step = "[0,1]";
       for (const broken of [
         "{",
         withRedo('"place":[1,', '"place":[-1,'),
         withRedo('"place":[1,', '"place":[1.0005,'),
         withRedo(`"documentId":"${DOCUMENT}"`, `"documentId":"${id("e")}"`),
         withRedo(step, Array.from({ length: 50 }, () => step).join()),
+        // Of a part that is not there.
+        withRedo(step, "[0,2]"),
+        // The same one twice, which would take the place of another.
+        withRedo(step, "[0,1,0]"),
+        // One that no list has any more.
+        withRedo(step, "[0]"),
       ]) {
         yield* world.fs.writeFileString(file!, broken);
         const damaged = yield* world.start;
@@ -295,6 +301,68 @@ live(
         expect(yield* world.fs.readFileString(file!)).toBe(broken);
       }
     }),
+);
+
+live("G8 a file of an older version opens with its undo and redo", (service, world) =>
+  Effect.gen(function* () {
+    const one = yield* edit(service, 0, [place(0.1, "Left")]);
+    const two = yield* edit(service, one.revision, [place(0.2, "Right")]);
+    const [file] = yield* world.files;
+    const older = {
+      formatVersion: 1,
+      revision: 7,
+      parts: one.parts,
+      before: [[]],
+      after: [two.parts],
+    };
+    yield* world.fs.writeFileString(file!, JSON.stringify(older));
+    const restarted = yield* world.start;
+    const seen = yield* restarted.read({ threadId });
+    expect(seen).toMatchObject({ revision: 7, parts: one.parts, canUndo: true, canRedo: true });
+    const redone = yield* restarted.step({ ...seen, threadId, step: "redo" });
+    expect(redone.parts).toEqual(two.parts);
+    const again = yield* world.start;
+    expect(yield* again.read({ threadId })).toEqual(redone);
+    // "Left" is in two of its lists and only once in the new file.
+    expect(JSON.parse(yield* world.fs.readFileString(file!)).known).toHaveLength(2);
+  }),
+);
+
+live("G8 G9 hundreds of parts are kept once, and one undo is one placing", (service, world) =>
+  Effect.gen(function* () {
+    let now = yield* service.read({ threadId });
+    const batch = Array.from({ length: 50 }, (_, at) => place(at / 100, `Screw ${at}`));
+    for (let nth = 0; nth < 20; nth += 1) now = yield* edit(service, now.revision, batch);
+    const [file] = yield* world.files;
+    const size = Effect.map(world.fs.stat(file!), (stat) => Number(stat.size));
+    const placed = yield* size;
+    for (let nth = 0; nth < 40; nth += 1)
+      now = yield* edit(service, now.revision, [
+        { _tag: "move", placedId: now.parts[nth]!.placedId, place: at(nth, 1) },
+      ]);
+    // Each move adds one part and a list of numbers.
+    expect(yield* size).toBeLessThan(placed * 2);
+    for (let nth = 0; nth < 40; nth += 1)
+      now = yield* service.step({ ...now, threadId, step: "undo" });
+    expect(now.parts).toHaveLength(1_000);
+    now = yield* service.step({ ...now, threadId, step: "undo" });
+    expect(now.parts).toHaveLength(950);
+  }),
+);
+
+live("G5 says when an agent changed the list, not when the user did", (service) =>
+  Effect.gen(function* () {
+    const by = (author: "user" | "agent", revision: number) =>
+      service.edit({ threadId, on: onTab("a"), revision, edits: [place(revision)] }, author);
+    const mine = yield* by("user", 0);
+    expect(mine).not.toHaveProperty("agentEditedAt");
+    const theirs = yield* by("agent", mine.revision);
+    expect(theirs.agentEditedAt).toBeDefined();
+    const again = yield* by("user", theirs.revision);
+    expect(again.agentEditedAt).toBe(theirs.agentEditedAt);
+    const undone = yield* service.step({ ...again, threadId, step: "undo" });
+    expect(undone.agentEditedAt).toBe(theirs.agentEditedAt);
+  }),
 );
 
 live("K6 K7 K8 every robot of every chat has its own", (service, world) =>

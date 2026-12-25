@@ -26,6 +26,7 @@ import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "rea
 import { Button } from "../../components/ui/button";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
+import type { InUse } from "./followAgent";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
 import { moveAlong } from "../moveAlong";
 import {
@@ -178,6 +179,7 @@ export function CadShapeRow(props: {
   return (
     <div
       ref={root}
+      data-cad-in-use={(lookingAt === null ? undefined : "picked") satisfies InUse}
       // Never more than this of the panel, however much a milestone has to tell.
       className="flex max-h-3/5 shrink-0 gap-1 border-t p-2"
       onFocus={() => (holdsFocus.current = true)}

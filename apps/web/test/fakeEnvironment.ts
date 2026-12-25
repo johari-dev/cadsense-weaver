@@ -241,6 +241,8 @@ export interface FakeThread {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  /** When the user last wrote in it. */
+  readonly lastMessageAt?: DateTime.Utc;
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -301,7 +303,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     status: latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
-    latestUserMessageAt: AT,
+    latestUserMessageAt: thread.lastMessageAt ?? AT,
     hasActionableProposedPlan: false,
     itemCount: thread.items.length,
     visibleItemCount: thread.items.length,
@@ -627,6 +629,14 @@ export function installFakeEnvironment(
       publishSnapshots();
     },
   };
+}
+
+/** The user has written in this thread, as far as the list of threads tells. */
+export function noteUserMessage(threadId: ThreadId, at: string): void {
+  threads = threads.map((thread) =>
+    thread.id === threadId ? { ...thread, lastMessageAt: DateTime.makeUnsafe(at) } : thread,
+  );
+  publishSnapshots();
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */

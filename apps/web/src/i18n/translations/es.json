@@ -4432,7 +4432,6 @@
   "da160fc1ca06fab5": ["Cerrar ", ["name"]],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "a30bab612a9993f9": "Piezas",
-  "9be426e640eebca3": "Nuevas, sin enviar",
   "252afd47fd479350": "Piezas compradas",
   "b2b5ab84bf342e8b": "sin colocar",
   "5b9a5d5bab8d0285": "Este ensamblaje está vacío.",
@@ -4445,6 +4444,28 @@
       {
         "one": [["count"], " pieza"],
         "other": [["count"], " piezas"]
+      }
+    ]
+  ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza nueva, quizá en Onshape"],
+        "many": [["count"], " piezas nuevas, quizá en Onshape"],
+        "other": [["count"], " piezas nuevas, quizá en Onshape"]
+      }
+    ]
+  ],
+  "5f9ce1ef87b09f67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza nueva, no está en Onshape"],
+        "many": [["count"], " piezas nuevas, no están en Onshape"],
+        "other": [["count"], " piezas nuevas, no están en Onshape"]
       }
     ]
   ],
@@ -4562,7 +4583,6 @@
   "d7447ac64dd53b0f": "Nada comprueba si encajan.",
   "6209e8087d5fbe12": "Atenuar el robot",
   "14698c3ab01e81c9": "Mostrar el robot",
-  "81b714281467b343": "Nueva, sin enviar.",
   "5493ac1df23dbf78": "Colocada por el agente.",
   "3f43171afdb752a5": "Ahora no se dibuja. Aún se está construyendo, o tu pieza ya no la genera.",
   "a28dff6e4d10f8e1": "Entendido",
@@ -8025,7 +8045,9 @@
   "e15df13f77603ecd": "Sin vista previa para este cambio. Lo verás cuando se regenere.",
   "e062eeb3c88c6d94": "Las piezas nuevas han cambiado desde entonces, así que esto no puede continuar. Vuelve al borrador y aplica de nuevo.",
   "4dacce77e010579a": "Nuevas, quizá en Onshape",
+  "5f161ebdf6ca68a5": "Nuevas, no están en Onshape",
   "852b649af9d06325": "Nueva, quizá en Onshape.",
+  "7101e928fb8b879a": "Nuevas, no están en Onshape.",
   "56314eef0bc1ea89": "Puede que las piezas nuevas ya estén en Onshape.",
   "3bdc5ea999fefa89": "Derecha",
   "5125a8bd4d1401a7": "Atrás",

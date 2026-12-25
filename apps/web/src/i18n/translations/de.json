@@ -4470,7 +4470,6 @@
   "da160fc1ca06fab5": [["name"], " schließen"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
   "a30bab612a9993f9": "Teile",
-  "9be426e640eebca3": "Neu, nicht gesendet",
   "252afd47fd479350": "Gekaufte Teile",
   "b2b5ab84bf342e8b": "nicht platziert",
   "5b9a5d5bab8d0285": "Diese Baugruppe ist leer.",
@@ -4483,6 +4482,26 @@
       {
         "one": [["count"], " Teil"],
         "other": [["count"], " Teile"]
+      }
+    ]
+  ],
+  "a80d76ce3c990560": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil, vielleicht in Onshape"],
+        "other": [["count"], " neue Teile, vielleicht in Onshape"]
+      }
+    ]
+  ],
+  "5f9ce1ef87b09f67": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil, nicht in Onshape"],
+        "other": [["count"], " neue Teile, nicht in Onshape"]
       }
     ]
   ],
@@ -4605,7 +4624,6 @@
   "d7447ac64dd53b0f": "Nichts prüft, ob sie passen.",
   "6209e8087d5fbe12": "Roboter ausblenden",
   "14698c3ab01e81c9": "Roboter zeigen",
-  "81b714281467b343": "Neu, nicht gesendet.",
   "5493ac1df23dbf78": "Vom Agenten platziert.",
   "3f43171afdb752a5": "Gerade nicht gezeichnet. Es wird noch gebaut, oder dein Teil erzeugt es nicht mehr.",
   "a28dff6e4d10f8e1": "Verstanden",
@@ -8063,7 +8081,9 @@
   "e15df13f77603ecd": "Kein Hinweis für diese Änderung. Du siehst sie nach dem Neuaufbau.",
   "e062eeb3c88c6d94": "Die neuen Teile haben sich seitdem geändert, daher kann das nicht fortgesetzt werden. Geh zurück zum Entwurf und wende ihn erneut an.",
   "4dacce77e010579a": "Neu, vielleicht in Onshape",
+  "5f161ebdf6ca68a5": "Neu, nicht in Onshape",
   "852b649af9d06325": "Neu, vielleicht in Onshape.",
+  "7101e928fb8b879a": "Neu, nicht in Onshape.",
   "56314eef0bc1ea89": "Die neuen Teile sind vielleicht schon in Onshape.",
   "3bdc5ea999fefa89": "Rechts",
   "5125a8bd4d1401a7": "Hinten",
