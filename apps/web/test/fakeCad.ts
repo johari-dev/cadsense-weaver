@@ -16,6 +16,8 @@ import {
   type CadRestoreMilestoneInput,
   type CadSaveMilestoneInput,
   type CadBatchState,
+  type CadBoughtAnswer,
+  type CadBoughtPart,
   type CadDraft,
   type CadDraftVersion,
   type CadError,
@@ -29,6 +31,7 @@ import {
   CadNotAvailableError,
   type CadOpenAssemblyInput,
   type CadOperation,
+  CadPlacedId,
   type CadPlacing,
   type CadPlacingEdit,
   type CadReadDraftVersionInput,
@@ -45,6 +48,7 @@ import {
   OnshapeMicroversionId,
   type OnshapeSession,
   OnshapeUserId,
+  OnshapeVersionId,
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -252,6 +256,8 @@ export interface CadWorld {
   } | null;
   /** The parts that were put on the robot here. */
   readonly placing: CadPlacing | null;
+  /** What the user has loaded from links. Null on a server where nothing can be placed. */
+  readonly bought: ReadonlyArray<CadBoughtPart> | null;
   /** The list of them cannot be read, or not any more. */
   readonly isPlacingUnreadable: boolean;
 }
@@ -260,7 +266,26 @@ interface PlacingEdits {
   readonly edits: ReadonlyArray<CadPlacingEdit>;
 }
 
+interface LoadBought extends CadThreadInput {
+  readonly url: string;
+  readonly partId?: string;
+}
+export const LOADED: CadBoughtPart = {
+  source: {
+    documentId: OnshapeDocumentId.make(id("7")),
+    elementId: OnshapeElementId.make(id("6")),
+    microversionId: OnshapeMicroversionId.make(id("8")),
+    versionId: OnshapeVersionId.make(id("5")),
+    configuration: "default",
+  },
+  partId: "J0",
+  name: "Gear 20T",
+  tab: "Gears",
+  version: "V4",
+};
+
 type OnshapeWork =
+  | { readonly method: "loadBoughtPart"; readonly input: LoadBought }
   | { readonly method: "openAssembly"; readonly input: CadOpenAssemblyInput }
   | { readonly method: "syncAssembly"; readonly input: CadThreadInput }
   | { readonly method: "import"; readonly input: CadImportInput }
@@ -299,6 +324,7 @@ const EMPTY: CadWorld = {
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
   assembly: null,
   placing: null,
+  bought: null,
   isPlacingUnreadable: false,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
@@ -437,7 +463,13 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
                   ? now.map((one) =>
                       one.placedId === edit.placedId ? { ...one, place: edit.place } : one,
                     )
-                  : now,
+                  : now.concat({
+                      placedId: CadPlacedId.make(`placed-${now.length + 1}`),
+                      part: edit.part,
+                      name: edit.name,
+                      place: edit.place,
+                      placedBy: "user",
+                    }),
             parts,
           ),
         ),
@@ -451,6 +483,47 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         if (next === undefined) return Effect.die("Nothing to step to.");
         return changePlacing(on, revision, () => next, to);
       },
+    ),
+    answerRpc(CAD_WS_METHODS.subscribeBoughtParts, () =>
+      Stream.unwrap(
+        Effect.map(SubscriptionRef.get(world), ({ bought }) =>
+          bought === null
+            ? Stream.fail(new CadNotAvailableError())
+            : pick((state) => state.bought ?? []),
+        ),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.loadBoughtPart, (input: LoadBought) =>
+      work(
+        { method: "loadBoughtPart", input },
+        Effect.suspend((): Effect.Effect<CadBoughtAnswer> => {
+          const { bought } = SubscriptionRef.getUnsafe(world);
+          const parts = ["Gear 20T", "Gear 40T"].map((name, at) => ({ partId: `J${at}`, name }));
+          const wanted = input.url.includes("/several") ? parts : parts.slice(0, 1);
+          const [part, ...others] = wanted.filter(({ partId }) =>
+            input.partId === undefined ? true : partId === input.partId,
+          );
+          if (others.length > 0)
+            return Effect.succeed({
+              _tag: "choose",
+              url: `${input.url}/v4`,
+              tab: "Gears",
+              version: "V4",
+              parts: wanted,
+            });
+          const loaded = { ...LOADED, ...part! };
+          return SubscriptionRef.update(world, (state) => ({
+            ...state,
+            bought: [...(bought ?? []), loaded],
+          })).pipe(Effect.as({ _tag: "loaded", part: loaded }));
+        }),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.forgetBoughtPart, ({ partId }: Pick<CadBoughtPart, "partId">) =>
+      SubscriptionRef.update(world, (state) => ({
+        ...state,
+        bought: state.bought?.filter((one) => one.partId !== partId) ?? null,
+      })),
     ),
     answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
     answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>

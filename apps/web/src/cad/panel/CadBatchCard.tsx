@@ -495,7 +495,7 @@ function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
 }
 
 /** Writes the problem into the chat. The user still sends it. */
-function AskAgent(props: { readonly isOfOtherPart: boolean; readonly text: string }) {
+export function AskAgent(props: { readonly isOfOtherPart: boolean; readonly text: string }) {
   const composerRef = useComposerHandleContext();
   // The agent of this chat can only change the part that is open.
   if (composerRef === null || props.isOfOtherPart) return null;

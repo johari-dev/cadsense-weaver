@@ -34,7 +34,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { batchOf, CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
+import { batchOf, CHANGES, draftOf, installFakeCad, LOADED } from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -50,6 +50,8 @@ import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 const decodeCadContext = Schema.decodeUnknownSync(CadContextRecord);
 const id = (digit: string) => digit.repeat(24);
 const thread = threadWithHistory("thread-robot", 1);
+/** Of its own, because the app keeps what the server told another one about bought parts. */
+const buyer = threadWithHistory("thread-buyer", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -162,14 +164,17 @@ const makeViewer = () => {
     setMeasuring: () => {},
     onMeasure: () => () => {},
   } as Partial<CadViewer> as CadViewer;
-  const click = (partId: string | null) =>
-    act(() =>
+  const click = async (partId: string | null) => {
+    // The panel listens once it has the robot.
+    await vi.waitFor(() => expect(onSelect).not.toBeNull());
+    await act(() =>
       onSelect?.(
         partId === null
           ? null
           : { kind: "part", id: partId, partId, point: [0, 0, 0], normal: null, featureIds: [] },
       ),
     );
+  };
   const turn = () =>
     viewer.canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   return { viewer, asked, click, turn };
@@ -233,6 +238,8 @@ async function openRobot(
 
 installFakeSocket();
 
+const sent = (app: Awaited<ReturnType<typeof openRobot>>, method: string) =>
+  app.cad.calls.filter((call) => call.method === method);
 const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
 const list = page.getByRole("region", { name: "Parts" });
 const rows = () =>
@@ -1261,6 +1268,68 @@ it("puts a dragged part under the pointer however it gets there, also far from t
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 5]));
 });
 
+it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over the robot", async () => {
+  await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await expect.element(field).toBeVisible();
+  await expect.element(button("Load")).toBeDisabled();
+  const url = "https://cad.onshape.com/documents/several";
+  await field.fill(url);
+  await shot("robot-bought-field");
+  await button("Load").click();
+  await expect
+    .element(page.getByText("There are several parts in version V4. Which one?"))
+    .toBeVisible();
+  await shot("robot-bought-choice");
+  await button("Gear 40T").click();
+  await vi.waitFor(() =>
+    expect(sent(app, "loadBoughtPart")).toMatchObject([
+      { input: { url } },
+      { input: { url: `${url}/v4`, partId: "J1" } },
+    ]),
+  );
+  // It waits in the list, and is picked at once.
+  await expect.element(page.getByText("not placed")).toBeVisible();
+  await expect.element(field).toHaveValue("");
+  await expect.element(page.getByText(/^From another document, version V4\./)).toBeVisible();
+  await shot("robot-bought-picked");
+  await button("Place it myself").click();
+  await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
+  await expect.element(page.getByText("not placed")).not.toBeInTheDocument();
+  await expect.element(card("Gear 40T")).toBeVisible();
+  // The copy and what it is a copy of are not in one group.
+  const [placed, , loaded] = rows();
+  expect(placed).toMatch(/^New, not sent1Gear 40T/);
+  expect(loaded).toMatch(/^Bought partsGear 40T/);
+  // It can be used again, and leaving the list takes no copy off the robot.
+  await list.getByRole("button", { name: /^Gear 40T\s*From another document/ }).click();
+  await button("Remove from list").click();
+  await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
+  await expect
+    .element(list.getByRole("button", { name: /From another document/ }))
+    .not.toBeInTheDocument();
+});
+
+it("L8 says why a link was refused until another one is typed, and offers nothing where nothing can be placed", async () => {
+  {
+    await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
+    const field = page.getByRole("textbox", { name: "Link of a bought part" });
+    app.cad.refuse(new CadRequestError({ reason: "no-version" }));
+    await field.fill("https://cad.onshape.com/documents/w");
+    await button("Load").click();
+    const why = page.getByText(/^This document has no version yet/);
+    await expect.element(why).toBeVisible();
+    await expect.element(field).toHaveAttribute("aria-invalid", "true");
+    await field.fill("https://cad.onshape.com/documents/v");
+    await expect.element(why).not.toBeInTheDocument();
+  }
+  await using _app = await openRobot(withNew(BRACES));
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await expect
+    .element(page.getByRole("textbox", { name: "Link of a bought part" }))
+    .not.toBeInTheDocument();
+});
+
 /** The open part is in the robot's own document, so both can go together. */
 const sendable = (parts: ReadonlyArray<CadPlacedPart>, operations = CHANGES) => {
   const world = withNew(parts);
@@ -1297,8 +1366,6 @@ const sentBatch = (
     },
   });
 };
-const sent = (app: Awaited<ReturnType<typeof openRobot>>, method: string) =>
-  app.cad.calls.filter((call) => call.method === method);
 
 it("N13 N14 N15 sends the part and its new parts from the robot with one click, and merges both", async () => {
   const world = sendable(BRACES);
@@ -1454,6 +1521,59 @@ it("does not call parts unsent while nobody knows if their merge arrived", async
   const placed = { ...batch.plan.placed!, on: { ...on, workspaceId } };
   await act(() => app.cad.set({ batch: { ...batch, plan: { ...batch.plan, placed } } }));
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+});
+
+it("L18 says of a bought part that it is not placed only when that is known, and tells versions apart", async () => {
+  const world = sendable([]);
+  const source = { ...LOADED.source, versionId: OnshapeVersionId.make(id("6")) };
+  const bought = [LOADED, { ...LOADED, source, version: "V5" }];
+  await using app = await openRobot({ ...world, bought }, 760, buyer);
+  await expect.element(page.getByText("Gear 20T (Gears, V5)")).toBeVisible();
+  expect(page.getByText("not placed").elements()).toHaveLength(2);
+  // Merged, so it has left the list, and the robot on screen is still the one from before.
+  const merged = { mergedInto: null, microversionId: id("7"), unchecked: false } as never;
+  const landed = { _tag: "merged", ...(merged as object) } as CadBatchState;
+  await act(() => app.cad.set({ batch: sentBatch(world, null, landed) }));
+  await expect.element(page.getByText("not placed").first()).not.toBeInTheDocument();
+  // The next one is read, with one of them on it.
+  const { status, pieces } = world.assembly;
+  const revision = status.revision + 1;
+  const ref = { ...status.ref, microversionId: OnshapeMicroversionId.make(id("7")) };
+  const shape = { source: pieces.assembly.sources.length, partId: LOADED.partId };
+  const next = {
+    ...pieces.assembly,
+    ref,
+    sources: [...pieces.assembly.sources, LOADED.source],
+    pieces: [
+      ...pieces.assembly.pieces,
+      { ...pieces.assembly.pieces.at(-1)!, path: ["gear"], shape },
+    ],
+  };
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        pieces: { revision, assembly: next },
+        status: {
+          ...status,
+          ref,
+          revision,
+          shapes: [...status.shapes, "ready"],
+          robot: { ...status.robot!, modelId: "next", revision },
+        },
+      },
+    }),
+  );
+  await vi.waitFor(() => expect(page.getByText("not placed").elements()).toHaveLength(1));
+  // Not over a robot that is not on the screen yet.
+  await list.getByRole("button", { name: /^Gear 20T \(Gears, V5\)/ }).click();
+  await expect.element(button("Place it myself")).toBeEnabled();
+  await act(() => useLate.setState({ late: "next" }));
+  await expect.element(button("Place it myself")).toBeDisabled();
+  await act(() => useLate.setState({ late: null }));
+  // A search that only finds bought parts finds something.
+  await list.getByRole("searchbox").fill("gear 20");
+  await expect.element(page.getByText("Gear 20T (Gears, V4)")).toBeVisible();
+  expect(page.getByText("No part has this name.").elements()).toEqual([]);
 });
 
 it("names what a merge would do besides, and what looks different in Onshape", async () => {
