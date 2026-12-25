@@ -242,6 +242,16 @@ export const isCreateBranch = (call: OnshapeCall) =>
 export const isDeleteBranch = (call: OnshapeCall) =>
   call.method === "DELETE" && /\/workspaces\/[0-9a-f]{24}$/.test(call.path);
 
+/** Seen on real Onshape: `##` is a `#`, and `#word` is the value of that parameter, or `?` without one. */
+const nameShown = (feature: OnshapeFeature) =>
+  feature.name.replaceAll(/##|#(\w+)/g, (text, id: string | undefined) => {
+    if (id === undefined) return text.slice(1);
+    // A variable's value stands in the parameter for its kind.
+    const isValue = feature.featureType === "assignVariable" && id === "value";
+    const value = valueOf(feature, isValue ? "lengthValue" : id);
+    return typeof value === "string" ? value : "?";
+  });
+
 export const makeFakeOnshape = (
   initial: ReadonlyArray<OnshapeFeature>,
   /** The parts that these features make. When left out, each extrude makes one, which has its id. */
@@ -1120,6 +1130,8 @@ export const makeFakeOnshape = (
     leaveBarBeforeNew: () => void (barStaysBeforeNew = true),
     hideState: (id: string) => void hiddenStates.add(id),
     forceState: (name: string, status: OnshapeFeatureStatus) => void forcedStates.set(name, status),
+    /** The names in main as Onshape's own feature list shows them. */
+    namesShown: () => workspaces.get(mainId)!.studio.features.map(nameShown),
     /** Main as a sync reads it. */
     readMain: () =>
       workspaces.get(mainId)!.studio.features.map((one) => resolved(one, { inMain: true })),

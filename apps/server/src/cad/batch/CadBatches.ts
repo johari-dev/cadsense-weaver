@@ -63,6 +63,7 @@ import * as ServerConfig from "../../config.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { type DraftBody, NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
+import { plainName } from "../featureNames.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
@@ -791,7 +792,8 @@ const addedBefore = (
     const operationIndex = operations.findIndex(
       (operation) =>
         operation._tag === "add-feature" &&
-        (operation.feature.name === name || operation.feature.featureId === madeFor[featureId]),
+        (plainName(operation.feature) === plainName(one) ||
+          operation.feature.featureId === madeFor[featureId]),
     );
     if (operationIndex === -1) return [];
     const reason = "An earlier send already put this into the main workspace.";
@@ -1330,9 +1332,9 @@ const make = Effect.gen(function* () {
         const updated = yield* unlessRefused(
           index,
           step,
-          (changesOnlyParameters(step.from, step.to)
-            ? job.onshape.updateParameters
-            : job.onshape.replaceFeature)(branchId, toSend(step.to, featureIds)),
+          changesOnlyParameters(step.from, step.to)
+            ? job.onshape.updateParameters(branchId, toSend(step.to, featureIds))
+            : job.onshape.replaceFeature(branchId, toSend(step.to, featureIds), step.from),
         );
         if (updated === null) continue;
         const { answer, version } = updated;

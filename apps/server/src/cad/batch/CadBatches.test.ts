@@ -55,6 +55,7 @@ import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
+import { withPlainName } from "../featureNames.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -330,7 +331,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     historySince = revision;
     const { onshape: target, documentId, elementId } = places[place];
     const main = target.main();
-    const features = target.readMain();
+    const features = target.readMain().map(withPlainName);
     const manifest: CadManifest = {
       formatVersion: 1,
       name: "Plate",
@@ -768,6 +769,11 @@ const startWorld = Effect.fn("startWorld")(function* (
         workingFeatures,
         manifest: { ...manifest, unseenReferences },
       };
+    },
+    /** As if the last sync had been made by a version that kept Onshape's templates. */
+    forgetPlainNames: () => {
+      const baseFeatures = places[place].onshape.readMain();
+      draft = { ...draft, baseFeatures, workingFeatures: baseFeatures };
     },
     /** As if the last sync had read a list without ids, and could fill in all but those of `only`. */
     forgetIds: (only?: string) => {
@@ -1820,6 +1826,101 @@ scenario("R9 the answer to a new name shows another feature, so it counts as los
     yield* world.apply;
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
   }),
+);
+
+/** The same variable with another name for its feature, as an agent or Onshape itself may give it. */
+const namedVariable = (id: string, name: string, value: string, shown: string) => ({
+  ...variable(id, name, value),
+  name: shown,
+});
+const TEMPLATE = "###name = #value";
+const namesOf = (features: ReadonlyArray<OnshapeFeature>) => features.map(({ name }) => name);
+
+scenario("R1 names with a # look in Onshape's list as they do in Weaver", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(
+      all(
+        addLast(variable("new-rib", "rib", "5 mm")),
+        addLast(namedVariable("new-wall", "wall", "6 mm", "wall")),
+        addLast(namedVariable("new-gap", "gap", "7 mm", "Gap for #10")),
+        addLast(extrude("new-holes", "Holes for #10 and ##", "Sketch", "1 mm")),
+        // A parameter of that name exists, but these are the user's words.
+        addLast(extrude("new-depth", "Boss of #depth", "Sketch", "1 mm")),
+        renameFeature("Boss", "#8 boss ##"),
+      ),
+    );
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(onshape.namesShown(), [
+      // Sent by an older version, and not sent again.
+      "?",
+      "Sketch 1",
+      "Extrude 1",
+      "Fillet 1",
+      "#8 boss ##",
+      "#rib = 5 mm",
+      "#wall = 6 mm",
+      "Gap for #10",
+      "Holes for #10 and ##",
+      "Boss of #depth",
+    ]);
+    assert.deepEqual(namesOf(world.draft().workingFeatures).slice(4), [
+      "#8 boss ##",
+      "#rib",
+      "#wall",
+      "Gap for #10",
+      "Holes for #10 and ##",
+      "Boss of #depth",
+    ]);
+    assert.strictEqual(yield* reasonOf(world.apply), "nothing-to-apply");
+  }),
+);
+
+scenario("R1 a variable from an older version gets its name when it is sent again", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Vheight", "lengthValue", "35 mm"));
+    yield* applyAndMerge(world);
+    assert.strictEqual(world.onshape.namesShown()[0], "#height = 35 mm");
+    assert.strictEqual(world.draft().workingFeatures[0]?.name, "#height");
+  }),
+);
+
+scenario(
+  "R1 L1 a variable made in Onshape keeps its name, and that is no conflict",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      assert.strictEqual(world.draft().baseFeatures[0]?.name, "#height");
+      // A copy from before Weaver knew of templates.
+      world.forgetPlainNames();
+      world.change(all(remove("Vold"), setValue("Vheight", "lengthValue", "35 mm")));
+      onshape.edit(onshape.mainId, "radius to 6 mm", setValue("Fillet", "radius", "6 mm"));
+      const { state } = yield* applyAndMerge(world);
+      assert.strictEqual(state._tag, "merged", describeState(state));
+      assert.deepEqual(onshape.namesShown().slice(0, 2), ["#height = 35 mm", "Sketch 1"]);
+    }),
+  [
+    namedVariable("Vheight", "height", "20 mm", TEMPLATE),
+    namedVariable("Vold", "old", "1 mm", TEMPLATE),
+    ...plate.slice(1),
+  ],
+);
+
+scenario(
+  "R1 a name that shows a parameter on purpose goes on doing so",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(all(suppress("Bore", true), setValue("Named", "depth", "3 mm")));
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.onshape.namesShown().slice(-2), ["Bore ⌀8", "Pad 3 mm, #2"]);
+    }),
+  [
+    ...plate,
+    feature("Bore", "hole", "#featureName", [
+      { btType: "BTMParameterString-149", parameterId: "featureName", value: "Bore ⌀8" },
+    ]),
+    extrude("Named", "Pad #depth, ##2", "Sketch", "2 mm"),
+  ],
 );
 
 scenario("R1 a size alone goes out with the call that has always stored it", (world) =>

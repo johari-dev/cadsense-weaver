@@ -10,11 +10,14 @@ import {
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
+import { plainName } from "../featureNames.ts";
+
 import {
   hasQuery,
   isAsAnswered,
   isEdited,
   isJsonObject,
+  isSameName,
   isSketchNumber,
   sameFeatureJson,
 } from "./sameFeatureJson.ts";
@@ -105,7 +108,9 @@ const fieldsOf = (...features: ReadonlyArray<OnshapeFeature>): ReadonlyArray<Fie
 
 const read = (feature: OnshapeFeature, field: Field): Json | undefined =>
   field.in === "feature"
-    ? feature[field.name]
+    ? field.name === "name"
+      ? plainName(feature)
+      : feature[field.name]
     : parametersOf(feature).find((parameter) => parameterId(parameter) === field.name);
 
 const write = (feature: OnshapeFeature, field: Field, value: Json | undefined): OnshapeFeature => {
@@ -128,9 +133,12 @@ const write = (feature: OnshapeFeature, field: Field, value: Json | undefined): 
 const editedFields = (base: OnshapeFeature, working: OnshapeFeature) =>
   fieldsOf(base, working).filter((field) => isEdited(read(base, field), read(working, field)));
 
-/** Whether an update leaves the lines, the name and the suppression as they are, and all else but parameters. */
+/**
+ * Whether an update leaves the lines, the name and the suppression as they are, and all else but parameters.
+ * A name with a `#` always goes along: an older version of Weaver may have sent it so that Onshape shows `?`.
+ */
 export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) =>
-  editedFields(from, to).every((field) => field.in === "parameters");
+  !to.name.includes("#") && editedFields(from, to).every((field) => field.in === "parameters");
 
 /** One write to the branch. `operationIndex` points into the plan the user approved. */
 export type BatchStep = { readonly operationIndex: number } & (
@@ -335,7 +343,9 @@ export const planSteps = (input: {
       }
       // Someone may have pointed them elsewhere, and this would undo that without a word.
       hidesReferences ||= isMainUnread && holds(values.main, isEmptyReference);
-      to = write(to, field, values.local);
+      // A new name as the user wrote it, not as it is compared.
+      const isName = field.in === "feature" && field.name === "name";
+      to = write(to, field, isName ? local.name : values.local);
     }
     if (to === main) return;
     const filled = withReferences(to, main, base, isMainUnread);
@@ -543,6 +553,7 @@ const findDifference = (
     const isStored =
       key === "nodeId" ||
       isSketchNumber(key, sent, stored) ||
+      isSameName(key, sent, stored) ||
       (key === "queryString" && (isBlank(value) || (isInConstraint && keptOnlyIds(stored)))) ||
       (key === "deterministicIds" && !(exactIds && isBlank(sent.queryString))) ||
       ((key === "value" || key === "units") && !isBlank(sent.expression));

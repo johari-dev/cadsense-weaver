@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
 import { decodeOwnTable } from "../mirror/PartStudioReads.ts";
+import { withPlainName, withTemplateName } from "../featureNames.ts";
 import { type Insert, rowsOf } from "./placing.ts";
 
 /** Onshape answered a call with a 4xx, so the call did nothing. */
@@ -179,7 +180,7 @@ export const make = (input: {
     sendFor(FeatureList, { method: "GET", path: `${studio(workspaceId)}/features` }).pipe(
       Effect.map(
         ({ features, featureStates, rollbackIndex, sourceMicroversion }): BranchFeatures => ({
-          features,
+          features: features.map(withPlainName),
           isRolledToEnd: rollbackIndex === features.length,
           microversionId: sourceMicroversion,
           statuses: Object.fromEntries(
@@ -351,12 +352,16 @@ export const make = (input: {
             Effect.asVoid,
           ),
 
-    addFeature: (branchId: OnshapeWorkspaceId, { featureId: _ours, ...feature }: OnshapeFeature) =>
-      sendFor(Schema.Struct({ ...unreadVersion, feature: OnshapeFeature }), {
+    addFeature: (branchId: OnshapeWorkspaceId, added: OnshapeFeature) => {
+      const { featureId: _ours, ...feature } = withTemplateName(added, null);
+      return sendFor(Schema.Struct({ ...unreadVersion, feature: OnshapeFeature }), {
         method: "POST",
         path: `${branchStudio(branchId)}/features`,
         body: { btType: "BTFeatureDefinitionCall-1406", feature },
-      }).pipe(Effect.map((body) => ({ answer: body.feature, version: versionIn(body) }))),
+      }).pipe(
+        Effect.map((body) => ({ answer: withPlainName(body.feature), version: versionIn(body) })),
+      );
+    },
 
     /**
      * The feature as Onshape stored it. An answer without it counts as lost. This call stores parameters
@@ -372,20 +377,27 @@ export const make = (input: {
           const answer = body.features.find(({ featureId }) => featureId === feature.featureId);
           return answer === undefined
             ? Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))
-            : Effect.succeed({ answer, version: versionIn(body) });
+            : Effect.succeed({ answer: withPlainName(answer), version: versionIn(body) });
         }),
       ),
 
-    /** The same for a change of anything else, which this call stores as a whole. */
-    replaceFeature: (branchId: OnshapeWorkspaceId, feature: OnshapeFeature) =>
+    /** The same for a change of anything else, which this call stores as a whole. `before` is in main. */
+    replaceFeature: (
+      branchId: OnshapeWorkspaceId,
+      feature: OnshapeFeature,
+      before: OnshapeFeature,
+    ) =>
       sendFor(Schema.Struct({ ...unreadVersion, feature: OnshapeFeature }), {
         method: "POST",
         path: featureIn(branchId, feature.featureId),
-        body: { btType: "BTFeatureDefinitionCall-1406", feature },
+        body: {
+          btType: "BTFeatureDefinitionCall-1406",
+          feature: withTemplateName(feature, before),
+        },
       }).pipe(
         Effect.flatMap((body) =>
           body.feature.featureId === feature.featureId
-            ? Effect.succeed({ answer: body.feature, version: versionIn(body) })
+            ? Effect.succeed({ answer: withPlainName(body.feature), version: versionIn(body) })
             : Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
         ),
       ),

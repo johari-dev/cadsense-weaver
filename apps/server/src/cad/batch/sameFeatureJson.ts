@@ -1,5 +1,7 @@
 import type * as Schema from "effect/Schema";
 
+import { plainName } from "../featureNames.ts";
+
 type Json = Schema.Json;
 type JsonObject = { readonly [key: string]: Json };
 
@@ -21,6 +23,16 @@ export const isSketchNumber = (key: string, ...objects: ReadonlyArray<JsonObject
   key === "index" &&
   objects.some(({ btType }) => typeof btType === "string" && btType.startsWith("BTMSketch"));
 
+/**
+ * The name of a feature, written as Onshape's template on one side only. A copy from before Weaver knew of
+ * templates can still have one.
+ */
+export const isSameName = (key: string, left: JsonObject, right: JsonObject) =>
+  key === "name" &&
+  "featureType" in left &&
+  "featureType" in right &&
+  plainName(left) === plainName(right);
+
 /** `nodeId` never counts: Onshape gives a feature new ones whenever it is written. */
 const compare = (
   before: Json | undefined,
@@ -37,6 +49,7 @@ const compare = (
   if (!isJsonObject(before) || !isJsonObject(after)) return false;
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].every((key) => {
     if (key === "nodeId" || isSketchNumber(key, before, after)) return true;
+    if (isSameName(key, before, after)) return true;
     if (key !== "deterministicIds") return compare(before[key], after[key], options);
     // Onshape fills in the ids beside a query. A query that differs is found under its own key.
     if (hasQuery(before) || hasQuery(after)) return true;

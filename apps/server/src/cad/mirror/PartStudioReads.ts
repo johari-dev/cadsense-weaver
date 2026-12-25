@@ -23,6 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
+import { withPlainName } from "../featureNames.ts";
 import { readBytes, readGeometry } from "../readGeometry.ts";
 
 /** A Part Studio in a workspace, before we know which microversion to read. */
@@ -211,7 +212,7 @@ export const make = (
       ),
     ).pipe(Effect.catch(unexpected));
     return {
-      features: list.features,
+      features: list.features.map(withPlainName),
       featureStatuses,
       ...(list.rollbackIndex === list.features.length ? { isRolledToEnd: true as const } : {}),
       serializationVersion: list.serializationVersion,
