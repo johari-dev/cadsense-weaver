@@ -131,7 +131,8 @@ points. It cuts the sketch's regions, and `qCreatedBy(sketch, EntityType.VERTEX)
 too: a hole feature drills there, as recorded in Onshape. `qBodyType(..., BodyType.POINT)` keeps to
 the drawn points. `qSketchRegion` leaves out the rest of the face, outside the loops the sketch
 itself draws. The holes of the face are regions too, and a sketch on another sketch's region holds
-that region's outline, both as recorded.
+that region's outline, both as recorded. An edge from there can't be picked: which way it runs isn't
+known.
 
 Std is 3095 (277 files, from the mirror's `be9fafcd067d`), re-vendored with
 `scripts/vendor-std.ts`; it calls no builtins 3083 didn't. Contexts run at std's current version
@@ -445,8 +446,9 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
 - `opLoft` takes one vertex connection. `opFitSpline` spaces points centripetally, per
   `std/fitSpline.fs`.
 - `opOffsetWire` makes thin walls of lines and arcs as recorded: the first thickness to the right of
-  the first picked line, outward around a loop, corners run on to a point, ends cut square. Arcs at a
-  corner, walls that run over themselves or another, and too thick ones stop.
+  the first picked line, outward around a loop, corners run on to a point, ends cut square. It stops
+  at arcs at a corner or drawn clockwise, walls that touch themselves or another, too thick ones, and
+  an open wall that starts with an edge the sketch didn't draw (which side is the right isn't known).
 - `opExtrude` makes surfaces of lines and arcs as recorded: one of each chain that meets, facing to the
   right of its first picked line seen against the extrude; a circle's faces outward. By a depth only.
   A clockwise loop or an arc for which the two rules disagree stops, and so do splines.

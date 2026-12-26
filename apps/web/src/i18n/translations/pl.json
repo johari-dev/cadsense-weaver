@@ -1854,6 +1854,23 @@
   "1559aff73eae2b24": "Nie udało się wczytać zapisanych ustawień przeglądarki.",
   "34c59c18996e6305": "Zintegrowana przeglądarka jest niedostępna w tym środowisku uruchomieniowym.",
   "1045cbe6ba1ca0f2": "Otwieranie linków jest niedostępne.",
+  "b90d44e32dabca12": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " zmiany w modelu"],
+        "many": [["count"], " zmian w modelu"],
+        "one": [["count"], " zmiana w modelu"],
+        "other": [["count"], " zmiany w modelu"]
+      }
+    ]
+  ],
+  "3ed65f8364905f82": "Teraz nie ma tego w modelu",
+  "badb843fbdb6feec": "Zmieniono model",
+  "9e9e1b1069264af4": "Pokazano stan sprzed tego",
+  "1c8799fe40eac97a": "Pokaż stan sprzed tego",
+  "4abd05ee656548e0": "Pokaż, co było",
   "34cb3a8a7b97f460": "Panel CAD przestał działać",
   "71c09eeb13367433": "Szkic jest bezpieczny, a czat działa jak dotąd.",
   "2ca15ba9ec14d00b": "Skopiuj Trace ID",
@@ -2235,6 +2252,8 @@
   "8ff51b08b0915a60": "Od tego kamienia milowego Part Studio zmieniło się w Onshape, więc możesz zobaczyć, co się zmieniło, ale nie możesz do niego wrócić.",
   "461c9ff56144b839": "Twoje zmiany scalono w Onshape, a wersja robocza jest sprzed scalenia. Najpierw ją zsynchronizuj.",
   "e9787fb7160934a0": "Nie możesz wrócić, dopóki zmiany są w drodze do Onshape. Po scaleniu nadal będzie widać, co się od tego czasu zmieniło.",
+  "b359fdc89c768a3a": "Wartości z Variable Studio są aktualne, z wyjątkiem tych, które zmieniła ta wersja.",
+  "91121830d4555a3f": "Kontynuuj stąd",
   "8455422b0528b5f2": [
     [
       "count",
@@ -4605,6 +4624,7 @@
   "a8f362dc0ed4f168": "Umieszczę samodzielnie",
   "24d5399708e9867d": "Usuń z listy",
   "09763c231b8c2625": ["Wcześniej ", ["value"]],
+  "ded3bbb3774f2ec9": "Pole zostało zamknięte.",
   "bdad1a43dd00bd8f": "Zmiany",
   "19d4b890532a5103": "Dodano",
   "d6c8fad26b565faa": "Usunięto",
@@ -4625,6 +4645,7 @@
   "ef346793fac22db1": "Przed powrotem",
   "11c5d341050badf9": "Nazwa kamienia milowego",
   "3accdf33d2f98e59": "Nazwij ten kamień milowy",
+  "7ee3c9eba57911f5": "Te zmiany powstały później. Jeśli będziesz kontynuować stąd, pozostaną zapisane jako kamień milowy.",
   "a1444d18c9f93311": [
     "Te zmiany są późniejsze. Jeśli będziesz kontynuować od ",
     ["name"],
@@ -4634,9 +4655,11 @@
   "badfc84747ad3df7": "Trwa tworzenie kształtu. Do tego czasu model pokazuje inny.",
   "598df1d12e8b8656": "Trwa tworzenie kształtu.",
   "d7cff263d09de721": "Kształt jest gotowy.",
+  "a7324580bf968a53": "Model pokazuje inny kształt. Naciśnij ponownie przycisk pod swoją wiadomością, aby zobaczyć właściwy.",
   "fcaa572b2c024434": "Model pokazuje inny kształt. Naciśnij kamień milowy, aby zobaczyć jego kształt.",
   "52cc401ec4a5cfac": "Nie zawiera żadnej bryły.",
   "151a735cb85269b6": [["name"], " w porównaniu z teraz"],
+  "08d5f539fb794db6": "Weaver zachował to tuż przed tym, jak agent zmienił cokolwiek dla tej wiadomości.",
   "9624b043bf798463": ["Zapisane przez agenta ", ["time"], "."],
   "e394b32e945b3c55": ["Zapisane przez Ciebie ", ["time"], "."],
   "4c96167fec28c69e": ["Kontynuuj od ", ["name"]],
@@ -4649,6 +4672,7 @@
   "1b943196d2ee29f8": "Nie udało się usunąć tymczasowej gałęzi.",
   "d78d65583d67ebf9": "Ten link nie otwiera ani Part Studio, ani złożenia Onshape.",
   "b2f7eb99ddad8e4d": "Nie udało się otworzyć panelu CAD",
+  "5c4bd2589fc2c36b": ["Przed „", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
   "b8b7e55e859d6fa6": "Weaver nie może tu połączyć się z Onshape",
@@ -6356,6 +6380,7 @@
   "92644435a810d293": "Profile rozdzielają pliki cookie i loginy. Dane incognito są czyszczone po zamknięciu aplikacji.",
   "2c32ea76d24fae44": "You’ve reached the profile limit",
   "12ba7656499a5d7b": ["Zmień nazwę ", ["name"]],
+  "3394744be0eea5dd": "Nazwa części",
   "45c58c290029a7fc": "Domyślny",
   "dffcdfb797dc8a95": ["Opcje ", ["name"]],
   "f0d321812ac7d718": "Usuwanie…",

@@ -246,7 +246,18 @@ describe("sketches on a face", () => {
       ]);
     const end = 'sketchEntityQuery(makeId("Points"), EntityType.VERTEX, "a")';
     for (const plane of [square("MID_PLANE"), square("CURVE_POINT", end)])
-      expect(rebuild([...triangle, host, onHost, plane]).why).toMatch(/Which way Onshape takes/);
+      for (const taken of [[points], [host, onHost]])
+        expect(rebuild([...triangle, ...taken, plane]).why).toMatch(/Which way Onshape takes/);
+    // An edge from another sketch can't be picked at all: not for its start, nor under a line drawn
+    // over it.
+    const first = holes(`qEdgeVertex(${side}, true)`);
+    const drawnOver = sketch("Points", 'qCreatedBy(makeId("Host"), EntityType.FACE)', [
+      line("own", [0, 40], [60, 0]),
+    ]);
+    for (const taken of [onHost, drawnOver])
+      expect(rebuild([...triangle, host, taken, first]).why).toMatch(
+        /from another sketch's region/,
+      );
     const over = sketch("Points", blockTop, [line("own", [0, 40], [60, 0])]);
     const alongIt = (way: string) =>
       rebuild([

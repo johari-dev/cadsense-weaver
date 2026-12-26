@@ -1,10 +1,11 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import { CadRequestLine } from "../../cad/CadRequestLine";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
-import { ThreadId } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { useQuietThreadShellSelector } from "../../state/entities";
@@ -450,6 +451,7 @@ function AutomationMessageRow({
         ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
+      <CadLine row={row} />
       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
       {expanded ? (
         <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
@@ -505,6 +507,20 @@ export function FoldedMessageHeader(props: {
         )}
       />
     </button>
+  );
+}
+
+function CadLine({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const { threadRef } = use(TimelineRowCtx);
+  if (threadRef === null) return null;
+  const { id, text } = row.message;
+  const messageId = MessageId.make(id);
+  return (
+    <CadRequestLine
+      threadRef={threadRef}
+      messageId={messageId}
+      text={resolveUserMessagePresentation(row.message).text || text}
+    />
   );
 }
 
@@ -1146,6 +1162,7 @@ function UserTimelineRow({
         ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
+      <CadLine row={row} />
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
           {footerActions}

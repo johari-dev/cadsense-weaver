@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CadPartLook } from "./cadBatch.ts";
 import { OnshapeFeatureId } from "./cadDocument.ts";
 
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
@@ -81,6 +82,21 @@ export const CadLocalResult = Schema.Struct({
    * as Onshape's.
    */
   modelId: Schema.NullOr(TrimmedNonEmptyString),
+  /** The parts in the shape that the draft adds. Absent from an older server. */
+  ownParts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        /** Its name in the shape, also when nobody has given it one. */
+        label: Schema.String,
+        /** To give it a name or a color. */
+        madeBy: CadPartLook.fields.madeBy,
+        nth: CadPartLook.fields.nth,
+        given: CadPartLook.fields.given,
+        /** The one that the draft had for it. Another one with the same number is for a part that is gone. */
+        look: Schema.optionalKey(CadPartLook),
+      }),
+    ),
+  ),
   /** The faces of that shape a new feature can start from. The rest cannot be named for certain. */
   namedFaces: Schema.optionalKey(Schema.Array(CadNamedFace)),
 }).check(

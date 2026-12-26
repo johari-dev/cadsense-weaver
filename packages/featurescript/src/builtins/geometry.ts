@@ -38,11 +38,11 @@ import { distance, reach, wholes } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
   chainsOf,
-  crosses,
   edgeOf,
   flatAt,
   isCounterclockwise,
   isWhole,
+  runsOver,
   segmentOf,
   startOf,
   turned,
@@ -385,7 +385,7 @@ function extrudeCurves(
       return call.unsupported(
         "Which way Onshape has this surface face isn't known. Start with a line drawn in the sketch, or extrude the other way.",
       );
-    if (drawn.some((a, i) => drawn.slice(i + 1).some((b) => crosses(a, b))))
+    if (runsOver(drawn, closed))
       return call.unsupported(
         "The curves of this surface run over each other. What Onshape makes of that isn't known.",
       );

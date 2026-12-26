@@ -1754,6 +1754,21 @@
   "1559aff73eae2b24": "Não foi possível carregar as configurações salvas do navegador.",
   "34c59c18996e6305": "O navegador integrado não está disponível neste runtime.",
   "1045cbe6ba1ca0f2": "Não é possível abrir links.",
+  "b90d44e32dabca12": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " alteração no modelo"],
+        "other": [["count"], " alterações no modelo"]
+      }
+    ]
+  ],
+  "3ed65f8364905f82": "Fora do modelo agora",
+  "badb843fbdb6feec": "Alterou o modelo",
+  "9e9e1b1069264af4": "Mostrando o estado anterior",
+  "1c8799fe40eac97a": "Mostrar o estado anterior",
+  "4abd05ee656548e0": "Mostrar o que havia",
   "34cb3a8a7b97f460": "O painel de CAD parou de funcionar",
   "71c09eeb13367433": "Seu rascunho está seguro, e o chat continua como antes.",
   "2ca15ba9ec14d00b": "Copiar ID de rastreamento",
@@ -2117,6 +2132,8 @@
   "8ff51b08b0915a60": "O Part Studio mudou no Onshape desde este marco, então você pode ver o que mudou, mas não voltar a ele.",
   "461c9ff56144b839": "Suas alterações foram mescladas no Onshape, e seu rascunho é de antes disso. Sincronize-o primeiro.",
   "e9787fb7160934a0": "Você não pode voltar enquanto suas alterações estão a caminho do Onshape. Depois de mescladas, você ainda poderá ver o que mudou desde então.",
+  "b359fdc89c768a3a": "Os valores dos Variable Studios são os atuais, exceto onde esta versão os alterou.",
+  "91121830d4555a3f": "Continuar daqui",
   "8455422b0528b5f2": [
     [
       "count",
@@ -4352,6 +4369,7 @@
   "a8f362dc0ed4f168": "Eu mesmo coloco",
   "24d5399708e9867d": "Remover da lista",
   "09763c231b8c2625": ["Antes ", ["value"]],
+  "ded3bbb3774f2ec9": "O campo foi fechado.",
   "bdad1a43dd00bd8f": "Alterações",
   "19d4b890532a5103": "Adicionado",
   "d6c8fad26b565faa": "Excluído",
@@ -4372,6 +4390,7 @@
   "ef346793fac22db1": "Antes de voltar",
   "11c5d341050badf9": "Nome do marco",
   "3accdf33d2f98e59": "Dê um nome a este marco",
+  "7ee3c9eba57911f5": "Estas alterações vieram depois. Se você continuar daqui, elas ficam salvas como um marco.",
   "a1444d18c9f93311": [
     "Estas alterações vieram depois. Se você continuar a partir de ",
     ["name"],
@@ -4381,9 +4400,11 @@
   "badfc84747ad3df7": "Gerando a forma. Até lá, o modelo mostra outra.",
   "598df1d12e8b8656": "Gerando a forma.",
   "d7cff263d09de721": "A forma está pronta.",
+  "a7324580bf968a53": "O modelo mostra outra forma. Pressione novamente o botão abaixo da sua mensagem para ver a dela.",
   "fcaa572b2c024434": "O modelo mostra outra forma. Clique no marco para ver a dele.",
   "52cc401ec4a5cfac": "Ele não tem nenhuma peça sólida.",
   "151a735cb85269b6": [["name"], " comparado com agora"],
+  "08d5f539fb794db6": "O Weaver guardou isto logo antes de o agente alterar algo para esta mensagem.",
   "9624b043bf798463": ["Salvo por um agente ", ["time"], "."],
   "e394b32e945b3c55": ["Salvo por você ", ["time"], "."],
   "4c96167fec28c69e": ["Continuar a partir de ", ["name"]],
@@ -4396,6 +4417,7 @@
   "1b943196d2ee29f8": "Não foi possível excluir a ramificação temporária.",
   "d78d65583d67ebf9": "Este link não abre um Part Studio nem uma montagem do Onshape.",
   "b2f7eb99ddad8e4d": "Não foi possível abrir o painel de CAD",
+  "5c4bd2589fc2c36b": ["Antes de “", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
   "b8b7e55e859d6fa6": "O Weaver não consegue acessar o Onshape aqui",
@@ -6038,6 +6060,7 @@
   "92644435a810d293": "Perfis separam cookies e logins. Os dados anônimos são apagados quando o app fecha.",
   "2c32ea76d24fae44": "You’ve reached the profile limit",
   "12ba7656499a5d7b": ["Renomear ", ["name"]],
+  "3394744be0eea5dd": "Nome da peça",
   "45c58c290029a7fc": "Padrão",
   "dffcdfb797dc8a95": ["Opções de ", ["name"]],
   "f0d321812ac7d718": "Removendo…",

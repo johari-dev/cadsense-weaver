@@ -184,7 +184,7 @@ function arcThrough(call: BuiltinCall, start: Vec2, mid: Vec2, end: Vec2) {
   const radius = Math.hypot(ax - center[0], ay - center[1]);
   return turn > 0
     ? { kind: "arc" as const, center, radius, start, end }
-    : { kind: "arc" as const, center, radius, start: end, end: start };
+    : { kind: "arc" as const, center, radius, start: end, end: start, swapped: true };
 }
 
 /**
@@ -214,7 +214,7 @@ function outlineOf(
   oc: Oc,
   model: ModelContext,
   on: readonly Entity[],
-): Pick<Sketch, "outline" | "cuts"> {
+): Pick<Sketch, "outline" | "cuts" | "onRegion"> {
   const outline = new Map<string, Shape>();
   for (const face of on) {
     if (face.type !== "FACE" || face.construction) continue;
@@ -236,7 +236,7 @@ function outlineOf(
       .filter((vertex) => seams.has(vertex))
       .map((vertex) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex))));
   });
-  return { outline, cuts };
+  return { outline, cuts, onRegion: faces.some(({ sketch }) => sketch !== null) };
 }
 
 /** Planes that are the same plane, whichever way their normals and axes point. */
@@ -456,7 +456,7 @@ export const SKETCH_BUILTINS = {
     const drawnInto =
       on !== undefined && untag(definition.getField("disableImprinting")) !== true
         ? outlineOf(oc, model, resolve(call, model, oc, on))
-        : { outline: new Map<string, Shape>(), cuts: [] };
+        : { outline: new Map<string, Shape>(), cuts: [], onRegion: false };
     // A feature pattern draws its repeats on the original's plane, for this to move into place.
     const given = definition.getField("transform");
     const repeated = given !== undefined && model.patternInstances.length > 0;

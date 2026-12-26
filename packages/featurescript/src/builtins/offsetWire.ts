@@ -1,21 +1,22 @@
 import { addBodies } from "../geometry/Model.ts";
-import type { Oc, Shape } from "../geometry/occt.ts";
+import type { Shape } from "../geometry/occt.ts";
+import { distance } from "../geometry/Query.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { untag } from "../runtime/Value.ts";
 import { map } from "./args.ts";
 import {
-  angleOf,
   APART,
   chainsOf,
   cross,
-  crosses,
   dot,
   edgeOf,
   flatAt,
   isCounterclockwise,
+  meets,
   minus,
   plus,
   rightOf,
+  runsOver,
   SAME_WAY,
   segmentOf,
   size,
@@ -141,12 +142,28 @@ export const OFFSET_WIRE_BUILTINS = {
       for (const segment of segments) wire.Add(edgeOf(oc, flat, segment));
       return wire.Wire();
     };
-    const faces = shapes.map((shape): Shape => {
-      const face = new oc.BRepBuilderAPI_MakeFace(plane, wireOf(around(shape)), true);
-      if (shape.closed) face.Add(oc.TopoDS.Wire(wireOf(shape.sides[1]).Reversed()));
+    /** What a wall's outline goes around: for a closed one that's more than the wall. */
+    const filled = shapes.map((shape) =>
+      new oc.BRepBuilderAPI_MakeFace(plane, wireOf(around(shape)), true).Face(),
+    );
+    const isApart = (one: Shape, other: Shape) => {
+      const between = distance(oc, one, other);
+      return Number.isFinite(between) && between >= APART;
+    };
+    // The shape is then not one simple outline each, and what Onshape makes of that isn't known.
+    if (
+      shapes.some(isTangled) ||
+      filled.some((one, i) => filled.slice(i + 1).some((other) => !isApart(one, other)))
+    )
+      return call.unsupported(
+        "This thin wall runs over or into itself or another one. What Onshape makes of that isn't known.",
+      );
+    const faces = shapes.map((shape, i): Shape => {
+      if (!shape.closed) return filled[i]!;
+      const face = new oc.BRepBuilderAPI_MakeFace(filled[i]!);
+      face.Add(oc.TopoDS.Wire(wireOf(shape.sides[1]).Reversed()));
       return face.Face();
     });
-    rejectCrossing(call, oc, faces, shapes);
     model.geometry = addBodies(
       oc,
       model.geometry,
@@ -156,33 +173,16 @@ export const OFFSET_WIRE_BUILTINS = {
   },
 } satisfies Partial<Record<StdBuiltinName, BuiltinImpl>>;
 
-/**
- * Stops where a wall runs over itself or another. Its flat shape is then not one simple outline, and
- * what Onshape makes of it isn't known.
- */
-function rejectCrossing(
-  call: BuiltinCall,
-  oc: Oc,
-  faces: readonly Shape[],
-  shapes: readonly Band[],
-) {
-  const crossed = (): never =>
-    call.unsupported(
-      "This thin wall runs over itself or another one. What Onshape makes of that isn't known.",
-    );
-  for (const face of faces)
-    if (!new oc.BRepCheck_Analyzer(face, true, false).IsValid()) return crossed();
-  const segments = shapes.flatMap((shape) => [...shape.sides.flat(), ...endsOf(shape)]);
-  for (const [index, a] of segments.entries())
-    if (segments.slice(index + 1).some((b) => crosses(a, b))) return crossed();
-  // One wall inside another, like a ring's two loops, is told by any point of it.
-  if (
-    shapes.some((one) =>
-      shapes.some((other) => one !== other && isWithin(one.sides[0][0]!.from, other)),
-    )
-  )
-    return crossed();
-}
+/** Whether a wall's flat shape runs over or touches itself. */
+const isTangled = (band: Band) => {
+  const [right, left] = band.sides;
+  if (!band.closed) return runsOver(around(band), true);
+  return (
+    runsOver(right, true) ||
+    runsOver(left, true) ||
+    right.some((a) => left.some((b) => meets(a, b)))
+  );
+};
 
 /** The square ends of an open wall: from its left side to its right where it starts, and back. */
 function endsOf({ closed, sides: [right, left] }: Band): readonly Segment[] {
@@ -192,36 +192,9 @@ function endsOf({ closed, sides: [right, left] }: Band): readonly Segment[] {
     { from: right.at(-1)!.to, to: left.at(-1)!.to, arc: null },
   ];
 }
-/** An open wall's whole outline, one way around. */
+/** An open wall's whole outline, or a closed one's outer side, one way around. */
 function around(band: Band): readonly Segment[] {
   const [right, left] = band.sides;
   const [start, end] = endsOf(band);
   return start && end ? [start, ...right, end, ...left.toReversed().map(turned)] : right;
-}
-
-/** Whether a point lies within a wall's flat shape, or in what a closed one goes around. */
-function isWithin(at: Vec2, band: Band): boolean {
-  // How often it's gone around, seen from the point.
-  const turns = around(band).reduce((sum, segment) => {
-    const steps = segment.arc ? 64 : 1;
-    const [start, angle] = [
-      segment.arc && minus(segment.from, segment.arc.center),
-      angleOf(segment),
-    ];
-    const place = (step: number): Vec2 => {
-      if (!segment.arc || !start) return step ? segment.to : segment.from;
-      const by = (angle * segment.arc.turn * step) / steps;
-      return plus(segment.arc.center, [
-        start[0] * Math.cos(by) - start[1] * Math.sin(by),
-        start[0] * Math.sin(by) + start[1] * Math.cos(by),
-      ]);
-    };
-    let turn = sum;
-    for (let step = 0; step < steps; step++) {
-      const [p, q] = [minus(place(step), at), minus(place(step + 1), at)];
-      turn += Math.atan2(cross(p, q), dot(p, q));
-    }
-    return turn;
-  }, 0);
-  return Math.abs(turns) > Math.PI;
 }

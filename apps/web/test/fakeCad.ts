@@ -50,6 +50,7 @@ import {
   OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  type CadRequestState,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -70,7 +71,7 @@ const source = {
   microversionId: SYNCED,
 };
 
-const feature = (
+export const feature = (
   featureId: string,
   featureType: string,
   name: string,
@@ -247,6 +248,10 @@ export interface CadWorld {
   readonly rebuild: CadLocalRebuild | null;
   /** Null when the server cannot read them. */
   readonly milestones: ReadonlyArray<SavedMilestone> | null;
+  /** The messages that changed the draft, with the draft from before each. */
+  readonly requests: ReadonlyArray<
+    Omit<CadRequestState, "before"> & { readonly before: SavedMilestone }
+  >;
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
@@ -333,6 +338,7 @@ const EMPTY: CadWorld = {
   batch: null,
   rebuild: null,
   milestones: [],
+  requests: [],
   milestoneShapes: {},
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
   partsWithoutShape: 0,
@@ -350,6 +356,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let refusal: CadError | CadLocalError | null = null;
   let losesAnswers = false;
   let refusesSaves = false;
+  let savesAnswered: Promise<void> | null = null;
   let refusesPlacing = false;
   let refusesForget = false;
   let placingEdits = 0;
@@ -379,7 +386,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     }).pipe(Effect.delay("100 millis"));
   const findMilestone = (milestoneId: CadMilestoneId) =>
     Effect.suspend(() => {
-      const found = SubscriptionRef.getUnsafe(world).milestones?.find(
+      const { milestones, requests } = SubscriptionRef.getUnsafe(world);
+      const found = [...(milestones ?? []), ...requests.map(({ before }) => before)].find(
         (one) => one.milestoneId === milestoneId,
       );
       return found
@@ -569,24 +577,33 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         ),
       ),
     ),
-    answerRpc(CAD_WS_METHODS.updateDraft, ({ revision, operations }: CadUpdateDraftInput) =>
-      Effect.gen(function* () {
-        const { draft } = yield* SubscriptionRef.get(world);
-        if (draft?.revision !== revision || refusesSaves) {
-          return yield* new CadRequestError({ reason: "draft-changed" });
-        }
-        const workingFeatures = applyOperations(draft.workingFeatures, operations);
-        const next: CadDraft = {
-          ...draft,
-          revision: revision + 1,
-          workingFeatures,
-          operations: draftOperations(draft.baseFeatures, workingFeatures),
-        };
-        if (versions.length === 0) versions.push(versionOf(draft, null));
-        versions.push(versionOf(next, revision));
-        yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
-        return { revision: next.revision };
-      }),
+    answerRpc(
+      CAD_WS_METHODS.updateDraft,
+      ({ revision, operations, partLooks }: CadUpdateDraftInput) =>
+        Effect.gen(function* () {
+          const { draft } = yield* SubscriptionRef.get(world);
+          if (draft?.revision !== revision || refusesSaves) {
+            return yield* new CadRequestError({ reason: "draft-changed" });
+          }
+          const workingFeatures = applyOperations(draft.workingFeatures, operations);
+          // As the server, which drops a look whose feature is gone.
+          const looks = partLooks?.filter(({ madeBy }) =>
+            workingFeatures.some(({ featureId }) => featureId === madeBy),
+          );
+          const next: CadDraft = {
+            ...draft,
+            revision: revision + 1,
+            workingFeatures,
+            operations: draftOperations(draft.baseFeatures, workingFeatures),
+            ...(looks && { partLooks: looks }),
+          };
+          if (versions.length === 0) versions.push(versionOf(draft, null));
+          versions.push(versionOf(next, revision));
+          yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
+          const until = savesAnswered;
+          if (until !== null) yield* Effect.promise(() => until);
+          return { revision: next.revision };
+        }),
     ),
     answerRpc(CAD_WS_METHODS.subscribeMilestones, () =>
       pick(({ milestones }) => milestones).pipe(
@@ -594,6 +611,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
           milestones === null
             ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
             : Effect.succeed(milestones.map(({ workingFeatures: _, ...milestone }) => milestone)),
+        ),
+      ),
+    ),
+    answerRpc(CAD_WS_METHODS.subscribeRequests, () =>
+      pick(({ requests }) => requests).pipe(
+        Stream.map((requests) =>
+          requests.map(({ before: { workingFeatures: _, ...before }, ...request }) => ({
+            ...request,
+            before,
+          })),
         ),
       ),
     ),
@@ -718,11 +745,19 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Milestones asked to be rebuilt, and those whose rebuild was given up. */
     milestonesBuilding,
     milestonesLeft,
+    /** What the server has now. */
+    now: () => SubscriptionRef.getUnsafe(world),
     set: (next: Partial<CadWorld>) =>
       Effect.runPromise(SubscriptionRef.update(world, (state) => ({ ...state, ...next }))),
+    /** The draft as the server has it now. */
+    draft: () => SubscriptionRef.getUnsafe(world).draft,
     /** Fails every later save, while on, as if someone else had just changed the draft. */
     refuseSaves: (on: boolean) => {
       refusesSaves = on;
+    },
+    /** Saves happen at once, and get their answers only once `until` is over. */
+    answerSaves: (until: Promise<void> | null) => {
+      savesAnswered = until;
     },
     /** Fails every later call to Onshape with this, until null. */
     /** Somebody else changes the placed parts just before the next edit of them. */

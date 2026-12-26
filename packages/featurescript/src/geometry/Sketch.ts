@@ -38,6 +38,8 @@ export interface SketchArc extends EntityBase {
   readonly end: Vec2;
   /** Drawn clockwise (only an initial guess says so): its `"<id>.start"` is `end` here, and back. */
   readonly clockwise?: boolean;
+  /** Drawn clockwise through three points, which names its ends the other way round. */
+  readonly swapped?: boolean;
 }
 export interface SketchEllipse extends EntityBase {
   readonly kind: "ellipse";
@@ -343,6 +345,8 @@ export class Sketch {
   readonly outline: ReadonlyMap<string, Shape>;
   /** Where OpenCascade ends an edge of that outline and Onshape may not. */
   readonly cuts: readonly Vec3[];
+  /** That face is another sketch's region. */
+  readonly onRegion: boolean;
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
@@ -352,12 +356,18 @@ export class Sketch {
   constructor(
     id: readonly string[],
     plane: SketchPlane,
-    { outline, cuts, repeated }: Pick<Sketch, "outline" | "cuts" | "repeated">,
+    {
+      outline,
+      cuts,
+      onRegion,
+      repeated,
+    }: Pick<Sketch, "outline" | "cuts" | "onRegion" | "repeated">,
   ) {
     this.id = id;
     this.plane = plane;
     this.outline = outline;
     this.cuts = cuts;
+    this.onRegion = onRegion;
     this.repeated = repeated;
   }
 
@@ -681,7 +691,7 @@ export function addSketch(
         const { sketch: origin } = named(
           type === "VERTEX" ? `${entity.id}.${end(shape)}` : entity.id,
         );
-        const turned = entity.kind === "arc" && entity.clockwise;
+        const turned = entity.kind === "arc" && (entity.clockwise || entity.swapped);
         return { ...drawn, sketch: turned ? { ...origin, clockwise: true } : origin };
       },
     };
@@ -777,6 +787,10 @@ export function addSketch(
   };
   /** Why Onshape may not have this part of the regions. */
   const unsureOf = (shape: Shape, type: EntityType): string | undefined => {
+    // Its regions and corners are recorded, but what an edge is picked for mostly minds its way.
+    const isTaken = (regions.cutBy.get(shape) ?? []).some((by) => by >= bounding.length);
+    if (sketch.onRegion && type === "EDGE" && isTaken)
+      return "Which way Onshape takes an edge that a sketch has from another sketch's region isn't known. Pick a line drawn in the sketch.";
     const ends =
       type === "VERTEX" ? [shape] : type === "EDGE" ? subShapes(oc, shape, "VERTEX") : [];
     return ends.some(isCut)

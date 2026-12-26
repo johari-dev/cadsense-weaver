@@ -172,7 +172,7 @@ export function chainsOf(
     for (let link = next(first.to); link; link = isClosed() ? undefined : next(link.way.to))
       links.push(link);
     if (!isClosed())
-      for (let link = next(first.from); link; link = next(turned(link.way).to))
+      for (let link = next(first.from); link; link = next(link.way.to))
         links.unshift({ one: link.one, way: turned(link.way) });
     chains.push({
       first,
@@ -193,14 +193,19 @@ export const isCounterclockwise = (segments: readonly Segment[]) =>
     return sum + cross(from, to) + (arc ? arc.turn * radius ** 2 * (angle - Math.sin(angle)) : 0);
   }, 0) > 0;
 
-/** Whether two segments share a point that isn't an end of both. */
-export function crosses(a: Segment, b: Segment): boolean {
-  const meets = [a.from, a.to].some((p) => [b.from, b.to].some((q) => size(minus(p, q)) <= MEET));
-  return places(a, b).some((at) => {
-    const isEnd = [a.from, a.to, b.from, b.to].some((end) => size(minus(end, at)) < APART);
-    return !(meets && isEnd) && holds(a, at) && holds(b, at);
+/** Whether a chain or outline touches itself anywhere but where one segment runs into the next. */
+export const runsOver = (segments: readonly Segment[], closed: boolean) =>
+  segments.some((a, i) =>
+    segments
+      .slice(i + 1)
+      .some((b, j) => meets(a, b, j === 0 || (closed && i === 0 && j === segments.length - 2))),
+  );
+/** Whether two segments touch; where the next one starts doesn't count for `neighbors`. */
+export const meets = (a: Segment, b: Segment, neighbors = false) =>
+  places(a, b).some((at) => {
+    const isEnd = ({ from, to }: Segment) => [from, to].some((p) => size(minus(p, at)) < APART);
+    return !(neighbors && isEnd(a) && isEnd(b)) && holds(a, at) && holds(b, at);
   });
-}
 /** Whether a point on a segment's line or circle is on the segment itself, or right at its end. */
 function holds(segment: Segment, at: Vec2): boolean {
   const { from, to, arc } = segment;

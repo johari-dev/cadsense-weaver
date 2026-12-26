@@ -22,6 +22,7 @@ import { draftOperations } from "../edit/cadFeatures";
 import { valueChanges } from "../edit/sharedSizes";
 import { changedLooks } from "./cadChanges";
 import type { InUse } from "./followAgent";
+import { useMessageAfter } from "./lookBack";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -32,10 +33,24 @@ const isRequestError = Schema.is(CadRequestError);
 /** The most the server takes. */
 const MAX_NAME_LENGTH = 80;
 
+const MAX_WORDS = 60;
+/** Enough of a message to know it again. */
+const firstWords = (text: string) => {
+  const line = text.trim().replaceAll(/\s+/g, " ");
+  return line.length > MAX_WORDS ? `${line.slice(0, MAX_WORDS).trimEnd()}…` : line;
+};
+
 export function useMilestoneName() {
   const gt = useGT();
-  // Weaver keeps the present by itself when the user goes back to an earlier milestone.
-  return ({ name }: Pick<CadMilestone, "name">) => name ?? gt`Before going back`;
+  const messageAfter = useMessageAfter();
+  return ({ name, milestoneId }: Pick<CadMilestone, "name" | "milestoneId">) => {
+    if (name !== null) return name;
+    const message = messageAfter(milestoneId);
+    return message === undefined
+      ? // Weaver keeps the present by itself when the user goes back to an earlier milestone.
+        gt`Before going back`
+      : gt`Before “${{ message: firstWords(message) }}”`;
+  };
 }
 
 function Failure({ error }: { readonly error: unknown }) {
@@ -146,6 +161,8 @@ export function CompareMilestone(props: {
   const gt = useGT();
   const messages = useMessages();
   const name = useMilestoneName()(milestone);
+  /** The draft from before a message, which nobody saved and which has no tile to press. */
+  const isFromChat = useMessageAfter()(milestoneId) !== undefined;
   const saved = useRelativeTimeState(milestone.savedAt);
   const time = saved.status === "relative" ? saved.label : null;
   const draft = useEnvironmentQuery(
@@ -206,7 +223,9 @@ export function CompareMilestone(props: {
         </T>
       );
     }
-    return gt`These changes came later. If you continue from ${{ name }}, they stay saved as a milestone.`;
+    return isFromChat
+      ? gt`These changes came later. If you continue from here, they stay saved as a milestone.`
+      : gt`These changes came later. If you continue from ${{ name }}, they stay saved as a milestone.`;
   };
   /** Why the model does not show it, or what is missing from what it shows. */
   const shapeText = (): string => {
@@ -225,7 +244,9 @@ export function CompareMilestone(props: {
         .join(" ");
     }
     if (result.modelId !== null)
-      return gt`The model shows another shape. Press the milestone to see its own.`;
+      return isFromChat
+        ? gt`The model shows another shape. Press the button under your message again to see its own.`
+        : gt`The model shows another shape. Press the milestone to see its own.`;
     const why = result.stop?.message ?? gt`It has no solid part.`;
     return `${gt`The model does not show this milestone.`} ${why}`;
   };
@@ -249,10 +270,21 @@ export function CompareMilestone(props: {
         {shapeText()}
       </p>
       <p className="text-muted-foreground">
-        {milestone.author === "agent"
-          ? gt`Saved by an agent ${{ time: time ?? "" }}.`
-          : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}
+        {isFromChat
+          ? gt`Weaver kept this just before the agent changed anything for this message.`
+          : milestone.author === "agent"
+            ? gt`Saved by an agent ${{ time: time ?? "" }}.`
+            : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}
         {text()}
+        {result?.modelId && draft !== null && draft.variableStudios.length > 0 ? (
+          <>
+            {" "}
+            <T>
+              Values from Variable Studios are the current ones, except where this version changed
+              them.
+            </T>
+          </>
+        ) : null}
       </p>
       {content.error === null ? null : (
         <p role="alert" className="text-destructive-foreground">
@@ -276,7 +308,11 @@ export function CompareMilestone(props: {
             aria-disabled={going}
             onClick={() => void goBack(draft.revision)}
           >
-            <span className="max-w-50 truncate">{gt`Continue from ${{ name }}`}</span>
+            {isFromChat ? (
+              <T>Continue from here</T>
+            ) : (
+              <span className="max-w-50 truncate">{gt`Continue from ${{ name }}`}</span>
+            )}
           </Button>
         )}
         <Button size="xs" variant="ghost-muted" onClick={props.onClose}>
