@@ -212,7 +212,7 @@ const raced = { mergedInto: MOVED, microversionId: MOVED, unchecked: true };
 const lost = { mergedInto: null, microversionId: MOVED, unchecked: true };
 const cleared = { branchWorkspaceId: null };
 /** Onshape said no before there was a branch. */
-const refusedAtStart = (step: "create-branch" | "merge", status: number) =>
+const refusedAtStart = (step: "create-branch" | "check", status: number) =>
   during(
     {
       _tag: "failed",
@@ -1216,15 +1216,11 @@ it("speaks of missing rights only where they are the likely reason", async () =>
   const rights = page.getByText(/Maybe you can only view the document that your changes go to/);
   await expect.element(page.getByText(/\(code 400\)/)).toBeVisible();
   await expect.element(rights).not.toBeInTheDocument();
-  await act(() => cad.set(refusedAtStart("merge", 403)));
+  await act(() => cad.set(refusedAtStart("check", 403)));
   await expect.element(page.getByText(/\(code 403\)/)).toBeVisible();
   await expect.element(rights).not.toBeInTheDocument();
   await act(() => cad.set(refusedAtStart("create-branch", 403)));
   await expect.element(rights).toBeVisible();
-  // Onshape made the branch, so this account can edit, and something else was refused.
-  const { branchWorkspaceId } = batchOf({ _tag: "merging" });
-  await act(() => cad.set({ batch: { ...cad.now().batch!, branchWorkspaceId } }));
-  await expect.element(rights).not.toBeInTheDocument();
 });
 
 it("knows the part's own batch, whatever news of it comes first", async () => {

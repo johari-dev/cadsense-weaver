@@ -7043,6 +7043,9 @@ for (const [title, interference] of [
   );
 }
 
+const rejectedStep = (state: CadBatchState) =>
+  state._tag === "failed" && state.failure._tag === "rejected" ? state.failure.step : null;
+
 scenario("R10 a refused workspace list does not make the batch forget its branch", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -7055,9 +7058,17 @@ scenario("R10 a refused workspace list does not make the batch forget its branch
       answer: { status: 403, body: { message: "No access" } },
     });
     yield* world.apply;
-    assert.strictEqual((yield* world.settled).state._tag, "failed");
+    const { state } = yield* world.settled;
+    // Not as if the branch itself had been refused, which is what the card takes for missing rights.
+    assert.strictEqual(rejectedStep(state), "check");
     yield* world.discard;
     assert.strictEqual(onshape.branches().length, 0);
+    onshape.interfere({
+      on: isCreateBranch,
+      answer: { status: 403, body: { message: "No access" } },
+    });
+    yield* world.apply;
+    assert.strictEqual(rejectedStep((yield* world.settled).state), "create-branch");
   }),
 );
 

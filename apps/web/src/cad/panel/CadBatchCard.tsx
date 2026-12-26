@@ -1497,9 +1497,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             <MainUntouched />
           </p>
           {/* The first thing that needs more than the right to view. */}
-          {failure.step === "create-branch" &&
-          failure.status === 403 &&
-          batch.branchWorkspaceId === null ? (
+          {failure.step === "create-branch" && failure.status === 403 ? (
             <p>
               <T>
                 Maybe you can only view the document that your changes go to. Ask its owner to let
