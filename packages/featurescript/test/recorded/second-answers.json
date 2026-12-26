@@ -150,18 +150,42 @@
             }
           ]
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "midplane",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness1",
+          "expression": "2 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "flipWall",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness2",
+          "expression": "1 mm"
+        },
         {
           "btType": "BTMParameterEnum-145",
           "parameterId": "endBound",
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "10 mm"
+        }
       ]
     },
     {
@@ -209,18 +233,42 @@
             }
           ]
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "midplane",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness1",
+          "expression": "2 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "flipWall",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness2",
+          "expression": "1 mm"
+        },
         {
           "btType": "BTMParameterEnum-145",
           "parameterId": "endBound",
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "12 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "12 mm"
+        }
       ]
     },
     {
@@ -252,18 +300,42 @@
             }
           ]
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "midplane",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness1",
+          "expression": "2 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "flipWall",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness2",
+          "expression": "1 mm"
+        },
         {
           "btType": "BTMParameterEnum-145",
           "parameterId": "endBound",
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "14 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "14 mm"
+        }
       ]
     },
     {
@@ -428,18 +500,42 @@
             }
           ]
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "midplane",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness1",
+          "expression": "2 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "flipWall",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness2",
+          "expression": "1 mm"
+        },
         {
           "btType": "BTMParameterEnum-145",
           "parameterId": "endBound",
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "10 mm"
+        }
       ]
     },
     {
@@ -495,18 +591,42 @@
             }
           ]
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "midplane",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness1",
+          "expression": "2 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "flipWall",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness2",
+          "expression": "1 mm"
+        },
         {
           "btType": "BTMParameterEnum-145",
           "parameterId": "endBound",
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "12 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "12 mm"
+        }
       ]
     },
     {
@@ -710,8 +830,16 @@
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "10 mm"
+        }
       ]
     },
     {
@@ -770,7 +898,11 @@
           "enumName": "HoleStartStyle",
           "value": "SKETCH"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
         {
           "btType": "BTMParameterQuantity-147",
           "parameterId": "holeDiameter",
@@ -1067,8 +1199,16 @@
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "10 mm"
+        }
       ]
     },
     {
@@ -1122,8 +1262,16 @@
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": true },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "12 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": true
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "12 mm"
+        }
       ]
     },
     {
@@ -1149,11 +1297,31 @@
             }
           ]
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "keepTools", "value": true }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "midplane",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness1",
+          "expression": "2 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "thickness2",
+          "expression": "1 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "keepTools",
+          "value": true
+        }
       ]
     },
     {
@@ -1278,8 +1446,16 @@
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "6.35 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "6.35 mm"
+        }
       ]
     },
     {
@@ -1498,9 +1674,21 @@
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "6.35 mm" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "defaultScope", "value": false },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "6.35 mm"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "defaultScope",
+          "value": false
+        },
         {
           "btType": "BTMParameterQueryList-148",
           "parameterId": "booleanScope",
@@ -1553,7 +1741,11 @@
           "enumName": "FilletCrossSection",
           "value": "CIRCULAR"
         },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "radius", "expression": "1.5 mm" }
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "radius",
+          "expression": "1.5 mm"
+        }
       ]
     },
     {
@@ -1710,8 +1902,16 @@
           "enumName": "BoundingType",
           "value": "BLIND"
         },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "6 mm" }
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "depth",
+          "expression": "6 mm"
+        }
       ]
     },
     {
@@ -1792,7 +1992,11 @@
           "enumName": "FilletCrossSection",
           "value": "CIRCULAR"
         },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "radius", "expression": "1.6 mm" }
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "radius",
+          "expression": "1.6 mm"
+        }
       ]
     },
     {
@@ -1828,9 +2032,21 @@
             }
           ]
         },
-        { "btType": "BTMParameterQuantity-147", "parameterId": "angle", "expression": "180 deg" },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
-        { "btType": "BTMParameterBoolean-144", "parameterId": "makeCopy", "value": true }
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "angle",
+          "expression": "180 deg"
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "oppositeDirection",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "makeCopy",
+          "value": true
+        }
       ]
     }
   ],
@@ -1840,16 +2056,36 @@
       "box": [0, -2, 0, 62.7935, 54.321, 10],
       "volume": 4161.0367,
       "faces": [
-        { "kind": "plane", "box": [0, -2, 0, 0, 1, 10], "normal": [-1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [0, -2, 0, 0, 1, 10],
+          "normal": [-1, 0, 0]
+        },
         {
           "kind": "plane",
           "box": [40.6556, 51.8635, 0, 42.3764, 54.321, 10],
           "normal": [0.81915, 0.57358, 0]
         },
-        { "kind": "plane", "box": [0, -2, 0, 32, -2, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [0, 1, 0, 29, 1, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [29, 1, 0, 29, 31.7321, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [32, -2, 0, 32, 26.5359, 10], "normal": [1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [0, -2, 0, 32, -2, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [0, 1, 0, 29, 1, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [29, 1, 0, 29, 31.7321, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [32, -2, 0, 32, 26.5359, 10],
+          "normal": [1, 0, 0]
+        },
         {
           "kind": "plane",
           "box": [29, 18.1214, 0, 52.5744, 31.7321, 10],
@@ -1882,14 +2118,34 @@
           "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 10],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [0, -2, 0, 62.7935, 54.321, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [0, -2, 10, 62.7935, 54.321, 10], "normal": [0, 0, 1] }
+        {
+          "kind": "plane",
+          "box": [0, -2, 0, 62.7935, 54.321, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [0, -2, 10, 62.7935, 54.321, 10],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [
-        { "box": [35.965, 39.001, 0, 40.6556, 54.321, 0], "axis": [0, 0, 1] },
-        { "box": [35.965, 39.001, 10, 40.6556, 54.321, 10], "axis": [0, 0, 1] },
-        { "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 0], "axis": [0, 0, 1] },
-        { "box": [38.965, 40.7217, 10, 42.3764, 51.8635, 10], "axis": [0, 0, 1] }
+        {
+          "box": [35.965, 39.001, 0, 40.6556, 54.321, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [35.965, 39.001, 10, 40.6556, 54.321, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [38.965, 40.7217, 10, 42.3764, 51.8635, 10],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [0, -2, 0],
@@ -1922,16 +2178,36 @@
       "box": [0, -1, 0, 59.3872, 55.1402, 12],
       "volume": 4777.7293,
       "faces": [
-        { "kind": "plane", "box": [0, -1, 0, 0, 2, 12], "normal": [-1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [0, -1, 0, 0, 2, 12],
+          "normal": [-1, 0, 0]
+        },
         {
           "kind": "plane",
           "box": [40.0821, 52.6827, 0, 41.8028, 55.1402, 12],
           "normal": [0.81915, 0.57358, 0]
         },
-        { "kind": "plane", "box": [0, -1, 0, 31, -1, 12], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [0, 2, 0, 28, 2, 12], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [28, 2, 0, 28, 33.4641, 12], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [31, -1, 0, 31, 28.2679, 12], "normal": [1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [0, -1, 0, 31, -1, 12],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [0, 2, 0, 28, 2, 12],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [28, 2, 0, 28, 33.4641, 12],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [31, -1, 0, 31, 28.2679, 12],
+          "normal": [1, 0, 0]
+        },
         {
           "kind": "plane",
           "box": [28, 21.2428, 0, 49.168, 33.4641, 12],
@@ -1964,14 +2240,34 @@
           "box": [37.965, 40.1481, 0, 41.8028, 52.6827, 12],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [0, -1, 0, 59.3872, 55.1402, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [0, -1, 12, 59.3872, 55.1402, 12], "normal": [0, 0, 1] }
+        {
+          "kind": "plane",
+          "box": [0, -1, 0, 59.3872, 55.1402, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [0, -1, 12, 59.3872, 55.1402, 12],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [
-        { "box": [34.965, 38.4274, 0, 40.0821, 55.1402, 0], "axis": [0, 0, 1] },
-        { "box": [34.965, 38.4274, 12, 40.0821, 55.1402, 12], "axis": [0, 0, 1] },
-        { "box": [37.965, 40.1481, 0, 41.8028, 52.6827, 0], "axis": [0, 0, 1] },
-        { "box": [37.965, 40.1481, 12, 41.8028, 52.6827, 12], "axis": [0, 0, 1] }
+        {
+          "box": [34.965, 38.4274, 0, 40.0821, 55.1402, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [34.965, 38.4274, 12, 40.0821, 55.1402, 12],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [37.965, 40.1481, 0, 41.8028, 52.6827, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [37.965, 40.1481, 12, 41.8028, 52.6827, 12],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [0, -1, 0],
@@ -2004,16 +2300,36 @@
       "box": [0, -2, 0, 62.7935, 54.321, 14],
       "volume": 5825.4514,
       "faces": [
-        { "kind": "plane", "box": [0, -2, 0, 0, 1, 14], "normal": [-1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [0, -2, 0, 0, 1, 14],
+          "normal": [-1, 0, 0]
+        },
         {
           "kind": "plane",
           "box": [40.6556, 51.8635, 0, 42.3764, 54.321, 14],
           "normal": [0.81915, 0.57358, 0]
         },
-        { "kind": "plane", "box": [0, -2, 0, 32, -2, 14], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [0, 1, 0, 29, 1, 14], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [29, 1, 0, 29, 31.7321, 14], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [32, -2, 0, 32, 26.5359, 14], "normal": [1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [0, -2, 0, 32, -2, 14],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [0, 1, 0, 29, 1, 14],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [29, 1, 0, 29, 31.7321, 14],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [32, -2, 0, 32, 26.5359, 14],
+          "normal": [1, 0, 0]
+        },
         {
           "kind": "plane",
           "box": [29, 18.1214, 0, 52.5744, 31.7321, 14],
@@ -2046,14 +2362,34 @@
           "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 14],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [0, -2, 0, 62.7935, 54.321, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [0, -2, 14, 62.7935, 54.321, 14], "normal": [0, 0, 1] }
+        {
+          "kind": "plane",
+          "box": [0, -2, 0, 62.7935, 54.321, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [0, -2, 14, 62.7935, 54.321, 14],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [
-        { "box": [35.965, 39.001, 0, 40.6556, 54.321, 0], "axis": [0, 0, 1] },
-        { "box": [35.965, 39.001, 14, 40.6556, 54.321, 14], "axis": [0, 0, 1] },
-        { "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 0], "axis": [0, 0, 1] },
-        { "box": [38.965, 40.7217, 14, 42.3764, 51.8635, 14], "axis": [0, 0, 1] }
+        {
+          "box": [35.965, 39.001, 0, 40.6556, 54.321, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [35.965, 39.001, 14, 40.6556, 54.321, 14],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [38.965, 40.7217, 14, 42.3764, 51.8635, 14],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [0, -2, 0],
@@ -2086,20 +2422,76 @@
       "box": [78, -2, 0, 122, 37, 10],
       "volume": 4620,
       "faces": [
-        { "kind": "plane", "box": [78, -2, 0, 122, -2, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [81, 1, 0, 119, 1, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [119, 1, 0, 119, 14, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [122, -2, 0, 122, 17, 10], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [99, 14, 0, 119, 14, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [102, 17, 0, 122, 17, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [99, 14, 0, 99, 34, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [102, 17, 0, 102, 37, 10], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [81, 34, 0, 99, 34, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [78, 37, 0, 102, 37, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [78, -2, 0, 78, 37, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [81, 1, 0, 81, 34, 10], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [78, -2, 0, 122, 37, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [78, -2, 10, 122, 37, 10], "normal": [0, 0, 1] }
+        {
+          "kind": "plane",
+          "box": [78, -2, 0, 122, -2, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [81, 1, 0, 119, 1, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [119, 1, 0, 119, 14, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [122, -2, 0, 122, 17, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [99, 14, 0, 119, 14, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [102, 17, 0, 122, 17, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [99, 14, 0, 99, 34, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [102, 17, 0, 102, 37, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [81, 34, 0, 99, 34, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [78, 37, 0, 102, 37, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [78, -2, 0, 78, 37, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [81, 1, 0, 81, 34, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [78, -2, 0, 122, 37, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [78, -2, 10, 122, 37, 10],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [],
       "corners": [
@@ -2133,16 +2525,46 @@
       "box": [105, 21, 0, 119, 35, 10],
       "volume": 1036.7256,
       "faces": [
-        { "kind": "cylinder", "radius": 7, "box": [105, 21, 0, 119, 35, 10], "axis": [0, 0, -1] },
-        { "kind": "cylinder", "radius": 4, "box": [108, 24, 0, 116, 32, 10], "axis": [0, 0, 1] },
-        { "kind": "plane", "box": [105, 21, 0, 119, 35, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [105, 21, 10, 119, 35, 10], "normal": [0, 0, 1] }
+        {
+          "kind": "cylinder",
+          "radius": 7,
+          "box": [105, 21, 0, 119, 35, 10],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 4,
+          "box": [108, 24, 0, 116, 32, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [105, 21, 0, 119, 35, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [105, 21, 10, 119, 35, 10],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [
-        { "box": [105, 21, 0, 119, 35, 0], "axis": [0, 0, 1] },
-        { "box": [105, 21, 10, 119, 35, 10], "axis": [0, 0, 1] },
-        { "box": [108, 24, 0, 116, 32, 0], "axis": [0, 0, 1] },
-        { "box": [108, 24, 10, 116, 32, 10], "axis": [0, 0, 1] }
+        {
+          "box": [105, 21, 0, 119, 35, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [105, 21, 10, 119, 35, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [108, 24, 0, 116, 32, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [108, 24, 10, 116, 32, 10],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": []
     },
@@ -2150,20 +2572,76 @@
       "box": [78, -2, 0, 122, 37, 12],
       "volume": 5544,
       "faces": [
-        { "kind": "plane", "box": [78, -2, 0, 122, -2, 12], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [81, 1, 0, 119, 1, 12], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [119, 1, 0, 119, 14, 12], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [122, -2, 0, 122, 17, 12], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [99, 14, 0, 119, 14, 12], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [102, 17, 0, 122, 17, 12], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [99, 14, 0, 99, 34, 12], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [102, 17, 0, 102, 37, 12], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [81, 34, 0, 99, 34, 12], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [78, 37, 0, 102, 37, 12], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [78, -2, 0, 78, 37, 12], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [81, 1, 0, 81, 34, 12], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [78, -2, 0, 122, 37, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [78, -2, 12, 122, 37, 12], "normal": [0, 0, 1] }
+        {
+          "kind": "plane",
+          "box": [78, -2, 0, 122, -2, 12],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [81, 1, 0, 119, 1, 12],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [119, 1, 0, 119, 14, 12],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [122, -2, 0, 122, 17, 12],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [99, 14, 0, 119, 14, 12],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [102, 17, 0, 122, 17, 12],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [99, 14, 0, 99, 34, 12],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [102, 17, 0, 102, 37, 12],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [81, 34, 0, 99, 34, 12],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [78, 37, 0, 102, 37, 12],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [78, -2, 0, 78, 37, 12],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [81, 1, 0, 81, 34, 12],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [78, -2, 0, 122, 37, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [78, -2, 12, 122, 37, 12],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [],
       "corners": [
@@ -2197,16 +2675,46 @@
       "box": [105, 21, 0, 119, 35, 12],
       "volume": 1244.0707,
       "faces": [
-        { "kind": "cylinder", "radius": 7, "box": [105, 21, 0, 119, 35, 12], "axis": [0, 0, -1] },
-        { "kind": "cylinder", "radius": 4, "box": [108, 24, 0, 116, 32, 12], "axis": [0, 0, 1] },
-        { "kind": "plane", "box": [105, 21, 0, 119, 35, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [105, 21, 12, 119, 35, 12], "normal": [0, 0, 1] }
+        {
+          "kind": "cylinder",
+          "radius": 7,
+          "box": [105, 21, 0, 119, 35, 12],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 4,
+          "box": [108, 24, 0, 116, 32, 12],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [105, 21, 0, 119, 35, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [105, 21, 12, 119, 35, 12],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [
-        { "box": [105, 21, 0, 119, 35, 0], "axis": [0, 0, 1] },
-        { "box": [105, 21, 12, 119, 35, 12], "axis": [0, 0, 1] },
-        { "box": [108, 24, 0, 116, 32, 0], "axis": [0, 0, 1] },
-        { "box": [108, 24, 12, 116, 32, 12], "axis": [0, 0, 1] }
+        {
+          "box": [105, 21, 0, 119, 35, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [105, 21, 12, 119, 35, 12],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [108, 24, 0, 116, 32, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [108, 24, 12, 116, 32, 12],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": []
     },
@@ -2214,24 +2722,86 @@
       "box": [140, 0, 0, 190, 40, 10],
       "volume": 17931.8585,
       "faces": [
-        { "kind": "plane", "box": [140, 0, 0, 190, 0, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [190, 0, 0, 190, 40, 10], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [140, 40, 0, 190, 40, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [140, 0, 0, 140, 40, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [150, 10, 0, 160, 10, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [160, 10, 0, 160, 20, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [150, 20, 0, 160, 20, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [150, 10, 0, 150, 20, 10], "normal": [1, 0, 0] },
-        { "kind": "cylinder", "radius": 5, "box": [170, 15, 0, 180, 25, 10], "axis": [0, 0, 1] },
-        { "kind": "cylinder", "radius": 3, "box": [162, 27, 0, 168, 33, 10], "axis": [0, 0, 1] },
-        { "kind": "plane", "box": [140, 0, 0, 190, 40, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [140, 0, 10, 190, 40, 10], "normal": [0, 0, 1] }
+        {
+          "kind": "plane",
+          "box": [140, 0, 0, 190, 0, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [190, 0, 0, 190, 40, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [140, 40, 0, 190, 40, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [140, 0, 0, 140, 40, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [150, 10, 0, 160, 10, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [160, 10, 0, 160, 20, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [150, 20, 0, 160, 20, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [150, 10, 0, 150, 20, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 5,
+          "box": [170, 15, 0, 180, 25, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 3,
+          "box": [162, 27, 0, 168, 33, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [140, 0, 0, 190, 40, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [140, 0, 10, 190, 40, 10],
+          "normal": [0, 0, 1]
+        }
       ],
       "rims": [
-        { "box": [170, 15, 0, 180, 25, 0], "axis": [0, 0, 1] },
-        { "box": [170, 15, 10, 180, 25, 10], "axis": [0, 0, 1] },
-        { "box": [162, 27, 0, 168, 33, 0], "axis": [0, 0, 1] },
-        { "box": [162, 27, 10, 168, 33, 10], "axis": [0, 0, -1] }
+        {
+          "box": [170, 15, 0, 180, 25, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [170, 15, 10, 180, 25, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [162, 27, 0, 168, 33, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [162, 27, 10, 168, 33, 10],
+          "axis": [0, 0, -1]
+        }
       ],
       "corners": [
         [140, 0, 0],
@@ -2256,12 +2826,36 @@
       "box": [260, -2, 0, 290, 1, 10],
       "volume": 900,
       "faces": [
-        { "kind": "plane", "box": [260, -2, 0, 260, 1, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [290, -2, 0, 290, 1, 10], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [260, -2, 0, 290, 1, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [260, -2, 10, 290, 1, 10], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [260, -2, 0, 290, -2, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [260, 1, 0, 290, 1, 10], "normal": [0, 1, 0] }
+        {
+          "kind": "plane",
+          "box": [260, -2, 0, 260, 1, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [290, -2, 0, 290, 1, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [260, -2, 0, 290, 1, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [260, -2, 10, 290, 1, 10],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [260, -2, 0, 290, -2, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 1, 0, 290, 1, 10],
+          "normal": [0, 1, 0]
+        }
       ],
       "rims": [],
       "corners": [
@@ -2279,12 +2873,36 @@
       "box": [260, 9, 0, 290, 12, 10],
       "volume": 900,
       "faces": [
-        { "kind": "plane", "box": [290, 9, 0, 290, 12, 10], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [260, 9, 0, 260, 12, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [260, 9, 0, 290, 12, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [260, 9, 10, 290, 12, 10], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [260, 12, 0, 290, 12, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [260, 9, 0, 290, 9, 10], "normal": [0, -1, 0] }
+        {
+          "kind": "plane",
+          "box": [290, 9, 0, 290, 12, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 9, 0, 260, 12, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 9, 0, 290, 12, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 9, 10, 290, 12, 10],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 12, 0, 290, 12, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 9, 0, 290, 9, 10],
+          "normal": [0, -1, 0]
+        }
       ],
       "rims": [],
       "corners": [
@@ -2302,14 +2920,46 @@
       "box": [260, 18, 0, 277, 35, 10],
       "volume": 930,
       "faces": [
-        { "kind": "plane", "box": [260, 18, 0, 260, 21, 10], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [274, 35, 0, 277, 35, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [260, 18, 10, 277, 35, 10], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [260, 18, 0, 277, 35, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [260, 18, 0, 277, 18, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [260, 21, 0, 274, 21, 10], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [277, 18, 0, 277, 35, 10], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [274, 21, 0, 274, 35, 10], "normal": [-1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [260, 18, 0, 260, 21, 10],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [274, 35, 0, 277, 35, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 18, 10, 277, 35, 10],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 18, 0, 277, 35, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 18, 0, 277, 18, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [260, 21, 0, 274, 21, 10],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [277, 18, 0, 277, 35, 10],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [274, 21, 0, 274, 35, 10],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [],
       "corners": [
@@ -2331,16 +2981,46 @@
       "box": [281, 22, 0, 293, 34, 10],
       "volume": 848.23,
       "faces": [
-        { "kind": "plane", "box": [281, 22, 0, 293, 34, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [281, 22, 10, 293, 34, 10], "normal": [0, 0, 1] },
-        { "kind": "cylinder", "radius": 6, "box": [281, 22, 0, 293, 34, 10], "axis": [0, 0, 1] },
-        { "kind": "cylinder", "radius": 3, "box": [284, 25, 0, 290, 31, 10], "axis": [0, 0, -1] }
+        {
+          "kind": "plane",
+          "box": [281, 22, 0, 293, 34, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [281, 22, 10, 293, 34, 10],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 6,
+          "box": [281, 22, 0, 293, 34, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 3,
+          "box": [284, 25, 0, 290, 31, 10],
+          "axis": [0, 0, -1]
+        }
       ],
       "rims": [
-        { "box": [281, 22, 0, 293, 34, 0], "axis": [0, 0, 1] },
-        { "box": [284, 25, 0, 290, 31, 0], "axis": [0, 0, 1] },
-        { "box": [281, 22, 10, 293, 34, 10], "axis": [0, 0, 1] },
-        { "box": [284, 25, 10, 290, 31, 10], "axis": [0, 0, 1] }
+        {
+          "box": [281, 22, 0, 293, 34, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [284, 25, 0, 290, 31, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [281, 22, 10, 293, 34, 10],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [284, 25, 10, 290, 31, 10],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": []
     },
@@ -2378,7 +3058,11 @@
           "box": [324.5161, 12.6949, 0, 324.9879, 14.1753, 6.35],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [311.5, 17, 0, 321.6334, 17, 6.35], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [311.5, 17, 0, 321.6334, 17, 6.35],
+          "normal": [0, 1, 0]
+        },
         {
           "kind": "plane",
           "box": [321.8331, 1.1118, 0, 324.9368, 12.6949, 6.35],
@@ -2390,24 +3074,76 @@
           "box": [322.9544, 14.1753, 0, 324.5161, 16.2105, 6.35],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [311.5, 0, 0, 320.3842, 0, 6.35], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [310, 0, 0, 324.9879, 17, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [310, 0, 6.35, 324.9879, 17, 6.35], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [310, 1.5, 0, 310, 15.5, 6.35], "normal": [-1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [311.5, 0, 0, 320.3842, 0, 6.35],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [310, 0, 0, 324.9879, 17, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [310, 0, 6.35, 324.9879, 17, 6.35],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [310, 1.5, 0, 310, 15.5, 6.35],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [310, 0, 0, 311.5, 1.5, 0], "axis": [0, 0, 1] },
-        { "box": [310, 0, 6.35, 311.5, 1.5, 6.35], "axis": [0, 0, 1] },
-        { "box": [320.3842, 0, 0, 321.8331, 1.1118, 0], "axis": [0, 0, 1] },
-        { "box": [320.3842, 0, 6.35, 321.8331, 1.1118, 6.35], "axis": [0, 0, 1] },
-        { "box": [310, 15.5, 0, 311.5, 17, 0], "axis": [0, 0, 1] },
-        { "box": [310, 15.5, 6.35, 311.5, 17, 6.35], "axis": [0, 0, 1] },
-        { "box": [321.6334, 16.2105, 0, 322.9544, 17, 0], "axis": [0, 0, 1] },
-        { "box": [321.6334, 16.2105, 6.35, 322.9544, 17, 6.35], "axis": [0, 0, 1] },
-        { "box": [324.5161, 12.6949, 0, 324.9879, 14.1753, 0], "axis": [0, 0, 1] },
-        { "box": [324.5161, 12.6949, 6.35, 324.9879, 14.1753, 6.35], "axis": [0, 0, 1] },
-        { "box": [322.9544, 14.1753, 0, 324.5161, 16.2105, 0], "axis": [0, 0, 1] },
-        { "box": [322.9544, 14.1753, 6.35, 324.5161, 16.2105, 6.35], "axis": [0, 0, 1] }
+        {
+          "box": [310, 0, 0, 311.5, 1.5, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [310, 0, 6.35, 311.5, 1.5, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [320.3842, 0, 0, 321.8331, 1.1118, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [320.3842, 0, 6.35, 321.8331, 1.1118, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [310, 15.5, 0, 311.5, 17, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [310, 15.5, 6.35, 311.5, 17, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [321.6334, 16.2105, 0, 322.9544, 17, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [321.6334, 16.2105, 6.35, 322.9544, 17, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [324.5161, 12.6949, 0, 324.9879, 14.1753, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [324.5161, 12.6949, 6.35, 324.9879, 14.1753, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [322.9544, 14.1753, 0, 324.5161, 16.2105, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [322.9544, 14.1753, 6.35, 324.5161, 16.2105, 6.35],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [311.5, 0, 0],
@@ -2472,7 +3208,11 @@
           "box": [336.4689, 15.2933, 0, 338.4476, 15.9108, 6.35],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [345.6904, 17, 0, 368.5, 17, 6.35], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [345.6904, 17, 0, 368.5, 17, 6.35],
+          "normal": [0, 1, 0]
+        },
         {
           "kind": "plane",
           "box": [328.2528, 1.8882, 0, 330.7323, 11.142, 6.35],
@@ -2490,28 +3230,92 @@
           "box": [338.4476, 15, 0, 344.608, 16.5385, 6.35],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [329.7017, 0, 0, 368.5, 0, 6.35], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [328.2017, 0, 0, 370, 17, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [328.2017, 0, 6.35, 370, 17, 6.35], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [370, 1.5, 0, 370, 15.5, 6.35], "normal": [1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [329.7017, 0, 0, 368.5, 0, 6.35],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [328.2017, 0, 0, 370, 17, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [328.2017, 0, 6.35, 370, 17, 6.35],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [370, 1.5, 0, 370, 15.5, 6.35],
+          "normal": [1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [368.5, 0, 0, 370, 1.5, 0], "axis": [0, 0, 1] },
-        { "box": [368.5, 0, 6.35, 370, 1.5, 6.35], "axis": [0, 0, 1] },
-        { "box": [328.2017, 0, 0, 329.7017, 1.8882, 0], "axis": [0, 0, 1] },
-        { "box": [328.2017, 0, 6.35, 329.7017, 1.8882, 6.35], "axis": [0, 0, 1] },
-        { "box": [368.5, 15.5, 0, 370, 17, 0], "axis": [0, 0, 1] },
-        { "box": [368.5, 15.5, 6.35, 370, 17, 6.35], "axis": [0, 0, 1] },
-        { "box": [344.608, 16.5385, 0, 345.6904, 17, 0], "axis": [0, 0, 1] },
-        { "box": [344.608, 16.5385, 6.35, 345.6904, 17, 6.35], "axis": [0, 0, 1] },
-        { "box": [330.7323, 11.142, 0, 331.8368, 12.2137, 0], "axis": [0, 0, 1] },
-        { "box": [330.7323, 11.142, 6.35, 331.8368, 12.2137, 6.35], "axis": [0, 0, 1] },
-        { "box": [336.4689, 15.2933, 0, 338.4476, 15.9108, 0], "axis": [0, 0, 1] },
-        { "box": [336.4689, 15.2933, 6.35, 338.4476, 15.9108, 6.35], "axis": [0, 0, 1] },
-        { "box": [331.8368, 12.2137, 0, 336.4689, 15.2933, 0], "axis": [0, 0, 1] },
-        { "box": [338.4476, 15, 0, 344.608, 16.5385, 0], "axis": [0, 0, 1] },
-        { "box": [331.8368, 12.2137, 6.35, 336.4689, 15.2933, 6.35], "axis": [0, 0, 1] },
-        { "box": [338.4476, 15, 6.35, 344.608, 16.5385, 6.35], "axis": [0, 0, 1] }
+        {
+          "box": [368.5, 0, 0, 370, 1.5, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [368.5, 0, 6.35, 370, 1.5, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [328.2017, 0, 0, 329.7017, 1.8882, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [328.2017, 0, 6.35, 329.7017, 1.8882, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [368.5, 15.5, 0, 370, 17, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [368.5, 15.5, 6.35, 370, 17, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [344.608, 16.5385, 0, 345.6904, 17, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [344.608, 16.5385, 6.35, 345.6904, 17, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [330.7323, 11.142, 0, 331.8368, 12.2137, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [330.7323, 11.142, 6.35, 331.8368, 12.2137, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [336.4689, 15.2933, 0, 338.4476, 15.9108, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [336.4689, 15.2933, 6.35, 338.4476, 15.9108, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [331.8368, 12.2137, 0, 336.4689, 15.2933, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [338.4476, 15, 0, 344.608, 16.5385, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [331.8368, 12.2137, 6.35, 336.4689, 15.2933, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [338.4476, 15, 6.35, 344.608, 16.5385, 6.35],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [368.5, 0, 0],
@@ -2580,7 +3384,11 @@
           "box": [336.4689, 24.0892, 0, 338.4476, 24.7067, 6.35],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [345.6904, 23, 0, 368.5, 23, 6.35], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [345.6904, 23, 0, 368.5, 23, 6.35],
+          "normal": [0, -1, 0]
+        },
         {
           "kind": "plane",
           "box": [335.0632, 27.3051, 0, 338.1669, 38.8882, 6.35],
@@ -2598,28 +3406,92 @@
           "box": [338.4476, 23.4615, 0, 344.608, 25, 6.35],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [335.0121, 23, 0, 370, 40, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [335.0121, 23, 6.35, 370, 40, 6.35], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [370, 24.5, 0, 370, 38.5, 6.35], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [339.6158, 40, 0, 368.5, 40, 6.35], "normal": [0, 1, 0] }
+        {
+          "kind": "plane",
+          "box": [335.0121, 23, 0, 370, 40, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [335.0121, 23, 6.35, 370, 40, 6.35],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [370, 24.5, 0, 370, 38.5, 6.35],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [339.6158, 40, 0, 368.5, 40, 6.35],
+          "normal": [0, 1, 0]
+        }
       ],
       "rims": [
-        { "box": [368.5, 38.5, 0, 370, 40, 0], "axis": [0, 0, 1] },
-        { "box": [368.5, 38.5, 6.35, 370, 40, 6.35], "axis": [0, 0, 1] },
-        { "box": [368.5, 23, 0, 370, 24.5, 0], "axis": [0, 0, 1] },
-        { "box": [368.5, 23, 6.35, 370, 24.5, 6.35], "axis": [0, 0, 1] },
-        { "box": [338.1669, 38.8882, 0, 339.6158, 40, 0], "axis": [0, 0, 1] },
-        { "box": [338.1669, 38.8882, 6.35, 339.6158, 40, 6.35], "axis": [0, 0, 1] },
-        { "box": [344.608, 23, 0, 345.6904, 23.4615, 0], "axis": [0, 0, 1] },
-        { "box": [344.608, 23, 6.35, 345.6904, 23.4615, 6.35], "axis": [0, 0, 1] },
-        { "box": [335.0121, 25.8247, 0, 335.4839, 27.3051, 0], "axis": [0, 0, 1] },
-        { "box": [335.0121, 25.8247, 6.35, 335.4839, 27.3051, 6.35], "axis": [0, 0, 1] },
-        { "box": [336.4689, 24.0892, 0, 338.4476, 24.7067, 0], "axis": [0, 0, 1] },
-        { "box": [336.4689, 24.0892, 6.35, 338.4476, 24.7067, 6.35], "axis": [0, 0, 1] },
-        { "box": [335.4839, 24.7067, 0, 336.4689, 25.8247, 0], "axis": [0, 0, 1] },
-        { "box": [338.4476, 23.4615, 0, 344.608, 25, 0], "axis": [0, 0, 1] },
-        { "box": [335.4839, 24.7067, 6.35, 336.4689, 25.8247, 6.35], "axis": [0, 0, 1] },
-        { "box": [338.4476, 23.4615, 6.35, 344.608, 25, 6.35], "axis": [0, 0, 1] }
+        {
+          "box": [368.5, 38.5, 0, 370, 40, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [368.5, 38.5, 6.35, 370, 40, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [368.5, 23, 0, 370, 24.5, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [368.5, 23, 6.35, 370, 24.5, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [338.1669, 38.8882, 0, 339.6158, 40, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [338.1669, 38.8882, 6.35, 339.6158, 40, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [344.608, 23, 0, 345.6904, 23.4615, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [344.608, 23, 6.35, 345.6904, 23.4615, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [335.0121, 25.8247, 0, 335.4839, 27.3051, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [335.0121, 25.8247, 6.35, 335.4839, 27.3051, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [336.4689, 24.0892, 0, 338.4476, 24.7067, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [336.4689, 24.0892, 6.35, 338.4476, 24.7067, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [335.4839, 24.7067, 0, 336.4689, 25.8247, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [338.4476, 23.4615, 0, 344.608, 25, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [335.4839, 24.7067, 6.35, 336.4689, 25.8247, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [338.4476, 23.4615, 6.35, 344.608, 25, 6.35],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [370, 38.5, 0],
@@ -2682,7 +3554,11 @@
           "box": [328.1632, 27.7863, 0, 329.2677, 28.858, 6.35],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [311.5, 23, 0, 321.6334, 23, 6.35], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [311.5, 23, 0, 321.6334, 23, 6.35],
+          "normal": [0, -1, 0]
+        },
         {
           "kind": "plane",
           "box": [329.2677, 28.858, 0, 331.7472, 38.1118, 6.35],
@@ -2694,24 +3570,76 @@
           "box": [322.9544, 23.7895, 0, 328.1632, 27.7863, 6.35],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [310, 23, 0, 331.7983, 40, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [310, 23, 6.35, 331.7983, 40, 6.35], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [311.5, 40, 0, 330.2983, 40, 6.35], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [310, 24.5, 0, 310, 38.5, 6.35], "normal": [-1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [310, 23, 0, 331.7983, 40, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [310, 23, 6.35, 331.7983, 40, 6.35],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [311.5, 40, 0, 330.2983, 40, 6.35],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [310, 24.5, 0, 310, 38.5, 6.35],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [310, 38.5, 0, 311.5, 40, 0], "axis": [0, 0, 1] },
-        { "box": [310, 38.5, 6.35, 311.5, 40, 6.35], "axis": [0, 0, 1] },
-        { "box": [330.2983, 38.1118, 0, 331.7983, 40, 0], "axis": [0, 0, 1] },
-        { "box": [330.2983, 38.1118, 6.35, 331.7983, 40, 6.35], "axis": [0, 0, 1] },
-        { "box": [310, 23, 0, 311.5, 24.5, 0], "axis": [0, 0, 1] },
-        { "box": [310, 23, 6.35, 311.5, 24.5, 6.35], "axis": [0, 0, 1] },
-        { "box": [321.6334, 23, 0, 322.9544, 23.7895, 0], "axis": [0, 0, 1] },
-        { "box": [321.6334, 23, 6.35, 322.9544, 23.7895, 6.35], "axis": [0, 0, 1] },
-        { "box": [328.1632, 27.7863, 0, 329.2677, 28.858, 0], "axis": [0, 0, 1] },
-        { "box": [328.1632, 27.7863, 6.35, 329.2677, 28.858, 6.35], "axis": [0, 0, 1] },
-        { "box": [322.9544, 23.7895, 0, 328.1632, 27.7863, 0], "axis": [0, 0, 1] },
-        { "box": [322.9544, 23.7895, 6.35, 328.1632, 27.7863, 6.35], "axis": [0, 0, 1] }
+        {
+          "box": [310, 38.5, 0, 311.5, 40, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [310, 38.5, 6.35, 311.5, 40, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [330.2983, 38.1118, 0, 331.7983, 40, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [330.2983, 38.1118, 6.35, 331.7983, 40, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [310, 23, 0, 311.5, 24.5, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [310, 23, 6.35, 311.5, 24.5, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [321.6334, 23, 0, 322.9544, 23.7895, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [321.6334, 23, 6.35, 322.9544, 23.7895, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [328.1632, 27.7863, 0, 329.2677, 28.858, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [328.1632, 27.7863, 6.35, 329.2677, 28.858, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [322.9544, 23.7895, 0, 328.1632, 27.7863, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [322.9544, 23.7895, 6.35, 328.1632, 27.7863, 6.35],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [311.5, 40, 0],
@@ -2740,14 +3668,46 @@
       "box": [390, 0, 0, 420, 23, 6],
       "volume": 3960,
       "faces": [
-        { "kind": "plane", "box": [390, 0, 0, 420, 0, 6], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [390, 0, 0, 420, 23, 0], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [390, 0, 6, 420, 23, 6], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [420, 0, 0, 420, 20, 6], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [410, 20, 0, 420, 20, 6], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [410, 20, 0, 410, 23, 6], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [390, 23, 0, 410, 23, 6], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [390, 0, 0, 390, 23, 6], "normal": [-1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [390, 0, 0, 420, 0, 6],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [390, 0, 0, 420, 23, 0],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [390, 0, 6, 420, 23, 6],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [420, 0, 0, 420, 20, 6],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [410, 20, 0, 420, 20, 6],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [410, 20, 0, 410, 23, 6],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [390, 23, 0, 410, 23, 6],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [390, 0, 0, 390, 23, 6],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [],
       "corners": [
@@ -2769,14 +3729,46 @@
       "box": [140, -40, -10, 190, 0, 0],
       "volume": 17931.8585,
       "faces": [
-        { "kind": "plane", "box": [140, 0, -10, 190, 0, 0], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [190, -40, -10, 190, 0, 0], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [140, -40, -10, 190, -40, 0], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [140, -40, -10, 140, 0, 0], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [150, -10, -10, 160, -10, 0], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [160, -20, -10, 160, -10, 0], "normal": [-1, 0, 0] },
-        { "kind": "plane", "box": [150, -20, -10, 160, -20, 0], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [150, -20, -10, 150, -10, 0], "normal": [1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [140, 0, -10, 190, 0, 0],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [190, -40, -10, 190, 0, 0],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [140, -40, -10, 190, -40, 0],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [140, -40, -10, 140, 0, 0],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [150, -10, -10, 160, -10, 0],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [160, -20, -10, 160, -10, 0],
+          "normal": [-1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [150, -20, -10, 160, -20, 0],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [150, -20, -10, 150, -10, 0],
+          "normal": [1, 0, 0]
+        },
         {
           "kind": "cylinder",
           "radius": 5,
@@ -2789,14 +3781,34 @@
           "box": [162, -33, -10, 168, -27, 0],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [140, -40, 0, 190, 0, 0], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [140, -40, -10, 190, 0, -10], "normal": [0, 0, -1] }
+        {
+          "kind": "plane",
+          "box": [140, -40, 0, 190, 0, 0],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [140, -40, -10, 190, 0, -10],
+          "normal": [0, 0, -1]
+        }
       ],
       "rims": [
-        { "box": [170, -25, 0, 180, -15, 0], "axis": [0, 0, -1] },
-        { "box": [170, -25, -10, 180, -15, -10], "axis": [0, 0, -1] },
-        { "box": [162, -33, 0, 168, -27, 0], "axis": [0, 0, -1] },
-        { "box": [162, -33, -10, 168, -27, -10], "axis": [0, 0, 1] }
+        {
+          "box": [170, -25, 0, 180, -15, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [170, -25, -10, 180, -15, -10],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [162, -33, 0, 168, -27, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [162, -33, -10, 168, -27, -10],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": [
         [140, 0, 0],
@@ -2851,7 +3863,11 @@
           "box": [324.5161, -14.1753, -6.35, 324.9879, -12.6949, 0],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [311.5, -17, -6.35, 321.6334, -17, 0], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [311.5, -17, -6.35, 321.6334, -17, 0],
+          "normal": [0, -1, 0]
+        },
         {
           "kind": "plane",
           "box": [321.8331, -12.6949, -6.35, 324.9368, -1.1118, 0],
@@ -2863,24 +3879,76 @@
           "box": [322.9544, -16.2105, -6.35, 324.5161, -14.1753, 0],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [311.5, 0, -6.35, 320.3842, 0, 0], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [310, -17, 0, 324.9879, 0, 0], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [310, -17, -6.35, 324.9879, 0, -6.35], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [310, -15.5, -6.35, 310, -1.5, 0], "normal": [-1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [311.5, 0, -6.35, 320.3842, 0, 0],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [310, -17, 0, 324.9879, 0, 0],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [310, -17, -6.35, 324.9879, 0, -6.35],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [310, -15.5, -6.35, 310, -1.5, 0],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [310, -1.5, 0, 311.5, 0, 0], "axis": [0, 0, -1] },
-        { "box": [310, -1.5, -6.35, 311.5, 0, -6.35], "axis": [0, 0, -1] },
-        { "box": [320.3842, -1.1118, 0, 321.8331, 0, 0], "axis": [0, 0, -1] },
-        { "box": [320.3842, -1.1118, -6.35, 321.8331, 0, -6.35], "axis": [0, 0, -1] },
-        { "box": [310, -17, 0, 311.5, -15.5, 0], "axis": [0, 0, -1] },
-        { "box": [310, -17, -6.35, 311.5, -15.5, -6.35], "axis": [0, 0, -1] },
-        { "box": [321.6334, -17, 0, 322.9544, -16.2105, 0], "axis": [0, 0, -1] },
-        { "box": [321.6334, -17, -6.35, 322.9544, -16.2105, -6.35], "axis": [0, 0, -1] },
-        { "box": [324.5161, -14.1753, 0, 324.9879, -12.6949, 0], "axis": [0, 0, -1] },
-        { "box": [324.5161, -14.1753, -6.35, 324.9879, -12.6949, -6.35], "axis": [0, 0, -1] },
-        { "box": [322.9544, -16.2105, 0, 324.5161, -14.1753, 0], "axis": [0, 0, -1] },
-        { "box": [322.9544, -16.2105, -6.35, 324.5161, -14.1753, -6.35], "axis": [0, 0, -1] }
+        {
+          "box": [310, -1.5, 0, 311.5, 0, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [310, -1.5, -6.35, 311.5, 0, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [320.3842, -1.1118, 0, 321.8331, 0, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [320.3842, -1.1118, -6.35, 321.8331, 0, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [310, -17, 0, 311.5, -15.5, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [310, -17, -6.35, 311.5, -15.5, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [321.6334, -17, 0, 322.9544, -16.2105, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [321.6334, -17, -6.35, 322.9544, -16.2105, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [324.5161, -14.1753, 0, 324.9879, -12.6949, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [324.5161, -14.1753, -6.35, 324.9879, -12.6949, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [322.9544, -16.2105, 0, 324.5161, -14.1753, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [322.9544, -16.2105, -6.35, 324.5161, -14.1753, -6.35],
+          "axis": [0, 0, -1]
+        }
       ],
       "corners": [
         [311.5, 0, 0],
@@ -2945,7 +4013,11 @@
           "box": [336.4689, -15.9108, -6.35, 338.4476, -15.2933, 0],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [345.6904, -17, -6.35, 368.5, -17, 0], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [345.6904, -17, -6.35, 368.5, -17, 0],
+          "normal": [0, -1, 0]
+        },
         {
           "kind": "plane",
           "box": [328.2528, -11.142, -6.35, 330.7323, -1.8882, 0],
@@ -2963,28 +4035,92 @@
           "box": [338.4476, -16.5385, -6.35, 344.608, -15, 0],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [329.7017, 0, -6.35, 368.5, 0, 0], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [328.2017, -17, 0, 370, 0, 0], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [328.2017, -17, -6.35, 370, 0, -6.35], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [370, -15.5, -6.35, 370, -1.5, 0], "normal": [1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [329.7017, 0, -6.35, 368.5, 0, 0],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [328.2017, -17, 0, 370, 0, 0],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [328.2017, -17, -6.35, 370, 0, -6.35],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [370, -15.5, -6.35, 370, -1.5, 0],
+          "normal": [1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [368.5, -1.5, 0, 370, 0, 0], "axis": [0, 0, -1] },
-        { "box": [368.5, -1.5, -6.35, 370, 0, -6.35], "axis": [0, 0, -1] },
-        { "box": [328.2017, -1.8882, 0, 329.7017, 0, 0], "axis": [0, 0, -1] },
-        { "box": [328.2017, -1.8882, -6.35, 329.7017, 0, -6.35], "axis": [0, 0, -1] },
-        { "box": [368.5, -17, 0, 370, -15.5, 0], "axis": [0, 0, -1] },
-        { "box": [368.5, -17, -6.35, 370, -15.5, -6.35], "axis": [0, 0, -1] },
-        { "box": [344.608, -17, 0, 345.6904, -16.5385, 0], "axis": [0, 0, -1] },
-        { "box": [344.608, -17, -6.35, 345.6904, -16.5385, -6.35], "axis": [0, 0, -1] },
-        { "box": [330.7323, -12.2137, 0, 331.8368, -11.142, 0], "axis": [0, 0, -1] },
-        { "box": [330.7323, -12.2137, -6.35, 331.8368, -11.142, -6.35], "axis": [0, 0, -1] },
-        { "box": [336.4689, -15.9108, 0, 338.4476, -15.2933, 0], "axis": [0, 0, -1] },
-        { "box": [336.4689, -15.9108, -6.35, 338.4476, -15.2933, -6.35], "axis": [0, 0, -1] },
-        { "box": [331.8368, -15.2933, 0, 336.4689, -12.2137, 0], "axis": [0, 0, -1] },
-        { "box": [338.4476, -16.5385, 0, 344.608, -15, 0], "axis": [0, 0, -1] },
-        { "box": [331.8368, -15.2933, -6.35, 336.4689, -12.2137, -6.35], "axis": [0, 0, -1] },
-        { "box": [338.4476, -16.5385, -6.35, 344.608, -15, -6.35], "axis": [0, 0, -1] }
+        {
+          "box": [368.5, -1.5, 0, 370, 0, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [368.5, -1.5, -6.35, 370, 0, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [328.2017, -1.8882, 0, 329.7017, 0, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [328.2017, -1.8882, -6.35, 329.7017, 0, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [368.5, -17, 0, 370, -15.5, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [368.5, -17, -6.35, 370, -15.5, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [344.608, -17, 0, 345.6904, -16.5385, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [344.608, -17, -6.35, 345.6904, -16.5385, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [330.7323, -12.2137, 0, 331.8368, -11.142, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [330.7323, -12.2137, -6.35, 331.8368, -11.142, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [336.4689, -15.9108, 0, 338.4476, -15.2933, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [336.4689, -15.9108, -6.35, 338.4476, -15.2933, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [331.8368, -15.2933, 0, 336.4689, -12.2137, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [338.4476, -16.5385, 0, 344.608, -15, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [331.8368, -15.2933, -6.35, 336.4689, -12.2137, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [338.4476, -16.5385, -6.35, 344.608, -15, -6.35],
+          "axis": [0, 0, -1]
+        }
       ],
       "corners": [
         [368.5, 0, 0],
@@ -3053,7 +4189,11 @@
           "box": [336.4689, -24.7067, -6.35, 338.4476, -24.0892, 0],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [345.6904, -23, -6.35, 368.5, -23, 0], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [345.6904, -23, -6.35, 368.5, -23, 0],
+          "normal": [0, 1, 0]
+        },
         {
           "kind": "plane",
           "box": [335.0632, -38.8882, -6.35, 338.1669, -27.3051, 0],
@@ -3071,28 +4211,92 @@
           "box": [338.4476, -25, -6.35, 344.608, -23.4615, 0],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [335.0121, -40, 0, 370, -23, 0], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [335.0121, -40, -6.35, 370, -23, -6.35], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [370, -38.5, -6.35, 370, -24.5, 0], "normal": [1, 0, 0] },
-        { "kind": "plane", "box": [339.6158, -40, -6.35, 368.5, -40, 0], "normal": [0, -1, 0] }
+        {
+          "kind": "plane",
+          "box": [335.0121, -40, 0, 370, -23, 0],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [335.0121, -40, -6.35, 370, -23, -6.35],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [370, -38.5, -6.35, 370, -24.5, 0],
+          "normal": [1, 0, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [339.6158, -40, -6.35, 368.5, -40, 0],
+          "normal": [0, -1, 0]
+        }
       ],
       "rims": [
-        { "box": [368.5, -40, 0, 370, -38.5, 0], "axis": [0, 0, -1] },
-        { "box": [368.5, -40, -6.35, 370, -38.5, -6.35], "axis": [0, 0, -1] },
-        { "box": [368.5, -24.5, 0, 370, -23, 0], "axis": [0, 0, -1] },
-        { "box": [368.5, -24.5, -6.35, 370, -23, -6.35], "axis": [0, 0, -1] },
-        { "box": [338.1669, -40, 0, 339.6158, -38.8882, 0], "axis": [0, 0, -1] },
-        { "box": [338.1669, -40, -6.35, 339.6158, -38.8882, -6.35], "axis": [0, 0, -1] },
-        { "box": [344.608, -23.4615, 0, 345.6904, -23, 0], "axis": [0, 0, -1] },
-        { "box": [344.608, -23.4615, -6.35, 345.6904, -23, -6.35], "axis": [0, 0, -1] },
-        { "box": [335.0121, -27.3051, 0, 335.4839, -25.8247, 0], "axis": [0, 0, -1] },
-        { "box": [335.0121, -27.3051, -6.35, 335.4839, -25.8247, -6.35], "axis": [0, 0, -1] },
-        { "box": [336.4689, -24.7067, 0, 338.4476, -24.0892, 0], "axis": [0, 0, -1] },
-        { "box": [336.4689, -24.7067, -6.35, 338.4476, -24.0892, -6.35], "axis": [0, 0, -1] },
-        { "box": [335.4839, -25.8247, 0, 336.4689, -24.7067, 0], "axis": [0, 0, -1] },
-        { "box": [338.4476, -25, 0, 344.608, -23.4615, 0], "axis": [0, 0, -1] },
-        { "box": [335.4839, -25.8247, -6.35, 336.4689, -24.7067, -6.35], "axis": [0, 0, -1] },
-        { "box": [338.4476, -25, -6.35, 344.608, -23.4615, -6.35], "axis": [0, 0, -1] }
+        {
+          "box": [368.5, -40, 0, 370, -38.5, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [368.5, -40, -6.35, 370, -38.5, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [368.5, -24.5, 0, 370, -23, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [368.5, -24.5, -6.35, 370, -23, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [338.1669, -40, 0, 339.6158, -38.8882, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [338.1669, -40, -6.35, 339.6158, -38.8882, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [344.608, -23.4615, 0, 345.6904, -23, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [344.608, -23.4615, -6.35, 345.6904, -23, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [335.0121, -27.3051, 0, 335.4839, -25.8247, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [335.0121, -27.3051, -6.35, 335.4839, -25.8247, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [336.4689, -24.7067, 0, 338.4476, -24.0892, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [336.4689, -24.7067, -6.35, 338.4476, -24.0892, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [335.4839, -25.8247, 0, 336.4689, -24.7067, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [338.4476, -25, 0, 344.608, -23.4615, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [335.4839, -25.8247, -6.35, 336.4689, -24.7067, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [338.4476, -25, -6.35, 344.608, -23.4615, -6.35],
+          "axis": [0, 0, -1]
+        }
       ],
       "corners": [
         [370, -38.5, 0],
@@ -3155,7 +4359,11 @@
           "box": [328.1632, -28.858, -6.35, 329.2677, -27.7863, 0],
           "axis": [0, 0, 1]
         },
-        { "kind": "plane", "box": [311.5, -23, -6.35, 321.6334, -23, 0], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [311.5, -23, -6.35, 321.6334, -23, 0],
+          "normal": [0, 1, 0]
+        },
         {
           "kind": "plane",
           "box": [329.2677, -38.1118, -6.35, 331.7472, -28.858, 0],
@@ -3167,24 +4375,76 @@
           "box": [322.9544, -27.7863, -6.35, 328.1632, -23.7895, 0],
           "axis": [0, 0, -1]
         },
-        { "kind": "plane", "box": [310, -40, 0, 331.7983, -23, 0], "normal": [0, 0, 1] },
-        { "kind": "plane", "box": [310, -40, -6.35, 331.7983, -23, -6.35], "normal": [0, 0, -1] },
-        { "kind": "plane", "box": [311.5, -40, -6.35, 330.2983, -40, 0], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [310, -38.5, -6.35, 310, -24.5, 0], "normal": [-1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [310, -40, 0, 331.7983, -23, 0],
+          "normal": [0, 0, 1]
+        },
+        {
+          "kind": "plane",
+          "box": [310, -40, -6.35, 331.7983, -23, -6.35],
+          "normal": [0, 0, -1]
+        },
+        {
+          "kind": "plane",
+          "box": [311.5, -40, -6.35, 330.2983, -40, 0],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [310, -38.5, -6.35, 310, -24.5, 0],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [310, -40, 0, 311.5, -38.5, 0], "axis": [0, 0, -1] },
-        { "box": [310, -40, -6.35, 311.5, -38.5, -6.35], "axis": [0, 0, -1] },
-        { "box": [330.2983, -40, 0, 331.7983, -38.1118, 0], "axis": [0, 0, -1] },
-        { "box": [330.2983, -40, -6.35, 331.7983, -38.1118, -6.35], "axis": [0, 0, -1] },
-        { "box": [310, -24.5, 0, 311.5, -23, 0], "axis": [0, 0, -1] },
-        { "box": [310, -24.5, -6.35, 311.5, -23, -6.35], "axis": [0, 0, -1] },
-        { "box": [321.6334, -23.7895, 0, 322.9544, -23, 0], "axis": [0, 0, -1] },
-        { "box": [321.6334, -23.7895, -6.35, 322.9544, -23, -6.35], "axis": [0, 0, -1] },
-        { "box": [328.1632, -28.858, 0, 329.2677, -27.7863, 0], "axis": [0, 0, -1] },
-        { "box": [328.1632, -28.858, -6.35, 329.2677, -27.7863, -6.35], "axis": [0, 0, -1] },
-        { "box": [322.9544, -27.7863, 0, 328.1632, -23.7895, 0], "axis": [0, 0, -1] },
-        { "box": [322.9544, -27.7863, -6.35, 328.1632, -23.7895, -6.35], "axis": [0, 0, -1] }
+        {
+          "box": [310, -40, 0, 311.5, -38.5, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [310, -40, -6.35, 311.5, -38.5, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [330.2983, -40, 0, 331.7983, -38.1118, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [330.2983, -40, -6.35, 331.7983, -38.1118, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [310, -24.5, 0, 311.5, -23, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [310, -24.5, -6.35, 311.5, -23, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [321.6334, -23.7895, 0, 322.9544, -23, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [321.6334, -23.7895, -6.35, 322.9544, -23, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [328.1632, -28.858, 0, 329.2677, -27.7863, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [328.1632, -28.858, -6.35, 329.2677, -27.7863, -6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [322.9544, -27.7863, 0, 328.1632, -23.7895, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "box": [322.9544, -27.7863, -6.35, 328.1632, -23.7895, -6.35],
+          "axis": [0, 0, -1]
+        }
       ],
       "corners": [
         [311.5, -40, 0],
@@ -3214,7 +4474,13 @@
     {
       "box": [260, 0, 0, 290, 0, 10],
       "volume": 0,
-      "faces": [{ "kind": "plane", "box": [260, 0, 0, 290, 0, 10], "normal": [0, -1, 0] }],
+      "faces": [
+        {
+          "kind": "plane",
+          "box": [260, 0, 0, 290, 0, 10],
+          "normal": [0, -1, 0]
+        }
+      ],
       "rims": [],
       "corners": [
         [260, 0, 0],
@@ -3226,7 +4492,13 @@
     {
       "box": [260, 10, 0, 290, 10, 10],
       "volume": 0,
-      "faces": [{ "kind": "plane", "box": [260, 10, 0, 290, 10, 10], "normal": [0, 1, 0] }],
+      "faces": [
+        {
+          "kind": "plane",
+          "box": [260, 10, 0, 290, 10, 10],
+          "normal": [0, 1, 0]
+        }
+      ],
       "rims": [],
       "corners": [
         [290, 10, 0],
@@ -3239,8 +4511,16 @@
       "box": [260, 20, 0, 275, 35, 10],
       "volume": 0,
       "faces": [
-        { "kind": "plane", "box": [260, 20, 0, 275, 20, 10], "normal": [0, -1, 0] },
-        { "kind": "plane", "box": [275, 20, 0, 275, 35, 10], "normal": [1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [260, 20, 0, 275, 20, 10],
+          "normal": [0, -1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [275, 20, 0, 275, 35, 10],
+          "normal": [1, 0, 0]
+        }
       ],
       "rims": [],
       "corners": [
@@ -3256,18 +4536,36 @@
       "box": [283, 24, 0, 291, 32, 10],
       "volume": 0,
       "faces": [
-        { "kind": "cylinder", "radius": 4, "box": [283, 24, 0, 291, 32, 10], "axis": [0, 0, 1] }
+        {
+          "kind": "cylinder",
+          "radius": 4,
+          "box": [283, 24, 0, 291, 32, 10],
+          "axis": [0, 0, 1],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [283, 24, 0, 291, 32, 0], "axis": [0, 0, 1] },
-        { "box": [283, 24, 10, 291, 32, 10], "axis": [0, 0, 1] }
+        {
+          "box": [283, 24, 0, 291, 32, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [283, 24, 10, 291, 32, 10],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": []
     },
     {
       "box": [260, 0, -12, 290, 0, 0],
       "volume": 0,
-      "faces": [{ "kind": "plane", "box": [260, 0, -12, 290, 0, 0], "normal": [0, 1, 0] }],
+      "faces": [
+        {
+          "kind": "plane",
+          "box": [260, 0, -12, 290, 0, 0],
+          "normal": [0, 1, 0]
+        }
+      ],
       "rims": [],
       "corners": [
         [260, 0, 0],
@@ -3279,7 +4577,13 @@
     {
       "box": [260, 10, -12, 290, 10, 0],
       "volume": 0,
-      "faces": [{ "kind": "plane", "box": [260, 10, -12, 290, 10, 0], "normal": [0, -1, 0] }],
+      "faces": [
+        {
+          "kind": "plane",
+          "box": [260, 10, -12, 290, 10, 0],
+          "normal": [0, -1, 0]
+        }
+      ],
       "rims": [],
       "corners": [
         [290, 10, 0],
@@ -3292,8 +4596,16 @@
       "box": [260, 20, -12, 275, 35, 0],
       "volume": 0,
       "faces": [
-        { "kind": "plane", "box": [260, 20, -12, 275, 20, 0], "normal": [0, 1, 0] },
-        { "kind": "plane", "box": [275, 20, -12, 275, 35, 0], "normal": [-1, 0, 0] }
+        {
+          "kind": "plane",
+          "box": [260, 20, -12, 275, 20, 0],
+          "normal": [0, 1, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [275, 20, -12, 275, 35, 0],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [],
       "corners": [
@@ -3309,11 +4621,23 @@
       "box": [283, 24, -12, 291, 32, 0],
       "volume": 0,
       "faces": [
-        { "kind": "cylinder", "radius": 4, "box": [283, 24, -12, 291, 32, 0], "axis": [0, 0, 1] }
+        {
+          "kind": "cylinder",
+          "radius": 4,
+          "box": [283, 24, -12, 291, 32, 0],
+          "axis": [0, 0, 1],
+          "normal": [-1, 0, 0]
+        }
       ],
       "rims": [
-        { "box": [283, 24, 0, 291, 32, 0], "axis": [0, 0, 1] },
-        { "box": [283, 24, -12, 291, 32, -12], "axis": [0, 0, 1] }
+        {
+          "box": [283, 24, 0, 291, 32, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "box": [283, 24, -12, 291, 32, -12],
+          "axis": [0, 0, 1]
+        }
       ],
       "corners": []
     }

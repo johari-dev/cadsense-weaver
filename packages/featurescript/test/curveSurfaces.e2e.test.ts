@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { formatValue } from "../src/runtime/Value.ts";
+import type { FeatureJson } from "../src/replay/FeatureList.ts";
+import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import { amount, choice, circle, feature, flag, line, written } from "./featureJson.ts";
+
+/**
+ * Sketch curves extruded into surfaces, beyond the ones Onshape answered (answers.e2e.test.ts has
+ * those): what follows from them, and what must stop.
+ *
+ * Ways this goes wrong: a surface faces the other way, so what's thickened lies on its other side; it
+ * starts or ends at another height; curves that meet become several surfaces, or ones that don't
+ * become one; a picked end is another edge; a way that isn't known passes.
+ */
+const runtime = await FeatureScriptRuntime.withGeometry();
+type Entities = NonNullable<FeatureJson["entities"]>;
+const sketch = (id: string, plane: string, entities: Entities) =>
+  feature(id, "newSketch", [written("sketchPlane", plane)], {
+    btType: "BTMSketch-151",
+    entities,
+    constraints: [],
+  });
+const TOP = 'qCreatedBy(makeId("Top"), EntityType.FACE)';
+const arc = (id: string, at: [number, number], radius: number, start: number, end: number) => ({
+  ...circle(id, at, radius),
+  btType: "BTMSketchCurveSegment-155",
+  startParam: (start * Math.PI) / 180,
+  endParam: (end * Math.PI) / 180,
+});
+const edge = (id: string) => `sketchEntityQuery(makeId("Path"), EntityType.EDGE, "${id}")`;
+const surface = (picks: readonly string[], down = false, more: FeatureJson["parameters"] = []) =>
+  feature("Wall", "extrude", [
+    choice("bodyType", "ExtendedToolBodyType", "SURFACE"),
+    choice("surfaceOperationType", "NewSurfaceOperationType", "NEW"),
+    written("surfaceEntities", ...picks),
+    choice("endBound", "BoundingType", "BLIND"),
+    flag("oppositeDirection", down),
+    amount("depth", "10 mm"),
+    ...more,
+  ]);
+const thicken = feature("Thick", "thicken", [
+  choice("operationType", "NewBodyOperationType", "NEW"),
+  written("entities", 'qCreatedBy(makeId("Wall"), EntityType.BODY)'),
+  flag("midplane", false),
+  amount("thickness1", "2 mm"),
+  flag("oppositeDirection", false),
+  amount("thickness2", "0 mm"),
+  flag("keepTools", true),
+]);
+/** The bodies of a kind, each as low x y z, high x y z in millimeters. */
+const boxes = (features: readonly FeatureJson[], bodyType: "SHEET" | "SOLID") => {
+  const run = runtime.partStudio().rebuild({ features });
+  const stopped = run.features.find(({ status }) => status !== "OK");
+  const found = [...(run.geometry?.entities.values() ?? [])].filter(
+    (entity) => entity.type === "BODY" && entity.bodyType === bodyType && !entity.sketch,
+  );
+  return {
+    why: stopped?.fault?.message ?? stopped?.statusEnum ?? "",
+    boxes: found
+      .filter(({ construction }) => !construction)
+      .map(({ shape }) => {
+        const box = new run.oc!.Bnd_Box();
+        run.oc!.BRepBndLib.AddOptimal(shape, box, false, false);
+        const at = [box.GetXMin(), box.GetYMin(), box.GetZMin()];
+        const to = [box.GetXMax(), box.GetYMax(), box.GetZMax()];
+        return [...at, ...to].map((c) => Math.round(c * 1e6) / 1e3 || 0);
+      }),
+  };
+};
+const path = (...entities: Entities) => sketch("Path", TOP, entities);
+const straight = path(line("a", [0, 0], [30, 0]));
+
+describe("surfaces extruded from curves", () => {
+  it("start where the extrude does, and go both ways", () => {
+    const both = surface([edge("a")], false, [
+      flag("hasSecondDirection", true),
+      choice("secondDirectionBound", "BoundingType", "BLIND"),
+      flag("secondDirectionOppositeDirection", true),
+      amount("secondDirectionDepth", "4 mm"),
+    ]);
+    expect(boxes([straight, both], "SHEET")).toEqual({ why: "", boxes: [[0, 0, -4, 30, 0, 10]] });
+    // Thickened to the line's right, seen against the extrude; so to its left when that's turned.
+    expect(boxes([straight, both, thicken], "SOLID").boxes).toEqual([[0, -2, -4, 30, 0, 10]]);
+    expect(boxes([straight, surface([edge("a")], true), thicken], "SOLID").boxes).toEqual([
+      [0, 0, -10, 30, 2, 0],
+    ]);
+  });
+
+  it("are one for all curves that meet, facing out of a loop", () => {
+    const slot = path(
+      line("s", [0, 0], [30, 0]),
+      arc("e", [30, 5], 5, 270, 450),
+      line("n", [30, 10], [0, 10]),
+      arc("w", [0, 5], 5, 90, 270),
+      line("x", [0, 30], [10, 30]),
+    );
+    const made = surface(["s", "e", "n", "w", "x"].map(edge));
+    expect(boxes([slot, made], "SHEET")).toEqual({
+      why: "",
+      boxes: [
+        [-5, 0, 0, 35, 10, 10],
+        [0, 30, 0, 10, 30, 10],
+      ],
+    });
+    expect(boxes([slot, made, thicken], "SOLID").boxes).toEqual([
+      [-7, -2, 0, 37, 12, 10],
+      [0, 28, 0, 10, 30, 10],
+    ]);
+  });
+
+  it("have edges for ends", () => {
+    // A second surface stands on what the first one ends with.
+    const run = runtime.partStudio().rebuild({ features: [straight, surface([edge("a")])] });
+    const module = runtime.load(
+      "surfaces/ask.fs",
+      `FeatureScript 3095;
+import(path : "onshape/std/geometry.fs", version : "3095.0");
+export const it = function(context is Context)
+{
+    const z = function(cap) { return evBox3d(context, { "topology" : qCapEntity(makeId("Wall"), cap, EntityType.EDGE), "tight" : true }).maxCorner[2] / millimeter; };
+    const count = function(q) { return size(evaluateQuery(context, q)); };
+    return [round(z(CapType.START)), round(z(CapType.END)), count(qCapEntity(makeId("Wall"), CapType.EITHER, EntityType.EDGE)), count(qNonCapEntity(makeId("Wall"), EntityType.EDGE)), count(qNonCapEntity(makeId("Wall"), EntityType.FACE))];
+};`,
+    );
+    const it = runtime.interpreter.topLevelValue(module, "it");
+    expect(formatValue(runtime.interpreter.callFunction(it, [run.context]))).toBe(
+      "[ 0 , 10 , 2 , 2 , 1 ]",
+    );
+  });
+
+  it("stop where Onshape's answer isn't known", () => {
+    const stops = (features: readonly FeatureJson[], why: RegExp) => {
+      const made = boxes(features, "SHEET");
+      expect(made.why).toMatch(why);
+      expect(made.boxes).toEqual([]);
+    };
+    const which = /Which way Onshape has this surface face/;
+    // A loop drawn clockwise, and an arc extruded down: a circle's rule and a line's disagree.
+    const clockwise = path(
+      line("a", [0, 0], [0, 20]),
+      line("b", [0, 20], [30, 0]),
+      line("c", [30, 0], [0, 0]),
+    );
+    const loop = ["a", "b", "c"].map(edge);
+    stops([clockwise, surface(loop)], which);
+    expect(boxes([clockwise, surface(loop, true)], "SHEET").why).toBe("");
+    const bow = path(arc("a", [0, 0], 10, 0, 90));
+    expect(boxes([bow, surface([edge("a")])], "SHEET").why).toBe("");
+    stops([bow, surface([edge("a")], true)], which);
+    // An edge of a region, not a curve of the sketch.
+    const region = `qFarthestAlong(qAdjacent(qSketchRegion(makeId("Path")), AdjacencyType.EDGE, EntityType.EDGE), vector(0, -1, 0))`;
+    stops([clockwise, surface([region])], which);
+    const fork = path(
+      line("a", [0, 0], [30, 0]),
+      line("b", [30, 0], [50, 0]),
+      line("c", [30, 0], [30, 20]),
+    );
+    stops([fork, surface(loop)], /More than two lines of this surface/);
+    const loose = path(line("a", [0, 0], [30, 0]), line("b", [30, 0.0001], [30, 20]));
+    stops([loose, surface(["a", "b"].map(edge))], /nearly meet/);
+    const over = path(
+      line("a", [0, 0], [40, 0]),
+      line("b", [40, 0], [40, 20]),
+      line("c", [40, 20], [20, -20]),
+    );
+    stops([over, surface(loop)], /run over each other/);
+    // Up to something, and along a direction that leans.
+    stops(
+      [straight, surface([edge("a")], false, [choice("endBound", "BoundingType", "THROUGH_ALL")])],
+      /up to something/,
+    );
+    const leaning = [
+      flag("hasExtrudeDirection", true),
+      written("extrudeDirection", 'sketchEntityQuery(makeId("Way"), EntityType.EDGE, "w")'),
+    ];
+    const way = sketch("Way", 'qCreatedBy(makeId("Front"), EntityType.FACE)', [
+      line("w", [0, 0], [10, 10]),
+    ]);
+    stops([straight, way, surface([edge("a")], false, leaning)], /at a slant/);
+    const ring = path(circle("c", [0, 0], 10));
+    stops([ring, way, surface([edge("c")], false, leaning)], /at a slant/);
+  });
+});

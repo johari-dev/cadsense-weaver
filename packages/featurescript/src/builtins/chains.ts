@@ -48,7 +48,7 @@ export const angleOf = ({ from, to, arc }: Segment) => {
 };
 
 /** Coordinates in the plane through `origin` square to `normal`. */
-export interface Flat {
+interface Flat {
   readonly normal: Vec3;
   readonly x: Vec3;
   readonly flat: (point: Vec3) => Vec2;

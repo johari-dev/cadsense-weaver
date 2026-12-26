@@ -2102,7 +2102,7 @@ describe("sketch topology", () => {
   // "<curve>.start" / "<curve>.end" (curvePattern.fs, sheetMetalHem.fs).
   // Ways this goes wrong: all curves share one wire body, so sketchEntityQuery(BODY) finds nothing;
   // endpoints carry no names, or an arc's carry its drawn order; circle centers are missing;
-  // qCreatedBy(sketch + "wireOp") finds nothing; construction curves have unflagged vertices.
+  // qCreatedBy(sketch + "wireOp") finds nothing; a construction curve's ends count as construction.
   const count = (name: string, query: string) =>
     record(name, `size(evaluateQuery(context, ${query}))`);
   const created = (type: string, op = "") =>

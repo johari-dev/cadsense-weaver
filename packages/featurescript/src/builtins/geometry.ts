@@ -380,7 +380,8 @@ function extrudeCurves(
     // Around a loop, "to the right" is outward counterclockwise. Where the two rules disagree, only a
     // circle's answer is recorded.
     const inward = first.arc?.turn === -1 || (closed && !isCounterclockwise(drawn));
-    if (!isCircle && (inward || typeof entityOf.get(first)!.sketch?.entityId !== "string"))
+    const isDrawn = typeof entityOf.get(first)!.sketch?.entityId === "string";
+    if (!isDrawn || (inward && !isCircle))
       return call.unsupported(
         "Which way Onshape has this surface face isn't known. Start with a line drawn in the sketch, or extrude the other way.",
       );
@@ -395,7 +396,6 @@ function extrudeCurves(
       maker.Add(edgeOf(oc, atStart, segment));
       return maker.Edge();
     });
-    // Drawn at the start of the extrude, the wire runs so that its faces look to its right.
     const prism = new oc.BRepPrimAPI_MakePrism(
       maker.Wire(),
       new oc.gp_Vec(...(direction.map((c) => c * (end + back)) as [number, number, number])),
@@ -412,7 +412,8 @@ function extrudeCurves(
     }
     const all = { kind: "SWEPT" as const, from: sources.map((one) => entityOf.get(one)!.id) };
     return {
-      shape: prism.Shape(),
+      // OpenCascade's faces look to the left of the wire.
+      shape: prism.Shape().Reversed(),
       bodyType: "SHEET" as const,
       createdBy: id,
       origin: (shape: Shape, type: EntityType) => (type === "BODY" ? all : origins.get(shape)),
@@ -447,6 +448,8 @@ export const GEOMETRY_BUILTINS = {
     const definition = map(call, value, "definition");
     const entities = resolve(call, model, oc, definition.getField("entities"));
     const curves = entities.filter((entity) => entity.type === "EDGE");
+    if (curves.length && curves.length < entities.length)
+      return call.unsupported("Extruding curves together with faces is not supported locally yet.");
     if (curves.length) return extrudeCurves(call, model, oc, idOf(id), definition, curves);
     const faces = entities.filter((entity) => entity.type === "FACE");
     if (faces.length === 0) return call.fail("Nothing to extrude.");

@@ -157,7 +157,7 @@ function faceSense(
     );
   const made = stateAfter(state, origin.operation);
   const whole = made && earlier(state, face.id, made);
-  if (!uncut || !whole) return null;
+  if (!uncut || whole?.bodyType !== "SOLID") return null;
   const at = cone?.apex ?? xyz(surface.Cylinder().Location());
   /** Whether the face is seen from outside, as a post's is; null when that can't be told. */
   const outside = (shape: Shape): boolean | null => {

@@ -8,6 +8,7 @@ import {
   APART,
   chainsOf,
   cross,
+  crosses,
   dot,
   edgeOf,
   flatAt,

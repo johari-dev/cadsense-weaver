@@ -130,11 +130,14 @@ export interface Origin {
 
 /**
  * Whether `id` is an edge or corner that a sketch has only from the outline of the face it's on, and
- * from none of its own curves.
+ * from none of its own curves. The face may be another sketch's region, whose edges have no id.
  */
 export function ofOutline({ entities, origins }: GeometryState, id: string): boolean {
   const [made] = origins.get(id) ?? [];
-  return made?.kind === "IMPRINT" && !made.from.some((from) => entities.get(from)?.sketch);
+  return (
+    made?.kind === "IMPRINT" &&
+    !made.from.some((from) => typeof entities.get(from)?.sketch?.entityId === "string")
+  );
 }
 
 /** Everything geometric in a context. Immutable, so rolling back a feature is keeping a reference. */
