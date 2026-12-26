@@ -1,9 +1,4 @@
-import {
-  CadMilestoneName,
-  NonNegativeInt,
-  OrchestratorMcpFailure,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { CadMilestoneName, NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
@@ -121,17 +116,14 @@ const CadEdit = Schema.Union([
         "The earliest feature that made any of the part's faces, often its first extrude.",
     }),
     number: Schema.optional(
-      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000 })).annotate({
+      Schema.Number.annotate({
         description:
           "Which one, if the feature makes several, as cad_check lists them. Default: the only one.",
       }),
     ),
-    name: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
-    color: Schema.optional(
-      Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i)).annotate({
-        description: "Such as `#6b7075`.",
-      }),
-    ),
+    // Checked by the tool, because features sent along must not be lost over a name.
+    name: Schema.optional(Schema.String),
+    color: Schema.optional(Schema.String.annotate({ description: "Such as `#6b7075`." })),
   }),
 ]);
 

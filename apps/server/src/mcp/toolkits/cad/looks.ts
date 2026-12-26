@@ -1,8 +1,15 @@
-import type { CadDraft, CadOperation, CadPartLook, ThreadId } from "@t3tools/contracts";
+import {
+  type CadDraft,
+  type CadLocalError,
+  type CadOperation,
+  type CadPartLook,
+  CadRequestError,
+  OnshapeFeatureId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import { quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
-import * as Result from "effect/Result";
 
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
@@ -18,159 +25,208 @@ const look = ({ name, color }: Pick<CadPartLook, "name" | "color">) =>
 
 type Wanted = Extract<CadEdit, { readonly action: "set_part" }>;
 type Looks = NonNullable<CadDraft["partLooks"]>;
+type Bodies = ReadonlyArray<DraftBody>;
 
-/** What agents hear of names and colors that went to no part, and of the parts there are. */
-export interface NotNamed {
-  readonly notNamed: ReadonlyArray<string>;
-  readonly parts: ReadonlyArray<string>;
+/** A name or color, and the part it is for. */
+interface Meant {
+  readonly wanted: Wanted;
+  readonly madeBy: OnshapeFeatureId;
+  /** The part as it was before the edit. Null when the edit draws it. */
+  readonly was: Pick<CadPartLook, "madeBy" | "nth" | "given"> | null;
 }
-const notNamedLine = (wanted: Wanted, why: string) =>
-  `Not set for feature ${wanted.featureId}: ${[
-    ...(wanted.name === undefined ? [] : [quotedName(wanted.name)]),
-    ...(wanted.color === undefined ? [] : [wanted.color]),
-  ].join(", ")}. ${why}`;
+interface Refused {
+  readonly wanted: Wanted;
+  readonly why: string;
+}
 
-/** The looks with this one, or why nobody can say which part it is for. */
-const lookFor = (
-  looks: Looks,
-  wanted: Wanted,
-  bodies: ReadonlyArray<DraftBody>,
-  madeBy: CadPartLook["madeBy"],
-): Result.Result<Looks, string> => {
-  const { featureId, number = 1, name, color } = wanted;
-  const nth = number - 1;
-  const given = givenIn(bodies, { madeBy, nth });
-  if (given === null)
-    return Result.fail(
-      `No part is surely number ${number} of feature ${featureId}. cad_check lists the parts. A part belongs to the earliest feature that made any of its faces.`,
+const MAX_NAME = 256;
+const MAX_NUMBER = 1_000;
+const COLOR = /^#[0-9a-f]{6}$/i;
+
+/** What is wrong with it whatever the shape is, or null. */
+const flawIn = (
+  { workingFeatures }: CadDraft,
+  operations: ReadonlyArray<CadOperation>,
+  { featureId, name, color, number = 1 }: Wanted,
+) => {
+  const isThere = workingFeatures.some((one) => one.featureId === featureId);
+  const isAdded = operations.some(
+    (one) => one._tag === "add-feature" && one.feature.featureId === featureId,
+  );
+  const isDeleted = operations.some(
+    (one) => one._tag === "delete-feature" && one.featureId === featureId,
+  );
+  if (isThere && isAdded)
+    return `Feature ${featureId} is deleted and drawn again in the same call, so nobody can tell which part is meant.`;
+  if (isDeleted)
+    return `Feature ${featureId} is deleted in the same call, so it has no part to name.`;
+  if (!isThere && !isAdded) return `The draft has no feature ${featureId}.`;
+  if (name === undefined && color === undefined) return "A part needs a name, a color or both.";
+  if (name !== undefined && (name.trim() === "" || name.trim().length > MAX_NAME))
+    return `A name has 1 to ${MAX_NAME} characters.`;
+  if (color !== undefined && !COLOR.test(color)) return "A color is written like #6b7075.";
+  if (!Number.isInteger(number) || number < 1 || number > MAX_NUMBER)
+    return "A part's number is a whole one, from 1 on.";
+  return null;
+};
+
+const madeBy = (bodies: Bodies, featureId: string) =>
+  bodies.filter(({ part }) => part?.madeBy === featureId);
+
+/** The part of an existing feature that is meant, as it is in the draft now. */
+const findKnown = (wanted: Wanted, bodies: Bodies): Meant | Refused => {
+  const { featureId, number } = wanted;
+  if (bodies.length === 0)
+    return {
+      wanted,
+      why: "This computer has no shape of the draft now, so nobody can tell its parts apart. Use cad_check, which says why.",
+    };
+  const own = madeBy(bodies, featureId);
+  if (number === undefined && own.length > 1)
+    return { wanted, why: `Feature ${featureId} makes ${own.length} parts. Say which number.` };
+  const part = own.find((one) => one.part?.nth === (number ?? 1) - 1)?.part ?? null;
+  const given = part && givenIn(bodies, part);
+  if (part === null || given === null)
+    return {
+      wanted,
+      why: `No part is surely number ${number ?? 1} of feature ${featureId}. cad_check lists the parts. A part belongs to the earliest feature that made any of its faces.`,
+    };
+  return { wanted, madeBy: part.madeBy, was: { madeBy: part.madeBy, nth: part.nth, given } };
+};
+
+/** Which part of the shape after the edit is meant, null rather than a guess. */
+const findNow = ({ wanted, madeBy: maker, was }: Meant, bodies: Bodies): DraftBody | string => {
+  if (was !== null)
+    return (
+      bodyFor(was, bodies) ??
+      `Number ${was.nth + 1} of feature ${wanted.featureId} is gone, or is not surely the same part after this edit.`
     );
-  const rgb = color?.match(/[0-9a-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16));
-  const [red, green, blue] = rgb ?? [];
-  const isSame = (one: CadPartLook) => one.nth === nth && one.madeBy === madeBy;
-  const before = looks.find(isSame);
+  const own = madeBy(bodies, maker);
+  if (own.length === 0)
+    return "No part is this feature's own: a part belongs to the earliest feature that made any of its faces.";
+  // One that nobody knows the maker of can be a second one of this feature.
+  const isUnclear = bodies.some(({ part }) => part === null);
+  return own.length > 1 || isUnclear || (wanted.number ?? 1) > 1
+    ? "Nobody can tell which part is meant before you have seen their numbers."
+    : own[0]!;
+};
+
+/** The looks with this one, for a body of that shape. */
+const withLook = (
+  looks: Looks,
+  { name, color }: Wanted,
+  body: DraftBody,
+  bodies: Bodies,
+): Looks => {
+  const { part } = body;
+  const given = part && givenIn(bodies, part);
+  if (part === null || given === null) return looks;
+  const [red, green, blue] =
+    color?.match(/[0-9a-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16)) ?? [];
+  const before = looks.find((one) => one.nth === part.nth && one.madeBy === part.madeBy);
   const next = {
     // What another body was called is not for this one, also if this has its number now.
     ...(before && bodyFor(before, bodies) !== null && before),
-    madeBy,
-    nth,
+    madeBy: part.madeBy,
+    nth: part.nth,
     given,
-    ...(name !== undefined && { name }),
+    ...(name !== undefined && { name: name.trim() }),
     ...(red !== undefined &&
       green !== undefined &&
       blue !== undefined && { color: [red, green, blue] as const }),
   };
-  return Result.succeed(
-    before ? looks.map((one) => (one === before ? next : one)) : [...looks, next],
-  );
+  return before ? looks.map((one) => (one === before ? next : one)) : [...looks, next];
 };
 
-/** The names and colors in an agent's edits: those for parts that are there, and for what the edits add. */
-export const wantedLooks = (
+/** Sets what can be set on this shape, and says why not for the rest. */
+const setOn = (looks: Looks, meant: ReadonlyArray<Meant>, bodies: Bodies) => {
+  const refused: Array<Refused> = [];
+  let next = looks;
+  for (const one of meant) {
+    const body = findNow(one, bodies);
+    if (typeof body === "string") refused.push({ wanted: one.wanted, why: body });
+    else next = withLook(next, one.wanted, body, bodies);
+  }
+  return { looks: next, refused };
+};
+
+/**
+ * Which parts an agent's names and colors are for. `bodiesBefore` are what the draft made before its edits, and
+ * are only asked for when one is for a part that was there.
+ */
+export const partsMeant = Effect.fn("CadToolkit.partsMeant")(function* <R>(
+  draft: CadDraft,
   operations: ReadonlyArray<CadOperation>,
   edits: ReadonlyArray<CadEdit>,
-) => {
-  const added = new Set<string>(
-    operations.flatMap((one) => (one._tag === "add-feature" ? [one.feature.featureId] : [])),
-  );
-  const wanted = edits.flatMap((edit) => (edit.action === "set_part" ? [edit] : []));
-  return {
-    known: wanted.filter(({ featureId }) => !added.has(featureId)),
-    fresh: wanted.filter(({ featureId }) => added.has(featureId)),
-  };
-};
-
-/**
- * The looks of all parts with these, for parts that the draft made before the edits. A part that is not in
- * `bodies` gets none, as nobody could find it again later.
- */
-export const looksOfKnown = (
-  { workingFeatures, partLooks = [] }: CadDraft,
-  operations: ReadonlyArray<CadOperation>,
-  wanted: ReadonlyArray<Wanted>,
-  bodies: ReadonlyArray<DraftBody>,
-) => {
-  const refused: Array<{ readonly wanted: Wanted; readonly why: string }> = [];
-  let looks = partLooks;
-  for (const one of wanted) {
-    const { featureId } = one;
-    const madeBy = workingFeatures.find((feature) => feature.featureId === featureId)?.featureId;
-    const isDeleted = operations.some(
-      (operation) => operation._tag === "delete-feature" && operation.featureId === featureId,
-    );
-    const next = isDeleted
-      ? Result.fail(`Feature ${featureId} is deleted in the same call, so it has no part to name.`)
-      : madeBy === undefined
-        ? Result.fail(`The draft has no feature ${featureId}.`)
-        : one.name === undefined && one.color === undefined
-          ? Result.fail("A part needs a name, a color or both.")
-          : bodies.length === 0
-            ? Result.fail(
-                "This computer has no shape of the draft now, so nobody can tell its parts apart. Use cad_check, which says why.",
-              )
-            : lookFor(looks, one, bodies, madeBy);
-    if (Result.isSuccess(next)) looks = next.success;
-    else refused.push({ wanted: one, why: next.failure });
+  bodiesBefore: Effect.Effect<Bodies, never, R>,
+) {
+  const meant: Array<Meant> = [];
+  const refused: Array<Refused> = [];
+  let bodies: Bodies | null = null;
+  for (const wanted of edits.flatMap((edit) => (edit.action === "set_part" ? [edit] : []))) {
+    const why = flawIn(draft, operations, wanted);
+    if (why !== null) {
+      refused.push({ wanted, why });
+      continue;
+    }
+    const isThere = draft.workingFeatures.some((one) => one.featureId === wanted.featureId);
+    if (!isThere) {
+      meant.push({ wanted, madeBy: OnshapeFeatureId.make(wanted.featureId), was: null });
+      continue;
+    }
+    bodies ??= yield* bodiesBefore;
+    const found = findKnown(wanted, bodies);
+    if ("why" in found) refused.push(found);
+    else meant.push(found);
   }
-  return { looks, refused };
-};
+  return { meant, refused, bodies: bodies ?? [] };
+});
+
+/** All looks of the draft with these, for an edit that changes no shape. */
+export const looksWith = (
+  { partLooks = [] }: CadDraft,
+  meant: ReadonlyArray<Meant>,
+  bodies: Bodies,
+) => setOn(partLooks, meant, bodies);
+
+/** What agents hear of names and colors that went to no part. */
+export const notNamedLines = (refused: ReadonlyArray<Refused>) =>
+  refused.map(({ wanted: { featureId, name, color }, why }) => {
+    const what = [...(name === undefined ? [] : [quotedName(name)]), ...(color ? [color] : [])];
+    return `Not set for feature ${featureId}: ${what.join(", ")}. ${why}`;
+  });
 
 /**
- * The same for features that were just added, whose parts nobody has seen yet. `bodies` are those of the
- * finished rebuild. The name can only mean a part that is the only one of its feature.
+ * Sets names and colors after the edit that made `revision`, once its shape is there: only for a part that is in
+ * it. They join that edit, so one undo takes back both. The features are saved by then, whatever happens here.
  */
-const looksOfFresh = (
-  { workingFeatures, partLooks = [] }: CadDraft,
-  wanted: ReadonlyArray<Wanted>,
-  bodies: ReadonlyArray<DraftBody>,
-) => {
-  const refused: Array<{ readonly wanted: Wanted; readonly why: string }> = [];
-  let looks = partLooks;
-  for (const one of wanted) {
-    const { featureId, number = 1 } = one;
-    const madeBy = workingFeatures.find((feature) => feature.featureId === featureId)?.featureId;
-    const count = bodies.filter(({ part }) => part?.madeBy === madeBy).length;
-    // The rebuild lists a part without a number when several of a feature cannot be told apart.
-    const isUnclear = bodies.some(({ part }) => part === null);
-    const next =
-      one.name === undefined && one.color === undefined
-        ? Result.fail("A part needs a name, a color or both.")
-        : madeBy === undefined || count === 0
-          ? Result.fail(
-              "No part is this feature's own: a part belongs to the earliest feature that made any of its faces.",
-            )
-          : count > 1 || number > 1 || isUnclear
-            ? Result.fail("Nobody can tell which part is meant before you have seen their numbers.")
-            : lookFor(looks, one, bodies, madeBy);
-    if (Result.isSuccess(next)) looks = next.success;
-    else refused.push({ wanted: one, why: next.failure });
-  }
-  return { looks, refused };
-};
-
-/**
- * Names and colors what the edit that made `revision` has added, once its shape is there. It joins that edit, so
- * one undo takes back both. Nothing that goes wrong here may touch the features, which are saved.
- */
-export const nameFresh = Effect.fn("CadToolkit.nameFresh")(function* (
+export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   threadId: ThreadId,
   revision: number,
   operations: ReadonlyArray<CadOperation>,
-  wanted: ReadonlyArray<Wanted>,
+  meant: ReadonlyArray<Meant>,
   waitMs: number,
 ) {
   const mirror = yield* CadMirror.CadMirror;
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
   const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-  const none = (why: string, bodies: ReadonlyArray<DraftBody> = []) => ({
+  const none = (why: string, bodies: Bodies = []) => ({
     revision,
-    notNamed: wanted.map((one) => notNamedLine(one, why)),
+    refused: meant.map(({ wanted }): Refused => ({ wanted, why })),
     bodies,
+    looks: null,
   });
-  const changed = "The draft changed right after. Use cad_read.";
-  return yield* Effect.gen(function* () {
+  const failed = (error: CadLocalError) =>
+    none(
+      error._tag === "CadRequestError" && error.reason === "draft-changed"
+        ? "The draft changed right after. Use cad_read."
+        : error.message,
+    );
+  const ready = yield* Effect.gen(function* () {
     const result = yield* rebuilds.rebuild({ threadId });
     const draft = yield* mirror.readDraft({ threadId });
-    if (result.draftRevision !== revision || draft.revision !== revision) return none(changed);
+    if (result.draftRevision !== revision || draft.revision !== revision)
+      return yield* new CadRequestError({ reason: "draft-changed" });
     const touched = new Set(
       operations.flatMap((one) => (one._tag === "delete-feature" ? [] : [one.feature.featureId])),
     );
@@ -186,25 +242,9 @@ export const nameFresh = Effect.fn("CadToolkit.nameFresh")(function* (
         "This computer did not build the shape to its end, so its parts can still change. cad_check says why. Name it when it is built.",
       );
     const bodies = yield* drawing.bodiesAt({ threadId, draftRevision: revision });
-    const { looks, refused } = looksOfFresh(draft, wanted, bodies);
-    const notNamed = refused.map((one) => notNamedLine(one.wanted, one.why));
-    if (refused.length === wanted.length) return { revision, notNamed, bodies };
-    const saved = yield* mirror.updateDraft(
-      { threadId, revision, operations: [], partLooks: looks },
-      "agent",
-      { joinsLast: true },
-    );
-    return { revision: saved.revision, notNamed, bodies };
+    return { ...setOn(draft.partLooks ?? [], meant, bodies), revision, bodies };
   }).pipe(
-    Effect.catch((error) =>
-      Effect.succeed(
-        none(
-          error._tag === "CadRequestError" && error.reason === "draft-changed"
-            ? changed
-            : error.message,
-        ),
-      ),
-    ),
+    Effect.catch((error) => Effect.succeed(failed(error))),
     Effect.timeoutOrElse({
       duration: waitMs,
       orElse: () =>
@@ -213,17 +253,18 @@ export const nameFresh = Effect.fn("CadToolkit.nameFresh")(function* (
         ),
     }),
   );
+  const { looks, bodies, refused } = ready;
+  if (looks === null || refused.length === meant.length) return ready;
+  // Not under the time limit: once it has begun, only its end says whether the names are set.
+  return yield* mirror
+    .updateDraft({ threadId, revision, operations: [], partLooks: looks }, "agent", {
+      joinsLast: true,
+    })
+    .pipe(
+      Effect.map((saved) => ({ revision: saved.revision, refused, bodies })),
+      Effect.catch((error) => Effect.succeed(failed(error))),
+    );
 });
-
-/** For names that went to no part, with the parts there are. */
-export const notNamedOf = (
-  draft: CadDraft,
-  bodies: ReadonlyArray<DraftBody>,
-  lines: ReadonlyArray<string>,
-): Partial<NotNamed> =>
-  lines.length === 0 ? {} : { notNamed: lines, parts: partLines(draft, bodies).parts };
-export const refusedLines = (refused: ReturnType<typeof looksOfKnown>["refused"]) =>
-  refused.map(({ wanted, why }) => notNamedLine(wanted, why));
 
 /** One line for each name and color that is new in the draft. */
 export const lookLines = ({ workingFeatures, partLooks = [] }: CadDraft): ReadonlyArray<string> => {

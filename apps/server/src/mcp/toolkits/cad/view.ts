@@ -147,7 +147,7 @@ const linesFor = (
  * a sync to save its model, the shape for a rebuild, and the first picture for the browser's install.
  */
 const CALL_TIMEOUT_MS = 55_000;
-const SETTLED_BY = "46 seconds";
+const SETTLED_BY = "35 seconds";
 
 const TITLES = {
   synced: ({ manifest }) =>

@@ -3493,6 +3493,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           name: "Plate",
           given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
         } as const;
+        // The user's next message is there before the second step.
+        request.now = MessageId.make("second");
         const named = yield* mirror.updateDraft(
           { threadId, revision: drawn.revision, operations: [], partLooks: [look] },
           "agent",

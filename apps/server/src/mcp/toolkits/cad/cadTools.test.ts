@@ -136,6 +136,7 @@ const connect = Effect.fn("connect")(function* (
   let batch: CadBatch | null = null;
   /** Of the last shape that this computer made. */
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
+  let beforeCaller: Effect.Effect<void> = Effect.void;
   /** There is one more body, and nobody knows which feature made it. */
   let hasStray = false;
   const drawing: Pick<CadPlacedDrawing.CadPlacedDrawing["Service"], "bodiesAt"> = {
@@ -222,7 +223,7 @@ const connect = Effect.fn("connect")(function* (
           partStatus: () => Stream.die("unused"),
         }),
       ),
-      Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      Layer.provide(McpToolAccessTestkit.liveThreads(Effect.suspend(() => beforeCaller))),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.succeedContext(sessions)),
     ),
@@ -270,6 +271,7 @@ const connect = Effect.fn("connect")(function* (
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
     addStray: () => void (hasStray = true),
+    slowCaller: () => void (beforeCaller = TestClock.withLive(Effect.sleep("250 millis"))),
     /** The user sends something, or it gets further. */
     send: (next: CadBatch) => void (batch = next),
     history: mirror.readHistory({ threadId: mine }),
@@ -716,9 +718,129 @@ live("V6 answers in time when the shape never comes, and the features are saved 
   }),
 );
 
+/** Lets time pass for as long as `effect` takes, and gives how long that was. */
+const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const from = yield* Clock.currentTimeMillis;
+    const result = yield* Effect.raceFirst(
+      effect,
+      TestClock.adjust("250 millis").pipe(
+        Effect.andThen(TestClock.withLive(Effect.sleep("20 millis"))),
+        Effect.forever,
+      ),
+    );
+    return [result, (yield* Clock.currentTimeMillis) - from] as const;
+  });
+
+live("V9 tells of a name that is set, also when saving it takes long", () =>
+  Effect.gen(function* () {
+    const { call, copies, revision, now } = yield* emptyPart();
+    let saves = 0;
+    copies.afterAgentSaves(
+      Effect.suspend(() => ((saves += 1) === 2 ? Effect.sleep("40 seconds") : Effect.void)),
+    );
+    const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+    const [saved] = yield* timed(call("cad_edit", { revision, edits }));
+    expect(saved.notNamed).toBeUndefined();
+    expect(saved.revision).toBe((yield* now).revision);
+    expect((yield* now).partLooks).toMatchObject([{ name: "Side rail" }]);
+  }),
+);
+
+live("V10 does not take a new feature for the one whose id it has", () =>
+  Effect.gen(function* () {
+    const { call, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    yield* call("cad_check");
+    const saved = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [
+        naming("rail", "Old rail"),
+        { action: "delete", featureId: "rail" },
+        { action: "delete", featureId: "railSketch" },
+        ...adding(...blocks("rail", "Rail", [1])),
+      ],
+    });
+    expect(saved.notNamed).toEqual([expect.stringContaining("drawn again in the same call")]);
+    expect((yield* now).partLooks).toBeUndefined();
+    expect((yield* call("cad_check")).parts).toEqual(['"Rail"; part 1 of feature rail']);
+  }),
+);
+
+live("V11 names a part that was there only if it is still there after the edit", () =>
+  Effect.gen(function* () {
+    const { call, refusal, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0, 0.1]), ...blocks("lid", "Lid", [0.3])),
+    });
+    yield* call("cad_check");
+    // Without a number, it could be either of the two.
+    const either = { revision: first.revision, edits: [naming("rail", "Rail A")] };
+    expect(yield* refusal("cad_edit", either)).toContain("makes 2 parts. Say which number.");
+    const gone = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [
+        { action: "update", featureId: "rail", changes: { suppressed: true } },
+        naming("rail", "Changed name", { number: 1 }),
+        naming("lid", "Cover"),
+      ],
+    });
+    expect(gone.notNamed).toEqual([expect.stringContaining("Number 1 of feature rail is gone")]);
+    expect(gone.parts).toEqual(['"Cover"; part 1 of feature lid']);
+    expect((yield* now).partLooks).toMatchObject([{ madeBy: "lid", name: "Cover" }]);
+  }),
+);
+
+live("V12 keeps the features when a name, a color or a number cannot be one", () =>
+  Effect.gen(function* () {
+    const { call, revision, now } = yield* emptyPart();
+    const edits = [
+      ...adding(...blocks("rail", "Rail", [0]), ...blocks("lid", "Lid", [0.1])),
+      naming("rail", "x".repeat(257)),
+      { action: "set_part", featureId: "rail", color: "blue" },
+      naming("lid", "Lid plate", { number: 1.5 }),
+    ];
+    const saved = yield* call("cad_edit", { revision, edits });
+    expect(saved.notNamed).toEqual([
+      expect.stringContaining("1 to 256 characters"),
+      expect.stringContaining("written like #6b7075"),
+      expect.stringContaining("a whole one"),
+    ]);
+    expect((yield* now).workingFeatures).toHaveLength(4);
+  }),
+);
+
+live(
+  "V13 ends every call within a minute, however many there are and however slow the robot is",
+  () =>
+    Effect.gen(function* () {
+      const { call, refusal, holdRebuild, stands, revision } = yield* emptyPart();
+      stands(Effect.as(Effect.sleep("14 seconds"), null));
+      const nowhere = { revision, edits: [naming("gone", "Nothing")] };
+      const five = Array.from({ length: 5 }, () => refusal("cad_edit", nowhere));
+      const [, together] = yield* timed(Effect.all(five, { concurrency: "unbounded" }));
+      expect(together).toBeLessThan(30_000);
+      holdRebuild();
+      const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+      const [[saved, read, checked], all] = yield* timed(
+        Effect.all([call("cad_edit", { revision, edits }), call("cad_read"), call("cad_check")], {
+          concurrency: "unbounded",
+        }),
+      );
+      expect(all).toBeLessThan(60_000);
+      expect([read.revision, checked.revision]).toEqual([saved.revision, saved.revision]);
+    }),
+);
+
 live("V7 a check and a read in the same moment as the edit are of the draft after it", () =>
   Effect.gen(function* () {
-    const { call, revision } = yield* emptyPart();
+    const { call, slowCaller, revision } = yield* emptyPart();
+    // Who edits is looked up first, and a read does not wait for that.
+    slowCaller();
     const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
     const [saved, checked, read] = yield* Effect.all(
       [call("cad_edit", { revision, edits }), call("cad_check"), call("cad_read")],

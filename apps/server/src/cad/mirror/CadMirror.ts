@@ -38,6 +38,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -151,12 +152,15 @@ export class CadMirror extends Context.Service<
       author: CadDraftAuthor,
       about?: Pick<LocalCopies.About, "joinsLast">,
     ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
-    /** Runs an agent's edit that is saved in more than one step. Nobody is kept from editing meanwhile. */
+    /**
+     * Runs an agent's edit that is saved in more than one step, and lets `settled` know of it from the first
+     * moment. It keeps nobody from editing meanwhile: the revision tells one edit from another.
+     */
     readonly inSteps: <A, E, R>(
       threadId: ThreadId,
       edit: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    /** Waits for the edits that run in steps now. An agent asks for the result in the same moment. */
+    /** Waits for the edits of agents that run now. One often asks for the result in the same moment. */
     readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
     readonly readHistory: (
       input: CadThreadInput,
@@ -344,8 +348,13 @@ const make = Effect.gen(function* () {
   const copyLock = yield* KeyedLock.make<ThreadId>();
   /** Held for a whole import or sync, so an older read of main cannot land after a newer one. */
   const syncLock = yield* KeyedLock.make<ThreadId>();
-  /** Held for a whole edit of an agent. Never taken while one of the others is held. */
-  const stepsLock = yield* KeyedLock.make<ThreadId>();
+  /** The edits of agents that have not ended yet. */
+  const running = new Map<ThreadId, ReadonlyArray<Deferred.Deferred<void>>>();
+  /** The last edit of an agent, and the message it was for. A step that joins it is for the same one. */
+  const lastByAgent = new Map<
+    ThreadId,
+    { readonly revision: number; readonly messageId: MessageId | null }
+  >();
   const changes = yield* PubSub.unbounded<ThreadId>();
   const syncing = new Map<ThreadId, number>();
   const scope = yield* Effect.scope;
@@ -827,9 +836,25 @@ const make = Effect.gen(function* () {
   });
 
   const inSteps: CadMirror["Service"]["inSteps"] = (threadId, edit) =>
-    stepsLock.withLock(threadId, edit);
+    Effect.acquireUseRelease(
+      Effect.map(Deferred.make<void>(), (ended) => {
+        running.set(threadId, [...(running.get(threadId) ?? []), ended]);
+        return ended;
+      }),
+      () => edit,
+      (ended) => {
+        const others = (running.get(threadId) ?? []).filter((one) => one !== ended);
+        if (others.length > 0) running.set(threadId, others);
+        else running.delete(threadId);
+        return Deferred.succeed(ended, undefined);
+      },
+    );
   const settled: CadMirror["Service"]["settled"] = ({ threadId }) =>
-    stepsLock.withLock(threadId, Effect.void);
+    Effect.suspend(() =>
+      Effect.forEach(running.get(threadId) ?? [], (ended) => Deferred.await(ended), {
+        discard: true,
+      }),
+    );
 
   const updateDraft: CadMirror["Service"]["updateDraft"] = Effect.fn("CadMirror.updateDraft")(
     function* (
@@ -855,16 +880,23 @@ const make = Effect.gen(function* () {
           variableChanges,
           partLooks: looksOn(workingFeatures.success, partLooks ?? looksOf(copy)),
         };
+        const last = lastByAgent.get(threadId);
+        const messageId =
+          author !== "agent"
+            ? null
+            : about?.joinsLast && last?.revision === revision
+              ? last.messageId
+              : yield* asked.current(threadId);
         const request =
-          author === "agent"
-            ? yield* noteRequest(threadId, copy, next, yield* asked.current(threadId))
-            : null;
-        return yield* copies.save(threadId, copy, next, {
+          author === "agent" ? yield* noteRequest(threadId, copy, next, messageId) : null;
+        const now = yield* copies.save(threadId, copy, next, {
           author,
           history: "continue",
           request,
           ...about,
         });
+        if (author === "agent") lastByAgent.set(threadId, { revision: now, messageId });
+        return now;
       }).pipe((edit) => copyLock.withLock(threadId, edit));
       yield* announce(threadId);
       return { revision: saved };
