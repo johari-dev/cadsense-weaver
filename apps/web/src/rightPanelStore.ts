@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
@@ -311,15 +312,29 @@ const automaticUpdate = (
 
 // A side chat pane has no panel of its own, so its panel actions open in its parent's panel.
 const panelHosts = new Map<string, ScopedThreadRef>();
+const hostListeners = new Set<() => void>();
+const tellHosts = () => {
+  for (const listener of hostListeners) listener();
+};
 
 /** Routes `guest`'s panel actions to `host`'s panel until the returned cleanup runs. */
 export function hostRightPanel(guest: ScopedThreadRef, host: ScopedThreadRef): () => void {
   const guestKey = scopedThreadKey(guest);
   panelHosts.set(guestKey, host);
+  tellHosts();
   return () => {
     if (panelHosts.get(guestKey) === host) panelHosts.delete(guestKey);
+    tellHosts();
   };
 }
+
+const onHostChange = (listener: () => void) => {
+  hostListeners.add(listener);
+  return () => void hostListeners.delete(listener);
+};
+/** Whether the thread's panel actions open in a panel of its own. Not for a side chat beside its parent. */
+export const useHasOwnRightPanel = (ref: ScopedThreadRef): boolean =>
+  useSyncExternalStore(onHostChange, () => !panelHosts.has(scopedThreadKey(ref)));
 
 /** The thread whose panel shows `ref`'s panel actions, so it also owns their browser tabs. */
 export function rightPanelHostRef(ref: ScopedThreadRef): ScopedThreadRef {

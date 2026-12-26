@@ -375,6 +375,8 @@ export const makeRobot = (bracket: RobotBracket, bolts = 24, hasBracket = true) 
         id: tab,
         name,
         elementType: "PARTSTUDIO",
+        // Nobody ever changes them.
+        microversionId: tab,
       })),
     ],
     /** From now on Onshape lists the parts of this name and gives no shape for them, or gives it again. */

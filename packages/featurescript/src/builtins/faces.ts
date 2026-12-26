@@ -380,6 +380,14 @@ export const FACE_BUILTINS = {
           carry: (edge: Shape) => new oc.BRepBuilderAPI_Transform(edge, trsf, true, false).Shape(),
         }))
         .filter((change) => !sameSurface(oc, change.face, change.moved));
+      const touched = new ShapeSet<true>(oc);
+      for (const { face } of changes)
+        for (const part of [face, ...subShapes(oc, face, "EDGE")]) touched.set(part, true);
+      model.noteMovedParts(
+        [...model.geometry.entities.values()].filter(
+          (one) => one.body === body.id && one.type !== "BODY" && touched.has(one.shape),
+        ),
+      );
       if (changes.length)
         applyRebuild(call, oc, model, body, changes, id, "DIRECT_EDIT_MOVE_FACE_FAILED", {
           mergeFaces: untag(definition.getField("mergeFaces")) !== false,
