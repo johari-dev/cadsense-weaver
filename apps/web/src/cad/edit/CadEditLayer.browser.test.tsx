@@ -1156,7 +1156,10 @@ it("restores an earlier version as a step of its own", async () => {
   await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
   await panel.screen.getByRole("button", { name: "Versions" }).click();
   await expect.element(panel.screen.getByText("Synced from Onshape")).toBeVisible();
-  await expect.element(panel.screen.getByText("3 changes")).toBeVisible();
+  const changes = panel.screen.getByRole("img", { name: "3 changes" });
+  await expect.element(changes).toHaveTextContent("3");
+  changes.element().focus();
+  await expect.element(changes).toHaveAccessibleDescription("3 changes");
   await panel.screen.getByRole("button", { name: "Restore" }).last().click();
   await expect.poll(() => panel.server.features).toEqual(bracket);
   await expect.element(panel.screen.getByRole("button", { name: "Undo: 4 changes" })).toBeEnabled();
@@ -3374,7 +3377,9 @@ it("P2 restores a version with its values and its features", async () => {
   await act(() => server.save("agent", bored, [span("90 mm")]));
   await act(() => server.save("agent", bracket, []));
   await screen.getByRole("button", { name: "Versions" }).click();
-  await expect.element(screen.getByText("2 changes").first()).toBeVisible();
+  await expect
+    .element(screen.getByRole("img", { name: "2 changes" }).first())
+    .toHaveTextContent("2");
   await screen.getByRole("button", { name: "Restore" }).first().click();
   await expect.poll(() => server.values).toEqual([span("90 mm")]);
   expect(server.features).toEqual(bored);

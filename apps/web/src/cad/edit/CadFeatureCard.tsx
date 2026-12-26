@@ -529,6 +529,7 @@ function Versions(props: CardProps) {
                 ) : (
                   <Suspense fallback={<T>Loading</T>}>
                     <CadStepName
+                      compact
                       fallback={<T>Change could not be loaded</T>}
                       step={versions.step(
                         before.revision,
