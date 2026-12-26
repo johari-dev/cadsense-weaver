@@ -700,6 +700,10 @@ export const makeFakeOnshape = (
         return ok(
           ids.map((partId, index) => ({
             partId,
+            partIdentity: `identity of ${partId}`,
+            configurationId: "",
+            microversionId: pinned,
+            elementId: call.path.split("/").at(-1),
             name: `Part ${index + 1}`,
             appearance: usual,
             bodyType: "solid",

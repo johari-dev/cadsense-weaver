@@ -8407,6 +8407,91 @@ const spacersLost = {
   isComplete: true,
 };
 
+const listsParts = ({ path }: OnshapeCall) => path.startsWith("/parts/");
+
+for (const count of [1, 35]) {
+  scenario(`W1 changing a radius skips all ${count} assemblies`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      for (let i = 0; i < count; i++) onshape.addAssembly(twoSpacers);
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { state, checkedBranch, checkedAgainst } = yield* world.settled;
+      assert.deepEqual(state, READY);
+      assert.isFalse(onshape.calls.some(isAssemblyRead));
+      assert.isFalse(onshape.calls.some(isTabsRead));
+      assert.deepEqual(onshape.calls.filter(listsParts).map(({ path }) => path.split("/")[5]), [
+        checkedBranch,
+        checkedAgainst,
+      ]);
+    }),
+  );
+}
+
+scenario("W2 W4 a replacement on newer main still costs the assembly both copies", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addAssembly(twoSpacers);
+    onshape.edit(onshape.mainId, "changes a size", setValue("Fillet", "radius", "4 mm"));
+    world.change(all(remove("Boss"), addLast(extrude("new", "New", "Sketch", "5 mm"))));
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.deepEqual(state, { ...READY, assemblies: spacersLost });
+    assert.isTrue(onshape.calls.some(({ path }) => path.startsWith("/parts/") && path.includes(onshape.main().microversion)));
+  }),
+);
+
+for (const [reason, change] of [
+  ["a different identity", { partIdentity: "replacement" }],
+  ["a hidden sheet", { isHidden: true, bodyType: "sheet" }],
+  ["a configuration", { configurationId: "large" }],
+  ["an earlier version", { microversionId: "f".repeat(24) }],
+  ["a missing id", { partId: "" }],
+] as const) {
+  scenario(`W2 W3 an id with ${reason} cannot clear a loss`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly(twoSpacers);
+      onshape.interfere({
+        on: listsParts,
+        answer: ({ path }) => ({
+          status: 200,
+          body: ["Extrude/1+0", "Boss"].map((partId) => ({
+            partId,
+            partIdentity: `identity of ${partId}`,
+            bodyType: "solid",
+            configurationId: "",
+            microversionId: path.split("/")[5]!,
+            elementId: path.split("/")[7]!,
+            ...(partId === "Boss" && change),
+          })),
+        }),
+      });
+      world.change(remove("Boss"));
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, { ...READY, assemblies: spacersLost });
+    }),
+  );
+}
+
+for (const status of [200, 404]) {
+  scenario(`W3 W6 an empty main response (${status}) cannot clear an unread assembly`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly(twoSpacers);
+      onshape.interfere({
+        on: (call) => listsParts(call) && call.path.includes(onshape.main().microversion),
+        answer: { status, body: [] },
+      });
+      onshape.interfere({ on: isAssemblyRead, lose: "answer" });
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const assemblies = { lostParts: [], isComplete: false };
+      assert.deepEqual((yield* world.settled).state, { ...READY, assemblies });
+    }),
+  );
+}
+
 scenario(
   "L1 L6 L8 a part that an assembly loses is named, and can be merged all the same",
   (world) =>
@@ -8491,7 +8576,8 @@ scenario("L2 a part that comes back in main meanwhile is not blamed on this send
         ),
       ),
     });
-    world.change(setValue("Fillet", "radius", "4 mm"));
+    // An unrelated part disappears, so the assemblies need checking.
+    world.change(remove("Boss"));
     yield* world.apply;
     const { state } = yield* world.settled;
     const assemblies = { lostParts: [], isComplete: false };
@@ -10230,6 +10316,8 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
     );
     yield* world.apply;
     const ready = yield* world.settled;
+    // W5: inserting changed the version since the shape, so the warning still checks the tabs.
+    assert.isTrue(onshape.calls.some(isTabsRead));
     const nothing = { changedSinceSync: [], alsoChanged: [], maybeDifferent: [] };
     // The draft is of the Part Studio that the wheel is from, and may change it.
     const maybeDifferent = ["Spare wheel"];
@@ -10288,8 +10376,7 @@ placing("B13 without placed parts, nobody looks at the robot for them", (world) 
     const { state, plan } = yield* world.settled;
     assert.isUndefined(placedIn(state));
     assert.notProperty(plan, "placed");
-    // One for the check of lost parts, which every send has.
-    assert.strictEqual(world.onshape.calls.filter(isAssemblyRead).length, 1);
+    assert.isFalse(world.onshape.calls.some(isAssemblyRead));
   }),
 );
 
