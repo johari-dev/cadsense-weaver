@@ -73,7 +73,13 @@ import { sharedSizes, sharedValue, withValue } from "./sharedSizes";
 import { type CadSelected, cadContextRecord } from "./cadSelection";
 import { CadSizeField, doubtAbout } from "./CadSizeField";
 import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
-import { CadToolForm, TOOL_NAMES, TOOL_PROBLEMS, TOOL_PROMPTS } from "./CadToolForm";
+import {
+  CadToolForm,
+  PREVIEW_DOUBTS,
+  TOOL_NAMES,
+  TOOL_PROBLEMS,
+  TOOL_PROMPTS,
+} from "./CadToolForm";
 import {
   doubtfulSizes,
   type FeatureTool,
@@ -122,6 +128,12 @@ export interface CadEditLayerProps {
   readonly robot: CadAssembly | null;
   /** What this computer last made of the draft, whichever shape is on screen. */
   readonly built: CadLocalResult | null;
+  /** Whether this computer builds drafts at all. Then `built` follows the draft. */
+  readonly canBuild: boolean;
+  /** The newest draft there is, which can be known a moment before `draft` is here. */
+  readonly newestRevision: number;
+  /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
+  readonly onShowNow: (() => void) | null;
 }
 
 type Selection =
@@ -162,8 +174,12 @@ interface OpenTool {
   /** The last click on the model, which stays the same while a typed position moves the pick. */
   readonly click: CadEditPick | null;
   readonly problem: string | null;
+  /** The problem is a question about this revision of the draft. Enter answers it. */
+  readonly askedAt?: number | undefined;
   readonly saving: boolean;
   readonly modelVersion: string;
+  /** Where its picks come from. Null while the shape that the tool has gone to is not live yet. */
+  readonly viewer: CadEditViewer | null;
 }
 
 interface Deleting {
@@ -193,6 +209,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<OpenTool | null>(null);
+  /** This computer's shape that a tool went to in vain. The next one does not go there again. */
+  const [missed, setMissed] = useState<string | null>(null);
   const [typed, setTyped] = useState<TypedSize | null>(null);
   const [addedId, setAddedId] = useState<OnshapeFeatureId | null>(null);
   /** The model version being circled, null while the circle tool is off. */
@@ -206,17 +224,29 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
   // Measuring takes the model over, and the old pick must not become the next tool's first one.
   if (props.measuring && lastSelection?.from === "model") setSelection(null);
-  const modelVersion =
-    local === null
+  const versionOf = (shape: CadLocalResult | null) =>
+    shape === null
       ? (draft.manifest?.source.microversionId ?? "none")
-      : `this computer, ${local.draftRevision}`;
+      : `this computer, ${shape.draftRevision}`;
+  const modelVersion = versionOf(local);
   const selection =
     lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
       ? null
       : lastSelection;
-  // Closed for good, not hidden, or a form would come back later and catch what is typed elsewhere.
-  if (open !== null && (props.measuring || readOnly || open.modelVersion !== modelVersion))
+  const closeTool = () => {
     setOpen(null);
+    if (open?.viewer === null) setMissed(open.modelVersion);
+  };
+  // Closed for good, not hidden, or a form would come back later and catch what is typed elsewhere.
+  if (open !== null) {
+    const isWaiting = open.viewer === null;
+    const isGone =
+      open.modelVersion !== modelVersion ||
+      // Nothing can be added to an older one any more.
+      (isWaiting ? local?.draftRevision !== props.newestRevision : open.viewer !== viewer);
+    if (props.measuring || readOnly || isGone) closeTool();
+    else if (isWaiting && viewer !== null) setOpen({ ...open, viewer });
+  }
   const canCircle = props.toolbar && shows !== "batch" && !props.measuring;
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
   /** How many size fields have text that is not saved yet. */
@@ -227,7 +257,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   };
   // Another draft's shape keeps this layer, but a milestone's takes it away with all that is open.
   const isHeld =
-    open !== null ||
+    // Not before it is there, or one that never comes would keep the next one away.
+    (open !== null && open.viewer !== null) ||
     circling !== null ||
     (props.measuring && viewer !== null) ||
     typing > 0 ||
@@ -263,8 +294,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     wasCircling.current = circling !== null;
   }, [open, circling, selection, viewer]);
   const changeTool = (next: Partial<OpenTool>) =>
-    setOpen((last) => last && { ...last, problem: null, ...next });
-  const closeTool = () => setOpen(null);
+    setOpen((last) => last && { ...last, problem: null, askedAt: undefined, ...next });
   const problems = problemsByFeature(props.batch, draft);
   const modelFeatures =
     local === null
@@ -291,7 +321,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (local === null || "problem" in used) return used;
     const named = local.namedFaces?.find(({ faceId }) => faceId === pick.id);
     return named === undefined
-      ? { problem: "unnamed-face" }
+      ? { problem: draft.baseFeatures.length === 0 ? "unnamed-face" : "unnamed-face-but-main" }
       : pickWithTool(picking, { ...pick, named });
   };
   const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
@@ -316,6 +346,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ? gt`This tool needs a shape from Onshape. You can use it once this part has been merged there.`
       : gt`This tool needs a shape from Onshape. Choose Main in the row of shapes to use it.`;
   };
+  /**
+   * Whether the tool would work on this computer's shape too, which is not on screen. Added there, the
+   * feature is in the preview. With Onshape's id for its face, the preview stops at it.
+   */
+  const worksOnNow = (kind: FeatureToolKind, pick: CadEditPick | null, revision: number) => {
+    const { built, onShowNow } = props;
+    if (onShowNow === null || (kind !== "hole" && kind !== "extrude")) return false;
+    if (built?.stop !== null || built.draftRevision !== revision) return false;
+    const { namedFaces = [], syncedFaces = [] } = built;
+    if (pick === null) return namedFaces.length > 0;
+    // A side of the part has no name, and what the draft has pushed or cut is not there any more.
+    const picked = syncedFaces.find(({ faceId }) => faceId === pick.id);
+    return namedFaces.some(({ face, part }) => face === picked?.face && part === picked.part);
+  };
   const chooseTool = (kind: FeatureToolKind | null) => {
     const refusal = kind === null ? null : refusalOnLocal(kind);
     if (refusal !== null) return setNotice(refusal);
@@ -325,21 +369,35 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     setCircling(null);
     if (kind === null || kind === tool?.kind) return closeTool();
     const empty = startTool(kind, draft.workingFeatures);
+    const next = { id: Symbol(kind), saving: false };
+    const canUse = picked !== null && !("problem" in pickWithTool(empty, picked));
+    const modelOfNow = versionOf(props.built);
+    if (modelOfNow !== missed && worksOnNow(kind, canUse ? picked : null, props.newestRevision)) {
+      props.onShowNow?.();
+      return setOpen({
+        ...next,
+        tool: empty,
+        click: null,
+        problem: null,
+        modelVersion: modelOfNow,
+        viewer: null,
+      });
+    }
     // What was already picked is the first pick, when the tool can use it.
     const seeded = picked && pickOnShape(empty, picked);
     const isSeeded = seeded !== null && !("problem" in seeded);
     const started = isSeeded ? seeded : empty;
     setOpen({
-      id: Symbol(kind),
+      ...next,
       tool: started,
       click: isSeeded ? picked : null,
       // It was picked before the tool, and the user should not have to find out by picking it again.
       problem:
-        seeded !== null && "problem" in seeded && seeded.problem === "unnamed-face"
+        seeded !== null && "problem" in seeded && seeded.problem.startsWith("unnamed-face")
           ? m(TOOL_PROBLEMS[seeded.problem])
           : null,
-      saving: false,
       modelVersion,
+      viewer,
     });
     viewer?.select(pickedIds(started));
   };
@@ -435,7 +493,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       viewer?.select([]);
       // The picks belong to the model that is going away.
       setSelection((last) => (last?.from === "model" ? null : last));
-      setOpen(null);
       setCircling(null);
       // An unmounted layer never renders that, and a save finishing later must not see the tool open.
       latestOpen.current = null;
@@ -554,17 +611,46 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       return { operations: [] };
     });
 
+  /** Why a feature added on Onshape's shape would be missing in a preview that could have it. */
+  const doubtAboutPreview = (using: FeatureTool, latest: CadDraft) => {
+    if (local !== null || (using.kind !== "hole" && using.kind !== "extrude")) return null;
+    const { built } = props;
+    // It will be in there by the name of its face.
+    if (withSyncedName(using, latest, built) !== using) return null;
+    const id = using.pick?.id;
+    // Until the first build is done, every face may still turn out to have a name.
+    const canHaveName = built === null || built.syncedFaces?.some(({ faceId }) => faceId === id);
+    const isLate = props.canBuild && built?.draftRevision !== latest.revision;
+    const { operations, variableChanges, partLooks = [] } = latest;
+    const hasChanges = operations.length + variableChanges.length + partLooks.length > 0;
+    // On an unchanged draft only a hole is saved with that name.
+    if (isLate && canHaveName && (using.kind === "hole" || hasChanges))
+      return m(PREVIEW_DOUBTS["not-built"]);
+    return worksOnNow(using.kind, using.pick, latest.revision)
+      ? m(PREVIEW_DOUBTS["on-main"])
+      : null;
+  };
+  if (open?.askedAt !== undefined && draft.revision >= open.askedAt) {
+    // Such as when the part is built by now. The draft on screen can still be the one before.
+    const isMoot =
+      open.problem !== doubtAboutPreview(open.tool, draft) ||
+      "problem" in finishTool(open.tool, draft);
+    if (isMoot) changeTool({});
+  }
   const addFeature = async (adding: OpenTool, by: "enter" | "click") => {
-    // Enter can repeat before the button is disabled.
+    // Enter can repeat before the form shows that it is being saved.
     if (adding.saving || latestOpen.current?.saving) return;
     const doubt = doubtAbout(gt, doubtfulSizes(adding.tool));
-    // Typing clears the question, so an Enter while it is still there is the answer. A second click
+    // Typing clears a question, so an Enter while it is still there is the answer. A second click
     // is not, because a double-click comes before anyone could read the question.
-    const isAnswered = by === "enter" && adding.problem === doubt;
-    if (doubt !== null && !isAnswered) return changeTool({ problem: doubt });
+    const isAnswer = by === "enter" && adding.problem !== null;
+    // The question about the preview only comes once this one is answered.
+    const isSure = isAnswer && (adding.problem === doubt || adding.askedAt !== undefined);
+    if (doubt !== null && !isSure) return changeTool({ problem: doubt });
     latestOpen.current = { ...adding, saving: true };
     changeTool({ saving: true });
     let added: OnshapeFeatureId | null = null;
+    let askedAt: number | undefined;
     const problem = await edit(({ draft: latest }) => {
       // What it was picked on is no longer all there is, and its name can mean another face by now.
       if (local !== null && latest.revision !== local.draftRevision)
@@ -572,6 +658,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       const using = local === null ? withSyncedName(adding.tool, latest, props.built) : adding.tool;
       const finished = finishTool(using, latest);
       if ("problem" in finished) return { problem: m(TOOL_PROBLEMS[finished.problem]) };
+      const question = doubtAboutPreview(adding.tool, latest);
+      const isAnswered = isAnswer && adding.problem === question;
+      // Nobody could answer once the form is gone.
+      if (question !== null && !isAnswered && latestOpen.current?.id === adding.id) {
+        askedAt = latest.revision;
+        return { problem: question };
+      }
       const last = finished.operations.at(-1);
       if (last?._tag === "add-feature") {
         added = last.feature.featureId;
@@ -584,7 +677,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     });
     const isOpen = latestOpen.current?.id === adding.id;
     if (problem !== null) {
-      if (isOpen) return changeTool({ problem, saving: false });
+      if (isOpen) return changeTool({ problem, saving: false, askedAt });
       // The user has moved on, so the message goes where it stays visible, also in another thread.
       return root.current === null
         ? reportLost(gt`The new feature was not saved. ${{ reason: problem }}`)
@@ -970,7 +1063,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             <IconButton icon={XIcon} label={gt`Dismiss`} onClick={() => setNotice(null)} />
           </div>
         )}
-        {tool === null || lastPick(tool) !== null ? null : (
+        {tool === null || viewer === null || lastPick(tool) !== null ? null : (
           <p className="rounded-md border bg-card px-2 py-1" role="status">
             {open?.problem ?? m(TOOL_PROMPTS[tool.kind])}
           </p>

@@ -8237,5 +8237,8 @@
   "1c29588db7bc3623": "Utkastet har ändrats sedan den här formen byggdes. Försök igen när den nya är klar.",
   "41e939bc5d50f7de": "Den här datorn kunde inte bygga hela utkastet, så inget kan läggas till på dess form.",
   "0ffaf0f03ad5f732": "Den här ytan går inte att använda än. På en form från den här datorn väljer du den plana start- eller slutytan på den extrudering som delen började med.",
-  "21ce29ba6958c96a": "Den här formen har ännu ingen yta som verktyget kan använda. Här fungerar bara början eller slutet av den extrudering som en del började med."
+  "21ce29ba6958c96a": "Den här formen har ännu ingen yta som verktyget kan använda. Här fungerar bara början eller slutet av den extrudering som en del började med.",
+  "0f50ca50581eb3ce": "På Huvud kommer det här inte med i förhandsvisningen. Välj Nu för att lägga till det där, eller tryck på Retur för att lägga till det här ändå.",
+  "c97f58c893793b82": "Den här datorn har inte byggt det senaste utkastet än, så det här kommer inte med i förhandsvisningen. Vänta en stund eller tryck på Retur för att lägga till ändå.",
+  "750a20bc517cb9e4": "Den här ytan går inte att använda än på en form från den här datorn. Välj den plana start- eller slutytan på den extrudering som delen började med. Finns ytan även på Huvud väljer du Huvud, klickar på den där och väljer verktyget igen."
 }

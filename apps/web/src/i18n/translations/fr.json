@@ -8317,5 +8317,8 @@
   "1c29588db7bc3623": "Le brouillon a changé depuis la construction de cette forme. Réessayez quand la nouvelle sera là.",
   "41e939bc5d50f7de": "Cet ordinateur n'a pas pu construire tout le brouillon, donc rien ne peut être ajouté à sa forme.",
   "0ffaf0f03ad5f732": "Cette face n'est pas encore utilisable. Sur une forme de cet ordinateur, choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé.",
-  "21ce29ba6958c96a": "Cette forme n'a encore aucune face utilisable par cet outil. Seul le début ou la fin de l'extrusion par laquelle une pièce a commencé fonctionne ici."
+  "21ce29ba6958c96a": "Cette forme n'a encore aucune face utilisable par cet outil. Seul le début ou la fin de l'extrusion par laquelle une pièce a commencé fonctionne ici.",
+  "0f50ca50581eb3ce": "Sur Principal, ceci ne sera pas dans l'aperçu. Choisissez « Actuel » pour l'ajouter là, ou appuyez sur Entrée pour l'ajouter ici quand même.",
+  "c97f58c893793b82": "Cet ordinateur n'a pas encore construit le dernier brouillon, donc ceci ne sera pas dans l'aperçu. Patientez un instant ou appuyez sur Entrée pour l'ajouter quand même.",
+  "750a20bc517cb9e4": "Cette face n'est pas encore utilisable sur une forme de cet ordinateur. Choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé. Si la face est aussi sur Principal, choisissez Principal, cliquez dessus et reprenez l'outil."
 }

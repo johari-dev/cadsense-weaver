@@ -8286,5 +8286,8 @@
   "1c29588db7bc3623": "O rascunho mudou desde que esta forma foi gerada. Tente de novo quando a nova estiver pronta.",
   "41e939bc5d50f7de": "Este computador não conseguiu gerar todo o rascunho, então nada pode ser adicionado à forma dele.",
   "0ffaf0f03ad5f732": "Esta face ainda não pode ser usada. Em uma forma deste computador, escolha a face plana inicial ou final da extrusão com que a peça começou.",
-  "21ce29ba6958c96a": "Esta forma ainda não tem uma face que esta ferramenta possa usar. Aqui só funciona o início ou o fim da extrusão com que uma peça começou."
+  "21ce29ba6958c96a": "Esta forma ainda não tem uma face que esta ferramenta possa usar. Aqui só funciona o início ou o fim da extrusão com que uma peça começou.",
+  "0f50ca50581eb3ce": "Em Principal, isto não aparecerá na prévia. Escolha Agora para adicionar lá ou pressione Enter para adicionar aqui mesmo assim.",
+  "c97f58c893793b82": "Este computador ainda não gerou o rascunho mais recente, então isto não aparecerá na prévia. Aguarde um momento ou pressione Enter para adicionar mesmo assim.",
+  "750a20bc517cb9e4": "Esta face ainda não pode ser usada em uma forma deste computador. Escolha a face plana inicial ou final da extrusão com que a peça começou. Se a face também estiver em Principal, escolha Principal, clique nela lá e escolha a ferramenta de novo."
 }
