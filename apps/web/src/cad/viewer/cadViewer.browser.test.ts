@@ -5,7 +5,7 @@ import {
   type CadPart,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { commands, userEvent } from "vite-plus/test/browser";
+import { cdp, commands, userEvent } from "vite-plus/test/browser";
 
 import { createCadViewer } from "./cadViewer";
 import {
@@ -2650,6 +2650,138 @@ it("switches to another version of a model without moving the view or going blan
   // Assembled, the first cube would be here.
   expect(hueAt(viewer, 200, 150)).toBeNull();
   expect(viewer.camera()).toEqual(FRONT_CAMERA);
+});
+
+/** Two cubes, each so far from the middle, and along Y too if they are `aslant`. */
+const pair = (away: number, aslant = false): ReadonlyArray<TestPart> => [
+  { id: "one", at: [-away, aslant ? away : 0, 0], color: RED },
+  { id: "other", at: [away, aslant ? -away : 0, 0], color: GREEN },
+];
+/** Whether the middles of the cubes are in the picture. */
+const isInPicture = (viewer: CadViewer, parts: ReadonlyArray<TestPart>) =>
+  parts.every(({ at }) => {
+    const { x, y } = viewer.project(at)!;
+    return x > 0 && x < 400 && y > 0 && y < 300;
+  });
+/** The camera once nothing is on its way any more. */
+const restingCamera = (viewer: CadViewer) =>
+  until(async () => {
+    const view = await viewer.capture();
+    expect(view).not.toBeNull();
+    return view!.camera;
+  });
+/** Three versions of a part, of which only the small one fits `FRONT_CAMERA`. */
+async function openPair() {
+  const opening = await openCubes(pair(0.01));
+  await opening.viewer.load("large", cubes(pair(0.05)));
+  await opening.viewer.load("huge", cubes(pair(0.2)));
+  return opening;
+}
+
+// A part that outgrows the view. The failures (V1 to V18) are in the lane's list.
+it("V1 V3 fits a part that has outgrown the view from the same side, and no smaller one", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await viewer.show("large", "in-view");
+  const fitted = await restingCamera(viewer);
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+  expect(fitted.azimuth).toBe(FRONT_CAMERA.azimuth);
+  expect(fitted.elevation).toBe(FRONT_CAMERA.elevation);
+  await viewer.show("cubes", "in-view");
+  expect(await restingCamera(viewer)).toEqual(fitted);
+  await viewer.show("large", "in-view");
+  expect(await restingCamera(viewer)).toEqual(fitted);
+});
+
+it("V2 stays with somebody who has moved closer", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  const close = { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance / 4 };
+  await viewer.show("cubes", close);
+  await viewer.show("large", "in-view");
+  expect(await restingCamera(viewer)).toEqual(close);
+});
+
+it("V10 V11 goes by where the camera is headed", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  // From so far away that each of them is still in the picture when it comes.
+  await viewer.show("cubes", { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * 10 });
+  viewer.setView("top");
+  await viewer.show("large", "in-view");
+  await viewer.show("huge", "in-view");
+  const { elevation } = await restingCamera(viewer);
+  expect(elevation).toBeCloseTo(Math.PI / 2, 6);
+  expect(isInPicture(viewer, pair(0.2))).toBe(true);
+});
+
+it("V4 V12 does not take the part from the hand that turns it, whichever button that uses", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  const frame = window.frameElement?.getBoundingClientRect();
+  const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: (frame?.x ?? 0) + x,
+      y: (frame?.y ?? 0) + 100,
+      button: "right",
+      buttons: type === "mouseReleased" ? 0 : 2,
+      clickCount: 1,
+    });
+  await mouse("mousePressed", 100);
+  await mouse("mouseMoved", 140);
+  await until(() => expect(viewer.camera()!.azimuth).not.toBe(FRONT_CAMERA.azimuth));
+  await viewer.show("large", "in-view");
+  await mouse("mouseMoved", 150);
+  await mouse("mouseReleased", 150);
+  expect((await restingCamera(viewer)).distance).toBe(FRONT_CAMERA.distance);
+});
+
+it("V13 counts only the bodies, not an empty corner of the box around all of them", async () => {
+  using opened = open();
+  const { viewer } = opened;
+  await viewer.load("near", cubes(pair(0.04, true)));
+  await viewer.load("far", cubes(pair(0.125, true)));
+  await viewer.show("near", null);
+  const before = await restingCamera(viewer);
+  // Both cubes are in the picture, and this corner of the box is not.
+  expect(isInPicture(viewer, pair(0.04, true))).toBe(true);
+  expect(isInPicture(viewer, [{ id: "corner", at: [0.045, 0.045, 0], color: RED }])).toBe(false);
+  await viewer.show("far", "in-view");
+  expect((await restingCamera(viewer)).distance).toBeGreaterThan(before.distance);
+  expect(isInPicture(viewer, pair(0.125, true))).toBe(true);
+});
+
+it("V14 V15 V16 is not moved by a look at another version in between", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  // At a larger one, and back.
+  await viewer.show("large", "current");
+  await viewer.show("cubes", "in-view");
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  // Close to the large one, at a small one, and back.
+  await viewer.show("large", FRONT_CAMERA);
+  await viewer.show("cubes", "current");
+  await viewer.show("large", "in-view");
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  // The part has grown meanwhile.
+  await viewer.show("cubes", FRONT_CAMERA);
+  await viewer.show("huge", "current");
+  await viewer.show("large", "in-view");
+  await restingCamera(viewer);
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+});
+
+it("V17 leaves the view alone for a part that stays in view while the canvas has no size", async () => {
+  using opened = await openPair();
+  const { viewer, host } = opened;
+  await viewer.load("same", cubes(pair(0.011)));
+  host.style.height = "0";
+  await until(async () => expect(await viewer.capture()).toBeNull());
+  const shown = viewer.show("same", "in-view");
+  host.style.height = "300px";
+  await shown;
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
 });
 
 it("carries a movement on into the other version", async () => {

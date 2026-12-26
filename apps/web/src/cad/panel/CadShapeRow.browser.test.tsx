@@ -51,6 +51,7 @@ import { drawAround } from "../../../test/drawAround";
 import { act, render } from "../../../test/render";
 import { applyOperations } from "../edit/cadFeatures";
 import blockUrl from "../store/fixtures/block.cadm?url";
+import { type CadModelSlotProps, cadPanelSlots } from "./slots";
 
 // Failures these guard against: this computer's shape passes for Onshape's, or an older one for the
 // draft as it is; something is missing from a shape and nothing says so; a picture is of another
@@ -1244,6 +1245,31 @@ it("H1 a real press is held wherever the mouse goes, and ends where it is let go
   await mouse("mouseReleased", 10, 10);
   await expect.poll(app.model, SLOW).toBe("milestone");
   await expect.element(hold).toHaveAttribute("aria-pressed", "false");
+});
+
+it("V14 tells the model that it is only held, so that the view stays, and no longer than that", async () => {
+  const { Model } = cadPanelSlots;
+  const isHeld = new Map<string, boolean | undefined>();
+  using _slot = {
+    [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }),
+  };
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => {
+      isHeld.set(props.source._tag, props.isHeld);
+      return <Model {...props} />;
+    },
+  });
+  await using app = await openPanel(compared);
+  await expect.poll(app.model, SLOW).toBe("local");
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  expect(isHeld.get("milestone")).toBe(false);
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(isHeld.get("local")).toBe(true);
+  await letGo("b");
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  expect(isHeld.get("milestone")).toBe(false);
 });
 
 it("H1 H2 B lets go with the window, and is a letter wherever somebody types", async () => {

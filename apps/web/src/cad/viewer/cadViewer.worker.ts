@@ -28,6 +28,7 @@ import {
   orbit,
   pan,
   pixelsInside,
+  projectPoint,
   retarget,
   STANDARD_VIEWS,
   TAN_HALF_FOV,
@@ -120,6 +121,9 @@ let dirty = false;
 let showing: { call: number; drawn: boolean; keeps: boolean } | null = null;
 /** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
 let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
+
+/** The corners of the last model that was not only shown with "current", while one of those is. */
+let lookedAwayFrom: ReadonlyArray<Vec3> | null = null;
 
 /** A new model waiting to fit once the canvas has a size. */
 let fitFrom: { margin: FitMargin } | null = null;
@@ -274,6 +278,13 @@ function fitted(
   );
 }
 
+/** Whether all of it is in the picture, once the camera is where it is headed. */
+const isInView = (corners: ReadonlyArray<Vec3>, camera: CadCamera) =>
+  corners.every((corner) => {
+    const at = projectPoint(camera, corner, size.width, size.height);
+    return at !== null && at.x >= 0 && at.y >= 0 && at.x <= size.width && at.y <= size.height;
+  });
+
 function moveTo(camera: CadCamera, milliseconds: number) {
   if (!moving()) movedAt = null;
   goal = camera;
@@ -388,7 +399,9 @@ function focused(
   };
 }
 
-function show({ modelId, camera: asked, margin }: CadViewerCalls["show"]["input"], call: number) {
+function show(input: CadViewerCalls["show"]["input"], call: number) {
+  const { modelId, camera: asked, animate, margin } = input;
+  const keeps = asked === "current" || asked === "in-view";
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
@@ -399,8 +412,8 @@ function show({ modelId, camera: asked, margin }: CadViewerCalls["show"]["input"
   }
   // A model that was never drawn has no view to carry on from, unless it was itself carrying one on.
   const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
-  const kept = asked === "current" ? last : null;
-  const camera = asked === "current" ? null : asked;
+  const kept = keeps ? last : null;
+  const camera = keeps ? null : asked;
   showing = { call, drawn: false, keeps: kept !== null };
   if (!kept || kept !== shown) {
     goal = kept ? (replaced?.goal ?? null) : null;
@@ -426,6 +439,16 @@ function show({ modelId, camera: asked, margin }: CadViewerCalls["show"]["input"
       camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
   } else shown = { ...before, camera: camera ?? before.camera };
+  const corners = kept && (lookedAwayFrom ?? [...partCorners(kept.model.geometry, kept.explode)]);
+  lookedAwayFrom = asked === "current" ? corners : null;
+  // Not out of the hand of somebody who is turning it.
+  if (asked === "in-view" && corners && !nextView && !dragging) {
+    const headed = goal ?? shown.camera;
+    const isOutgrown =
+      isInView(corners, headed) &&
+      !isInView([...partCorners(shown.model.geometry, shown.explode)], headed);
+    if (isOutgrown) nextView = { type: "view", view: "fit", animate, margin };
+  }
   hoverPending = true;
   requestFrame();
 }

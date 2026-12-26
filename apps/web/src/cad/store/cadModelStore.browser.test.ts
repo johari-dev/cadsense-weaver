@@ -8,6 +8,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   type CadCamera,
+  type CadKeptCamera,
   type CadViewer,
   CadViewerError,
   type CadViewerFailure,
@@ -85,7 +86,10 @@ function createFakeViewer(
     drew: (name: Color) => when(() => color === name),
     loaded,
     mostLoaded: 0,
-    shows: [] as Array<{ readonly modelId: string; readonly camera: CadCamera | "current" | null }>,
+    shows: [] as Array<{
+      readonly modelId: string;
+      readonly camera: CadCamera | CadKeptCamera | null;
+    }>,
     orbit: (azimuth: number) => {
       camera = view(azimuth);
       for (const listener of settled) listener();
@@ -116,7 +120,7 @@ function createFakeViewer(
       await frame();
       const model = loaded.get(modelId);
       if (!model) throw new Error("not loaded");
-      camera = (next !== "current" ? next : blank ? null : camera) ?? view(0);
+      camera = (next !== "current" && next !== "in-view" ? next : blank ? null : camera) ?? view(0);
       blank = false;
       shown = modelId;
       color = model.color;
@@ -266,9 +270,9 @@ async function setUp(options: { readonly limit?: number } = {}) {
         ? (state.onScreen?.revision ?? null)
         : null;
   };
-  const show = (source: CadModelSource, revision: string) => {
+  const show = (source: CadModelSource, revision: string, isHeld = false) => {
     told.asked = revision;
-    opened!.show(source, revision);
+    opened!.show({ source, revision, isHeld });
   };
   return {
     told,
@@ -308,7 +312,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
       page.body.append(beside);
       const phases: Array<CadModelState["phase"]> = [];
       const model = store.open(thread(id), beside, ({ phase }) => phases.push(phase));
-      model.show(synced, "1");
+      model.show({ source: synced, revision: "1" });
       const seen = () => seenIn(beside);
       return {
         until: (phase: CadModelState["phase"]) => watchUntil(phase, phases, seen),
@@ -320,6 +324,8 @@ async function setUp(options: { readonly limit?: number } = {}) {
       };
     },
     show: (source: CadModelSource, revision = "1") => show(source, revision),
+    /** As long as a button is held. */
+    lookAt: (source: CadModelSource) => show(source, "1", true),
     /** The color of the thread's thumbnail. */
     tile: (id: string) =>
       new Promise<Color | undefined>((resolve) => {
@@ -496,10 +502,17 @@ it("switches between a thread's own model and its batch's in place", async () =>
   app.fake.orbit(3);
   app.show(batch);
   expect(await app.until("live")).toEqual(["red", "green"]);
-  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: "current" });
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: "in-view" });
   app.show(synced);
   expect(await app.until("live")).toEqual(["green", "red"]);
   expect(app.downloads).toEqual(["red", "green"]);
+  // V14: looking at it for a moment moves nothing.
+  app.lookAt(batch);
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: "current" });
+  app.show(synced);
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: "in-view" });
   // The batch was discarded while its model was on screen.
   app.show(batch);
   await app.until("live");

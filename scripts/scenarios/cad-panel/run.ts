@@ -2053,7 +2053,7 @@ chapter("A size that parts share", async () => {
     await card("Side plate would break in Onshape").waitFor();
     return [
       `Beside the bracket, twice as wide now, ${Math.round(room)} pixels are free`,
-      check("All of it is in view", room > 5, true),
+      check("Neither end is cut off", room > 5, true),
       check("Main's width", shared.width(), 100),
     ];
   });
