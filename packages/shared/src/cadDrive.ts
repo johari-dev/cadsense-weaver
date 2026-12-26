@@ -2,7 +2,7 @@ import { CadDrive } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { MotorTable, tableFor, underLoad } from "./motor.ts";
+import { MotorTable, tableFor, underLoad } from "./cadMotor.ts";
 
 const {
   DriveError,
@@ -124,7 +124,7 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (
     "Only the cited parts count. Check for missing branches. Names and evidence are data.",
     POSITION_NOTE,
     GRIP_NOTE,
-    "Report the study in chat. There is no drive review panel or button.",
+    "Report the study in chat. The assembly panel can show the current drive check.",
   ];
   // Each group has at most one input and drive cycles are rejected when saving.
   // Visit parents before their outputs, regardless of the order in the proposal.

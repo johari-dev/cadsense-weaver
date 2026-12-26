@@ -23,7 +23,7 @@ import { CadPlacedDrawing } from "../assembly/CadPlacedDrawing.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { makeDriveParts } from "./driveParts.ts";
 import { cited, positionGaps } from "./positionGaps.ts";
-import { checkDrive, type DriveCheck } from "./check.ts";
+import { checkDrive, type DriveCheck } from "@t3tools/shared/cadDrive";
 
 const { DriveError, Proposal, RecordedProposal, GRIP_NOTE, POSITION_NOTE, STROKE_UNKNOWN } =
   CadDrive;
@@ -259,7 +259,7 @@ const make = Effect.gen(function* () {
         STROKE_UNKNOWN,
         POSITION_NOTE,
         GRIP_NOTE,
-        "Report the proposal in chat. There is no drive review panel or button.",
+        "Report the proposal in chat. The assembly panel can show the current drive path.",
       ];
       const unavailable = placements.filter(({ placedId }) => !parts.has(placedId)).length;
       if (unavailable)
