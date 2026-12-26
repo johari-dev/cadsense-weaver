@@ -609,13 +609,15 @@ robotTest("R2.15 takes no version that Onshape could not have given", (world) =>
   Effect.gen(function* () {
     const { onshape, shapeReads } = world;
     const assemblies = yield* world.start;
-    onshape.tabVersions = { [PLATE]: " ", [ARM]: "" };
+    onshape.tabVersions = { [PLATE]: " ", [ARM]: "b1".repeat(12) };
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(assemblies);
     onshape.now = id("7");
     yield* assemblies.sync({ threadId });
     assert.strictEqual((yield* settled(assemblies)).name, "Robot a");
-    assert.lengthOf(shapeReads(), 5);
+    // The plate again, and not the arm, whose version is a real one.
+    assert.lengthOf(shapeReads(), 4);
+    assert.include(shapeReads().at(-1)?.path, PLATE);
   }),
 );
 
