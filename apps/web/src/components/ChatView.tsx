@@ -97,7 +97,6 @@ import {
   pendingProviderStartup,
   deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
-  limitRecoveryOwnsSnooze,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   resolveWorkflowOpening,
@@ -1043,13 +1042,6 @@ export default function ChatView(props: ChatViewProps) {
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
       : null;
-  // The recovery banner offers Wake now for a snooze it set.
-  const limitRecoveryHoldsSnooze = limitRecoveryOwnsSnooze({
-    runId: limitRecoveryRun?.runId,
-    resetAt: serverRuntime?.usageLimitResetAt,
-    recovery: activeThreadShell?.limitRecovery,
-    snoozedUntil: activeThreadShell?.snoozedUntil,
-  });
   const timelineThreadError =
     limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
       ? null
@@ -2074,7 +2066,6 @@ export default function ChatView(props: ChatViewProps) {
     workspaceCwd,
   });
   const {
-    acknowledgeActiveThreadWoke,
     attentionNow,
     workNow,
     childInputNow,
@@ -2096,8 +2087,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     activeThreadShell,
     threadDriver: lockedProvider,
-    activeLatestRun,
-    limitRecoveryHoldsSnooze,
     serverConfig,
     runtimeMode,
     isWorking,
@@ -2218,7 +2207,6 @@ export default function ChatView(props: ChatViewProps) {
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
-          snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
@@ -2540,7 +2528,6 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
     setKeepFullHistory,
     anchorNewTurn,
-    acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
@@ -3378,7 +3365,7 @@ export default function ChatView(props: ChatViewProps) {
     </div>
   );
   return (
-    <FileMetadataThreadProvider threadRef={activeThreadRef} cwd={workspaceCwd ?? undefined}>
+    <FileMetadataThreadProvider threadRef={routeThreadDetailRef} cwd={workspaceCwd ?? undefined}>
       {content}
     </FileMetadataThreadProvider>
   );

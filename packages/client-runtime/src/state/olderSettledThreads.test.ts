@@ -98,8 +98,8 @@ describe("settled shelf listing", () => {
 
 it("counts older threads the client does not hold, once", () => {
   const local = [
-    // Kept by the snapshot (snoozed) and loaded by a page: the server counts both.
-    { source: row("snoozed-old", { settledDay: 10 }), environmentId },
+    // Kept by the snapshot (retained) and loaded by a page: the server counts both.
+    { source: row("retained-old", { settledDay: 10 }), environmentId },
     { source: row("paged-old", { settledDay: 20 }), environmentId },
     { source: row("recent", { settledDay: 60 }), environmentId },
   ];

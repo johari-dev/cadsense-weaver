@@ -132,11 +132,13 @@ const make = Effect.gen(function* () {
     const { status, body } = yield* ask(accountId, path);
     if (status === 200) return body;
     if (isDenied(status)) return yield* refuse("no-access");
-    return yield* new OnshapeUnavailableError({ maybeSent: true });
+    return yield* OnshapeBridge.unusableAnswer(status);
   });
   const notUnderstood = (cause: Schema.SchemaError) =>
     Effect.logError("Onshape described a document in a way we do not understand.", { cause }).pipe(
-      Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
+      Effect.andThen(
+        Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
+      ),
     );
   /**
    * For what the link can do without: no answer is one too. What is about the user or a limit still fails, as

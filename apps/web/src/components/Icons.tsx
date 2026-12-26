@@ -143,12 +143,3 @@ export const UserAlertFilledIcon: Icon = (props) => (
     {...props}
   />
 );
-
-export const AlarmClockFilledIcon: Icon = (props) => (
-  <FilledGlyphIcon
-    shape={<circle cx="12" cy="13" r="8" />}
-    glyph="M12 9.5V13l2.25 2"
-    accent="M5 3 2 6m20 0-3-3"
-    {...props}
-  />
-);

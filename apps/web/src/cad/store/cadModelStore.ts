@@ -65,6 +65,8 @@ const NEEDS_NEW_VIEWER: ReadonlySet<CadViewerFailure> = new Set([
   "out-of-memory",
   "unexpected",
 ]);
+/** Only for a model that comes where there was nothing to see. */
+const FADE_MS = 240;
 /** A panel being dragged wider settles before its new size is captured. */
 const RESIZE_SETTLE_MS = 300;
 
@@ -87,6 +89,12 @@ const painted = (view: Window) =>
     // The browser starts a second frame only after it has handed over the first.
     view.requestAnimationFrame(() => view.requestAnimationFrame(() => resolve()));
   });
+
+const fadeIn = (canvas: HTMLCanvasElement) => {
+  const view = canvas.ownerDocument.defaultView;
+  if (view?.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  canvas.animate({ opacity: [0, 1] }, { duration: FADE_MS, easing: "ease-out" });
+};
 
 /** Resolves once `page` cannot be seen, because its window is minimized or closed. */
 const outOfSight = (page: Document, signal: AbortSignal) =>
@@ -368,6 +376,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         return waitForNext();
       }
       viewer.canvas.style.visibility = "";
+      if (live === null && still === null) fadeIn(viewer.canvas);
       setStill(null);
       live = { viewer, modelId: file.modelId, request };
       view = null;

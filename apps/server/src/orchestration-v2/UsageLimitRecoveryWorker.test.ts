@@ -38,7 +38,6 @@ it.effect("idle sweeps skip SQL until the next wake time or a relevant event", (
     const queries = yield* Queue.unbounded<number>();
     const settings = {
       autoResumeLimitedThreads: true,
-      snoozeLimitedThreads: false,
     };
 
     const databaseLayer = SqlitePersistence.layerMemory;
@@ -172,7 +171,6 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
     settledOverride: null,
     pendingRuntimeRequest: null,
     limitRecovery: null,
-    snoozedUntil: null,
   };
   return candidate;
 };
@@ -181,7 +179,6 @@ describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {
     const thread = failedThread(5 * 24 * HOUR_MS, 4 * 24 * HOUR_MS);
     assert.isNull(limitRecoveryCommand(thread, true, nowMs));
-    assert.isNull(limitRecoveryCommand(thread, true, nowMs, true));
   });
 
   it("still arms a failure whose reset only just passed", () => {

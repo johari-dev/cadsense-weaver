@@ -39,7 +39,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -113,9 +113,18 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
-it("a new draft does not load its reserved thread before the server lists it", async () => {
+it("waits for the server to list a draft, then subscribes within 100 ms even after a minute of typing", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
+  using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+  const subscriptions: ThreadId[] = [];
+  using _detail = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+    (input: { threadId: ThreadId }) => {
+      subscriptions.push(input.threadId);
+      return Stream.never;
+    },
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -125,6 +134,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   useComposerDraftStore
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+  useComposerDraftStore.getState().setPrompt(draftId, "Check this design");
 
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
@@ -135,12 +145,28 @@ it("a new draft does not load its reserved thread before the server lists it", a
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   // The shell snapshot has arrived once the sidebar lists the project, so the connection is up.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  const send = page.getByRole("button", { name: "Submit message" });
+  await expect.element(send).toBeEnabled();
+  const button = send.element();
+  if (!(button instanceof HTMLButtonElement)) throw new Error("Missing send button");
+  using _timers = fakeTimers();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await act(() => button.click());
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(launch.calls).toHaveLength(1);
 
+  // A subscription to a missing thread can enter retry backoff that outlasts the launch.
+  expect(subscriptions).toEqual([]);
   const threadRequests = fetchSpy.mock.calls
     .map(([input]) => String(input instanceof Request ? input.url : input))
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
-  // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+
+  using _running = installFakeEnvironment([
+    { ...threadWithHistory(threadId, 1), agent: "running" },
+  ]);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(subscriptions).toEqual([threadId]);
 });
 
 it.each([
