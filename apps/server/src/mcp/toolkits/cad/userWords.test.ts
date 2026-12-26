@@ -122,7 +122,7 @@ it("keeps sizes, addresses and paths as they are, and holds no command", () => {
   );
   expect(inside).not.toMatch(/@[^\s\u2060]|(?<![.~])[/\p{Sc}][a-z]/u);
   expect(inside?.replaceAll("\u2060", "")).toContain(
-    '/x, then /deploy, @owner, @"My Part.step", $ship and (€run)',
+    '/x, then /deploy, @owner, @"My Part.step", @./plate.step, @~/b.step, $ship and (€run)',
   );
 });
 
