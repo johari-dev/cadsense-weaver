@@ -1550,7 +1550,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         flag("defaultScope", false),
       ]),
     ]);
-    expect(why(turned)).toMatch(/this straight edge isn't known locally/);
+    expect(why(turned)).toMatch(/this edge isn't known locally/);
   });
 
   // ---------------------------------------------------------------- features an agent wrote
