@@ -132,7 +132,7 @@ export type CadEdit = typeof CadEdit.Type;
 /** The language of `steps.ts`, for agents. */
 const STEPS = `Draws with short steps instead of \`edits\`, one in each line. Quicker to write, and Weaver adds the constraints and dimensions, so sizes stay changeable. Numbers are mm. People change one size later, and then the rest must still fit. So begin with a variable for each size you were given, and write every number that follows from one with it: the middle #width / 2, the inner side of a wall #width - #wall, what comes next to it #width + #gap. A bare number is only for what depends on nothing.
 #width = 40                     sets a length variable, new or not. Also #rib = #width / 2 - 3
-sketch s1 on Top                Top (X right, Y up), Front (X right, Z up), Right (Y right, Z up), or the face where an extrude ends or starts: plate.top, plate.bottom. Its outlines follow, indented:
+sketch s1 on Top                Top (X right, Y up, grows upwards), Front (X right, Z up, grows towards you, -Y), Right (Y right, Z up, grows to +X), or the face where an extrude ends or starts: plate.top, plate.bottom. Such a face is seen from outside: on an underside Y runs the other way, on a back or left side X does. Its outlines follow, indented:
   rect r 0,0 60 x #width        lower left corner, width x height. Or: rect r center 0,0 60 x 40
   circle c 10,20 d 8            middle, diameter. circle c 30,0 d 8 x6 around 0,0 makes six, evenly spaced
   poly p 0,0 #width,0 #width,#wall 0,30    closed, through these corners

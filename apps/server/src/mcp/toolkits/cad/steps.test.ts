@@ -507,6 +507,27 @@ describe("the shape that comes out", async () => {
     expect(solid(later)[0]).toBe(100);
   });
 
+  // The text for agents says so: a face is seen from outside, and every plane grows to one side.
+  it.each([
+    ["Top", "top", [30, 20, 12.5]],
+    ["Top", "bottom", [30, -20, -2.5]],
+    ["Front", "top", [30, -12.5, 20]],
+    ["Front", "bottom", [-30, 2.5, 20]],
+    ["Right", "top", [12.5, 30, 20]],
+    ["Right", "bottom", [-2.5, -30, 20]],
+  ])("puts 30,20 on the %s side's %s where the text says", (plane, face, middle) => {
+    const plate = `sketch a on ${plane}\n  rect r center 0,0 100 x 60\nextrude p a 10`;
+    const features = after(
+      `${plate}\nsketch b on p.${face}\n  rect q center 30,20 4 x 4\nextrude pin b 5`,
+    );
+    const [all, bare] = [solid(features), solid(after(plate))].map((one) => one.map(Number));
+    const [volume, plateVolume] = [all![0]!, bare![0]!];
+    const pin = [1, 2, 3].map(
+      (at) => (all![at]! * volume - bare![at]! * plateVolume) / (volume - plateVolume),
+    );
+    for (const [at, one] of middle.entries()) expect(Math.abs(pin[at]! - one)).toBeLessThan(1);
+  });
+
   it("turns around the axis, whatever else has its name", () => {
     const [sketch] = after("sketch s on Top\n  rect r 0,4 10 x 5");
     const circle = list(after("sketch s on Top\n  circle c 40,20 d 4")[0]!.entities)[0]!;
