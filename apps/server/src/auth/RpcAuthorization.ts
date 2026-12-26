@@ -157,6 +157,7 @@ export const RPC_REQUIRED_SCOPES = {
   [CAD_WS_METHODS.readModel]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.openAssembly]: AuthOrchestrationOperateScope,
   [CAD_WS_METHODS.syncAssembly]: AuthOrchestrationOperateScope,
+  [CAD_WS_METHODS.cancelAssembly]: AuthOrchestrationOperateScope,
   [CAD_WS_METHODS.readAssembly]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.readAssemblyModel]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.subscribeAssembly]: AuthOrchestrationReadScope,

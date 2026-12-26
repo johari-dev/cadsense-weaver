@@ -56,6 +56,7 @@ export const CAD_WS_METHODS = {
   readModel: "cad.readModel",
   openAssembly: "cad.openAssembly",
   syncAssembly: "cad.syncAssembly",
+  cancelAssembly: "cad.cancelAssembly",
   readAssembly: "cad.readAssembly",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
@@ -677,6 +678,18 @@ const CadSyncAssemblyRpc = Rpc.make(CAD_WS_METHODS.syncAssembly, {
   error,
 });
 
+/**
+ * Closes the assembly whose status has this revision, if it has nothing to show yet. The thread then has
+ * none. Does nothing to any other one. Never contacts Onshape.
+ */
+const CadCancelAssemblyRpc = Rpc.make(CAD_WS_METHODS.cancelAssembly, {
+  payload: Schema.Struct({
+    ...CadThreadInput.fields,
+    revision: CadAssemblyStatus.fields.revision,
+  }),
+  error: localError,
+});
+
 /** The pieces, which only change with `CadAssemblyStatus.revision`. Hundreds of kilobytes for a robot. */
 const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
   payload: CadThreadInput,
@@ -766,6 +779,7 @@ const CadSubscribeBoughtPartsRpc = Rpc.make(CAD_WS_METHODS.subscribeBoughtParts,
 export const CadAssemblyRpcGroup = RpcGroup.make(
   CadOpenAssemblyRpc,
   CadSyncAssemblyRpc,
+  CadCancelAssemblyRpc,
   CadReadAssemblyRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,

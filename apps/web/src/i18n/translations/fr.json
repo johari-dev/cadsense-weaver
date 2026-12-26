@@ -2131,6 +2131,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "Impossible d'ouvrir le lien.",
+  "fca27cf2f3dfaccd": "Impossible d'annuler.",
   "8d870b2068d01d62": "Impossible d'ouvrir la pièce.",
   "e0f68c2e11d6a0a1": "Redémarrage…",
   "791034d8f578b489": "Copier la commande de mise à jour",
@@ -4734,6 +4735,8 @@
   "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
+  "6fa2967345a7e558": ["Ouverture de ", ["name"]],
+  "2c8d0f5b208b8112": "Tout s'affiche d'un coup dès que chaque pièce est là.",
   "6c7a041009211754": "Chargement des pièces",
   "3a0664a2c7e03e17": [
     [

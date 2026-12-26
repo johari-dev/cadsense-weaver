@@ -98,6 +98,7 @@ export const layer = Layer.mergeAll(
       return CadAssemblyRpcGroup.of({
         [CAD_WS_METHODS.openAssembly]: (input) => together.openRobot(input),
         [CAD_WS_METHODS.syncAssembly]: (input) => together.syncRobot(input),
+        [CAD_WS_METHODS.cancelAssembly]: (input) => assemblies.cancel(input),
         [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
         [CAD_WS_METHODS.readAssemblyModel]: (input) => assemblies.readModel(input),
         [CAD_WS_METHODS.subscribeAssembly]: (input) => together.robotStatus(input),
