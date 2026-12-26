@@ -1097,6 +1097,10 @@ it("asks for the link when the discard is known, however its answer goes", async
     await act(() => socket.drop());
     await expect.element(button("Back to draft")).toBeEnabled();
   }
+  // Without a connection the panel would only say that it cannot delete the branch now.
+  await expect
+    .element(page.getByRole("button", { name: "Not connected" }), { timeout: 20_000 })
+    .not.toBeInTheDocument();
   await button("Back to draft").click();
   await button("Delete branch").click();
   await expect.element(button(/^Send to Onshape/)).toBeVisible();
