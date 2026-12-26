@@ -11,6 +11,7 @@ import {
   IsoDateTime,
   NonNegativeInt,
   OnshapeError,
+  OnshapeFeature,
   type OnshapeUserId,
   ThreadId,
   type CadThreadInput,
@@ -44,7 +45,8 @@ import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { readGeometry } from "../readGeometry.ts";
-import { keyOf, placeOf, readAssembly } from "./readAssembly.ts";
+import { standsAlone } from "../variableUsers.ts";
+import { keyOf, placeOf, readAssembly, type TabVersions } from "./readAssembly.ts";
 
 /** More would only wait for each other, and leave the user's own calls waiting too. */
 const SOURCES_AT_ONCE = 3;
@@ -64,7 +66,10 @@ export class CadAssemblies extends Context.Service<
     readonly open: (
       input: CadThreadInput & { readonly url: string },
     ) => Effect.Effect<void, CadError>;
-    /** Reads it again as it is in the workspace now, and every shape that is not here yet. */
+    /**
+     * Reads it again as it is in the workspace now, and every shape that is not here yet. That of a tab which
+     * has not changed is, unless the tab has something from another one.
+     */
     readonly sync: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     /** Fails with `no-assembly` when there is none. */
     readonly read: (
@@ -143,6 +148,19 @@ const encodeSaved = Schema.encodeEffect(SavedJson);
 const KnownShape = Schema.fromJsonString(Schema.Struct({ modelId: Schema.String }));
 const decodeKnown = Schema.decodeUnknownEffect(KnownShape);
 const encodeKnown = Schema.encodeEffect(KnownShape);
+/** The same for one version of a tab, whichever version of the document that is in. */
+const KnownTab = Schema.fromJsonString(
+  Schema.Struct({
+    modelId: Schema.String,
+    /** Whether that version always has this shape. Null until it was needed. */
+    standsAlone: Schema.NullOr(Schema.Boolean),
+  }),
+);
+const decodeKnownTab = Schema.decodeUnknownEffect(KnownTab);
+const encodeKnownTab = Schema.encodeEffect(KnownTab);
+const decodeFeatures = Schema.decodeUnknownEffect(
+  Schema.Struct({ features: Schema.Array(OnshapeFeature), isComplete: Schema.Literal(true) }),
+);
 
 /** What one read is for. Two of the same content are equal. */
 class Reading extends Data.Class<{
@@ -207,7 +225,7 @@ const make = Effect.gen(function* () {
 
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
   // Hashed, because ids can hold characters that file names cannot.
-  const fileOf = (folder: "threads" | "shapes", id: string) =>
+  const fileOf = (folder: "threads" | "shapes" | "tabs", id: string) =>
     digest
       .digestHex(Digest.sha256, new TextEncoder().encode(id))
       .pipe(Effect.map((hash) => path.join(stateDir, "cad-assemblies", folder, `${hash}.json`)));
@@ -279,6 +297,54 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const tabFile = ({ documentId, elementId, configuration }: CadShapeSource, version: string) =>
+    fileOf("tabs", [documentId, elementId, version, configuration].join(" "));
+  const noteTab = Effect.fnUntraced(
+    function* (source: CadShapeSource, version: string, known: typeof KnownTab.Type) {
+      yield* write(yield* tabFile(source, version), yield* encodeKnownTab(known));
+    },
+    Effect.ignore({ log: true }),
+  );
+  /**
+   * The shape that this version of the tab had in an earlier version of the document. Null when there is none,
+   * or when it could have changed all the same because the tab has something from another one.
+   */
+  const shapeOfTab = Effect.fnUntraced(
+    function* (
+      threadId: ThreadId,
+      accountId: OnshapeUserId,
+      source: CadShapeSource,
+      version: string,
+    ) {
+      const filePath = yield* tabFile(source, version);
+      if (!(yield* fs.exists(filePath))) return null;
+      const known = yield* fs.readFileString(filePath).pipe(Effect.flatMap(decodeKnownTab));
+      const { modelId } = known;
+      if (known.standsAlone === false || !(yield* models.keepShape({ threadId, modelId })))
+        return null;
+      if (known.standsAlone === null) {
+        const { documentId, microversionId, elementId } = source;
+        const { status, body } = yield* bridge.call({
+          route: "read",
+          method: "GET",
+          path: `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
+          accountId,
+        });
+        if (status !== 200) return null;
+        const isAlone = standsAlone((yield* decodeFeatures(body)).features);
+        yield* noteTab(source, version, { modelId, standsAlone: isAlone });
+        if (!isAlone) return null;
+      }
+      return modelId;
+    },
+    // Reading the shape again is always right.
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not tell whether a tab still has its shape.", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
   /** Onshape's answers for one source, shared by everybody who waits for them, for as long as somebody does. */
   const readings = yield* RcMap.make({
     lookup: Effect.fnUntraced(function* (key: Reading) {
@@ -312,10 +378,21 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     accountId: OnshapeUserId,
     source: CadShapeSource,
+    /** Of its tab, null when that is not known. */
+    tabVersion: string | null,
   ) {
     // Another thread may have it by now: this one waited for its turn.
     const kept = yield* knownShape(threadId, source);
     if (kept !== null) return kept;
+    const note = Effect.fnUntraced(function* (modelId: string) {
+      const filePath = yield* fileOf("shapes", keyOf(source));
+      yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
+      return { state: "ready", modelId } satisfies Shape;
+    });
+    if (tabVersion !== null) {
+      const same = yield* shapeOfTab(threadId, accountId, source, tabVersion);
+      if (same !== null) return yield* note(same);
+    }
     const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
     if (geometry.shape === null) return { state: "empty", modelId: null } satisfies Shape;
     return yield* Effect.gen(function* () {
@@ -323,14 +400,13 @@ const make = Effect.gen(function* () {
       if (known !== null) return known;
       const modelId = yield* models.saveShape({ threadId, ...geometry.shape });
       if (modelId === null) return { state: "empty", modelId } satisfies Shape;
-      const filePath = yield* fileOf("shapes", keyOf(source));
-      yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
-      return { state: "ready", modelId } satisfies Shape;
+      if (tabVersion !== null) yield* noteTab(source, tabVersion, { modelId, standsAlone: null });
+      return yield* note(modelId);
     }).pipe((effect) => sourceLock.withLock(keyOf(source), effect));
   }, Effect.scoped);
   /** One shape, from before or from Onshape. Fails only with what ends the whole load. */
-  const findShape = (threadId: ThreadId, accountId: OnshapeUserId, source: CadShapeSource) =>
-    readShape(threadId, accountId, source).pipe(
+  const findShape = (...of: Parameters<typeof readShape>) =>
+    readShape(...of).pipe(
       Effect.catchIf(
         (error) => error._tag !== "LoadStopped",
         (cause) =>
@@ -421,8 +497,16 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
+    tabVersions: TabVersions,
   ) {
     const { assembly } = opened.saved;
+    /** The versions are of the tabs in this version of this document, and say nothing about any other. */
+    const versionOf = ({ documentId, microversionId, versionId, elementId }: CadShapeSource) =>
+      documentId === assembly.ref.documentId &&
+      microversionId === assembly.ref.microversionId &&
+      versionId === null
+        ? (tabVersions.get(elementId) ?? null)
+        : null;
     const order = orderOf(assembly);
     // The file can still be of the assembly before this one.
     opened.drawn = null;
@@ -449,7 +533,12 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       order.filter(isWaiting),
       (index) =>
-        findShape(threadId, accountId, assembly.sources[index]!).pipe(
+        findShape(
+          threadId,
+          accountId,
+          assembly.sources[index]!,
+          versionOf(assembly.sources[index]!),
+        ).pipe(
           Effect.flatMap((shape) => setShape(index, shape)),
           Effect.andThen(drawIfWorthIt),
         ),
@@ -462,7 +551,7 @@ const make = Effect.gen(function* () {
     const tab = Option.getOrNull(parseTabUrl(url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const assembly = yield* readAssembly({ bridge, tab, accountId });
+    const { assembly, tabVersions } = yield* readAssembly({ bridge, tab, accountId });
     const opened = yield* find(threadId);
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
 
@@ -490,7 +579,7 @@ const make = Effect.gen(function* () {
       isLoading: true,
       extra: isSamePlace ? opened.extra : NO_EXTRA,
     });
-    opened.loading = yield* load(threadId, accountId, next).pipe(
+    opened.loading = yield* load(threadId, accountId, next, tabVersions).pipe(
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;
@@ -557,7 +646,7 @@ const make = Effect.gen(function* () {
 
   const loadShape: CadAssemblies["Service"]["loadShape"] = Effect.fn("CadAssemblies.loadShape")(
     function* ({ threadId, accountId, source, partId }) {
-      const { modelId } = yield* readShape(threadId, accountId, source).pipe(
+      const { modelId } = yield* readShape(threadId, accountId, source, null).pipe(
         Effect.catchTags({
           LoadStopped: ({ error }) => Effect.fail(error),
           SchemaError: storageFailed,

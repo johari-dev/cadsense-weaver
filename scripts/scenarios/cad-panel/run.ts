@@ -1999,13 +1999,17 @@ chapter("New parts on the robot", async () => {
   await step("One merge brings both, exactly there", async (page) => {
     await button("Merge all").click();
     await dialog().getByText("2 new parts go on Practice robot.").waitFor();
+    const before = onshape.reads.length;
     await confirm("Merge all");
     await card("Merged").waitFor();
     await button("Done").click();
     await parts().waitFor();
     await until("the new list", async () => (await row(/^Tower brace/).count()) === 0);
     await seesLiveModel(page);
+    const shapes = onshape.reads.slice(before).filter((one) => one === "gltf").length;
     return [
+      // The bracket's, for itself and for the robot. No other tab has changed.
+      check("Reads of a shape since the merge", shapes <= 2, true),
       check(
         "On the robot in main",
         robot.placed().join(" | "),
