@@ -232,16 +232,15 @@ class Layout {
   /** The curves that stay as drawn, by the unknowns of the points they go by. */
   readonly shaped = new Map<number, string>();
   private effort = 0;
+  private readonly onTooMuch: (() => never) | undefined;
   /** The size of the entity whose unknowns are being added. */
   private size = 1e-3;
   private readonly geometry = new Map<string, Geometry>();
   /** How to read each entity back from the unknowns, in sketch order. */
   private readonly readers: ((x: Vars) => SketchEntity)[] = [];
 
-  constructor(
-    entities: readonly SketchEntity[],
-    private readonly onTooMuch?: () => never,
-  ) {
+  constructor(entities: readonly SketchEntity[], onTooMuch?: () => never) {
+    this.onTooMuch = onTooMuch;
     for (const entity of entities) {
       const owner = entity.id;
       const first = this.x0.length;
