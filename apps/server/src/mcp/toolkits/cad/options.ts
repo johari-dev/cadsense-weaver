@@ -24,6 +24,9 @@ import { invalid, toFailure } from "./failures.ts";
 import { partLag } from "./partLag.ts";
 import type { CadEdit, OptionsInput } from "./tools.ts";
 
+const volumeText = (mm3: number | null) =>
+  mm3 === null ? "volume unavailable" : `${Number((mm3 / 1000).toPrecision(5))} cm³`;
+
 const lines = (items: ReadonlyArray<CadMilestone>) =>
   items.flatMap(({ milestoneId, name, option, canRestore }) => {
     if (!option) return [];
@@ -34,9 +37,9 @@ const lines = (items: ReadonlyArray<CadMilestone>) =>
         : canRestore
           ? ""
           : "Draft changed. Cannot choose.";
-    const volume = (option.volumeMm3 / 1000).toFixed(2);
+    const volume = volumeText(option.volumeMm3);
     return [
-      `${option.letter}. ${name} (${milestoneId}), ${volume} cm³. ${option.tradeoff} ${state}`.trim(),
+      `${option.letter}. ${name} (${milestoneId}), ${volume}. ${option.tradeoff} ${state}`.trim(),
     ];
   });
 
@@ -173,6 +176,6 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
     choices: lines(saved),
     problems,
     status:
-      `Local previews only. Draft unchanged (${(base.volumeMm3 / 1000).toFixed(2)} cm³). The panel shows all choices and volumes. Reply in at most 30 words. ${refine ? "Identify the new letter and change." : "Name only your recommended letter and why."} Say what remains unchecked. Then wait. ${late?.words ?? ""}`.trim(),
+      `Local previews only. Draft unchanged (${volumeText(base.volumeMm3)}). The panel shows all choices and available volumes. Reply in at most 30 words. ${refine ? "Identify the new letter and change." : "Name only your recommended letter and why."} Say what remains unchecked. Then wait. ${late?.words ?? ""}`.trim(),
   };
 });

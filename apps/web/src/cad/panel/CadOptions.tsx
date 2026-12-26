@@ -88,9 +88,11 @@ export function CadOptions(props: {
                   <span className="max-w-full truncate">
                     {option.letter} · {name}
                   </span>
-                  <span className="text-xs tabular-nums opacity-80">
-                    {Number((option.volumeMm3 / 1000).toPrecision(4))} cm³
-                  </span>
+                  {option.volumeMm3 !== null && (
+                    <span className="text-xs tabular-nums opacity-80">
+                      {Number((option.volumeMm3 / 1000).toPrecision(4))} cm³
+                    </span>
+                  )}
                 </button>
               ),
           )}

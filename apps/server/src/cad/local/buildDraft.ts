@@ -10,6 +10,7 @@ import { shownName } from "@t3tools/shared/cadNames";
 import {
   entitiesByBody,
   isDrawnBody,
+  measureSolid,
   type Entity,
   type FeatureListJson,
   type FeatureScriptRuntime,
@@ -63,24 +64,24 @@ export interface BuiltDraft {
   readonly stop: CadLocalStop | null;
   /** The model file's bytes, null when no solid came out. */
   readonly model: Uint8Array | null;
-  /** Only requested for choices, and only present for a single solid. */
-  readonly volumeMm3?: number;
+  /** Absent unless an option built one solid. Null if its volume could not be measured reliably. */
+  readonly volumeMm3?: number | null;
   /** The faces of it that a new feature can name. */
   readonly namedFaces: ReadonlyArray<CadNamedFace>;
   /** How many leading features were kept from the last build. */
   readonly reused: number;
 }
 
-/** Open Cascade measures the solid in cubic meters, independently of tessellation. */
+/** Measure only the finished solid, independently of tessellation. */
 const volumeOf = ({ geometry, oc }: Rebuild) => {
   if (geometry === null || oc === null) return {};
   const bodies = [...geometry.entities.values()].filter((entity) => isDrawnBody(geometry, entity));
   const [body] = bodies;
   if (body?.bodyType !== "SOLID" || bodies.length !== 1) return {};
-  const props = new oc.GProp_GProps();
-  oc.BRepGProp.VolumeProperties(body.shape, props, false, false, false);
-  const volumeMm3 = props.Mass() * 1e9;
-  return Number.isFinite(volumeMm3) && volumeMm3 > 0 ? { volumeMm3 } : {};
+  const measured = measureSolid(oc, body.shape);
+  if (measured === null) return { volumeMm3: null };
+  const volumeMm3 = measured.volume * 1e9;
+  return { volumeMm3: Number.isFinite(volumeMm3) && volumeMm3 > 0 ? volumeMm3 : null };
 };
 
 /** Drawn in the default gray, which is what white means to `writeModelFile`. */
@@ -266,7 +267,7 @@ export const makeBuilder = (
     references,
     mayFail,
     looks,
-    measureSolid,
+    measureSolid: needsVolume,
   }: DraftToBuild): BuiltDraft => {
     if (current?.draft !== draft) current = { draft, studio: runtime.partStudio() };
     const sketchReferences: SketchReferences = new Map(references);
@@ -367,7 +368,7 @@ export const makeBuilder = (
       features: states,
       stop,
       model: model && withLooks(model, looks, order),
-      ...(measureSolid && stop === null && volumeOf(rebuild)),
+      ...(needsVolume && stop === null && volumeOf(rebuild)),
       namedFaces: namedFacesOf(rebuild),
       reused,
     };
