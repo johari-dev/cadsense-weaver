@@ -14,12 +14,14 @@ export const CadOption = Schema.Struct({
   tradeoff: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
   volumeMm3: Schema.Finite.check(Schema.isGreaterThan(0)),
   isCurrent: Schema.Boolean,
+  /** The Part Studio has a newer base. Even undo cannot bring this set back. */
+  beforeSync: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /**
  * A draft someone chose to keep. Unlike the versions in the history, it is never dropped: not by later
  * edits, a restart, a sync, or an import of another part. Options use this summary for previews
- * but are kept separately, only until the next offer or an Onshape destination.
+ * but are kept separately, only until the next offer and for the same part.
  */
 export const CadMilestone = Schema.Struct({
   milestoneId: CadMilestoneId,

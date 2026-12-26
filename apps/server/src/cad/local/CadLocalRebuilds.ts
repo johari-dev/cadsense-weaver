@@ -64,7 +64,7 @@ export class CadLocalRebuilds extends Context.Service<
     /** Try a single-part design without replacing the live or displayed model. */
     readonly measureOption: (
       threadId: ThreadId,
-      features: CadDraft["workingFeatures"],
+      draft: CadDraft,
     ) => Effect.Effect<
       { readonly problem: string } | { readonly volumeMm3: number; readonly shape: string },
       CadLocalError
@@ -683,18 +683,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const measureOption: CadLocalRebuilds["Service"]["measureOption"] = Effect.fn(
     "CadLocalRebuilds.measureOption",
   )(
-    function* (threadId, features) {
+    function* (threadId, draft) {
       const dir = yield* fs.makeTempDirectoryScoped();
       const modelPath = path.join(dir, "option.cadm");
+      // Apply the same comparison, variable values and sketch references as the preview.
+      const entry = yield* entryOf(threadId);
+      const shapes = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
+      const base = yield* baseOf(threadId, entry, draft, shapes);
+      yield* judgeBase(threadId, modelPath, base);
+      if (base.comparison?.result !== "same") return { problem: withoutShape(base, null).message };
+      const { threadId: _, ...request } = toBuild(threadId, modelPath, base.request, draft);
       const built = yield* builder.build({
+        ...request,
         draft: threadId,
-        features,
-        modelPath,
         measureSolid: true,
-        variables: [],
         looks: [],
-        sketchText: null,
-        mayFail: [],
         onshape: null,
       });
       if (built.type === "ended") return { problem: ENDED[built.reason] };
