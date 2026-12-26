@@ -932,6 +932,14 @@ it("lets go of what is picked on Escape, one thing at a time, and then gives Esc
   expect(panel.viewer.selected).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(used).toEqual([true, true, false, false]);
+
+  // With a tool open, its own picks are lit again.
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWFB" });
+  await panel.screen.getByRole("button", { name: /^Drill pattern/ }).click();
+  expect(panel.viewer.selected).not.toEqual(["KWFB"]);
+  await panel.screen.getByRole("button", { name: "Delete Drill pattern" }).click();
+  await expect.poll(() => panel.viewer.selected).toEqual(["KWFB"]);
 });
 
 it("says what was not saved when its field goes away", async () => {

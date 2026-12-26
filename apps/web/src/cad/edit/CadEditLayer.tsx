@@ -1,3 +1,4 @@
+import { useStableCallback } from "../../hooks/useStableCallback";
 import type {
   CadAssembly,
   CadBatch,
@@ -484,14 +485,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const showSelection = useEffectEvent(() => {
     if (selection?.from === "list") lightUp(selection.featureId);
   });
-  const isListed = selection?.from === "list";
-  const showListed = useEffectEvent((isThereNow: boolean) => {
-    if (tool !== null) return;
-    if (isThereNow) showSelection();
-    else if (lastSelection?.from === "list") viewer?.select([]);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and keeps the faces of a feature that was deleted lit
-  useEffect(() => showListed(isListed), [isListed]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
     const stop = viewer?.onSelect((pick) => onPick(pick));
@@ -594,6 +587,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     });
 
   /** Deletes the feature, or asks first when that would affect others that the user has not accepted. */
+  /** Its faces are still on the model, and would stay lit for a row that is gone. */
+  const letGoOf = useStableCallback((featureId: string) => {
+    if (lastSelection?.from !== "list" || lastSelection.featureId !== featureId) return;
+    setSelection(null);
+    // What is measured is lit too, and only the measuring knows it.
+    if (!props.measuring) viewer?.select(tool === null ? [] : pickedIds(tool));
+  });
   const deleteFeature = (feature: OnshapeFeature, accepted: Deleting | null) =>
     void editOrNotify(async ({ draft: latest }) => {
       const { featureId } = feature;
@@ -609,6 +609,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       );
       if (affected.every((each) => known.has(each.featureId))) {
         const pointId = pointOfNewHole(latest, feature);
+        letGoOf(featureId);
         return {
           operations: [
             { _tag: "delete-feature", featureId },
