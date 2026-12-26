@@ -401,7 +401,7 @@ const NEWS: ReadonlyArray<{
         noShapeWhy: "This computer does not rebuild the original part as Onshape does.",
       },
     }),
-    says: "Weaver cannot build “Bolt holes” on this computer yet. This computer does not rebuild the original part as Onshape does. So you see",
+    says: "Weaver cannot build “Bolt holes” on this computer yet. This computer does not rebuild the original part as Onshape does. So you see the part as it is in Onshape, without your changes. Onshape may still build what is missing here.",
     labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
