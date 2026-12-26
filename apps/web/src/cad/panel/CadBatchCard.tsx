@@ -1152,6 +1152,8 @@ function MergeButton(
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
+  /** Something was saved after the click, which can be known before the draft that has it is here. */
+  const [isOutdated, setOutdated] = useState(false);
   const [open, setOpen] = useState(false);
   const { operations, variableChanges = [], partLooks: wanted = [] } = batch.plan;
   const { missing = [] } = (batch.state._tag === "ready-to-merge" && batch.state.looks) || {};
@@ -1194,11 +1196,12 @@ function MergeButton(
         variant={isAnotherShape ? "outline" : "default"}
         disabled={!props.canMerge || actions.pending !== null}
         onClick={(event) => {
-          const ask = () => {
+          const ask = (isOutdated: boolean) => {
             setAsked(batch);
+            setOutdated(isOutdated);
             setOpen(true);
           };
-          const goOn = () => (isAnswered ? void actions.merge(batch) : ask());
+          const goOn = () => (isAnswered ? void actions.merge(batch) : ask(false));
           if (draft === null || props.openEdits === undefined) return goOn();
           // A size can still be on its way from the field that this click has left. It is not in what was checked, so
           // the user hears of it before the merge.
@@ -1207,7 +1210,7 @@ function MergeButton(
             .then((revision) => {
               if (revision === null) return;
               if (revision === draft.revision) goOn();
-              else ask();
+              else ask(true);
             });
         }}
       >
@@ -1225,7 +1228,7 @@ function MergeButton(
             <T>They will get the shape that Onshape built, which differs from your preview.</T>
           ) : null,
           batch.mayBeInMain ? <MayBeInMain /> : null,
-          hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
+          isOutdated || hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
         ]}
         confirmLabel={label}
         confirmIcon={GitMergeIcon}
@@ -1262,7 +1265,15 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
     <Button
       size="xs"
       disabled={actions.pending !== null}
-      onClick={() => void actions.resume(batch.plan.draftRevision, batch.plan.placed)}
+      onClick={async (event) => {
+        // An undo can still be on its way, and then this is not what the user wants to send any more.
+        const revision = await (props.openEdits?.settle(
+          draft.revision,
+          event.currentTarget.ownerDocument,
+        ) ?? draft.revision);
+        if (revision === batch.plan.draftRevision)
+          void actions.resume(batch.plan.draftRevision, batch.plan.placed);
+      }}
     >
       {props.label}
     </Button>

@@ -96,6 +96,8 @@ const saver = threadWithHistory("thread-saver", 1);
 const asker = threadWithHistory("thread-asker", 1);
 /** The same for the list of its pieces. */
 const waiter = threadWithHistory("thread-waiter", 1);
+/** The same for its last send. */
+const batchless = threadWithHistory("thread-batchless", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -1346,6 +1348,7 @@ it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", 
 
 it.each([
   { says: "Send and merge", asks: { reason: "others-changed", names: ["Their fillet"] } as const },
+  // Also when the newer draft takes so long that the field no longer waits for it.
   { says: "Merge 3 changes", asks: undefined },
 ])("E8 $says asks about a size that was still being typed", async ({ says, asks }) => {
   const draft = partOf("4", 491);
@@ -1366,10 +1369,11 @@ it.each([
   await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
   await button(says).click();
   expect(app.cad.draft()?.revision).toBe(492);
-  arrives.resolve();
+  if (asks) arrives.resolve();
   await expect
     .element(dialog.getByText(/^The draft changed after this check\. Merging leaves/))
     .toBeVisible();
+  arrives.resolve();
   expect(sent(app, "merge")).toEqual([]);
 });
 
@@ -1406,6 +1410,40 @@ it("E8 sends what an undo leaves, and nothing when the undo is refused", async (
   answer.resolve();
   await expect.element(page.getByText(/^A size or a name was not saved in time/)).toBeVisible();
   expect(sent(app, "apply")).toHaveLength(1);
+});
+
+it("E8 does not go on with a send that an undo has just outdated", async () => {
+  const draft = partOf("4", 510);
+  await using app = await openRobot({ ...withNew([]), draft });
+  const arrives = Promise.withResolvers<void>();
+  app.cad.holdVersions(arrives.promise);
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.05 in");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(511));
+  const { source } = draft.manifest!;
+  const batch = batchOf(
+    { _tag: "interrupted", during: "applying" },
+    { plan: { source, draftRevision: 511, operations: CHANGES } },
+  );
+  await act(() => app.cad.set({ batch }));
+  await sizesCard.getByRole("button", { name: /^Undo/ }).click();
+  await button("Check and continue").click();
+  arrives.resolve();
+  await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(512));
+  await expect.element(button("Check and continue")).not.toBeInTheDocument();
+  expect(sent(app, "apply")).toEqual([]);
+});
+
+it("E5 says when nobody knows of a last send, for which no other part is opened", async () => {
+  await using app = await openRobot({ ...withNew([]), isBatchUnreadable: true }, 760, batchless);
+  await app.click("arm p1");
+  await expect.element(page.getByRole("alert").getByText(/on this computer/)).toBeVisible();
+  expect(imports(app)).toEqual([]);
+  await act(() => app.cad.set({ isBatchUnreadable: false }));
+  await button("Try again").click();
+  await vi.waitFor(() => expect(imports(app)).toHaveLength(1));
 });
 
 it("E9 keeps the sizes locked while a merge is asked for, whichever view is open", async () => {

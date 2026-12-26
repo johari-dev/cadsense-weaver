@@ -221,6 +221,18 @@ export function RobotSend(props: {
         {question}
       </>
     );
+  // The card of the last send has them.
+  const hasNotices =
+    card === null &&
+    ((isSignedOut && !needsLink && !link.isAsking) ||
+      actions.failed !== null ||
+      (broken !== undefined && !isToldBeside) ||
+      hasUnreadableEdits);
+  const noticesHere = hasNotices ? (
+    <div className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col items-start gap-2 p-3")}>
+      {notices}
+    </div>
+  ) : null;
   const changes = draft === null ? 0 : changeCount(draft);
   const count = placing?.parts.length ?? 0;
   // As it was sent, all of it is on that card. The parts in Onshape leave the list, which is a change too.
@@ -230,7 +242,13 @@ export function RobotSend(props: {
     (!hasNew || (isOfThisRobot && card.plan.placed?.revision === placing.revision));
   if ((!hasNew && changes === 0) || isAsSent)
     // At the same place as below, or the card would lose the question it asks as soon as the draft changes.
-    return <>{lastSend}</>;
+    return (
+      <>
+        {lastSend}
+        {/* Nobody knows then whether a send is under way, and until that is known no other part is opened. */}
+        {batchQuery.error === null ? null : noticesHere}
+      </>
+    );
   const summary = [
     changes === 0
       ? null
@@ -323,13 +341,6 @@ export function RobotSend(props: {
         : actions.pending === "apply" && !isReady
           ? { text: gt`Getting ready. This can take a moment.` }
           : null;
-  // The card of the last send has them.
-  const hasNotices =
-    card === null &&
-    ((isSignedOut && !needsLink && !link.isAsking) ||
-      actions.failed !== null ||
-      (broken !== undefined && !isToldBeside) ||
-      hasUnreadableEdits);
   return (
     <>
       {lastSend}
@@ -455,13 +466,7 @@ export function RobotSend(props: {
           }
         />
       )}
-      {hasNotices ? (
-        <div
-          className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col items-start gap-2 p-3")}
-        >
-          {notices}
-        </div>
-      ) : null}
+      {noticesHere}
     </>
   );
 }

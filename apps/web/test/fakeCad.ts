@@ -280,6 +280,7 @@ export interface CadWorld {
   readonly bought: ReadonlyArray<CadBoughtPart> | null;
   /** The list of them cannot be read, or not any more. */
   readonly isPlacingUnreadable: boolean;
+  readonly isBatchUnreadable: boolean;
 }
 
 interface PlacingEdits {
@@ -368,6 +369,7 @@ const EMPTY: CadWorld = {
   placing: null,
   bought: null,
   isPlacingUnreadable: false,
+  isBatchUnreadable: false,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -628,7 +630,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             }));
       }),
     ),
-    answerRpc(CAD_WS_METHODS.subscribeBatch, () => pick(({ batch }) => batch)),
+    answerRpc(CAD_WS_METHODS.subscribeBatch, () =>
+      pick((state) => state).pipe(
+        Stream.mapEffect(({ batch, isBatchUnreadable }) =>
+          isBatchUnreadable
+            ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
+            : Effect.succeed(batch),
+        ),
+        Stream.changes,
+      ),
+    ),
     answerRpc(CAD_WS_METHODS.subscribeLocalRebuild, () =>
       // All tests share the world, and one without rebuilds must not end what another thread still follows.
       Stream.unwrap(
