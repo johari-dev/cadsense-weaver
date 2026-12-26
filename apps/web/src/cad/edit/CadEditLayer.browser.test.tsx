@@ -2450,6 +2450,29 @@ describe("a tool on Main while the draft has changes", () => {
     await isOn(name, false);
   });
 
+  it.each([
+    ["Add hole", "Diameter"],
+    ["Extrude a face", "Depth"],
+  ])("asks for '%s' also right after a change that is not here yet", async (name, size) => {
+    await using panel = await openOnMain();
+    const { screen, server, show, viewer } = panel;
+    await viewer.click(side);
+    await screen.getByRole("button", { name }).click();
+    await viewer.click(top);
+    await screen.getByRole("textbox", { name: size }).fill("5 mm");
+    server.late = true;
+    await screen.getByRole("button", { name: /^Undo/ }).click();
+    await expect.poll(() => server.revision).toBe(3);
+    const count = server.features.length;
+    await show({ canBuild: true, newestRevision: 3 });
+    await screen.getByRole("textbox", { name: size }).click();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByText(/^This computer has not built the newest draft/))
+      .toBeVisible();
+    expect(server.features).toHaveLength(count);
+  });
+
   it("holds the shape it went to only once that is there", async () => {
     await using panel = await openOnMain();
     const { isOn, now, screen, server, show } = panel;

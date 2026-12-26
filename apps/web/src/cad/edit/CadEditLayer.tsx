@@ -614,16 +614,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   /** Why a feature added on Onshape's shape now would be missing in a preview that could have it. */
   const doubtAboutPreview = (using: FeatureTool) => {
     if (local !== null || (using.kind !== "hole" && using.kind !== "extrude")) return null;
-    const { built } = props;
-    // It will be in there by the name of its face, or cannot be added like this at all.
-    if (withSyncedName(using, draft, built) !== using || "problem" in finishTool(using, draft))
-      return null;
+    const { built, newestRevision } = props;
+    /** Something has just been saved, and what `draft` says of changes is no longer true. */
+    const isBehind = draft.revision !== newestRevision;
+    // It will be in there by the name of its face.
+    if (!isBehind && withSyncedName(using, draft, built) !== using) return null;
+    // It cannot be added like this at all.
+    if ("problem" in finishTool(using, draft)) return null;
     const id = using.pick?.id;
     // Until the first build is done, every face may still turn out to have a name.
     const canHaveName = built === null || built.syncedFaces?.some(({ faceId }) => faceId === id);
-    const isLate = props.canBuild && built?.draftRevision !== draft.revision;
+    const isLate = props.canBuild && built?.draftRevision !== newestRevision;
     const { operations, variableChanges, partLooks = [] } = draft;
-    const hasChanges = operations.length + variableChanges.length + partLooks.length > 0;
+    const hasChanges =
+      isBehind || operations.length + variableChanges.length + partLooks.length > 0;
     // On an unchanged draft only a hole is saved with that name.
     if (isLate && canHaveName && (using.kind === "hole" || hasChanges))
       return m(PREVIEW_DOUBTS["not-built"]);
