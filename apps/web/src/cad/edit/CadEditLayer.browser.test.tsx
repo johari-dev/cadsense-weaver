@@ -1605,7 +1605,13 @@ it("goes by what Onshape said of the draft that was sent, as long as that is the
   await expect.element(signs).toHaveLength(1);
   await expect.element(why).toBeVisible();
   // One that it only warns of may fail as before.
-  const warned = { ...problem, featureId: corner.featureId, name: corner.name, status: "WARNING" };
+  const warned = {
+    ...problem,
+    featureId: corner.featureId,
+    name: corner.name,
+    status: "WARNING",
+    brokenBefore: false,
+  };
   const warns = { _tag: "ready-to-merge", problems: [problem, warned] };
   await screen.rerender(shown(batchOf(server, warns, {})));
   await expect.element(signs).toHaveLength(2);
