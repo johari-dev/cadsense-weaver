@@ -4333,6 +4333,8 @@
   "145df5e4a1ed7c63": "Neue Farbe",
   "678a8b4362e0374e": "Neuer Name",
   "ecf8cc736ccf1f99": "Neuer Name und neue Farbe",
+  "5883a3c49654e2ae": "Die Pfeile setzen eine positive Motordrehung voraus. Verkabelung und Passung sind unbekannt.",
+  "383026e118866d2d": ["Nicht geprüfte Teile · ", ["count"]],
   "dabcffd2629c5c74": "Verfolge den Antrieb durch diese Baugruppe.",
   "6a42fa1e72fe2e3b": "Antriebsprüfung",
   "d16ab25038ebab1e": "Antrieb",

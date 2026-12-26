@@ -4334,6 +4334,8 @@
   "145df5e4a1ed7c63": "Nouvelle couleur",
   "678a8b4362e0374e": "Nouveau nom",
   "ecf8cc736ccf1f99": "Nouveau nom et nouvelle couleur",
+  "5883a3c49654e2ae": "Les flèches supposent une rotation positive du moteur. Le câblage et l’ajustement restent inconnus.",
+  "383026e118866d2d": ["Pièces hors de cette vérification · ", ["count"]],
   "dabcffd2629c5c74": "Suivez la transmission dans cet assemblage.",
   "6a42fa1e72fe2e3b": "Vérifier la transmission",
   "d16ab25038ebab1e": "Transmission",

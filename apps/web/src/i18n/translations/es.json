@@ -4314,6 +4314,8 @@
   "145df5e4a1ed7c63": "Color nuevo",
   "678a8b4362e0374e": "Nombre nuevo",
   "ecf8cc736ccf1f99": "Nombre y color nuevos",
+  "5883a3c49654e2ae": "Las flechas suponen un giro positivo del motor. Se desconocen el cableado y el ajuste.",
+  "383026e118866d2d": ["Piezas fuera de esta comprobación · ", ["count"]],
   "dabcffd2629c5c74": "Sigue la transmisión en este ensamblaje.",
   "6a42fa1e72fe2e3b": "Comprobar transmisión",
   "d16ab25038ebab1e": "Transmisión",

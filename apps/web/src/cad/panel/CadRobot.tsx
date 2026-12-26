@@ -353,17 +353,15 @@ function OpenedRobot(props: {
   const lit = measuring ? [] : selected.filter((id) => known.has(id));
   const highlighted = measuring || !pointed.length ? lit : [...new Set([...lit, ...pointed])];
   const [driveLayer, setDriveLayer] = useState<HTMLDivElement | null>(null);
+  const [choice, setChoice] = useState<{ assembly: string; output: string } | null>(null);
   const [driveOpen, setDriveOpen] = useState(false);
-  const drive = useDrivePanel(
+  const moving = move !== null && move.place !== onlyOne?.place;
+  const { drive, paused } = useDrivePanel(
     props.threadRef,
     status,
-    isListCurrent &&
-      phase === "live" &&
-      newParts.broken === null &&
-      (!move || move.place === onlyOne?.place)
-      ? newParts.placing
-      : null,
+    isListCurrent && phase === "live" && newParts.broken === null ? newParts.placing : null,
     copy,
+    moving,
   );
   const hasPick = lit.length > 0 || pickedBought !== null;
   usePanelKeys({
@@ -611,7 +609,7 @@ function OpenedRobot(props: {
       className="pointer-events-none absolute inset-0"
     >
       {opening.question}
-      {drive && driveOpen && !cutting && !measuring ? (
+      {drive && driveOpen && !paused && !cutting && !measuring ? (
         <div ref={setDriveLayer} className="absolute inset-0 overflow-hidden" aria-hidden />
       ) : null}
       {cutting ? (
@@ -713,6 +711,9 @@ function OpenedRobot(props: {
             <DriveTool
               key={viewed}
               panel={drive}
+              paused={paused}
+              chosen={choice?.assembly === viewed ? choice.output : undefined}
+              onChoose={(output) => setChoice({ assembly: viewed, output })}
               layer={driveLayer}
               viewer={viewer}
               open={driveOpen}

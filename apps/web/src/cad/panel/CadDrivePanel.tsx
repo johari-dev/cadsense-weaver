@@ -13,6 +13,7 @@ import {
   ChevronRightIcon,
   CircleCheckIcon,
   CircleQuestionMarkIcon,
+  InfoIcon,
   Link2OffIcon,
   RotateCcwIcon,
   WorkflowIcon,
@@ -37,6 +38,7 @@ export function useDrivePanel(
   status: CadAssemblyStatus,
   placing: CadPlacing | null,
   copy: CadLocalCopyStatus["copy"],
+  moving: boolean,
 ) {
   const { robot, revision } = status;
   const query = useEnvironmentQuery(
@@ -63,7 +65,13 @@ export function useDrivePanel(
       : null,
   );
   // A live stream keeps waiting for the next edit after each successful value.
-  return query.isSuccess && query.data?.study.state !== "empty" ? query.data : null;
+  const current = query.isSuccess && query.data?.study.state !== "empty" ? query.data : null;
+  // Changing the frame height under a drag changes the distance measured from the pointer.
+  // Reserve exactly the old card's space, hidden, until the new position has an answer.
+  const paused = moving || (query.isPending && !query.isSuccess);
+  const [before, setBefore] = useState(current);
+  if (!paused && before !== current) setBefore(current);
+  return { drive: paused ? before : current, paused };
 }
 
 type Point = (ids: ReadonlyArray<string>) => void;
@@ -71,6 +79,9 @@ interface DriveProps {
   readonly threadRef: ScopedThreadRef;
   readonly panel: CadDrive.Panel;
   readonly viewer: CadViewer;
+  readonly paused: boolean;
+  readonly chosen: string | undefined;
+  readonly onChoose: (output: string) => void;
   readonly layer: HTMLElement | null;
   readonly onPoint: Point;
 }
@@ -85,6 +96,12 @@ export function DriveTool(
   const toggle = useRef<HTMLButtonElement>(null);
   const { open, onOpen, panel, threadRef } = props;
   const { study } = panel;
+  const omissions = (study.proposal ?? study.confirmed)?.omissions ?? [];
+  const limits = [
+    gt`Arrows assume positive motor rotation. Wiring and fit are unknown.`,
+    gt`Parts outside this check · ${{ count: study.unlistedParts }}`,
+    ...omissions,
+  ].join(" ");
   return (
     <>
       <SharedTooltipTrigger
@@ -108,6 +125,8 @@ export function DriveTool(
         <BelowModel>
           <section
             aria-label={gt`Drive`}
+            inert={props.paused}
+            style={{ visibility: props.paused ? "hidden" : "visible" }}
             data-cad-in-use="tool"
             className="min-h-0 overflow-y-auto overscroll-contain rounded-xl border bg-card text-xs tabular-nums wrap-anywhere"
           >
@@ -134,6 +153,21 @@ export function DriveTool(
                   )}
                 </span>
               )}
+              {study.state !== "stale" ? (
+                <SharedTooltipTrigger
+                  label={limits}
+                  render={
+                    <span
+                      tabIndex={0}
+                      role="img"
+                      className="text-muted-foreground"
+                      aria-label={limits}
+                    >
+                      <InfoIcon className="size-3.5" />
+                    </span>
+                  }
+                />
+              ) : null}
               <SharedTooltipTrigger
                 label={gt`Close the drive check.`}
                 render={
@@ -199,7 +233,14 @@ function pathFor(
   };
 }
 
-function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DriveProps) {
+function DrivePath({
+  panel: { study, check },
+  onPoint,
+  layer,
+  viewer,
+  chosen,
+  onChoose,
+}: DriveProps) {
   const gt = useGT();
   const proposal = study.proposal ?? study.confirmed!;
   const { groups } = proposal;
@@ -208,7 +249,7 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
       g.kind !== "fixed" &&
       (g.key === check?.output || !groups.some((other) => other.drive?.from === g.key)),
   );
-  const [output, setOutput] = useState(check?.output ?? ends.at(-1)?.key);
+  const output = ends.find(({ key }) => key === chosen)?.key ?? check?.output ?? ends.at(-1)?.key;
   const [expanded, setExpanded] = useState<string | null>(null);
   const path = pathFor(study, check, output);
 
@@ -249,7 +290,7 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
               value={output}
               onChange={(event) => {
                 onPoint([]);
-                setOutput(event.target.value);
+                onChoose(event.target.value);
                 setExpanded(null);
               }}
             >
@@ -285,19 +326,24 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
           {goal ? (
             <div className="mt-1 space-y-1 border-t px-2 pt-2">
               <p className="flex flex-wrap justify-between gap-1">
-                <T>Goal</T>
+                <span className="flex items-center gap-1">
+                  <T>Goal</T>
+                  <Basis source={goal.source} />
+                </span>
                 <b>{speed(goal.speed)}</b>
               </p>
               {path.result.unloadedSpeed !== null && path.result.table ? (
                 <>
                   <p className="flex flex-wrap justify-between gap-1">
-                    <T>Unloaded max</T>
+                    <span className="flex items-center gap-1">
+                      <T>Unloaded max</T>
+                      {mode ? <Basis source={mode.source} /> : null}
+                    </span>
                     <span>
                       {path.result.table.volts} V · {mode?.value} ·{" "}
                       {speed(path.result.unloadedSpeed)}
                     </span>
                   </p>
-                  <p className="text-muted-foreground">{mode?.source.detail}</p>
                 </>
               ) : (
                 <p>
@@ -353,6 +399,28 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
   );
 }
 
+function Basis({ source }: { readonly source: CadDrive.Group["source"] }) {
+  const gt = useGT();
+  const assumed = source.kind === "assumption";
+  const Icon = assumed ? CircleQuestionMarkIcon : InfoIcon;
+  const label = assumed ? gt`Assumption` + " · " + source.detail : source.detail;
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <span tabIndex={0} role="img" aria-label={label}>
+          <Icon
+            className={cn(
+              "size-3.5",
+              assumed ? "text-warning-foreground" : "text-muted-foreground",
+            )}
+          />
+        </span>
+      }
+    />
+  );
+}
+
 function DriveRow({
   group,
   motion,
@@ -373,10 +441,7 @@ function DriveRow({
   const step = motion?.steps.at(-1);
   const ratio = motion?.motorRatio ?? step;
   const value = ratio?.magnitude;
-  const number = value?.toLocaleString(
-    locale,
-    value < 0.01 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 2 },
-  );
+  const number = value?.toLocaleString(locale, { maximumSignificantDigits: 4 });
   const base = motion?.motorRatio ? gt`motor` : step?.from;
   const relative =
     ratio?.unit === "rev/rev" ? `${number}× ${base}` : `${number} ${ratio?.unit} · ${base}`;

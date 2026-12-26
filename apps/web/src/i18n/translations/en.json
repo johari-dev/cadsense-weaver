@@ -4264,6 +4264,8 @@
   "145df5e4a1ed7c63": "New color",
   "678a8b4362e0374e": "New name",
   "ecf8cc736ccf1f99": "New name and color",
+  "5883a3c49654e2ae": "Arrows assume positive motor rotation. Wiring and fit are unknown.",
+  "383026e118866d2d": ["Parts outside this check · ", ["count"]],
   "dabcffd2629c5c74": "Trace the drive through this assembly.",
   "6a42fa1e72fe2e3b": "Drive check",
   "d16ab25038ebab1e": "Drive",
