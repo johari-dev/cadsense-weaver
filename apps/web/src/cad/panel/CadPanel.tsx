@@ -39,7 +39,7 @@ import {
 } from "../../state/query";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { endLink, type OpeningLink, stopLink, takeLink, useOpeningLink } from "../chatLinks";
 import { valueChanges } from "../edit/sharedSizes";
@@ -688,7 +688,7 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
   // The agent can use the parts list as soon as it is saved. The shapes load independently.
   const openFromChat = async (link: OpeningLink) => {
     if (!takeLink(props.threadRef, link, actions.stopOpening)) return;
-    const result = await actions.open(link.url);
+    const result = await actions.open(link.url, randomUUID());
     const isStopped = isAtomCommandInterrupted(result);
     endLink(
       props.threadRef,

@@ -263,7 +263,14 @@ it("C1 C14 opens a link that is pasted into an empty chat beside it, and leaves 
   await expect.element(opening).toBeVisible();
   await expect
     .poll(() => app.server.opened)
-    .toEqual([{ threadId: app.threadRef.threadId, url: LINK, onlyIfEmpty: true }]);
+    .toEqual([
+      {
+        threadId: app.threadRef.threadId,
+        url: LINK,
+        onlyIfEmpty: true,
+        openingId: expect.any(String),
+      },
+    ]);
   expect(app.text()).toBe(LINK);
   await expect.element(box).toHaveFocus();
   await expect.element(beside).not.toBeInTheDocument();
@@ -529,12 +536,11 @@ it("C6 sends once the assembly list is saved, while the shapes are still loading
   await expect.poll(() => app.sent("make the arm longer")).toBe(1);
   await expect.element(waiting).not.toBeInTheDocument();
   await expect.element(page.getByRole("heading", { name: "Opening Practice robot" })).toBeVisible();
-  expect(app.server.opened).toEqual([
-    { threadId: app.threadRef.threadId, url: LINK, onlyIfEmpty: true },
-  ]);
+  expect(app.server.opened[0]?.untilShown).not.toBe(true);
   await act(() => useRightPanelStore.getState().closeSurface(app.threadRef, "cad"));
   await settle();
   expect(app.server.cancelled).toBe(0);
+  expect(app.cad.calls.filter(({ method }) => method === "cancelAssembly")).toEqual([]);
   expect(app.cad.now().assembly?.status.isLoading).toBe(true);
   expect(app.sent("make the arm longer")).toBe(1);
 });
@@ -584,6 +590,14 @@ it("C5 closing the tab while it opens ends it, and the message stays", async () 
   await act(() => useRightPanelStore.getState().closeSurface(app.threadRef, "cad"));
   await expect.element(waiting).not.toBeInTheDocument();
   await expect.poll(() => app.server.cancelled).toBe(1);
+  const openingId = app.server.opened[0]!.openingId;
+  expect(openingId).toBeTruthy();
+  await expect
+    .poll(() => app.cad.calls)
+    .toContainEqual({
+      method: "cancelAssembly",
+      input: { threadId: app.threadRef.threadId, openingId },
+    });
   expect(app.sent("make the arm longer")).toBe(0);
 });
 
@@ -711,7 +725,12 @@ it("C7 a chat with messages offers both ways, and opens it beside", async () => 
   await beside.click();
   await expect.element(panel).toBeVisible();
   expect(app.server.opened).toEqual([
-    { threadId: app.threadRef.threadId, url: LINK, onlyIfEmpty: true },
+    {
+      threadId: app.threadRef.threadId,
+      url: LINK,
+      onlyIfEmpty: true,
+      openingId: expect.any(String),
+    },
   ]);
   expect(app.text()).toBe(LINK);
   await expect.element(inProject).not.toBeInTheDocument();

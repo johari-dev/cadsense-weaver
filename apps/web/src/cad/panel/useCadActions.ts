@@ -183,7 +183,7 @@ export function useCadActions(
     pending: state.pending,
     failed: stillApplies ? failed : null,
     /** Opens an assembly once its parts are known, or a Part Studio, in a thread without a CAD. */
-    open: (url: string) => {
+    open: (url: string, openingId?: string) => {
       const { signal } = (opening.current = new AbortController());
       const openEither = async () => {
         const link = await readLink({ environmentId, input: { url } }, { signal });
@@ -196,7 +196,19 @@ export function useCadActions(
           environmentId,
           input: { threadId, url: link.value.url, onlyIfEmpty: true },
         };
-        const opened = await openAssembly(input, { signal });
+        // A stop can cross the answer. After the server returns, interrupting the call alone does nothing.
+        if (openingId)
+          signal.addEventListener(
+            "abort",
+            () => {
+              void cancelAssembly({ environmentId, input: { threadId, openingId } });
+            },
+            { once: true },
+          );
+        const opened = await openAssembly(
+          openingId ? { environmentId, input: { ...input.input, openingId } } : input,
+          { signal },
+        );
         return isRefusedFor(opened, "not-an-assembly")
           ? importPartStudio(input, { signal })
           : opened;

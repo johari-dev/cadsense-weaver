@@ -1461,7 +1461,7 @@ scenario("E a new part that is begun after the look is not replaced", (world) =>
   }),
 );
 
-/** For clients that ask to wait for the model. `reached` is when Onshape is asked for the first shape, which comes once `released`. */
+/** `reached` is when Onshape is asked for the first shape, which comes once `released`. */
 const openShown = Effect.fnUntraced(function* ({ onshape, together }: World, untilShown = true) {
   const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
   onshape.before = (path) =>
@@ -1472,7 +1472,7 @@ const openShown = Effect.fnUntraced(function* ({ onshape, together }: World, unt
     threadId,
     url: linkTo(ROBOT),
     onlyIfEmpty: true,
-    ...(untilShown && { untilShown }),
+    ...(untilShown ? { untilShown } : { openingId: "chat" }),
   };
   const opening = yield* together
     .openRobot(input)
@@ -1496,6 +1496,24 @@ scenario("S the chat can read the parts while every shape is still on its way", 
     assert.deepInclude(Option.getOrThrow(now), { isLoading: true, robot: null });
     yield* Deferred.succeed(released, undefined);
     assert.isOk((yield* world.robotStatus)?.robot);
+  }),
+);
+
+// An interrupt that crosses the answer no longer has a running call to stop. Only this opening can go.
+scenario("S a late stop from chat closes just its own loading assembly", (world) =>
+  Effect.gen(function* () {
+    const { assemblies } = world;
+    const { reached, opening } = yield* openShown(world, false);
+    yield* Deferred.await(reached);
+    yield* Fiber.join(opening);
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    assert.isUndefined(yield* world.robotShows);
+
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT), openingId: "next" });
+    yield* assemblies.cancel({ threadId, openingId: "chat" });
+    assert.isDefined(yield* world.robotShows);
+    yield* assemblies.cancel({ threadId, openingId: "next" });
+    assert.isUndefined(yield* world.robotShows);
   }),
 );
 

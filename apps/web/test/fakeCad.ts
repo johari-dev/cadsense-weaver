@@ -33,6 +33,7 @@ import {
   CadNotAvailableError,
   type CadLink,
   type CadOpenAssemblyInput,
+  type CadCancelAssemblyInput,
   type CadReadLinkInput,
   type CadOperation,
   CadPlacedId,
@@ -313,7 +314,7 @@ type OnshapeWork =
   | { readonly method: "loadBoughtPart"; readonly input: LoadBought }
   | { readonly method: "openAssembly"; readonly input: CadOpenAssemblyInput }
   | { readonly method: "syncAssembly"; readonly input: CadThreadInput }
-  | { readonly method: "cancelAssembly"; readonly input: CadThreadInput & { revision: number } }
+  | { readonly method: "cancelAssembly"; readonly input: CadCancelAssemblyInput }
   | { readonly method: "import"; readonly input: CadImportInput }
   | { readonly method: "startPart"; readonly input: CadStartPartInput }
   | { readonly method: "stopSend"; readonly input: CadBatchInput }
@@ -520,7 +521,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     answerRpc(CAD_WS_METHODS.syncAssembly, (input: CadThreadInput) =>
       work({ method: "syncAssembly", input }, Effect.void),
     ),
-    answerRpc(CAD_WS_METHODS.cancelAssembly, (input: CadThreadInput & { revision: number }) =>
+    answerRpc(CAD_WS_METHODS.cancelAssembly, (input: CadCancelAssemblyInput) =>
       work({ method: "cancelAssembly", input }, Effect.void),
     ),
     answerRpc(

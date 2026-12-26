@@ -334,17 +334,18 @@ const make = Effect.gen(function* () {
         ),
       )(input);
       // A pasted link can be cancelled while the list is being saved, even without waiting for shapes.
-      if (!input.onlyIfEmpty && !input.untilShown) return open;
+      if (!input.openingId && !input.untilShown) return open;
       const { threadId } = input;
       return open.pipe(
         Effect.andThen(() =>
           input.untilShown && own !== null ? shown(threadId, own) : Effect.void,
         ),
-        Effect.onInterrupt(() =>
-          own === null
-            ? Effect.void
-            : assemblies.cancel({ threadId, revision: own }).pipe(Effect.ignore({ log: true })),
-        ),
+        Effect.onInterrupt(() => {
+          if (own === null) return Effect.void;
+          const { openingId } = input;
+          const cancel = openingId ? { threadId, openingId } : { threadId, revision: own };
+          return assemblies.cancel(cancel).pipe(Effect.ignore({ log: true }));
+        }),
       );
     });
 
