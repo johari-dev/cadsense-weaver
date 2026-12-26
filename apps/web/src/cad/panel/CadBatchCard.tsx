@@ -38,7 +38,7 @@ import {
 import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
-import { OtherAccount, useNeedsOtherAccount } from "./OtherAccount";
+import { OtherAccount, useWrongAccount } from "./OtherAccount";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
 
@@ -1194,8 +1194,9 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
   const gt = useGT();
   const moreBroke = useMoreBroke();
   const messages = useMessages();
-  const isOtherAccounts = useNeedsOtherAccount(failure._tag === "onshape" ? failure.error : null);
-  const isAskedAbove = useNeedsOtherAccount(actions.failed?.error);
+  const sendError = failure._tag === "onshape" ? failure.error : null;
+  const hasWrongAccount = useWrongAccount({ actions, error: sendError }) !== null;
+  const isAskedAbove = useWrongAccount({ actions, error: actions.failed?.error }) !== null;
   const back = (
     <DiscardButton
       batch={batch}
@@ -1356,9 +1357,9 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
               {needsOnshapeOpened(props.actions.failed?.error) ? null : (
                 <OpenOnshapeButton error={failure.error} />
               )}
-              {isAskedAbove ? null : <OtherAccount error={failure.error} />}
+              {isAskedAbove ? null : <OtherAccount actions={actions} error={failure.error} />}
               {/* With this account it can only fail again. */}
-              {isOtherAccounts ? null : <ResumeButton {...props} label={gt`Try again`} />}
+              {hasWrongAccount ? null : <ResumeButton {...props} label={gt`Try again`} />}
               {back}
             </>
           }

@@ -201,7 +201,7 @@ export function CadFirstSend(props: {
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
         <OpenOnshapeButton error={failed?.error} />
-        <OtherAccount error={failed?.error} />
+        <OtherAccount actions={actions} error={failed?.error} />
         {signIn === null || session?._tag !== "signed-in" || failed !== null ? null : (
           <Button size="xs" variant="outline" onClick={signIn}>
             <T>Open Onshape</T>

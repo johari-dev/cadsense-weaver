@@ -862,7 +862,7 @@ function Notices(props: {
       <OpenOnshapeButton
         error={needsOnshapeOpened(actions.failed?.error) ? null : status.stoppedBy}
       />
-      {actions.failed === null ? <OtherAccount error={status.stoppedBy} /> : null}
+      {actions.failed === null ? <OtherAccount actions={actions} error={status.stoppedBy} /> : null}
       <ActionFailure actions={actions} />
       {props.children}
       {!canGoOn && failure === null ? null : (

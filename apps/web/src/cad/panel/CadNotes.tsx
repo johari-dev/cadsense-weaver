@@ -87,7 +87,13 @@ export function ActionFailure(props: {
             : cadFailureText(failed.error, messages)}
       </p>
       <OpenOnshapeButton error={failed.error} />
-      {hasSwitched ? null : <OtherAccount error={failed.error} onChanged={props.onOtherAccount} />}
+      {hasSwitched ? null : (
+        <OtherAccount
+          actions={props.actions}
+          error={failed.error}
+          onChanged={props.onOtherAccount}
+        />
+      )}
     </>
   );
 }
