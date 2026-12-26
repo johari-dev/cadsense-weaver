@@ -335,7 +335,7 @@ const seesLiveModel = async (page: Page) => {
   await page.waitForTimeout(300);
 };
 const seesNoModel = async (page: Page) => check("Models on screen", await pictures(page), []);
-/** Every text of the panel that matches, in any frame until it is asked. */
+/** Every text of the panel that matches, in any frame until all of them are asked for. */
 const watchWords = async (page: Page, words: RegExp) => {
   await page.evaluate((source) => {
     const seen = { words: new Set<string>(), isOver: false };
@@ -348,14 +348,23 @@ const watchWords = async (page: Page, words: RegExp) => {
     };
     look();
   }, words.source);
-  return () =>
-    page.evaluate(() => {
-      const { cadWords } = globalThis as unknown as {
-        cadWords: { words: Set<string>; isOver: boolean };
-      };
-      cadWords.isOver = true;
-      return [...cadWords.words];
-    });
+  return {
+    until: (word: string) =>
+      page.waitForFunction(
+        (word) =>
+          (globalThis as unknown as { cadWords: { words: Set<string> } }).cadWords.words.has(word),
+        word,
+        { timeout: 60_000 },
+      ),
+    all: () =>
+      page.evaluate(() => {
+        const { cadWords } = globalThis as unknown as {
+          cadWords: { words: Set<string>; isOver: boolean };
+        };
+        cadWords.isOver = true;
+        return [...cadWords.words];
+      }),
+  };
 };
 /** Counts, in every frame until it is asked, how often a model comes on screen where there was none. */
 const watchPictures = async (page: Page) => {
@@ -2988,7 +2997,7 @@ chapter("One click into main", async () => {
       /Merged, not checked yet|Check what happened|from before the merge|Delete the temporary branch|Checking your main workspace|Updating the panel/,
     );
     landing.resolve();
-    await line().getByText("Checking your main workspace").waitFor({ timeout: 60_000 });
+    await heard.until("Checking your main workspace");
     checkSeen.resolve();
     await isInMain();
     await sees("1 change");
@@ -2996,7 +3005,7 @@ chapter("One click into main", async () => {
     await button("Done").waitFor();
     onshape.slowDown(0);
     return [
-      check("What it said meanwhile", await heard(), [
+      check("What it said meanwhile", await heard.all(), [
         "Checking your main workspace",
         "Updating the panel",
       ]),
