@@ -179,6 +179,8 @@ const makeViewer = () => {
     sizes: {} as Record<string, Vec3>,
   };
   let onSelect: ((pick: CadPick | null) => void) | null = null;
+  const ONE: Vec3 = [1, 1, 1];
+  let model = { min: [0, 0, 0] as Vec3, max: ONE, hasUnknownBodies: false };
   const viewer = {
     canvas: document.createElement("canvas"),
     setView: (view) => {
@@ -195,8 +197,10 @@ const makeViewer = () => {
     // Looks along Y from the front: a meter is a thousand pixels, and Y points at the user.
     project: ([x, , z]) => ({ x: 380 + x * 1_000, y: 350 - z * 1_000 }),
     model: () => {
-      const max = asked.sizes[asked.models.at(-1)!] ?? [1, 1, 1];
-      return { min: [0, 0, 0], max, hasUnknownBodies: false };
+      const max = asked.sizes[asked.models.at(-1)!] ?? ONE;
+      // React asks again and again, and stops only for the same one.
+      if (model.max !== max) model = { min: [0, 0, 0], max, hasUnknownBodies: false };
+      return model;
     },
     onCameraSettled: (listener) => {
       settled.add(listener);
@@ -205,8 +209,7 @@ const makeViewer = () => {
     onViewChange: () => () => {},
     setMeasuring: () => {},
     onMeasure: () => () => {},
-    // Without a camera there is no plane to cut along, only the tool.
-    camera: () => null,
+    camera: () => ({ target: [0, 0, 0], azimuth: -Math.PI / 2, elevation: 0, distance: 3 }),
     setSection: () => {},
   } as Partial<CadViewer> as CadViewer;
   const click = async (partId: string | null) => {
