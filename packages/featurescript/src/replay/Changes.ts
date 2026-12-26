@@ -34,6 +34,11 @@ export interface Changes {
    * are, or refers to something that can't be read. Empty for one that says nothing of what it uses.
    */
   readonly uses: ReadonlyMap<string, ReadonlySet<string> | null>;
+  /**
+   * The same without the parts that a cut only cuts. What it does to one of those doesn't depend on the
+   * others. Empty for one of which `uses` is null.
+   */
+  readonly shapedBy: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 type FeatureJson = FeatureListJson["features"][number];
@@ -154,6 +159,7 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
     gone: new Set(then.keys()),
     made: new Set(now.keys()),
     uses: new Map(is.features.map((one) => [one.id, one.uses])),
+    shapedBy: new Map(is.features.map((one) => [one.id, one.shapedBy])),
   };
 }
 
@@ -164,6 +170,11 @@ function picksOf(
   ids: ReadonlySet<string>,
 ) {
   const picks: (string | null)[] = [];
+  /** The ones of `picks` that a cut only cuts. */
+  const cut = new Set<number>();
+  const isCut = feature.parameters.some(
+    (one) => one.parameterId === "operationType" && one.value === "REMOVE",
+  );
   /** Features it's given as such: a pattern's, or one whose id a custom feature takes as a text. */
   const given: string[] = [];
   const visit = (
@@ -172,6 +183,8 @@ function picksOf(
   ) => {
     for (const parameter of parameters) {
       const known = reference?.(parameter.parameterId);
+      const isTarget = isCut && !feature.namespace && parameter.parameterId === "booleanScope";
+      if (isTarget) for (const at of (parameter.queries ?? []).keys()) cut.add(picks.length + at);
       if (known !== undefined) picks.push(known);
       else picks.push(...(parameter.queries ?? []).map(queryText));
       given.push(...(parameter.featureIds ?? []));
@@ -186,7 +199,7 @@ function picksOf(
     for (const { entityId, parameters } of one.constraints ?? [])
       visit(parameters, (id) => references?.get(referenceKey(one.featureId, entityId, id)));
   }
-  return { picks, given };
+  return { picks, given, cut };
 }
 
 /** Queries that find nothing but what the features named in them made. */
@@ -241,6 +254,7 @@ interface Read {
   readonly text: string;
   readonly isOut: boolean;
   readonly uses: ReadonlySet<string> | null;
+  readonly shapedBy: ReadonlySet<string>;
   /** For one that was left out: what it had to work with, and what may have worked on that before it. */
   readonly found: string;
 }
@@ -258,7 +272,7 @@ function read(
   const unset = new Map<string, Read>();
   const features = rebuild.features.map(({ featureId: id }, index): Read => {
     const { name: _, ...feature } = byId.get(id)!;
-    const { picks, given: features } = picksOf(byId.get(id)!, references, ids);
+    const { picks, given: features, cut } = picksOf(byId.get(id)!, references, ids);
     const text = JSON.stringify([feature, picks]);
     const valueOf = (key: string) =>
       feature.parameters.find((one) => one.parameterId === key)?.value;
@@ -268,8 +282,12 @@ function read(
     const isKnown = !takesAll && named.every((one) => one !== null);
     const uses = isKnown ? new Set([...named.flatMap((one) => one!), ...features]) : null;
     uses?.delete(id);
+    const shapedBy = new Set([
+      ...named.flatMap((one, at) => (cut.has(at) ? [] : (one ?? []))),
+      ...features,
+    ]);
     const isOut = leftOut.has(id);
-    if (!isOut) return { id, text, isOut, uses, found: "" };
+    if (!isOut) return { id, text, isOut, uses, shapedBy, found: "" };
 
     // An import brings parts of another document. Any other that says nothing may use anything.
     const isSilent = uses?.size === 0 && feature.featureType !== "importDerived";
@@ -344,7 +362,7 @@ function read(
       missing,
       earlier.map(({ one }) => [one.text, one.found]),
     ]);
-    const one = { id, text, isOut, uses, found: String(nameOf(found)) };
+    const one = { id, text, isOut, uses, shapedBy, found: String(nameOf(found)) };
     before.push({ one, parts });
     for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
     return one;

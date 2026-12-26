@@ -110,7 +110,8 @@ export const namesSetBy = ({
       ...(typeof value === "string" ? [value] : []),
       ...items.flatMap((item) => textsIn(item.parameters)),
     ]);
-  if (namespace !== "") return textsIn(parameters);
+  // The list can leave it out for one of Onshape's own.
+  if (namespace) return textsIn(parameters);
   return featureType === "assignVariable"
     ? textsIn(parameters.filter(({ parameterId }) => parameterId === "name"))
     : [];

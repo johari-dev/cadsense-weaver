@@ -142,7 +142,7 @@ export const partByPart = ({
       const next = queue.pop()!;
       if (all.has(next)) continue;
       all.add(next);
-      queue.push(...(changes.uses.get(next) ?? []));
+      queue.push(...(changes.shapedBy.get(next) ?? []));
     }
     return all;
   };
@@ -216,7 +216,7 @@ export const partByPart = ({
     if (!isKnown && gone.length + made.length > 0) lower(unsure, family, Math.min(first, 0));
   }
   const isInDoubt = (one: OnshapeFeature, index: number) => {
-    const uses = changes.uses.get(one.featureId) ?? new Set<string>();
+    const uses = changes.shapedBy.get(one.featureId) ?? new Set<string>();
     if (
       meet(uses, infected) ||
       unknown.some(

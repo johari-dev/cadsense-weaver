@@ -317,6 +317,26 @@ it("follows a doubtful part to what stood on it already, but not to what was mad
   ).toEqual(["Part A"]);
 });
 
+it("does not pass doubt from one part to another that the same cut goes through", () => {
+  const slot = (id: string, scope: string) =>
+    disc(id, 30, "4 mm", { cuts: scope, radius: 50 }).map((one) => ({
+      ...one,
+      parameters: one.parameters.map((input) =>
+        input.parameterId === "booleanScope"
+          ? { ...input, queries: ["B", "C"].map((part) => query("", bodyOf(part)).queries[0]!) }
+          : input,
+      ),
+    }));
+  const before = [...here, ...slot("Slot", "B")];
+  const of = asOnshape([...original, ...hole, ...slot("Slot", "B")]);
+  // C may be another. B is not, or is new, and either way it is known.
+  const thicker = shown(changed("C", "35 mm", before), { before, of })!;
+  expect(thicker.doubtful).toEqual(["Part C"]);
+  const both = shown(changed("B", "25 mm", changed("C", "35 mm", before)), { before, of })!;
+  expect(both.doubtful).toEqual(["Part C"]);
+  expect(both.parts["new Part B"]).toBe(21);
+});
+
 it("compares every change with the original, whatever was built before", () => {
   const on = builder();
   for (const depth of ["12 mm", "14 mm"])
