@@ -197,13 +197,16 @@ describe("splines through points", () => {
     expect(said).toMatch(/Onshape may draw nothing for the sketch spline wave/);
     expect(said).toMatch(/splinePointCount.*"4".*geometryIsPeriodic.*startHandleX.*endHandleX/);
     // With what it asks for, at the places it names, it's drawn.
-    const named = [...said!.matchAll(/\((-?[\d.e-]+), (-?[\d.e-]+)\) meters/g)].map(([, x, y]) => [
-      Number(x),
-      Number(y),
-    ]);
-    expect(named).toHaveLength(2);
-    const [[startHandleX, startHandleY], [endHandleX, endHandleY]] = named as [Point, Point];
-    const handles = { startHandleX, startHandleY, endHandleX, endHandleY };
+    const [start, end, ...others] = [
+      ...said!.matchAll(/\((-?[\d.e-]+), (-?[\d.e-]+)\) meters/g),
+    ].map(([, x, y]): Point => [Number(x), Number(y)]);
+    expect(others).toEqual([]);
+    const handles = {
+      startHandleX: start![0],
+      startHandleY: start![1],
+      endHandleX: end![0],
+      endHandleY: end![1],
+    };
     const mended = segment(through(WAVE, [20, 50], [15, -45], handles), {
       parameters: [amount("splinePointCount", "4"), flag("geometryIsPeriodic", false)],
     });
@@ -238,7 +241,18 @@ describe("splines through points", () => {
       { ...amount("splinePointCount", ""), value: 4 },
       { ...amount("splinePointCount", "4.0"), value: 0 },
     ])
-      expect(saying(flagged!, count)).toBe("");
+      expect(area([segment(geometry, { parameters: [flagged!, count] }), base])).toEqual([
+        expect.closeTo(WAVE_AREA, 5),
+      ]);
+    for (const counts of [
+      ["0", "4"],
+      ["4", "0"],
+    ])
+      expect(
+        saying(flagged!, counted!, ...counts.map((n) => amount("splinePointParamCount", n))),
+      ).toMatch(/splinePointParamCount written twice/);
+    const { btType: _, ...typeless } = counted!;
+    expect(saying(flagged!, typeless as never)).toMatch(/parameters written this way/);
     expect(why([wave({ startHandleX: "bad" }), base])).toMatch(/needs startHandleX/);
   });
 
@@ -276,9 +290,14 @@ describe("splines through points", () => {
       },
       parameters: [amount("splinePointCount", "5.0")],
     };
+    const contrary = [...loop.parameters!, flag("geometryIsPeriodic", false)];
+    expect(why([{ ...loop, parameters: contrary }])).toMatch(/geometryIsPeriodic doesn't say true/);
     const { parameters: _, ...uncounted } = loop;
     expect(why([uncounted])).toMatch(/Onshape may draw nothing.*splinePointCount/);
-    const built = rebuilt([loop]);
+    const built = rebuilt([
+      { ...loop, parameters: [...loop.parameters!, flag("geometryIsPeriodic", true)] },
+    ]);
+    expect(solidVolumes(rebuilt([loop]))).toEqual(solidVolumes(built));
     expect(solidVolumes(built)).toEqual([expect.closeTo(1073.40549575, 4)]);
     // Two flat faces and one all the way round, as recorded for an extruded closed spline.
     const solid = [...built.geometry!.entities.values()].filter(

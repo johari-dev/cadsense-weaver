@@ -501,8 +501,12 @@ const SAME_PARAMETER = 1e-12;
 function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): string {
   const parameters: unknown = entity.parameters ?? [];
   const isList = (list: unknown): list is readonly ParameterJson[] =>
-    Array.isArray(list) && list.every((one) => typeof one === "object" && one !== null);
+    Array.isArray(list) &&
+    list.every((one) => typeof (one as ParameterJson | null)?.btType === "string");
   if (!isList(parameters)) return unreplayable("A sketch spline with parameters written this way");
+  const names = parameters.map(({ parameterId }) => parameterId);
+  const twice = names.find((name, i) => names.indexOf(name) !== i);
+  if (twice !== undefined) return unreplayable(`A sketch spline with ${twice} written twice`);
   const said = (name: string) => parameters.find(({ parameterId }) => parameterId === name);
   const says = (name: string) => said(name)?.value;
   const points = pairsOf(geometry, "interpolationPoints");
@@ -549,20 +553,16 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
     ].join("\n    ");
   // Onshape takes a spline with only its points and end directions, but draws nothing: recorded, as a
   // sketch with a warning. Its own sketcher always writes these, in 3,500 public splines.
-  const once = (name: string) => {
-    const [first = null, ...others] = parameters.filter(({ parameterId }) => parameterId === name);
-    return others.length ? unreplayable(`A sketch spline with ${name} written twice`) : first;
-  };
-  const [counting, flagging] = [once("splinePointCount"), once("geometryIsPeriodic")];
+  const [counting, flagging] = [said("splinePointCount"), said("geometryIsPeriodic")];
   // An expression says it all, and the value beside it is 0 or the same.
   const [stating, repeating = 0] = countsIn("splinePointCount");
   const isCounted =
-    counting !== null &&
+    counting !== undefined &&
     kindOf(counting) === "ParameterQuantity" &&
     stating === points.length &&
     [0, points.length].includes(repeating);
   const isFlagged =
-    flagging !== null && kindOf(flagging) === "ParameterBoolean" && flagging.value === false;
+    flagging !== undefined && kindOf(flagging) === "ParameterBoolean" && flagging.value === closed;
   const undrawnWithout = (missing: readonly string[]) => {
     if (missing.length > 0)
       throw new UnreplayableError(
@@ -575,6 +575,9 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
         `the parameter splinePointCount, once, saying ${points.length} (BTMParameterQuantity-147, "expression" : "${points.length}")`,
       ];
   if (closed) {
+    // Closed ones often come without the flag.
+    if (flagging !== undefined && !isFlagged)
+      return unreplayable("A closed sketch spline whose geometryIsPeriodic doesn't say true");
     undrawnWithout(counted);
     return draw([...points, first]);
   }
