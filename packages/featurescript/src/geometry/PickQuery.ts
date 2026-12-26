@@ -427,13 +427,14 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
       }),
     );
     const fitting = [...new Set([...exact, ...names.keys()])];
-    // Several are for the caller to stop at. A single one is only taken when the name can't be another's.
-    if (fitting.length > 1) return fitting;
+    if (fitting.length === 0) return [];
+    // Each has to be sure, also of several: they can be pieces of one, and all but one of them gone.
     const { before } = around(env, query);
-    return fitting.filter((id) => {
+    const isSure = (id: string) => {
       const name = names.get(id);
       return name === undefined || !mayBeAnother(before, from(id), name);
-    });
+    };
+    return fitting.every(isSure) ? fitting : [];
   }
   switch (kind) {
     case "DUMMY":

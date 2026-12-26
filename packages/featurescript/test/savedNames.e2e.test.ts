@@ -138,7 +138,7 @@ describe("parts named by their edges", () => {
     expect(rebuilt(drawn, raised(above), ...drill(lower)).why).toMatch(gone);
     // Nor the other way round: it can also be the name of the one above, as long as the sketch has that.
     expect(rebuilt(drawn, raised(below), ...drill(lower)).why).toMatch(gone);
-    expect(rebuilt(drawn, raised(below, above), ...drill(lower)).why).toMatch(/fits 2 entities/);
+    expect(rebuilt(drawn, raised(below, above), ...drill(lower)).why).toMatch(gone);
   });
 
   it("nor where it was of two regions that went together", () => {
@@ -252,6 +252,35 @@ describe("parts named by their edges", () => {
         extrude("Cut", "Holes", "1 mm", picks("booleanScope", plate)),
       ),
     ).toEqual(near((400 - 32 - 1) * Math.PI));
+  });
+
+  it("nor what's left of a part that was cut in two", () => {
+    const drawn = sketch("Stairs", circle("disc", [0, 0], 20), ...chainWith(holeAbove));
+    const slot = [
+      sketch(
+        "Slot",
+        line("l0", [3, 0], [5, 0]),
+        line("l1", [5, 0], [5, 25]),
+        line("l2", [5, 25], [3, 25]),
+        line("l3", [3, 25], [3, 0]),
+      ),
+      feature("Split", "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "REMOVE"),
+        regionsOf("Slot"),
+        choice("endBound", "BoundingType", "BLIND"),
+        amount("depth", "1 mm"),
+        flag("defaultScope", true),
+      ]),
+    ];
+    const dropped = feature("Drop", "deleteBodies", [
+      written("entities", "qClosestTo(qAllSolidBodies(), vector(20, 14, 0) * millimeter)"),
+    ]);
+    const left = [drawn, raised(region(-5, 12)), ...slot];
+    expect(volumes(...left)).toHaveLength(2);
+    expect(volumes(...left, dropped)).toHaveLength(1);
+    const top = onEnd(["disc", "s0", "s1", "s2", "s3", "s4"]);
+    expect(rebuilt(...left, dropped, top).why).toMatch(gone);
   });
 
   it("nor a piece of a part for all of it", () => {
