@@ -514,6 +514,9 @@ it("R5.25 says that the robot is from before the last sync, also with new parts 
   await act(() => app.cad.set({ assembly }));
   await expect.element(page.getByText("As before the last sync")).toBeVisible();
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  // The new parts are not from there.
+  expect(page.getByText("From Onshape").elements()).toEqual([]);
+  await shot("robot-new-before-sync");
 });
 
 it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps what is gone", async () => {
