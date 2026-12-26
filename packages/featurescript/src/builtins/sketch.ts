@@ -300,6 +300,7 @@ const EXTERNAL_SECOND = [
   "externalVertex",
   "externalEdge",
   "externalFace",
+  "externalMaster",
 ] as const;
 const REFERENCE_FIELDS: readonly string[] = [
   ...FIRST,
@@ -436,8 +437,6 @@ function patternOf(
     const ref = named(field);
     if (ref) things.set(Number(found[1]), [...(things.get(Number(found[1])) ?? []), { at, ref }]);
   }
-  // All its copies were deleted.
-  if ([...things.values()].every((all) => all.length < 2)) return null;
   // The copies are entities of their own, so another number of them would have to be drawn anew.
   const counts = ["patternc1", "patternc2"].map((field, i) => {
     const count = untag(definition.getField(field));
@@ -449,6 +448,8 @@ function patternOf(
     return call.unsupported(
       "A sketch pattern with another number of copies than are drawn is not supported locally yet.",
     );
+  // All its copies were deleted.
+  if ([...things.values()].every((all) => all.length < 2)) return null;
   const copies = [...things.values()].flatMap((all) => {
     const [first, ...others] = all.sort((p, q) => p.at[0] - q.at[0] || p.at[1] - q.at[1]);
     return others.map(({ at, ref }) => ({
@@ -491,7 +492,8 @@ function constraintOf(
   const pattern = PATTERN_TYPES.find((known) => known === given);
   if (pattern) return patternOf(call, handle, id, pattern, definition);
   // Such a dimension only shows a size the others give.
-  if (untag(definition.getField("driven")) === true) return null;
+  const sized = [...DIMENSION_TYPES, "ANGLE", "CENTERLINE_DIMENSION"].includes(given);
+  if (sized && untag(definition.getField("driven")) === true) return null;
   for (const [key] of definition.entries()) {
     const name = String(untag(key));
     if (/^(local|external)/.test(name) && !REFERENCE_FIELDS.includes(name))

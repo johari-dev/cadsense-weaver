@@ -345,7 +345,7 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   `sketchEntityQuery` finds a curve's body and edge by its id, and its ends as
   `"<id>.start"`/`"<id>.end"`. `evOwnerSketchPlane` returns the sketch's plane.
   A DISTANCE to a circle runs through its center to the side its `halfSpace` names (LEFT the far one,
-  RIGHT the near one), one between circles the same at both; a `driven` dimension sets nothing.
+  RIGHT the near one), one between circles the same at both, and stops where only one of the two is named; a `driven` dimension sets nothing.
   `skSetInitialGuess` places points, lines, ellipses and elliptical arcs. Regions come from
   splitting a large plane face by every sketch edge and dropping the faces that touch its boundary.
 - Evaluators: `evAxis`, `evLine`, `evBox3d`, `evVolume`, `evArea`, `evLength`, `evDistance`,

@@ -119,6 +119,14 @@ describe("points and dimensions", () => {
     expect(ring!.radius).toBeCloseTo(5, 6);
   });
 
+  it("holds what isn't a dimension, whatever it says about showing a size", () => {
+    const [side] = solved(
+      [line("side", [0, 0], [25, 7])],
+      [fix("side.start"), tie("HORIZONTAL", { localFirst: "side", driven: true })],
+    );
+    expect(side!.end[1]).toBeCloseTo(0, 6);
+  });
+
   it("takes a distance of zero along an axis with either alignment", () => {
     for (const alignment of ["ALIGNED", "ANTI_ALIGNED"])
       expect(
@@ -186,6 +194,72 @@ describe("patterns", () => {
     expect(holes.map(({ center }) => center)).toEqual(
       [0, 30, 60, 90].map((a) => near(around(20, a))),
     );
+  });
+
+  it("turns lines that start at the pivot by where they end", () => {
+    const [, second] = solved(
+      [line("s0", [0, 0], [10, 0]), line("s1", [0, 0], around(10, 80)), dot("pivot", [0, 0])],
+      [
+        fix("pivot"),
+        fix("s0"),
+        tie("VERTICAL", { localFirst: "s1" }),
+        tie("CIRCULAR_PATTERN", {
+          patternc1: "2.0",
+          openPattern: true,
+          localPivot: "pivot",
+          "localInstance0,0": "s0",
+          "localInstance0,1": "s1",
+        }),
+      ],
+    );
+    expect(second!.end).toEqual(near([0, 10]));
+  });
+
+  /** Three circles 10 mm apart and the step between them, to be 15 mm. */
+  const row = (instances: Readonly<Record<string, string>>, more: readonly Entity[]) =>
+    [
+      [...more, line("across", [0, 0], [10, 0])],
+      [
+        tie("HORIZONTAL", { localFirst: "across" }),
+        tie("LENGTH", { localFirst: "across", length: "15 mm" }),
+        tie("LINEAR_PATTERN", { localDirection1: "across", ...instances }),
+      ],
+    ] as const;
+
+  it("moves a point whose curve isn't copied", () => {
+    const [entities, ties] = row(
+      {
+        ...{ "localInstance0,0,0": "h0", "localInstance0,1,0": "h1", "localInstance0,2,0": "" },
+        "localInstance1,0,0": "h0.center",
+        "localInstance1,1,0": "h1.center",
+        "localInstance1,2,0": "h2.center",
+      },
+      [0, 1, 2].map((i) => circle(`h${i}`, [10 * i, 0], 2)),
+    );
+    const holes = solved(entities, [fix("h0"), ...ties]);
+    expect(holes.slice(0, 3).map(({ center }) => center)).toEqual(
+      [0, 15, 30].map((x) => near([x, 0])),
+    );
+  });
+
+  it("copies an arc as that arc, and takes no full circle for one", () => {
+    const arc = (id: string, x: number, [from, to]: Spot): Entity => ({
+      ...circle(id, [x, 0], 5),
+      btType: "BTMSketchCurveSegment-155",
+      startParam: (from * Math.PI) / 180,
+      endParam: (to * Math.PI) / 180,
+    });
+    const held = [fix("a0"), fix("a0.start"), fix("a0.end")];
+    const instances = { "localInstance0,0,0": "a0", "localInstance0,1,0": "a1" };
+    const [right, ties] = row(instances, [arc("a0", 0, [0, 90]), arc("a1", 10, [0, 90])]);
+    const [, copy] = solved(right, [...held, ...ties]);
+    expect([copy!.start, copy!.end]).toEqual([near([20, 0]), near([15, 5])]);
+    // Drawn as the rest of the circle, with the same ends the other way round, it's still a copy.
+    const [rest] = row(instances, [arc("a0", 0, [0, 90]), arc("a1", 10, [90, 360])]);
+    const [, turned] = solved(rest, [...held, ...ties]);
+    expect([turned!.start, turned!.end]).toEqual([near([20, 0]), near([15, 5])]);
+    const [round] = row(instances, [arc("a0", 0, [0, 90]), circle("a1", [10, 0], 5)]);
+    expect(solve(round, ties).why).toMatch(/isn't a point, line, circle or arc/);
   });
 
   it("keeps a polygon regular about the circle it's drawn on", () => {
@@ -288,6 +362,11 @@ describe("patterns", () => {
       ),
     };
     expect(said(none).run.complete, said(none).why).toBe(true);
+    // One more would still have to be drawn.
+    const more = none.parameters.map((parameter) =>
+      parameter.parameterId === "patternc1" ? { ...parameter, expression: "5.0" } : parameter,
+    );
+    expect(said({ ...none, parameters: more }).why).toMatch(/another number of copies/);
   });
 });
 
@@ -301,11 +380,14 @@ describe("offsets of two curves at once", () => {
     ["outside", 7, 8],
     ["inside", 3, 2],
   ] as const)("keeps both at one distance, a circle %s", (_, drawn, expected) => {
+    // Neither parallel nor around one center yet.
+    const askew = line("wall", [0, 2], [20, 4]);
     const built = solved(
-      [base, wall, circle("bend", [0, -20], 5), circle("round", [0, -20], drawn)],
-      [fix("base"), fix("bend"), offset("bend", "round"), distance("3 mm", "base", "wall")],
+      [base, askew, circle("bend", [0, -20], 5), circle("round", [1, -20], drawn)],
+      [fix("base"), fix("bend"), offset("bend", "round"), distance("3 mm", "wall.start", "base")],
     );
     expect(built[1]!.start[1]).toBeCloseTo(3, 6);
+    expect(built[1]!.end[1]).toBeCloseTo(3, 6);
     expect(built[3]).toMatchObject({ center: near([0, -20]), radius: expect.closeTo(expected, 6) });
   });
 
@@ -365,6 +447,16 @@ describe("distances to circles", () => {
       [fix("ring"), distance(`${length} mm`, "ring", "side.start", { halfSpace0: rim })],
     );
     expect(side!.start).toEqual(near([x, 0]));
+  });
+
+  it("stops where only one of two sides is named", () => {
+    const above = [line("base", [0, 0], [20, 0]), circle("ring", [10, 7], 5)];
+    const twin = [circle("base", [0, 0], 5), circle("ring", [20, 0], 3)];
+    for (const entities of [above, twin])
+      for (const half of ["halfSpace0", "halfSpace1"])
+        expect(
+          solve(entities, [distance("12 mm", "base", "ring", { [half]: "LEFT" })]).why,
+        ).toMatch(/names a side of only one of its two curves/);
   });
 
   it("measures a wall between two circles around one center", () => {

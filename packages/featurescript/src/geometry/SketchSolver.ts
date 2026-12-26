@@ -1,6 +1,7 @@
 import type {
   ConstraintType,
   SketchConstraint,
+  SketchCopy,
   SketchEntity,
   SketchPart,
   SketchRef,
@@ -905,20 +906,23 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
   const stop = (what: string) => ({
     unsupported: `A sketch pattern ${what} is not supported locally yet.`,
   });
+  // A line's or arc's own ends and center say again what it says as a whole.
+  const named = (copy: SketchCopy, part = copy.of.part) =>
+    [copy.of.entity, copy.is.entity, ...copy.steps, part].join(" ");
   const whole = new Set(
-    pattern.copies.filter(({ of }) => of.part === null).map(({ of }) => of.entity),
+    pattern.copies.filter(({ of, is }) => !of.part && !is.part).map((copy) => named(copy)),
   );
   type Pair<Kind extends Geometry["kind"]> = Readonly<
     Record<"of" | "is", Extract<Geometry, { readonly kind: Kind }>>
   > & { readonly kind: Kind; readonly steps: readonly [number, number] };
   type Copied = Pair<"point"> | Pair<"line"> | Pair<"circle">;
-  const found = pattern.copies.flatMap(({ of, is, steps }): (Copied | null)[] => {
-    // Those of a line or arc that's copied itself say the same again.
-    if (of.part !== null && whole.has(of.entity)) return [];
+  const found = pattern.copies.flatMap((copy): (Copied | null)[] => {
+    const { of, is, steps } = copy;
+    if (of.part && of.part === is.part && whole.has(named(copy, null))) return [];
     const [a, b] = [layout.resolve(of), layout.resolve(is)];
     if (a?.kind === "point" && b?.kind === "point") return [{ kind: a.kind, of: a, is: b, steps }];
     if (a?.kind === "line" && b?.kind === "line") return [{ kind: a.kind, of: a, is: b, steps }];
-    if (a?.kind === "circle" && b?.kind === "circle")
+    if (a?.kind === "circle" && b?.kind === "circle" && !a.ends === !b.ends)
       return [{ kind: a.kind, of: a, is: b, steps }];
     return [null];
   });
@@ -932,12 +936,11 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
         [0, 1].map((axis) =>
           residual([p, q, ...move.deps], (x) => q.at(x)[axis]! - move.to(p.at(x), steps, x)[axis]!),
         );
-      const gap = (p: Point, q: Point) => norm(sub(q.at(x0), move.to(p.at(x0), steps, x0)));
-      // Ends keep their names in a copy, unless it's drawn the other way.
-      const ends = ([a, b]: readonly [Point, Point], [c, d]: readonly [Point, Point]) =>
-        gap(a, c) + gap(b, d) <= gap(a, d) + gap(b, c)
-          ? [...onto(a, c), ...onto(b, d)]
-          : [...onto(a, d), ...onto(b, c)];
+      // Ends keep their names in a copy.
+      const ends = ([a, b]: readonly [Point, Point], [c, d]: readonly [Point, Point]) => [
+        ...onto(a, c),
+        ...onto(b, d),
+      ];
       if (pair.kind === "point") return onto(pair.of.point, pair.is.point);
       if (pair.kind === "line")
         return ends([pair.of.start, pair.of.end], [pair.is.start, pair.is.end]);
@@ -948,7 +951,8 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
         ...(of.ends && is.ends ? ends(of.ends, is.ends) : []),
       ];
     });
-  const off = (residuals: readonly Residual[]) => Math.hypot(...residuals.map(({ f }) => f(x0)));
+  const off = (residuals: readonly Residual[]) =>
+    Math.sqrt(residuals.reduce((sum, { f }) => sum + f(x0) ** 2, 0));
 
   if (pattern.type === "LINEAR_PATTERN") {
     const ways = pattern.ways.map((way) => (way ? layout.resolve(way) : undefined));
@@ -1000,12 +1004,15 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
   // One copy a single step on tells the angle: the one farthest out, as it tells it best.
   const hand = pairs
     .filter(({ steps }) => steps[0] === 1)
-    .map((pair): readonly [Point, Point] =>
+    .flatMap((pair): (readonly [Point, Point])[] =>
       pair.kind === "point"
-        ? [pair.of.point, pair.is.point]
+        ? [[pair.of.point, pair.is.point]]
         : pair.kind === "line"
-          ? [pair.of.start, pair.is.start]
-          : [pair.of.center, pair.is.center],
+          ? [
+              [pair.of.start, pair.is.start],
+              [pair.of.end, pair.is.end],
+            ]
+          : [[pair.of.center, pair.is.center]],
     )
     .map(([p, q]) => ({ p, q, reach: norm(sub(p.at(x0), center.at(x0))) }))
     .sort((one, other) => other.reach - one.reach)[0];
@@ -1243,7 +1250,7 @@ function mirrored(a: Geometry, b: Geometry, mirror: LineGeometry): Compiled | nu
 
 /**
  * DISTANCE between points (along `direction`, signed by `alignment`), a point and a line, two
- * parallel lines, or a point or line and a circle's curve. Other pairs return null.
+ * parallel lines, or a point, line or circle and a circle's curve. Other pairs return null.
  */
 function distance(
   a: Geometry,
@@ -1306,6 +1313,15 @@ function distance(
   // half-space says, and calls it negative where that lands behind. Of 2,300 such dimensions in
   // Onshape's own sketches all but the broken ones hold this way.
   const [halfA, halfB] = constraint.halves ?? [null, null];
+  // A point has no sides. Of the others all are named, or none is.
+  const unnamed = [
+    { shape: a, half: halfA },
+    { shape: b, half: halfB },
+  ].some(({ shape, half }) => shape.kind !== "point" && !half);
+  if (unnamed && (halfA || halfB))
+    return {
+      unsupported: `Sketch distance ${constraint.id} names a side of only one of its two curves, which is not supported locally yet.`,
+    };
   const lineCircle = pair(a, b, "line", "circle");
   if (lineCircle) {
     const [line, circle] = lineCircle;
@@ -1430,7 +1446,7 @@ export function solveConstraints(
   for (const constraint of constraints) {
     const compiled = compile(layout, constraint, x0, joined);
     if (!("residuals" in compiled)) return null;
-    residuals.push(...compiled.residuals);
+    for (const equation of compiled.residuals) residuals.push(equation);
     for (const index of compiled.fixed) {
       fixed.add(index);
       fixedBy.set(index, [...(fixedBy.get(index) ?? []), constraint]);
@@ -1854,9 +1870,11 @@ function pullBack(
   work?: Work,
 ): Vars {
   const unknowns = unknownsOf(residuals, fixed);
-  const gap = (x: Vars) => Math.hypot(...unknowns.map((index) => x[index]! - x0[index]!));
+  const gap = (x: Vars) =>
+    Math.sqrt(unknowns.reduce((sum, index) => sum + (x[index]! - x0[index]!) ** 2, 0));
   let x = solved;
   for (let round = 0; round < 50 && gap(x) > 0; round++) {
+    layout.spend(2 * residuals.length);
     const J = jacobian(x, residuals, unknowns, layout);
     const back = Float64Array.from(unknowns, (index) => x0[index]! - x[index]!);
     const resisted = times(J, back);
