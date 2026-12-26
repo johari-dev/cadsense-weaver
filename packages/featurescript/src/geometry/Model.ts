@@ -42,7 +42,7 @@ export interface SketchOrigin {
   readonly sketchId: readonly string[];
   /** The sketch entity id (`"hole0"`), or null for regions. */
   readonly entityId: string | null;
-  /** An arc drawn clockwise, whose curve runs the other way from the edge here. */
+  /** A circle, arc or ellipse drawn clockwise, whose curve runs the other way from the edge here. */
   readonly clockwise?: boolean;
 }
 

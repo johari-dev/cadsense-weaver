@@ -651,15 +651,15 @@ function sketchEntity(entity: SketchEntityJson): string {
   };
   const [start, end] = [entity.startParam ?? 0, entity.endParam ?? 0];
   const whole = isWhole(entity);
+  const turned = geometry["clockwise"] === true ? `, "replayedClockwise" : true` : "";
   switch (kindOf(geometry)) {
     case "CurveGeometryLine": {
       const point = (t: number) => at(n("pntX") + t * n("dirX"), n("pntY") + t * n("dirY"));
       return `skLineSegment(sketch, ${id}, {"start" : ${point(start)}, "end" : ${point(end)}, ${construction}});`;
     }
     case "CurveGeometryCircle": {
-      if (whole && geometry["clockwise"] === true) return undrawn("a circle that runs clockwise");
       if (whole)
-        return `skCircle(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "radius" : ${n("radius")} * meter, ${construction}});`;
+        return `skCircle(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "radius" : ${n("radius")} * meter, ${construction}${turned}});`;
       // By Onshape's own numbers for it, which also say an arc turns clockwise.
       const guess = [
         n("xCenter"),
@@ -674,8 +674,14 @@ function sketchEntity(entity: SketchEntityJson): string {
       return `skArc(sketch, ${id}, {${construction}});\n    skSetInitialGuess(sketch, {${id} : [${guess.join(", ")}]});`;
     }
     case "CurveGeometryEllipse":
-      if (!whole) return undrawn("part of an ellipse");
-      return `skEllipse(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "majorAxis" : vector(${n("xDir")}, ${n("yDir")}), "majorRadius" : ${n("radius")} * meter, "minorRadius" : ${n("minorRadius")} * meter, ${construction}});`;
+      if (whole)
+        return `skEllipse(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "majorAxis" : vector(${n("xDir")}, ${n("yDir")}), "majorRadius" : ${n("radius")} * meter, "minorRadius" : ${n("minorRadius")} * meter, ${construction}${turned}});`;
+      // Whether its angles then count clockwise too, as an arc's do, was never recorded.
+      if (turned) return undrawn("part of an ellipse that runs clockwise");
+      if (![entity.startParam, entity.endParam].every(Number.isFinite))
+        return unreplayable("Part of a sketch ellipse without a startParam and endParam");
+      // By Onshape's own numbers for it: the angles are the ellipse's parameter, from its major axis.
+      return `skEllipticalArc(sketch, ${id}, {${construction}});\n    skSetInitialGuess(sketch, {${id} : [${[n("xCenter"), n("yCenter"), n("xDir"), n("yDir"), n("radius"), n("minorRadius"), start, end].join(", ")}]});`;
     case "CurveGeometryInterpolatedSpline":
       return splineThroughPoints(entity, geometry);
     case "CurveGeometrySpline":
