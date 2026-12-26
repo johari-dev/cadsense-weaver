@@ -104,6 +104,9 @@ function valueOf(value: Saved, key = ""): SavedValue {
     const id: SavedValue = { kind: "parts", parts };
     return { kind: "tagged", tag: "Id", value: { kind: "array", items: [id] } };
   }
+  // Of the kinds of query that Onshape writes as an enum, not as a word.
+  if (key === "queryType" && ["UNION", "INTERSECTION"].includes(String(value)))
+    return { kind: "tagged", tag: "QueryType", value: String(value) };
   if (typeof value !== "object") return value;
   if (Array.isArray(value))
     return { kind: "array", items: value.map((item: Saved) => valueOf(item)) };
