@@ -5,7 +5,7 @@ import { shownName } from "@t3tools/shared/cadNames";
 import { sizesOf } from "./describe.ts";
 import { inputsOf, isObject } from "./feature.ts";
 import { lengthsBefore } from "./sketchDimensions.ts";
-import { sketchAsSteps } from "./steps.ts";
+import { axisIn, sketchAsSteps } from "./steps.ts";
 
 /** Longer ones cost more than the request they save. The agent then looks for what it needs, as before. */
 const MAX_TEXT = 4_000;
@@ -51,7 +51,8 @@ export const draftBrief = (draft: CadDraft): string | null => {
     const sizes = isSmall ? inert(sizesOf(feature).join(", ")) : "";
     const from = pickOf(feature, "entities")?.featureId;
     // What it is turned around is a line in the sketch, which is not told there.
-    const [, axis] = /"axis([XY])\d*"\);$/.exec(String(pickOf(feature, "axis")?.queryString)) ?? [];
+    const turned = features.find((one) => one.featureId === from);
+    const axis = turned && axisIn(turned, String(pickOf(feature, "axis")?.queryString));
     if (
       ![featureId, featureType, from ?? "none", sketch?.face ?? "none"].every((one) =>
         PLAIN_ID.test(String(one)),
@@ -63,7 +64,7 @@ export const draftBrief = (draft: CadDraft): string | null => {
       ...(name === featureId ? [] : [quotedName(inert(name))]),
       ...(typeof from === "string" ? [`of ${from}`] : []),
       ...(featureType === "revolve"
-        ? [axis === undefined ? "around an axis that is not told here," : `around ${axis}`]
+        ? [!axis ? "around an axis that is not told here," : `around ${axis}`]
         : []),
       ...(suppressed === true ? ["(suppressed)"] : []),
       sketch === null ? sizes : `on ${sketch.face}: ${inert(sketch.lines.join("; "))}`,

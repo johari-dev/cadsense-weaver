@@ -159,6 +159,18 @@ describe("the open part in a few lines", () => {
       linesOf(drawn(`sketch s on Top\n  rect r 5,4 10 x 5\nrevolve p s around ${axis}`)).at(-1);
     expect(turned("X")).toMatch(/^p revolve of s around X /);
     expect(turned("Y")).toMatch(/^p revolve of s around Y /);
+    const [sketch, revolve] = drawn("sketch s on Top\n  rect r 5,4 10 x 5\nrevolve p s around X");
+    const slanted = {
+      ...sketch,
+      constraints: (Array.isArray(sketch!.constraints) ? sketch!.constraints : []).filter(
+        (one) => !JSON.stringify(one).includes('"axisX.c2"'),
+      ),
+    };
+    const loose = { ...sketch, constraints: [] };
+    for (const one of [slanted, loose])
+      expect(linesOf([decode(one), revolve!]).at(-1)).toContain(
+        "around an axis that is not told here",
+      );
   });
 
   it("stays short, and says where the rest is", () => {
