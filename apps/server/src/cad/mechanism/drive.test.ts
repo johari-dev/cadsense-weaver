@@ -154,6 +154,7 @@ const setup = Effect.gen(function* () {
     readFrom: () =>
       Effect.succeed({
         ref: world.assembly.ref,
+        revision: 1,
         askedAt: "2026-01-01T00:00:00.000Z",
         tabs: new Map([[ref.elementId, world.tab]]),
       }),

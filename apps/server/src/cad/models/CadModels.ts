@@ -807,17 +807,18 @@ const make = Effect.gen(function* () {
     threadId,
     batchId,
   }: CadBatchInput) {
+    let isGone = false;
     yield* Effect.gen(function* () {
       drops.set(batchId, (drops.get(batchId) ?? 0) + 1);
-      yield* update(threadId, (models) =>
-        models.batch?.batchId === batchId
-          ? { ...models, batch: null }
-          : models.preview?.batchId === batchId
-            ? { ...models, preview: null }
-            : models,
-      );
+      yield* update(threadId, (models) => {
+        const batch = models.batch?.batchId === batchId;
+        const preview = models.preview?.batchId === batchId;
+        isGone = batch || preview;
+        if (batch) return { ...models, batch: null };
+        return preview ? { ...models, preview: null } : models;
+      });
     }).pipe(files.withPermit);
-    yield* cleanUp;
+    if (isGone) yield* cleanUp;
   }, Effect.catch(dropFailed));
 
   const localFailed = (cause: unknown) =>
