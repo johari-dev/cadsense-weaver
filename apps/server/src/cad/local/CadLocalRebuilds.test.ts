@@ -1728,15 +1728,17 @@ const sendNow = Effect.fn("sendNow")(function* (
     fs.writeFile(file, Buffer.from(world.saved.get(mine)!.bytes, "base64")),
   );
   const ids = readIds(world.saved.get(mine)?.bytes);
+  const sent = { threadId: mine, base: draft.manifest!.source, draft };
   const compare = (partIds = ids, isOnNewerMain = false) =>
     world.rebuilds.compareSent({
-      threadId: mine,
-      base: draft.manifest!.source,
-      draft,
+      ...sent,
       isOnNewerMain,
       onshape: { modelId: "onshape", partIds },
     });
-  return { answer, compare, file };
+  /** What is known before there is a shape of Onshape. */
+  const before = (isOnNewerMain = false) =>
+    world.rebuilds.whyNotCompared({ ...sent, isOnNewerMain });
+  return { answer, compare, before, file };
 });
 const readIds = (model: string | undefined) => {
   if (model === undefined) return ["none"];
@@ -1788,8 +1790,9 @@ it.live("S2 nothing is called the same that was not compared", () =>
       ): CadShapeCheck => ({ _tag: "not-compared", reason });
       yield* world.edit(mine, [thickness("20 mm")]);
       yield* world.rebuild();
-      const { answer, compare, file } = yield* sendNow(world);
+      const { answer, compare, before, file } = yield* sendNow(world);
       const fs = yield* FileSystem.FileSystem;
+      assert.isNull(yield* before(), "only the shape can tell");
       assert.deepEqual(yield* compare(), why("not-built-here"), "there is no file");
       yield* answer;
       assert.deepEqual(yield* compare(), { _tag: "same" });
@@ -1810,6 +1813,7 @@ it.live("S2 nothing is called the same that was not compared", () =>
       // The unedited part is not built as Onshape has it.
       yield* world.rebuild(other);
       yield* world.onshapeHas(other);
+      assert.deepEqual(yield* before(), why("not-built-here"), "whatever the shape is");
       assert.deepEqual(yield* compare(), why("not-built-here"));
     }),
   ),
@@ -1823,10 +1827,11 @@ it.live("S3 a draft that was sent is not compared once another part took its pla
         [other, bracket],
       ]);
       yield* world.rebuild();
-      const { answer, compare } = yield* sendNow(world);
+      const { answer, compare, before } = yield* sendNow(world);
       yield* answer;
       assert.deepEqual(yield* compare(), { _tag: "same" });
       yield* world.importInto(mine, 1);
+      assert.deepEqual(yield* before(), { _tag: "not-compared", reason: "copy-changed" });
       assert.deepEqual(yield* compare(), { _tag: "not-compared", reason: "copy-changed" });
     }),
   ),
