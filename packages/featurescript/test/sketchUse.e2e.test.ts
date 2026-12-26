@@ -88,7 +88,7 @@ const built = (given: Entity, taken: readonly Entity[], more?: readonly Constrai
 };
 
 /** A cubic through control points in millimeters. */
-const cubic = (id: string, poles: readonly Spot[]): Entity => ({
+const cubic = (id: string, poles: readonly Spot[], inner: readonly number[] = []): Entity => ({
   btType: "BTMSketchCurveSegment-155",
   entityId: id,
   isConstruction: false,
@@ -101,7 +101,7 @@ const cubic = (id: string, poles: readonly Spot[]): Entity => ({
     isPeriodic: false,
     controlPointCount: poles.length,
     controlPoints: poles.flat().map((n) => n / 1000),
-    knots: [0, 0, 0, 0, 1, 1, 1, 1],
+    knots: [0, 0, 0, 0, ...inner, 1, 1, 1, 1],
   },
 });
 const oval = (id: string, angles?: Spot): Entity => {
@@ -164,6 +164,65 @@ describe("curves taken over from outside", () => {
       expect(run.features.at(-1)!.featureId).toBe("Taken");
       expect(why).toMatch(/takes over as taken \(a spline\) isn't where it was drawn/);
     }
+  });
+
+  /** Whether the sketch that takes over is built; nothing closes it. */
+  const isTaken = (given: Entity, taken: Entity, more?: readonly Constraint[]) => {
+    const { run } = built(given, [taken], more);
+    return run.features.find(({ featureId }) => featureId === "Taken")!.status === "OK";
+  };
+
+  it("finds what changed on a short piece of a long edge", () => {
+    const knots = [0.501, 0.505, 0.51, 0.515, 0.519];
+    const flat = Array.from({ length: 9 }, (_, i): Spot => [i * 4, 0]);
+    const bump = flat.map(([x], i): Spot => [x, i === 4 ? 2 : 0]);
+    expect(isTaken(cubic("given", flat, knots), cubic("taken", flat, knots))).toBe(true);
+    expect(isTaken(cubic("given", bump, knots), cubic("taken", bump, knots))).toBe(true);
+    // Either way round: the bump is on the edge, or only in the drawing.
+    expect(isTaken(cubic("given", bump, knots), cubic("taken", flat, knots))).toBe(false);
+    expect(isTaken(cubic("given", flat, knots), cubic("taken", bump, knots))).toBe(false);
+  });
+
+  it("takes a part of an edge, whichever way round it runs, and nothing past its end", () => {
+    const knots = [0.3, 0.6];
+    const wave: Spot[] = [
+      [0, 0],
+      [5, 9],
+      [12, -4],
+      [20, 8],
+      [28, 0],
+      [35, 3],
+    ];
+    const given = cubic("given", wave, knots);
+    const part = { ...cubic("taken", wave, knots), startParam: 0.2, endParam: 0.7 };
+    expect(isTaken(given, part)).toBe(true);
+    const back = cubic("given", wave.toReversed(), [0.4, 0.7]);
+    expect(isTaken(back, part)).toBe(true);
+    expect(isTaken({ ...given, startParam: 0.25 }, part)).toBe(false);
+    expect(isTaken({ ...given, endParam: 0.65 }, part)).toBe(false);
+    // Across the place where an ellipse starts, and next to a small piece that's missing.
+    expect(isTaken(oval("given"), oval("taken", [300, 420]))).toBe(true);
+    expect(isTaken(oval("given", [6, 361]), oval("taken", [10, 350]))).toBe(true);
+    expect(isTaken(oval("given", [6, 361]), oval("taken"))).toBe(false);
+    expect(isTaken(oval("given", [6, 361]), oval("taken", [300, 380]))).toBe(false);
+  });
+
+  it("looks at where an ellipse's part ends up, not at where it was drawn", () => {
+    const end = (part: string, x: number): Constraint => ({
+      entityId: `taken.${part}.project`,
+      constraintType: "PROJECTED",
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "localFirst", value: `taken.${part}` },
+        written(
+          "externalVertex",
+          `qClosestTo(qBodyType(qCreatedBy(makeId("Given"), EntityType.VERTEX), BodyType.WIRE), vector(${x}, 0, 0) * millimeter)`,
+        ),
+      ],
+    });
+    const [given, taken] = [oval("given", [0, 180]), oval("taken", [0, 180])];
+    expect(isTaken(given, taken, [end("start", 20), end("end", -20)])).toBe(true);
+    // The other way round it would be the lower half.
+    expect(isTaken(given, taken, [end("start", -20), end("end", 20)])).toBe(false);
   });
 
   it("keeps an ellipse, or the part of it that's left", () => {

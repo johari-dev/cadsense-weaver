@@ -485,10 +485,8 @@ distance and angle, healing or offsetting
 faces of sheets, `opBodyDraft`, `opFaceBlend`, `opBooleanedPattern`, `opDerip`, offset and other
 curve and surface definitions, `evFaceCurvatureDerivatives`, the curve and surface cases listed
 above, sketch constraints of other types (silhouette, rho, curvature, freeze), sketch
-references to outside geometry the sketch sees as anything but a point, line or circle (a spline or
-ellipse taken over with Use stays as drawn while its edge does), quadrants and
-offsets of curves other than lines and circles, constraints that would move Bezier
-curves, conics or splines (points and tangents at their ends may hold as drawn), ellipse constraints beyond centers, diameters, axis direction and ends, and
+references to outside geometry the sketch sees as anything but a point, line or circle (a spline or ellipse taken over with Use stays as drawn, and stops once it no longer lies on its edge), quadrants of curves other than circles and ellipses, offsets of curves other than lines and circles, constraints that would move Bezier
+curves, conics or splines (points and tangents at their ends may hold as drawn), ellipse constraints beyond centers, diameters, axis direction, the ends of the axes and
 points on them, distances between circles that name no sides, patterns of other curves, and `skInterpolatedSpline`, `skInterpolatedSplineSegment`, `skText`, `skImage`.
 
 To confirm against Onshape:

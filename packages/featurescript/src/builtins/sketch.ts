@@ -605,7 +605,7 @@ function constraintOf(
   };
   const [localFirst, localSecond] = [anyOf(FIRST), anyOf(SECOND)];
   // A spline or ellipse taken over from outside (Onshape's Use) is stored as it was drawn then. It
-  // stays that way while the edge does; how it would follow one that changed isn't known.
+  // stays that way, and `skSolve` checks that it still lies on the edge.
   const own = sketch.entities.find((entity) => entity.id === localFirst?.entity);
   const used = definition.getField("externalSecond");
   if (
@@ -615,15 +615,7 @@ function constraintOf(
     !localFirst!.part &&
     (isFree(own) || own.kind === "ellipse" || own.kind === "ellipticalArc")
   ) {
-    const edge = outsideEntity(call, handle, used);
-    const oc = handle.model.oc!;
-    if (
-      edge.type !== "EDGE" ||
-      !follows(oc, sketch.plane, edgeOf(oc, sketch.plane, own), edge, ON_DRAWING)
-    )
-      return call.unsupported(
-        `The edge that the sketch takes over as ${own.id} (${describe(own)}) isn't where it was drawn, and how the sketch follows it is not supported locally yet.`,
-      );
+    sketch.used.push({ id: own.id, edge: outsideEntity(call, handle, used) });
     return isFree(own) ? null : { id, type: "FIX", first: localFirst, ...ALONE };
   }
   // Std leaves a dimension's value undefined when its units are wrong.
@@ -870,6 +862,19 @@ export const SKETCH_BUILTINS = {
     // Checked on the solved geometry: constraints may size what was drawn empty.
     if (solved.some(degenerate)) return regenError(call, "SKETCH_INPUT_INVALID");
     const oc = model.oc!;
+    for (const { id, edge } of target.used) {
+      const own = solved.find((entity) => entity.id === id);
+      if (
+        own &&
+        own.kind !== "point" &&
+        edge.type === "EDGE" &&
+        follows(oc, target.plane, edgeOf(oc, target.plane, own), edge, ON_DRAWING)
+      )
+        continue;
+      return call.unsupported(
+        `The edge that the sketch takes over as ${id}${own ? ` (${describe(own)})` : ""} isn't where it was drawn, and how the sketch follows it is not supported locally yet.`,
+      );
+    }
     const crossed = crossingItself(solved);
     if (crossed)
       return call.unsupported(

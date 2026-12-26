@@ -1,6 +1,13 @@
 import { crossesItself, type BezierSpan } from "./Crossing.ts";
 import { fitSplineCurve, fitSplineRun } from "./FitSpline.ts";
-import { addBodies, historyOf, imagesOf, type EntityType, type GeometryState } from "./Model.ts";
+import {
+  addBodies,
+  historyOf,
+  imagesOf,
+  type Entity,
+  type EntityType,
+  type GeometryState,
+} from "./Model.ts";
 import { runOn, curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
 
 export type Vec3 = readonly [number, number, number];
@@ -537,6 +544,8 @@ export class Sketch {
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
+  /** The outside edges that whole curves are taken over from (Onshape's Use), by the curve's id. */
+  readonly used: { readonly id: string; readonly edge: Entity }[] = [];
   /** `skSetInitialGuess` entries by entity id, applied when the sketch is solved. */
   readonly guesses = new Map<string, readonly number[]>();
   solved = false;

@@ -1,5 +1,4 @@
 import type { Entity } from "../geometry/Model.ts";
-import { distance } from "../geometry/Query.ts";
 import { curveKind, subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { SketchEntity, SketchPlane, Vec2, Vec3 } from "../geometry/Sketch.ts";
 import { coneOf } from "./edges.ts";
@@ -83,7 +82,37 @@ export function projected(oc: Oc, plane: SketchPlane, entity: Entity): Drawn | n
   return entity.type === "FACE" ? edgeOn(oc, plane, entity) : null;
 }
 
-/** Whether a sketch's curve, given as its edge, lies all along `entity` dropped straight onto the plane. */
+/** An edge as pieces of one polynomial (or conic) each: where they meet, and their degree. */
+function piecesOf(oc: Oc, edge: Shape) {
+  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+  const kind = curveKind(curve);
+  const [first, last] = [curve.FirstParameter(), curve.LastParameter()];
+  const spline = kind === "BSplineCurve" ? curve.BSpline() : null;
+  const degree =
+    kind === "Line"
+      ? 1
+      : kind === "Circle" || kind === "Ellipse"
+        ? 2
+        : spline
+          ? spline.Degree()
+          : kind === "BezierCurve"
+            ? curve.Bezier().Degree()
+            : null;
+  if (degree === null) return null;
+  const knots = spline
+    ? Array.from({ length: spline.NbKnots() }, (_, i) => spline.Knot(i + 1)).filter(
+        (knot) => knot > first && knot < last,
+      )
+    : [];
+  return { edge, degree, first, last, knots, at: (t: number) => xyz(curve.Value(t)) };
+}
+
+/**
+ * Whether a sketch's curve, given as its edge, lies all along `entity` dropped straight onto the plane,
+ * and nowhere past its ends; the curve may be only part of it. Both are cut where a piece of either
+ * ends. Two pieces of degree d that aren't one curve meet in at most d^2 places (Bezout), so one more
+ * than that is looked at along each. False where that can't be told.
+ */
 export function follows(
   oc: Oc,
   plane: SketchPlane,
@@ -91,29 +120,61 @@ export function follows(
   entity: Entity,
   within: number,
 ): boolean {
-  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(drawn));
-  const [first, last] = [curve.FirstParameter(), curve.LastParameter()];
-  // Lines straight through the sketch, long enough to pass the whole edge.
-  const box = new oc.Bnd_Box();
-  oc.BRepBndLib.Add(entity.shape, box, false);
-  if (box.IsVoid()) return false;
-  const corners = [xyz(box.CornerMin()), xyz(box.CornerMax())];
-  const reach = 1 + Math.max(...corners.flat().map(Math.abs), ...plane.origin.map(Math.abs));
-  return Array.from(
-    { length: FOLLOWED_AT + 1 },
-    (_, i) => first + ((last - first) * i) / FOLLOWED_AT,
-  )
-    .map((t) => xyz(curve.Value(t)))
-    .every((p) => {
-      const [from, to] = [-3 * reach, 3 * reach].map(
-        (t) => new oc.gp_Pnt(...along(p, plane.normal, t)),
-      );
-      const through = new oc.BRepBuilderAPI_MakeEdge(from!, to!).Edge();
-      return distance(oc, through, entity.shape) <= within;
-    });
+  const [own, other] = [piecesOf(oc, drawn), piecesOf(oc, entity.shape)];
+  if (!own || !other) return false;
+  const reach = 1 + Math.max(...[other.at(other.first), own.at(own.first)].flat().map(Math.abs));
+  /** Where the line through `p`, square to the sketch, comes nearest to a curve, if it's near enough. */
+  const seenOn = ({ edge, first, last, at }: typeof own, p: Vec3): number | null => {
+    const [from, to] = [-10 * reach, 10 * reach].map(
+      (t) => new oc.gp_Pnt(...along(p, plane.normal, t)),
+    );
+    const nearest = new oc.BRepExtrema_DistShapeShape();
+    nearest.LoadS1(new oc.BRepBuilderAPI_MakeEdge(from!, to!).Edge());
+    nearest.LoadS2(edge);
+    nearest.Perform(new oc.Message_ProgressRange());
+    if (!nearest.IsDone() || nearest.NbSolution() === 0 || nearest.Value() > within) return null;
+    if (String(nearest.SupportOnShape2(1).ShapeType()) === "TopAbs_EDGE")
+      return nearest.ParOnEdgeS2(1).t;
+    const [toFirst, toLast] = [first, last].map((t) => apart(flat(plane, at(t)), flat(plane, p)));
+    return toFirst! <= toLast! ? first : last;
+  };
+  const isClosed = ({ at, first, last }: typeof own) =>
+    Math.hypot(...minus(at(first), at(last))) <= within;
+  const [loops, turns] = [isClosed(own), isClosed(other)];
+  if (loops && !turns) return false;
+
+  const marks = [own.first, (own.first + own.last) / 2, own.last, ...own.knots].map((t) =>
+    seenOn(other, own.at(t)),
+  );
+  const seen = marks.filter((mark) => mark !== null);
+  if (seen.length < marks.length) return false;
+  const [start, middle, end] = seen as [number, number, number];
+  // How far along the outside edge from where the curve starts, the way the curve goes.
+  const turn = other.last - other.first;
+  const ahead = (t: number) => (turns ? (((t - start) % turn) + turn) % turn : t - start);
+  const isAhead = turns
+    ? loops || ahead(middle) <= ahead(end)
+    : (middle - start) * (end - start) >= 0;
+  const length = loops ? turn : isAhead || !turns ? Math.abs(ahead(end)) : turn - ahead(end);
+  const way = turns ? (isAhead ? 1 : -1) : Math.sign(end - start);
+  const gone = (t: number) => (turns && way < 0 ? (turn - ahead(t)) % turn : way * ahead(t));
+  if (gone(middle) > length) return false;
+  const cuts = [0, length, ...[...seen, ...other.knots, other.first].map(gone)]
+    .filter((at) => at >= 0 && at <= length)
+    .toSorted((a, b) => a - b);
+  const looks = Math.max(own.degree, other.degree) ** 2 + 1;
+  return cuts.slice(1).every((to, i) => {
+    const from = cuts[i]!;
+    if (to - from < 1e-9 * turn) return true;
+    return Array.from({ length: looks }, (_, k) => from + ((to - from) * (k + 0.5)) / looks).every(
+      (far) => {
+        const t = start + way * far;
+        const wrapped = turns ? other.first + ((((t - other.first) % turn) + turn) % turn) : t;
+        return seenOn(own, other.at(wrapped)) !== null;
+      },
+    );
+  });
 }
-/** Two smooth curves that agree at this many places along one are the same there. */
-const FOLLOWED_AT = 48;
 
 /** A plane or cylinder square to the sketch, which the sketch sees as a line or circle. */
 function edgeOn(oc: Oc, plane: SketchPlane, entity: Entity): Drawn | null {

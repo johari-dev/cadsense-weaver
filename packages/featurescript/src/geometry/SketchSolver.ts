@@ -761,7 +761,7 @@ function compile(
       if (!onCircle)
         return {
           unsupported:
-            "A QUADRANT constraint on anything but a circle is not supported locally yet.",
+            "A QUADRANT constraint on anything but a circle or an ellipse is not supported locally yet.",
         };
       const [{ point }, circle] = onCircle;
       return nearest(
