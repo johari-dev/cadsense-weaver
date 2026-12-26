@@ -978,7 +978,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           revision: now.discardRevision,
           during: <A, E>(replace: Effect.Effect<A, E>) =>
             Effect.gen(function* () {
-              if (isGone) return yield* Effect.fail(requestError("places-changed"));
+              if (isGone) return yield* requestError("places-changed");
               yield* noted;
               return yield* Effect.tap(replace, noted);
             }),

@@ -455,7 +455,17 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  return CadPlacedParts.of({ read, edit, step, partsOn, settle, rename, newIds, status });
+  return CadPlacedParts.of({
+    read,
+    edit,
+    step,
+    whileAsSeen,
+    partsOn,
+    settle,
+    rename,
+    newIds,
+    status,
+  });
 });
 
 export const layer = Layer.effect(CadPlacedParts, make);

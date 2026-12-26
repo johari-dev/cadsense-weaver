@@ -554,11 +554,11 @@ const startWorld = Effect.fn("startWorld")(function* (
             return next === undefined ? null : OnshapeElementId.make(next);
           }),
         whileAsSeen: ({ revision }, work) =>
-          Effect.suspend(() =>
-            revision === placing.revision
-              ? work
-              : Effect.fail(new CadRequestError({ reason: "places-changed" })),
-          ),
+          Effect.gen(function* () {
+            if (revision !== placing.revision)
+              return yield* new CadRequestError({ reason: "places-changed" });
+            return yield* work;
+          }),
         areAsTaken: ({ parts }) =>
           Effect.sync(() =>
             // A restart reads them from the disk.
