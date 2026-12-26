@@ -163,6 +163,8 @@ const connect = Effect.fn("connect")(function* (
     readonly isSyncing?: () => boolean;
     /** How long it takes to hear about the open part. */
     readonly partLagTakes?: Duration.Input;
+    /** The part was synced since the agent asked, and the robot could not be read. */
+    readonly fellBehind?: () => boolean;
     /** Asking about it brings it up to date, once. */
     readonly isBroughtUpToDate?: boolean;
     /** Why it is older than the open part. */
@@ -178,6 +180,13 @@ const connect = Effect.fn("connect")(function* (
   let inFile: ReadonlyArray<CadPlacedId> = [];
   let list: CadPlacedParts.CadPlacedParts["Service"] | null = null;
   let robotRevision = 7;
+  const robotStatus: CadAssemblies.CadAssemblies["Service"]["status"] = ({ threadId }) =>
+    Stream.sync(() => {
+      const ours = world && { ...world.status, revision: robotRevision };
+      const status = threadId === mine ? ours : THEIRS.status;
+      const placed = inFile.map((placedId) => ({ placedId, own }));
+      return status?.robot ? { ...status, robot: { ...status.robot, placed } } : status;
+    });
   const bringUpToDate = Effect.sync(() => {
     if (world?.isBroughtUpToDate && robotRevision === 7) robotRevision += 1;
   });
@@ -279,9 +288,18 @@ const connect = Effect.fn("connect")(function* (
                 Effect.andThen(bringUpToDate),
                 Effect.as(world?.partLag ?? null),
               ),
-            robotLag: () => bringUpToDate.pipe(Effect.as(world?.lag ?? null)),
+            lags: () =>
+              bringUpToDate.pipe(
+                Effect.as({ robot: world?.lag ?? null, part: world?.partLag ?? null }),
+              ),
             partStatus: () => Stream.die("unused"),
-            robotStatus: () => Stream.die("unused"),
+            robotStatus: (input) =>
+              robotStatus(input).pipe(
+                Stream.map(
+                  (now) =>
+                    now && { ...now, ...(world?.fellBehind?.() && { isOlderThanPart: true }) },
+                ),
+              ),
           }),
           Layer.succeed(CadAssemblies.CadAssemblies)({
             // R7.6
@@ -293,13 +311,7 @@ const connect = Effect.fn("connect")(function* (
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),
             loadShape: () => Effect.die("An agent loads nothing."),
-            status: ({ threadId }) =>
-              Stream.sync(() => {
-                const ours = world && { ...world.status, revision: robotRevision };
-                const status = threadId === mine ? ours : THEIRS.status;
-                const placed = inFile.map((placedId) => ({ placedId, own }));
-                return status?.robot ? { ...status, robot: { ...status.robot, placed } } : status;
-              }),
+            status: robotStatus,
             read: ({ threadId }) =>
               threadId !== mine
                 ? Effect.succeed({ revision: 7, assembly: THEIRS.assembly })
@@ -990,6 +1002,23 @@ live("a placement ends within a minute, however often it has to ask about the pa
     const { text } = yield* passingTime(place(0, brace), "250 millis");
     expect(text).toContain("Your part is still being rebuilt");
     expect(yield* Clock.currentTimeMillis).toBeLessThan(60_000);
+  }),
+);
+
+live("says so too when the robot fell behind while the agent waited for something else", () =>
+  Effect.gen(function* () {
+    let isBehind = false;
+    const { read, look } = yield* connect({ status, fellBehind: () => isBehind });
+    const OLDER = "The robot is OLDER THAN THE OPEN PART";
+    expect((yield* read()).text).not.toContain(OLDER);
+    isBehind = true;
+    expect((yield* read()).structuredContent.notes[0]).toContain(OLDER);
+    expect((yield* look()).structuredContent.notes[0]).toContain(OLDER);
+    // Also when what was asked for is not on the old robot.
+    const nothing = yield* look({ only: ["New bracket"] });
+    expect(nothing.isError).toBe(true);
+    expect(nothing.text).toContain(OLDER);
+    expect(nothing.text).toContain("Nothing was drawn.");
   }),
 );
 

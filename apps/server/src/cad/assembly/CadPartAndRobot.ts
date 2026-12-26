@@ -51,8 +51,8 @@ export class CadPartAndRobot extends Context.Service<
      * robot, waits a while for that, and says why it is older all the same. Null when it is not.
      */
     readonly partLag: (input: CadThreadInput) => Effect.Effect<PartLag | null>;
-    /** The same for an agent that is about to read the robot. */
-    readonly robotLag: (input: CadThreadInput) => Effect.Effect<RobotLag | null>;
+    /** The same for an agent that is about to read the robot, and what comes from the part on it. */
+    readonly lags: (input: CadThreadInput) => Effect.Effect<Lags>;
     /** As in `CadMirror`, with `isOlderThanRobot`. */
     readonly partStatus: CadMirror.CadMirror["Service"]["status"];
     /** As in `CadAssemblies`, with `isOlderThanPart`. */
@@ -202,25 +202,40 @@ const make = Effect.gen(function* () {
       Effect.map((found) => (found?.isTold ? found.older : null)),
       Effect.orElseSucceed(() => null),
     );
-  const lagOf = <One extends keyof Lags>(one: One) =>
-    Effect.fn("CadPartAndRobot.lagOf")(function* ({ threadId }: CadThreadInput) {
-      const missed = unheard.get(threadId)?.[one] ?? null;
-      if (missed !== null) unheard.set(threadId, { ...unheard.get(threadId)!, [one]: null });
-      // The user can have synced one of them since, or opened another part.
-      if (missed !== null && (yield* olderOne(threadId)) === one) return missed;
-      const fiber = yield* start(threadId);
-      const lags = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(AGENT_WAIT));
-      if (Option.isSome(lags)) return lags.value[one];
-      yield* Fiber.join(fiber).pipe(
-        Effect.tap((late) =>
-          Effect.sync(() => {
-            if (late.part === "not-read" || late.robot === "not-read") unheard.set(threadId, late);
-          }),
-        ),
-        Effect.forkIn(scope),
-      );
-      return (yield* olderOne(threadId)) === one ? ("being-read" as const) : null;
-    });
+  /** Whoever only asks about one of them does not take a failure of the other one from those who would tell it. */
+  const lagsOf = Effect.fn("CadPartAndRobot.lagsOf")(function* (
+    threadId: ThreadId,
+    asked: ReadonlyArray<keyof Lags>,
+  ): Effect.fn.Return<Lags> {
+    const older = yield* olderOne(threadId);
+    const missed = unheard.get(threadId);
+    // The user can have synced one of them since, or opened another part.
+    if (older === null || !missed?.[older]) unheard.delete(threadId);
+    else if (asked.includes(older)) {
+      unheard.delete(threadId);
+      return { ...NOTHING, [older]: missed[older] };
+    }
+    const fiber = yield* start(threadId);
+    const lags = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(AGENT_WAIT));
+    if (Option.isSome(lags)) return lags.value;
+    yield* Fiber.join(fiber).pipe(
+      Effect.tap((late) =>
+        Effect.sync(() => {
+          if (late.part === "not-read" || late.robot === "not-read") unheard.set(threadId, late);
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+    const left = yield* olderOne(threadId);
+    return left === null ? NOTHING : { ...NOTHING, [left]: "being-read" };
+  });
+
+  const partLag = Effect.fn("CadPartAndRobot.partLag")(function* ({ threadId }: CadThreadInput) {
+    return (yield* lagsOf(threadId, ["part"])).part;
+  });
+  const lags = Effect.fn("CadPartAndRobot.lags")(function* ({ threadId }: CadThreadInput) {
+    return yield* lagsOf(threadId, ["part", "robot"]);
+  });
 
   const andThenRefresh =
     <Input extends CadThreadInput>(read: (input: Input) => Effect.Effect<void, CadError>) =>
@@ -286,8 +301,8 @@ const make = Effect.gen(function* () {
     syncRobot: andThenRefresh(assemblies.sync),
     openPart: andThenRefresh(mirror.importPartStudio),
     syncPart: andThenRefresh(mirror.sync),
-    partLag: lagOf("part"),
-    robotLag: lagOf("robot"),
+    partLag,
+    lags,
     partStatus,
     robotStatus,
   });

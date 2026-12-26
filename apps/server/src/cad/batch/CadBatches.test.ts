@@ -466,7 +466,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         openRobot: () => Effect.die("A batch opens nothing."),
         syncRobot: () => Effect.die("unused"),
         partLag: () => Effect.die("unused"),
-        robotLag: () => Effect.die("unused"),
+        lags: () => Effect.die("unused"),
         partStatus: () => Stream.die("unused"),
         robotStatus: () => Stream.die("unused"),
       }),

@@ -278,6 +278,7 @@ const makeWorld = Effect.gen(function* () {
     robotShows: assemblies
       .readFrom({ threadId })
       .pipe(Effect.map((robot) => robot?.ref.microversionId as string | undefined)),
+    robotLag: together.lags({ threadId }).pipe(Effect.map(({ robot }) => robot)),
     robotStatus: together.robotStatus({ threadId }).pipe(
       Stream.filter((now) => now?.isLoading === false),
       Stream.runHead,
@@ -875,13 +876,15 @@ const syncPartAfterMerge = Effect.fnUntraced(function* (world: World) {
 
 scenario("H the robot follows a part that was merged, and reads only that one again", (world) =>
   Effect.gen(function* () {
-    const { onshape, together } = world;
+    const { onshape } = world;
     yield* syncPartAfterMerge(world);
-    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isNull(yield* world.robotLag);
     assert.strictEqual(yield* world.robotShows, onshape.now);
     assert.notProperty(yield* world.robotStatus, "isOlderThanPart");
-    const shapesOf = (tab: string) =>
-      onshape.calls.filter(({ path }) => path.includes(`/e/${tab}/gltf`));
+    const paths = onshape.calls.map(({ path }) => path);
+    // The part's own sync has read its shape too, before this.
+    const ofRobot = paths.slice(paths.findIndex((path) => path.startsWith("/assemblies/")));
+    const shapesOf = (tab: string) => ofRobot.filter((path) => path.includes(`/e/${tab}/gltf`));
     assert.isNotEmpty(shapesOf(PLATE));
     assert.isEmpty(shapesOf(ARM));
   }),
@@ -909,7 +912,7 @@ scenario("H a robot that cannot be read stays, and says that it is older", (worl
     yield* TestClock.adjust("1 minute");
     onshape.fails = (path) => (path.startsWith("/assemblies/") ? failure : null);
     yield* together.syncPart({ threadId });
-    assert.strictEqual(yield* together.robotLag({ threadId }), "not-read");
+    assert.strictEqual(yield* world.robotLag, "not-read");
     const after = yield* world.robotStatus;
     assert.deepEqual(after?.robot, before?.robot);
     assert.strictEqual(after?.isOlderThanPart, true);
@@ -917,7 +920,35 @@ scenario("H a robot that cannot be read stays, and says that it is older", (worl
     assert.isNull(yield* together.partLag({ threadId }));
     assert.notProperty(yield* world.status, "isOlderThanRobot");
     onshape.fails = () => null;
-    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isNull(yield* world.robotLag);
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+  }),
+);
+
+scenario("H a failure that came late is told of both at once, and only then tried again", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    yield* TestClock.adjust("1 minute");
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    let asks = 0;
+    onshape.before = (path) =>
+      path.startsWith("/assemblies/") && (asks += 1) === 1
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    onshape.fails = (path) =>
+      path.startsWith("/assemblies/") ? new OnshapeUnavailableError({ maybeSent: false }) : null;
+    yield* together.syncPart({ threadId });
+    yield* Deferred.await(reached);
+    const waiting = yield* Effect.forkChild(together.lags({ threadId }));
+    yield* TestClock.adjust("16 seconds");
+    assert.deepEqual(yield* Fiber.join(waiting), { part: null, robot: "being-read" });
+    yield* Deferred.succeed(released, undefined);
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    assert.deepEqual(yield* together.lags({ threadId }), { part: null, robot: "not-read" });
+    assert.strictEqual(asks, 1);
+    onshape.fails = () => null;
+    assert.deepEqual(yield* together.lags({ threadId }), { part: null, robot: null });
     assert.strictEqual(yield* world.robotShows, onshape.now);
   }),
 );
@@ -928,13 +959,13 @@ scenario("H the failure is told too when only a shape from another tab can have 
     onshape.more = { featureType: "importDerived" };
     yield* world.open(PLATE);
     yield* world.openRobot;
-    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isNull(yield* world.robotLag);
     yield* TestClock.adjust("1 minute");
     onshape.save(ARM);
     onshape.fails = (path) =>
       path.startsWith("/assemblies/") ? new OnshapeUnavailableError({ maybeSent: false }) : null;
     yield* together.syncPart({ threadId });
-    assert.strictEqual(yield* together.robotLag({ threadId }), "not-read");
+    assert.strictEqual(yield* world.robotLag, "not-read");
     assert.strictEqual((yield* world.robotStatus)?.isOlderThanPart, true);
   }),
 );
@@ -986,7 +1017,7 @@ scenario("H nothing is said when only the last of many reads brings them togethe
       );
     };
     yield* together.syncPart({ threadId });
-    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isNull(yield* world.robotLag);
     assert.strictEqual(reads, 4);
     assert.strictEqual(yield* world.robotShows, onshape.now);
   }),
@@ -1001,9 +1032,9 @@ scenario("H nothing is read when the part has not changed, or is not on the robo
     onshape.save(ARM);
     onshape.calls.length = 0;
     yield* together.syncPart({ threadId });
-    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isNull(yield* world.robotLag);
     yield* together.openPart({ threadId, url: linkTo(LOOSE) });
-    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isNull(yield* world.robotLag);
     assert.isEmpty(onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")));
   }),
 );
@@ -1022,7 +1053,7 @@ scenario("H both agree in the end when Onshape changes while the robot is being 
         onshape.save(PLATE);
       });
     yield* together.syncPart({ threadId });
-    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isNull(yield* world.robotLag);
     assert.strictEqual(yield* world.robotShows, onshape.now);
     assert.deepEqual(yield* world.heel, { variable: "77 mm", feature: "77" });
   }),

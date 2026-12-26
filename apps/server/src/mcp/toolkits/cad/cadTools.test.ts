@@ -210,7 +210,7 @@ const connect = Effect.fn("connect")(function* (
           syncRobot: () => Effect.die("An agent syncs nothing."),
           openPart: () => Effect.die("An agent opens nothing."),
           syncPart: () => Effect.die("An agent syncs nothing."),
-          robotLag: () => Effect.die("unused"),
+          lags: () => Effect.die("unused"),
           robotStatus: () => Stream.die("unused"),
           partLag: () => Effect.suspend(() => lag),
           partStatus: () => Stream.die("unused"),

@@ -27,7 +27,7 @@ import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
-import { partLagOnRobot, robotLag, robotWith } from "./partLag.ts";
+import { lagsOnRobot, ROBOT_FELL_BEHIND, robotWith } from "./partLag.ts";
 import { asPlaceable, revisionOf, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
@@ -167,6 +167,7 @@ const readRobot = Effect.fn("readRobot")(
   ) {
     const { thread } = yield* McpInvocationContext.McpInvocationContext;
     const assemblies = yield* CadAssemblies.CadAssemblies;
+    const together = yield* CadPartAndRobot.CadPartAndRobot;
     const { threadId } = thread;
     const placed = yield* CadPlacedParts.CadPlacedParts;
     const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
@@ -174,15 +175,14 @@ const readRobot = Effect.fn("readRobot")(
     const { parts } = yield* placed.read({ threadId });
     const showsPart = usesPart || parts.some(({ part }) => part._tag === "draft");
     // First, because what the part makes is worked out from what this can bring.
-    const asked = yield* robotWith(
-      Effect.all([robotLag, showsPart ? partLagOnRobot : Effect.succeed(null)], { concurrency: 2 }),
-    );
-    const [ofRobot, ofPart] = asked.said;
+    const asked = yield* robotWith(lagsOnRobot);
+    const ofRobot = asked.said.robot;
+    const ofPart = showsPart ? asked.said.part : null;
     const made = yield* bodies(drawing, threadId);
     const isRebuilding = Option.isNone(made);
     const placing = yield* placed.read({ threadId });
-    const readStatus = assemblies
-      .status({ threadId })
+    const readStatus = together
+      .robotStatus({ threadId })
       .pipe(Stream.runHead, Effect.map(Option.flatMap(Option.fromNullishOr)));
     const isAnyDrawn = Option.exists(yield* readStatus, ({ robot }) => !!robot?.placed.length);
     // Drawing the draft's own ones waits for the same rebuild, and all of it for a robot that is being read.
@@ -197,7 +197,11 @@ const readRobot = Effect.fn("readRobot")(
     // about the open part.
     if (Option.isNone(status) || status.value.revision !== revision || revision !== asked.revision)
       return yield* invalid("The robot was synced just now. Try again.");
-    const older = [ofRobot, ofPart].flatMap((lag) => lag?.words ?? []);
+    const fellBehind = ofRobot === null && status.value.isOlderThanPart === true;
+    const older = [
+      ...(fellBehind ? [ROBOT_FELL_BEHIND] : []),
+      ...[ofRobot, ofPart].flatMap((lag) => lag?.words ?? []),
+    ];
     const robot: Robot = { assembly, status: status.value, placing, isRebuilding, older };
     return { ...robot, made: Option.getOrNull(made) };
   },
@@ -544,7 +548,9 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
         ) as [Named, Named, Named, Named];
         // Without any, everything would be drawn, as if nothing had been asked for.
         if (only.length > 0 && toShow.ids.length === 0)
-          return yield* invalid([...aboutNames([toShow]), "Nothing was drawn."].join(" "));
+          return yield* invalid(
+            [...warnings, ...aboutNames([toShow]), "Nothing was drawn."].join(" "),
+          );
         const placedNow = new Set<string>(placing.parts.map(({ placedId }) => placedId));
         // During a sync the file stays as it was, also with what was taken back since.
         const takenBack = status.robot.placed.flatMap(({ placedId }) =>
