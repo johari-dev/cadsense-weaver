@@ -7,6 +7,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, commands, userEvent } from "vite-plus/test/browser";
 
+import { stubGlobal } from "../../../test/render";
 import { createCadViewer } from "./cadViewer";
 import {
   CAMERA_MOVED_BY_USER,
@@ -2988,6 +2989,63 @@ it.each(["a part that has grown", "somebody"])(
     expect(isWithin(viewer, 400, corners)).toBe(true);
   },
 );
+
+// oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- gives the worker time to draw at the last size. That it does not has no event to wait for
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+it.each([
+  ["a view that was left there", 200, pair(0.025), pair(0.024), FRONT_CAMERA, false],
+  [
+    "a part that has changed and is all in view there",
+    800,
+    pair(0.025),
+    pair(0.05),
+    FRONT_CAMERA,
+    true,
+  ],
+] as const)(
+  "W18 W20 leaves %s as it is in the panel of another thread, however late its size is known",
+  async (_, width, before, brought, camera, wasInView) => {
+    let news: Array<() => void> | null = null;
+    const Shipped = ResizeObserver;
+    using _observer = stubGlobal(
+      "ResizeObserver",
+      class extends Shipped {
+        constructor(report: ResizeObserverCallback) {
+          super((entries, observer) => {
+            if (news === null) report(entries, observer);
+            else news.push(() => report(entries, observer));
+          });
+        }
+      },
+    );
+    using opened = await openCubes(before);
+    const { viewer, host } = opened;
+    await viewer.load("other", cubes(brought));
+    news = [];
+    host.style.width = `${width}px`;
+    const shown = viewer.show("other", camera, wasInView);
+    await until(() => expect(news).not.toHaveLength(0));
+    for (let frames = 0; frames < 10; frames += 1) await nextFrame();
+    const late = news;
+    news = null;
+    for (const report of late) report();
+    await shown;
+    viewer.followSize();
+    expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  },
+);
+
+it("W21 shows a part although the canvas got its last size back before anybody was told", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer, host } = opened;
+  await viewer.load("other", cubes(pair(0.024)));
+  host.style.width = "200px";
+  const shown = viewer.show("other", FRONT_CAMERA);
+  host.style.width = "400px";
+  await shown;
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  expect(isWithin(viewer, 400, pair(0.024))).toBe(true);
+});
 
 it("W13 leaves a zoom alone that came after the new size", async () => {
   using opened = await openCubes(pair(0.01));
