@@ -128,8 +128,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
   const [isMerging, setMerging] = useState(false);
-  const saveDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
-  const openEdits = useOpenEdits((input) => saveDraft({ environmentId, input }));
   /** The shape the user picked, and the branch there was then. */
   const [picked, setPicked] = useState<{
     readonly threadKey: string;
@@ -160,6 +158,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     }
   });
   const threadKey = scopedThreadKey(threadRef);
+  const saveDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
+  const openEdits = useOpenEdits(threadKey, (input) => saveDraft({ environmentId, input }));
   const robotOrPart = useRobotOrPart(threadRef);
   const { robotOnScreen } = robotOrPart;
   const partNow = localCopy.data?.copy ?? null;
@@ -1276,14 +1276,11 @@ function DraftControls(props: {
   );
   const parts = placing?.parts.length ?? 0;
   const [isWaiting, setWaiting] = useState(false);
-  /** The last click on Send found text that is not in the draft. */
-  const [openEditAt, setOpenEditAt] = useState<number | null>(null);
   const sendBy = async (way: SendWay) => {
     const page = controlsRoot.current?.ownerDocument ?? document;
     setWaiting(true);
     const revision = await props.openEdits.settle(draft.revision, page);
     setWaiting(false);
-    setOpenEditAt(revision === null ? draft.revision : null);
     if (revision !== null) await actions.apply(way, revision, placing ?? undefined);
   };
   const send =
@@ -1295,8 +1292,7 @@ function DraftControls(props: {
         onCheckFirst={() => void sendBy("check")}
       />
     );
-  const openEdit =
-    openEditAt !== draft.revision ? null : <OpenEditNote className={CAD_NOTE_CLASS} />;
+  const openEdit = props.openEdits.isStopped ? <OpenEditNote className={CAD_NOTE_CLASS} /> : null;
   const partsToo =
     send === null || parts === 0 ? null : (
       <p id={partsNote} className={CAD_NOTE_CLASS}>

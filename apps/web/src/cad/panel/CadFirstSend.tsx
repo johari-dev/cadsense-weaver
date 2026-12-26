@@ -65,8 +65,6 @@ export function CadFirstSend(props: {
   /** The connection was lost before the answer came. */
   const [isUnsure, setUnsure] = useState(false);
   const [isSettling, setSettling] = useState(false);
-  /** The last click found text that is not in the draft. */
-  const [hasOpenEdit, setHasOpenEdit] = useState(false);
   const errorId = useId();
   const linkHint = useId();
   const wasAsking = useRef(false);
@@ -126,7 +124,6 @@ export function CadFirstSend(props: {
       ? await props.openEdits.settle(draft.revision, root.current.ownerDocument)
       : draft.revision;
     setSettling(false);
-    setHasOpenEdit(revision === null);
     if (revision === null) return;
     const hasPlaces = places !== null && places.count > 0;
     const placing = hasPlaces ? await places.asSeen() : null;
@@ -206,7 +203,7 @@ export function CadFirstSend(props: {
           <T>The model shows a milestone. Choose Now to send your draft.</T>
         </p>
       ) : null}
-      {hasOpenEdit ? <OpenEditNote className="text-warning-foreground" /> : null}
+      {props.openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
       {failed === null ? null : (
         <p id={errorId} role="alert" className="text-destructive-foreground">
           {cadFailureText(failed.error, messages)}

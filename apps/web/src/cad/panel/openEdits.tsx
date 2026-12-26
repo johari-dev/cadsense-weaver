@@ -1,5 +1,5 @@
 import { T } from "gt-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 import type { UpdateDraft } from "../edit/cadEditing";
 
@@ -9,55 +9,83 @@ const FRAMES_TO_CLOSE = 30;
 /** In milliseconds. Whoever clicked is told then that nothing was sent. */
 const MOST_TO_WAIT = 15_000;
 
+interface Edits {
+  /** How many fields have text that is not saved. */
+  typing: number;
+  last: Promise<unknown>;
+  /** The revisions that the user's saves here made. */
+  readonly saved: Set<number>;
+}
+
 /**
  * What the user has typed in the part and the draft does not have yet. A click on Send leaves the field, which
  * saves it only then, so the draft on screen is the one from before.
  */
-export function useOpenEdits(updateDraft: UpdateDraft) {
-  const typing = useRef(0);
-  const last = useRef<Promise<unknown>>(Promise.resolve());
-  const newest = useRef(0);
+export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
+  /** By thread, because the panel stays from one to the next, and an answer can be late. */
+  const all = useRef(new Map<string, Edits>());
+  const editsHere = () => {
+    const known = all.current.get(threadKey);
+    if (known) return known;
+    const edits: Edits = { typing: 0, last: Promise.resolve(), saved: new Set() };
+    all.current.set(threadKey, edits);
+    return edits;
+  };
+  const [stoppedIn, setStoppedIn] = useState<string | null>(null);
   return {
+    /** The last click on Send here sent nothing, because of an open edit. */
+    isStopped: stoppedIn === threadKey,
     updateDraft: ((input) => {
+      const edits = editsHere();
       const saving = updateDraft(input).then((result) => {
-        if (result._tag === "Success") newest.current = result.value.revision;
+        if (result._tag === "Success") edits.saved.add(result.value.revision);
         return result;
       });
-      last.current = saving;
+      edits.last = saving;
       return saving;
     }) satisfies UpdateDraft,
     /** For a field while it has text that is not saved. Call what it returns once that is over. */
     startTyping: () => {
-      typing.current += 1;
-      return () => void (typing.current -= 1);
+      const edits = editsHere();
+      edits.typing += 1;
+      return () => void (edits.typing -= 1);
     },
     /**
      * Waits until all that was there at the click is saved, and gives the revision that has it: `shown`, or the
-     * user's own edit after it. Null while a field still has text, because it is wrong, was refused or needs an
-     * answer. Also when the user goes on meanwhile, whose next edit they have not sent, or when no answer comes.
+     * user's own edits right after it. With somebody else's edit between them it stays at one from before, which
+     * the server refuses. Null while a field still has text, because it is wrong, was refused or needs an answer.
+     * Also when the user goes on meanwhile, whose next edit they have not sent, or when no answer comes.
      */
     settle: async (shown: number, page: Document) => {
+      const edits = editsHere();
+      setStoppedIn(null);
       let hasGoneOn = false;
       const goOn = () => void (hasGoneOn = true);
       const events = ["pointerdown", "keydown", "beforeinput"] as const;
       for (const event of events) page.addEventListener(event, goOn, true);
       const until = performance.now() + MOST_TO_WAIT;
-      const isInVain = () => hasGoneOn || performance.now() > until;
+      const isLate = () => performance.now() > until;
       let saving: Promise<unknown>;
       do {
         // The field starts to save only after the click that leaves it, and a second edit after the first.
         await frame();
-        saving = last.current;
+        saving = edits.last;
         let isDone = false;
         void saving.finally(() => (isDone = true));
-        while (!isDone && !isInVain()) await frame();
+        while (!isDone && !hasGoneOn && !isLate()) await frame();
+        // The next click need not wait for it again. It sends what is on screen then.
+        if (!isDone && isLate()) edits.last = saving = Promise.resolve();
         await frame();
-      } while (saving !== last.current && !isInVain());
-      for (let nth = 0; typing.current > 0 && nth < FRAMES_TO_CLOSE; nth += 1) await frame();
+      } while (saving !== edits.last && !hasGoneOn && !isLate());
+      for (let nth = 0; edits.typing > 0 && nth < FRAMES_TO_CLOSE; nth += 1) await frame();
       for (const event of events) page.removeEventListener(event, goOn, true);
-      return isInVain() || saving !== last.current || typing.current > 0
-        ? null
-        : Math.max(shown, newest.current);
+      if (hasGoneOn || isLate() || saving !== edits.last || edits.typing > 0) {
+        setStoppedIn(threadKey);
+        return null;
+      }
+      let revision = shown;
+      while (edits.saved.has(revision + 1)) revision += 1;
+      return revision;
     },
   };
 }

@@ -32,6 +32,7 @@ import { installFakeSocket } from "../../../test/fakeSocket";
 import { drawAround } from "../../../test/drawAround";
 import { act, render } from "../../../test/render";
 import blockUrl from "../store/fixtures/block.cadm?url";
+import { applyOperations } from "../edit/cadFeatures";
 import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { type CadEditSlotProps, cadPanelSlots } from "./slots";
 
@@ -47,6 +48,7 @@ vi.setConfig({ testTimeout: 60_000 });
 const SLOW = { timeout: 20_000 };
 const REACH = { timeout: 5_000 };
 const thread = threadWithHistory("thread-tools", 1);
+const OTHER = threadWithHistory("thread-tools-other", 1);
 const button = (name: string | RegExp) => page.getByRole("button", { name });
 /** The server has no rebuilt model for this batch. */
 const NO_MODEL = "batch-without-model";
@@ -86,7 +88,7 @@ async function openBlock(
   isSolid: boolean | null = true,
 ) {
   const stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment([thread]));
+  stack.use(installFakeEnvironment([thread, OTHER]));
   const cad = stack.use(installFakeCad({ draft: draftOf([], revision) }));
   const block = await blockMadeByPlate(isSolid);
   const relativeUrl = URL.createObjectURL(block);
@@ -144,6 +146,11 @@ async function openBlock(
     panel,
     /** What waits in the chat box. */
     chat: () => useComposerDraftStore.getState().getComposerDraft(ref),
+    goToOther: async () => {
+      const other = scopeThreadRef(ENVIRONMENT_ID, OTHER.id);
+      useRightPanelStore.getState().open(other, "cad");
+      await act(() => router.navigate({ href: `/${ENVIRONMENT_ID}/${OTHER.id}` }));
+    },
     isPanelOpen: () => {
       const panels = useRightPanelStore.getState().byThreadKey;
       return panels[scopedThreadKey(ref)]?.isOpen === true;
@@ -440,13 +447,15 @@ it("P2 an edit made while the last one is still being saved stops the send", asy
   await app.clickModel();
   await expect.element(plateDepth, SLOW).toHaveFocus();
   await userEvent.keyboard("0.25{Enter}");
-  await expect.element(button("1 change")).toBeVisible();
+  await button("1 change").click();
+  const changes = page.getByRole("list", { name: "Changes" });
+  await expect.element(changes).toMatchTextContent(/0\.25 in/);
   const answer = Promise.withResolvers<void>();
   app.cad.answerSaves(answer.promise);
   await plateDepth.fill("0.3 in");
   await button("Send to Onshape and merge").click();
-  // The save has reached the server, and its answer is still on the way.
-  await expect.poll(() => app.cad.now().draft?.revision).toBe(73);
+  // The save is on the screen, and its answer is still on the way.
+  await expect.element(changes).toMatchTextContent(/0\.3 in/);
   await userEvent.keyboard("{ArrowDown}");
   answer.resolve();
   await expect.element(page.getByText(/was not saved in time, so nothing was sent/)).toBeVisible();
@@ -467,10 +476,63 @@ it("P2 a save that is never answered ends the send after a while", async () => {
   await expect
     .element(page.getByText(/was not saved in time, so nothing was sent/), { timeout: 20_000 })
     .toBeVisible();
-  // An answer that comes after all sends nothing either.
-  answer.resolve();
-  await expect.element(button("Send to Onshape and merge")).toBeEnabled();
   expect(app.cad.calls).toEqual([]);
+  // The next click does not wait for that answer again. It sends what is on screen.
+  await plateDepth.click();
+  await userEvent.keyboard("{Escape}{Escape}");
+  await expect.element(plateDepth).not.toBeInTheDocument();
+  await button("Send to Onshape and merge").click();
+  await expect
+    .poll(() => app.cad.calls, { timeout: 5_000 })
+    .toMatchObject([{ method: "apply", input: { revision: 83 } }]);
+  answer.resolve();
+});
+
+it("P2 an agent's edit that comes between the user's own does not go with them", async () => {
+  await using app = await openBlock(760, 101);
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerSaves(answer.promise);
+  await userEvent.keyboard("0.25{Enter}");
+  await expect.element(button("1 change")).toBeVisible();
+  // This one waits for the answer to the first.
+  await plateDepth.fill("0.3 in");
+  await button("Send to Onshape and merge").click();
+  const { draft } = app.cad.now();
+  expect(draft?.revision).toBe(102);
+  const bore = CHANGES.slice(1, 2);
+  const workingFeatures = applyOperations(draft!.workingFeatures, bore);
+  const operations = [...draft!.operations, ...bore];
+  await act(() =>
+    app.cad.set({ draft: { ...draft!, revision: 103, workingFeatures, operations } }),
+  );
+  await expect.element(button("2 changes")).toBeVisible();
+  answer.resolve();
+  await expect.poll(() => app.cad.now().draft?.revision).toBe(104);
+  // The server refuses a revision that is not the newest, so nothing goes.
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "apply", input: { revision: 102 } }]);
+});
+
+it("P2 what was saved in one thread changes nothing about the Send of another", async () => {
+  await using app = await openBlock(760, 111);
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  await userEvent.keyboard("0.25{Enter}");
+  await expect.element(button("1 change")).toBeVisible();
+  expect(app.cad.now().draft?.revision).toBe(112);
+  await app.goToOther();
+  // In the other thread the user sees 111. By the click there can be a 112 that they have not seen.
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 111) }));
+  await expect.element(button("3 changes")).toBeVisible();
+  await button("Send to Onshape and merge").click();
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "apply", input: { threadId: OTHER.id, revision: 111 } }]);
 });
 
 it("P2 a new part does not go to its link without a size that is still open", async () => {
