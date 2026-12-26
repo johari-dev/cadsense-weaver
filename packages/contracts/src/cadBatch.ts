@@ -547,6 +547,12 @@ export const CadBatch = Schema.Struct({
   asks: Schema.optionalKey(
     Schema.Struct({ reason: CadAskReason, names: Schema.Array(Schema.String) }),
   ),
+  /**
+   * After a merge, for as long as Weaver goes on by itself: it reads whether main holds what was sent, or brings
+   * the local copy, the assembly and the temporary branches up to date. Absent once it has stopped, for whatever
+   * reason. Never saved, so that nothing seems to go on after a restart.
+   */
+  finishing: Schema.optionalKey(Schema.Literals(["checking", "updating"])),
   /** Onshape's id for each added feature sent so far, by placeholder. */
   featureIds: Schema.Record(OnshapeFeatureId, OnshapeFeatureId),
   createdAt: IsoDateTime,

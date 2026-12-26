@@ -1,4 +1,5 @@
 import type { OnshapeFeature } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -203,8 +204,6 @@ const rectangle = (
 
 const circles = (id: string, first: Spot, diameter: Formula, count: number, around: Spot) => {
   const [dx, dy] = [minus(first.x, around.x), minus(first.y, around.y)];
-  if (count > 1 && Math.hypot(dx.mm, dy.mm) < 1e-4)
-    throw new Error(`all circles of ${id} would be in one place`);
   const spots = Array.from({ length: count }, (_, at): Spot => {
     const angle = (2 * Math.PI * at) / count;
     const [cos, sin] = [Math.cos(angle), Math.sin(angle)].map((one) => Number(one.toFixed(12)));
@@ -215,16 +214,24 @@ const circles = (id: string, first: Spot, diameter: Formula, count: number, arou
           y: plus(around.y, plus(times(dx, sin!), times(dy, cos!))),
         };
   });
-  return circlesAt(id, spots, diameter);
+  return circlesAt(
+    id,
+    spots,
+    spots.map(() => diameter),
+  );
 };
-const circlesAt = (id: string, spots: ReadonlyArray<Spot>, diameter: Formula) => {
-  if (diameter.mm <= 0) throw new Error(`${id} has no size`);
+const circlesAt = (id: string, spots: ReadonlyArray<Spot>, diameters: ReadonlyArray<Formula>) => {
+  if (diameters.some(({ mm }) => mm <= 0)) throw new Error(`${id} has no size`);
+  const [first, second] = spots;
+  if (first && second && Math.hypot(second.x.mm - first.x.mm, second.y.mm - first.y.mm) < 1e-4)
+    throw new Error(`all circles of ${id} would be in one place`);
   const all = spots.map((spot, at) => ({
     spot,
+    diameter: diameters[at]!,
     name: spots.length === 1 ? id : `${id}.${at + 1}`,
   }));
   return {
-    entities: all.map(({ spot, name }) => {
+    entities: all.map(({ spot, name, diameter }) => {
       const { id: _, ...geometry } = circle(name, spot, diameter.mm / 2);
       return {
         btType: "BTMSketchCurve-4",
@@ -236,7 +243,7 @@ const circlesAt = (id: string, spots: ReadonlyArray<Spot>, diameter: Formula) =>
     }),
     nodes: all.map(({ spot, name }) => ({ ...spot, name: `${name}.center` })),
     sides: [],
-    constraints: all.map(({ name }, at) => ({
+    constraints: all.map(({ name, diameter }, at) => ({
       called: at === 0 ? "diameter" : `diameter${at + 1}`,
       constraintType: "DIAMETER",
       parameters: [...local(name), size("length", diameter)],
@@ -424,14 +431,23 @@ const isFromOrigin = (constraint: JsonObject) =>
   objects(inputsOf(constraint.parameters).get("externalSecond")?.queries).some(
     ({ queryString }) => queryString === `query=${ORIGIN};`,
   );
-/** What a constraint says, to see whether it is one that a step would write. Its size and side are not in it. */
+/**
+ * What a constraint says, to see whether it is one that a step would write. Its size and side are not in it, since
+ * they change, but that it has them is: without a side, the drawing decides, and a driven size holds nothing.
+ */
 const meaningOf = (one: JsonObject) => {
-  const inputs = inputsOf(one.parameters);
-  const said = [...inputs].flatMap(([key, { value }]) =>
-    key.startsWith("local") || key === "direction" ? [`${key}=${String(value)}`] : [],
-  );
+  const said = [...inputsOf(one.parameters)].flatMap(([key, { value }]) => {
+    // Where Onshape draws the label of a size.
+    if (key.startsWith("label") || value === false) return [];
+    if (key === "length" || key === "externalSecond") return [key];
+    const isSide = key === "alignment" && (value === "ALIGNED" || value === "ANTI_ALIGNED");
+    return [isSide ? key : `${key}=${JSON.stringify(value)}`];
+  });
   return [one.entityId, one.constraintType, isFromOrigin(one), ...said.toSorted()].join("|");
 };
+/** What is drawn under a name: which kind of curve, and whether it is only for construction. */
+const curveOf = ({ entityId, btType, isConstruction, geometry }: JsonObject) =>
+  [entityId, btType, isConstruction === true, isObject(geometry) ? geometry.btType : ""].join("|");
 const isSaidBy = (one: ReadonlyArray<JsonObject>, other: ReadonlyArray<JsonObject>) => {
   const [a, b] = [one, other].map((all) => all.map(meaningOf).toSorted().join("\n"));
   return a === b;
@@ -439,7 +455,12 @@ const isSaidBy = (one: ReadonlyArray<JsonObject>, other: ReadonlyArray<JsonObjec
 
 /** An outline as it was asked for, with its formulas. */
 type Drawn =
-  | { readonly kind: "circle"; readonly spots: ReadonlyArray<Spot>; readonly diameter: Formula }
+  | {
+      readonly kind: "circle";
+      readonly spots: ReadonlyArray<Spot>;
+      /** All the same as a step draws them. People can change one of them. */
+      readonly diameters: ReadonlyArray<Formula>;
+    }
   | {
       readonly kind: "rect";
       readonly at: Spot;
@@ -452,13 +473,42 @@ type Drawn =
 const outlineAs = (id: string, drawn: Drawn): Outline => {
   switch (drawn.kind) {
     case "circle":
-      return circlesAt(id, drawn.spots, drawn.diameter);
+      return circlesAt(id, drawn.spots, drawn.diameters);
     case "rect":
       return rectangle(id, drawn.at, drawn.width, drawn.height, drawn.isCentered);
     case "slot":
       return slot(id, drawn.from, drawn.to, drawn.width);
     case "poly":
       return polygon(id, drawn.spots);
+  }
+};
+/** The same outline for made-up lengths that it can surely be drawn with, to see what a step would write for it. */
+const withAnyLengths = (drawn: Drawn): Drawn => {
+  // Ten kilometers, further than Onshape's space goes, so no number that somebody draws with.
+  let next = 10_000_000;
+  const any = (one: Formula): Formula => (one.isPlain ? one : { ...one, mm: (next *= 1.37) });
+  /** A size is only ever itself, while plain places tell which of them are level. */
+  const anySize = (one: Formula): Formula => ({ ...any(one), ...(one.isPlain && { mm: 1 }) });
+  const anyAt = ({ x, y }: Spot): Spot => ({ x: any(x), y: any(y) });
+  switch (drawn.kind) {
+    case "circle":
+      return { ...drawn, spots: drawn.spots.map(anyAt), diameters: drawn.diameters.map(anySize) };
+    case "rect":
+      return {
+        ...drawn,
+        at: anyAt(drawn.at),
+        width: anySize(drawn.width),
+        height: anySize(drawn.height),
+      };
+    case "slot":
+      return {
+        ...drawn,
+        from: anyAt(drawn.from),
+        to: anyAt(drawn.to),
+        width: anySize(drawn.width),
+      };
+    case "poly":
+      return { ...drawn, spots: drawn.spots.map(anyAt) };
   }
 };
 const isLine = ({ btType, geometry }: JsonObject) =>
@@ -478,21 +528,22 @@ const readOutline = (
   const { entities, own, others } = partsOf(sketch, id);
   const middle = `${id}.middle`;
   if (entities.length === 0) return null;
-  if (entities.some((one) => one.isConstruction === true && one.entityId !== middle)) return null;
   const [first] = entities;
   const { xCenter, yCenter, radius } = isObject(first?.geometry) ? first.geometry : {};
   // Nothing holds it, so all there is to know is in the drawing.
   if (own.length === 0)
     return others.length === 0 &&
       entities.length === 1 &&
-      first?.btType === "BTMSketchCurve-4" &&
+      first?.entityId === id &&
+      first.isConstruction !== true &&
+      first.btType === "BTMSketchCurve-4" &&
       typeof xCenter === "number" &&
       typeof yCenter === "number" &&
       typeof radius === "number"
       ? {
           kind: "circle",
           spots: [{ x: plain(xCenter / METERS), y: plain(yCenter / METERS) }],
-          diameter: plain((2 * radius) / METERS),
+          diameters: [plain((2 * radius) / METERS)],
         }
       : null;
 
@@ -549,10 +600,11 @@ const readOutline = (
   const read = (): Drawn | null => {
     if (entities.every(({ btType }) => btType === "BTMSketchCurve-4")) {
       const spots = allOf(spotsOf(entities.map(({ entityId }) => `${String(entityId)}.center`)));
-      const all = own.filter(({ constraintType }) => constraintType === "DIAMETER").map(sizeOf);
-      const [diameter] = all;
-      return spots && diameter && all.every((one) => one?.text === diameter.text)
-        ? { kind: "circle", spots, diameter }
+      const diameters = entities.flatMap(
+        (_, at) => sizeCalled(at === 0 ? "diameter" : `diameter${at + 1}`) ?? [],
+      );
+      return spots && diameters.length === spots.length
+        ? { kind: "circle", spots, diameters }
         : null;
     }
     const [width, height] = [sizeCalled("width"), sizeCalled("height")];
@@ -578,12 +630,12 @@ const readOutline = (
   };
   const drawn = read();
   if (drawn === null) return null;
-  // With other lengths it can have no size, which is for whoever draws it to say.
-  const outline = Result.try(() => outlineAs(id, drawn));
-  if (Result.isFailure(outline)) return drawn;
-  const names = (all: ReadonlyArray<JsonObject>) =>
-    all.map(({ entityId }) => String(entityId)).join();
-  return names(outline.success.entities) === names(entities) &&
+  // Whatever the lengths are now, also if nothing can be drawn with them.
+  const outline = Result.try(() => outlineAs(id, withAnyLengths(drawn)));
+  // Two plain places have become one, which no step draws.
+  if (Result.isFailure(outline)) return null;
+  const curves = (all: ReadonlyArray<JsonObject>) => all.map(curveOf).join();
+  return curves(outline.success.entities) === curves(entities) &&
     isSaidBy(constraintsOf(id, outline.success), own)
     ? drawn
     : null;
@@ -595,7 +647,10 @@ const resized = (drawn: Drawn, which: string, formula: Formula): Drawn | null =>
   const moved = spot && (which === "x" || which === "y") ? { ...spot, [which]: formula } : null;
   switch (drawn.kind) {
     case "circle":
-      if (which === "diameter") return { ...drawn, diameter: formula };
+      if (which === "diameter")
+        return drawn.diameters.every(({ text }) => text === drawn.diameters[0]?.text)
+          ? { ...drawn, diameters: drawn.diameters.map(() => formula) }
+          : null;
       return moved && drawn.spots.length === 1 ? { ...drawn, spots: [moved] } : null;
     case "rect":
       if (which === "width" || which === "height") return { ...drawn, [which]: formula };
@@ -757,10 +812,14 @@ export const readSteps = (
       all.findIndex((one) => one.featureId === id),
     );
   };
-  /** Whether a variable has another value now than what was drawn and checked before. */
-  let isVariableSet = false;
+
+  /** Whether a step wrote or deleted a variable, so that lengths may differ from what was drawn and checked. */
+  let hasNewLengths = false;
+  const noteLengths = ({ featureType }: JsonObject) =>
+    void (hasNewLengths ||= featureType === "assignVariable");
 
   const add = (feature: JsonObject, at = features.size) => {
+    noteLengths(feature);
     const id = String(feature.featureId);
     if (features.has(id) || PLANES[id] !== undefined || id === "Origin")
       throw new Error(`the name ${id} is taken`);
@@ -772,6 +831,7 @@ export const readSteps = (
   };
   /** Writes a feature anew, in the step that added it when that is one of these. */
   const write = (feature: JsonObject) => {
+    noteLengths(feature);
     const id = String(feature.featureId);
     features.set(id, feature);
     note(feature);
@@ -1025,11 +1085,22 @@ export const readSteps = (
     if (lengths.has(name))
       throw new Error(`#${name} is in a Variable Studio. Use edits with set_variable for it`);
     const formula = length(value);
-    // Ahead of everything that may use it, also of what was there before, and behind what it uses itself.
+    // Behind what it uses itself, and ahead of everything that may use it, also of what was there before.
     const used = [...formula.text.matchAll(/#(\w+)/g)].map(([, one]) =>
       all.findLastIndex((feature) => isCalled(feature, one!)),
     );
+    const earliest = Math.max(0, ...used.map((at) => at + 1));
     const others = all.findIndex(({ featureType }) => featureType !== "assignVariable");
+    // It can have been deleted, and what used it is still there.
+    const uses = new RegExp(`"expression":"[^"]*#${name}\\b`);
+    const user = all.findIndex((one) =>
+      uses.test(JSON.stringify([one.parameters, one.constraints])),
+    );
+    const latest = user === -1 ? all.length : user;
+    if (latest < earliest)
+      throw new Error(
+        `#${name} uses something that comes after ${String(all[latest]?.featureId)}, which uses #${name}`,
+      );
     add(
       featureOf(`var_${name}`, "assignVariable", `#${name}`, [
         choice("mode", "VariableMode", "ASSIGNED"),
@@ -1037,16 +1108,18 @@ export const readSteps = (
         text("name", name),
         size("lengthValue", formula),
       ]),
-      Math.max(others === -1 ? all.length : others, ...used.map((at) => at + 1)),
+      Math.min(latest, Math.max(others === -1 ? all.length : others, earliest)),
     );
   };
   /** Sizes of extrusions, fillets and chamfers that turn into something else below 0. */
   const POSITIVE = ["depth", "radius", "width"];
   /**
-   * After a variable was set: what is drawn and checked was for its old value. An outline that is on the other side
-   * of the origin now, or turned around, is drawn anew, since its constraints alone would lead to another shape.
+   * At the end of a call that set a variable: what is drawn and checked was for the variables as they were then. An outline that is on
+   * the other side of the origin now, or turned around, is drawn anew, since its constraints alone would lead to
+   * another shape.
    */
   const settle = () => {
+    if (!hasNewLengths) return;
     const isOfThisCall = new Set(
       edits.flatMap((one) =>
         one.action === "add"
@@ -1064,6 +1137,14 @@ export const readSteps = (
           return Result.isSuccess(read) ? [[key, read.success] as const] : [];
         }),
       );
+    /** Whether it could not be drawn before this call either, which is not for this call to mend. */
+    const wasBroken = (id: string, outline: string) => {
+      const at = before.findIndex((one) => one.featureId === id);
+      const sketch = before[at];
+      if (sketch === undefined) return false;
+      const old = readOutline(sketch, outline, lengthsOf(before.slice(0, at)));
+      return old !== null && Result.isFailure(Result.try(() => outlineAs(outline, old)));
+    };
     for (const feature of features.values()) {
       const id = String(feature.featureId);
       if (["extrude", "fillet", "chamfer"].includes(String(feature.featureType))) {
@@ -1078,9 +1159,19 @@ export const readSteps = (
       for (const outline of outlinesIn(feature)) {
         const drawn = readOutline(sketch, outline, there);
         if (drawn === null) continue;
-        const now = outlineAs(outline, drawn);
-        if (isOfThisCall.has(id) || isTurned(sketch, outline, now))
-          sketch = withOutline(sketch, outline, now);
+        const drawing = Result.try(() => outlineAs(outline, drawn));
+        if (Result.isFailure(drawing)) {
+          if (wasBroken(id, outline)) continue;
+          throw drawing.failure;
+        }
+        const now = drawing.success;
+        const isStale =
+          isOfThisCall.has(id) &&
+          !Equal.equals(
+            partsOf(sketch, outline).entities,
+            now.entities as ReadonlyArray<JsonObject>,
+          );
+        if (isStale || isTurned(sketch, outline, now)) sketch = withOutline(sketch, outline, now);
       }
       if (sketch !== feature) write(sketch);
     }
@@ -1099,7 +1190,6 @@ export const readSteps = (
       const now = lengthsOf([...listBefore(id), own]).get(name);
       if (now === undefined || Math.abs(now / METERS - formula.mm) > 1e-6)
         throw new Error(`#${name} is no length that somebody typed, so it cannot be set`);
-      isVariableSet = true;
       return;
     }
     const constraints = objects(feature.constraints);
@@ -1233,7 +1323,7 @@ export const readSteps = (
           ),
         );
       } else if (kind === "delete" && rest.length === 0) {
-        existing(id);
+        noteLengths(existing(id));
         features.delete(id);
         edits.push({ action: "delete", featureId: id });
       } else if (kind === "set" && rest.length >= 2) {
@@ -1260,9 +1350,7 @@ export const readSteps = (
     }
   }
   if (edits.length === 0) return Result.fail("There are no steps.");
-  const settled = Result.try(() => {
-    if (isVariableSet) settle();
-  });
+  const settled = Result.try(settle);
   return Result.isSuccess(settled)
     ? Result.succeed(edits)
     : Result.fail(
