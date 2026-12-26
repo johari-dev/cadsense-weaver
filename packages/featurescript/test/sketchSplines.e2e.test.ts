@@ -1,0 +1,390 @@
+import { describe, expect, it } from "vite-plus/test";
+import type { FeatureJson, ParameterJson } from "../src/replay/FeatureList.ts";
+import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import {
+  amount,
+  choice,
+  circle,
+  feature,
+  flag,
+  line,
+  picks,
+  regionsOf,
+  TOP,
+  written,
+} from "./featureJson.ts";
+import { solidVolumes } from "./partStudio.ts";
+
+/**
+ * Sketches with splines, written the way Onshape's sketcher keeps them, extruded by 1 mm so that a
+ * volume says how the curve runs between its points. The volumes were worked out with SciPy from the
+ * rule Onshape's own curves follow (cubic, parameters by the square root of each gap); spaced by
+ * chord length the open one would come out as 234.57 and the closed one as 1089.9.
+ *
+ * Ways this goes wrong: the points are spaced another way; the end directions are dropped, swapped,
+ * or taken for unit vectors; a closed spline has a corner where it starts; knots are read for another
+ * degree, or a trimmed spline is drawn whole; the points and handles the sketcher draws along are
+ * missing, or a constraint on one is reported as Onshape failing; a size that changed moves what
+ * joins the spline and leaves the spline where it was; a direction that contradicts its handle, or
+ * isn't there, is made up; weights or directions at inner points are dropped.
+ */
+
+type Entity = NonNullable<FeatureJson["entities"]>[number];
+type Constraint = NonNullable<FeatureJson["constraints"]>[number];
+type Point = readonly [number, number];
+const runtime = await FeatureScriptRuntime.withGeometry();
+
+const sketch = (entities: readonly Entity[], constraints: readonly Constraint[] = []) =>
+  feature("Drawn", "newSketch", [picks("sketchPlane", TOP)], {
+    btType: "BTMSketch-151",
+    entities,
+    constraints,
+  });
+const raised = feature("Raised", "extrude", [
+  choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+  choice("operationType", "NewBodyOperationType", "NEW"),
+  regionsOf("Drawn"),
+  choice("endBound", "BoundingType", "BLIND"),
+  amount("depth", "1 mm"),
+]);
+const rebuilt = (entities: readonly Entity[], constraints?: readonly Constraint[]) =>
+  runtime.partStudio().rebuild({ features: [sketch(entities, constraints), raised] });
+/** The area the sketch bounds, in mm2. */
+const area = (entities: readonly Entity[], constraints?: readonly Constraint[]) => {
+  const built = rebuilt(entities, constraints);
+  expect(built.complete, JSON.stringify(built.features.at(-1)?.fault?.message)).toBe(true);
+  return solidVolumes(built);
+};
+const why = (entities: readonly Entity[], constraints?: readonly Constraint[]) => {
+  const { features } = rebuilt(entities, constraints);
+  expect(features).toHaveLength(1);
+  return features[0]!.fault?.message;
+};
+
+const meters = (points: readonly Point[]) => points.flat().map((n) => n / 1000);
+const segment = (
+  geometry: NonNullable<Entity["geometry"]>,
+  more: Partial<Entity> = {},
+): Entity => ({
+  btType: "BTMSketchCurveSegment-155",
+  entityId: "wave",
+  isConstruction: false,
+  startParam: 0,
+  endParam: 1,
+  geometry,
+  ...more,
+});
+const through = (points: readonly Point[], start: Point, end: Point, more = {}) => ({
+  btType: "BTCurveGeometryInterpolatedSpline-116",
+  isPeriodic: false,
+  interpolationPoints: meters(points),
+  startDerivativeX: start[0] / 1000,
+  startDerivativeY: start[1] / 1000,
+  endDerivativeX: end[0] / 1000,
+  endDerivativeY: end[1] / 1000,
+  derivatives: {},
+  ...more,
+});
+const WAVE: Point[] = [
+  [0, 0],
+  [12, 9],
+  [31, 4],
+  [40, 0],
+];
+const HANDLES = {
+  startHandleX: 2.25624317e-3,
+  startHandleY: 5.64060792e-3,
+  endHandleX: 38.62882e-3,
+  endHandleY: 4.11354001e-3,
+};
+const wave = (more = {}, entity: Partial<Entity> = {}) =>
+  segment(through(WAVE, [20, 50], [15, -45], { ...HANDLES, ...more }), entity);
+const base = line("base", [40, 0], [0, 0]);
+const WAVE_AREA = 234.92703936;
+
+const local = (parameterId: string, value: string): ParameterJson => ({
+  btType: "BTMParameterString-149",
+  parameterId,
+  value,
+});
+const holds = (
+  entityId: string,
+  constraintType: string,
+  ...parameters: ParameterJson[]
+): Constraint => ({ entityId, constraintType, parameters });
+const joins = (entityId: string, first: string, second: string) =>
+  holds(entityId, "COINCIDENT", local("localFirst", first), local("localSecond", second));
+/** What the sketcher ties a spline together with, and to a line that closes it. */
+const TIES = [
+  joins("wave.startSnap", "wave.start", "wave.0.internal"),
+  joins("wave.endSnap", "wave.end", "wave.3.internal"),
+  joins("base.startSnap", "base.start", "wave.end"),
+  joins("base.endSnap", "wave.3.internal", "base.start"),
+];
+
+const poles = (points: readonly Point[], degree: number, knots: readonly number[], more = {}) => ({
+  btType: "BTCurveGeometrySpline-118",
+  degree,
+  controlPointCount: points.length,
+  controlPoints: meters(points),
+  knots,
+  isPeriodic: false,
+  isRational: false,
+  ...more,
+});
+const HILLS: Point[] = [
+  [0, 0],
+  [4, 14],
+  [15, 20],
+  [27, -3],
+  [36, 12],
+  [40, 0],
+];
+const HILLS_KNOTS = [0, 0, 0, 0, 0.3, 0.55, 1, 1, 1, 1];
+/** Three lines from a curve's end down to y = -10 mm and back up to its start. */
+const box = ([x0, y0]: Point, [x1, y1]: Point) => [
+  line("right", [x1, y1], [x1, -10]),
+  line("floor", [x1, -10], [x0, -10]),
+  line("left", [x0, -10], [x0, y0]),
+];
+
+describe("splines through points", () => {
+  it("runs between its points and leaves them as Onshape's does", () => {
+    expect(area([wave(), base], TIES)).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+    // An agent may leave out what only repeats the rest.
+    const bare = segment(through(WAVE, [20, 50], [15, -45]));
+    expect(area([bare, base])).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+  });
+
+  it("closes without a corner", () => {
+    const points: Point[] = [
+      [0, 0],
+      [24, -6],
+      [33, 14],
+      [9, 27],
+      [-8, 11],
+    ];
+    const loop: Entity = {
+      btType: "BTMSketchCurve-4",
+      entityId: "loop",
+      isConstruction: false,
+      geometry: {
+        btType: "BTCurveGeometryInterpolatedSpline-116",
+        isPeriodic: true,
+        interpolationPoints: meters(points),
+        derivatives: {},
+      },
+    };
+    const built = rebuilt([loop]);
+    expect(solidVolumes(built)).toEqual([expect.closeTo(1073.40549575, 4)]);
+    // Two flat faces and one all the way round, as recorded for an extruded closed spline.
+    const solid = [...built.geometry!.entities.values()].filter(
+      ({ createdBy, type }) => type === "FACE" && createdBy.some(([id]) => id === "Raised"),
+    );
+    expect(solid).toHaveLength(3);
+  });
+
+  it("goes without curvature at an end that has no direction, in a custom feature's sketch", () => {
+    // Onshape made 1700.5598 mm3 of this one, 6 mm high.
+    const mm = (points: readonly Point[]) =>
+      `[${points.map(([x, y]) => `vector(${x}, ${y}) * millimeter`).join(", ")}]`;
+    const module = runtime.load(
+      "test/natural.fs",
+      `FeatureScript 3095;
+import(path : "onshape/std/geometry.fs", version : "3095.0");
+export const natural = defineFeature(function(context is Context, id is Id, definition is map)
+precondition {}
+{
+    const sketch = newSketchOnPlane(context, id + "s", { "sketchPlane" : XY_PLANE });
+    skFitSpline(sketch, "open", { "points" : ${mm([
+      [0, 0],
+      [10, 12],
+      [25, 8],
+      [35, 0],
+    ])} });
+    skLineSegment(sketch, "line", { "start" : vector(35, 0) * millimeter, "end" : vector(0, 0) * millimeter });
+    skFitSpline(sketch, "closed", { "points" : ${mm([
+      [100, 0],
+      [120, -5],
+      [130, 10],
+      [110, 25],
+      [95, 12],
+      [100, 0],
+    ])} });
+    skSolve(sketch);
+    opExtrude(context, id + "e", { "entities" : qSketchRegion(id + "s"), "direction" : Z_DIRECTION, "endBound" : BoundingType.BLIND, "endDepth" : 6 * millimeter });
+});`,
+    );
+    const built = runtime.runFeatures([{ module, feature: "natural" }]);
+    expect(built.features[0]!.status).toBe("OK");
+    const volumes = solidVolumes(built).sort((a, b) => a - b);
+    expect(volumes).toEqual([expect.closeTo(1700.55988, 3), expect.closeTo(4961.56393, 3)]);
+  });
+});
+
+describe("splines by their control points", () => {
+  it("draws a Bézier curve with its control points and polygon", () => {
+    const points: Point[] = [
+      [0, 0],
+      [6, 22],
+      [24, 26],
+      [30, 0],
+    ];
+    const bezier = segment(
+      {
+        ...poles(points, 3, [0, 0, 0, 0, 1, 1, 1, 1]),
+        btType: "BTCurveGeometryControlPointSpline-2197",
+        isBezier: true,
+      },
+      { endParam: 0.9999999999999999 },
+    );
+    const floor = line("base", [30, 0], [0, 0]);
+    const degree: ParameterJson = {
+      btType: "BTMParameterQuantity-147",
+      parameterId: "bezierDegree",
+      expression: "",
+      value: 3,
+      units: "",
+    };
+    const ties = (count: ParameterJson) => [
+      ...TIES,
+      holds("wave.bezierDegree", "BEZIER_DEGREE", local("localFirst", "wave"), count),
+    ];
+    expect(area([bezier, floor], ties(degree))).toEqual([expect.closeTo(388.8, 6)]);
+    expect(why([bezier, floor], ties({ ...degree, value: 4 }))).toMatch(/another degree/);
+    // Its polygon can be dimensioned, but not made to move.
+    const level = (id: string) =>
+      holds("level", "HORIZONTAL", local("localFirst", `wave.cppolygon.${id}`));
+    expect(why([bezier, floor], [level("1")])).toMatch(/would have to move/);
+  });
+
+  it("draws a spline by its knots, and only the part of it that's there", () => {
+    const whole = poles(HILLS, 3, HILLS_KNOTS);
+    expect(area([segment(whole), ...box(HILLS[0]!, HILLS[5]!)])).toEqual([
+      expect.closeTo(755.8840344, 5),
+    ]);
+    const ends = [
+      [4.544107744107745, 10.616039179675544],
+      [33.7870048430895, 6.203006634752667],
+    ] as const;
+    const part = segment(whole, { startParam: 0.1, endParam: 0.8 });
+    expect(area([part, ...box(...ends)])).toEqual([expect.closeTo(592.1947771, 5)]);
+  });
+
+  it("draws a closed one with the knots Onshape gives a spline that follows another", () => {
+    // Four spans round a square's corners. The outermost knots are where the next round's would be.
+    const loop: Entity = {
+      btType: "BTMSketchCurve-4",
+      entityId: "loop",
+      isConstruction: false,
+      geometry: poles(
+        [
+          [10, 0],
+          [10, 10],
+          [-10, 10],
+          [-10, -10],
+          [10, -10],
+          [10, 0],
+        ],
+        2,
+        [-0.25, 0, 0, 0.25, 0.5, 0.75, 1, 1, 1.25],
+        { isPeriodic: true },
+      ),
+    };
+    expect(area([loop])).toEqual([expect.closeTo(333.33333333, 5)]);
+  });
+});
+
+describe("what's tied to a spline", () => {
+  const sized = (length: string) => [
+    ...TIES,
+    holds("size", "LENGTH", local("localFirst", "base"), amount("length", length), {
+      btType: "BTMParameterEnum-145",
+      parameterId: "direction",
+      enumName: "DimensionDirection",
+      value: "MINIMUM",
+    }),
+  ];
+  it("holds as drawn, and stops where it would have to move the spline", () => {
+    expect(area([wave(), base], sized("40 mm"))).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+    expect(why([wave(), base], sized("41 mm"))).toMatch(
+      /would have to move to hold its constraints, and how wave \(a fit spline\) follows isn't known/,
+    );
+    // What isn't tied to the spline still moves.
+    const free = line("free", [100, 0], [100, 50]);
+    const longer = holds("far", "LENGTH", local("localFirst", "free"), amount("length", "60 mm"));
+    expect(area([wave(), base, free], [...sized("40 mm"), longer])).toEqual([
+      expect.closeTo(WAVE_AREA, 5),
+    ]);
+  });
+
+  it("runs on from a line or an arc it's tangent to, as drawn", () => {
+    const tangent = (second: string) =>
+      holds("smooth", "TANGENT", local("localFirst", "wave"), local("localSecond", second));
+    // Along (20, 50) at the origin.
+    const before = line("before", [-4, -10], [0, 0]);
+    const askew = line("before", [-4, -9], [0, 0]);
+    const joined = [...TIES, joins("before.snap", "before.end", "wave.start"), tangent("before")];
+    expect(area([wave(), base, before], joined)).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+    expect(why([wave(), base, askew], joined)).toMatch(/would have to move/);
+    // A circle through the origin whose radius there is square to that.
+    const round = circle("round", [-5, 2], Math.hypot(5, 2));
+    expect(area([wave(), base, round], [...TIES, tangent("round")]).length).toBeGreaterThan(0);
+    expect(why([wave(), base, line("off", [0, -5], [40, -5])], [tangent("off")])).toMatch(
+      /TANGENT on wave \(a fit spline\) is not supported/,
+    );
+  });
+
+  it("finds the points and handles the sketcher draws along", () => {
+    const shown = [
+      flag(".hasHandlesInSketch", true),
+      flag(".0.hasInternalHandle", true),
+      flag(".3.hasInternalHandle", false),
+    ];
+    const built = runtime.partStudio().rebuild({
+      features: [
+        sketch([wave({}, { parameters: shown }), base], TIES),
+        feature("Point", "cPoint", [
+          written(
+            "sketchPoint",
+            'sketchEntityQuery(makeId("Drawn"), EntityType.VERTEX, "wave.1.internal")',
+          ),
+        ]),
+      ],
+    });
+    const drawn = [...built.geometry!.entities.values()].filter(
+      ({ sketch: of, type }) => of !== undefined && type === "BODY",
+    );
+    // The spline, the line, four points and one handle.
+    expect(drawn.length).toBeGreaterThanOrEqual(7);
+    expect(why([wave(), base], [joins("odd", "wave.startHandle", "base.end")])).toMatch(
+      /constraint on wave\.startHandle, which shapes wave/,
+    );
+  });
+});
+
+describe("splines that stop", () => {
+  it.each([
+    ["a direction at an inner point", wave({ derivatives: { 1: [0.01, 0] } }), true],
+    ["weights", segment(poles(HILLS, 3, HILLS_KNOTS, { isRational: true })), true],
+    [
+      "parameters of their own",
+      wave({}, { parameters: [{ ...amount("splinePointParamCount", ""), value: 4 }] }),
+      true,
+    ],
+    ["doesn't say how it runs at its start", wave({ startDerivativeX: 0, startDerivativeY: 0 })],
+    ["doesn't say how it runs at its end", wave({ endDerivativeX: 0, endDerivativeY: 0 })],
+    ["endHandle isn't where its endDerivative puts it", wave({ endHandleX: 0.0387 })],
+    ["Part of a sketch spline through points", wave({}, { endParam: 0.5 })],
+    ["A closed sketch spline with ends", wave({ isPeriodic: true })],
+    ["half a point", wave({ interpolationPoints: [0, 0, 0.012, 0.009, 0.031] })],
+    ["without interpolationPoints", wave({ interpolationPoints: undefined })],
+    ["other knots than", segment(poles(HILLS, 3, HILLS_KNOTS.slice(1)))],
+    ["aren't written the way", segment(poles(HILLS, 3, [0, 0, 0.1, 0.2, 0.3, 0.55, 1, 1, 1, 1]))],
+  ])("says so: %s", (words, entity, isFinal = false) => {
+    const { features } = rebuilt([entity, base]);
+    expect(features).toHaveLength(1);
+    expect(features[0]!.fault?.message).toContain(words);
+    expect(features[0]!.isFinal).toBe(isFinal);
+  });
+});
