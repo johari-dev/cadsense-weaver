@@ -109,7 +109,12 @@ function edgeWalk(
   face: Entity | null,
 ): EdgeWalk {
   if (!face) {
-    const shape = input.model.oriented(edge);
+    // A fillet's or chamfer's handle on the screen only wants the middle, which either way has.
+    const caller = call.interpreter
+      .frames(call.module.path, call.span)
+      .find(({ file }) => !file.endsWith("/evaluate.fs"));
+    const isHandle = caller?.file.endsWith("/edgeBlendCommon.fs") === true;
+    const shape = isHandle ? edge.shape : input.model.oriented(edge);
     return new EdgeWalk(input.oc, shape, reversed(shape), call.unsupported);
   }
   const inFace = reversedInFace(input.oc, face.shape, edge.shape);
