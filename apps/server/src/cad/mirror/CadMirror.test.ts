@@ -3492,6 +3492,22 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         "user",
       );
       expect(yield* isInDraft).toEqual([true, true]);
+      // Undo of that takes it out again, and it is still where going back had kept it.
+      const again = yield* mirror.readDraft({ threadId });
+      yield* mirror.updateDraft(
+        {
+          threadId,
+          revision: again.revision,
+          operations: again.workingFeatures
+            .filter(({ featureId }) => !known.has(featureId))
+            .map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+        },
+        "user",
+      );
+      expect(yield* isInDraft).toEqual([true, false]);
+      const all = Option.getOrThrow(yield* mirror.requests({ threadId }).pipe(Stream.runHead));
+      const [kept] = yield* milestonesIn(mirror);
+      expect(all.map(({ keptIn }) => keptIn)).toEqual([null, kept!.milestoneId]);
       // Another part holds nothing of it.
       const now = yield* mirror.readDraft({ threadId });
       yield* world.startPart(now.revision);
@@ -3675,6 +3691,38 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const later = Option.getOrThrow(yield* mirror.requests({ threadId }).pipe(Stream.runHead));
       expect(later[0]!.keptIn).toBe(all[0]!.keptIn);
       expect(later[1]).toMatchObject({ isInDraft: false, keptIn: null });
+    }),
+  );
+
+  it.effect("Q16 a message for a part started here stays with that part, wherever it goes", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, onshape, request } = world;
+      onshape.edit([]);
+      yield* world.startPart();
+      request.now = MessageId.make("first");
+      const { revision } = yield* addFeature(mirror, "One");
+      expect(yield* requestsIn(mirror)).toEqual([["first", 1, true]]);
+      // It lands in a new Part Studio, which is the same part.
+      const linked = yield* world.setTarget(revision);
+      onshape.edit([added("One")]);
+      yield* world.sync(linked.revision);
+      request.now = MessageId.make("second");
+      yield* addFeature(mirror, "Two");
+      expect(yield* requestsIn(mirror)).toEqual([
+        ["first", 1, false],
+        ["second", 1, true],
+      ]);
+
+      yield* world.startPart((yield* world.draft).revision);
+      request.now = MessageId.make("third");
+      const dropped = yield* addFeature(mirror, "Three");
+      const messages = Effect.map(requestsIn(mirror), (all) => all.map(([message]) => message));
+      expect(yield* messages).toContain("third");
+      // Opening another part instead, that work has nothing left to be compared with.
+      yield* world.import(dropped.revision);
+      expect(yield* messages).toEqual(["second"]);
+      expect(yield* requestsIn(yield* world.restart)).toEqual([["second", 1, false]]);
     }),
   );
 

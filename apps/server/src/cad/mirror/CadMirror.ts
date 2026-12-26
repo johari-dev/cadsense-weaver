@@ -1175,6 +1175,13 @@ const make = Effect.gen(function* () {
         // Nothing came of it, or its state could not be kept, or was too long ago.
         if (changes === 0 || before === undefined || before.draftRevision !== request.before)
           return [];
+        // Made from nothing, for a part that made way for this one.
+        if (
+          before.source === null &&
+          !before.canRestore &&
+          before.draftRevision < (copy.startedAt ?? Infinity)
+        )
+          return [];
         const isInDraft = inDraft.has(id);
         return [
           { messageId, before, changes, isInDraft, keptIn: isInDraft ? null : (keptIn ?? null) },

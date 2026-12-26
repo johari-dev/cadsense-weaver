@@ -271,7 +271,7 @@ export function CompareMilestone(props: {
       </p>
       <p className="text-muted-foreground">
         {isFromChat
-          ? gt`Weaver kept this just before you asked.`
+          ? gt`Weaver kept this just before the agent changed anything for this message.`
           : milestone.author === "agent"
             ? gt`Saved by an agent ${{ time: time ?? "" }}.`
             : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}

@@ -2207,9 +2207,24 @@ it("the chat's wish to see the part from before a message goes before the agent'
   await agent.places();
   await page.getByRole("button", { name: "Show before this" }).click();
   await onPart();
-  await expect.element(page.getByRole("region", { name: /^Before “.*” compared/ })).toBeVisible();
+  const card = page.getByRole("region", { name: /^Before “.*” compared/ });
+  await expect.element(card).toBeVisible();
   await agent.places();
   await onPart();
+
+  // The same with the part on screen already, where the wish moves nothing.
+  await agent.hears();
+  await agent.places();
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  await card.getByRole("button", { name: "Close" }).click();
+  await agent.hears();
+  await page.getByRole("button", { name: "Show before this" }).click();
+  await expect.element(card).toBeVisible();
+  await agent.places();
+  await onPart();
+  await expect.element(card).toBeVisible();
 });
 
 it("G4 a question that left the screen holds nothing back", async () => {

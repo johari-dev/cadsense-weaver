@@ -43,7 +43,10 @@ const Request = Schema.Struct({
   changes: Schema.NullOr(NonNegativeInt),
   /** The revision of the draft that is kept from before it. Null when that could not be kept. */
   before: Schema.NullOr(NonNegativeInt),
-  /** The milestone that still holds its work, once the user went back to before it. */
+  /**
+   * The milestone that holds its work as it was when the user last went back to before it. Undo and redo
+   * can bring it back and take it out again, so it says nothing of whether the draft holds it.
+   */
   keptIn: Schema.optionalKey(CadMilestoneId),
 });
 const MAX_REQUESTS = 200;
@@ -76,6 +79,11 @@ const StoredCopy = Schema.Struct({
   history: Schema.Array(StoredVersion),
   /** Oldest first. Not only those in the draft: the user can bring back what was taken out. */
   requests: Schema.Array(Request).pipe(Schema.withDecodingDefault(noneYet)),
+  /**
+   * The revision at which this part began, for one that was started here and is in Onshape by now. Drafts
+   * from nothing since then are of this part, and older ones are of a part that made way for it.
+   */
+  startedAt: Schema.optionalKey(NonNegativeInt),
   /** Where the user went back to, while nobody has edited the draft since. */
   wentBack: Schema.optionalKey(Schema.Struct({ to: CadMilestoneId, keptIn: CadMilestoneId })),
   /** Digest of the working file this revision replaces. Its edits are in the draft, so it may be dropped. */
@@ -137,6 +145,7 @@ export interface OpenCopy extends Pick<
   | "faceMakersKnown"
   | "history"
   | "requests"
+  | "startedAt"
   | "wentBack"
 > {
   /** Why the working files say something the draft does not, or null when they agree. */
@@ -185,6 +194,22 @@ export interface About {
 
 /** The messages whose work is in the draft. */
 export const requestsIn = ({ history }: Pick<StoredCopy, "history">) => history[0]?.requests ?? [];
+
+/** At which revision the part of a new copy was started here, given the copy it replaces. */
+const startOf = (previous: OpenCopy | null, { manifest }: Pick<StoredCopy, "manifest">) => {
+  const [then, now] = [previous?.manifest?.source, manifest?.source];
+  const isSamePart =
+    then !== undefined &&
+    then.documentId === now?.documentId &&
+    then.workspaceId === now.workspaceId &&
+    then.elementId === now.elementId;
+  if (previous === null || !isSamePart) return undefined;
+  // Its first version is always in the history, until it has landed in Onshape.
+  return (
+    previous.startedAt ??
+    (previous.baseFeatures.length === 0 ? previous.history.at(-1)?.revision : undefined)
+  );
+};
 
 const WORKING_FILE = "features.json";
 /** Text that could not join the draft is kept beside the working file under this name, never dropped. */
@@ -440,14 +465,13 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     const noted: ReadonlyArray<typeof Request.Type> =
       known === undefined
         ? [...next.requests, ...(made ? [made] : [])]
-        : next.requests.map((one) => (one === known && made ? made : one));
+        : next.requests.map((one) => (one === known && made ? { ...one, ...made } : one));
     const requests = noted
-      .map(({ keptIn, ...one }) => {
-        // What came back is not gone any more, also when the draft starts over later.
-        if (held.includes(one.id)) return one;
-        const now = wentBack && before.includes(one.id) ? wentBack.keptIn : keptIn;
-        return now === undefined ? one : { ...one, keptIn: now };
-      })
+      .map((one) =>
+        wentBack && before.includes(one.id) && !held.includes(one.id)
+          ? { ...one, keptIn: wentBack.keptIn }
+          : one,
+      )
       .slice(-MAX_REQUESTS);
     const ids = new Set(requests.map(({ id }) => id));
     const isKnown = (id: number) => ids.has(id);
@@ -630,6 +654,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
           ? // Unreadable, so its revision is unknown. Seconds since 1970 are past any count of edits.
             Math.floor((yield* Clock.currentTimeMillis) / 1000)
           : 1;
+    const startedAt = startOf(previous, next);
+    const inDraft = previous === null ? [] : requestsIn(previous);
     const copy: StoredCopy = {
       manifest: next.manifest,
       baseFeatures: next.baseFeatures,
@@ -641,7 +667,14 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       tablesRead: next.tablesRead,
       faceMakersKnown: next.faceMakersKnown,
       history: history === "continue" ? (previous?.history ?? []) : [],
-      requests: previous?.requests ?? [],
+      // Work that was in the draft when it started over was not taken out by going back, but merged or
+      // dropped, also if it had been taken out and brought back before.
+      requests: (previous?.requests ?? []).map(({ keptIn, ...one }) =>
+        keptIn === undefined || (history === "start over" && inDraft.includes(one.id))
+          ? one
+          : { ...one, keptIn },
+      ),
+      ...(startedAt !== undefined && { startedAt }),
       revision,
       replacedText: previous?.absorbed ?? null,
     };

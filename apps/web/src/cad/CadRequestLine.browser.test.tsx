@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   CadMilestoneId,
+  CadRequestError,
   type CadRequestState,
   MessageId,
   OnshapeElementId,
@@ -115,7 +116,9 @@ it("shows the part from before a message, and goes back there on request", async
   await expect.element(shapeOf("request-2")).toBeInTheDocument();
   await expect.element(showing).toHaveAttribute("aria-pressed", "true");
   const card = page.getByRole("region", { name: /^Before “thread-asked: question 2” compared/ });
-  await expect.element(card).toMatchTextContent(/Weaver kept this just before you asked/);
+  await expect
+    .element(card)
+    .toMatchTextContent(/just before the agent changed anything for this message/);
   await expect.element(card).toMatchTextContent(/stay saved as a milestone/);
   await page.screenshot({ path: "__screenshots__/cad-panel/before-request.png" });
 
@@ -161,6 +164,19 @@ it("says only what is known of work that is not in the draft, and nothing of ano
     }),
   );
   await expect.poll(() => show.elements().length).toBe(1);
+});
+
+it("tries a shape that could not be built again when it is asked for again", async () => {
+  await using app = await openApp();
+  const full = new CadRequestError({ reason: "storage-failed" });
+  await act(() => app.cad.set({ milestoneShapes: { "request-0": full } }));
+  await show.first().click();
+  const card = page.getByRole("region", { name: /^Before “thread-asked: question 0” compared/ });
+  await expect.element(card).toMatchTextContent(/The model does not show this milestone/);
+  await act(() => app.cad.set({ milestoneShapes: { "request-0": rebuiltHere(1) } }));
+  await expect.element(shapeOf("request-0")).not.toBeInTheDocument();
+  await show.first().click();
+  await expect.element(shapeOf("request-0")).toBeInTheDocument();
 });
 
 it("opens the panel for it with the keyboard, once, and says nothing in other threads", async () => {

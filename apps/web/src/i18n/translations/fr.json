@@ -4399,7 +4399,7 @@
   "fcaa572b2c024434": "Le modèle affiche une autre forme. Cliquez sur le jalon pour voir la sienne.",
   "52cc401ec4a5cfac": "Il ne contient aucune pièce solide.",
   "151a735cb85269b6": [["name"], " comparé à maintenant"],
-  "3af51e61de6bfb34": "Weaver a gardé ceci juste avant votre demande.",
+  "08d5f539fb794db6": "Weaver a gardé ceci juste avant que l’agent ne change quoi que ce soit pour ce message.",
   "9624b043bf798463": ["Enregistré par un agent ", ["time"], "."],
   "e394b32e945b3c55": ["Enregistré par vous ", ["time"], "."],
   "4c96167fec28c69e": ["Continuer à partir de ", ["name"]],

@@ -183,12 +183,16 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const asked = useLookBack(threadRef, (now) => now.asked);
   /** The last wish from the chat that the panel has taken over. */
   const [takenId, setTakenId] = useState<symbol | null>(null);
+  // Asking counts as a click in the panel, so that the agent's next edit elsewhere does not take it away.
+  const noteWish = useEffectEvent(onTouch);
   const goToPart = useEffectEvent(() => choose("part"));
   const askedId = asked?.id;
   const isRobotShown = robotOnScreen(assembly, partNow) !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat is outside this tree, and what it asks for is of the part, wherever the agent works
   useEffect(() => {
-    if (askedId !== undefined && isRobotShown) goToPart();
+    if (askedId === undefined) return;
+    noteWish();
+    if (isRobotShown) goToPart();
     // Again if the agent changes the robot before the part is there to take the wish over.
   }, [askedId, isRobotShown]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- or the chat would ask again when the panel comes back
@@ -339,8 +343,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const lookAt = (next: CadMilestoneId | null) => {
       if (next === null) return setLookingAt(null);
       const isSame = choice?.milestoneId === next;
-      // The same id keeps the answer. If the shape is gone by now, it may be built again once more.
-      const id = isSame ? choice.id : Symbol();
+      // The same id keeps the answer. If the shape is gone by now, it may be built again once more. A
+      // failure is no answer to keep: whoever asks again wants another try.
+      const id = isSame && milestoneShape.failure === null ? choice.id : Symbol();
       const wantedChoice = { id, milestoneId: next, isRepeat: false };
       setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
