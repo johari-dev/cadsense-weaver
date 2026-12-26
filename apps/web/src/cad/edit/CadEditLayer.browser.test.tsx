@@ -82,6 +82,8 @@ class StandInServer {
   late = false;
   /** False for a part that was started here. */
   inOnshape = true;
+  /** What Onshape made of the features at the last sync. */
+  statuses: NonNullable<CadDraft["manifest"]>["featureStatuses"] = {};
   state = this.#read();
 
   #read() {
@@ -98,7 +100,7 @@ class StandInServer {
               apiVersion: "v17",
               serializationVersion: "1.2.26",
               libraryVersion: 3149,
-              featureStatuses: {},
+              featureStatuses: this.statuses,
               syncedAt: savedAt,
             },
         baseFeatures: bracket,
@@ -1522,6 +1524,101 @@ it("shows what Onshape found wrong on the feature itself, until the draft change
   await screen.getByRole("textbox", { name: "Fillet 9 Radius" }).fill("1 mm");
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("A pick is gone.")).not.toBeInTheDocument();
+});
+
+// Failures: no sign on a feature that fails in Onshape; one on a feature that is fine, or that the user has
+// changed since; the sign goes when another feature changes; the reason from a send is hidden behind it.
+it("marks a feature that already fails in Onshape, until the user changes it", async () => {
+  const server = new StandInServer();
+  await page.viewport(900, 700);
+  const [root, corner, base] = [bracket.at(-1)!, bracket.at(-2)!, bracket[3]!];
+  server.statuses = {
+    [root.featureId]: "ERROR",
+    [corner.featureId]: "WARNING",
+    [base.featureId]: "OK",
+  };
+  await act(() => server.deliver("draft"));
+  await using screen = await render(<Panel server={server} viewer={new StandInViewer()} />);
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  const signs = screen.getByText("Has a problem");
+  const row = screen.getByRole("button", { name: /^Root fillet Has a problem/ });
+  await expect.element(row).toBeVisible();
+  await expect.element(signs).toHaveLength(1);
+  const why = screen.getByText(
+    "At the last sync, this feature failed in Onshape and was not in the shape.",
+  );
+  await signs.element().parentElement!.scrollIntoView();
+  await userEvent.hover(signs.element().parentElement!);
+  await expect.element(why).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "Close" }));
+  await expect.element(why).not.toBeInTheDocument();
+
+  // Another feature says nothing about this one.
+  await screen.getByRole("button", { name: /^Corner fillet/ }).click();
+  await screen.getByRole("textbox", { name: "Corner fillet Radius" }).fill("4 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.revision).toBe(2);
+  await row.click();
+  await expect.element(why).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/feature-fails-in-onshape.png" });
+
+  await screen.getByRole("textbox", { name: "Root fillet Radius" }).fill("1 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(why).not.toBeInTheDocument();
+  await expect.element(signs).not.toBeInTheDocument();
+});
+
+it("goes by what Onshape said of the draft that was sent, as long as that is the draft", async () => {
+  const server = new StandInServer();
+  await page.viewport(900, 700);
+  const [root, corner] = [bracket.at(-1)!, bracket.at(-2)!];
+  server.statuses = { [root.featureId]: "ERROR", [corner.featureId]: "ERROR" };
+  await act(() => server.deliver("draft"));
+  const problem = {
+    name: root.name,
+    featureId: root.featureId,
+    featureType: root.featureType,
+    status: "ERROR",
+    reason: "The edge is gone.",
+    parameterId: null,
+    operationIndex: null,
+    brokenBefore: true,
+  } as const;
+  // Something else of the draft has mended the corner.
+  const states = [
+    { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem] } },
+    { _tag: "ready-to-merge", problems: [problem] },
+  ] as const;
+  const viewer = new StandInViewer();
+  const shown = (batch: ReturnType<typeof batchOf>) => (
+    <Panel batch={batch} server={server} viewer={viewer} />
+  );
+  await using screen = await render(shown(batchOf(server, states[0], {})));
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Root fillet Has a problem/ }).click();
+  const signs = screen.getByText("Has a problem");
+  const why = screen.getByText("The edge is gone.");
+  // A send can fail before anybody has looked at the corner.
+  await expect.element(why).toBeVisible();
+  await expect.element(signs).toHaveLength(2);
+  await screen.rerender(shown(batchOf(server, states[1], {})));
+  await expect.element(signs).toHaveLength(1);
+  await expect.element(why).toBeVisible();
+  // One that it only warns of may fail as before.
+  const warned = {
+    ...problem,
+    featureId: corner.featureId,
+    name: corner.name,
+    status: "WARNING",
+    brokenBefore: false,
+  };
+  const warns = { _tag: "ready-to-merge", problems: [problem, warned] };
+  await screen.rerender(shown(batchOf(server, warns, {})));
+  await expect.element(signs).toHaveLength(2);
+  // Onshape has not looked at the next draft.
+  await act(() => server.save("agent", [{ ...bracket[0]!, name: "#wide" }, ...bracket.slice(1)]));
+  await expect.element(signs).toHaveLength(2);
+  await expect.element(screen.getByText(/^At the last sync, this feature failed/)).toBeVisible();
 });
 
 const holdSaves = (server: StandInServer) => {
