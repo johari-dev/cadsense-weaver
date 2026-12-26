@@ -47,7 +47,7 @@ import {
 } from "./cadStage";
 import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
-import { OpenOnshapeButton } from "./OpenOnshapeButton";
+import { OpenOnshapeButton, OpenTabInOnshape } from "./OpenOnshapeButton";
 import { OtherAccount, useWrongAccount } from "./OtherAccount";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
@@ -2142,20 +2142,41 @@ export function CadBatchCard(props: BatchCardProps) {
 
 /** Main may not be what was checked. Says why only when that is known. */
 function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
+  const { state, plan } = batch;
   if (!isMixedMerge(batch)) return null;
-  return (
-    <p className="text-warning-foreground">
-      {isSavedMeanwhile(batch) ? (
-        <T>
-          Someone saved to Onshape just before the merge. Where you both changed the same thing,
-          only one version was kept. Look it over in Onshape.
-        </T>
-      ) : (
+  if (!isSavedMeanwhile(batch))
+    return (
+      <p className="text-warning-foreground">
         <T>
           Your main workspace may have more or less than what was checked. Look it over in Onshape.
         </T>
-      )}
-    </p>
+      </p>
+    );
+  const names = "overwritten" in state ? state.overwritten?.join(", ") : undefined;
+  return (
+    <>
+      <p className="text-warning-foreground">
+        {names === undefined ? (
+          <T>
+            Someone saved to Onshape just before the merge. Where you both changed the same thing,
+            only one version was kept. Look it over in Onshape.
+          </T>
+        ) : (
+          <T>
+            Someone saved to Onshape just before the merge, and this may have overwritten their
+            changes to: <Var>{names}</Var>.
+          </T>
+        )}
+      </p>
+      <p>
+        <T>
+          To get something of theirs back, open Versions and history in Onshape. The entry right
+          before your merge has the document as they left it. If your merge is there twice, look
+          before the first one.
+        </T>
+      </p>
+      <OpenTabInOnshape tab={plan.source} />
+    </>
   );
 }
 
