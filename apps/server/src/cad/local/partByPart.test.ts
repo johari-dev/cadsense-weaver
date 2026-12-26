@@ -492,6 +492,55 @@ it("counts a deleted feature from the start, whatever else was changed after it"
     expect(shown(now, { before, of: asOnshape(of) })!.doubtful).toEqual(["Part C", "Part D"]);
 });
 
+it("doubts what stood on a part that a deleted feature changed, though a later cut took the trace", () => {
+  const end = 'qCapEntity(makeId("C"), CapType.END, EntityType.FACE)';
+  const lowered = custom({
+    ...hole[1]!,
+    featureId: "Lower",
+    name: "Lower",
+    parameters: [query("faces", end)],
+  });
+  const stand = disc("D", 60, "5 mm", { on: end });
+  // From 10 mm up all of C is taken, so it is as high in both.
+  const level = {
+    btType: "BTMFeature-134",
+    featureId: "Level",
+    featureType: "cPlane",
+    name: "Level",
+    suppressed: false,
+    parameters: [
+      choice("cplaneType", "CPlaneType", "OFFSET"),
+      query("entities", TOP),
+      { btType: "BTMParameterQuantity-147", parameterId: "offset", expression: "10 mm" },
+      flag("oppositeDirection", false),
+    ],
+  };
+  const on = 'qCreatedBy(makeId("Level"), EntityType.FACE)';
+  const trim = [level, ...disc("Trim", 60, "50 mm", { on, cuts: "C", radius: 9 })];
+  const now = shown([...original, ...stand, ...trim], {
+    before: [...original, lowered, ...stand, ...trim],
+    of: asOnshape([...original.slice(0, 4), ...disc("C", 60, "28 mm"), ...stand, ...trim]),
+  })!;
+  expect(now.parts["Part C"]).toBe(10);
+  expect(now.doubtful).toContain("Part D");
+});
+
+it("sorts a part of many features after one of them was moved past all others", () => {
+  const marks = Array.from({ length: 600 }, (_, index) =>
+    custom({
+      ...hole[1]!,
+      featureId: `Mark${index}`,
+      name: "Mark",
+      parameters: [query("part", bodyOf("C"))],
+    }),
+  );
+  const now = shown([...original.slice(2), ...marks, ...original.slice(0, 2)], {
+    before: [...original, ...marks],
+    of: asOnshape(original),
+  })!;
+  expect(now.count).toBe(3);
+});
+
 it("counts a feature that was moved from where it was, too", () => {
   const end = 'qCapEntity(makeId("C"), CapType.END, EntityType.FACE)';
   const lowered = custom({

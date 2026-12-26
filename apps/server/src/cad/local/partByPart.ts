@@ -141,15 +141,23 @@ export const partByPart = ({
     }
     return meet(all, makers);
   };
+  /** For each feature of the original, the first place that one after it has now. */
+  const placeAfter = new Map<string, number>();
+  let nearest = Number.POSITIVE_INFINITY;
+  for (const { featureId } of original.toReversed()) {
+    placeAfter.set(featureId, nearest);
+    nearest = Math.min(nearest, at.get(featureId) ?? nearest);
+  }
   /** The first place in the list from which something is another. One that moved is missing where it was, too. */
   const firstOf = (some: ReadonlyArray<OnshapeFeature>) =>
-    Math.min(
-      ...some.flatMap(({ featureId }) => {
-        const old = original.findIndex((one) => one.featureId === featureId);
-        const next =
-          old < 0 ? [] : original.slice(old + 1).flatMap((one) => at.get(one.featureId) ?? []);
-        return [at.get(featureId)!, ...next.map((place) => place - 0.5)];
-      }),
+    some.reduce(
+      (first, { featureId }) =>
+        Math.min(
+          first,
+          at.get(featureId)!,
+          (placeAfter.get(featureId) ?? Number.POSITIVE_INFINITY) - 0.5,
+        ),
+      Number.POSITIVE_INFINITY,
     );
 
   // A new name makes nothing else of it.
@@ -254,6 +262,10 @@ export const partByPart = ({
   for (const { family, gone, made, isKnown } of sorted) {
     const reaching = changed.filter((one) => isUnseen(one) && mayWorkOn(one, family));
     if (reaching.length > 0) lower(unsure, family, firstOf(reaching));
+    // One that is deleted may have worked on it, though it is the same here without: what was done to it
+    // later can have taken the trace of that. What was made with it in between has no such luck.
+    if (removed.some((one) => wasLeftOut.has(one.featureId) && mayWorkOn(one, family)))
+      lower(unsure, family, -1);
     if (isKnown || gone.length + made.length === 0) continue;
     const making = changed.filter((one) => family.has(one.featureId) || meet(workOf(one), family));
     const isByRemoved = removed.some(
