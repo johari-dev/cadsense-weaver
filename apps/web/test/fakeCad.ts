@@ -651,7 +651,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(
       CAD_WS_METHODS.updateDraft,
-      ({ revision, operations, partLooks }: CadUpdateDraftInput) =>
+      ({ revision, operations, partLooks, variableChanges }: CadUpdateDraftInput) =>
         Effect.gen(function* () {
           const { draft } = yield* SubscriptionRef.get(world);
           if (draft?.revision !== revision || refusesSaves) {
@@ -668,6 +668,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             workingFeatures,
             operations: draftOperations(draft.baseFeatures, workingFeatures),
             ...(looks && { partLooks: looks }),
+            ...(variableChanges && { variableChanges }),
           };
           if (versions.length === 0) versions.push(versionOf(draft, null));
           versions.push(versionOf(next, revision));

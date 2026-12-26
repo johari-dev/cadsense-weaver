@@ -18,7 +18,10 @@ export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) 
   branchWorkspaceId !== null || replacedBranchIds.length > 0;
 
 /** Every workspace of a document has the same element ids. */
-export const isSamePart = (one: CadPartStudioRef, other: CadPartStudioRef) =>
+export const isSamePart = (
+  one: Omit<CadPartStudioRef, "microversionId">,
+  other: Omit<CadPartStudioRef, "microversionId">,
+) =>
   one.documentId === other.documentId &&
   one.workspaceId === other.workspaceId &&
   one.elementId === other.elementId;

@@ -19,6 +19,7 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
@@ -1078,6 +1079,142 @@ it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on scree
   await vi.waitFor(() => expect(app.cad.calls.at(-1)).toEqual({ method: "import", input }));
   await expect.element(page.getByText(/Could not open the part\./)).toBeVisible();
   await expect.element(list).toBeVisible();
+});
+
+// Changing a part in the assembly. The failures (E1 to E12) are in the lane's list for it.
+
+const BOLT_LINK = PLATE_LINK.replace(id("4"), id("5"));
+const sizesCard = page.getByRole("region", { name: "Features and variables" });
+const imports = (app: Awaited<ReturnType<typeof openRobot>>) =>
+  sent(app, "import").map(({ input }) => input);
+const readOver = (url: string, onlyOver: number | null) => ({ threadId: thread.id, url, onlyOver });
+
+it("E1 E4 E7 E11 a click on a part brings its sizes, to change beside the assembly", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await app.click("arm p1");
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(PLATE_LINK, null)]));
+  await act(() => app.cad.set({ draft: partOf("4", 401, []) }));
+  await expect.element(sizesCard).toBeVisible();
+  // Still the assembly, with the same part lit up.
+  await expect.element(list).toBeVisible();
+  await expect.element(button("Back to Bracket")).toBeVisible();
+  expect(app.asked.lit).toEqual(["arm p1"]);
+  await sizesCard.getByRole("button", { name: /^Plate/ }).click();
+  const depth = sizesCard.getByRole("textbox", { name: /^Plate/ });
+  await userEvent.fill(depth, "0.3 in");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.cad.draft()?.operations).toHaveLength(1));
+  await expect.element(page.getByRole("img", { name: "1 change" })).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).toBeEnabled();
+  await shot("robot-part-sizes");
+
+  await sizesCard.getByRole("button", { name: /^Undo/ }).click();
+  await vi.waitFor(() => expect(app.cad.draft()?.operations).toEqual([]));
+  expect(app.cad.placingEdits()).toBe(0);
+  await sizesCard.getByRole("button", { name: "Close" }).click();
+  await expect.element(sizesCard).not.toBeInTheDocument();
+  // Another copy of the same part is the same part.
+  await app.click("bumper");
+  await button("5 features").click();
+  await expect.element(sizesCard).toBeVisible();
+  await app.click(null);
+  await expect.element(sizesCard).not.toBeInTheDocument();
+  await expect.element(list).toBeVisible();
+  expect(imports(app)).toHaveLength(1);
+});
+
+it("E3 reads only the part that stays picked, and again over what came meanwhile", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await app.click("arm p1");
+  await app.click("arm gear motor");
+  await app.click("arm b1");
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(BOLT_LINK, null)]));
+  // An agent has started something else. This part is still wanted, and takes the place of that.
+  await act(() => app.cad.set({ draft: partOf("7", 411, []) }));
+  await vi.waitFor(() => expect(imports(app).at(-1)).toEqual(readOver(BOLT_LINK, 411)));
+  await act(() => app.cad.set({ draft: partOf("5", 412, []) }));
+  await expect.element(sizesCard).toBeVisible();
+  expect(imports(app)).toHaveLength(2);
+});
+
+it("E2 E12 leaves unsent changes alone, and says what to do first", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("7", 421) });
+  await app.click("arm p1");
+  await expect
+    .element(page.getByText(/^Bracket has changes that are not in Onshape\. Send them first/))
+    .toBeVisible();
+  await shot("robot-part-waits");
+  await act(() => app.cad.set({ draft: partOf("7", 422, []) }));
+  app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(PLATE_LINK, 422)]));
+  // Only the server knows of steps to undo.
+  await expect.element(page.getByText(/^Bracket still has steps to undo\./)).toBeVisible();
+  expect(imports(app)).toHaveLength(1);
+});
+
+it("E2 E9 reads nothing and locks the sizes while a send is under way", async () => {
+  const draft = partOf("4", 431);
+  const batch = batchOf(
+    { _tag: "merging" },
+    { plan: { source: draft.manifest!.source, draftRevision: 431, operations: CHANGES } },
+  );
+  await using app = await openRobot({ assembly: robot(), draft, batch });
+  await app.click("arm p1");
+  await expect.element(sizesCard).toBeVisible();
+  await sizesCard.getByRole("button", { name: /^Plate/ }).click();
+  await expect.element(sizesCard.getByRole("textbox")).not.toBeInTheDocument();
+  await act(() => app.cad.set({ draft: partOf("4", 432, []) }));
+  await app.click("arm b1");
+  await expect.element(page.getByText("4 × Bolt").or(button("Bolt <1>. In Arm."))).toBeVisible();
+  // Its turn comes once that is over, and only then.
+  const { microversionId } = draft.manifest!.source;
+  const state = { _tag: "merged", mergedInto: null, microversionId, unchecked: false } as const;
+  await act(() => app.cad.set({ batch: { ...batch, state } }));
+  await act(() => app.cad.set({ draft: partOf("4", 433, []) }));
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(BOLT_LINK, 433)]));
+});
+
+it("E5 says why the sizes could not be read, and reads them again on a click", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  app.cad.refuse(new OnshapeUnavailableError({ maybeSent: false }));
+  await app.click("arm p1");
+  await expect.element(page.getByText(/^Its sizes could not be read\./)).toBeVisible();
+  expect(imports(app)).toHaveLength(1);
+  app.cad.refuse(null);
+  await button("Try again").click();
+  await vi.waitFor(() => expect(imports(app)).toHaveLength(2));
+});
+
+it("E8 sends a size that was still being typed", async () => {
+  await using app = await openRobot({ assembly: robot(), draft: partOf("4", 441) });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bearing bore/ }).click();
+  await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bearing bore/ }), "1.3 in");
+  await button(/^Send to Onshape/).click();
+  await vi.waitFor(() => expect(sent(app, "apply").at(-1)?.input).toMatchObject({ revision: 442 }));
+  expect(JSON.stringify(app.cad.draft()?.workingFeatures)).toContain("1.3 in");
+});
+
+it("E1 changes a value that other parts use too, and says so", async () => {
+  const elementId = OnshapeElementId.make(id("b"));
+  const sizes = {
+    elementId,
+    name: "Sizes",
+    variables: [{ name: "span", type: "LENGTH", expression: "80 mm", value: "0.08 meter" }],
+    usedBy: ["Side plate"],
+  };
+  const table = { variableStudioReference: { referenceElementId: elementId }, ...sizes };
+  const draft = { ...partOf("4", 451, []), variableStudios: [sizes], variableTables: [table] };
+  await using app = await openRobot({ assembly: robot(), draft });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: "Variables" }).click();
+  await expect.element(sizesCard.getByText("Also available in Side plate")).toBeVisible();
+  await userEvent.fill(sizesCard.getByLabelText("#span Value"), "100 mm");
+  await userEvent.keyboard("{Enter}");
+  const change = { elementId, name: "span", expression: "100 mm" };
+  await vi.waitFor(() => expect(app.cad.draft()?.variableChanges).toEqual([change]));
+  await expect.element(page.getByRole("img", { name: "1 change" })).toBeVisible();
+  await shot("robot-shared-size");
 });
 
 it("R5.14 finds the row of a picked piece in a group that is lit up, or behind a search", async () => {

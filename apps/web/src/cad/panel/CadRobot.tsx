@@ -50,16 +50,18 @@ import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import { hasBranches, isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
+import { isOpenHere, linkOf, PartSizes, useLoadPicked } from "./CadPartInRobot";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { canSendWith, isOfRobot, needsLinkFor, RobotSend } from "./CadRobotSend";
 import type { InUse } from "./followAgent";
 import type { LinkQuestion } from "./linkQuestion";
+import type { OpenEdits } from "./openEdits";
 import { DriveTool, useDrivePanel } from "./CadDrivePanel";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
 import { noteRobotView, robotViewOf } from "./robotOrPart";
-import { countParts, noteOf, pickedPart, shapelessParts } from "./robotRows";
+import { countParts, noteOf, pickedPart, shapelessParts, studioOf } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
@@ -93,6 +95,9 @@ export function CadRobot(props: {
   /** Whether that part is being read from Onshape. */
   readonly syncing: boolean;
   readonly link: LinkQuestion;
+  readonly openEdits: OpenEdits;
+  /** Keeps the assembly on screen, also once a part is open beside it. */
+  readonly onStay: () => void;
   readonly onShowPart: () => void;
 }) {
   const { threadRef, status, copy, onShowPart } = props;
@@ -145,6 +150,8 @@ export function CadRobot(props: {
             copy={copy}
             syncing={props.syncing}
             link={props.link}
+            openEdits={props.openEdits}
+            onStay={props.onStay}
             onShowPart={onShowPart}
           />
         )}
@@ -173,6 +180,9 @@ function OpenedRobot(props: {
   /** Whether that part is being read from Onshape. */
   readonly syncing: boolean;
   readonly link: LinkQuestion;
+  readonly openEdits: OpenEdits;
+  /** Keeps the assembly on screen, also once a part is open beside it. */
+  readonly onStay: () => void;
   readonly onShowPart: () => void;
 }) {
   const { status, assembly, phase, viewer, isListCurrent, copy, onShowPart } = props;
@@ -377,9 +387,43 @@ function OpenedRobot(props: {
     moving,
   );
   const hasPick = lit.length > 0 || pickedBought !== null;
+  const picked = pickedPart(assembly, lit);
+  const studio = picked && studioOf(assembly, picked.piece);
+  const isPickedOpen = isOpenHere(copy, studio);
+  /** Something of the open part would be lost or left behind if another one took its place. */
+  const holdsOpenPart =
+    copy !== null &&
+    (copy.onshape === null || copy.operationCount > 0 || copy.workingFilesProblem !== null);
+  const isSending =
+    batch !== null &&
+    (Boolean(batch.finishing) || !["merged", "discarded"].includes(batch.state._tag));
+  const canLoad =
+    session?._tag === "signed-in" &&
+    !holdsOpenPart &&
+    batchQuery.isSuccess &&
+    !isSending &&
+    newParts.isKnown &&
+    // Copies of the open part, which are drawn from its draft.
+    !newParts.parts.some(({ part }) => part._tag === "draft");
+  const loading = useLoadPicked(props.threadRef, {
+    url: studio !== null && !isPickedOpen && canLoad ? linkOf(studio) : null,
+    over: copy?.draftRevision ?? null,
+    onStart: props.onStay,
+  });
+  /** The part whose sizes the user has closed, which come back with the next one. */
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  if (closedFor !== null && closedFor !== studio?.elementId) setClosedFor(null);
+  const showsSizes = isPickedOpen && closedFor === null;
+  const [sizesHost, setSizesHost] = useState<HTMLElement | null>(null);
+  const openSizes = (isOpen: boolean) => setClosedFor(isOpen ? null : (studio?.elementId ?? null));
   usePanelKeys({
-    undo: () => void newParts.step("undo"),
-    redo: () => void newParts.step("redo"),
+    // With a part's sizes open, they are of that part.
+    undo: () => {
+      if (!isPickedOpen) void newParts.step("undo");
+    },
+    redo: () => {
+      if (!isPickedOpen) void newParts.step("redo");
+    },
     escape: () => {
       if (hasPick) letGo();
       // Without a robot it only waits to go on.
@@ -467,7 +511,6 @@ function OpenedRobot(props: {
     if (clicked && "newParts" in clicked) setClicked(null);
     setListOpen(false);
   };
-  const picked = pickedPart(assembly, lit);
   const litIds = new Set(lit);
   const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
   /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
@@ -518,6 +561,9 @@ function OpenedRobot(props: {
           copy={copy}
           actions={actions}
           isSignedIn={session?._tag !== "signed-out"}
+          loading={loading}
+          // Of another part, which has to go first.
+          waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
           onOpen={(url, name) => void opening.open(url, name)}
           onShowPart={onShowPart}
         />
@@ -637,6 +683,17 @@ function OpenedRobot(props: {
       {move !== null && viewer !== null && !measuring ? (
         <MoveArrows key={move.id} viewer={viewer} move={move} />
       ) : null}
+      {isPickedOpen && copy !== null && studio !== null ? (
+        <PartSizes
+          threadRef={props.threadRef}
+          copy={copy}
+          studio={studio}
+          robot={assembly}
+          batch={batch}
+          openEdits={props.openEdits}
+          card={{ isOpen: showsSizes, onOpen: openSizes, host: sizesHost }}
+        />
+      ) : null}
       <div className="absolute inset-x-2.5 ml-(--cad-rail) top-2.5 bottom-2.5 flex items-start justify-between gap-1.5 @max-2xl:flex-col-reverse @max-2xl:justify-end">
         {isListOpen ? (
           <CadPartsList
@@ -707,8 +764,10 @@ function OpenedRobot(props: {
             robotNow={status}
             needsLink={needsLink}
             link={props.link}
+            openEdits={props.openEdits}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
+          <div ref={setSizesHost} className="contents" />
         </div>
       </div>
       <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">

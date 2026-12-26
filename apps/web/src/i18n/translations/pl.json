@@ -4566,7 +4566,10 @@
   "f25315c0fa93b677": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape. Tam, gdzie obie strony zmieniły to samo, zachowano tylko jedną wersję. Obejrzyj wynik w Onshape.",
   "e9fab2b7f815e2c4": [
     "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, a scalenie mogło nadpisać jego zmiany w: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Aby odzyskać coś z tych zmian, otwórz w Onshape „Wersje i historię”. Wpis tuż przed scaleniem zawiera dokument w stanie, w jakim ta osoba go zostawiła. Jeśli scalenie jest tam dwa razy, zajrzyj przed pierwsze.",
@@ -4781,6 +4784,17 @@
   "be60331bb28ef2a7": "Nowa część",
   "484c26a6d6198f32": ["W: ", ["group"], "."],
   "8a87998706dbd7fd": "Z innego dokumentu, w stałej wersji. Można to zmienić tylko tam.",
+  "ffcf0a1f302836c4": ["Nie udało się odczytać wymiarów. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " ma jeszcze kroki do cofnięcia. Otwórz tę część, aby ją zmienić."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " ma zmiany, których nie ma w Onshape. Najpierw je wyślij, aby zmienić tę część tutaj."
+  ],
+  "9073d6f8546ef5b2": "Otwieranie",
+  "8ec70e4dfcb51478": "Otwórz część",
   "2507cf0af260dd99": ["Otworzyć ", ["name"], " i odrzucić zmiany?"],
   "0c87aaf6fa40ce5a": "Nowa część jest tylko na tym komputerze. Przepadnie wraz z całą zawartością.",
   "b62c056f0808978c": [
@@ -4803,8 +4817,8 @@
     ]
   ],
   "b705a1e6ead13b86": "Jej położenie ustala się w Onshape.",
-  "1f40c29145ca5402": "Otwieranie",
-  "5e40b66f7fcd5a6d": "Otwórz część",
+  "259b96d6c84311ec": "Odczytywanie wymiarów",
+  "e69b47eace7b5e2a": "Otwórz część, aby pracować na jej ścianach",
   "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
   "efc2a6d700f1e004": ["Synchronizuj ", ["name"]],
   "f4757084a77b0221": "Aby została w złożeniu, otwórz ją z obszaru roboczego złożenia i umieść ponownie.",

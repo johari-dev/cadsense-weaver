@@ -2297,9 +2297,24 @@ chapter("The whole robot", async () => {
     await row(/^Drive motor/).click();
     await sees("4 × Drive motor");
   });
-  await step("The bracket opens from the robot", async () => {
+  await step("A click on the bracket brings its sizes, to change in the assembly", async (page) => {
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
+    const sizes = panel().getByRole("region", { name: "Features and variables" });
+    await sizes.waitFor();
+    await button("Variables", sizes).click();
+    const field = sizes.getByLabel("#width Value");
+    await field.fill("87 mm");
+    await field.press("Enter");
+    await untilDraft("width", 87);
+    await panel().getByRole("img", { name: "1 change" }).waitFor();
+    await seesRobotSource();
+    await seesLiveModel(page);
+    await button(/^Undo/, sizes).click();
+    await untilDraft("width", robot.width());
+    return [check("Parts in the list", await parts().getByRole("listitem").count(), 2)];
+  });
+  await step("The bracket opens from the robot", async () => {
     await button("Open part").click();
     await button("14 features").waitFor();
     await panel()

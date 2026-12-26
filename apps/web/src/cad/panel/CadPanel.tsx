@@ -294,6 +294,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           copy={copy}
           syncing={syncing}
           link={link}
+          openEdits={openEdits}
+          onStay={() => robotOrPart.keep({ view: "robot" })}
           onShowPart={() => choose("part")}
         />
       );

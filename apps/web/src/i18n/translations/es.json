@@ -4313,7 +4313,10 @@
   "f25315c0fa93b677": "Alguien guardó en Onshape justo antes de la fusión. Donde ambos cambiasteis lo mismo, solo se conservó una versión. Revísalo en Onshape.",
   "e9fab2b7f815e2c4": [
     "Alguien guardó en Onshape justo antes de la fusión, y puede que esta haya sobrescrito sus cambios en: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Para recuperar algo de lo suyo, abre «Versiones e historial» en Onshape. La entrada justo anterior a la fusión tiene el documento tal como lo dejó esa persona. Si la fusión aparece dos veces, mira antes de la primera.",
@@ -4520,6 +4523,17 @@
   "be60331bb28ef2a7": "Pieza nueva",
   "484c26a6d6198f32": ["En ", ["group"], "."],
   "8a87998706dbd7fd": "De otro documento, en una versión fija. Solo se puede cambiar allí.",
+  "ffcf0a1f302836c4": ["No se pudieron leer sus medidas. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " aún tiene pasos que se pueden deshacer. Abre esta pieza para cambiarla."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " tiene cambios que no están en Onshape. Envíalos primero para cambiar esta pieza aquí."
+  ],
+  "9073d6f8546ef5b2": "Abriendo",
+  "8ec70e4dfcb51478": "Abrir pieza",
   "2507cf0af260dd99": ["¿Abrir ", ["name"], " y descartar tus cambios?"],
   "0c87aaf6fa40ce5a": "Tu pieza nueva solo está en este ordenador. Se perderá con todo lo que contiene.",
   "b62c056f0808978c": [
@@ -4540,8 +4554,8 @@
     ]
   ],
   "b705a1e6ead13b86": "Su posición se define en Onshape.",
-  "1f40c29145ca5402": "Abriendo",
-  "5e40b66f7fcd5a6d": "Abrir pieza",
+  "259b96d6c84311ec": "Leyendo sus medidas",
+  "e69b47eace7b5e2a": "Abrir la pieza para trabajar en sus caras",
   "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
   "efc2a6d700f1e004": ["Sincronizar ", ["name"]],
   "f4757084a77b0221": "Para mantenerla en el ensamblaje, ábrela desde el espacio de trabajo del ensamblaje y vuelve a colocarla.",

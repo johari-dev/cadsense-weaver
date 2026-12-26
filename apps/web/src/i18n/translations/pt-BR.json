@@ -4332,7 +4332,10 @@
   "f25315c0fa93b677": "Alguém salvou no Onshape logo antes da mesclagem. Onde os dois lados alteraram a mesma coisa, só uma versão foi mantida. Confira no Onshape.",
   "e9fab2b7f815e2c4": [
     "Alguém salvou no Onshape logo antes da mesclagem, e ela pode ter sobrescrito as alterações dessa pessoa em: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Para recuperar algo dessa pessoa, abra \"Versões e histórico\" no Onshape. A entrada logo antes da mesclagem tem o documento como ela o deixou. Se a mesclagem aparecer duas vezes, veja antes da primeira.",
@@ -4539,6 +4542,14 @@
   "be60331bb28ef2a7": "Nova peça",
   "484c26a6d6198f32": ["Em ", ["group"], "."],
   "8a87998706dbd7fd": "De outro documento, em uma versão fixa. Só pode ser alterado lá.",
+  "ffcf0a1f302836c4": ["Não foi possível ler as medidas. ", ["reason"]],
+  "a803e169bd51feed": [["name"], " ainda tem etapas para desfazer. Abra esta peça para alterá-la."],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " tem alterações que não estão no Onshape. Envie-as primeiro para alterar esta peça aqui."
+  ],
+  "9073d6f8546ef5b2": "Abrindo",
+  "8ec70e4dfcb51478": "Abrir peça",
   "2507cf0af260dd99": ["Abrir ", ["name"], " e descartar suas alterações?"],
   "0c87aaf6fa40ce5a": "Sua nova peça só existe neste computador. Ela será perdida com tudo o que contém.",
   "b62c056f0808978c": [
@@ -4559,8 +4570,8 @@
     ]
   ],
   "b705a1e6ead13b86": "A posição dela é definida no Onshape.",
-  "1f40c29145ca5402": "Abrindo",
-  "5e40b66f7fcd5a6d": "Abrir peça",
+  "259b96d6c84311ec": "Lendo as medidas",
+  "e69b47eace7b5e2a": "Abrir a peça para trabalhar nas faces",
   "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
   "efc2a6d700f1e004": ["Sincronizar ", ["name"]],
   "f4757084a77b0221": "Para mantê-la na montagem, abra-a no espaço de trabalho da montagem e posicione-a de novo.",

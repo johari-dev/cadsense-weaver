@@ -72,6 +72,13 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
 export type CadModelSlotProps = CadShownSlotProps<CadModelSource, CadShapeFacts>;
 export type CadRobotSlotProps = CadShownSlotProps<CadAssemblyModelFile["source"], null>;
 
+export interface CadEditCard {
+  readonly isOpen: boolean;
+  readonly onOpen: (isOpen: boolean) => void;
+  /** Null until it is on the page. */
+  readonly host: HTMLElement | null;
+}
+
 export interface CadEditSlotProps {
   readonly threadRef: ScopedThreadRef;
   /** For picking on the model. Null until the model shown is live. */
@@ -91,6 +98,11 @@ export interface CadEditSlotProps {
   readonly toolbar: boolean;
   /** Buttons for looking at the model, for the toolbar. */
   readonly viewTools: ReactNode;
+  /**
+   * For the assembly, which has its own toolbar: whether the card with the features and sizes is open is up to the
+   * caller, and so is where it goes. Undo and redo are in it.
+   */
+  readonly card?: CadEditCard;
   /** What the panel says about the model, for below the model. */
   readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */

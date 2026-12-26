@@ -18,7 +18,10 @@ import { IconButton } from "../edit/CadFeatureCard";
 import { robotContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import { cadEnvironment } from "./cadEnvironment";
+import { cadFailureText } from "./cadErrorText";
 import { CadConfirm } from "./CadConfirm";
+import { isOpenHere, linkOf, type useLoadPicked } from "./CadPartInRobot";
+import { RetryButton } from "./CadNotes";
 import { PIECE_NOTES } from "./CadPartsList";
 import { OpenTabInOnshape } from "./OpenOnshapeButton";
 import { groupOf, nameAmong, noteOf, type PickedPart, studioOf, withoutNumber } from "./robotRows";
@@ -132,10 +135,13 @@ export function PickedPartCard(props: {
   readonly actions: CadActions;
   /** Signed out, only the part that is open already can be shown. */
   readonly isSignedIn: boolean;
+  readonly loading: ReturnType<typeof useLoadPicked>;
+  /** The open part, when this one's sizes cannot come before that one is sent. */
+  readonly waitsFor: OpenCopy | null;
   readonly onOpen: (url: string, name: string) => void;
   readonly onShowPart: () => void;
 }) {
-  const { picked, assembly, status, copy, actions, onShowPart } = props;
+  const { picked, assembly, status, copy, actions, loading, waitsFor, onShowPart } = props;
   const { piece } = picked;
   const count = picked.ids.length;
   const gt = useGT();
@@ -146,13 +152,7 @@ export function PickedPartCard(props: {
   const group = picked.isTogether ? groupOf(assembly, piece) : undefined;
   const studio = studioOf(assembly, piece);
   const note = status && noteOf(piece, status);
-  const open = copy?.onshape?.source;
-  const isOpenAlready =
-    studio !== null &&
-    open?.documentId === studio.documentId &&
-    open.workspaceId === studio.workspaceId &&
-    open.elementId === studio.elementId;
-
+  const isOpenAlready = isOpenHere(copy, studio);
   const linked = gt`From another document, at a fixed version. It can only be changed there.`;
   const isOpening = actions.pending === "open-part";
   return (
@@ -179,6 +179,26 @@ export function PickedPartCard(props: {
             <T>Its place is set in Onshape.</T>
           </p>
         )}
+        {loading.isReading ? (
+          <p className="text-muted-foreground">
+            <T>Reading its sizes</T>
+          </p>
+        ) : loading.failed !== null ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="alert" className="text-destructive-foreground wrap-anywhere">
+              {gt`Its sizes could not be read. ${{ reason: cadFailureText(loading.failed.error, m) }}`}
+            </p>
+            <RetryButton onClick={loading.retry} />
+          </div>
+        ) : loading.isHeldBack ? (
+          <p className="text-muted-foreground wrap-anywhere">
+            {gt`${{ name: copy?.onshape?.name ?? gt`New part` }} still has steps to undo. Open this part to change it.`}
+          </p>
+        ) : waitsFor !== null && studio !== null ? (
+          <p className="text-muted-foreground wrap-anywhere">
+            {gt`${{ name: waitsFor.onshape?.name ?? gt`New part` }} has changes that are not in Onshape. Send them first to change this part here.`}
+          </p>
+        ) : null}
       </div>
       {note === "lost" ? <OpenTabInOnshape tab={assembly.ref} /> : null}
       {ask === null ? null : (
@@ -194,22 +214,29 @@ export function PickedPartCard(props: {
         </PartDetail>
       ) : null}
       {studio === null || (!props.isSignedIn && !isOpenAlready) ? null : (
-        <Button
-          size="xs"
-          className="shrink-0"
-          disabled={actions.pending !== null}
-          onClick={() => {
-            const { documentId, workspaceId, elementId } = studio;
-            if (isOpenAlready) onShowPart();
-            else
-              props.onOpen(
-                `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
-                name,
-              );
-          }}
-        >
-          {isOpening ? <T>Opening</T> : <T>Open part</T>}
-        </Button>
+        // For its faces. Its sizes are here, so this is not the way to them.
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                className="shrink-0"
+                aria-label={isOpening ? gt`Opening` : gt`Open part`}
+                disabled={actions.pending !== null}
+                onClick={() => {
+                  if (isOpenAlready) onShowPart();
+                  else props.onOpen(linkOf(studio), name);
+                }}
+              />
+            }
+          >
+            <BoxIcon aria-hidden />
+          </TooltipTrigger>
+          <TooltipPopup>
+            <T>Open part, to work on its faces</T>
+          </TooltipPopup>
+        </Tooltip>
       )}
     </div>
   );

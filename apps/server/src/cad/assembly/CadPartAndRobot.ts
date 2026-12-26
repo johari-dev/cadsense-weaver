@@ -346,7 +346,14 @@ const make = Effect.gen(function* () {
     settled,
     openRobot: andThenRefresh(assemblies.open),
     syncRobot,
-    openPart: andThenRefresh((input) => Effect.asVoid(mirror.importPartStudio(input))),
+    openPart: andThenRefresh(({ onlyOver, ...input }: CadImportInput) =>
+      Effect.asVoid(
+        mirror.importPartStudio(
+          input,
+          onlyOver === undefined ? undefined : { revision: onlyOver, during: (replace) => replace },
+        ),
+      ),
+    ),
     syncPart: andThenRefresh(mirror.sync),
     followMerge,
     partLag,

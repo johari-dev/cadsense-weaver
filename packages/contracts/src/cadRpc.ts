@@ -287,6 +287,12 @@ export const CadImportInput = Schema.Struct({
   /** The Part Studio's address in Onshape. */
   url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
   ...discardFields,
+  /**
+   * For a part that the user has only clicked in the assembly: the draft revision that it may take the place of, null
+   * for none. Anything else is refused with `draft-changed`, and work with `draft-has-edits`. Returns once the
+   * features are here, and the shape follows.
+   */
+  onlyOver: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type CadImportInput = typeof CadImportInput.Type;
 

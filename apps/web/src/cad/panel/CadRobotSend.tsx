@@ -39,7 +39,8 @@ import { CadFirstSend } from "./CadFirstSend";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { SignInButton } from "./SignInButton";
-import { CAD_SURFACE_CLASS } from "./surface";
+import { type OpenEdits, OpenEditNote } from "./openEdits";
+import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type SendWay, useCadActions } from "./useCadActions";
 
 type OpenCopy = NonNullable<CadLocalCopyStatus["copy"]>;
@@ -80,8 +81,9 @@ export function RobotSend(props: {
   /** As in `needsLinkFor`. */
   readonly needsLink: boolean;
   readonly link: LinkQuestion;
+  readonly openEdits: OpenEdits;
 }) {
-  const { threadRef, assembly, copy, batchQuery, newParts, needsLink, link } = props;
+  const { threadRef, assembly, copy, batchQuery, newParts, needsLink, link, openEdits } = props;
   const { placing } = newParts;
   const hasNew = placing !== null && placing.parts.length > 0;
   const { environmentId, threadId } = threadRef;
@@ -106,6 +108,7 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   /** Fixed when the question opens, so a change made meanwhile is refused instead of lost or sent unseen. */
   const [toClose, setToClose] = useState<{
     readonly of: OpenCopy;
@@ -264,11 +267,17 @@ export function RobotSend(props: {
     onshape !== null && copy?.onshape != null && isSamePart(onshape.source, copy.onshape.source);
   const send = async (way: SendWay) => {
     if (isLoading) return;
+    const page = root.current?.ownerDocument ?? document;
+    setSaving(true);
+    // A size of the open part can still be on its way from the field that this click has left.
+    const revision = draft === null ? null : await openEdits.settle(draft.revision, page);
+    setSaving(false);
+    if (draft !== null && revision === null) return;
     // The open part's changes alone, which can also go to a document of their own.
-    if (!hasNew) return draft === null ? undefined : await actions.apply(way, draft.revision);
+    if (!hasNew) return revision === null ? undefined : await actions.apply(way, revision);
     const now = await asSeen();
     if (now === null || now.parts.length === 0) return;
-    if (isReady && draft !== null) await actions.apply(way, draft.revision, now);
+    if (isReady && revision !== null) await actions.apply(way, revision, now);
     else if (isElsewhere) setToClose({ of: copy, placing: now, way, isOpen: true });
     else await actions.applyPlaces(way, now);
   };
@@ -333,7 +342,7 @@ export function RobotSend(props: {
         />
       ) : (
         <InModelHeader at="end">
-          <div className="flex flex-col items-end gap-0.5">
+          <div ref={root} className="flex flex-col items-end gap-0.5">
             <div className="flex items-center gap-1.5">
               {changes === 0 ? (
                 <span id={summaryId} hidden>
@@ -399,6 +408,7 @@ export function RobotSend(props: {
           </div>
         </InModelHeader>
       )}
+      {openEdits.isStopped ? <OpenEditNote className={CAD_NOTE_CLASS} /> : null}
       {reason === null ? null : (
         <div
           className={cn(
