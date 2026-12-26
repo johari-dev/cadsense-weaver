@@ -110,7 +110,8 @@ export const CadAssemblyStatus = Schema.Struct({
   shapes: Schema.Array(CadShapeState),
   /**
    * What can be drawn, null until the reading has ended. `modelId` changes with every new file. Of an older
-   * `revision` it is the robot from before a sync, which stays until every shape of the new one is here.
+   * `revision` it is the robot from before a sync, which stays until every shape of the new one is here, or
+   * something that it most likely still is. Then it is not `isWhole`.
    * `missing` are the ids of pieces at that revision whose part Onshape names and does not draw.
    */
   robot: Schema.NullOr(
@@ -120,6 +121,11 @@ export const CadAssemblyStatus = Schema.Struct({
       missing: Schema.Array(Schema.String),
       /** Every shape had come or failed when it was put together. */
       isWhole: Schema.Boolean,
+      /**
+       * Some of the shapes in it are what they most likely still are, and Onshape had not said so by then. Good to
+       * look at, but it proves nothing: neither how large a part is nor that one is `missing`.
+       */
+      isUnconfirmed: Schema.optionalKey(Schema.Boolean),
       /**
        * The parts in it that were placed here and are not in Onshape, by `CadPlacedPart.placedId`. A move
        * makes no new file, so where one is now is its place times `own`, column by column: that is how the

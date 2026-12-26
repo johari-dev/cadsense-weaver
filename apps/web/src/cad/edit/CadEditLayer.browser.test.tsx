@@ -847,6 +847,33 @@ it("undoes your edit and the agent's by name, also after a reload", async () => 
   expect(expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
 });
 
+it("T8 undoes and redoes nothing by key while the draft is locked", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await act(() => {
+    server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm"));
+    server.save("agent", change(server.features, BASE, "depth", "14 mm"));
+  });
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Undo: Base Depth = 14 mm" }).click();
+  const undo = screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" });
+  const redo = screen.getByRole("button", { name: "Redo: Base Depth = 14 mm" });
+  await expect.element(undo).toBeEnabled();
+  await expect.element(redo).toBeEnabled();
+  const { features } = server;
+
+  await screen.rerender(<Panel readOnly server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Model", exact: true }).click();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(server.features).toBe(features);
+  // Both were there to be used, and are again.
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await expect.element(undo).toBeEnabled();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await expect.poll(() => expressionIn(server.features, BASE, "depth")).toBe("14 mm");
+});
+
 it("stops undo where the kept history ends, and still offers the synced version", async () => {
   await using panel = await open();
   panel.server.oldestKept = 4;

@@ -5059,6 +5059,7 @@
   "8fcbb1a2c62c025d": "Złożenie jest starsze niż otwarta część.",
   "ab9177ef79d2b27a": "Synchronizuj złożenie",
   "12c321b8604ad2f6": "Sprzed ostatniej synchronizacji",
+  "f39ce9210dda286a": "Jeszcze niepotwierdzone przez Onshape",
   "4fecf13bd3938bde": "Odrzucić wcześniejsze wersje i zsynchronizować?",
   "93907bfdcd618aba": "Zastąpić wersję roboczą tym, co jest w Onshape?",
   "97aa021f60c451e1": "Odrzucić nowsze zmiany i zsynchronizować?",
@@ -5089,6 +5090,7 @@
   "8a578eea54700f6e": "Odrzuć zmiany i zsynchronizuj",
   "42faa3833abdafcd": "Synchronizowanie",
   "24ff6e2760fd26d8": "Synchronizuj",
+  "8667ffdcbac9433d": "Jeszcze niepotwierdzone przez Onshape",
   "21c06c0cf7db5f32": [
     "Zsynchronizowano ",
     {

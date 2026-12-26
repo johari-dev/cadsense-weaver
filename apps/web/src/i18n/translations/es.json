@@ -4770,6 +4770,7 @@
   "8fcbb1a2c62c025d": "El ensamblaje es más antiguo que la pieza abierta.",
   "ab9177ef79d2b27a": "Sincronizar el ensamblaje",
   "12c321b8604ad2f6": "De antes de la última sincronización",
+  "f39ce9210dda286a": "Onshape aún no lo ha confirmado",
   "4fecf13bd3938bde": "¿Descartar tus versiones anteriores y sincronizar?",
   "93907bfdcd618aba": "¿Sustituir tu borrador por lo que hay en Onshape?",
   "97aa021f60c451e1": "¿Descartar tus cambios más recientes y sincronizar?",
@@ -4798,6 +4799,7 @@
   "8a578eea54700f6e": "Descartar cambios y sincronizar",
   "42faa3833abdafcd": "Sincronizando",
   "24ff6e2760fd26d8": "Sincronizar",
+  "8667ffdcbac9433d": "Onshape aún no lo ha confirmado",
   "21c06c0cf7db5f32": [
     "Sincronizado ",
     {

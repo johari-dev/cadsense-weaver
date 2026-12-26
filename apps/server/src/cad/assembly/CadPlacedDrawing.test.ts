@@ -146,6 +146,8 @@ const makeWorld = Effect.gen(function* () {
     before: (): Effect.Effect<void> => Effect.void,
     /** The robot's file is still the one from before a sync. */
     isBehind: false,
+    /** Some of the shapes in the file are still to be confirmed by Onshape. */
+    isConfirming: false,
     /** What a rebuild of the draft gives instead, while it is set. */
     rebuilt: null as ReturnType<typeof rebuilds.rebuild> | null,
   };
@@ -197,7 +199,9 @@ const makeWorld = Effect.gen(function* () {
               Stream.map((status) =>
                 gate.isBehind && status?.robot
                   ? { ...status, robot: { ...status.robot, revision: status.robot.revision - 1 } }
-                  : status,
+                  : gate.isConfirming && status?.robot
+                    ? { ...status, robot: { ...status.robot, isUnconfirmed: true } }
+                    : status,
               ),
             ),
         shapeOf: (input) => Effect.andThen(Effect.suspend(gate.before), assemblies.shapeOf(input)),
@@ -628,6 +632,16 @@ live("T5 T6 never says where a piece is from two versions of the robot", (world)
     expect(plate_).toMatchObject({ id: "Own" });
     world.gate.isBehind = true;
     expect(yield* drawing.whereabouts({ threadId, ids: ["Own"] })).toEqual([]);
+  }),
+);
+
+live("T5 never says how large a piece is that Onshape has not confirmed yet", (world) =>
+  Effect.gen(function* () {
+    const drawing = yield* world.start;
+    world.gate.isConfirming = true;
+    expect(yield* drawing.whereabouts({ threadId, ids: ["Own"] })).toEqual([]);
+    world.gate.isConfirming = false;
+    expect(yield* drawing.whereabouts({ threadId, ids: ["Own"] })).toHaveLength(1);
   }),
 );
 
