@@ -20,6 +20,8 @@ import {
   DiamondIcon,
   EyeIcon,
   EyeOffIcon,
+  HistoryIcon,
+  ListTreeIcon,
   LockIcon,
   type LucideIcon,
   PencilIcon,
@@ -51,9 +53,9 @@ import { SIZE_SYMBOLS } from "./CadSizeField";
 import { sharedSizes, valueChanges } from "./sharedSizes";
 
 const TABS = [
-  { id: "features", label: msg("Features") },
-  { id: "variables", label: msg("Variables") },
-  { id: "versions", label: msg("Versions") },
+  { id: "features", label: msg("Features"), icon: ListTreeIcon },
+  { id: "variables", label: msg("Variables"), icon: VariableIcon },
+  { id: "versions", label: msg("Versions"), icon: HistoryIcon },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -115,12 +117,17 @@ export function FeatureActions(props: {
         label={feature.suppressed === true ? gt`Unsuppress ${{ name }}` : gt`Suppress ${{ name }}`}
         onClick={() => props.onSuppress(feature)}
       />
-      <IconButton
+      <Button
+        size="xs"
+        variant="ghost"
+        className="pointer-coarse:min-h-11"
         disabled={readOnly}
-        icon={Trash2Icon}
-        label={gt`Delete ${{ name }}`}
+        aria-label={gt`Delete ${{ name }}`}
         onClick={() => props.onDelete(feature)}
-      />
+      >
+        <Trash2Icon aria-hidden />
+        <T>Delete</T>
+      </Button>
     </>
   );
 }
@@ -161,7 +168,7 @@ export function CadFeatureCard(props: CardProps) {
       aria-label={gt`Features and variables`}
       className="pointer-events-auto absolute top-2.5 left-2.5 ml-(--cad-rail) flex max-h-[calc(100%-7rem-var(--cad-row,0px))] w-74 @max-2xl:z-10 max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
     >
-      <div className="flex items-center gap-1 border-b px-2 py-1.5">
+      <div className="flex items-center gap-1 border-b px-2 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
         <ToggleGroup
           aria-label={gt`Show`}
           onValueChange={([next]) => {
@@ -171,10 +178,16 @@ export function CadFeatureCard(props: CardProps) {
           }}
           value={[tab]}
         >
-          {TABS.map(({ id, label }) => (
-            <Toggle key={id} value={id}>
-              {m(label)}
-            </Toggle>
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <SharedTooltipTrigger
+              key={id}
+              label={m(label)}
+              render={
+                <Toggle value={id} aria-label={m(label)} className="w-10 pointer-coarse:size-11">
+                  <Icon aria-hidden />
+                </Toggle>
+              }
+            />
           ))}
         </ToggleGroup>
         <span className="flex-1" />

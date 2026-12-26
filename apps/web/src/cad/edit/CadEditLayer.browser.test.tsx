@@ -1162,6 +1162,23 @@ it("restores an earlier version as a step of its own", async () => {
   await expect.element(panel.screen.getByRole("button", { name: "Undo: 4 changes" })).toBeEnabled();
 });
 
+it("navigates the feature, variable and version controls from the keyboard", async () => {
+  await using panel = await openVariables();
+  const list = panel.screen.getByRole("region", { name: "Features and variables" });
+  const tab = (name: string) => list.getByRole("button", { name, exact: true });
+  await expect.element(tab("Variables")).toHaveAttribute("aria-pressed", "true");
+  await list.screenshot({ path: "__screenshots__/cad-panel/variables.png" });
+  await userEvent.keyboard("{ArrowLeft}{Enter}");
+  await expect.element(tab("Features")).toHaveAttribute("aria-pressed", "true");
+  await list.getByRole("button", { name: /^Boss\b(?! sketch)/ }).click();
+  await expect.element(tab("Delete Boss").getByText("Delete", { exact: true })).toBeVisible();
+  await list.screenshot({ path: "__screenshots__/cad-panel/features.png" });
+  await tab("Versions").click();
+  await expect.element(tab("Versions")).toHaveAttribute("aria-pressed", "true");
+  await tab("Close").click();
+  await expect.element(list).not.toBeInTheDocument();
+});
+
 it("warns before deleting a feature others use, and deletes a free one at once", async () => {
   await using panel = await open();
   await panel.screen.getByRole("button", { name: /\d+ features/ }).click();

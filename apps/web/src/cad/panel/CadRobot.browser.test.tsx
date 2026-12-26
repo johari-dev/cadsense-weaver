@@ -1971,10 +1971,17 @@ it("puts a dragged part under the pointer however it gets there, also far from t
 it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over the robot", async () => {
   await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await list.screenshot({ path: "__screenshots__/cad-panel/bought-list.png" });
+  await expect.element(field).not.toBeInTheDocument();
+  await button("Add a bought part").click();
   await expect.element(field).toBeVisible();
   await expect.element(button("Load")).toBeDisabled();
   const url = "https://cad.onshape.com/documents/several";
   await field.fill(url);
+  await button("Add a bought part").click();
+  await expect.element(field).not.toBeInTheDocument();
+  await button("Add a bought part").click();
+  await expect.element(field).toHaveValue(url);
   await shot("robot-bought-field");
   await button("Load").click();
   await expect
@@ -2015,6 +2022,7 @@ it("L8 says why a link was refused until another one is typed, and offers nothin
   {
     await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
     const field = page.getByRole("textbox", { name: "Link of a bought part" });
+    await button("Add a bought part").click();
     app.cad.refuse(new CadRequestError({ reason: "no-version" }));
     await field.fill("https://cad.onshape.com/documents/w");
     await button("Load").click();
@@ -2026,6 +2034,7 @@ it("L8 says why a link was refused until another one is typed, and offers nothin
   }
   await using _app = await openRobot(withNew(BRACES));
   await expect.element(badge(2)).toBeVisible();
+  await expect.element(button("Add a bought part")).not.toBeInTheDocument();
   await expect
     .element(page.getByRole("textbox", { name: "Link of a bought part" }))
     .not.toBeInTheDocument();
@@ -2377,6 +2386,7 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   const url = "https://cad.onshape.com/documents/one";
   await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await button("Add a bought part").click();
   const picked = page.getByText(/^From another document, version/);
   // What was picked is taken back, so nothing is.
   await app.click("placed-1");
@@ -2393,6 +2403,7 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   // An arrow in the hand stays there.
   await button(/^\d+ parts/).click();
   await app.click("placed-2");
+  await button("Add a bought part").click();
   await field.fill(url);
   await button("Load").click();
   await expect.element(field).toHaveValue("");
@@ -2917,6 +2928,7 @@ it("G2 keeps a link of a bought part and the choice behind it", async () => {
   await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) }, 760, buyer);
   const agent = agentIn(app, world);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await button("Add a bought part").click();
   await field.fill("https://cad.onshape.com/documents/several");
   await button("Load").click();
   const question = page.getByText("There are several parts in version V4. Which one?");

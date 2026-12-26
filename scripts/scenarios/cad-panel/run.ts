@@ -2744,6 +2744,7 @@ chapter("A bought part on the robot", async () => {
       await button("Open part").click();
       await button("14 features").waitFor();
       await button("Back to Practice robot").click();
+      await button("Add a bought part").click();
       await panel().getByLabel("Link of a bought part").fill(GAS_SPRING_LINK);
       await button("Load").click();
       await sees("From another document, version V4. It never changes by itself.");
