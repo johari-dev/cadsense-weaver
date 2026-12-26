@@ -4,6 +4,7 @@ import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
+  ArrowRightIcon,
   BotIcon,
   BoxIcon,
   CheckIcon,
@@ -33,6 +34,7 @@ import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "../panel/cadEnvironment";
+import { asOnshapeLink } from "./startLink";
 import { useStartLink } from "./useStartLink";
 
 /** Has the texts of the CAD panel, and with them all of it. Whoever pastes a link needs that next anyway. */
@@ -140,6 +142,12 @@ export function StartScreen({
                   }}
                 />
                 <InputGroupAddon align="inline-end">
+                  {/* A pasted link goes on by itself. One that was typed, or is left from last time, does not. */}
+                  {step._tag === "idle" && asOnshapeLink(text) !== null ? (
+                    <Button type="submit" size="icon-sm" aria-label={gt`Open the link`}>
+                      <ArrowRightIcon />
+                    </Button>
+                  ) : null}
                   {text === "" ? (
                     <Kbd>{isMacPlatform(navigator.platform) ? "⌘V" : "Ctrl V"}</Kbd>
                   ) : (

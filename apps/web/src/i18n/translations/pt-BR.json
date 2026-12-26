@@ -2853,7 +2853,6 @@
   "880f88aeff828c3d": "Não foi possível adicionar a thread",
   "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
   "986d460ef539bde2": "Expandir o editor de mensagens",
-  "8c0b1d41a7ce30df": "Ative um provedor nas Configurações",
   "409d88c5c6a1eabc": "Pergunte qualquer coisa...",
   "c1f54d3646d691c0": "Pesquisando skills do workspace...",
   "162c2231ff3c1679": "Pesquisando arquivos do workspace...",
@@ -2865,7 +2864,6 @@
   "f0974c4ebb196184": "Digite sua resposta",
   "5ab6871c01dee1db": "Digite sua própria resposta ou deixe em branco para usar a opção selecionada",
   "dda50387fe076103": "Escolha um projeto acima para iniciar uma thread",
-  "94722bcbd8fb621e": "Ative um provedor nas Configurações para enviar uma mensagem",
   "aa043d5d3cbc027c": "Usar prompt sugerido",
   "6f4555929091e289": "Proteger chave",
   "c26bcadea290b1d5": ["Proteger todas (", ["count"], ")"],
@@ -2968,7 +2966,6 @@
   "cd358c393d027b01": "Nenhuma skill encontrada. Use / para ver os comandos do provedor.",
   "9b58ae686ab3c847": "Nenhum arquivo ou pasta correspondente.",
   "c073826b4a985c97": "Nenhum comando correspondente.",
-  "4d6e99a8f2d89906": "Abrir configurações do provedor",
   "4a2910e1cc245da8": "Nenhum provedor disponível",
   "aca49af80df5d1da": ["Permissões: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permissões: ", ["mode"]],
@@ -4414,7 +4411,6 @@
   "1b943196d2ee29f8": "Não foi possível excluir a ramificação temporária.",
   "d78d65583d67ebf9": "Este link não abre um Part Studio nem uma montagem do Onshape.",
   "51d94ca8b76deed0": "Sua conta do Onshape mudou enquanto o link era aberto. Tente novamente.",
-  "447b4ebad66d5b86": "Abrir outro CAD em uma nova thread",
   "b2f7eb99ddad8e4d": "Não foi possível abrir o painel de CAD",
   "5c4bd2589fc2c36b": ["Antes de “", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -8318,5 +8314,9 @@
   "52319068da5b6268": "Nada pode ser adicionado até que este envio termine.",
   "5ce624b5f7b1f649": "Sem prévia das alterações desta peça",
   "c35722467ff7a304": "Por isso você vê a peça sem as suas alterações.",
-  "5a1fe631be0350ce": "Suas alterações foram mantidas. Ao enviá-las, elas são verificadas no Onshape."
+  "5a1fe631be0350ce": "Suas alterações foram mantidas. Ao enviá-las, elas são verificadas no Onshape.",
+  "0af7f2aa07a7e954": "Configure um agente para enviar uma mensagem",
+  "795a33e189ecbd90": ["O que deve mudar em ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Abrir outro CAD",
+  "156fb2cf39d219ca": "Abrir o link"
 }
