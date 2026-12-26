@@ -1861,7 +1861,11 @@ export function AboutSettingsPanel() {
           {...setting("welcome-page")}
           description={gt`Set up your agents and add a project folder.`}
           control={
-            <Button size="sm" variant="outline" render={<Link to="/welcome" search={{ agents: true }} />}>
+            <Button
+              size="sm"
+              variant="outline"
+              render={<Link to="/welcome" search={{ agents: true }} />}
+            >
               <T context="verb, opens a page">Open</T>
             </Button>
           }

@@ -42,9 +42,7 @@ export function StartLinkCard({ link }: { readonly link: StartLink }) {
                 ? gt`Opening ${{ name: step.name }}`
                 : gt`Opening the link`}
             </p>
-            <p className="text-muted-foreground">
-              {gt`Weaver is reading it from Onshape.`}
-            </p>
+            <p className="text-muted-foreground">{gt`Weaver is reading it from Onshape.`}</p>
           </div>
           <Button size="sm" variant="outline" onClick={link.cancel}>
             <T>Cancel</T>
