@@ -816,10 +816,59 @@ live("V16 answers in time when the draft cannot be read, before and after the ed
     copies.afterAgentSaves(Effect.sync(() => copies.beforeReads(Effect.sleep("70 seconds"))));
     const [saved, after] = yield* editing(revision, "rail");
     expect(after).toBeLessThan(56_000);
-    expect(JSON.stringify(saved)).toContain("Saved, but not checked");
+    // Nobody else has edited it.
+    expect(JSON.stringify(saved)).toContain("reading the draft takes very long now");
     const [refused, before] = yield* editing(revision + 1, "lid");
     expect(before).toBeLessThan(56_000);
     expect(JSON.stringify(refused)).toContain("Nothing was saved. Try again.");
+  }),
+);
+
+live("V18 saves nothing when getting ready takes too long, and a read says that it is early", () =>
+  Effect.gen(function* () {
+    const { call, refusal, copies, stands, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    yield* call("cad_check");
+    copies.beforeReads(Effect.sleep("9 seconds"));
+    stands(Effect.as(Effect.sleep("14 seconds"), null));
+    const edits = [...adding(...blocks("lid", "Lid", [0.1])), naming("rail", "Side rail")];
+    const editing = yield* Effect.forkChild(
+      refusal("cad_edit", { revision: first.revision, edits }),
+    );
+    const reading = yield* Effect.forkChild(call("cad_read"));
+    const [why, took] = yield* timed(Fiber.join(editing));
+    // The test kit looks at both drafts once more after a call.
+    expect(took).toBeLessThan(56_000 + 18_000);
+    expect(why).toContain("Nothing was saved. Try again.");
+    const [read] = yield* timed(Fiber.join(reading));
+    expect(read.revision).toBe(first.revision);
+    expect(read.warning).toContain("An edit of yours is still running");
+    copies.beforeReads(Effect.void);
+    expect((yield* now).workingFeatures).toHaveLength(2);
+  }),
+);
+
+live("V19 never says of one name that it is set and that it is not", () =>
+  Effect.gen(function* () {
+    const { call, revision } = yield* emptyPart();
+    const name = naming("rail", "Old", { color: "#ff0000" });
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: [...adding(...blocks("rail", "Rail", [0])), name],
+    });
+    const entities = blocks("rail", "Rail", [0, -0.1]).flatMap((one) =>
+      "entities" in one ? one.entities : [],
+    );
+    const two = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [{ action: "update", featureId: "railSketch", changes: { entities } }, name],
+    });
+    expect(two.notNamed).toEqual([expect.stringContaining('"Old", #ff0000')]);
+    expect(two.changes.join("\n")).not.toContain('"Old"');
+    expect(two.parts).toHaveLength(2);
   }),
 );
 

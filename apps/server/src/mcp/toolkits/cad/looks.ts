@@ -272,10 +272,17 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   return named ?? { revision, refused, bodies, isUnsure: true };
 });
 
-/** One line for each name and color that is new in the draft. */
-export const lookLines = ({ workingFeatures, partLooks = [] }: CadDraft): ReadonlyArray<string> => {
+/**
+ * One line for each name and color that is new in the draft. When the shape is known, without those that reach
+ * none of its parts.
+ */
+export const lookLines = (
+  { workingFeatures, partLooks = [] }: CadDraft,
+  bodies: Bodies = [],
+): ReadonlyArray<string> => {
   const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
-  return partLooks.map(
+  const reached = partLooks.filter((one) => bodies.length === 0 || bodyFor(one, bodies) !== null);
+  return reached.map(
     ({ madeBy, nth, ...one }) =>
       `Part ${nth + 1} of ${quotedName(names.get(madeBy) ?? madeBy)} (${madeBy}): ${look(one)}`,
   );

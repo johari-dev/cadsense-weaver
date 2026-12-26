@@ -30,7 +30,7 @@ import { milestoneName, milestoneShape } from "../../../cad/pictures/milestoneSh
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
-import { invalid, toFailure } from "./failures.ts";
+import { invalid, STILL_EDITING, toFailure } from "./failures.ts";
 import { partLag } from "./partLag.ts";
 
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
@@ -279,7 +279,13 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const { threadId } = thread;
         const mirror = yield* CadMirror.CadMirror;
         // Asked for in the same moment as an edit, the picture is meant to show what came of it.
-        yield* mirror.settled({ threadId }).pipe(Effect.timeoutOption(SETTLED_BY));
+        const early = yield* mirror.settled({ threadId }).pipe(
+          Effect.as(null),
+          Effect.timeoutOrElse({
+            duration: SETTLED_BY,
+            orElse: () => Effect.succeed(STILL_EDITING),
+          }),
+        );
         const lag = yield* partLag;
         const { draft, shape, reasons, milestone }: Shown =
           wanted === undefined
@@ -308,6 +314,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
                 : partsWithoutShape > 0
                   ? `Onshape lists ${count(partsWithoutShape, "part")} in this Part Studio and gave no shape for ${partsWithoutShape === 1 ? "it" : "any of them"} when it was synced ${draft.manifest.syncedAt}. They are there, only not on screen. A sync asks again, and only the user can do that, in the CAD panel.`
                   : `There is no shape to show yet: the Part Studio had no parts when it was synced ${draft.manifest.syncedAt}, or its shape could not be stored then, which a sync does again. No shape of the draft's changes is here either.`,
+              ...(early === null ? [] : [early]),
               ...reasons,
               ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
               ...firstOf(linesFor(draft, draft.operations, draft.variableChanges)),
@@ -330,6 +337,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           ...(outdated.length === 0
             ? []
             : [`SHOWN BUT NO LONGER IN THE DRAFT: ${outdated.join("; ")}`]),
+          ...(early === null ? [] : [early]),
           ...(lag === null ? [] : [lag.words]),
           ...new Set([...shape.doubts, ...reasons]),
         ];

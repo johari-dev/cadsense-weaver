@@ -3525,6 +3525,25 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
   );
 
+  it.effect("Q15 a feature that an edit of the working file takes out takes its name along", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror } = world;
+      yield* world.import();
+      yield* addFeature(mirror, "One");
+      const { revision } = yield* addFeature(mirror, "Two");
+      const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+      const lookOf = (name: string) => ({ madeBy: id(name), nth: 0, name, given });
+      const partLooks = [lookOf("One"), lookOf("Two")];
+      yield* mirror.updateDraft({ threadId, revision, operations: [], partLooks }, "agent");
+      yield* world.editWorking((features) => features.filter(({ name }) => name !== "One"));
+      expect((yield* world.draft).partLooks).toEqual([lookOf("Two")]);
+      // Another feature with that id is another part.
+      yield* addFeature(mirror, "One");
+      expect((yield* world.draft).partLooks).toEqual([lookOf("Two")]);
+    }),
+  );
+
   it.effect("Q14 a step that is saved late is still for the message of its edit", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

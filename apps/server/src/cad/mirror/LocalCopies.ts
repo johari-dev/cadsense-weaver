@@ -603,9 +603,14 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       return refuse(`The edits in working/${WORKING_FILE} are not in the draft. ${listProblem}`);
 
     // Rewriting the file with its new revision is what catches a second save made from the old one.
+    const kept = new Set(features.map(({ featureId }) => featureId));
     const edited = {
       ...copy,
       workingFeatures: features,
+      // A later feature with the id of one that is gone is another part.
+      ...(copy.partLooks && {
+        partLooks: copy.partLooks.filter(({ madeBy }) => kept.has(madeBy)),
+      }),
       revision: copy.revision + 1,
       replacedText: digest(text),
     };
