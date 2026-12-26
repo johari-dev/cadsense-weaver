@@ -26,7 +26,7 @@ import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { create } from "zustand";
 
 import "~/index.css";
@@ -726,7 +726,9 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await act(() => app.cad.set({ draft: partOf("4", 301, []) }));
   await expect.element(button("Back to Practice robot")).toBeVisible();
   // Both arm plates and the bumper come from there.
-  await expect.element(page.getByText("3 pieces in it")).toBeVisible();
+  const pieces = page.getByRole("img", { name: "3 pieces in it" });
+  await expect.element(pieces).toBeVisible();
+  await expect.element(pieces).toHaveTextContent("3");
   await expect.element(list).not.toBeInTheDocument();
   await shot("robot-part-opened");
   await button("Back to Practice robot").click();
@@ -741,6 +743,37 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await button("Back to Practice robot").click();
   await button("Back to Bracket").click();
   await expect.element(button("Back to Practice robot")).toBeVisible();
+});
+
+it("fits the part controls beside the way back to the robot on touch screens", async ({
+  onTestFinished,
+}) => {
+  await using _app = await openRobot({ assembly: robot(), draft: partOf("4", 302) }, 360);
+  await list.getByRole("button", { name: "Close" }).click();
+  await button("Back to Bracket").click();
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  const back = button("Back to Practice robot");
+  const changes = button("3 changes");
+  const send = button("Send to Onshape");
+  for (const control of [back, changes, send]) {
+    await expect.element(control).toBeInViewport({ ratio: 1 });
+    await vi.waitFor(() =>
+      expect(control.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44),
+    );
+  }
+  await expect
+    .element(page.getByRole("img", { name: "3 pieces in it" }))
+    .toBeInViewport({ ratio: 1 });
+  await shot("robot-part-touch");
+  await changes.click();
+  await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
+  await back.click();
+  await expect.element(button("Back to Bracket")).toBeVisible();
 });
 
 it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on screen", async () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
@@ -628,6 +629,152 @@ it("does not scan ordering or positions for a streamed replacement", () => {
   expect(rows.at(-1)?.item).toBe(items.at(-1));
 });
 
+describe("live events on long threads", () => {
+  const size = 1000;
+  const event = { id: EventId.make("live"), threadId, occurredAt: now };
+  const node = (
+    index: number,
+    status: OrchestrationV2ExecutionNode["status"],
+  ): OrchestrationV2ExecutionNode => ({
+    id: NodeId.make(`node-${index}`),
+    threadId,
+    runId,
+    parentNodeId: null,
+    rootNodeId: NodeId.make("root"),
+    kind: "tool_call",
+    status,
+    countsForRun: true,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: now,
+    completedAt: status === "completed" ? now : null,
+  });
+  const item = (index: number, output: string) => commandItem(`item-${index}`, output, index);
+
+  it("skips history for a streamed replacement and reuses loaded ids across new work", () => {
+    let nodeReads = 0;
+    let itemReads = 0;
+    let rowReads = 0;
+    const nodes = Array.from({ length: size }, (_, index) => {
+      const original = node(index, "completed");
+      return {
+        ...original,
+        get id() {
+          nodeReads++;
+          return original.id;
+        },
+      };
+    });
+    const turnItems = Array.from({ length: size }, (_, index) => {
+      const original = item(index, "before");
+      return {
+        ...original,
+        get id() {
+          itemReads++;
+          return original.id;
+        },
+      };
+    });
+    const visibleTurnItems = turnItems.map((entry, position) => ({
+      item: entry,
+      position,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      get sourceItemId() {
+        rowReads++;
+        return TurnItemId.make(`item-${position}`);
+      },
+    }));
+    let live: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      runs: [{ ...run, status: "running" }],
+      nodes,
+      turnItems,
+      visibleTurnItems,
+    };
+    const apply = (update: OrchestrationV2DomainEvent) => {
+      live = applyOrchestrationV2ProjectionEvent(live, update, {
+        partialTimeline: true,
+        latestLocalTurnOrdinal: size - 1,
+      })!;
+    };
+    const streamed = item(size - 1, "streamed");
+    apply({ ...event, type: "turn-item.updated", payload: streamed });
+    expect(live.visibleTurnItems.at(-1)?.item).toBe(streamed);
+    expect(itemReads).toBeLessThan(5);
+
+    const added = 20;
+    for (let index = size; index < size + added; index++) {
+      apply({ ...event, type: "node.updated", payload: node(index, "running") });
+      apply({ ...event, type: "turn-item.updated", payload: item(index, "started") });
+      apply({ ...event, type: "turn-item.updated", payload: item(index, "done") });
+      apply({ ...event, type: "node.updated", payload: node(index, "completed") });
+    }
+    expect(live.nodes).toHaveLength(size + added);
+    expect(live.turnItems).toHaveLength(size + added);
+    expect(live.visibleTurnItems).toHaveLength(size + added);
+    expect(live.nodes.at(-1)?.status).toBe("completed");
+    expect(live.visibleTurnItems.at(-1)?.item).toEqual(item(size + added - 1, "done"));
+    expect.soft(nodeReads).toBeLessThan(size * 2);
+    expect.soft(itemReads).toBeLessThan(size * 2);
+    // New visible rows still need one ordering scan each.
+    expect.soft(rowReads).toBeLessThan(size * (added + 1));
+  });
+
+  it("keeps first node and last item matches across appends, index rebuilds and forks", () => {
+    const nodes = Object.freeze([
+      node(0, "pending"),
+      ...Array.from({ length: size }, (_, i) => node(i, "completed")),
+    ]);
+    const turnItems = Object.freeze([
+      item(0, "duplicate"),
+      ...Array.from({ length: size }, (_, i) => item(i, "before")),
+    ]);
+    const base = { ...emptyProjection, nodes, turnItems, runs: [run] };
+    const update = (
+      projection: OrchestrationV2ThreadProjection,
+      target: number,
+      output: string,
+    ) => {
+      const nextNode = node(target, "running");
+      const nextItem = item(target, output);
+      const next = applyOrchestrationV2ProjectionEvent(
+        applyOrchestrationV2ProjectionEvent(projection, {
+          ...event,
+          type: "node.updated",
+          payload: nextNode,
+        }),
+        { ...event, type: "turn-item.updated", payload: nextItem },
+      )!;
+      const first = projection.nodes.findIndex((entry) => entry.id === nextNode.id);
+      const last = projection.turnItems.findLastIndex((entry) => entry.id === nextItem.id);
+      expect(next.nodes).toHaveLength(projection.nodes.length + Number(first === -1));
+      expect(next.turnItems).toHaveLength(projection.turnItems.length + Number(last === -1));
+      expect(next.nodes.at(first)).toBe(nextNode);
+      expect(next.turnItems.at(last)).toBe(nextItem);
+      return next;
+    };
+    let live = update(base, 0, "first update");
+    for (let i = size; i < size + 140; i++) {
+      live = update(live, i, "appended");
+      if (i === size + 50) live = update(live, size, "updated before rebuild");
+    }
+    live = update(live, size, "updated after rebuild");
+    live = update(live, 0, "second update");
+    expect(live.nodes[1]).toBe(nodes[1]);
+    expect(live.turnItems[0]).toBe(turnItems[0]);
+
+    const fork = update(update(base, size + 1, "fork"), size, "also fork");
+    expect(fork.turnItems.at(-2)).toEqual(item(size + 1, "fork"));
+    expect(live.turnItems[size + 2]).toEqual(item(size + 1, "appended"));
+    expect(base.nodes[0]?.status).toBe("pending");
+    expect(base.turnItems[1]).toEqual(item(0, "before"));
+  });
+});
+
 it("restores deduped bodies from the records it already holds, also in a partial timeline", () => {
   const messageId = MessageId.make("message-deduped");
   const subagentId = NodeId.make("node-deduped");
@@ -890,6 +1037,42 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
       }),
     ),
   };
+
+  it("uses the first matching message for events and the last for text deltas on the same snapshot", () => {
+    const messages = [
+      { ...streamingMessage, text: "old" },
+      streamingMessage,
+      ...Array.from({ length: 300 }, (_, i) => ({
+        ...streamingMessage,
+        id: MessageId.make(`other-${i}`),
+      })),
+    ];
+    const update = {
+      id: EventId.make("message-update"),
+      threadId,
+      occurredAt: now,
+      type: "message.updated",
+      payload: { ...streamingMessage, text: "first" },
+    } as const;
+    const before = applyOrchestrationV2ProjectionEvent({ ...baseProjection, messages }, update);
+    const after = applyOrchestrationV2ThreadTextDelta(before, {
+      kind: "text-delta",
+      sequence: 1,
+      target: "message",
+      id: messageId,
+      offset: 3,
+      chunk: "lo",
+      occurredAt: later,
+    });
+    expect(after?.messages[0]).toBe(update.payload);
+    expect(after?.messages[1]?.text).toBe("Hello");
+    const next = applyOrchestrationV2ProjectionEvent(after, {
+      ...update,
+      payload: { ...streamingMessage, text: "updated" },
+    });
+    expect(next?.messages[0]?.text).toBe("updated");
+    expect(next?.messages[1]).toBe(after?.messages[1]);
+  });
 
   it("applies fused message+reply deltas, preserves O(1) array replacement hints, and completes on done", () => {
     const mid = applyOrchestrationV2ThreadTextDelta(baseProjection, {
