@@ -139,11 +139,23 @@ export const times = (a: Formula, by: number): Formula => {
     isPlain: false,
   };
 };
+/** The text inside `-(…)` when the brackets hold all of it. */
+const insideMinus = (text: string) => {
+  if (!text.startsWith("-(") || !text.endsWith(")")) return null;
+  const inside = text.slice(2, -1);
+  let open = 0;
+  for (const one of inside) {
+    open += one === "(" ? 1 : one === ")" ? -1 : 0;
+    if (open < 0) return null;
+  }
+  return inside;
+};
 export const minus = (a: Formula, b: Formula): Formula => {
   if (b.isPlain) return plus(a, plain(-b.mm));
-  const isAlone = a.isPlain && a.mm === 0;
+  const mm = a.mm - b.mm;
+  if (!a.isPlain || a.mm !== 0) return { text: `${a.text} - ${behind(b)}`, mm, isPlain: false };
   // Two signs in a row are none.
-  const isTwice = isAlone && /^-[^-+]*$/.test(b.text);
-  const written = isTwice ? b.text.slice(1) : `${isAlone ? "-" : `${a.text} - `}${behind(b)}`;
-  return { text: written, mm: a.mm - b.mm, isPlain: false };
+  const text =
+    insideMinus(b.text) ?? (/^-[^-+]*$/.test(b.text) ? b.text.slice(1) : `-${behind(b)}`);
+  return { text, mm, isPlain: false };
 };

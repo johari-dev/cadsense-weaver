@@ -34,6 +34,25 @@ const refusal = (steps: string, before?: ReadonlyArray<OnshapeFeature>, there?: 
   const result = read(steps, before, there);
   return Result.isFailure(result) ? result.failure : "accepted";
 };
+/** The features after these steps. */
+const after = (steps: string, before: ReadonlyArray<OnshapeFeature> = []) => {
+  let features = [...before];
+  for (const one of edits(steps, before, new Map()))
+    if (one.action === "add") {
+      const { afterFeatureId } = one;
+      const at =
+        afterFeatureId === undefined
+          ? features.length
+          : features.findIndex(({ featureId }) => featureId === afterFeatureId) + 1;
+      features = features.toSpliced(at, 0, decode(one.feature));
+    } else if (one.action === "replace")
+      features = features.map((old) =>
+        old.featureId === one.featureId ? decode(one.feature) : old,
+      );
+    else if (one.action === "delete")
+      features = features.filter(({ featureId }) => featureId !== one.featureId);
+  return features;
+};
 const list = (value: unknown) => (Array.isArray(value) ? value.filter(isObject) : []);
 const sketchOf = (outlines: string, before?: ReadonlyArray<OnshapeFeature>) => {
   const [first] = edits(`sketch s on Top\n${outlines}`, before);
@@ -110,8 +129,8 @@ describe("lengths in steps", () => {
 
 describe("sketches from steps", () => {
   /** How many numbers an entity leaves free, and how many each constraint takes. */
-  const FREE = { line: 4, arc: 5, circle: 3 };
-  const TAKES: Readonly<Record<string, number>> = { COINCIDENT: 2 };
+  const FREE = { line: 4, arc: 5, circle: 3, point: 2 };
+  const TAKES: Readonly<Record<string, number>> = { COINCIDENT: 2, MIDPOINT: 2 };
   it.each([
     "  rect r 0,0 60 x 40",
     "  rect r center #w / 2,0 #w x #h",
@@ -127,6 +146,7 @@ describe("sketches from steps", () => {
   ])("defines everything exactly once: %s", (outlines) => {
     const sketch = sketchOf(outlines);
     const free = list(sketch.entities).reduce((sum, one) => {
+      if (!isObject(one.geometry)) return sum + FREE.point;
       const isLine = isObject(one.geometry) && String(one.geometry.btType).includes("Line");
       return sum + FREE[isLine ? "line" : "startParam" in one ? "arc" : "circle"];
     }, 0);
@@ -235,7 +255,16 @@ describe("steps", () => {
     ["change s\n  circle c.d 1,1 d 2", "c.d is no name for an outline"],
     ["change s\n  circle axisX 1,1 d 2", "axisX is no name for an outline"],
     ["change s\n  slot c 0,0 10,0 w -2", "c has no size"],
-    ["#k = 5\nchange s\n  circle c #k,0 d 2\n#k = 9", "set #k before the first outline"],
+    ["#k = 5\nchange s\n  circle c #k,0 d #k\n#k = -9", "With the lengths set here, c has no size"],
+    ["#k = 5\nextrude q s #k\n#k = -5", "With the lengths set here, q has no depth"],
+    [
+      "#k = 5\nset p depth #k\nset var_k lengthValue 0",
+      "With the lengths set here, p has no depth",
+    ],
+    ["set s c.width 8", "c has no width that can be set by itself"],
+    ["set s r.diameter 8", "r has no diameter that can be set by itself"],
+    ["extrude q s through", "q can only go through something with cut"],
+    ["change s\n  circle c 1,1 d 2 x4 around 1,1", "all circles of c would be in one place"],
   ])("does not guess what %j could mean", (steps, why) => {
     expect(refusal(steps, drawn())).toContain(why);
   });
@@ -276,6 +305,24 @@ describe("steps", () => {
     ).toContain("already has c");
   });
 
+  it("leaves alone what is not wholly an outline of its own", () => {
+    const [sketch] = drawn();
+    const circle = list(sketch!.entities).at(-1)!;
+    const only = (...entities: ReadonlyArray<JsonObject>) => [
+      decode({ ...sketch, entities: [...entities], constraints: [] }),
+    ];
+    const isNone = "c is not as a step draws it, so use edits";
+    const guide = { ...circle, isConstruction: true };
+    for (const step of ["set s c.diameter 8", "change s\n  circle c 5,5 d 6"]) {
+      expect(refusal(step, only(guide))).toContain(isNone);
+      expect(refusal(step, only(circle, { ...circle, entityId: "c.1" }))).toContain(isNone);
+    }
+    // One of six circles that somebody took away.
+    const [six] = after("sketch s on Top\n  circle c 9,0 d 2 x6 around 0,0");
+    const five = decode({ ...six, entities: list(six!.entities).slice(1) });
+    expect(refusal("set s c.diameter 3", [five])).toContain(isNone);
+  });
+
   it("puts a new variable ahead of what uses it, and behind what it uses", () => {
     const before = [...edits("#a = 7"), ...edits("sketch s on Top\n  rect r 0,0 60 x 40")].flatMap(
       (one) => (one.action === "add" ? [decode(one.feature)] : []),
@@ -299,7 +346,7 @@ describe("steps", () => {
   it("says how to move an outline that has no place of its own yet", () => {
     const [sketch, ...rest] = drawn();
     const before = [decode({ ...sketch, constraints: [] }), ...rest];
-    expect(refusal("set s r.x 20", before)).toContain("Draw it anew instead: change s");
+    expect(refusal("set s r.x 20", before)).toContain("r is not as a step draws it, so use edits");
     // A lone circle has one middle, so it can go where it is told.
     const [moved] = edits("set s c.x 20", before);
     expect(moved?.action === "replace" && sizes(moved.feature)).toEqual([
@@ -313,24 +360,6 @@ describe("steps", () => {
 
 describe("the shape that comes out", async () => {
   const engine = await FeatureScriptRuntime.withGeometry();
-  const after = (steps: string, before: ReadonlyArray<OnshapeFeature> = []) => {
-    let features = [...before];
-    for (const one of edits(steps, before, new Map()))
-      if (one.action === "add") {
-        const { afterFeatureId } = one;
-        const at =
-          afterFeatureId === undefined
-            ? features.length
-            : features.findIndex(({ featureId }) => featureId === afterFeatureId) + 1;
-        features = features.toSpliced(at, 0, decode(one.feature));
-      } else if (one.action === "replace")
-        features = features.map((old) =>
-          old.featureId === one.featureId ? decode(one.feature) : old,
-        );
-      else if (one.action === "delete")
-        features = features.filter(({ featureId }) => featureId !== one.featureId);
-    return features;
-  };
   /** The volume and the center of mass of all solids, in mm, or why it did not come to that. */
   const solid = (features: ReadonlyArray<OnshapeFeature>) => {
     const run = engine.partStudio().rebuild({ features } as unknown as FeatureListJson);
@@ -418,20 +447,47 @@ describe("the shape that comes out", async () => {
     ["rect r center #w,0 10 x 20", "set s r.height 6", "rect r center #w,0 10 x 6"],
     ["slot g 5,5 30,9 w 6", "set s g.width 9", "slot g 5,5 30,9 w 9"],
     ["circle c #w / 2 - 30,0 d 4", "#w = 80", "circle c 10,0 d 4"],
+    ["rect r center #w,0 10 x 20", "set s r.width 30", "rect r center #w,0 30 x 20"],
+    ["rect r center 0,0 #w x 20", "set s r.width 30", "rect r center 0,0 30 x 20"],
+    ["poly p 0,0 #w,0 #w - 5,30", "#w = 80", "poly p 0,0 80,0 75,30"],
   ])("%s, then %s", (outline, step, now) => {
     const steps = (one: string) => `#w = 70\nsketch s on Top\n  ${one}\nextrude p s 6`;
     expect(solid(after(step, after(steps(outline))))).toEqual(solid(after(steps(now))));
   });
 
   it.each([
-    ["rect r center #w,0 10 x 20", "set s r.width 30", "r has no width that can be set by itself"],
-    ["rect r center 0,0 #w x 20", "set s r.width 30", "r has no width that can be set by itself"],
     ["circle c 10,0 d 4 x4 around 0,0", "set s c.x 8", "Draw it anew instead: change s"],
     ["poly p 0,0 40,0 40,10 0,30", "set s p.x2 8", "Draw it anew instead: change s"],
     ["slot g 5,5 30,9 w 6", "set s g.x 8", "Draw it anew instead: change s"],
   ])("%s refuses %s", (outline, step, why) => {
     const before = after(`#w = 70\nsketch s on Top\n  ${outline}`);
     expect(refusal(step, before, new Map())).toContain(why);
+  });
+
+  /** Far enough that ends change places, or something gets to the other side of the origin. */
+  it.each([
+    ["slot g #w,0 40,0 w 4", 5, 80],
+    ["slot g #w,10 40,-10 w 4", 80, 5],
+    ["slot g 0,0 #w - 20,20 w 6", 50, 5],
+    ["rect r center 10,0 #w x 20", 10, 40],
+    ["rect r center #w - 30,#w / 3 #w x 20", 60, 6],
+    ["rect r #w - 30,-5 20 x #w", 60, 6],
+    ["circle c #w - 30,30 - #w d #w / 4", 60, 6],
+    ["circle c #w - 30,4 d 3 x5 around 0,#w / 6", 60, 6],
+    ["poly p #w - 30,0 #w + 10,0 #w,-#w / 2", 60, 6],
+  ])("%s is the same from %d to %d as drawn there at once", (outline, was, now) => {
+    const steps = (w: number) => `#w = ${w}\nsketch s on Front\n  ${outline}\nextrude p s 6`;
+    const [there, back] = [steps(now), steps(was)].map((one) => solid(after(one)));
+    expect(there![0]).toBeGreaterThan(0);
+    expect(solid(after(`#w = ${now}`, after(steps(was))))).toEqual(there);
+    expect(solid(after(`#w = ${was}`, after(`#w = ${now}`, after(steps(was)))))).toEqual(back);
+    // In one call, and as the last thing in it.
+    expect(solid(after(`${steps(was)}\n#w = ${now}`))).toEqual(there);
+  });
+
+  it("holds a rectangle at its middle, so that another width needs no new drawing", () => {
+    const before = after("#w = 10\nsketch s on Top\n  rect r center 10,0 #w x 20\nextrude p s 5");
+    expect(edits("#w = 40", before, new Map())).toHaveLength(1);
   });
 
   it("works out every length with the variables as they are there", () => {
@@ -462,5 +518,26 @@ describe("the shape that comes out", async () => {
       "sketch s on Top\n  rect r 0,4 10 x 5\n  circle c 40,20 d 4\nrevolve p s around X",
     );
     expect(solid(after("revolve p s around X", [named]))).toEqual(solid(plain));
+    // A line of that name that somebody holds somewhere else is another line.
+    const steps = "sketch s on Top\n  rect r 0,4 10 x 5\nrevolve p s around X";
+    const [drawnAxis] = after(steps);
+    const entities = list(drawnAxis!.entities).map((one) =>
+      one.entityId === "axisX" && isObject(one.geometry)
+        ? { ...one, geometry: { ...one.geometry, pntY: 0.004 } }
+        : one,
+    );
+    const constraints = list(drawnAxis!.constraints).map((one) =>
+      one.entityId === "axisX.c1"
+        ? {
+            ...one,
+            parameters: [
+              { btType: "BTMParameterString-149", parameterId: "localFirst", value: "axisX.start" },
+              { btType: "BTMParameterString-149", parameterId: "localSecond", value: "r.1.start" },
+            ],
+          }
+        : one,
+    );
+    const moved = decode({ ...drawnAxis, entities, constraints });
+    expect(solid(after("revolve p s around X", [moved]))).toEqual(solid(after(steps)));
   });
 });
