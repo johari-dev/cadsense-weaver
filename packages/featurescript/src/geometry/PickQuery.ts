@@ -18,6 +18,67 @@ type Curve = InstanceType<Oc["BRepAdaptor_Curve"]>;
  * the wrong face.
  */
 export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
+  const inState = answers.get(env.state) ?? new Map<string, Answer>();
+  answers.set(env.state, inState);
+  const key = contentOf(query);
+  const known = inState.get(key);
+  if (known?.located.every(([id, found]) => env.locate(id).join("\n") === found))
+    return [...known.found];
+  const located: [readonly string[], string][] = [];
+  let isOfState = true;
+  // Anything else the model is asked could have another answer the next time.
+  const asked =
+    <Args extends unknown[], Result>(ask: ((...args: Args) => Result) | undefined) =>
+    (...args: Args): Result => {
+      isOfState = false;
+      return ask!(...args);
+    };
+  const found = resolvePick(
+    {
+      ...env,
+      locate: (id) => {
+        const place = env.locate(id);
+        located.push([id, place.join("\n")]);
+        return place;
+      },
+      ...(env.named && { named: asked(env.named) }),
+      ...(env.picked && { picked: asked(env.picked) }),
+      ...(env.oriented && { oriented: asked(env.oriented) }),
+      ...(env.frameOf && { frameOf: asked(env.frameOf) }),
+    },
+    query,
+  );
+  if (isOfState) inState.set(key, { found, located });
+  return [...found];
+}
+
+/**
+ * What picks came to, by the state they were asked in, which never changes. std asks for the same one many
+ * times over. An id in it can mean another feature inside a pattern (see `QueryEnv.locate`), so an answer
+ * holds only where each still means the same.
+ */
+interface Answer {
+  readonly found: readonly Entity[];
+  readonly located: readonly (readonly [id: readonly string[], place: string])[];
+}
+const answers = new WeakMap<GeometryState, Map<string, Answer>>();
+
+const identities = new WeakMap<object, number>();
+let lastIdentity = 0;
+/** A pick's fields. Values in it never change, so the same one is told by being the same object. */
+const contentOf = (query: FsMap) =>
+  query
+    .entries()
+    .map(([key, value]) => {
+      if (typeof value !== "object" || value === null)
+        return `${String(key)}=${typeof value} ${value}`;
+      const identity = identities.get(value) ?? ++lastIdentity;
+      identities.set(value, identity);
+      return `${String(key)}#${identity}`;
+    })
+    .join("\n");
+
+function resolvePick(env: QueryEnv, query: FsMap): Entity[] {
   checkFields(env, query);
   // Sketch curves and points are named outright, so std's own query for them finds the one.
   if (text(query, "queryType") === "SKETCH_ENTITY") {
@@ -277,6 +338,21 @@ function shortened(state: GeometryState, all: ReadonlySet<string>) {
  * known which of the two was picked. `env` is the model it was made in: a sketch drawn later can't tell. The same with a hole more or less in it doesn't count.
  */
 function mayBeAnother(
+  env: QueryEnv,
+  outline: readonly string[],
+  name: NonNullable<ReturnType<typeof shortened>>,
+): boolean {
+  // The same for every state after it.
+  const inState = others.get(env.state) ?? new Map<string, boolean>();
+  others.set(env.state, inState);
+  const key = [...outline, "", ...name.named].join("\n");
+  const known = inState.get(key) ?? findAnother(env, outline, name);
+  inState.set(key, known);
+  return known;
+}
+const others = new WeakMap<GeometryState, Map<string, boolean>>();
+
+function findAnother(
   { oc, state }: QueryEnv,
   outline: readonly string[],
   { named, mayLeaveOut }: NonNullable<ReturnType<typeof shortened>>,
