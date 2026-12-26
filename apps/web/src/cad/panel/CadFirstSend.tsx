@@ -61,6 +61,7 @@ export function CadFirstSend(props: {
   /** The connection was lost before the answer came. */
   const [isUnsure, setUnsure] = useState(false);
   const errorId = useId();
+  const linkHint = useId();
   const wasAsking = useRef(false);
   const root = useRef<HTMLElement & HTMLDivElement>(null);
   const { failed } = actions;
@@ -87,17 +88,17 @@ export function CadFirstSend(props: {
   });
 
   if (!isAsking) {
+    const canAsk = copy.operationCount > 0 && !showsMilestone;
     return (
       <div
         ref={root}
         className={cn("flex shrink-0 flex-wrap items-center gap-2 border-t p-3", props.className)}
       >
         <p className="min-w-0 flex-1 text-muted-foreground">
-          <T>This part is only on this computer.</T>
+          <T>This part is only on this computer.</T>{" "}
+          {canAsk ? <span id={linkHint}>{gt`Choose an empty Part Studio first.`}</span> : null}
         </p>
-        {copy.operationCount === 0 || showsMilestone ? null : (
-          <CadSendButton asksForLink onClick={onAsk} />
-        )}
+        {canAsk ? <CadSendButton aria-describedby={linkHint} onClick={onAsk} /> : null}
       </div>
     );
   }

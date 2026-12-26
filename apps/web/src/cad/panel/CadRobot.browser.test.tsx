@@ -1878,7 +1878,7 @@ it("F1 F2 F3 sends a part drawn from nothing with its copies, once it has a plac
   await expect.element(page.getByText(/not in the robot's document/)).not.toBeInTheDocument();
   await expect
     .element(button("Send to Onshape"))
-    .toHaveAttribute("aria-description", "Choose an empty Part Studio first.");
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await button("Send to Onshape").click();
   await expect.element(linkField).toHaveFocus();
   await expect
@@ -1930,13 +1930,15 @@ it("F6 F9 leads to another link when the place is taken, or is of another docume
   await expect.element(linkField).toBeVisible();
   await button("Cancel").click();
   await expect.element(button("Send to Onshape")).toBeVisible();
-  await expect.element(button("Send to Onshape")).not.toHaveAttribute("aria-description");
+  await expect
+    .element(button("Send to Onshape"))
+    .not.toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   // Linked elsewhere before anything was placed, and not merged yet.
   await act(() => app.cad.set({ draft: { ...draftOf(CHANGES, 4), baseFeatures: [] } }));
   await expect.element(button("Send to Onshape")).toBeVisible();
   await expect
     .element(button("Send to Onshape"))
-    .toHaveAttribute("aria-description", "Choose an empty Part Studio first.");
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await expect.element(page.getByText(/not in the robot's document/)).not.toBeInTheDocument();
 });
 
@@ -1969,13 +1971,15 @@ it("F13 never offers to merge a part away from its copies", async () => {
   await expect.element(button("Send to Onshape")).toBeVisible();
   await expect
     .element(button("Send to Onshape"))
-    .toHaveAttribute("aria-description", "Choose an empty Part Studio first.");
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   // Another part is opened, which has its place.
   await button("Send to Onshape").click();
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
   await expect.element(linkField).not.toBeInTheDocument();
   await expect.element(button("Send to Onshape")).toBeVisible();
-  await expect.element(button("Send to Onshape")).not.toHaveAttribute("aria-description");
+  await expect
+    .element(button("Send to Onshape"))
+    .not.toHaveAccessibleDescription(/Choose an empty Part Studio first/);
 });
 
 // The failures G1 to G9 are in the lane's list for placing parts.

@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { CadSendButton } from "./CadSendButton";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -65,6 +65,7 @@ export function RobotSend(props: {
   const hasNew = placing !== null && placing.parts.length > 0;
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
+  const linkHint = useId();
   const messages = useMessages();
   const session = useOnshapeSession(threadRef).data;
   const user = session?._tag === "signed-in" ? session.accountId : session?._tag;
@@ -210,26 +211,34 @@ export function RobotSend(props: {
         />
       ) : (
         <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-2 py-0.5 pr-0.5 pl-2.5")}>
-          <span className="font-medium">
-            {changes === 0
-              ? null
-              : `${gt`${plural(
-                  { count: changes },
-                  {
-                    one: part`${{ count: changes }} change`,
-                    other: part`${{ count: changes }} changes`,
-                  },
-                )}`}, `}
-            {gt`${plural(
-              { count },
-              { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
-            )}`}
-          </span>
+          <div>
+            <span className="font-medium">
+              {changes === 0
+                ? null
+                : `${gt`${plural(
+                    { count: changes },
+                    {
+                      one: part`${{ count: changes }} change`,
+                      other: part`${{ count: changes }} changes`,
+                    },
+                  )}`}, `}
+              {gt`${plural(
+                { count },
+                { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
+              )}`}
+            </span>
+            {needsLink ? (
+              <p
+                id={linkHint}
+                className="text-muted-foreground"
+              >{gt`Choose an empty Part Studio first.`}</p>
+            ) : null}
+          </div>
           {needsLink ? (
             // Asking before the last batch is known could start on top of unfinished work.
             <CadSendButton
               key="link"
-              asksForLink
+              aria-describedby={linkHint}
               disabled={!batchQuery.isSuccess}
               onClick={() => link.ask()}
             />

@@ -723,11 +723,13 @@ it("asks for a link and offers no Sync for a part Onshape has never seen", async
   await using _app = await openPanel(WIDE);
   await expect.element(button("Send to Onshape")).toBeVisible();
   await expect.element(button("Send to Onshape")).toHaveTextContent("Send");
-  await expect.element(button("Send to Onshape")).not.toHaveAttribute("aria-description");
+  await expect
+    .element(button("Send to Onshape"))
+    .not.toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await act(() => cad.set({ draft: { ...draft, manifest: null } }));
   await expect
     .element(button("Send to Onshape"))
-    .toHaveAttribute("aria-description", "Choose an empty Part Studio first.");
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await button("3 changes").click();
   await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
   await expect.element(button(/^Sync/)).not.toBeInTheDocument();
@@ -1075,6 +1077,10 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
   button("Cancel").element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(button("Send to Onshape")).toHaveFocus();
+  await expect.element(page.getByText("Send to Onshape")).toBeVisible();
+  await expect
+    .element(button("Send to Onshape"))
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   expect(cad.calls).toEqual([]);
 });
 
