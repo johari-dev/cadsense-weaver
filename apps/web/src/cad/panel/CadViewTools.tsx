@@ -40,6 +40,8 @@ const VIEWS = [
 export function CadViewTools(props: {
   readonly viewer: CadViewer | null;
   readonly measuring: boolean;
+  /** False while what is drawn can turn out to have another size. Then nothing here gives numbers. */
+  readonly isConfirmed?: boolean;
   readonly onMeasure: (measuring: boolean) => void;
   readonly cutting: boolean;
   readonly onCut: (cutting: boolean) => void;
@@ -48,18 +50,20 @@ export function CadViewTools(props: {
   const gt = useGT();
   const m = useMessages();
   const disabled = viewer === null;
+  const { isConfirmed = true } = props;
+  const unconfirmed = gt`Not confirmed by Onshape yet`;
   const [clay, setClay] = useClayView();
   usePanelKeys({ fit: viewer && (() => viewer.setView("fit")) });
   return (
     <>
       <SharedTooltipTrigger
         side="right"
-        label={gt`Measure`}
+        label={isConfirmed ? gt`Measure` : unconfirmed}
         render={
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            disabled={disabled}
+            disabled={disabled || !isConfirmed}
             aria-label={gt`Measure`}
             aria-pressed={measuring}
             data-pressed={measuring ? "" : undefined}
@@ -71,12 +75,12 @@ export function CadViewTools(props: {
       />
       <SharedTooltipTrigger
         side="right"
-        label={gt`Section`}
+        label={isConfirmed ? gt`Section` : unconfirmed}
         render={
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            disabled={disabled && !cutting}
+            disabled={(disabled || !isConfirmed) && !cutting}
             aria-label={gt`Section`}
             aria-pressed={cutting}
             data-pressed={cutting ? "" : undefined}
