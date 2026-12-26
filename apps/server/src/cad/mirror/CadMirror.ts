@@ -129,6 +129,16 @@ export class CadMirror extends Context.Service<
         readonly leavesWork?: PartStudioReads.PartStudio;
       },
     ) => Effect.Effect<void, CadError>;
+    /**
+     * Says that Onshape has merged this revision of the thread's draft into `source`, before anybody has read
+     * main back. The messages for a part that was started here then stay with it. Changes nothing else, and
+     * nothing at all for another part than the one that is open.
+     */
+    readonly noteMerge: (input: {
+      readonly threadId: ThreadId;
+      readonly draftRevision: number;
+      readonly source: CadPartStudioRef;
+    }) => Effect.Effect<void>;
     /** Finds out the version of the tab for a copy from before that was kept. One read, and only once. */
     readonly learnTabVersion: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
@@ -770,6 +780,14 @@ const make = Effect.gen(function* () {
     }).pipe((run) => whileSyncing(threadId, run));
   });
 
+  const noteMerge: CadMirror["Service"]["noteMerge"] = Effect.fn("CadMirror.noteMerge")(
+    ({ threadId, draftRevision, source }) => copies.noteLanding(threadId, source, draftRevision),
+    (note, { threadId }) => copyLock.withLock(threadId, note),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not note where a CAD part was merged.", { cause }),
+    ),
+  );
+
   const learnTabVersion: CadMirror["Service"]["learnTabVersion"] = Effect.fn(
     "CadMirror.learnTabVersion",
   )(function* ({ threadId }) {
@@ -1152,8 +1170,10 @@ const make = Effect.gen(function* () {
           stored !== null &&
           Milestones.isOfBase(stored, baseOf(copy)) &&
           contentOf(stored) === present &&
-          // The same shape can be another message's work, and coming back to it has to say whose it is.
-          sameJson((stored.requests ?? inDraft).toSorted(), inDraft.toSorted())
+          // The same shape can be another message's work, and coming back to it has to say whose it is. One
+          // from before Weaver noted that cannot.
+          stored.requests !== undefined &&
+          sameJson(stored.requests.toSorted(), inDraft.toSorted())
         )
           keptIn = milestone.milestoneId;
       }
@@ -1294,6 +1314,7 @@ const make = Effect.gen(function* () {
   );
 
   return CadMirror.of({
+    noteMerge,
     saveMilestone,
     readMilestone,
     milestoneDraft,

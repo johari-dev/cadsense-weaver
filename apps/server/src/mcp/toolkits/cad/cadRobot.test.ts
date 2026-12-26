@@ -301,6 +301,7 @@ const connect = Effect.fn("connect")(function* (
             milestones: () => Stream.die("unused"),
             requests: () => Stream.die("unused"),
             wentBackTo: () => Effect.succeed(null),
+            noteMerge: () => Effect.void,
             readDraft: () =>
               world?.draft
                 ? Effect.succeed(world.draft)
