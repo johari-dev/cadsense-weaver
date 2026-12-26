@@ -143,6 +143,11 @@ it("shows the part from before a message, and goes back there on request", async
   await expect.element(chip).toMatchTextContent(/Circled area.*Local only.*2 more left out/);
   const count = page.getByRole("img", { name: "3 changes to the model" });
   await expect.element(count.getByText("3", { exact: true })).toBeVisible();
+  // The timeline scrolls to the last reply on open. Otherwise the count can move off the pointer.
+  const timeline = count.element().closest<HTMLElement>(".messages-timeline-scroll")!;
+  await expect
+    .poll(() => timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop)
+    .toBeLessThanOrEqual(1);
   await page.screenshot({ path: "__screenshots__/cad-panel/request-lines.png" });
   await count.hover();
   await expect.element(count).toHaveAccessibleDescription("3 changes to the model");
