@@ -74,12 +74,6 @@ export class McpGateway extends Context.Service<
      * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
-    /** A server T3 itself signs in to for this thread's gateway sessions on this provider. */
-    readonly signInTarget: (
-      threadId: ThreadId,
-      providerInstanceId: ProviderInstanceId,
-      name: string,
-    ) => Effect.Effect<McpGatewayUpstream | undefined>;
     /** The route a session credential holds to a server; undefined refuses the request. */
     readonly upstream: (
       scope: McpInvocationScope,
@@ -87,16 +81,12 @@ export class McpGateway extends Context.Service<
     ) => Effect.Effect<McpGatewayRoute | undefined>;
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
-    /** Whether the thread's current route sends this server through the gateway. */
-    readonly routes: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
     readonly forgetThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly revokeCredential: (credentialId: string) => Effect.Effect<void>;
     /** Ends every open relay so the next request is checked against current settings. */
     readonly policyChanged: Effect.Effect<void>;
     /** Ends open relays to one server, such as after T3 signs out of it; others keep running. */
     readonly serverChanged: (name: string) => Effect.Effect<void>;
-    /** Threads whose current route offers this server, routed through T3 or not yet. */
-    readonly threadsOffering: (name: string) => Effect.Effect<ReadonlyArray<ThreadId>>;
   }
 >()("t3/mcp/McpGateway") {}
 
@@ -207,17 +197,6 @@ const make = Effect.gen(function* () {
     return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
   });
 
-  const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (
-    threadId: ThreadId,
-    providerInstanceId: ProviderInstanceId,
-    name: string,
-  ) {
-    const binding = (yield* Ref.get(bindings)).get(threadId);
-    if (binding === undefined || binding.providerInstanceId !== providerInstanceId)
-      return undefined;
-    return binding.candidates.get(name);
-  });
-
   const upstream = Effect.fn("McpGateway.upstream")(function* (
     scope: McpInvocationScope,
     name: string,
@@ -261,7 +240,6 @@ const make = Effect.gen(function* () {
 
   return McpGateway.of({
     route,
-    signInTarget,
     upstream,
     signInRequired: Effect.fn("McpGateway.signInRequired")(function* (
       threadId: ThreadId,
@@ -269,9 +247,6 @@ const make = Effect.gen(function* () {
     ) {
       const binding = (yield* Ref.get(bindings)).get(threadId);
       return binding?.routed.has(name) === true && binding.signInRequired.has(name);
-    }),
-    routes: Effect.fn("McpGateway.routes")(function* (threadId: ThreadId, name: string) {
-      return (yield* Ref.get(bindings)).get(threadId)?.routed.has(name) === true;
     }),
     forgetThread: Effect.fn("McpGateway.forgetThread")(function* (threadId: ThreadId) {
       yield* removeWhere((candidate) => candidate === threadId);
@@ -287,11 +262,6 @@ const make = Effect.gen(function* () {
         return [current.get(name), next] as const;
       });
       if (ended !== undefined) yield* Deferred.succeed(ended, undefined);
-    }),
-    threadsOffering: Effect.fn("McpGateway.threadsOffering")(function* (name: string) {
-      return [...(yield* Ref.get(bindings))]
-        .filter(([, binding]) => binding.candidates.has(name))
-        .map(([threadId]) => threadId);
     }),
   });
 });
