@@ -936,9 +936,11 @@ it("lets go of what is picked on Escape, one thing at a time, and then gives Esc
   // With a tool open, its own picks are lit again.
   await panel.screen.getByRole("button", { name: "Add fillet" }).click();
   await panel.viewer.click({ kind: "edge", id: "KWFB" });
-  await panel.screen.getByRole("button", { name: /^Drill pattern/ }).click();
+  const pattern = panel.screen.getByRole("button", { name: /^Drill pattern/ });
+  await pattern.click();
   expect(panel.viewer.selected).not.toEqual(["KWFB"]);
   await panel.screen.getByRole("button", { name: "Delete Drill pattern" }).click();
+  await expect.element(pattern).not.toBeInTheDocument();
   await expect.poll(() => panel.viewer.selected).toEqual(["KWFB"]);
 });
 
@@ -1642,6 +1644,41 @@ it("leaves the next thread's picks lit when a save from the last one finishes", 
     await act(() => vi.advanceTimersByTimeAsync(10_000));
   }
   expect(addedNames(first)).toEqual(["Fillet 1"]);
+  expect(viewer.selected).toEqual(["KWFB"]);
+});
+
+it("keeps a feature picked until its deletion is saved, and when that is refused", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  const fillet = panel.screen.getByRole("button", { name: /^Root fillet/ });
+  await fillet.click();
+  const lit = panel.viewer.selected;
+  const letThrough = holdSaves(panel.server);
+  await panel.screen.getByRole("button", { name: "Delete Root fillet" }).click();
+  await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
+  letThrough();
+  await expect.element(panel.screen.getByText(/The draft just changed somewhere/)).toBeVisible();
+  await expect.element(fillet).toHaveAttribute("aria-expanded", "true");
+  expect(panel.viewer.selected).toEqual(lit);
+});
+
+it("leaves the next thread's picks lit when a deletion from the last one finishes", async () => {
+  await page.viewport(900, 700);
+  const [first, second] = [new StandInServer(), new StandInServer()];
+  const viewer = new StandInViewer();
+  await using screen = await render(<Panel server={first} thread="thread-1" viewer={viewer} />);
+  const letThrough = holdSaves(first);
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Root fillet/ }).click();
+  await screen.getByRole("button", { name: "Delete Root fillet" }).click();
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  await viewer.click({ kind: "edge", id: "KWFB" });
+  {
+    using _timers = fakeTimers();
+    letThrough();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+  }
+  expect(first.features).toHaveLength(bracket.length - 1);
   expect(viewer.selected).toEqual(["KWFB"]);
 });
 
