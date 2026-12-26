@@ -660,6 +660,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         Effect.gen(function* () {
           const { draft } = yield* SubscriptionRef.get(world);
           if (draft?.revision !== revision || refusesSaves) {
+            const until = savesAnswered;
+            if (until !== null) yield* Effect.promise(() => until);
             return yield* new CadRequestError({ reason: "draft-changed" });
           }
           const workingFeatures = applyOperations(draft.workingFeatures, operations);

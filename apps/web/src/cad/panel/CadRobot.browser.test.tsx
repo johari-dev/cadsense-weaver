@@ -1399,8 +1399,11 @@ it("E8 sends what an undo leaves, and nothing when the undo is refused", async (
   expect(JSON.stringify(app.cad.draft()?.workingFeatures)).toContain("0.05 in");
 
   app.cad.refuseSaves(true);
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerSaves(answer.promise);
   await undo.click();
   await button(/^Send to Onshape/).click();
+  answer.resolve();
   await expect.element(page.getByText(/^A size or a name was not saved in time/)).toBeVisible();
   expect(sent(app, "apply")).toHaveLength(1);
 });
