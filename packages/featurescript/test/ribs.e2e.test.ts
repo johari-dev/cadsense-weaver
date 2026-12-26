@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import { untag } from "../src/runtime/Value.ts";
 import { amount, choice, circle, feature, flag, line, regionsOf, written } from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 import cover from "./recorded/ribbed-cover.json" with { type: "json" };
@@ -72,6 +73,26 @@ function between(a: Point, ra: number, b: Point, rb: number, r: number, corner: 
   );
 }
 
+let asked = 0;
+/** What `body` gives for a rebuild's context, read as strictly as a feature's pick. */
+const ask = (run: ReturnType<typeof rebuild>["run"], body: string) => {
+  const module = runtime.load(
+    `ribs/${asked++}.fs`,
+    `FeatureScript 3095;\nimport(path : "onshape/std/geometry.fs", version : "3095.0");\nexport const it = function(context is Context) { return ${body}; };\n`,
+  );
+  const it = runtime.interpreter.topLevelValue(module, "it");
+  return Number(untag(runtime.interpreter.callFunction(it, [run.context])));
+};
+const found = (run: ReturnType<typeof rebuild>["run"], query: string) =>
+  ask(
+    run,
+    `size(evaluateQuery(context, mergeMaps(${query}, { "replayedPick" : "asked 1" }) as Query))`,
+  );
+const edgeLength = (run: ReturnType<typeof rebuild>["run"], edges: string) =>
+  ask(run, `evLength(context, { "entities" : ${edges} }) / millimeter`);
+const surfaceRadius = (run: ReturnType<typeof rebuild>["run"], face: string) =>
+  ask(run, `evSurfaceDefinition(context, { "face" : ${face} }).radius / millimeter`);
+
 describe("ribbed plates", () => {
   it("rounds the corner between two bosses exactly", () => {
     // A block with two bosses standing in it, as in a pocket: one corner is left between them.
@@ -111,10 +132,20 @@ describe("ribbed plates", () => {
         const edge = `qContainsPoint(${upright}, vector(${corner[0]}, ${corner[1]}, 3) * millimeter)`;
         const round = rebuild([...features, rounded(`${r} mm`, edge)]);
         expect(round.why, where).toBe("");
+        // A pick by shape finds the round as the cylinder it is, by its axis's way and radius too.
+        const made = 'qCreatedBy(makeId("Round"), EntityType.FACE)';
+        for (const pick of [
+          `qGeometry(${made}, GeometryType.CYLINDER)`,
+          `qFacesParallelToDirection(${made}, vector(0, 0, 1))`,
+        ])
+          expect(found(round.run, pick), where).toBe(1);
+        expect(surfaceRadius(round.run, made), where).toBeCloseTo(r, 9);
         const taken = sharp.volumes[0]! - round.volumes[0]!;
-        // The kernel builds a round to 0.0001 mm.
-        const wrong = Math.abs(taken / 6 - between(a, ra, b, rb, r, corner));
-        expect(wrong, where).toBeLessThan(1e-4 * Math.PI * r);
+        expect(taken / 6, where).toBeCloseTo(between(a, ra, b, rb, r, corner), 7);
+        // Its edges are what they'd be along any other wall: two lines and two arcs.
+        const rim = `qAdjacent(${made}, AdjacencyType.EDGE, EntityType.EDGE)`;
+        expect(found(round.run, `qGeometry(${rim}, GeometryType.ARC)`), where).toBe(2);
+        expect(found(round.run, `qParallelEdges(${rim}, vector(0, 0, 1))`), where).toBe(2);
       }
   });
 
@@ -145,6 +176,141 @@ describe("ribbed plates", () => {
     expect(inPockets(run, "FACE")).toHaveLength(inPockets(sharp.run, "FACE").length + 101);
     expect(volumes.length).toBe(sharp.volumes.length);
     volumes.forEach((volume, i) => expect(volume).toBeLessThanOrEqual(sharp.volumes[i]!));
+  });
+
+  it("rounds the corner between two bosses whatever else is there", () => {
+    const made = 'qCreatedBy(makeId("Round"), EntityType.FACE)';
+    const at = (x: number, y: number, z: number, type = "EDGE") =>
+      `qContainsPoint(qEverything(EntityType.${type}), vector(${x}, ${y}, ${z}) * millimeter)`;
+    const boss = (id: string, x: number, depth: string) => [
+      sketch(`${id}_sketch`, [circle("c", [x, 0], 10)]),
+      extrude(id, "NEW", depth),
+    ];
+    const joined = (depth: string) => [
+      ...boss("Block", -8, "6 mm"),
+      ...boss("Other", 8, depth),
+      feature("Join", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "UNION"),
+        written(
+          "tools",
+          'qCreatedBy(makeId("Block"), EntityType.BODY)',
+          'qCreatedBy(makeId("Other"), EntityType.BODY)',
+        ),
+      ]),
+    ];
+    // A lower boss: where its top meets the higher one is still the join's edge afterwards.
+    const stepped = rebuild([...joined("4 mm"), rounded("1 mm", at(0, 6, 2))]);
+    expect(stepped.why).toBe("");
+    const joint = 'qCreatedBy(makeId("Join"), EntityType.EDGE)';
+    expect(found(stepped.run, joint)).toBe(2);
+    // It's as long whichever side is rounded: no seam of the higher boss ends it early. An arc of
+    // 2 x asin(6 / 10) at 10 mm, less the 1 mm round's end, and the 4 mm corner that's left.
+    const lengths = [6, -6].map((y) =>
+      edgeLength(rebuild([...joined("4 mm"), rounded("1 mm", at(0, y, 2))]).run, joint),
+    );
+    expect(lengths[0]).toBeCloseTo(lengths[1]!, 6);
+    // A corner cut off and one filled in the same fillet, and the rest of the edges still there.
+    const notched = [
+      ...joined("4 mm"),
+      sketch("Notch_sketch", [circle("c", [17, 0], 4)]),
+      extrude("Notch", "REMOVE", "6 mm"),
+    ];
+    const x = (9 ** 2 + 10 ** 2 - 4 ** 2) / 18;
+    const edge = at(8 + x, Math.sqrt(100 - x ** 2), 2);
+    const apart = rebuild([
+      ...notched,
+      rounded("0.5 mm", at(0, 6, 2)),
+      { ...rounded("0.5 mm", edge), featureId: "Second", name: "Second" },
+    ]);
+    const together = rebuild([...notched, rounded("0.5 mm", `qUnion([${at(0, 6, 2)}, ${edge}])`)]);
+    expect([apart.why, together.why]).toEqual(["", ""]);
+    expect(together.volumes[0]).toBeCloseTo(apart.volumes[0]!, 6);
+    expect(edgeLength(together.run, joint)).toBeCloseTo(edgeLength(apart.run, joint), 6);
+    // A lower boss taken away instead: its rim would come in two pieces, so this one stops.
+    const taken = [
+      ...boss("Block", -8, "6 mm"),
+      ...boss("Other", 8, "4 mm"),
+      feature("Join", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Other"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+        flag("keepTools", false),
+      ]),
+    ];
+    const both = `qUnion([${at(0, 6, 2)}, ${at(0, -6, 2)}])`;
+    expect(rebuild(taken).why).toBe("");
+    expect(rebuild([...taken, rounded("1 mm", both)]).why).not.toBe("");
+    // A thin ring behind the corner: the bore is 1 mm from the wall.
+    const bored = [
+      ...joined("6 mm"),
+      sketch("Bore_sketch", [circle("c", [-8, 0], 9)]),
+      extrude("Bore", "REMOVE", "6 mm"),
+    ];
+    const ring = rebuild([...bored, rounded("2.5 mm", at(0, 6, 2))]);
+    expect(ring.why).toBe("");
+    expect(ring.volumes[0]! - rebuild(bored).volumes[0]!).toBeCloseTo(
+      6 * between([-8, 0], 10, [8, 0], 10, 2.5, [0, 6]),
+      6,
+    );
+    // With the rim of another hole in the same fillet.
+    const plate = [
+      sketch(
+        "Block_sketch",
+        outline([
+          [-25, -25],
+          [25, -25],
+          [25, 25],
+          [-25, 25],
+        ]),
+      ),
+      extrude("Block", "NEW", "6 mm"),
+      sketch("Holes_sketch", [circle("a", [-8, 0], 10), circle("b", [8, 0], 10)]),
+      extrude("Holes", "REMOVE", "6 mm"),
+      sketch("Far_sketch", [circle("c", [0, -18], 3)]),
+      extrude("Far", "REMOVE", "6 mm"),
+    ];
+    const rim = 'qGeometry(qCreatedBy(makeId("Far"), EntityType.EDGE), GeometryType.CIRCLE)';
+    const mixed = rebuild([...plate, rounded("1 mm", `qUnion([${at(0, 6, 3)}, ${rim}])`)]);
+    expect(mixed.why).toBe("");
+    expect(found(mixed.run, `qGeometry(${made}, GeometryType.CYLINDER)`)).toBe(1);
+    // Two upright lines and two arcs of the corner's round, and two circles at each of the rims.
+    expect(found(mixed.run, 'qCreatedBy(makeId("Round"), EntityType.EDGE)')).toBe(8);
+  });
+
+  it("still knows a pocket's round for a cylinder once it's cut out of a plate", () => {
+    const x = (14.2 ** 2 + 18.4 ** 2 + 17 ** 2 - 12 ** 2) / (2 * Math.hypot(14.2, 18.4));
+    const h = Math.sqrt(17 ** 2 - x ** 2);
+    const [ux, uy] = [14.2, -18.4].map((c) => c / Math.hypot(14.2, 18.4)) as [number, number];
+    const corner: Point = [ux * x - uy * h, uy * x + ux * h];
+    const square = (by: number) =>
+      outline([
+        [corner[0] - 1, corner[1] - by],
+        [corner[0] + by, corner[1] - by],
+        [corner[0] + by, corner[1] + by],
+        [corner[0] - 1, corner[1] + by],
+      ]);
+    const { run, why } = rebuild([
+      sketch("Block_sketch", square(8)),
+      extrude("Block", "NEW", "6 mm"),
+      sketch("Bosses_sketch", [circle("a", [0, 0], 17), circle("b", [14.2, -18.4], 12)]),
+      extrude("Bosses", "REMOVE", "6 mm"),
+      rounded(
+        "1.6 mm",
+        `qContainsPoint(${upright}, vector(${corner[0]}, ${corner[1]}, 3) * millimeter)`,
+      ),
+      sketch("Plate_sketch", [circle("p", [0, 0], 60)]),
+      extrude("Plate", "NEW", "4 mm"),
+      feature("Cut", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Plate"), EntityType.BODY)'),
+        flag("keepTools", false),
+      ]),
+    ]);
+    expect(why).toBe("");
+    const faces = 'qOwnedByBody(qCreatedBy(makeId("Plate"), EntityType.BODY), EntityType.FACE)';
+    // The plate's rim, the walls along the two bosses, and the round between them.
+    expect(found(run, `qGeometry(${faces}, GeometryType.CYLINDER)`)).toBe(4);
   });
 
   it("doesn't round past something else in the corner", () => {

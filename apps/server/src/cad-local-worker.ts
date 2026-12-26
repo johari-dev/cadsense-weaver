@@ -10,6 +10,7 @@ import * as NodeURL from "node:url";
 import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 
 import { type BuiltDraft, makeBuilder } from "./cad/local/buildDraft.ts";
+import { differingPlaces } from "./cad/local/differingPlaces.ts";
 import { endWithParent } from "./cad/local/endWithParent.ts";
 import { shapeDifference } from "./cad/local/shapeDifference.ts";
 import type { BuildAnswer, BuildRequest, Comparison } from "./cad/local/workerMessages.ts";
@@ -58,11 +59,13 @@ const compare = (
   { stop, model }: Pick<BuiltDraft, "stop" | "model">,
 ): Comparison => {
   if (onshape === null || stop !== null) return { result: "not-compared" };
-  const how = shapeDifference(
-    model,
-    onshape.path === null ? null : NodeFS.readFileSync(onshape.path),
-  );
-  return how === null ? { result: "same" } : { result: "differs", how };
+  const theirs = onshape.path === null ? null : NodeFS.readFileSync(onshape.path);
+  if (onshape.asksWhere) {
+    const difference = differingPlaces(model, theirs);
+    return difference === null ? { result: "same" } : { result: "differs", ...difference };
+  }
+  const how = shapeDifference(model, theirs);
+  return how === null ? { result: "same" } : { result: "differs", how, places: null };
 };
 send({ type: "ready" });
 

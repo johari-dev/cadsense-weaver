@@ -21,7 +21,7 @@ const WAIT = "40 seconds";
 const MAX_LISTED = 20;
 
 /** For agents. One that Weaver kept by itself has the name that the panel shows for it in English. */
-export const milestoneName = ({ name }: CadMilestone) => name ?? "Before going back";
+export const milestoneName = ({ name }: Pick<CadMilestone, "name">) => name ?? "Before going back";
 
 export class MilestoneNotFound extends Schema.TaggedError<MilestoneNotFound>()(
   "MilestoneNotFound",

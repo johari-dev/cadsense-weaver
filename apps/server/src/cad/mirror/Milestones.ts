@@ -1,13 +1,16 @@
-// oxlint-disable effecttsgo/node-builtin-import -- sha256 of a base, as elsewhere in the server
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 and gzip, as elsewhere in the server
 import * as NodeCrypto from "node:crypto";
+import * as NodeZlib from "node:zlib";
 
 import {
   CadDraft,
   CadManifest,
   CadMilestone,
   CadMilestoneDraft,
-  type CadMilestoneId,
+  CadMilestoneId,
   type CadPartStudioRef,
+  type MessageId,
+  NonNegativeInt,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
@@ -32,10 +35,32 @@ const StoredMilestone = Schema.Struct({
       changes: CadDraft.fields.variableChanges,
     }),
   ),
+  /** Which messages' work it holds, by their numbers in the copy. */
+  requests: Schema.optionalKey(Schema.Array(NonNegativeInt)),
   /** The copy's then. See the manifest. */
   unseenReferences: CadManifest.fields.unseenReferences,
 });
 export type StoredMilestone = typeof StoredMilestone.Type;
+
+/**
+ * The state that the draft had before a message changed it is kept like a milestone, in a folder of its
+ * own. One for each message, so its id says which.
+ */
+export const requestStateId = (messageId: MessageId) =>
+  CadMilestoneId.make(
+    `request-${NodeCrypto.createHash("sha256").update(messageId).digest("hex").slice(0, 32)}`,
+  );
+
+class DamagedFileError extends Schema.TaggedError<DamagedFileError>()("DamagedFileError", {
+  cause: Schema.Defect(),
+}) {}
+
+const PACKED = ".json.gz";
+/** What a file is called after the number that sorts it. */
+const endingsOf = (milestoneId: CadMilestoneId) => [
+  `-${milestoneId}.json`,
+  `-${milestoneId}${PACKED}`,
+];
 
 const StoredMilestoneJson = Schema.fromJsonString(StoredMilestone);
 const decode = Schema.decodeEffect(StoredMilestoneJson);
@@ -95,12 +120,21 @@ export const make = Effect.gen(function* () {
 
   const namesIn = Effect.fn("Milestones.namesIn")(function* (folder: string) {
     if (!(yield* fs.exists(folder))) return [];
-    return (yield* fs.readDirectory(folder)).filter((name) => name.endsWith(".json")).toSorted();
+    return (yield* fs.readDirectory(folder))
+      .filter((name) => name.endsWith(".json") || name.endsWith(PACKED))
+      .toSorted();
   });
 
   /** Null when it cannot be read. It stays where it is, for whoever can repair it. */
   const readFile = (folder: string, name: string) =>
-    fs.readFileString(path.join(folder, name)).pipe(
+    fs.readFile(path.join(folder, name)).pipe(
+      Effect.flatMap((bytes) =>
+        Effect.try({
+          try: () =>
+            new TextDecoder().decode(name.endsWith(PACKED) ? NodeZlib.gunzipSync(bytes) : bytes),
+          catch: (cause) => new DamagedFileError({ cause }),
+        }),
+      ),
       Effect.flatMap(decode),
       Effect.catch((error) =>
         Effect.logError("A CAD milestone cannot be read.", { name, error }).pipe(Effect.as(null)),
@@ -120,7 +154,9 @@ export const make = Effect.gen(function* () {
       }
       const stored = yield* readFile(folder, name);
       // `read` finds a milestone by its file's name, so a copy or a renamed file is none.
-      if (stored === null || !name.endsWith(`-${stored.milestone.milestoneId}.json`)) continue;
+      if (stored === null) continue;
+      if (!endingsOf(stored.milestone.milestoneId).some((ending) => name.endsWith(ending)))
+        continue;
       const canRestore = now !== null && isOfBase(stored, now);
       const {
         workingFeatures = [],
@@ -138,30 +174,60 @@ export const make = Effect.gen(function* () {
     return [...byName.values()];
   });
 
+  const nameOf = Effect.fn("Milestones.nameOf")(function* (
+    folder: string,
+    milestoneId: CadMilestoneId,
+  ) {
+    const endings = endingsOf(milestoneId);
+    return (yield* namesIn(folder)).find((name) => endings.some((ending) => name.endsWith(ending)));
+  });
+
   const read = Effect.fn("Milestones.read")(function* (
     folder: string,
     milestoneId: CadMilestoneId,
   ) {
-    const name = (yield* namesIn(folder)).find((one) => one.endsWith(`-${milestoneId}.json`));
+    const name = yield* nameOf(folder, milestoneId);
     return name === undefined ? null : yield* readFile(folder, name);
   });
 
   const add = Effect.fn("Milestones.add")(function* (
     folder: string,
     stored: Omit<StoredMilestone, "formatVersion">,
+    /** Packs the file, and then drops the oldest ones past this. Without it nothing is ever dropped. */
+    limit?: { readonly files: number; readonly bytes: number },
   ) {
     // Files that cannot be read keep their place.
     const taken = (yield* namesIn(folder)).map((name) => Number.parseInt(name, 10) || 0);
     const position = String(Math.max(0, ...taken) + 1).padStart(6, "0");
     const contents = yield* encode({ formatVersion: 1, ...stored });
-    yield* writeFileStringAtomically({
-      filePath: path.join(folder, `${position}-${stored.milestone.milestoneId}.json`),
-      contents,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-    );
+    const file = path.join(folder, `${position}-${stored.milestone.milestoneId}`);
+    if (limit === undefined)
+      return yield* writeFileStringAtomically({ filePath: `${file}.json`, contents }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+    yield* fs.makeDirectory(folder, { recursive: true });
+    yield* fs.writeFile(`${file}.new`, NodeZlib.gzipSync(contents));
+    yield* fs.rename(`${file}.new`, `${file}${PACKED}`);
+    let bytes = 0;
+    for (const [index, name] of (yield* namesIn(folder)).toReversed().entries()) {
+      const one = path.join(folder, name);
+      bytes += Number((yield* fs.stat(one)).size);
+      // The newest stays however large it is.
+      if (index > 0 && (index >= limit.files || bytes > limit.bytes)) yield* fs.remove(one);
+    }
   });
 
-  return { list, read, add };
+  const remove = Effect.fn("Milestones.remove")(function* (
+    folder: string,
+    milestoneId: CadMilestoneId,
+  ) {
+    const name = yield* nameOf(folder, milestoneId);
+    if (name === undefined) return;
+    // The next one can get its name.
+    known.delete(folder);
+    yield* fs.remove(path.join(folder, name));
+  });
+
+  return { list, read, add, remove };
 });

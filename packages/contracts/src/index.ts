@@ -42,6 +42,7 @@ export * from "./browserProfile.ts";
 export * from "./cadBatch.ts";
 export * from "./cadAssembly.ts";
 export * from "./cadPlacing.ts";
+export * from "./cadShapeCheck.ts";
 export * from "./cadDocument.ts";
 export * from "./cadLocalRebuild.ts";
 export * from "./cadMilestone.ts";

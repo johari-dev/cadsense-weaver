@@ -7,7 +7,9 @@ import {
   type CadLocalStop,
   CadRequestError,
   type CadMilestoneId,
+  type CadModelBase,
   type CadReadMilestoneInput,
+  type CadShapeCheck,
   type CadThreadInput,
   type OnshapeFeature,
   type OnshapeFeatureId,
@@ -33,6 +35,7 @@ import * as CadMirror from "../mirror/CadMirror.ts";
 import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
 import * as CadModels from "../models/CadModels.ts";
+import { cadModelPath } from "../models/modelPath.ts";
 import { looksIn, ownPartsIn } from "../models/partLooks.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
@@ -56,11 +59,28 @@ export class CadLocalRebuilds extends Context.Service<
     readonly rebuildMilestone: (
       input: CadReadMilestoneInput,
     ) => Effect.Effect<CadLocalResult, CadLocalError>;
+    /**
+     * Holds what Onshape built of a draft that was sent against what this computer builds of the very
+     * same one, whatever the draft is by now. Never fails, and ends within `COMPARE_TIMEOUT`.
+     */
+    readonly compareSent: (input: {
+      readonly threadId: ThreadId;
+      /** What the draft was made from when it was sent. */
+      readonly base: CadModelBase;
+      readonly draft: Pick<CadDraft, "workingFeatures" | "variableChanges" | "operations">;
+      /** Main had moved on from `base` by then, though with the same features in this Part Studio. */
+      readonly isOnNewerMain: boolean;
+      /** Onshape's shape of it. `partIds` are all that it lists, also those it may not have drawn. */
+      readonly onshape: { readonly modelId: string; readonly partIds: ReadonlyArray<string> };
+    }) => Effect.Effect<CadShapeCheck>;
   }
 >()("t3/cad/local/CadLocalRebuilds") {}
 
 /** Moving the mouse across the sidebar listens to each thread for a moment, and edits come in bursts. */
 const SETTLE_TIME = "400 millis";
+
+/** The user waits for it before they can merge. The preview mostly built it all already. */
+const COMPARE_TIMEOUT = "1 minute";
 
 type Features = ReadonlyArray<OnshapeFeature>;
 
@@ -247,6 +267,47 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     base.endedAt = last.featureId;
   });
 
+  /** Settles, once for each base, whether this computer builds it as Onshape does. */
+  const judgeBase = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    modelPath: string,
+    base: Base,
+  ) {
+    const { features, onshape } = base.request;
+    yield* fs.makeDirectory(folder, { recursive: true });
+    if (features.length === 0) {
+      // Nothing is built from no features, here as in Onshape. A part started here begins like this.
+      base.comparison = { result: onshape?.path === null ? "same" : "not-compared" };
+    }
+    if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
+  });
+
+  /** What to build of a draft, for a part whose base is known. */
+  const toBuild = (
+    threadId: ThreadId,
+    modelPath: string,
+    { mayFail, sketchText }: BaseRequest,
+    draft: CadDraft,
+  ): Omit<ToBuild, "looks"> => {
+    const inBase = wordlessReferences(draft.baseFeatures);
+    const inDraft = wordlessReferences(draft.workingFeatures);
+    const changed = changedIds(draft);
+    return {
+      threadId,
+      modelPath,
+      features: draft.workingFeatures,
+      variables: insertedVariables(draft),
+      mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
+      // The text says what the base referred to, which is wrong for a reference that was changed.
+      sketchText: sketchText && {
+        path: sketchText.path,
+        keys: [...inDraft].flatMap(([key, reference]) =>
+          isEdited(inBase.get(key), reference) ? [] : [key],
+        ),
+      },
+    };
+  };
+
   /** Builds `features`, and once more without the feature that ended the worker, if one did. */
   const build = Effect.fn("CadLocalRebuilds.build")(function* (input: ToBuild) {
     const { threadId, features, ...rest } = input;
@@ -296,17 +357,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     base: Base,
     draft: CadDraft,
   ) {
-    const { baseFeatures, workingFeatures, revision } = draft;
-    const { sketchText, onshape, mayFail } = base.request;
-    const inBase = wordlessReferences(baseFeatures);
-    const inDraft = wordlessReferences(workingFeatures);
-    const changed = changedIds(draft);
-    yield* fs.makeDirectory(folder, { recursive: true });
-    if (baseFeatures.length === 0) {
-      // Nothing is built from no features, here as in Onshape. A part started here begins like this.
-      base.comparison = { result: onshape?.path === null ? "same" : "not-compared" };
-    }
-    if (base.comparison === null && !base.isInVain) yield* compareBase(threadId, modelPath, base);
+    const { onshape, features: baseFeatures } = base.request;
+    yield* judgeBase(threadId, modelPath, base);
     // As Onshape had them at the last sync. Only their look would be missing, so nothing fails for it.
     const lastLooks =
       typeof onshape?.path === "string"
@@ -325,21 +377,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             ),
           )
         : [];
-    const built = yield* build({
-      threadId,
-      modelPath,
-      looks: [...lastLooks, ...(draft.partLooks ?? [])],
-      features: workingFeatures,
-      variables: insertedVariables(draft),
-      mayFail: mayFail.filter((featureId) => !changed.has(featureId)),
-      // The text says what the base referred to, which is wrong for a reference that was changed.
-      sketchText: sketchText && {
-        path: sketchText.path,
-        keys: [...inDraft].flatMap(([key, reference]) =>
-          isEdited(inBase.get(key), reference) ? [] : [key],
-        ),
-      },
-    });
+    const looks = [...lastLooks, ...(draft.partLooks ?? [])];
+    const built = yield* build({ ...toBuild(threadId, modelPath, base.request, draft), looks });
 
     if (isBuiltAsInBase(draft, built, base.endedAt)) {
       base.endedAt = undefined;
@@ -385,7 +424,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       ),
     );
     return {
-      draftRevision: revision,
+      draftRevision: draft.revision,
       features: built.features,
       stop,
       // Without a feature to blame, nothing that was built can be relied on.
@@ -574,7 +613,69 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     );
 
-  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone });
+  const notCompared = (
+    reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
+  ): CadShapeCheck => ({ _tag: "not-compared", reason });
+
+  const compareSent: CadLocalRebuilds["Service"]["compareSent"] = Effect.fn(
+    "CadLocalRebuilds.compareSent",
+  )(
+    function* ({ threadId, base: sentFrom, draft: sent, isOnNewerMain, onshape }) {
+      const now = yield* mirror.readDraft({ threadId });
+      const source = now.manifest?.source ?? null;
+      if (
+        source?.elementId !== sentFrom.elementId ||
+        source.microversionId !== sentFrom.microversionId
+      )
+        return notCompared("copy-changed");
+      // The new version can have other values in the Variable Studios, and nobody has read those.
+      if (isOnNewerMain && now.variableTables.some((table) => table.variableStudioReference))
+        return notCompared("newer-main");
+      const onshapePath = cadModelPath(path, stateDir, onshape.modelId);
+      const { parts } = yield* readModelHeader(onshapePath);
+      const drawn = new Set(parts.map(({ partId }) => partId));
+      // Without a list, nobody knows whether there are more.
+      if (onshape.partIds.length === 0 || onshape.partIds.some((partId) => !drawn.has(partId)))
+        return notCompared("no-shape");
+      const draft = { ...now, ...sent };
+      const entry = yield* entryOf(threadId);
+      const base = yield* baseOf(threadId, entry, draft, yield* models.shapesOf(threadId, source));
+      // Its own, because the live rebuild and a milestone write to theirs at any time.
+      const modelPath = `${entry.modelPath}.sent`;
+      yield* judgeBase(threadId, modelPath, base);
+      if (base.comparison?.result !== "same") return notCompared("not-built-here");
+      const { threadId: _, ...request } = toBuild(threadId, modelPath, base.request, draft);
+      const built = yield* builder.build({
+        ...request,
+        draft: threadId,
+        looks: [],
+        onshape: { path: onshapePath, asksWhere: true },
+      });
+      if (built.type === "ended")
+        return notCompared(built.reason === "out-of-time" ? "out-of-time" : "not-built-here");
+      const { comparison } = built;
+      if (comparison.result === "same") return { _tag: "same" as const };
+      return (
+        (comparison.result === "differs" && comparison.places) || notCompared("not-built-here")
+      );
+    },
+    Effect.timeoutOrElse({
+      duration: COMPARE_TIMEOUT,
+      orElse: () => Effect.succeed(notCompared("out-of-time")),
+    }),
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.catchCauseIf(
+      (cause) => !Cause.hasInterruptsOnly(cause),
+      (cause) =>
+        Effect.logWarning("Could not compare what Onshape built with the draft.", { cause }).pipe(
+          Effect.as(notCompared("not-built-here")),
+        ),
+    ),
+    // Only interruption is left, but its type still names the errors handled above.
+    Effect.orDie,
+  );
+
+  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent });
 });
 
 export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>

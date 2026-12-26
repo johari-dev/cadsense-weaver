@@ -512,7 +512,11 @@ export function tooMany(pick: string, things: readonly Entity[]): string {
  * merging can't rejoin) where one was, with just the edge's other piece going on from there. That's
  * only looked for in solids, unless in `surfaces` too.
  */
-export function seamCuts(oc: Oc, body: Entity, surfaces = false): ShapeSet<true> {
+export function seamCuts(
+  oc: Oc,
+  body: Pick<Entity, "shape" | "bodyType">,
+  surfaces = false,
+): ShapeSet<true> {
   const ends = new ShapeSet<{ real: Shape[]; seam: boolean }>(oc);
   const real = new ShapeSet<true>(oc);
   for (const edge of topology(oc, body.shape).edges) real.set(edge, true);
