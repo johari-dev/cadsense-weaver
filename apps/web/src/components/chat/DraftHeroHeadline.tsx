@@ -108,6 +108,15 @@ export function DraftHeroHeadline({
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
 
+  /** What the chat's CAD is called, which the question is about then. */
+  const cadName = useComposerDraftStore(({ getDraftSession }) => {
+    const cad = draftId ? getDraftSession(draftId)?.cad : undefined;
+    return cad?.isThere ? cad.name : null;
+  });
+  // A CAD that was opened by its link has a project of the same name.
+  const hasLineBelow =
+    cadName === null ? scratchWorkspaceRoot !== null : resolvedProjectTitle !== cadName;
+
   // The picker can change the draft's target while the no-project home is
   // still being opened; a stale continuation must not retarget it again. Picking
   // a project clears the pending request, and the draft session is compared
@@ -193,7 +202,13 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      {hasResolvedProject && !isScratchDraft ? (
+      {cadName !== null ? (
+        <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight text-balance wrap-anywhere sm:text-3xl">
+          <T>
+            What should change on <Var>{cadName}</Var>?
+          </T>
+        </h1>
+      ) : hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
           {projectSelector}
         </DraftHeroProjectHeading>
@@ -210,11 +225,11 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
+      {hasLineBelow ? (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
+          {cadName !== null || isScratchDraft ? projectSelector : orStartWithoutProject}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

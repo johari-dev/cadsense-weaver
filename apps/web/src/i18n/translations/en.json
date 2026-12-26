@@ -2814,7 +2814,6 @@
   "880f88aeff828c3d": "Unable to add thread",
   "e2255e49d1938b75": "This server does not support file attachments.",
   "986d460ef539bde2": "Expand composer",
-  "8c0b1d41a7ce30df": "Enable a provider in Settings",
   "409d88c5c6a1eabc": "Ask anything...",
   "c1f54d3646d691c0": "Searching workspace skills...",
   "162c2231ff3c1679": "Searching workspace files...",
@@ -2826,7 +2825,6 @@
   "f0974c4ebb196184": "Type your answer",
   "5ab6871c01dee1db": "Type your own answer, or leave this blank to use the selected option",
   "dda50387fe076103": "Choose a project above to start a thread",
-  "94722bcbd8fb621e": "Enable a provider in Settings to send a message",
   "aa043d5d3cbc027c": "Use suggested prompt",
   "6f4555929091e289": "Secure key",
   "c26bcadea290b1d5": ["Secure all (", ["count"], ")"],
@@ -2929,7 +2927,6 @@
   "cd358c393d027b01": "No skills found. Try / to browse provider commands.",
   "9b58ae686ab3c847": "No matching files or folders.",
   "c073826b4a985c97": "No matching command.",
-  "4d6e99a8f2d89906": "Open provider settings",
   "4a2910e1cc245da8": "No provider available",
   "aca49af80df5d1da": ["Permissions: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permissions: ", ["mode"]],
@@ -4339,7 +4336,6 @@
   "1b943196d2ee29f8": "Could not delete the temporary branch.",
   "d78d65583d67ebf9": "This link does not open an Onshape Part Studio or assembly.",
   "51d94ca8b76deed0": "Your Onshape account changed while the link was opening. Try again.",
-  "447b4ebad66d5b86": "Open another CAD in a new thread",
   "b2f7eb99ddad8e4d": "The CAD panel could not open",
   "5c4bd2589fc2c36b": ["Before “", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -8182,5 +8178,9 @@
   "52319068da5b6268": "Nothing can be added until this send is over.",
   "5ce624b5f7b1f649": "No preview of changes for this part",
   "c35722467ff7a304": "So you see the part without your changes.",
-  "5a1fe631be0350ce": "Your changes are kept. Sending them checks them in Onshape."
+  "5a1fe631be0350ce": "Your changes are kept. Sending them checks them in Onshape.",
+  "0af7f2aa07a7e954": "Set up an agent to send a message",
+  "795a33e189ecbd90": ["What should change on ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Open another CAD",
+  "156fb2cf39d219ca": "Open the link"
 }

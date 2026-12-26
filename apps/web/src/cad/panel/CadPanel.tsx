@@ -70,7 +70,7 @@ import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadRobot } from "./CadRobot";
-import { CadOpenAnother, useLinkFocus } from "./CadOpenAnother";
+import { CadOpenAnother } from "./CadOpenAnother";
 import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow, useShapesFolded } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
@@ -775,8 +775,6 @@ function ImportForm(props: {
   const { actions, url } = props;
   const gt = useGT();
   const errorId = useId();
-  const field = useRef<HTMLInputElement>(null);
-  useLinkFocus(props.threadRef, field, props.onChange);
   const busy = props.syncing || actions.pending !== null;
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
@@ -798,7 +796,6 @@ function ImportForm(props: {
         }}
       >
         <CadLinkField
-          ref={field}
           url={url}
           onChange={props.onChange}
           readOnly={busy}

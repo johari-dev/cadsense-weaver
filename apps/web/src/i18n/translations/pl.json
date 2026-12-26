@@ -3016,7 +3016,6 @@
   "880f88aeff828c3d": "Nie udało się dodać wątku",
   "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",
   "986d460ef539bde2": "Rozwiń kompozytor",
-  "8c0b1d41a7ce30df": "Włącz dostawcę w Ustawieniach",
   "409d88c5c6a1eabc": "Zapytaj o cokolwiek...",
   "c1f54d3646d691c0": "Przeszukiwanie umiejętności obszaru roboczego...",
   "162c2231ff3c1679": "Przeszukiwanie plików obszaru roboczego...",
@@ -3028,7 +3027,6 @@
   "f0974c4ebb196184": "Wpisz swoją odpowiedź",
   "5ab6871c01dee1db": "Wpisz własną odpowiedź albo zostaw puste, aby użyć wybranej opcji",
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
-  "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
   "6f4555929091e289": "Zabezpiecz klucz",
   "c26bcadea290b1d5": ["Zabezpiecz wszystkie (", ["count"], ")"],
@@ -3133,7 +3131,6 @@
   "cd358c393d027b01": "Nie znaleziono umiejętności. Wpisz /, aby przeglądać polecenia dostawcy.",
   "9b58ae686ab3c847": "Brak pasujących plików lub folderów.",
   "c073826b4a985c97": "Brak pasującego polecenia.",
-  "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
   "aca49af80df5d1da": ["Uprawnienia: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Uprawnienia: ", ["mode"]],
@@ -4642,7 +4639,6 @@
   "1b943196d2ee29f8": "Nie udało się usunąć tymczasowej gałęzi.",
   "d78d65583d67ebf9": "Ten link nie otwiera ani Part Studio, ani złożenia Onshape.",
   "51d94ca8b76deed0": "Twoje konto Onshape zmieniło się podczas otwierania linku. Spróbuj ponownie.",
-  "447b4ebad66d5b86": "Otwórz inny CAD w nowym wątku",
   "b2f7eb99ddad8e4d": "Nie udało się otworzyć panelu CAD",
   "5c4bd2589fc2c36b": ["Przed „", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -8722,5 +8718,9 @@
   "52319068da5b6268": "Nic nie można dodać, dopóki to wysyłanie się nie skończy.",
   "5ce624b5f7b1f649": "Brak podglądu zmian dla tej części",
   "c35722467ff7a304": "Dlatego widzisz część bez swoich zmian.",
-  "5a1fe631be0350ce": "Twoje zmiany są zachowane. Po wysłaniu zostaną sprawdzone w Onshape."
+  "5a1fe631be0350ce": "Twoje zmiany są zachowane. Po wysłaniu zostaną sprawdzone w Onshape.",
+  "0af7f2aa07a7e954": "Skonfiguruj agenta, aby wysłać wiadomość",
+  "795a33e189ecbd90": ["Co zmienić w ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Otwórz inny CAD",
+  "156fb2cf39d219ca": "Otwórz link"
 }

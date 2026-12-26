@@ -2828,7 +2828,6 @@
   "880f88aeff828c3d": "Det gick inte att lägga till tråden",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
   "986d460ef539bde2": "Expandera inmatningsfältet",
-  "8c0b1d41a7ce30df": "Aktivera en leverantör i Inställningar",
   "409d88c5c6a1eabc": "Fråga vad som helst...",
   "c1f54d3646d691c0": "Söker färdigheter i arbetsytan...",
   "162c2231ff3c1679": "Söker filer i arbetsytan...",
@@ -2840,7 +2839,6 @@
   "f0974c4ebb196184": "Skriv ditt svar",
   "5ab6871c01dee1db": "Skriv ditt eget svar eller lämna tomt för att använda det valda alternativet",
   "dda50387fe076103": "Välj ett projekt ovan för att starta en tråd",
-  "94722bcbd8fb621e": "Aktivera en leverantör i Inställningar för att skicka ett meddelande",
   "aa043d5d3cbc027c": "Använd föreslagen prompt",
   "6f4555929091e289": "Skydda nyckel",
   "c26bcadea290b1d5": ["Skydda alla (", ["count"], ")"],
@@ -2943,7 +2941,6 @@
   "cd358c393d027b01": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
   "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
   "c073826b4a985c97": "Inget matchande kommando.",
-  "4d6e99a8f2d89906": "Öppna leverantörsinställningar",
   "4a2910e1cc245da8": "Ingen leverantör tillgänglig",
   "aca49af80df5d1da": ["Behörigheter: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Behörigheter: ", ["mode"]],
@@ -4380,7 +4377,6 @@
   "1b943196d2ee29f8": "Det gick inte att ta bort den tillfälliga grenen.",
   "d78d65583d67ebf9": "Den här länken öppnar varken en Part Studio eller en sammanställning i Onshape.",
   "51d94ca8b76deed0": "Ditt Onshape-konto ändrades medan länken öppnades. Försök igen.",
-  "447b4ebad66d5b86": "Öppna en annan CAD i en ny tråd",
   "b2f7eb99ddad8e4d": "CAD-panelen kunde inte öppnas",
   "5c4bd2589fc2c36b": ["Före ”", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -8245,5 +8241,9 @@
   "52319068da5b6268": "Inget kan läggas till förrän den här sändningen är klar.",
   "5ce624b5f7b1f649": "Ingen förhandsvisning av ändringar för den här delen",
   "c35722467ff7a304": "Därför ser du delen utan dina ändringar.",
-  "5a1fe631be0350ce": "Dina ändringar finns kvar. När du skickar dem kontrolleras de i Onshape."
+  "5a1fe631be0350ce": "Dina ändringar finns kvar. När du skickar dem kontrolleras de i Onshape.",
+  "0af7f2aa07a7e954": "Konfigurera en agent för att skicka ett meddelande",
+  "795a33e189ecbd90": ["Vad ska ändras på ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Öppna en annan CAD",
+  "156fb2cf39d219ca": "Öppna länken"
 }

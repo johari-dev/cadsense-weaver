@@ -78,6 +78,7 @@ import {
 import { isStepInPanel } from "../panelKeys";
 import { __forgetKeptViews } from "./robotOrPart";
 import { AskAgent } from "./CadBatchCard";
+import { startSlots } from "../start/startSlots";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 // The failures (R5.1 to R5.11) are in the lane's list for the panel.
@@ -275,6 +276,9 @@ async function openRobot(
   const { viewer, asked, click, turn, settle } = makeViewer();
   const shipped = { ...cadPanelSlots };
   stack.defer(() => void Object.assign(cadPanelSlots, shipped));
+  const offered = startSlots.isOffered;
+  startSlots.isOffered = true;
+  stack.defer(() => void (startSlots.isOffered = offered));
   Object.assign(cadPanelSlots, {
     Robot: ({ revision, children }: CadRobotSlotProps) => {
       if (asked.models.at(-1) !== revision) asked.models.push(revision);
@@ -1245,7 +1249,7 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   const back = button("Back to Practice robot");
   const changes = button("3 changes");
   const send = button(/^Send to Onshape/);
-  const another = button("Open another CAD in a new thread");
+  const another = button("Open another CAD");
   for (const control of [back, another, changes, send]) {
     await expect.element(control).toBeInViewport({ ratio: 1 });
     await vi.waitFor(() =>
@@ -2522,7 +2526,7 @@ it("keeps the send and the parts list usable in a narrow touch panel", async ({
     badge(2),
     button("Show the assembly"),
     send,
-    button("Open another CAD in a new thread"),
+    button("Open another CAD"),
   ]) {
     await expect.element(control).toBeInViewport({ ratio: 1 });
     await vi.waitFor(() =>
