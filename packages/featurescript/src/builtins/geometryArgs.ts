@@ -8,9 +8,10 @@ import {
   wholes,
   type QueryEnv,
 } from "../geometry/Query.ts";
-import { flatNormal, type Entity } from "../geometry/Model.ts";
+import { flatNormal, type Entity, type EntityAttribute } from "../geometry/Model.ts";
 import type { Vec2, Vec3 } from "../geometry/Sketch.ts";
 import type { Oc } from "../geometry/occt.ts";
+import { UNKNOWN_WAY } from "../runtime/Errors.ts";
 import type { BuiltinCall } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
@@ -54,6 +55,10 @@ export const normalized = (v: Vec3): Vec3 => {
   const length = Math.hypot(...v);
   return [v[0] / length, v[1] / length, v[2] / length];
 };
+
+/** An attribute's value, unless it isn't known which it has in Onshape. */
+export const readAttribute = (call: BuiltinCall, { value, unsure }: EntityAttribute): FsValue =>
+  unsure ? call.unsupported(UNKNOWN_WAY) : value;
 
 /** A `Query` that names one entity. */
 export const transient = (call: BuiltinCall, entity: Entity) =>

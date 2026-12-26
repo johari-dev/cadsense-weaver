@@ -31,7 +31,7 @@ import {
 } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
-import { equals, FsMap, untag, type FsValue } from "../runtime/Value.ts";
+import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import { map } from "./args.ts";
 import { properties } from "./edges.ts";
 import { distance, reach, wholes } from "../geometry/Query.ts";
@@ -56,6 +56,7 @@ import {
   kernel,
   magnitude,
   normalized,
+  readAttribute,
   resolve,
   resolveFirst,
   transient,
@@ -63,7 +64,7 @@ import {
 } from "./geometryArgs.ts";
 import { toTrsf } from "./operations.ts";
 import { profilesOf, sweptOrigins } from "./profiles.ts";
-import { regenError, stdPlane } from "./std.ts";
+import { regenError, stdPlane, stdType } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
 // ------------------------------------------------------------------ attributes and properties
@@ -604,6 +605,14 @@ export const GEOMETRY_BUILTINS = {
     if (entities.length === 0) return call.fail("setAttribute: entities resolve to nothing.");
     const name = untag(definition.getField("name"));
     const attribute = definition.getField("attribute");
+    // Its axis is the kernel's, either way along the hole.
+    const isThread =
+      attribute instanceof FsTagged &&
+      attribute.tag === stdType(call, "cosmeticThreadUtils.fs", "CosmeticThreadData");
+    const note = {
+      value: attribute,
+      ...(model.exact && isThread ? { unsure: true as const } : {}),
+    };
     model.geometry = updateEntities(
       model.geometry,
       entities.map((entity) => entity.id),
@@ -613,14 +622,14 @@ export const GEOMETRY_BUILTINS = {
           typeof name === "string"
             ? [
                 ...entity.attributes.filter((existing) => existing.name !== name),
-                ...(attribute === undefined ? [] : [{ name, value: attribute }]),
+                ...(attribute === undefined ? [] : [{ name, ...note }]),
               ]
             : [
                 ...entity.attributes.filter(
                   (existing) =>
                     existing.name !== null || !sameAttributeType(existing.value, attribute),
                 ),
-                { name: null, value: attribute },
+                { name: null, ...note },
               ],
       }),
     );
@@ -631,7 +640,7 @@ export const GEOMETRY_BUILTINS = {
     const definition = map(call, value, "definition");
     return uniqueValues(
       selectAttributes(resolve(call, model, oc, definition.getField("entities")), definition).map(
-        (attribute) => attribute.value,
+        (attribute) => readAttribute(call, attribute),
       ),
     );
   },
@@ -640,14 +649,15 @@ export const GEOMETRY_BUILTINS = {
     const definition = map(call, value, "definition");
     const entity = resolve(call, model, oc, definition.getField("entity"))[0];
     const name = untag(definition.getField("name"));
-    return entity?.attributes.find((attribute) => attribute.name === name)?.value;
+    const found = entity?.attributes.find((attribute) => attribute.name === name);
+    return found && readAttribute(call, found);
   },
   getAllAttributes: ([ctx, value], call) => {
     const { model, oc } = kernel(call, ctx);
     const entity = resolve(call, model, oc, map(call, value, "definition").getField("entity"))[0];
     return FsMap.fromEntries(
       (entity?.attributes ?? []).flatMap((attribute) =>
-        attribute.name === null ? [] : [[attribute.name, attribute.value] as const],
+        attribute.name === null ? [] : [[attribute.name, readAttribute(call, attribute)] as const],
       ),
     );
   },

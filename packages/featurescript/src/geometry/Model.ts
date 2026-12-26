@@ -19,6 +19,8 @@ import {
 export interface EntityAttribute {
   readonly name: string | null;
   readonly value: FsValue;
+  /** Its value hangs on which way Onshape runs an edge, so nothing may go by it (`checkWays`). */
+  readonly unsure?: true;
 }
 
 export type EntityType = "BODY" | "FACE" | "EDGE" | "VERTEX";

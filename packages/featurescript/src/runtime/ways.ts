@@ -86,7 +86,10 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
     mass ** root,
     ...xyz(center),
     // How it's spread around its center tells it from its mirror image.
-    ...AXES.map((axis) => props.RadiusOfGyration(new oc.gp_Ax1(center, new oc.gp_Dir(...axis)))),
+    // Around itself a line's is the root of a rounding error, which may be below zero.
+    ...AXES.map(
+      (axis) => props.RadiusOfGyration(new oc.gp_Ax1(center, new oc.gp_Dir(...axis))) || 0,
+    ),
   ];
   if (type !== "FACE" || bodyType === "SOLID") return numbers;
   // A surface or plane has a side of its own, and a plane its x.
@@ -108,11 +111,14 @@ interface Same {
   readonly turned: readonly string[];
   /** Mate connectors, body and point, that pointed another way, and how. */
   readonly frames: ReadonlyMap<string, Pick<Frame, "xAxis" | "zAxis">>;
+  /** Which attributes of an entity had another value. */
+  readonly notes: ReadonlyMap<string, readonly number[]>;
 }
 
 /**
  * Whether two runs of a feature from `before` came out the same, null if not: the shapes and names of
- * what it made or changed, what each came from, and the variables it set.
+ * what it made or changed, what each came from, and the variables it set. Not an attribute's value:
+ * it's no shape, and is kept from being read instead.
  */
 export function sameResult(
   oc: Oc,
@@ -143,6 +149,7 @@ export function sameResult(
   const [a, b] = [changes(one), changes(other)];
   if (a.gone !== b.gone || a.named.size !== b.named.size) return null;
   const turned: string[] = [];
+  const notes = new Map<string, readonly number[]>();
   const frames = new Map<string, Pick<Frame, "xAxis" | "zAxis">>();
   for (const [name, mine] of a.named) {
     const theirs = [...(b.named.get(name) ?? [])];
@@ -152,7 +159,11 @@ export function sameResult(
         numbers.every((n, i) => Math.abs(n - found[i]!) < SAME),
       );
       const [match] = at < 0 ? [] : theirs.splice(at, 1);
-      if (!match || !sameNotes(entity, match.entity)) return null;
+      if (!match || !sameNames(entity, match.entity)) return null;
+      const differing = entity.attributes.flatMap(({ value }, i) =>
+        sameValue(value, match.entity.attributes[i]!.value) ? [] : [i],
+      );
+      if (differing.length) notes.set(entity.id, differing);
       const [mineAt, theirsAt] = [entity.frame, match.entity.frame];
       if (mineAt && theirsAt) {
         const isMoved = (axis: "xAxis" | "zAxis") =>
@@ -169,15 +180,12 @@ export function sameResult(
       if (p!.some((c, i) => Math.abs(c - q![i]!) > SAME)) turned.push(entity.id);
     }
   }
-  return { turned, frames };
+  return { turned, frames, notes };
 }
 
-/** Whether two entities have the same attributes, and the same properties like a name or color. */
-const sameNotes = (one: Entity, other: Entity) =>
+/** Whether two entities have attributes of the same names, and the same properties like a color. */
+const sameNames = (one: Entity, other: Entity) =>
   one.attributes.length === other.attributes.length &&
-  one.attributes.every(
-    ({ name, value }, i) =>
-      name === other.attributes[i]!.name && sameValue(value, other.attributes[i]!.value),
-  ) &&
+  one.attributes.every(({ name }, i) => name === other.attributes[i]!.name) &&
   one.properties.size === other.properties.size &&
   [...one.properties].every(([key, value]) => sameValue(value, other.properties.get(key)));

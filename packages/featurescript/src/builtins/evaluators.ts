@@ -98,6 +98,13 @@ function edgeTangent(oc: Oc, edge: Shape, t: number): { point: Vec3; direction: 
   return walk.at(walk.parameter(t, false));
 }
 
+/** Whether a std file's own code called the evaluator now running. */
+const isAskedBy = (call: BuiltinCall, file: string) =>
+  call.interpreter
+    .frames(call.module.path, call.span)
+    .find((frame) => !frame.file.endsWith("/evaluate.fs"))
+    ?.file.endsWith(`/${file}`) === true;
+
 /**
  * How std's edge evaluators walk `edge`: in its default orientation (the one `evEdgeTangentLine`
  * uses), or, given `face`, the way that keeps the face on the left looking down its outward normal.
@@ -110,11 +117,7 @@ function edgeWalk(
 ): EdgeWalk {
   if (!face) {
     // A fillet's or chamfer's handle on the screen only wants the middle, which either way has.
-    const caller = call.interpreter
-      .frames(call.module.path, call.span)
-      .find(({ file }) => !file.endsWith("/evaluate.fs"));
-    const isHandle = caller?.file.endsWith("/edgeBlendCommon.fs") === true;
-    const shape = isHandle ? edge.shape : input.model.oriented(edge);
+    const shape = isAskedBy(call, "edgeBlendCommon.fs") ? edge.shape : input.model.oriented(edge);
     return new EdgeWalk(input.oc, shape, reversed(shape), call.unsupported);
   }
   const inFace = reversedInFace(input.oc, face.shape, edge.shape);
@@ -1023,7 +1026,11 @@ export const EVALUATOR_BUILTINS = {
     if (kind === "Cylinder") {
       const cylinder = surface.Cylinder();
       const position = cylinder.Position();
-      const axis = roundAxis(call, input.oc, input.model, face, xyz(position.Direction()));
+      // Hole only notes it for a drawing's threads, and `setAttribute` keeps that from being read.
+      const direction = xyz(position.Direction());
+      const axis = isAskedBy(call, "hole.fs")
+        ? direction
+        : roundAxis(call, input.oc, input.model, face, direction);
       return stdTagged(call, "surfaceGeometry.fs", "Cylinder", [
         [
           "coordSystem",

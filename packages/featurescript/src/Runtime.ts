@@ -14,7 +14,7 @@ import {
   type SketchReferences,
 } from "./replay/FeatureList.ts";
 import { dialogOf, type Dialog } from "./replay/SinglePicks.ts";
-import { FsFault, FsThrow, type FsFrame } from "./runtime/Errors.ts";
+import { FsFault, FsThrow, UNKNOWN_WAY, type FsFrame } from "./runtime/Errors.ts";
 import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
 import { ModuleLoader, STD_PREFIX, type ModuleInstance } from "./runtime/Modules.ts";
@@ -376,11 +376,7 @@ export class FeatureScriptRuntime {
       this.interpreter.notices.length,
     ];
     const stop = (): never => {
-      throw new FsFault(
-        "unsupported-builtin",
-        "Which way Onshape takes an edge or axis this feature goes by isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.",
-        [],
-      );
+      throw new FsFault("unsupported-builtin", UNKNOWN_WAY, []);
     };
     const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
     /** What it comes to with some of them turned round; null when that's something else. */
@@ -410,6 +406,12 @@ export class FeatureScriptRuntime {
       model.geometry = updateEntities(model.geometry, [...same.frames.keys()], (entity) => ({
         ...entity,
         frame: { ...entity.frame!, other: same.frames.get(entity.id)! },
+      }));
+      model.geometry = updateEntities(model.geometry, [...same.notes.keys()], (entity) => ({
+        ...entity,
+        attributes: entity.attributes.map((attribute, i) =>
+          same.notes.get(entity.id)!.includes(i) ? { ...attribute, unsure: true } : attribute,
+        ),
       }));
     }
     if (!turned) stop();

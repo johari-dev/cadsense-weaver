@@ -8,6 +8,7 @@ import {
   properties,
 } from "../builtins/edges.ts";
 import { creatorOf, hasRun, lineageOf, type Lineage } from "../runtime/ModelContext.ts";
+import { UNKNOWN_WAY } from "../runtime/Errors.ts";
 import {
   equals,
   formatValue,
@@ -1012,16 +1013,17 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       const pattern = map.getField("attributePattern");
       const candidates = map.getField("subquery") === undefined ? all(() => true) : sub();
       return candidates.filter((entity) =>
-        entity.attributes.some((attribute) =>
-          name !== null
-            ? attribute.name === name &&
-              (!map.has("valueToMatchExactly") || equals(attribute.value, exact)) &&
-              (pattern === undefined || matchesPattern(attribute.value, pattern))
-            : attribute.name === null &&
-              pattern !== undefined &&
-              sameKind(attribute.value, pattern) &&
-              matchesPattern(attribute.value, pattern),
-        ),
+        entity.attributes.some((attribute) => {
+          if (attribute.name !== name) return false;
+          const byValue = pattern !== undefined || map.has("valueToMatchExactly");
+          if (attribute.unsure && byValue) return env.unsupported(UNKNOWN_WAY);
+          return name !== null
+            ? (!map.has("valueToMatchExactly") || equals(attribute.value, exact)) &&
+                (pattern === undefined || matchesPattern(attribute.value, pattern))
+            : pattern !== undefined &&
+                sameKind(attribute.value, pattern) &&
+                matchesPattern(attribute.value, pattern);
+        }),
       );
     }
     case "LARGEST":

@@ -47,3 +47,7 @@ export class FsFault extends Error {
     this.fsStack = fsStack;
   }
 }
+
+/** Why a feature stops at an edge of a part that Onshape's kernel could run either way. */
+export const UNKNOWN_WAY =
+  "Which way Onshape takes an edge or axis this feature goes by isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.";

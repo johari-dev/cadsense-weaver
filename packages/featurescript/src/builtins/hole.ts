@@ -30,6 +30,7 @@ import {
   kernel,
   magnitude,
   normalized,
+  readAttribute,
   resolve,
   resolveFirst,
   vector,
@@ -743,7 +744,7 @@ export const HOLE_BUILTINS = {
             attribute.value instanceof FsTagged &&
             attribute.value.tag === holeAttribute,
         )
-        .map((attribute) => attribute.value),
+        .map((attribute) => readAttribute(call, attribute)),
     );
     return found.filter((v, i) => found.findIndex((other) => equals(other, v)) === i);
   },
