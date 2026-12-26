@@ -462,6 +462,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
     };
     const stopObserving = observeResize(host, () => {
       clearTimeout(resizeTimer);
+      hasNewSize = false;
       resizeTimer = setTimeout(() => {
         hasNewSize = true;
         followSize();

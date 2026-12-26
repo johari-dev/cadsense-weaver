@@ -2942,6 +2942,16 @@ it("W10 W12 fits a part that has grown while the canvas was made narrower", asyn
   expect(isWithin(viewer, 200, pair(0.05))).toBe(true);
 });
 
+it("W14 leaves the view alone when an equal version comes while the canvas is being resized", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  const before = await restingCamera(viewer);
+  await viewer.load("equal", cubes(pair(0.025)));
+  await narrow(opened, 200);
+  await viewer.show("equal", "in-view");
+  expect(await restingCamera(viewer)).toEqual(before);
+});
+
 it("W13 leaves a zoom alone that came after the new size", async () => {
   using opened = await openCubes(pair(0.01));
   const { viewer } = opened;

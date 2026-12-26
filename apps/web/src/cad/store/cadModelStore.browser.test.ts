@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+import { fakeTimers } from "../../../test/render";
 import {
   type CadCamera,
   type CadKeptCamera,
@@ -595,25 +596,44 @@ it("W1 W3 W8 tells the viewer once that the panel has kept its size, and saves w
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(7) });
 });
 
-it("W11 tells it once the next version is there, if the panel kept its size just before", async () => {
+it("W11 W15 tells it once the next version is there, if the panel kept its size just before", async () => {
   await using app = await setUp();
   app.models.set("a", "red").set("a:batch", "green");
   app.open("a");
   await app.until("live");
   await app.saved();
+  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const resizeTo = async (width: string) => {
+    app.host.style.width = width;
+    // Observers report within the frame after the one that lays it out.
+    await frame();
+    await frame();
+  };
+  const keepSize = () => vi.advanceTimersByTime(400);
+  const { sizesKept } = app.fake;
   // Drawn, but the viewer has not said so yet.
-  const answer = app.fake.holdAnswers();
+  const answerBatch = app.fake.holdAnswers();
   app.show(batch);
   await app.fake.drew("green");
-  const { sizesKept } = app.fake;
-  app.host.style.width = "150px";
-  // Longer than the panel waits. That nothing happens has no event to wait for.
-  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests
-  await new Promise((resolve) => setTimeout(resolve, 400));
+  await resizeTo("150px");
+  keepSize();
   expect(app.fake.sizesKept).toBe(sizesKept);
-  answer();
+  answerBatch();
   await app.until("live");
   expect(app.fake.sizesKept).toBe(sizesKept + 1);
+
+  // Now it is being moved again when that version is there.
+  const answerOwn = app.fake.holdAnswers();
+  app.show(synced);
+  await app.fake.drew("red");
+  await resizeTo("120px");
+  keepSize();
+  await resizeTo("100px");
+  answerOwn();
+  await app.until("live");
+  expect(app.fake.sizesKept).toBe(sizesKept + 1);
+  keepSize();
+  expect(app.fake.sizesKept).toBe(sizesKept + 2);
 });
 
 it("switches between a thread's own model and its batch's in place", async () => {

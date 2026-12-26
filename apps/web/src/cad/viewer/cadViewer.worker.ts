@@ -336,8 +336,9 @@ function judgeSize() {
 function hasOutgrownView() {
   if (!shown || !grewFrom) return false;
   const camera = goal ?? shown.camera;
-  // The canvas can have been made smaller since the view was last judged.
-  return isInView(grewFrom, camera, keptSize ?? size) && !isInView(cornersOf(shown), camera);
+  // Both at the size that the view was last judged at. What a new size alone cuts off is for `judgeSize`.
+  const at = resized?.from ?? keptSize ?? size;
+  return isInView(grewFrom, camera, at) && !isInView(cornersOf(shown), camera, at);
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
