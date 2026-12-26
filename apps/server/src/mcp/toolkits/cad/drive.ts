@@ -19,7 +19,7 @@ const shared = {
 const ReadDrive = Tool.make("cad_read_drive", {
   ...shared,
   description:
-    "Read this robot's local drive study and revision. Read again after a context change. The latest proposal is unconfirmed. Keep it separate from what the user confirmed. If stale, inspect the robot again.",
+    "Read this robot's local drive study and revision. Read again after a context change. Review refers to the latest proposal or, without one, the last user confirmation. Reinspect the listed groups on the current robot. Only the user can confirm new claims.",
 })
   .annotate(Tool.Title, "Read the drive study")
   .annotate(Tool.Readonly, true)
@@ -31,7 +31,7 @@ const ProposeDrive = Tool.make("cad_propose_drive", {
   ...shared,
   dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
   description:
-    "Save or correct a complete proposal for what drives the synced robot. Inspect cad_read_robot and cad_view_robot first. Name moving groups and connect each to its input. Ratios are output per input. Use absolute slide travel and shaft rotation with carriers held still. Omit unknown fields and list gaps in omissions. This never confirms a claim or edits CAD. Report guesses as guesses.",
+    "Save or correct a complete proposal for what drives the open robot, including locally placed parts. Inspect cad_read_robot and cad_view_robot first. Name moving groups and connect each to its input. Ratios are output per input. Use absolute slide travel and shaft rotation with carriers held still. Omit unknown fields and list gaps in omissions. This never confirms a claim or edits CAD. Report guesses as guesses.",
   parameters: Schema.Struct({
     revision: Schema.String.annotate({ description: "From cad_read_drive." }),
     proposal: Proposal,

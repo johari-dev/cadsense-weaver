@@ -4,6 +4,8 @@ import { expect, it } from "@effect/vitest";
 import {
   type CadAssembly,
   type CadAssemblyStatus,
+  OnshapeFeature,
+  OnshapeVersionId,
   EnvironmentId,
   OnshapeDocumentId,
   OnshapeElementId,
@@ -12,6 +14,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -19,11 +22,21 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as AssetSigner from "../../assets/AssetSigner.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
 import * as CadAssemblies from "../assembly/CadAssemblies.ts";
+import bracket from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
+import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as CadPlacedParts from "../assembly/CadPlacedParts.ts";
+import * as CadPlacedDrawing from "../assembly/CadPlacedDrawing.ts";
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
+import * as CadMirror from "../mirror/CadMirror.ts";
+import * as CadModels from "../models/CadModels.ts";
 import * as CadDrives from "./CadDrives.ts";
 import { Study } from "./study.ts";
 
@@ -50,6 +63,14 @@ const assembly: CadAssembly = {
     transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     shape: { source: 0, partId: key },
   })),
+};
+const moved = [...assembly.pieces[0]!.transform!];
+moved[12] = 0.1;
+const movedShaft = {
+  ...assembly,
+  pieces: assembly.pieces.map((part) =>
+    part.path[0] === "a" ? { ...part, transform: moved } : part,
+  ),
 };
 const source = { kind: "assumption", detail: "Routing from the side view" };
 const motor = { key: "input", kind: "motor", pieces: ["motor"], source };
@@ -99,51 +120,82 @@ const decodeStudy = Schema.decodeUnknownEffect(Study);
 const read = (args?: Record<string, unknown>, threadId = mine) =>
   call(args, threadId).pipe(Effect.flatMap((result) => decodeStudy(result.structuredContent)));
 
-const setup = () => {
-  const world = { revision: 1, missing: [] as string[], onRead: () => {} };
+const setup = Effect.gen(function* () {
+  const draft = yield* importParts(new Map([[mine, []]]));
+  const world = {
+    revision: 1,
+    missing: [] as string[],
+    onRead: () => {},
+    assembly,
+    tab: ref.microversionId as OnshapeMicroversionId | null,
+    model: "first",
+    drawn: [] as string[],
+  };
   const unused = () => Effect.die("Only local reads are allowed");
   const robot = Layer.succeed(CadAssemblies.CadAssemblies)({
     open: unused,
     sync: unused,
-    readFrom: unused,
+    readFrom: () =>
+      Effect.succeed({
+        ref: world.assembly.ref,
+        askedAt: "2026-01-01T00:00:00.000Z",
+        tabs: new Map([[ref.elementId, world.tab]]),
+      }),
     learnTabVersions: unused,
-    drawWith: unused,
+    drawWith: ({ extra }) =>
+      Effect.sync(() => {
+        world.drawn = extra.pieces.map(({ path }) => path[0]!);
+      }),
     readModel: unused,
-    shapeOf: unused,
+    shapeOf: () => Effect.succeed(world.model),
     loadShape: unused,
     read: () =>
       Effect.sync(() => {
         world.onRead();
-        return { assembly, revision: world.revision };
+        return { assembly: world.assembly, revision: world.revision };
       }),
     status: () =>
       Stream.sync((): CadAssemblyStatus => ({
-        ref,
+        ref: world.assembly.ref,
         name: "Bench",
         revision: world.revision,
         url: "local",
         syncedAt: "2026-01-01T00:00:00.000Z",
-        shapes: ["ready"],
+        shapes: world.assembly.sources.map(() => "ready"),
         isDrawingBroken: false,
         isLoading: false,
         stoppedBy: null,
-        robot: {
-          revision: world.revision,
-          modelId: "bench",
-          isWhole: true,
-          placed: [],
-          missing: world.missing,
-        },
+        robot:
+          !world.assembly.pieces.length && !world.drawn.length
+            ? null
+            : {
+                revision: world.revision,
+                modelId: "bench",
+                isWhole: true,
+                placed: world.drawn.map((placedId) => ({
+                  placedId,
+                  own: assembly.pieces[0]!.transform!,
+                })),
+                missing: world.missing,
+              },
       })),
   });
   const app = McpHttpServer.layerCadDriveToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(CadDrives.layer),
+    Layer.provide(CadPlacedDrawing.layer),
+    Layer.provideMerge(CadPlacedParts.layer),
     Layer.provide(robot),
+    Layer.provide(CadLocalRebuilds.layer),
+    Layer.provide(Layer.succeed(CadMirror.CadMirror)(draft.mirror)),
+    Layer.provide(CadModels.layer),
+    Layer.provide(AssetSigner.layer),
+    Layer.provide(ServerSecretStore.layer),
+    Layer.provide(SqlitePersistence.layerMemory),
     Layer.provide(liveThreadsLayer),
   );
-  return { world, start: Layer.build(Layer.fresh(app)) };
-};
+  return { world, draft, start: Layer.build(Layer.fresh(app)) };
+});
 const base = ServerConfig.layerTest(process.cwd(), { prefix: "cad-drive-" }).pipe(
   Layer.provideMerge(NodeServices.layer),
   Layer.provideMerge(NodeCrypto.layer),
@@ -151,7 +203,7 @@ const base = ServerConfig.layerTest(process.cwd(), { prefix: "cad-drive-" }).pip
 
 it.effect("keeps confirmation separate from a corrected proposal even after restart", () =>
   Effect.gen(function* () {
-    const { start, world } = setup();
+    const { start, world } = yield* setup;
     const app = yield* start;
     const empty = yield* read().pipe(Effect.provide(app));
     expect(empty.state).toBe("empty");
@@ -182,16 +234,16 @@ it.effect("keeps confirmation separate from a corrected proposal even after rest
       ...proposal,
       groups: [motor, { ...shaft, drive: { ...shaft.drive, kind: "open_belt" } }],
     };
-    // A proposal made with one shape missing stays in history when the full drawing returns.
-    world.missing = ["b"];
+    // A proposal made with a moved shaft stays in history when the shaft returns.
+    world.assembly = movedShaft;
     const partial = yield* read().pipe(Effect.provide(restarted));
     yield* read({ revision: partial.revision, proposal: corrected }).pipe(
       Effect.provide(restarted),
     );
-    world.missing = [];
+    world.assembly = assembly;
     const restored = yield* read().pipe(Effect.provide(restarted));
     expect(restored).toMatchObject({
-      state: "confirmed",
+      state: "stale",
       confirmed: proposal,
       proposal: null,
       history: { proposal: corrected, confirmed: null },
@@ -207,6 +259,7 @@ it.effect("keeps confirmation separate from a corrected proposal even after rest
     expect(changed.confirmed).toEqual(proposal);
     expect(changed.proposal).toEqual(corrected);
     world.revision++;
+    world.model = "new";
     const stale = yield* read().pipe(Effect.provide(restarted));
     expect(stale).toMatchObject({ state: "stale", proposal: null, confirmed: null });
     expect(
@@ -230,7 +283,7 @@ it.effect(
   "rejects bad references and contradictory paths, and never overwrites unreadable work",
   () =>
     Effect.gen(function* () {
-      const { start, world } = setup();
+      const { start, world } = yield* setup;
       const app = yield* start;
       const { revision } = yield* read().pipe(Effect.provide(app));
       for (const invalid of [
@@ -285,4 +338,164 @@ it.effect(
       ).toBe(true);
       expect(yield* fs.readFileString(file)).toBe("{");
     }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect("preserves only supported claims after a sync, drive edit or carrier move", () =>
+  Effect.gen(function* () {
+    const { world, start } = yield* setup;
+    const app = yield* start;
+    const drives = Context.get(app, CadDrives.CadDrives);
+    const inspect = (args?: Record<string, unknown>) => read(args).pipe(Effect.provide(app));
+    const carried = { key: "tip", kind: "shaft", pieces: ["b"], source, carriedBy: "roller" };
+    const full = { ...proposal, groups: [motor, shaft, carried] };
+    const saved = yield* inspect({ revision: (yield* inspect()).revision, proposal: full });
+    const accepted = yield* drives.accept({ threadId: mine, revision: saved.revision });
+    const newer = OnshapeMicroversionId.make(id("e"));
+    world.revision++;
+    world.assembly = {
+      ...assembly,
+      ref: { ...ref, microversionId: newer },
+      sources: [{ ...assembly.sources[0]!, microversionId: newer }],
+    };
+    const synced = yield* inspect();
+    expect(synced.state).toBe("confirmed");
+    expect(synced.revision).not.toBe(accepted.revision);
+    expect(
+      (yield* call({ revision: accepted.revision, proposal: full }).pipe(Effect.provide(app)))
+        .isError,
+    ).toBe(true);
+    world.tab = newer;
+    expect((yield* inspect()).state).toBe("stale");
+    world.tab = null;
+    expect((yield* inspect()).state).toBe("stale");
+    world.tab = ref.microversionId;
+    world.model = "other";
+    expect((yield* inspect()).state).toBe("stale");
+    world.model = "first";
+    world.assembly = movedShaft;
+    const movedStudy = yield* inspect();
+    expect(movedStudy.review).toMatchObject({ confirmed: ["input"], reinspect: ["roller", "tip"] });
+    expect(movedStudy.confirmed).toBeNull();
+    const corrected = yield* inspect({ revision: movedStudy.revision, proposal: full });
+    expect(corrected.review).toMatchObject({
+      confirmed: ["input"],
+      unconfirmed: ["roller", "tip"],
+      reinspect: [],
+    });
+    world.assembly = assembly;
+    const change = { ...motor, source: { ...source, detail: "Different evidence" } };
+    const updated = yield* inspect({
+      revision: (yield* inspect()).revision,
+      proposal: { ...full, groups: [change, shaft, carried] },
+    });
+    expect(updated.review).toMatchObject({
+      confirmed: [],
+      unconfirmed: ["input", "roller", "tip"],
+    });
+    const shorter = yield* inspect({
+      revision: updated.revision,
+      proposal: { ...proposal, omissions: [] },
+    });
+    expect(shorter.review).toMatchObject({
+      confirmed: ["input", "roller"],
+      removed: ["tip"],
+      omissionsChanged: true,
+    });
+    expect(shorter.unlistedParts).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.live(
+  "checks a local-only robot against the actual draft rebuild and placement store",
+  () =>
+    Effect.gen(function* () {
+      const { world, start, draft } = yield* setup;
+      world.assembly = { ...assembly, sources: [], pieces: [] };
+      const app = yield* start;
+      const places = Context.get(app, CadPlacedParts.CadPlacedParts);
+      const drives = Context.get(app, CadDrives.CadDrives);
+      const thread = { threadId: mine };
+      const features = Schema.decodeSync(Schema.Array(OnshapeFeature))(bracket.features);
+      const madeBy = features.find((f) => f.featureType === "extrude")!.featureId;
+      yield* draft.drawAsUser(mine, features);
+      const since = (yield* draft.mirror.readDraft(thread)).historySince;
+      const known = {
+        _tag: "known",
+        source: { ...assembly.sources[0]!, versionId: OnshapeVersionId.make(id("1")) },
+        partId: "stock",
+      } as const;
+      const place = assembly.pieces[0]!.transform!;
+      const { on, revision } = yield* places.read(thread);
+      const list = yield* places.edit(
+        {
+          ...thread,
+          on,
+          revision,
+          edits: [
+            { _tag: "place", part: known, name: "Motor", place },
+            { _tag: "place", part: { _tag: "draft", since, nth: 0, madeBy }, name: "Arm", place },
+            { _tag: "place", part: known, name: "Spare", place },
+          ],
+        },
+        "user",
+      );
+      const [input, output, spare] = list.parts.map((one) => one.placedId);
+      const local = {
+        ...proposal,
+        groups: [
+          { ...motor, pieces: [input] },
+          { ...shaft, pieces: [output] },
+        ],
+      };
+      const inspect = (args?: Record<string, unknown>) => read(args).pipe(Effect.provide(app));
+      const before = draft.calls.length;
+      const pending = yield* inspect({ revision: (yield* inspect()).revision, proposal: local });
+      const accepted = yield* drives.accept({ ...thread, revision: pending.revision });
+      expect(accepted.state).toBe("confirmed");
+      expect(accepted.unlistedParts).toBe(1);
+      const movedSpare = yield* places.edit(
+        {
+          ...thread,
+          on,
+          revision: list.revision,
+          edits: [{ _tag: "move", placedId: spare!, place: moved }],
+        },
+        "user",
+      );
+      const kept = yield* inspect();
+      expect(kept.state).toBe("confirmed");
+      expect(kept.revision).not.toBe(accepted.revision);
+      const variable = features.find((f) => f.name.includes("thk"))!;
+      const feature = Schema.decodeSync(Schema.fromJsonString(OnshapeFeature))(
+        JSON.stringify(variable).replace('"12 mm"', '"20 mm"'),
+      );
+      yield* draft.editAsUser(mine, [{ _tag: "update-feature", feature }]);
+      expect(
+        (yield* call({ revision: kept.revision, proposal: local }).pipe(Effect.provide(app)))
+          .isError,
+      ).toBe(true);
+      const changed = yield* inspect();
+      expect(changed.review).toMatchObject({ confirmed: ["input"], reinspect: ["roller"] });
+      yield* places.edit(
+        {
+          ...thread,
+          on,
+          revision: movedSpare.revision,
+          edits: [{ _tag: "move", placedId: input!, place: moved }],
+        },
+        "user",
+      );
+      expect((yield* inspect()).review.reinspect).toEqual(["input", "roller"]);
+      yield* draft.editAsUser(
+        mine,
+        features.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+      );
+      expect(
+        (yield* call({ revision: (yield* inspect()).revision, proposal: local }).pipe(
+          Effect.provide(app),
+        )).isError,
+      ).toBe(true);
+      expect(draft.calls).toHaveLength(before);
+    }).pipe(Effect.scoped, Effect.provide(base)),
+  30_000,
 );
