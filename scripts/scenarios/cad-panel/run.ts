@@ -1776,7 +1776,8 @@ chapter("A part from nothing", async () => {
       .getByText(/The whole draft was rebuilt on this computer/)
       .first()
       .waitFor();
-    await openCadPanel();
+    // Nobody has opened the panel.
+    await panel().waitFor();
     await seesLocalShape(page);
     await button("Send to Onshape").waitFor();
     return [check("Asked of Onshape", onshape.asked() - calls, 0)];
