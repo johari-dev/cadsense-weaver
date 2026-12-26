@@ -7995,7 +7995,6 @@
     ["names"],
     ". Vérifiez avant de fusionner."
   ],
-  "83ab6c409a223b17": "Cette fonction ne s'est pas reconstruite dans Onshape.",
   "84acaf67487f85b1": "Ajouter un perçage",
   "5818dfe43f6f728b": "Extruder une face",
   "6f49840f35868465": "Ajouter un congé",
@@ -8031,6 +8030,8 @@
   "6062abc8cfbbfce1": "Recherche dans la zone",
   "31b63608686316e5": "Impossible de lire cette zone. Tracez-la à nouveau.",
   "238f1adf78fffe0b": "Rien ici. Tracez un contour autour d'une partie du modèle.",
+  "92f64116eb7db158": "Cette fonction ne s'est pas reconstruite dans Onshape.",
+  "e1e810be13f8cd1a": "Lors de la dernière synchronisation, cette fonction a échoué dans Onshape et n'était pas dans la forme.",
   "16b8ae2d3cbb107d": "Cet outil a besoin d'une forme d'Onshape. Vous pourrez l'utiliser une fois cette pièce fusionnée là-bas.",
   "a00fc679fdb5331f": "Cet outil a besoin d'une forme d'Onshape. Choisissez Principal dans la rangée des formes pour l'utiliser.",
   "2119d95acf97a4ee": "Si la zone de chat vous pose une question, répondez-y d'abord. Sinon, réessayez.",

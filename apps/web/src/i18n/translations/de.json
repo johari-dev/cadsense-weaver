@@ -7987,7 +7987,6 @@
     ["names"],
     ". Prüfe das vor dem Zusammenführen."
   ],
-  "83ab6c409a223b17": "Dieses Feature wurde in Onshape nicht neu aufgebaut.",
   "84acaf67487f85b1": "Bohrung hinzufügen",
   "5818dfe43f6f728b": "Fläche extrudieren",
   "6f49840f35868465": "Verrundung hinzufügen",
@@ -8023,6 +8022,8 @@
   "6062abc8cfbbfce1": "Bereich wird geprüft",
   "31b63608686316e5": "Dieser Bereich konnte nicht gelesen werden. Zeichne ihn noch einmal.",
   "238f1adf78fffe0b": "Hier ist nichts. Zeichne um einen Teil des Modells.",
+  "92f64116eb7db158": "Dieses Feature wurde in Onshape nicht neu aufgebaut.",
+  "e1e810be13f8cd1a": "Beim letzten Synchronisieren ist dieses Feature in Onshape fehlgeschlagen und war nicht in der Form.",
   "16b8ae2d3cbb107d": "Dieses Werkzeug braucht eine Form von Onshape. Du kannst es verwenden, sobald dieses Teil dort zusammengeführt wurde.",
   "a00fc679fdb5331f": "Dieses Werkzeug braucht eine Form von Onshape. Wähle in der Reihe der Formen „Haupt“, um es zu verwenden.",
   "2119d95acf97a4ee": "Wenn im Chatfeld eine Frage offen ist, beantworte sie zuerst. Versuche es sonst noch einmal.",
