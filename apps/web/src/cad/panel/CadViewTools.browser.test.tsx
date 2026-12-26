@@ -770,8 +770,14 @@ it("T2 T3 T4 T8 T9 looks at the part during a send, and edits nothing", async ()
     await act(() => app.cad.set({ batch: batchOf(state, { agreed: {} }) }));
     await expect.element(page.getByText(said).last()).toBeVisible();
     await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
-    for (const name of [...EDITING, /^Undo/, /^Redo/])
-      await expect.element(button(name)).toBeDisabled();
+    for (const name of EDITING) {
+      await expect.element(button(name)).toHaveAttribute("aria-disabled", "true");
+      // Forced, because a click otherwise waits until the button is no longer off.
+      await button(name).click({ force: true });
+      await expect.element(page.getByText(/^Nothing can be added until/)).toBeVisible();
+      await expect.element(button(name)).toHaveAttribute("aria-pressed", "false");
+    }
+    for (const name of [/^Undo/, /^Redo/]) await expect.element(button(name)).toBeDisabled();
     await userEvent.keyboard("{Control>}z{/Control}");
     await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
     for (const name of ["Section", "Views"]) await expect.element(button(name), SLOW).toBeEnabled();
