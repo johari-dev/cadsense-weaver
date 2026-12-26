@@ -841,8 +841,9 @@ export const makeFakeOnshape = (
 
     const pinned = /\/(?:partstudios|parts)\/d\/[^/]+\/m\/([0-9a-f]{24})\/e\//.exec(call.path)?.[1];
     const past = versions.get(pinned ?? "");
-    if (past !== undefined && isListRead(call)) return ok(listOf(past));
-    if (pinned !== undefined) {
+    const other = studios.find((one) => call.path.includes(`/e/${one.tab}/`));
+    if (past !== undefined && isListRead(call) && !other) return ok(listOf(past));
+    if (pinned !== undefined && !(other && isListRead(call))) {
       const isKnown = [...workspaces.values()].some((one) => one.microversion === pinned);
       if (!isKnown) return refuse(404, "Not found.");
       if (isAskWhy(call)) {
@@ -888,12 +889,11 @@ export const makeFakeOnshape = (
     }
 
     const id = /\/(?:w|workspaces)\/([0-9a-f]{24})/.exec(call.path)?.[1];
-    const workspace = workspaces.get(OnshapeWorkspaceId.make(id ?? ""));
+    const workspace = past ?? workspaces.get(OnshapeWorkspaceId.make(id ?? ""));
     if (workspace === undefined) return refuse(404, "Not found.");
     const { studio } = workspace;
 
     const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(call.path)?.[1];
-    const other = studios.find((one) => call.path.includes(`/e/${one.tab}/`));
     // Seen on real Onshape: of a table inside another one it gives the values, and no expressions.
     const rowsIn = (
       id: string,

@@ -12974,6 +12974,36 @@ tableScenario("one click: shared value with a hidden feature waits", (world) =>
   }),
 );
 
+tableScenario(
+  "one click: shared value with an old error while main moves is checked again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addStudio({ ...breaksSide, status: () => "ERROR" });
+      onshape.interfere({
+        on: (call) => isListOf(SIDE)(call) && call.path.includes(onshape.mainId),
+        before: Effect.sync(() => onshape.editElsewhere(onshape.mainId)),
+      });
+      world.changeVariable();
+      yield* world.sendAll;
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+    }),
+);
+
+for (const why of ["no model", "unidentified body", "nothing else to send"] as const)
+  scenario(`one click: skipped appearance waits with ${why}`, (world) =>
+    Effect.gen(function* () {
+      if (why !== "nothing else to send") world.change(wider);
+      if (why === "no model") world.breakModels("fail");
+      if (why === "unidentified body") world.placing.inOnshape = [];
+      world.look(lookOf("Fillet", { color: graphite }));
+      yield* world.sendAll;
+      yield* waits(world, "ready-to-merge", "look");
+      assert.lengthOf(world.draft().partLooks ?? [], 1);
+    }),
+  );
+
 scenario("one click: a missing color does not hold back the geometry", (world) =>
   Effect.gen(function* () {
     world.change(wider);
@@ -13039,6 +13069,27 @@ for (const what of [
       } else yield* waits(world, "ready-to-merge", "others-changed");
     }),
   );
+
+placing("one click: Stop while proving main changed elsewhere takes back the merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    onshape.editRobot(onshape.mainId, ROBOT, () => [copyOf("Base", "Extrude/1+0", 0.2)]);
+    world.comparing.check = { _tag: "not-compared", reason: "out-of-time" };
+    const stopped = yield* Deferred.make<Exit.Exit<CadBatch, unknown>>();
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && call.path.includes(onshape.mainId),
+      before: Effect.exit(world.stopSend).pipe(
+        Effect.flatMap((exit) => Deferred.succeed(stopped, exit)),
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.asVoid,
+      ),
+    });
+    yield* world.sendAll;
+    assert.isTrue(Exit.isSuccess(yield* Deferred.await(stopped)));
+    yield* waits(world, "ready-to-merge");
+  }),
+);
 
 scenario("one click: a clean change goes into main, and its branch is gone", (world) =>
   Effect.gen(function* () {

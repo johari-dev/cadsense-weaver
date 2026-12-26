@@ -251,24 +251,6 @@ export const make = (input: {
       }),
     );
 
-  const readFeatures = (workspaceId: OnshapeWorkspaceId) =>
-    sendFor(FeatureList, { method: "GET", path: `${studio(workspaceId)}/features` }).pipe(
-      Effect.map(
-        ({ features, featureStates, rollbackIndex, sourceMicroversion }): BranchFeatures => ({
-          features,
-          isRolledToEnd: rollbackIndex === features.length,
-          microversionId: sourceMicroversion,
-          statuses: Object.fromEntries(
-            features.map(({ featureId, suppressed }) => {
-              const status = featureStates[featureId]?.featureStatus;
-              const missing = suppressed === true ? "OK" : "UNKNOWN";
-              return [featureId, isFeatureStatus(status) ? status : missing];
-            }),
-          ),
-        }),
-      ),
-    );
-
   const readAt = <S extends Schema.Top & { readonly DecodingServices: never }>(
     schema: S,
     path: string,
@@ -286,6 +268,29 @@ export const make = (input: {
       }),
     );
 
+  const asList = ({
+    features,
+    featureStates,
+    rollbackIndex,
+    sourceMicroversion,
+  }: typeof FeatureList.Type): BranchFeatures => ({
+    features,
+    isRolledToEnd: rollbackIndex === features.length,
+    microversionId: sourceMicroversion,
+    statuses: Object.fromEntries(
+      features.map(({ featureId, suppressed }) => {
+        const status = featureStates[featureId]?.featureStatus;
+        const missing = suppressed === true ? "OK" : "UNKNOWN";
+        return [featureId, isFeatureStatus(status) ? status : missing];
+      }),
+    ),
+  });
+  const listAt = (microversionId: OnshapeMicroversionId) =>
+    readAt(
+      FeatureList,
+      `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
+    ).pipe(Effect.map(asList));
+
   return {
     microversion: (workspaceId: OnshapeWorkspaceId) =>
       sendFor(Schema.Struct({ microversion: OnshapeMicroversionId }), {
@@ -294,14 +299,15 @@ export const make = (input: {
       }).pipe(Effect.map(({ microversion }) => microversion)),
 
     /** Onshape allows a user few of these, so a batch reads a list only where nothing else can tell. */
-    features: readFeatures,
+    features: (workspaceId: OnshapeWorkspaceId) =>
+      sendFor(FeatureList, { method: "GET", path: `${studio(workspaceId)}/features` }).pipe(
+        Effect.map(asList),
+      ),
 
     /** The Part Studio at one version, which never changes any more. */
+    listAt,
     featuresAt: (microversionId: OnshapeMicroversionId) =>
-      readAt(
-        FeatureList,
-        `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
-      ).pipe(Effect.map(({ features }) => features)),
+      listAt(microversionId).pipe(Effect.map(({ features }) => features)),
 
     /** The document's tabs at one version. Each has a version of its own, which changes only with that tab. */
     tabsAt: (microversionId: OnshapeMicroversionId) =>

@@ -2007,26 +2007,32 @@ const make = Effect.gen(function* () {
         );
       });
       if (problemsHere.length > 0) {
-        // Gone from main by now, it cannot break there, and the merge starts over because main has moved.
+        const { checkedAgainst } = batch;
+        if (checkedAgainst === null) return yield* failed(name, []);
+        // A teammate can save in the meantime. Compare against the actual branch point.
         const main = yield* onshape.features(job.mainId).pipe(
+          Effect.filterOrElse(
+            (read) => read.microversionId === checkedAgainst,
+            () => onshape.listAt(checkedAgainst),
+          ),
           Effect.catchIf(
             BatchOnshape.isRejected,
             Effect.fnUntraced(function* (error) {
               const isGone =
                 error.status === 404 &&
                 (yield* job.onshape.microversion(job.mainId).pipe(rejected("check"))) !==
-                  batch.checkedAgainst;
+                  checkedAgainst;
               return isGone ? null : yield* failed(name, []);
             }),
           ),
         );
         // Only the same problem on the same feature in the main we checked is old.
+        if (main !== null && main.microversionId !== checkedAgainst) return yield* failed(name, []);
         const previousIds = new Set(idsOf(main?.features ?? []));
         const changed = problemsHere.filter(
           ({ featureId }) =>
             main !== null &&
-            (main.microversionId !== batch.checkedAgainst ||
-              !previousIds.has(featureId) ||
+            (!previousIds.has(featureId) ||
               (main.statuses[featureId] ?? "UNKNOWN") !== (now.statuses[featureId] ?? "UNKNOWN")),
         );
         const news = changed.filter(({ featureId }) => now.statuses[featureId] === "ERROR");
@@ -2259,8 +2265,14 @@ const make = Effect.gen(function* () {
     const isFound = ({ madeBy, nth }: CadPartLook) =>
       found.some((one) => one.madeBy === madeBy && one.nth === nth);
     const nameOf = new Map(job.saved.workingFeatures.map((one) => [one.featureId, shownName(one)]));
+    const incomplete =
+      modelId === null ||
+      parts.some(
+        ({ partId }) => !inOnshape.some((body) => body.partId === partId && body.part !== null),
+      );
     const check = {
       count: found.length,
+      ...(incomplete && found.length < partLooks.length && { incomplete: true as const }),
       missing: partLooks.flatMap((look) =>
         isFound(look)
           ? []
@@ -4012,8 +4024,13 @@ const make = Effect.gen(function* () {
   });
 
   /** Only while holding `actions`. */
-  const mergeNow = Effect.fn("CadBatches.mergeNow")(function* (input: CadMergeInput) {
+  const mergeNow = Effect.fn("CadBatches.mergeNow")(function* (
+    input: CadMergeInput,
+    yesId?: string,
+  ) {
     const job = yield* jobOf(input);
+    // Stop can take back this click during the history read. Never treat that as a manual Merge.
+    if (yesId !== undefined && job.saved.agreed?.yesId !== yesId) return published(job.saved);
     const { state, branchWorkspaceId: branchId, checkedAgainst } = job.saved.batch;
     const { checked } = job.saved;
     if (
@@ -4185,7 +4202,10 @@ const make = Effect.gen(function* () {
             ? "earlier-merge"
             : agreed.rebuilds > 1
               ? "main-keeps-moving"
-              : yield* mergeNow({ ...input, checkedBranch: checked.microversionId }).pipe(
+              : yield* mergeNow(
+                  { ...input, checkedBranch: checked.microversionId },
+                  agreed.yesId,
+                ).pipe(
                   Effect.as("unknown" as const),
                   Effect.tapError((error) =>
                     Effect.logWarning("A CAD merge could not begin", { cause: error._tag }),

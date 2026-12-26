@@ -3082,9 +3082,11 @@ it("P7 P8 says that it is in main, with what went in, and what nobody looked at"
   await expect.element(done.getByText("Skipped names or colors for Spacer.")).toBeVisible();
   // Any of these is for the full card.
   for (const more of [{ unchecked: true }, { lacksLooks: true }]) {
-    await act(() => app.cad.set({ batch: agreedBatch(world, mergedState(more)) }));
+    await act(() => app.cad.set({ batch: agreedBatch(world, mergedState(more), reported) }));
     await expect.element(done).not.toBeInTheDocument();
-    await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+    const mixed = page.getByRole("region", { name: "Merged" });
+    await expect.element(mixed.getByText("Skipped names or colors for Spacer.")).toBeVisible();
+    await expect.element(mixed.getByText(/Side plate/)).toBeVisible();
   }
 });
 

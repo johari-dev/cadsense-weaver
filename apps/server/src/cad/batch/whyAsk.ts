@@ -53,6 +53,7 @@ export const whyAsk = (
   if (parts !== null) return parts;
   if (looks === undefined ? plan.partLooks?.length : !accountsForLooks(looks, plan.partLooks))
     return "look";
+  if (looks?.count === 0 && !changesPart && !plan.placed) return "look";
   if (alsoChanges !== undefined) {
     const {
       partStudios,
@@ -103,9 +104,10 @@ const whyAskOfPlaced = (
 
 /** A skipped name or color is reported after the merge. An incomplete check still stops it. */
 const accountsForLooks = (
-  { count, missing, ...rest }: NonNullable<Checked["looks"]>,
+  { count, missing, incomplete, ...rest }: NonNullable<Checked["looks"]>,
   wanted: CadPlan["partLooks"] = [],
 ) =>
+  !incomplete &&
   hasNoMore(rest) &&
   wanted.length > 0 &&
   count + missing.length === wanted.length &&

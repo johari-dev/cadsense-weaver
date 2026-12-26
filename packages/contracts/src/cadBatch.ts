@@ -402,6 +402,8 @@ export type CadPieceChange = typeof CadPieceChange.Type;
 
 /** The names and colors on the checked branch. */
 export const CadLooksCheck = Schema.Struct({
+  /** Missing parts could be due to a shape or face information that was not available. */
+  incomplete: Schema.optionalKey(Schema.Literal(true)),
   count: NonNegativeInt,
   /** Parts that Onshape does not have, or that could not be told apart. A merge leaves these as they are. */
   missing: Schema.Array(

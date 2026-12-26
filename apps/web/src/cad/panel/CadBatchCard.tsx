@@ -312,6 +312,7 @@ function Card(props: {
           </p>
         ) : null}
         {props.children}
+        {"mergedInto" in batch.state && batch.agreed ? <SendNotes {...batch.agreed} /> : null}
       </div>
       {props.buttons ? (
         <div className="flex flex-wrap items-center gap-1.5">{props.buttons}</div>
@@ -838,6 +839,7 @@ function ReadyToMerge(
         props.assemblies?.lostParts.length ||
         props.assemblies?.isComplete === false ||
         props.alsoChanges?.notChecked.length ||
+        props.alsoChanges?.warnings?.length ||
         props.placed?.maybeDifferent.length ||
         props.placed?.changedSinceSync.length ||
         props.placed?.held?.moved.length ||
@@ -1821,14 +1823,32 @@ function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
   );
 }
 
+/** The branch check is still worth reporting if someone saved to main during the merge. */
+function SendNotes({ alsoChanges, missingLooks }: NonNullable<CadBatch["agreed"]>) {
+  const gt = useGT();
+  const listed = useListed();
+  return (
+    <>
+      {alsoChanges ? (
+        <p>{gt`Also updated ${{ names: listed(alsoChanges.partStudios) }}.`}</p>
+      ) : null}
+      {alsoChanges?.assemblies?.length ? (
+        <p>{gt`Weaver did not check ${{ names: listed(alsoChanges.assemblies) }} in detail.`}</p>
+      ) : null}
+      {missingLooks?.length ? (
+        <p className="text-warning-foreground">{gt`Skipped names or colors for ${{ names: listed(missingLooks) }}.`}</p>
+      ) : null}
+    </>
+  );
+}
+
 /** Where one click has brought it, and what it passed over on the way. */
 function InMain(props: BatchCardProps) {
   const { batch, draft, notices } = props;
   const gt = useGT();
   const summary = usePlanSummary()(batch);
   const { documentId, workspaceId, elementId } = batch.plan.placed?.on ?? batch.plan.source;
-  const { stillFailing = 0, alsoChanges, missingLooks } = batch.agreed ?? {};
-  const listed = useListed();
+  const { stillFailing = 0 } = batch.agreed ?? {};
   return (
     <Card
       tone="success"
@@ -1853,15 +1873,6 @@ function InMain(props: BatchCardProps) {
       }
     >
       {summary ? <p className="font-medium text-foreground">{summary}</p> : null}
-      {alsoChanges ? (
-        <p>{gt`Also updated ${{ names: listed(alsoChanges.partStudios) }}.`}</p>
-      ) : null}
-      {alsoChanges?.assemblies?.length ? (
-        <p>{gt`Weaver did not check ${{ names: listed(alsoChanges.assemblies) }} in detail.`}</p>
-      ) : null}
-      {missingLooks?.length ? (
-        <p className="text-warning-foreground">{gt`Skipped names or colors for ${{ names: listed(missingLooks) }}.`}</p>
-      ) : null}
       {batch.agreed?.isShapeUnsure ? (
         <p>
           <T>
@@ -2031,7 +2042,9 @@ export function CadBatchCard(props: BatchCardProps) {
           buttons={<AfterMergeButtons {...props} />}
         >
           <p>
-            {isMixedMerge(batch) ? (
+            {batch.agreed?.alsoChanges ? (
+              <T>Your changes caused no new errors in this Part Studio.</T>
+            ) : isMixedMerge(batch) ? (
               <T>
                 There are no new errors in this Part Studio after the merge. Other tabs were not
                 checked.
