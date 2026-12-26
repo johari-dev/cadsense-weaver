@@ -27,6 +27,7 @@ import { Button } from "../../components/ui/button";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
+import { useLookBack } from "./lookBack";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
 import { moveAlong } from "../moveAlong";
 import {
@@ -95,6 +96,9 @@ export function CadShapeRow(props: {
   // Closed for good, not hidden, or it would come back later and take what is typed elsewhere.
   if (isSaving && !canSave) setSaving(false);
   const isOpen = isSaving || lookingAt !== null;
+  /** The chat asked for it, so it is there although the pictures are folded away. */
+  const latestId = useLookBack(props.threadRef, (now) => now.latestId);
+  const isAsked = lookingAt !== null && lookingAt.milestone.milestoneId === latestId;
   const openedId = lookingAt?.milestone.milestoneId;
   const latestOpened = useRef(openedId);
   const root = useRef<HTMLDivElement>(null);
@@ -136,7 +140,11 @@ export function CadShapeRow(props: {
     rebuild.result.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
-  const isOffered = shown === "milestone" || shapes.some(({ _tag }) => _tag === shown);
+  // The draft from before a message has no tile at all.
+  const isOffered =
+    shown === "milestone"
+      ? milestones.some(({ milestoneId }) => milestoneId === openedId)
+      : shapes.some(({ _tag }) => _tag === shown);
   const tabStop = isOffered ? shown : shapes[0]?._tag;
 
   const tile = (shape: CadShape, name: string, label: string, badge?: ReactNode) => {
@@ -308,7 +316,7 @@ export function CadShapeRow(props: {
           )}
         </div>
         {folded ? null : props.milestonesProblem}
-        {folded ? null : isSaving && canSave ? (
+        {folded && !isAsked ? null : isSaving && canSave && !isAsked ? (
           <SaveMilestone
             threadRef={props.threadRef}
             revision={copy.draftRevision}

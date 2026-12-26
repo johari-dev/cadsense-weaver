@@ -109,6 +109,11 @@ export const cadEnvironment = {
     label: "environment-data:cad:milestones",
     tag: CAD_WS_METHODS.subscribeMilestones,
   }),
+  /** The messages that changed the draft, oldest first. */
+  requests: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:requests",
+    tag: CAD_WS_METHODS.subscribeRequests,
+  }),
   /** As going back to it now would give it. That depends on the base, so a sync can change it. */
   milestone: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:milestone",

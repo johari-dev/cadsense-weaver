@@ -10,6 +10,7 @@ import {
   CadRequestError,
   OnshapeElementId,
   OnshapeFeatureId,
+  MessageId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -1016,6 +1017,48 @@ it("gives way to a branch the user is waiting for", async () => {
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");
   // Merging is about the branch, and its card says so beside any shape.
   await expect.element(button("Merge 3 changes")).toBeVisible();
+});
+
+it("takes nothing away that is in use when the chat asks for a shape, and has a place for the keyboard", async () => {
+  const before = milestoneOf(null, 2, { milestoneId: CadMilestoneId.make("request-0") });
+  await using app = await openPanel({
+    draft: draftOf([], 40),
+    ...rebuilt(rebuiltHere(40)),
+    requests: [
+      {
+        messageId: MessageId.make(`${thread.id}-user-0`),
+        before,
+        changes: 2,
+        isInDraft: true,
+        keptIn: null,
+      },
+    ],
+    milestoneShapes: { "request-0": shapeOf(2) },
+  });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(button("Add hole"), SLOW).toBeEnabled();
+  await button("Add hole").click();
+  await act(() => app.cad.set({ draft: { ...later, revision: 41 }, ...rebuilt(rebuiltHere(41)) }));
+  // A name typed for a milestone is of the draft, so the card takes its place.
+  await button("Save milestone").click();
+  await expect.element(page.getByLabelText("Milestone name")).toBeVisible();
+  const line = button("Show before this");
+  await line.click();
+  const card = page.getByRole("region", { name: /^Before “.*” compared with now/ });
+  await expect.element(card).toMatchTextContent(/Press the button under your message again/);
+  await expect.element(page.getByLabelText("Milestone name")).not.toBeInTheDocument();
+  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(line).toHaveAttribute("aria-pressed", "false");
+  await line.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const shown = button("Showing before this");
+  await expect.element(shown).toHaveAttribute("aria-pressed", "true");
+  // It has no picture in the row, which is still one stop for the Tab key.
+  expect(row.element().querySelectorAll('[tabindex="0"]').length).toBe(1);
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(shown).not.toBeInTheDocument();
+  await expect.element(line).toBeVisible();
 });
 
 it("takes nothing away that is in use when a milestone's shape arrives", async () => {

@@ -18,6 +18,8 @@ import {
   OnshapeMicroversionId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  CadMilestoneId,
+  MessageId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
@@ -2177,6 +2179,37 @@ it("G4 goes along in a narrow window too, where the panel lies over the chat", a
   await onPart();
   await agent.places();
   await onRobot();
+});
+
+it("the chat's wish to see the part from before a message goes before the agent's place", async () => {
+  const world = withNew(BRACES);
+  const before = milestoneOf(null, 2, { milestoneId: CadMilestoneId.make("request-0") });
+  await using app = await openRobot({
+    ...world,
+    draft: draftOf(CHANGES, 4),
+    rebuild: { rebuilding: null, result: rebuiltHere(4) },
+    requests: [
+      {
+        messageId: MessageId.make(`${thread.id}-user-0`),
+        before,
+        changes: 1,
+        isInDraft: true,
+        keptIn: null,
+      },
+    ],
+  });
+  const agent = agentIn(app, world);
+  await agent.places();
+  await onRobot();
+  const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  // Closed, so that the panel comes up with both: the agent's last place and the wish.
+  await act(() => useRightPanelStore.getState().close(ref));
+  await agent.places();
+  await page.getByRole("button", { name: "Show before this" }).click();
+  await onPart();
+  await expect.element(page.getByRole("region", { name: /^Before “.*” compared/ })).toBeVisible();
+  await agent.places();
+  await onPart();
 });
 
 it("G4 a question that left the screen holds nothing back", async () => {

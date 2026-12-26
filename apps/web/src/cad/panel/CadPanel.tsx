@@ -8,6 +8,7 @@ import {
   type CadMilestone,
   type CadMilestoneId,
   type CadModelSource,
+  type CadRequestState,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -69,6 +70,7 @@ import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit } from "./cadChanges";
 import { type InUse, useFollowAgent } from "./followAgent";
+import { tellShown, tookOver, useLookBack } from "./lookBack";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { isOn } from "./newParts";
 import { useRobotOrPart } from "./robotOrPart";
@@ -86,6 +88,8 @@ interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
 }
+
+const NO_REQUESTS: ReadonlyArray<CadRequestState> = [];
 
 /** One thread's Part Studio: the model fills the panel and everything else floats over it. */
 export default function CadPanel({ threadRef, visible }: CadPanelProps) {
@@ -175,10 +179,24 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly isWanted: boolean;
   } | null>(null);
+  const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
+  const asked = useLookBack(threadRef, (now) => now.asked);
+  /** The last wish from the chat that the panel has taken over. */
+  const [takenId, setTakenId] = useState<symbol | null>(null);
+  const goToPart = useEffectEvent(() => choose("part"));
+  const askedId = asked?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat is outside this tree, and what it asks for is of the part, wherever the agent works
+  useEffect(() => {
+    if (askedId !== undefined) goToPart();
+  }, [askedId]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- or the chat would ask again when the panel comes back
+  useEffect(() => {
+    if (takenId !== null) tookOver({ environmentId, threadId }, takenId);
+  }, [takenId, environmentId, threadId]);
+  /** Milestones, and the drafts from before each message, which are not among them. */
+  const known = [...(milestonesQuery.data ?? []), ...requests.map((one) => one.before)];
   // One that has left the list has nobody to be built for.
-  const isListed = milestonesQuery.data?.some(
-    (one) => one.milestoneId === lookingAt?.choice.milestoneId,
-  );
+  const isListed = known.some((one) => one.milestoneId === lookingAt?.choice.milestoneId);
   const choice = isListed && lookingAt?.threadKey === threadKey ? lookingAt.choice : null;
   const milestoneShape = useMilestoneShape(
     threadRef,
@@ -190,6 +208,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   /** What can be seen, as the model says. While a shape loads, that is still the one before it. */
   const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
   const onScreen = seen?.threadKey === threadKey ? seen : null;
+  const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
+  useEffect(() => {
+    tellShown({ environmentId, threadId }, shownId);
+    return () => tellShown({ environmentId, threadId }, null);
+  }, [shownId, environmentId, threadId]);
 
   const content = () => {
     if (localCopy.data === null) {
@@ -287,7 +311,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isHeld =
       isInUse && (branch === null || held.branch === branch) && canStay[held.source._tag];
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
-    const milestone = milestones.find((one) => one.milestoneId === choice?.milestoneId) ?? null;
+    const found = known.find((one) => one.milestoneId === choice?.milestoneId);
+    const milestone = found !== undefined && isOfPart(found, copy) ? found : null;
     // It gives way for good, or it would be back on screen once the branch is gone.
     if (choice !== null && lookingAt?.isWanted && branch !== null && lookingAt.branch !== branch) {
       setLookingAt({ ...lookingAt, isWanted: false });
@@ -319,6 +344,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
       if (isSame && milestoneModelId !== null && milestoneShape.isLatest) setHeld(null);
     };
+    if (asked !== null && asked.id !== takenId) {
+      setTakenId(asked.id);
+      // As for a click in the row, whatever is in use stays, and the card says what to press then.
+      lookAt(asked.milestoneId);
+    }
     const showShape = (shape: CadShape) => {
       setPicked({ threadKey, shape, branch });
       setLookingAt((now) => now && { ...now, isWanted: false });
@@ -332,7 +362,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const row =
       rebuild !== null &&
-      (hasChanges || hasBranch || milestones.length > 0 || milestonesQuery.error !== null) ? (
+      (hasChanges ||
+        hasBranch ||
+        milestone !== null ||
+        milestones.length > 0 ||
+        milestonesQuery.error !== null) ? (
         <CadShapeRow
           // Not the same as that of its sibling, or React leaves copies of both behind.
           key={`shapes ${threadKey}`}

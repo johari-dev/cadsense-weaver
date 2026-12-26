@@ -50,6 +50,7 @@ import {
   OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  type CadRequestState,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -247,6 +248,10 @@ export interface CadWorld {
   readonly rebuild: CadLocalRebuild | null;
   /** Null when the server cannot read them. */
   readonly milestones: ReadonlyArray<SavedMilestone> | null;
+  /** The messages that changed the draft, with the draft from before each. */
+  readonly requests: ReadonlyArray<
+    Omit<CadRequestState, "before"> & { readonly before: SavedMilestone }
+  >;
   /** What this computer makes of each milestone, by its id. One that is not here takes forever. */
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
@@ -333,6 +338,7 @@ const EMPTY: CadWorld = {
   batch: null,
   rebuild: null,
   milestones: [],
+  requests: [],
   milestoneShapes: {},
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
   partsWithoutShape: 0,
@@ -379,7 +385,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     }).pipe(Effect.delay("100 millis"));
   const findMilestone = (milestoneId: CadMilestoneId) =>
     Effect.suspend(() => {
-      const found = SubscriptionRef.getUnsafe(world).milestones?.find(
+      const { milestones, requests } = SubscriptionRef.getUnsafe(world);
+      const found = [...(milestones ?? []), ...requests.map(({ before }) => before)].find(
         (one) => one.milestoneId === milestoneId,
       );
       return found
@@ -597,6 +604,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         ),
       ),
     ),
+    answerRpc(CAD_WS_METHODS.subscribeRequests, () =>
+      pick(({ requests }) => requests).pipe(
+        Stream.map((requests) =>
+          requests.map(({ before: { workingFeatures: _, ...before }, ...request }) => ({
+            ...request,
+            before,
+          })),
+        ),
+      ),
+    ),
     answerRpc(CAD_WS_METHODS.readMilestone, ({ milestoneId }: CadReadMilestoneInput) =>
       findMilestone(milestoneId).pipe(
         Effect.map(({ workingFeatures }) => ({ baseFeatures: BASE, workingFeatures })),
@@ -718,6 +735,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Milestones asked to be rebuilt, and those whose rebuild was given up. */
     milestonesBuilding,
     milestonesLeft,
+    /** What the server has now. */
+    now: () => SubscriptionRef.getUnsafe(world),
     set: (next: Partial<CadWorld>) =>
       Effect.runPromise(SubscriptionRef.update(world, (state) => ({ ...state, ...next }))),
     /** Fails every later save, while on, as if someone else had just changed the draft. */

@@ -1742,6 +1742,21 @@
   "1559aff73eae2b24": "No se pudieron cargar los ajustes guardados del navegador.",
   "34c59c18996e6305": "El navegador integrado no está disponible en este entorno de ejecución.",
   "1045cbe6ba1ca0f2": "No se pueden abrir enlaces.",
+  "b90d44e32dabca12": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cambio en el modelo"],
+        "other": [["count"], " cambios en el modelo"]
+      }
+    ]
+  ],
+  "3ed65f8364905f82": "Ahora no está en el modelo",
+  "badb843fbdb6feec": "Cambió el modelo",
+  "9e9e1b1069264af4": "Se muestra el estado anterior",
+  "1c8799fe40eac97a": "Mostrar el estado anterior",
+  "4abd05ee656548e0": "Mostrar lo que había",
   "34cb3a8a7b97f460": "El panel de CAD dejó de funcionar",
   "71c09eeb13367433": "Tu borrador está a salvo y el chat sigue como antes.",
   "2ca15ba9ec14d00b": "Copiar ID de traza",
@@ -2105,6 +2120,7 @@
   "8ff51b08b0915a60": "El Part Studio ha cambiado en Onshape desde este hito, así que puedes ver qué ha cambiado pero no volver a él.",
   "461c9ff56144b839": "Tus cambios se fusionaron en Onshape y tu borrador es de antes. Sincronízalo primero.",
   "e9787fb7160934a0": "No puedes volver mientras tus cambios van de camino a Onshape. Una vez fusionados, podrás seguir viendo qué ha cambiado desde entonces.",
+  "91121830d4555a3f": "Continuar desde aquí",
   "8455422b0528b5f2": [
     [
       "count",
@@ -4347,6 +4363,7 @@
   "ef346793fac22db1": "Antes de volver",
   "11c5d341050badf9": "Nombre del hito",
   "3accdf33d2f98e59": "Ponle nombre a este hito",
+  "7ee3c9eba57911f5": "Estos cambios vinieron después. Si continúas desde aquí, quedan guardados como un hito.",
   "a1444d18c9f93311": [
     "Estos cambios vinieron después. Si continúas desde ",
     ["name"],
@@ -4356,9 +4373,11 @@
   "badfc84747ad3df7": "Generando su forma. Hasta entonces, el modelo muestra otra.",
   "598df1d12e8b8656": "Generando su forma.",
   "d7cff263d09de721": "Su forma está lista.",
+  "a7324580bf968a53": "El modelo muestra otra forma. Pulsa de nuevo el botón debajo de tu mensaje para ver la suya.",
   "fcaa572b2c024434": "El modelo muestra otra forma. Pulsa el hito para ver la suya.",
   "52cc401ec4a5cfac": "No tiene ninguna pieza sólida.",
   "151a735cb85269b6": [["name"], " comparado con ahora"],
+  "3af51e61de6bfb34": "Weaver guardó esto justo antes de que lo pidieras.",
   "9624b043bf798463": ["Guardado por un agente ", ["time"], "."],
   "e394b32e945b3c55": ["Guardado por ti ", ["time"], "."],
   "4c96167fec28c69e": ["Continuar desde ", ["name"]],
@@ -4371,6 +4390,7 @@
   "1b943196d2ee29f8": "No se pudo eliminar la rama temporal.",
   "d78d65583d67ebf9": "Este enlace no abre un Part Studio ni un ensamblaje de Onshape.",
   "b2f7eb99ddad8e4d": "No se pudo abrir el panel de CAD",
+  "5c4bd2589fc2c36b": ["Antes de «", ["message"], "»"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
   "b8b7e55e859d6fa6": "Weaver no puede acceder a Onshape aquí",
