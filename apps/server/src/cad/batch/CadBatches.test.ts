@@ -5511,13 +5511,14 @@ const afterLanding = (heard: ReadonlyArray<CadBatch>) =>
     .map(({ state, finishing }) => `${state._tag}, ${finishing ?? "through"}`)
     .filter((each, index, all) => each !== all[index - 1]);
 /** The batch once it has landed and nothing goes on any more. */
-const through = (heard: ReadonlyArray<CadBatch>) =>
-  Effect.suspend(() => {
+const through = Effect.fnUntraced(function* (heard: ReadonlyArray<CadBatch>) {
+  for (let tries = 0; tries < 20_000; tries += 1) {
     const last = heard.at(-1);
-    return last?.state._tag.startsWith("merged") && last.finishing === undefined
-      ? Effect.succeed(last)
-      : Effect.fail("still at it" as const);
-  }).pipe(Effect.retry({ times: 2_000, schedule: "5 millis" }), Effect.orDie);
+    if (last?.state._tag.startsWith("merged") && last.finishing === undefined) return last;
+    yield* Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve)));
+  }
+  return assert.fail(`still at it: ${afterLanding(heard).at(-1)}`);
+});
 
 scenario(
   "F1 F2 F13 F14 a good merge is never without a word that it goes on, until all is done",
