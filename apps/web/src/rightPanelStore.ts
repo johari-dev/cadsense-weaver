@@ -675,8 +675,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         }),
       openInBackground: (ref, kind) =>
         set((state) =>
-          automaticUpdate(state, scopedThreadKey(ref), (current) =>
-            upsertSurface(current, singletonSurface(kind)),
+          // One that was closed while it filled the window would take the chat away.
+          automaticUpdate(state, scopedThreadKey(ref), ({ maximized: _, ...thread }) =>
+            upsertSurface(thread, singletonSurface(kind)),
           ),
         ),
       open: (ref, kind) =>
