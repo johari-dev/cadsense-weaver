@@ -257,7 +257,9 @@ it("A2 A3 A4 A5 opens another CAD in a chat of its own, and leaves this one as i
   const openId = DraftId.make(app.router.state.location.pathname.replace("/draft/", ""));
   expect(getState().getDraftSession(openId)?.projectId).toBe(PROJECT_ID);
 
-  await row.click();
+  // By key, because the list ignores a click on a row for half a second after it came.
+  row.element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect.poll(app.isOpen).toBe(true);
   await expect.element(panel).toBeVisible();
   expect(app.session()?.threadId).toBe(app.threadId);
