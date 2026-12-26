@@ -1924,7 +1924,11 @@ chapter("A part from nothing", async () => {
 
 chapter("A helper works on after its agent", async () => {
   const wish = "Let a helper set #width to 94 mm";
-  await step("Open the bracket", () => openBracket("A helper"));
+  let was = 0;
+  await step("Open the bracket", async (page) => {
+    await openBracket("A helper");
+    was = await widthOnScreen(page);
+  });
   await step("The change counts for the message that the helper was started for", async (page) => {
     await sendMessage(wish);
     // The agent's own work is over, its helper is not, and nothing has changed yet.
@@ -1949,7 +1953,9 @@ chapter("A helper works on after its agent", async () => {
     await panel()
       .getByRole("img", { name: /Local only\. Not checked by Onshape$/ })
       .waitFor();
-    const was = await widthOnScreen(page);
+    // The label can be a frame ahead of the shape.
+    const isAsBefore = async () => Math.abs((await widthOnScreen(page)) - was) <= 1;
+    await until("the shape from before the message", isAsBefore);
     await button("Close", compared).click();
     await sendDraft();
     await button("Merge 1 change").click();
@@ -1963,20 +1969,16 @@ chapter("A helper works on after its agent", async () => {
     await showBefore();
     const old = panel().getByRole("img", { name: /From before the last sync, to look at only$/ });
     await old.waitFor();
-    const is = await widthOnScreen(page);
+    await until("the shape from before the merge", isAsBefore);
     const sends = await button("Send to Onshape").count();
     await page.keyboard.down("b");
     await sees("Onshape Main");
-    const now = await widthOnScreen(page);
+    await until("the wider one of now", async () => (await widthOnScreen(page)) > was + 1);
     await page.keyboard.up("b");
     await old.waitFor();
     // As the other chapters expect it.
     onshape.editMain("width", `${inMain} mm`);
-    return [
-      check("As wide as it was before the merge", Math.abs(is - was) <= 1, true),
-      check("Held, main is wider", now > is, true),
-      check("Nothing to send from it", sends, 0),
-    ];
+    return [check("Nothing to send from it", sends, 0)];
   });
 });
 
