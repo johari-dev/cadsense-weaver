@@ -1167,6 +1167,11 @@ live("says what is not in a milestone's shape, or why it has none", () =>
     expect(older.isError).toBe(true);
     expect(older.content[0]?.text).toContain('no shape to show of the milestone "Start"');
     expect(older.content[0]?.text).toContain("Of an older part.");
+    // The panel still has the shape from before the sync. For an agent it is no picture of the part.
+    world.rebuildMilestone = asKept;
+    const seen = yield* call({ milestone: "Start" });
+    expect(seen.isError).toBe(true);
+    expect(seen.content[0]?.text).toContain("changed in Onshape since this milestone");
   }),
 );
 

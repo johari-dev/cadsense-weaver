@@ -936,6 +936,7 @@ it.layer(layerTest)("CadModels", (it) => {
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;
       const threadId = thread("looks back");
+      yield* saveRecorded("looks back");
       const [first, second, third] = [yield* saveKept(1), yield* saveKept(2), yield* saveKept(3)];
       const lookedAt = Effect.map(models.shapesOf(threadId, base), (shapes) => shapes.milestoneId);
       for (const { source } of [first, second, third])

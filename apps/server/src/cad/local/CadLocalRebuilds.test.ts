@@ -1158,8 +1158,8 @@ it.live("shows a milestone from before a sync as it was, and builds nothing for 
       assert.lengthOf(world.milestoneSaves, saves);
       // One of another draft is of what the same message stood for earlier.
       const { shape, ...keep } = world.kept.get(seen.milestoneId)!;
-      const other = { ...built, draftRevision: built.draftRevision + 1 };
-      world.kept.set(seen.milestoneId, { ...keep, shape, result: other });
+      const earlier = { ...built, draftRevision: built.draftRevision + 1 };
+      world.kept.set(seen.milestoneId, { ...keep, shape, result: earlier });
       assert.isNull((yield* world.rebuildMilestone(seen)).modelId);
     }),
   ),
