@@ -23,8 +23,8 @@ export function useWrongAccount({ actions, error }: Props) {
 /** Says who is signed in, and leads to another account, for an error that one could end. Else nothing. */
 export function OtherAccount(
   props: Props & {
-    /** Goes on with what failed, once somebody is signed in again. */
-    readonly onChanged?: (() => void) | undefined;
+    /** For the click. Answers what to go on with, once somebody is signed in again. */
+    readonly onSwitch?: (() => () => void) | undefined;
   },
 ) {
   const gt = useGT();
@@ -33,10 +33,11 @@ export function OtherAccount(
   const { changeAccount } = cadPanelSlots;
   if (wrong === null) return null;
   const change = async (ask: () => Promise<boolean>) => {
+    const goOn = props.onSwitch?.();
     setChanging(true);
     const isSignedIn = await ask();
     setChanging(false);
-    if (isSignedIn) props.onChanged?.();
+    if (isSignedIn) goOn?.();
   };
   return (
     <>

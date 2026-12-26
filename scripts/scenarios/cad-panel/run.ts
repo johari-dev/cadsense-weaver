@@ -885,10 +885,18 @@ chapter("Another Onshape account", async () => {
       check("Tries that can only fail", await button("Try again").count(), 0),
     ];
   });
-  await step("Switch account leads back to Ada, and sending goes on", async () => {
+  await step("Switch account leads back to Ada, and sending goes on", async (page) => {
     onshape.sitDown("ada");
     await button("Switch account").first().click();
-    await panel().getByText("Signed in as bob").first().waitFor({ state: "detached" });
+    // While nobody is signed in, trying again would be refused too.
+    await until("Ada to be signed in", async () => {
+      const session = await ask(page, (client) =>
+        client["cad.subscribeSession"]({}).pipe(Stream.runHead),
+      );
+      const user = Option.getOrThrow(session);
+      return user._tag === "signed-in" && user.name === "ada";
+    });
+    check("Nothing was sent by itself", onshape.fake.branches().length, 0);
     await button(/^(Send to Onshape|Try again)$/)
       .first()
       .click();

@@ -63,8 +63,8 @@ const isWrongAccount = Schema.is(OnshapeWrongAccountError);
 export function ActionFailure(props: {
   readonly actions: CadActions;
   readonly id?: string;
-  /** Goes on with it, once the user has signed in with another account. */
-  readonly onOtherAccount?: () => void;
+  /** See `OtherAccount`. */
+  readonly onSwitchAccount?: () => () => void;
 }) {
   const messages = useMessages();
   const gt = useGT();
@@ -91,7 +91,7 @@ export function ActionFailure(props: {
         <OtherAccount
           actions={props.actions}
           error={failed.error}
-          onChanged={props.onOtherAccount}
+          onSwitch={props.onSwitchAccount}
         />
       )}
     </>

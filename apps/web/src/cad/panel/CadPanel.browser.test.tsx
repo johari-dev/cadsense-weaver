@@ -2241,6 +2241,43 @@ it("goes on with the same link after signing in with another account", async () 
   expect(change).toHaveBeenCalledOnce();
 });
 
+it("does not open the link over what the user has begun since, and forgets why an older one failed", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({});
+  const signingIn = Promise.withResolvers<void>();
+  Object.assign(cadPanelSlots, {
+    changeAccount: async () => {
+      await cad.set({ session: { _tag: "signed-out" } });
+      await signingIn.promise;
+      await cad.set({ session: otherUser });
+      return true;
+    },
+  });
+  await using _app = await openPanel(WIDE);
+  const link = page.getByLabelText("Onshape link");
+  cad.refuse(noAccess);
+  await link.fill(PRIVATE_LINK);
+  await button("Open").click();
+  await expect.element(button("Switch account")).toBeVisible();
+  // What was said is about another link.
+  await link.fill(`${PRIVATE_LINK}s`);
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(button("Switch account")).not.toBeInTheDocument();
+  await button("Open").click();
+  await button("Switch account").click();
+  await expect.element(page.getByText("Sign in to open a Part Studio")).toBeVisible();
+  // A part is there by the time somebody has signed in.
+  cad.refuse(null);
+  cad.calls.length = 0;
+  await act(() => cad.set({ draft: draftOf([], 1) }));
+  await expect.element(link).not.toBeInTheDocument();
+  await act(() => signingIn.resolve());
+  await vi.waitFor(() => expect(cad.now().session).toEqual(otherUser));
+  await expect.element(page.getByRole("region", { name: /^CAD: Gearbox plate/ })).toBeVisible();
+  expect(cad.calls).toEqual([]);
+});
+
 it("keeps the link when the user closes the sign-in, and opens nothing by itself", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
