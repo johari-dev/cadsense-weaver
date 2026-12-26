@@ -1374,7 +1374,7 @@ live("H1 says what it does not know instead of that there is none", () =>
     expect(summary).toContain("Weaver does not know whether anything is fixed in place.");
     expect(summary.join(" ")).not.toContain("No mate or group names");
     expect(summary[0]).toMatch(
-      /^NOT KNOWN COMPLETELY: nothing that holds the parts could be read\. 2 entries could not be read\. There can be more/,
+      /^NOT KNOWN COMPLETELY: no mate, group or relation could be read\. 2 entries could not be read\. There can be more/,
     );
     const { lines } = (yield* mates({ only: "unnamed" })).structuredContent;
     expect(lines).toContain('"Nut <1>" (nut): Weaver could not determine what holds it');
@@ -1526,12 +1526,16 @@ live("says of a part in a fixed or patterned module what is said of the module",
 
 live("an answer without a list of mates never looks like a robot without mates", () =>
   Effect.gen(function* () {
-    const unsaid = matesWith([], { notKnown: { owners: [[]], fixed: [], unread: 0 } });
+    // What is fixed is said apart from the mates, so it can be known without them.
+    const unsaid = matesWith([], {
+      fixed: [["frame"]],
+      notKnown: { owners: [[]], fixed: [], unread: 0 },
+    });
     const { mates, read } = yield* connect({ status, pieces: held, mates: unsaid });
     for (const args of [{}, { of: ["arm p1"] }, { only: "joints" }, { only: "broken" }]) {
       const { summary, lines } = (yield* mates(args)).structuredContent;
       expect(summary[0]).toMatch(
-        /^NOT KNOWN COMPLETELY: nothing that holds the parts could be read\./,
+        /^NOT KNOWN COMPLETELY: no mate, group or relation could be read\./,
       );
       expect(lines.length).toBeGreaterThan(0);
       // The count of nothing was what agents took for the answer.

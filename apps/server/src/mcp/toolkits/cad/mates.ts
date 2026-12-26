@@ -146,7 +146,7 @@ const summaryOf = ({ mates }: WithMates, holds: Holds) => {
     notKnown.unread > 0 ? ` ${count(notKnown.unread, "entry", "entries")} could not be read.` : "";
   return [
     isIncomplete
-      ? `NOT KNOWN COMPLETELY: ${counts === "" ? "nothing that holds the parts could be read" : `so far ${counts}`}.${unread} There can be more, so never say that the robot has no mates. Limits were not read.`
+      ? `NOT KNOWN COMPLETELY: ${counts === "" ? "no mate, group or relation could be read" : `so far ${counts}`}.${unread} There can be more, so never say that the robot has no mates. Limits were not read.`
       : `${counts}, as Onshape lists them. Limits were not read.`,
     ...(isIncomplete && rigid === 0 && joints.length === 0
       ? []
