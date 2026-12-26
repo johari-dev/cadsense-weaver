@@ -1237,7 +1237,7 @@ live("a read waits also for an edit that begins while it waits for another", () 
 // to be, or a size is wrong.
 live("an edit answers how its rebuild went, and what came out and how large", () =>
   Effect.gen(function* () {
-    const { call, holdRebuild, revision } = yield* emptyPart();
+    const { call, beforeBodies, holdRebuild, revision } = yield* emptyPart();
     const first = yield* call("cad_edit", {
       revision,
       edits: adding(...blocks("rail", "Rail", [-0.2])),
@@ -1264,10 +1264,21 @@ live("an edit answers how its rebuild went, and what came out and how large", ()
     expect(many.parts).toHaveLength(9);
     expect(many.parts.at(-1)).toBe("2 more. cad_check lists more of them.");
     expect((yield* call("cad_check")).parts).toHaveLength(10);
+    // Nobody may take an empty list for a shape without parts.
+    beforeBodies(Effect.sleep("20 seconds"));
+    const [unseen] = yield* timed(
+      call("cad_edit", {
+        revision: many.revision,
+        edits: adding(...blocks("cap", "Cap", [0.9])),
+      }),
+    );
+    expect(unseen.parts).toEqual([]);
+    expect(unseen.rebuilt.at(-1)).toContain("Which parts came out could not be seen now.");
+    beforeBodies(Effect.void);
     holdRebuild();
     const [slow, took] = yield* timed(
       call("cad_edit", {
-        revision: many.revision,
+        revision: unseen.revision,
         edits: adding(...blocks("lid", "Lid", [1])),
       }),
     );
