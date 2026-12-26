@@ -140,7 +140,11 @@ export const bufferShellLiveStream = <E, R>(
         case "thread.patched":
           return `thread:${item.location}:${item.threadId}`;
         case "thread.removed":
-          return `thread:${item.location}:${item.threadId}`;
+          // A later cancellation can remove the same row again. Keep one explicit
+          // deletion at its own sequence, separate from the latest shell state.
+          return item.deleted
+            ? `deleted:${item.location}:${item.threadId}`
+            : `thread:${item.location}:${item.threadId}`;
       }
     },
     limits,
@@ -524,6 +528,11 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
+      /** The most recent creation or deletion, even if cancellation events followed it. */
+      readonly lifecycle?: {
+        readonly type: "thread.created" | "thread.deleted";
+        readonly sequence: number;
+      };
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -594,6 +603,9 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
     : {
         sequence: stored.sequence,
         event: { threadId: stored.event.threadId },
+        ...((stored.event.type === "thread.deleted" || stored.event.type === "thread.created") && {
+          lifecycle: { type: stored.event.type, sequence: stored.sequence },
+        }),
         ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
       };
 }
@@ -610,8 +622,15 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
     const previous = latestByAggregate.get(key);
     latestByAggregate.set(
       key,
-      previous && "acknowledgesCommand" in previous
-        ? { ...stored, acknowledgesCommand: true }
+      previous &&
+        "event" in previous &&
+        "event" in stored &&
+        (previous.acknowledgesCommand || previous.lifecycle)
+        ? {
+            ...stored,
+            ...(previous.acknowledgesCommand && { acknowledgesCommand: true }),
+            ...(previous.lifecycle && !stored.lifecycle && { lifecycle: previous.lifecycle }),
+          }
         : stored,
     );
   }
@@ -907,6 +926,8 @@ export function shellStreamItemFromThreadShell(input: {
     sequence: input.stored.sequence,
     location: "active",
     threadId: input.stored.event.threadId,
+    // A missing shell alone is ambiguous. Only the event stream can confirm deletion.
+    ...(input.stored.lifecycle?.type === "thread.deleted" && { deleted: true as const }),
   };
 }
 
