@@ -2278,6 +2278,33 @@ it("does not open the link over what the user has begun since, and forgets why a
   expect(cad.calls).toEqual([]);
 });
 
+it("opens the link once when the user opens it before the sign-in window has closed", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({});
+  const closed = Promise.withResolvers<boolean>();
+  Object.assign(cadPanelSlots, {
+    changeAccount: async () => {
+      await cad.set({ session: { _tag: "signed-out" } });
+      return closed.promise;
+    },
+  });
+  await using _app = await openPanel(WIDE);
+  cad.refuse(noAccess);
+  await page.getByLabelText("Onshape link").fill(PRIVATE_LINK);
+  await button("Open").click();
+  await button("Switch account").click();
+  await expect.element(page.getByText("Sign in to open a Part Studio")).toBeVisible();
+  cad.refuse(null);
+  cad.calls.length = 0;
+  await act(() => cad.set({ session: otherUser }));
+  await button("Open").click();
+  await vi.waitFor(() => expect(cad.calls).toHaveLength(1));
+  await act(() => closed.resolve(true));
+  await expect.element(page.getByLabelText("Onshape link")).toHaveValue(PRIVATE_LINK);
+  expect(cad.calls).toHaveLength(1);
+});
+
 it("keeps the link when the user closes the sign-in, and opens nothing by itself", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();

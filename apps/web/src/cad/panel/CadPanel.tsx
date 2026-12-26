@@ -677,6 +677,10 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
             stopGoingOn();
             setUrl(next);
           }}
+          onOpen={() => {
+            stopGoingOn();
+            void actions.open(url.trim());
+          }}
           onSwitchAccount={switchAccount}
           syncing={props.syncing}
           actions={actions}
@@ -690,6 +694,7 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
 function ImportForm(props: {
   readonly url: string;
   readonly onChange: (url: string) => void;
+  readonly onOpen: () => void;
   readonly onSwitchAccount: () => () => void;
   readonly syncing: boolean;
   readonly actions: CadActions;
@@ -715,7 +720,7 @@ function ImportForm(props: {
         className="flex w-full gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && url.trim() !== "") void actions.open(url.trim());
+          if (!busy && url.trim() !== "") props.onOpen();
         }}
       >
         <CadLinkField
