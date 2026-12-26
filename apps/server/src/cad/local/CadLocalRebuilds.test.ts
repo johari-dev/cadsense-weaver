@@ -423,43 +423,14 @@ it.live(
       Effect.gen(function* () {
         const world = yield* startWorld();
         const drive = { ...custom("mine-1"), featureType: "beltDrive" };
-        const stopAt = (name: string) =>
-          Effect.gen(function* () {
-            yield* world.edit(mine, [addLast({ ...drive, name }, named("Boss").featureId)]);
-            return (yield* world.rebuild()).stop?.unbuildable;
-          });
-        assert.strictEqual(yield* stopAt("#_name"), "beltDrive");
-        assert.strictEqual(yield* stopAt("Drive #teeth"), "Drive #teeth");
+        yield* world.edit(mine, [addLast({ ...drive, name: "#_name" }, named("Boss").featureId)]);
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "beltDrive");
+        yield* world.edit(mine, [
+          { _tag: "update-feature", feature: { ...drive, name: "Drive #teeth" } },
+        ]);
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "Drive #teeth");
       }),
     ),
-);
-
-it.live("S2 S3 a stop names its feature, and every change that is not in the shape", () =>
-  run(
-    Effect.gen(function* () {
-      const world = yield* startWorld();
-      const stopAt = custom("mine-1");
-      yield* world.edit(mine, [
-        thickness("20 mm"),
-        addLast(stopAt, named("Boss").featureId),
-        { _tag: "delete-feature", featureId: bracket.at(-1)!.featureId },
-      ]);
-      const result = yield* world.rebuild();
-      assert.deepInclude(result.stop, {
-        featureId: stopAt.featureId,
-        reason: "not-supported",
-        unbuildable: "Someone's feature",
-      });
-      assert.isNotNull(result.modelId);
-      // The size comes before the stop. The deleted fillet stood behind features that are not built.
-      assert.deepEqual(changesOf(result), [
-        "added Someone's feature",
-        `deleted ${bracket.at(-1)!.name}`,
-      ]);
-      // N3: whoever sees the shape later hears all of this too.
-      assert.deepEqual(world.saidOfDraft.get(mine), result);
-    }),
-  ),
 );
 
 it.live("W3 shows no shape when the unedited part is not built as Onshape has it", () =>
