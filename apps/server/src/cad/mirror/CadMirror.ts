@@ -1058,13 +1058,24 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** Only the latest offer belongs to this part. Sending it or starting over ends the offer. */
+  /** Keep the numbers after a change of base, but never use the shapes or edits on that new base. */
   const optionsOf = Effect.fnUntraced(function* (threadId: ThreadId, copy: LocalCopies.OpenCopy) {
-    if (copy.manifest !== null) return null;
     const group = yield* options
       .read(copies.optionsFile(threadId))
       .pipe(Effect.catch(milestonesFailed));
-    return group?.historySince === historySinceOf(copy) ? group : null;
+    if (!group) return null;
+    const first = group.items[0]!.stored;
+    const { source } = first.milestone;
+    const restarted = group.historySince !== historySinceOf(copy);
+    if (!source) return copy.manifest || restarted ? null : { ...group, beforeSync: false };
+    const { microversionId, ...studio } = source;
+    if (!isOf(copy, studio)) return null;
+    // A sync can keep the edits and history, even when another tab changed underneath them.
+    const beforeSync =
+      restarted ||
+      copy.manifest?.source.microversionId !== microversionId ||
+      !sameJson(first.draft.baseFeatures, copy.baseFeatures);
+    return { ...group, beforeSync };
   });
 
   const offerOptions: CadMirror["Service"]["offerOptions"] = Effect.fn("CadMirror.offerOptions")(
@@ -1074,7 +1085,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const copy = yield* openExisting(threadId);
           yield* requireRevision(copy, revision);
-          if (copy.manifest || copy.problem) return yield* refuse("invalid-edit");
+          if ((copy.manifest && !copy.baseFeatures.length) || copy.problem)
+            return yield* refuse("invalid-edit");
           const present = contentOf(copy);
           const previous = extend ? yield* optionsOf(threadId, copy) : null;
           if (
@@ -1175,6 +1187,7 @@ const make = Effect.gen(function* () {
   }: CadReadMilestoneInput) {
     if (milestoneId.startsWith("option-")) {
       const group = yield* optionsOf(threadId, yield* openExisting(threadId));
+      if (group?.beforeSync) return yield* refuse("milestone-of-older-base");
       const found = group?.items.find(({ stored }) => stored.milestone.milestoneId === milestoneId);
       return found?.stored ?? (yield* refuse("unknown-milestone"));
     }

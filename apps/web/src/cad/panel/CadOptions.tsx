@@ -36,6 +36,7 @@ export function CadOptions(props: {
   } = props;
   const active = lookingAt?.milestone;
   const selected = active?.option;
+  const beforeSync = props.items[0]?.option?.beforeSync;
   const ready =
     lookingAt?.isShown &&
     lookingAt.isOnScreen &&
@@ -78,7 +79,7 @@ export function CadOptions(props: {
                   aria-pressed={active?.milestoneId === milestoneId}
                   aria-label={gt`Preview ${{ letter: option.letter }} · ${{ name: name ?? "" }}`}
                   className="flex min-w-0 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground"
-                  disabled={busy}
+                  disabled={busy || beforeSync}
                   onClick={() => {
                     setError(null);
                     props.onLookAt(milestoneId);
@@ -104,7 +105,11 @@ export function CadOptions(props: {
           <XIcon aria-hidden />
         </Button>
       </div>
-      {selected && active && lookingAt ? (
+      {beforeSync ? (
+        <p role="status" className="text-muted-foreground">
+          <T>These options are from before the last sync. Ask for new ones.</T>
+        </p>
+      ) : selected && active && lookingAt ? (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <p role="status" className="min-w-28 flex-1 wrap-anywhere text-muted-foreground">

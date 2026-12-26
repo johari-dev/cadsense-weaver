@@ -16,7 +16,7 @@ import {
   type CadDraft,
   CadModelHeader,
   CadOperation,
-  type OnshapeFeature,
+  OnshapeFeature,
   OnshapeFeatureId,
   type ProjectId,
   ThreadId,
@@ -120,6 +120,7 @@ const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<s
 const currentThread = async (page: Page) =>
   ThreadId.make(await page.evaluate(() => decodeURIComponent(location.hash.split("/").at(-1)!)));
 const decodeModelHeader = Schema.decodeUnknownSync(Schema.fromJsonString(CadModelHeader));
+const decodeFeatures = Schema.decodeSync(Schema.fromJsonString(Schema.Array(OnshapeFeature)));
 const decodeOperations = Schema.decodeUnknownSync(Schema.Array(CadOperation));
 const chapters: Array<{ readonly title: string; readonly play: () => Promise<void> }> = [];
 const chapter = (title: string, play: () => Promise<void>) => void chapters.push({ title, play });
@@ -1512,6 +1513,127 @@ chapter("Design options", async () => {
       check("New edit intact", await sizeInDraft(page, "#width"), 95),
     ];
   });
+});
+
+chapter("Options on a synced part", async () => {
+  const { first } = onshape.empty;
+  const previous = first.main().studio.features;
+  const features = decodeFeatures(writtenBracket());
+  const offer = async (page: Page) => {
+    await sendMessage("Offer three widths");
+    await button("Preview A · 90 mm").waitFor({ timeout: 60000 });
+    await page.getByText("Three widths are ready. Broken was refused.").last().waitFor();
+  };
+  try {
+    await step("No options without a verified original", async (page) => {
+      first.edit(first.mainId, "opens the unrounded bracket", () => features);
+      onshape.withholdShape(true);
+      onshape.sitDown("ada");
+      await openThread("Synced options");
+      await openCadPanel();
+      await panel().getByLabel("Onshape link").fill(Onshape.EMPTY_LINKS.first);
+      await button("Open").click();
+      await button(`${NEW_FEATURES} features`).waitFor();
+      await sendMessage("Offer three widths without a synced shape");
+      await agentSaid(page, "The original shape could not be checked. No options offered.");
+      return [check("Choices", await button(/^Preview [A-D] ·/).count(), 0)];
+    });
+    await step("A sync brings the bracket with no edits", async (page) => {
+      onshape.withholdShape(false);
+      await button(/Sync/).click();
+      await seesLiveModel(page);
+      const built = await rebuiltHere(page, NEW_FEATURES);
+      return [check("Local comparison", built.stop, null)];
+    });
+    await step("A clean part gets choices without a change or a send", async (page) => {
+      const calls = onshape.asked();
+      await offer(page);
+      const reads = onshape.asked() - calls;
+      // An unchanged refresh must not invalidate a pick.
+      const threadId = await currentThread(page);
+      await ask(page, (client) => client["cad.sync"]({ threadId }));
+      // The stand-in lacks reference ids, so even this refresh rereads the base.
+      await button("Options").click();
+      await button("Preview B · 100 mm").click();
+      await panel().getByText("100 mm · Local only").waitFor();
+      return [
+        check("Local width", await widthOfMilestone(page, "100 mm"), 100),
+        check("Draft width", await sizeInDraft(page, "#width"), 80),
+        check("Send unavailable", await button("Send to Onshape").count(), 0),
+        check("Onshape calls to offer options", reads, 0),
+      ];
+    });
+    await step("A choice enables Send, undo takes it back", async (page) => {
+      await button("Use B").click();
+      await untilWidth(page, 100);
+      await button("Send to Onshape").waitFor();
+      await button(/^Undo/).click();
+      await untilWidth(page, 80);
+      await button("Send to Onshape").waitFor({ state: "hidden" });
+    });
+    await step("An unsent thickness change stays with the chosen width", async (page) => {
+      await draftSize("thk", "15 mm");
+      await offer(page);
+      await sendMessage("Use the widest option");
+      await untilWidth(page, 110);
+      await button("2 changes").waitFor();
+      return [check("Draft thickness", await sizeInDraft(page, "#thk"), 15)];
+    });
+    await step("Only Send puts both edits on a temporary branch", async () => {
+      check("Branches before Send", first.branches().length, 0);
+      await sendDraft();
+      await card("Ready to merge").waitFor({ timeout: 30000 });
+      const branch = first.branches()[0]!;
+      const size = (name: string) =>
+        withoutUnits(branch.studio.features.find((one) => one.name === name));
+      return [
+        check("Branch width", size("#width"), 110),
+        check("Branch thickness", size("#thk"), 15),
+        check(
+          "Main unchanged",
+          NodeUtil.isDeepStrictEqual(first.main().studio.features, features),
+          true,
+        ),
+      ];
+    });
+    await step("A new base retires the options even if the edits still fit", async (page) => {
+      await button("Discard").click();
+      await confirm("Delete branch");
+      await button("Send to Onshape").waitFor();
+      await button("Options").click();
+      await button("Preview A · 90 mm").click();
+      await panel().getByText("90 mm · Local only").waitFor();
+      first.editElsewhere(first.mainId);
+      const threadId = await currentThread(page);
+      await ask(page, (client) => client["cad.sync"]({ threadId }));
+      await button("Options").click();
+      await sees("These options are from before the last sync. Ask for new ones.");
+      const refused = await ask(page, (client) =>
+        Effect.gen(function* () {
+          const all = yield* Stream.runHead(client["cad.subscribeMilestones"]({ threadId }));
+          const { milestoneId } = Option.getOrThrow(all).find((one) => one.option?.letter === "A")!;
+          const { revision } = yield* client["cad.readDraft"]({ threadId });
+          return yield* client["cad.restoreMilestone"]({ threadId, revision, milestoneId }).pipe(
+            Effect.match({
+              onFailure: (error) => error._tag === "CadRequestError" && error.reason,
+              onSuccess: () => false,
+            }),
+          );
+        }),
+      );
+      return [
+        check("Old preview disabled", await button("Preview A · 90 mm").isDisabled(), true),
+        check("Use unavailable", await button("Use A").count(), 0),
+        check("Server refused", refused, "draft-changed"),
+        check("Width preserved", await sizeInDraft(page, "#width"), 110),
+        check("Thickness preserved", await sizeInDraft(page, "#thk"), 15),
+      ];
+    });
+  } finally {
+    onshape.withholdShape(false);
+    removeBranches(first);
+    first.edit(first.mainId, "restores the original part", () => previous);
+  }
 });
 
 chapter("Milestones", async () => {

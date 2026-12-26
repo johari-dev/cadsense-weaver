@@ -212,7 +212,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   /** Milestones, and the drafts from before each message, which are not among them. */
   const known = [...(milestonesQuery.data ?? []), ...requests.map((one) => one.before)];
   // One that has left the list has nobody to be built for.
-  const isListed = known.some((one) => one.milestoneId === lookingAt?.choice.milestoneId);
+  const isListed = known.some(
+    (one) => one.milestoneId === lookingAt?.choice.milestoneId && !one.option?.beforeSync,
+  );
   const choice = isListed && lookingAt?.threadKey === threadKey ? lookingAt.choice : null;
   const milestoneShape = useMilestoneShape(
     threadRef,

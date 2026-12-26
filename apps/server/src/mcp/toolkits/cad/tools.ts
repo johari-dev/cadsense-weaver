@@ -46,7 +46,7 @@ const Revision = NonNegativeInt.annotate({
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
-    "Read this thread's draft copy of an Onshape Part Studio. For alternative ways to change a locally started part, offer cad_options before editing. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. For CAD-only inspections do not read or write project files. For design work, when file access is allowed, preserve requirements across context changes. Keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before planning or changing the design.",
+    "Read this thread's draft copy of an Onshape Part Studio. For alternative ways to change a single solid part, offer cad_options before editing. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. For CAD-only inspections do not read or write project files. For design work, when file access is allowed, preserve requirements across context changes. Keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before planning or changing the design.",
   parameters: Schema.Struct({
     featureId: Schema.optional(Schema.String),
     search: Schema.optional(
@@ -146,8 +146,8 @@ const OptionsInput = Schema.Struct({
   options: Schema.optional(
     Schema.Array(
       Schema.Struct({
-        name: TrimmedNonEmptyString.check(Schema.isMaxLength(40)),
-        tradeoff: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+        name: TrimmedNonEmptyString.check(Schema.isMaxLength(24)),
+        tradeoff: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
         edits: Schema.Array(FeatureEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
@@ -160,7 +160,7 @@ export type OptionsInput = typeof OptionsInput.Type;
 const CadOptionsTool = Tool.make("cad_options", {
   ...shared,
   description:
-    "For alternative designs of ONE solid part started here, before it has an Onshape destination. When asked for options, use this instead of cad_edit. Tell the user how many extra local builds and that they cost time and usage. For a precise change use cad_edit. Offer 2–4 distinct options, each with a short name, one gain and cost, and cad_edit feature edits from the SAME current draft. A new offer replaces the previous set. Only complete builds appear in the CAD panel. Give the letters and measured volumes and wait. Revision alone lists choices. To mix or revise before picking, set refine to an option id and supply one new option with edits relative to it (up to four total). Only after the user explicitly picks in a LATER message, pass choose with the returned id alone and the current revision. Never assume which is on screen. For none, leave the draft alone. Only the user can send to Onshape.",
+    "For alternative designs of ONE solid part, synced or started here. When asked for options, use this instead of cad_edit. Tell the user how many extra local builds and that they cost time and usage. For a precise change use cad_edit. Offer 2–4 distinct options, each with a one-to-three-word name, a short tradeoff (one gain and one cost without rankings), and cad_edit feature edits from the SAME current draft. A new offer replaces the previous set. The panel shows the complete builds, tradeoffs and volumes. In two or three lines recommend one by letter, say why and what is unchecked, then wait. Skip the table and recap unless requested. Revision alone lists choices. To mix or revise before picking, set refine to an option id and supply one new option with edits relative to it (up to four total). Only after the user explicitly picks in a LATER message, pass choose with the returned id alone and the current revision. Never assume which is on screen. For none, leave the draft alone. Only the user can send to Onshape.",
   parameters: OptionsInput,
   success: Schema.Struct({
     revision: NonNegativeInt,
