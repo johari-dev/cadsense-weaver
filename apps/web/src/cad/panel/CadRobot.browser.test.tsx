@@ -1270,9 +1270,27 @@ it("E3 gives up a read that nobody wants any more, and not one that has arrived"
   expect(app.cad.importsLeft).toEqual([PLATE_LINK]);
 });
 
+it.each([360, 540])("E11 keeps the list in reach beside the sizes, %i px", async (width) => {
+  const draft = partOf("4", 476, []);
+  await using app = await openRobot({ ...withNew([]), draft }, width);
+  await app.click("arm p1");
+  await expect.element(sizesCard).toBeInViewport({ ratio: 1 });
+  await expect.element(list).toBeInViewport({ ratio: 1 });
+  const [sizes, parts] = [sizesCard, list].map((one) => one.element().getBoundingClientRect());
+  expect(sizes!.bottom <= parts!.top || sizes!.left >= parts!.right).toBe(true);
+  await shot(`robot-part-sizes-${width}`);
+  // Another part, straight from the list. A part without features says so.
+  await list.getByRole("button", { name: "Bumper" }).click();
+  const empty = { ...draft, revision: 477, baseFeatures: [], workingFeatures: [] };
+  await act(() => app.cad.set({ draft: empty }));
+  await expect.element(sizesCard.getByText("This part has no features to change.")).toBeVisible();
+});
+
 it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", async () => {
-  const world = { ...withNew(BRACES), draft: partOf("4", 481) };
-  await using app = await openRobot({ ...world, placing: { ...world.placing, canUndo: true } });
+  await using app = await openRobot({ ...withNew(BRACES), draft: partOf("4", 481) });
+  await app.click("placed-1");
+  await button("Take back").click();
+  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(1));
   await app.click("arm p1");
   await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
   const radius = sizesCard.getByRole("textbox", { name: /^Bore lead-in/ });
@@ -1282,7 +1300,7 @@ it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", 
   await sizesCard.getByRole("button", { name: "Variables" }).click();
   await userEvent.keyboard("{Control>}z{/Control}");
   await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(483));
-  expect(app.cad.placingEdits()).toBe(0);
+  expect(app.cad.placingEdits()).toBe(1);
   // First the row that is open, then the part.
   await sizesCard.getByRole("button", { name: "Features" }).click();
   await userEvent.keyboard("{Escape}");
@@ -1291,7 +1309,7 @@ it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", 
   await sizesCard.getByRole("button", { name: "Close" }).click();
   await page.getByRole("region", { name: /^CAD/ }).element().focus();
   await userEvent.keyboard("{Control>}z{/Control}");
-  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(1));
+  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(2));
   expect(app.cad.draft()?.revision).toBe(483);
 });
 
@@ -1299,11 +1317,11 @@ it("E8 asks before it merges without a size that was still being typed", async (
   const draft = partOf("4", 491);
   const { source } = draft.manifest!;
   const batch = batchOf(
-    { _tag: "ready-to-merge", warnings: [], lostParts: [] } as never,
+    { _tag: "ready-to-merge", problems: [] },
     {
       plan: { source, draftRevision: 491, operations: CHANGES },
-      asks: { reason: "others-changed" },
-    } as never,
+      asks: { reason: "others-changed", names: ["Their fillet"] },
+    },
   );
   await using app = await openRobot({ ...withNew([]), draft, batch });
   await app.click("arm p1");

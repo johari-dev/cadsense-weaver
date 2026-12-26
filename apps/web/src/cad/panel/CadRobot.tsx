@@ -160,9 +160,10 @@ export function CadRobot(props: {
   );
 }
 
-// Keep both the list and its toggle out of the way of a full-width send card.
+// Keep both the list and its toggle out of the way of a full-width send card. A part's sizes share the room with it.
 // The header and canvas share the outer container, including the tool rail.
-const PARTS_VISIBILITY = "@max-[46rem]/model:group-has-[[data-robot-send]_section]/model:hidden";
+const PARTS_VISIBILITY =
+  "@max-[46rem]/model:group-has-[[data-robot-send]_section:not([data-part-sizes]_*)]/model:hidden";
 const IN_USE = "[data-cad-in-use]";
 
 /** Everything that floats over the robot. */
@@ -769,7 +770,7 @@ function OpenedRobot(props: {
           </div>
           <span
             aria-live="polite"
-            className="hidden @max-[46rem]/model:group-has-[[data-robot-send]_section]/model:flex"
+            className="hidden @max-[46rem]/model:group-has-[[data-robot-send]_section:not([data-part-sizes]_*)]/model:flex"
           >
             <PartsCount {...counts} />
           </span>
@@ -793,7 +794,7 @@ function OpenedRobot(props: {
             onMerging={setMerging}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
-          <div ref={setSizesHost} className="contents" />
+          <div ref={setSizesHost} data-part-sizes className="contents" />
         </div>
       </div>
       <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">

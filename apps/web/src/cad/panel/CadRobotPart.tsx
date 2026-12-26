@@ -177,15 +177,17 @@ export function PickedPartCard(props: {
         {note !== null ? (
           <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
         ) : status === null ? null : (
-          <p className="text-muted-foreground">
-            <T>Its place is set in Onshape.</T>
+          // Both take the same room, so that nothing moves away under the mouse.
+          <p className="grid text-muted-foreground *:col-start-1 *:row-start-1">
+            <span className={cn(loading.isReading && "invisible")}>
+              <T>Its place is set in Onshape.</T>
+            </span>
+            <span className={cn(!loading.isReading && "invisible")}>
+              <T>Reading its sizes</T>
+            </span>
           </p>
         )}
-        {loading.isReading ? (
-          <p className="text-muted-foreground">
-            <T>Reading its sizes</T>
-          </p>
-        ) : loading.failed !== null ? (
+        {loading.failed !== null ? (
           <div className="flex flex-wrap items-center gap-2">
             <p role="alert" className="text-destructive-foreground wrap-anywhere">
               {gt`Its sizes could not be read. ${{ reason: cadFailureText(loading.failed.error, m) }}`}

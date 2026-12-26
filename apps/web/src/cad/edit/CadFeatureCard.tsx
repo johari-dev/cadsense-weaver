@@ -201,6 +201,12 @@ function Features(props: CardProps) {
   const gt = useGT();
   const addedLabel = gt`Added`;
   const base = new Map(props.draft.baseFeatures.map((feature) => [feature.featureId, feature]));
+  if (props.isInColumn && props.draft.workingFeatures.length === 0)
+    return (
+      <p className="px-2.5 py-3 text-muted-foreground text-xs">
+        <T>This part has no features to change.</T>
+      </p>
+    );
   return (
     <ul>
       {props.draft.workingFeatures.map((feature) => {

@@ -8031,6 +8031,7 @@
   "fd456475fa59e481": ["Aussi disponible dans ", ["name"]],
   "8228afa006fc1962": ["Aussi disponible dans ", ["names"], " et ", ["name"]],
   "aba29e77e52bca46": "Supprimer",
+  "4ce1a5caa80e57fa": "Cette pièce n'a aucune fonction à modifier.",
   "069c84d48bb8efc7": "Ce Part Studio n'a pas de variables.",
   "6a2d7c0594301600": "Cette pièce définit sa propre valeur.",
   "f0a116feca124895": "Peut changer avec vos nouvelles dimensions.",
