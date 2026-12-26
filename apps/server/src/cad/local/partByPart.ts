@@ -141,9 +141,16 @@ export const partByPart = ({
     }
     return meet(all, makers);
   };
-  /** The first place in the list from which something is another. */
+  /** The first place in the list from which something is another. One that moved is missing where it was, too. */
   const firstOf = (some: ReadonlyArray<OnshapeFeature>) =>
-    Math.min(...some.map(({ featureId }) => at.get(featureId)!));
+    Math.min(
+      ...some.flatMap(({ featureId }) => {
+        const old = original.findIndex((one) => one.featureId === featureId);
+        const next =
+          old < 0 ? [] : original.slice(old + 1).flatMap((one) => at.get(one.featureId) ?? []);
+        return [at.get(featureId)!, ...next.map((place) => place - 0.5)];
+      }),
+    );
 
   // A new name makes nothing else of it.
   const madeOf = ({ name: _, ...one }: OnshapeFeature) => JSON.stringify(one);
@@ -236,12 +243,11 @@ export const partByPart = ({
   };
   for (const { part, makers, isUntold } of unknown) {
     const reaching = changed.filter((one) => makers.has(one.featureId) || mayWorkOn(one, makers));
-    // One that made it and was deleted has no place any more.
     if (reaching.length > 0) lower(doubtful, part.partId, firstOf(reaching));
-    else if (
+    // One that was deleted has no place any more, so it counts from the start, whatever else reaches this.
+    if (
       (isUntold && changes.features.size > 0) ||
-      meet(makers, changes.features) ||
-      removed.some((one) => mayWorkOn(one, makers))
+      removed.some((one) => makers.has(one.featureId) || mayWorkOn(one, makers))
     )
       lower(doubtful, part.partId, -1);
   }
@@ -250,8 +256,10 @@ export const partByPart = ({
     if (reaching.length > 0) lower(unsure, family, firstOf(reaching));
     if (isKnown || gone.length + made.length === 0) continue;
     const making = changed.filter((one) => family.has(one.featureId) || meet(workOf(one), family));
-    // Without any, what changed it was deleted, and nobody looks for where that was.
-    lower(unsure, family, making.length > 0 ? firstOf(making) : -1);
+    const isByRemoved = removed.some(
+      (one) => family.has(one.featureId) || meet(workOf(one), family) || mayWorkOn(one, family),
+    );
+    lower(unsure, family, isByRemoved || making.length === 0 ? -1 : firstOf(making));
   }
   const isInDoubt = (one: OnshapeFeature, index: number) => {
     const uses = changes.shapedBy.get(one.featureId) ?? new Set<string>();

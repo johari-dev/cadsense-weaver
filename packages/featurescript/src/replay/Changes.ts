@@ -157,7 +157,14 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
     const old = at === undefined ? undefined : was.features[at]!;
     if (at === undefined || !old || one.text !== old.text) return features.add(one.id);
     if (one.isOut !== old.isOut) return features.add(one.id);
-    if (one.isOut) return one.found === old.found ? undefined : features.add(one.id);
+    if (one.isOut) {
+      // What it does isn't seen, so neither is that something is made before it now and not after.
+      const earlier = is.features.slice(0, index).filter(({ id }) => was.at.has(id));
+      const wasEarlier = was.features.slice(0, at).filter(({ id }) => is.at.has(id));
+      const isInPlace =
+        earlier.length === wasEarlier.length && earlier.every(({ id }) => was.at.get(id)! < at);
+      return isInPlace && one.found === old.found ? undefined : features.add(one.id);
+    }
     const [models, oldModels] = [after.rebuild.models, before.rebuild.models];
     if (models[index + 1] === oldModels[at + 1]) return;
     const run = after.rebuild.features[index]!;

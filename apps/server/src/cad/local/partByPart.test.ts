@@ -468,6 +468,46 @@ it("doubts a part when a feature is deleted that worked on it and left no face t
   expect(now.doubtful).toEqual(["Part C"]);
 });
 
+it("counts a deleted feature from the start, whatever else was changed after it", () => {
+  const end = 'qCapEntity(makeId("C"), CapType.END, EntityType.FACE)';
+  const lowered = custom({
+    ...hole[1]!,
+    featureId: "Lower",
+    name: "Lower",
+    parameters: [query("faces", end)],
+  });
+  const stand = disc("D", 60, "5 mm", { on: end });
+  const later = disc("Later", 60, "1 mm", { cuts: "C", radius: 1 });
+  const low = [...original.slice(0, 4), ...disc("C", 60, "28 mm"), ...stand];
+  const off = later.map((one) => ({ ...one, suppressed: true }));
+  // A later cut that is taken out, or put in.
+  for (const [before, now, of] of [
+    [
+      [...original, lowered, ...stand, ...later],
+      [...original, ...stand, ...off],
+      [...low, ...later],
+    ],
+    [[...original, lowered, ...stand], [...original, ...stand, ...later], low],
+  ] as const)
+    expect(shown(now, { before, of: asOnshape(of) })!.doubtful).toEqual(["Part C", "Part D"]);
+});
+
+it("counts a feature that was moved from where it was, too", () => {
+  const end = 'qCapEntity(makeId("C"), CapType.END, EntityType.FACE)';
+  const lowered = custom({
+    ...hole[1]!,
+    featureId: "Lower",
+    name: "Lower",
+    parameters: [query("faces", end)],
+  });
+  const stand = disc("D", 60, "5 mm", { on: end });
+  const now = shown([...original, ...stand, lowered], {
+    before: [...original, lowered, ...stand],
+    of: asOnshape([...original.slice(0, 4), ...disc("C", 60, "28 mm"), ...stand]),
+  })!;
+  expect(now.doubtful).toEqual(["Part C", "Part D"]);
+});
+
 it("misses one of two that were made together", () => {
   const [first, one] = disc("Pair", 90, "8 mm");
   const second = { ...first!.entities![0]!, entityId: "other" };

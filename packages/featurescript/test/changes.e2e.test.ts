@@ -583,6 +583,16 @@ describe("what a change made different", () => {
     expect(compared(list("1 mm"), list("2 mm")).features).toEqual(["Round", "X"]);
   });
 
+  it("counts one that was left out and has another place", () => {
+    const [one, rod, two, other] = rods;
+    const mark = custom("X", written("part", bodyOf("Rod_1")));
+    const there = compared(
+      [...sizes("10 mm"), one!, rod!, mark, two!, other!],
+      [...sizes("10 mm"), one!, rod!, two!, other!, mark],
+    );
+    expect(there.features).toEqual(["X"]);
+  });
+
   it("goes by what a feature is, not by the name someone gave theirs", () => {
     const list = (radius: string, name: string) => [
       ...sizes("10 mm"),
