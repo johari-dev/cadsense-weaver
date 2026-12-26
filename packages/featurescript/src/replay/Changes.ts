@@ -156,11 +156,13 @@ const idsIn = (pick: SavedValue): string[] => {
  * or takes all there is, or a pick of it can't be read.
  */
 const usedBy = (
-  { featureId, featureType }: FeatureJson,
+  { featureId, featureType, parameters }: FeatureJson,
   text: string,
   ids: ReadonlySet<string>,
 ): ReadonlySet<string> | null => {
-  if (/"defaultScope"[^{}]*"value":true/.test(text)) return null;
+  const valueOf = (id: string) => parameters.find((one) => one.parameterId === id)?.value;
+  // It works on all parts there are. One that makes a part of its own has that input, too, and no use for it.
+  if (valueOf("defaultScope") === true && valueOf("operationType") !== "NEW") return null;
   const words = new Set(text.match(/\w+/g));
   // An id can have other signs in it, too.
   const used = new Set(

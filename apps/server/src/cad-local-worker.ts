@@ -50,7 +50,7 @@ const referencesFor = ({ sketchText }: BuildRequest) => {
 };
 
 let id = 0;
-const build = makeBuilder(runtime, {
+const { build } = makeBuilder(runtime, {
   onFeature: (featureId) => send({ type: "feature", id, featureId }),
   onDrawing: () => send({ type: "drawing", id }),
 });

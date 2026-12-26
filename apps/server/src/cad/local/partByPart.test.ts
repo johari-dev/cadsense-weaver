@@ -1,0 +1,225 @@
+import { type CadModelHeader, OnshapeFeature } from "@t3tools/contracts";
+import { FeatureScriptRuntime } from "@t3tools/featurescript";
+import * as Schema from "effect/Schema";
+import { expect, it } from "vite-plus/test";
+
+import { joinParts, readShapeFile } from "../models/joinParts.ts";
+import { makeBuilder } from "./buildDraft.ts";
+
+// A part that this computer cannot rebuild as a whole, changed. Failures these guard against:
+// - a part that the change reaches stays as it was, and nobody says so: one that a feature which was left
+//   out works on, one that such a feature may work on now, or one that a new cut through everything meets;
+// - what this computer has otherwise than Onshape is shown as new, or something that was built on it;
+// - a part that nothing happened to is replaced, or called doubtful;
+// - a new part is beside the old one instead of in its place, or has lost its name and color;
+// - a part that was deleted is still there, or one that was added is missing without a word;
+// - the next change is compared with the last one and not with the original.
+
+const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
+const runtime = await FeatureScriptRuntime.withGeometry();
+
+const query = (parameterId: string, text: string) => ({
+  btType: "BTMParameterQueryList-148",
+  parameterId,
+  queries: [{ btType: "BTMIndividualQuery-138", queryString: `query=${text};` }],
+});
+const choice = (parameterId: string, enumName: string, value: string) => ({
+  btType: "BTMParameterEnum-145",
+  parameterId,
+  enumName,
+  value,
+});
+const flag = (parameterId: string, value: boolean) => ({
+  btType: "BTMParameterBoolean-144",
+  parameterId,
+  value,
+});
+const TOP = 'qCreatedBy(makeId("Top"), EntityType.FACE)';
+const bodyOf = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
+
+/** A round disc of 10 mm at `x`, or a cut of that shape, through all or through one part. */
+const disc = (
+  id: string,
+  x: number,
+  depth: string,
+  {
+    on = TOP,
+    cuts,
+    radius = 5,
+  }: { on?: string; cuts?: "all" | (string & {}); radius?: number } = {},
+) => [
+  {
+    btType: "BTMSketch-151",
+    featureId: `${id}Sketch`,
+    featureType: "newSketch",
+    name: `${id} sketch`,
+    suppressed: false,
+    parameters: [query("sketchPlane", on)],
+    constraints: [],
+    entities: [
+      {
+        btType: "BTMSketchCurve-4",
+        entityId: "round",
+        isConstruction: false,
+        geometry: {
+          btType: "BTCurveGeometryCircle-115",
+          radius: radius / 1000,
+          xCenter: x / 1000,
+          yCenter: 0,
+          xDir: 1,
+          yDir: 0,
+        },
+      },
+    ],
+  },
+  {
+    btType: "BTMFeature-134",
+    featureId: id,
+    featureType: "extrude",
+    name: id,
+    suppressed: false,
+    parameters: [
+      choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+      choice("operationType", "NewBodyOperationType", cuts === undefined ? "NEW" : "REMOVE"),
+      query("entities", `qSketchRegion(makeId("${id}Sketch"), false)`),
+      choice("endBound", "BoundingType", "BLIND"),
+      { btType: "BTMParameterQuantity-147", parameterId: "depth", expression: depth },
+      flag("defaultScope", cuts === "all"),
+      ...(cuts === undefined || cuts === "all" ? [] : [query("booleanScope", bodyOf(cuts))]),
+    ],
+  },
+];
+/** Someone else's feature, which only Onshape can build. */
+const custom = (feature: object) => ({ ...feature, namespace: "d0123::e4567" });
+
+const builder = () => makeBuilder(runtime, { onFeature: () => {}, onDrawing: () => {} });
+const given = (features: ReadonlyArray<object>) => ({
+  draft: "test",
+  features: decodeFeatures(features),
+  variables: [],
+  references: [],
+  mayFail: [],
+  looks: [],
+});
+
+/** The file as Onshape would have it: with its own ids, and a color for each part. */
+const COLOR = [10, 20, 30, 255] as const;
+const asOnshape = (features: ReadonlyArray<object>) => {
+  const { model, stop } = builder().build(given(features));
+  if (model === null || stop !== null) throw new Error(JSON.stringify(stop));
+  const from = readShapeFile(model);
+  return joinParts(
+    from.header.parts.map((part) => ({
+      from,
+      part: { ...part, partId: `J${part.name}`, name: `Part ${part.name}`, color: [...COLOR] },
+    })),
+  )!;
+};
+const sizeOf = ({ meshes }: CadModelHeader, mesh: number) => {
+  const { min, max } = meshes[mesh]!.bounds;
+  return Math.round((max[2]! - min[2]!) * 1e6) / 1000;
+};
+
+// A and B are what they are here. Onshape cuts a hole into C with a feature that nobody here can build.
+const hole = disc("Hole", 60, "3 mm", { cuts: "C", radius: 2 });
+const original = [...disc("A", 0, "10 mm"), ...disc("B", 30, "20 mm"), ...disc("C", 60, "30 mm")];
+const here = [...original, hole[0]!, custom(hole[1]!)];
+const onshape = asOnshape([...original, ...hole]);
+const changed = (id: string, depth: string, features: ReadonlyArray<object> = here) => {
+  const next = disc(id, { A: 0, B: 30, C: 60 }[id] ?? 0, depth)[1]!;
+  return features.map((one) => ("featureId" in one && one.featureId === id ? next : one));
+};
+
+const shown = (
+  now: ReadonlyArray<object>,
+  { before = here, of = onshape, on = builder() } = {},
+) => {
+  const partly = on.buildPartly(given(now), { ...given(before), onshape: of });
+  if (partly === null) return null;
+  const parts = partly.file === null ? [] : readShapeFile(partly.file).header.parts;
+  const { header } = partly.file === null ? { header: null } : readShapeFile(partly.file);
+  return {
+    parts: Object.fromEntries(
+      parts.map((part) => [
+        `${partly.made.includes(part.partId) ? "new " : ""}${part.name}`,
+        sizeOf(header!, part.mesh),
+      ]),
+    ),
+    count: parts.length,
+    colors: new Set(parts.map(({ color }) => color.join())),
+    doubtful: partly.doubtful.map(({ name }) => name),
+    missing: partly.missing as ReadonlyArray<string>,
+  };
+};
+
+it("puts a part that changed in the place of the old one, and leaves the others as Onshape has them", () => {
+  expect(shown(here)).toEqual({
+    parts: { "Part A": 10, "Part B": 20, "Part C": 30 },
+    count: 3,
+    colors: new Set([COLOR.join()]),
+    doubtful: [],
+    missing: ["Hole"],
+  });
+  expect(shown(changed("A", "12 mm"))).toEqual({
+    parts: { "new Part A": 12, "Part B": 20, "Part C": 30 },
+    count: 3,
+    colors: new Set([COLOR.join()]),
+    doubtful: [],
+    missing: ["Hole"],
+  });
+});
+
+it("says which part may be another, and does not show what it has of it", () => {
+  // Without the hole it would be wrong, and it has never been right here.
+  const thicker = shown(changed("C", "35 mm"))!;
+  expect(thicker.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(thicker.doubtful).toEqual(["Part C"]);
+  expect(thicker.missing).toContain("C");
+  // Someone's feature that says it uses B and did nothing to it. With another B it may do something.
+  const engraved = [...here, custom({ ...hole[1]!, featureId: "Mark", name: "Mark" })].map((one) =>
+    "name" in one && one.name === "Mark"
+      ? { ...one, parameters: [query("part", bodyOf("B"))] }
+      : one,
+  );
+  const other = shown(changed("B", "25 mm", engraved), { before: engraved })!;
+  expect(other.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(other.doubtful).toEqual(["Part B"]);
+  expect(shown(changed("A", "12 mm", engraved), { before: engraved })!.doubtful).toEqual([]);
+});
+
+it("shows what was added and drops what was deleted, unless it is on something doubtful", () => {
+  const added = shown([...here, ...disc("D", 90, "5 mm")])!;
+  expect(added.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30, "new D": 5 });
+  expect(added.doubtful).toEqual([]);
+  const without = here.filter((one) => !("featureId" in one && /^B/.test(String(one.featureId))));
+  expect(shown(without)).toMatchObject({ parts: { "Part A": 10, "Part C": 30 }, doubtful: [] });
+  const endOf = (id: string) => `qCapEntity(makeId("${id}"), CapType.END, EntityType.FACE)`;
+  expect(shown([...here, ...disc("D", 0, "5 mm", { on: endOf("A") })])!.parts["new D"]).toBe(5);
+  // C is not here as Onshape has it, so neither is what stands on it.
+  const onC = shown([...here, ...disc("D", 60, "5 mm", { on: endOf("C") })])!;
+  expect(onC.count).toBe(3);
+  expect(onC.missing).toContain("D");
+});
+
+it("counts a cut through everything for every part", () => {
+  const through = shown([...here, ...disc("Slot", 30, "50 mm", { cuts: "all", radius: 50 })])!;
+  expect(through.parts).toEqual({ "Part C": 30 });
+  expect(through.doubtful).toEqual(["Part C"]);
+});
+
+it("compares every change with the original, whatever was built before", () => {
+  const on = builder();
+  for (const depth of ["12 mm", "14 mm"])
+    expect(shown(changed("A", depth), { on })!.parts["new Part A"]).toBe(Number.parseInt(depth));
+  expect(shown(here, { on })!.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  // The same features, and another shape of them in Onshape: B is no longer known.
+  const wider = original.map((one) => one);
+  wider.splice(2, 2, ...disc("B", 30, "21 mm"));
+  const of = asOnshape([...wider, ...hole]);
+  expect(shown(changed("B", "25 mm"), { on, of })).toMatchObject({
+    parts: { "Part A": 10, "Part B": 21, "Part C": 30 },
+    doubtful: ["Part B"],
+  });
+  // Nothing of it is here as Onshape has it.
+  expect(shown(here, { of: asOnshape(disc("Z", 0, "7 mm")) })).toBeNull();
+});

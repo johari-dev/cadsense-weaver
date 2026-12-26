@@ -8,12 +8,14 @@ import type {
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import {
+  changesBetween,
   entitiesByBody,
   type Entity,
   type FeatureListJson,
   type FeatureScriptRuntime,
   type PartStudio,
   type Rebuild,
+  type Rebuilt,
   type SketchReferences,
   tessellate,
 } from "@t3tools/featurescript";
@@ -21,6 +23,7 @@ import {
 import { withLooks } from "../models/partLooks.ts";
 import type { TessellatedBody, TessellatedEdges } from "../models/readTessellation.ts";
 import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
+import { knownParts, partByPart, type PartByPart } from "./partByPart.ts";
 
 export type TableVariable = { readonly name: string } & (
   | {
@@ -54,6 +57,21 @@ export interface DraftToBuild {
   readonly mayFail: ReadonlyArray<OnshapeFeatureId>;
   /** Names and colors of what comes out. A part without a name is called after the feature that made it. */
   readonly looks: ReadonlyArray<CadPartLook>;
+}
+
+/** The part as it was synced, for one that this computer does not rebuild as Onshape has it. */
+export interface Original extends Pick<
+  DraftToBuild,
+  "features" | "variables" | "references" | "mayFail"
+> {
+  /** Onshape's shape of it, as a model file. */
+  readonly onshape: Uint8Array;
+}
+
+/** A draft of such a part, shown part by part. See `partByPart`. */
+export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
+  /** The features that could not be built, or that made something which may not be shown. */
+  readonly missing: ReadonlyArray<OnshapeFeatureId>;
 }
 
 export interface BuiltDraft {
@@ -232,6 +250,27 @@ const readable = (code: string) => {
   return words.charAt(0).toUpperCase() + words.slice(1);
 };
 
+/** What the engine is given for a draft, or for the part before it. */
+const inputsOf = ({
+  features,
+  variables,
+  references,
+}: Pick<DraftToBuild, "features" | "variables" | "references">) => {
+  // Of two with one name the last counts, whether it can be read or not.
+  const table = [...new Map(variables.map((variable) => [variable.name, variable])).values()];
+  const inputs = table.flatMap((variable) => {
+    const expression = inputOf(variable);
+    return expression === null ? [] : [{ ...variable, expression }];
+  });
+  const rows = rowsOf(inputs, features);
+  // The engine checks what it reads, and stops at anything it does not know.
+  const list: FeatureListJson = {
+    features: [...rows, ...(features as unknown as FeatureListJson["features"])],
+  };
+  const sketchReferences: SketchReferences = new Map(references);
+  return { table, inputs, rows, list, references: sketchReferences };
+};
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -242,17 +281,89 @@ export const makeBuilder = (
   },
 ) => {
   let current: { readonly draft: string; readonly studio: PartStudio } | null = null;
-
-  return ({ draft, features, variables, references, mayFail, looks }: DraftToBuild): BuiltDraft => {
+  const studioOf = (draft: string) => {
     if (current?.draft !== draft) current = { draft, studio: runtime.partStudio() };
-    const sketchReferences: SketchReferences = new Map(references);
-    // Of two with one name the last counts, whether it can be read or not.
-    const table = [...new Map(variables.map((variable) => [variable.name, variable])).values()];
-    const inputs = table.flatMap((variable) => {
-      const expression = inputOf(variable);
-      return expression === null ? [] : [{ ...variable, expression }];
+    return current.studio;
+  };
+  const nameIn = (features: DraftToBuild["features"]) => {
+    const names = new Map<string, string>(features.map((one) => [one.featureId, shownName(one)]));
+    return (featureId: string) => names.get(featureId) ?? "Part";
+  };
+  /** Goes on past what can't be built, and says so of nothing. */
+  const rebuiltPast = (
+    draft: string,
+    given: Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail">,
+  ): Rebuilt => {
+    const { list, references, rows } = inputsOf(given);
+    const rebuild = studioOf(draft).rebuild(list, {
+      references,
+      mayFail: new Set<string>(given.mayFail),
+      leaveOut: true,
+      onFeature: (index, featureId) => {
+        if (index >= rows.length) on.onFeature(featureId as OnshapeFeatureId);
+      },
     });
-    const rows = rowsOf(inputs, features);
+    return { list, references, rebuild };
+  };
+
+  /** The original of the last draft that was built part by part, and what of it is as in Onshape. */
+  let judged: {
+    readonly key: string;
+    readonly onshape: Uint8Array;
+    readonly base: Rebuilt;
+    readonly known: ReadonlyMap<string, string>;
+  } | null = null;
+  const judge = (draft: string, { onshape, ...original }: Original) => {
+    const key = JSON.stringify([draft, original]);
+    if (judged?.key === key && Buffer.compare(judged.onshape, onshape) === 0) return judged;
+    const base = rebuiltPast(draft, original);
+    const model = modelOf(base.rebuild, nameIn(original.features));
+    const known =
+      model === null || model === "undrawable"
+        ? new Map<string, string>()
+        : knownParts(model, onshape);
+    return (judged = { key, onshape, base, known });
+  };
+  /** Null when nothing of the change can be shown for certain: then there is only the original. */
+  const buildPartly = (input: DraftToBuild, original: Original): BuiltPartly | null => {
+    const { base, known } = judge(input.draft, original);
+    if (known.size === 0) return null;
+    const draft = rebuiltPast(input.draft, input);
+    on.onDrawing();
+    const drawn = modelOf(draft.rebuild, nameIn(input.features));
+    if (drawn === "undrawable") return null;
+    const { withheld, ...shown } = partByPart({
+      onshape: original.onshape,
+      known,
+      base: base.rebuild,
+      draft: draft.rebuild,
+      drawn,
+      original: original.features,
+      features: input.features,
+      changes: changesBetween(base, draft),
+    });
+    const leftOut = new Set(draft.rebuild.leftOut);
+    const missing = input.features.flatMap(({ featureId }) =>
+      leftOut.has(featureId) || withheld.has(featureId) ? [featureId] : [],
+    );
+    return { ...shown, missing };
+  };
+
+  const build = ({
+    draft,
+    features,
+    variables,
+    references,
+    mayFail,
+    looks,
+  }: DraftToBuild): BuiltDraft => {
+    const {
+      table,
+      inputs,
+      rows,
+      list,
+      references: sketchReferences,
+    } = inputsOf({ features, variables, references });
     /** Says what is really missing when a feature stops for a value that was left out. */
     const explained = (message: string) => {
       const missing = table.find(
@@ -264,17 +375,13 @@ export const makeBuilder = (
         ? `#${missing.name} may change with the new values in a Variable Studio, and only Onshape can work it out. Send to see the shape.`
         : `This computer cannot read the value of #${missing.name}, which comes from a Variable Studio.`;
     };
-    const rebuild = current.studio.rebuild(
-      // The engine checks what it reads, and stops at anything it does not know.
-      { features: [...rows, ...(features as unknown as FeatureListJson["features"])] },
-      {
-        references: sketchReferences,
-        mayFail: new Set<string>(mayFail),
-        onFeature: (index, featureId) => {
-          if (index >= rows.length) on.onFeature(featureId as OnshapeFeatureId);
-        },
+    const rebuild = studioOf(draft).rebuild(list, {
+      references: sketchReferences,
+      mayFail: new Set<string>(mayFail),
+      onFeature: (index, featureId) => {
+        if (index >= rows.length) on.onFeature(featureId as OnshapeFeatureId);
       },
-    );
+    });
     const last = rebuild.complete ? undefined : rebuild.features.at(-1);
     const ran = new Map(rebuild.features.map((feature) => [feature.featureId, feature]));
     const reused = Math.max(0, rebuild.reused - rows.length);
@@ -347,4 +454,5 @@ export const makeBuilder = (
       reused,
     };
   };
+  return { build, buildPartly };
 };

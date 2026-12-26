@@ -1,7 +1,7 @@
 import type { CadPart, OnshapeFeature } from "@t3tools/contracts";
 import { type Changes, type Entity, isPart, type Rebuild } from "@t3tools/featurescript";
 
-import { joinParts, readShapeFile } from "../models/joinParts.ts";
+import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 import { measureModel, twinsOf } from "./shapeDifference.ts";
 
 /** A part of Onshape's shape that a change may have made another, which this computer cannot tell or build. */
@@ -72,6 +72,7 @@ export const partByPart = ({
   base,
   draft,
   drawn,
+  original,
   features,
   changes,
 }: {
@@ -79,13 +80,16 @@ export const partByPart = ({
   readonly known: ReadonlyMap<string, string>;
   readonly base: Rebuild;
   readonly draft: Rebuild;
-  /** The draft's shape as a model file. */
-  readonly drawn: Uint8Array;
+  /** The draft's shape as a model file, null when nothing is left here. */
+  readonly drawn: Uint8Array | null;
+  /** The unedited features. */
+  readonly original: ReadonlyArray<OnshapeFeature>;
   /** Of the draft. */
   readonly features: ReadonlyArray<OnshapeFeature>;
   readonly changes: Changes;
 }): PartByPart => {
-  const [theirs, ours] = [readShapeFile(onshape), readShapeFile(drawn)];
+  const theirs = readShapeFile(onshape);
+  const ours = drawn && readShapeFile(drawn);
   const bodiesOf = ({ geometry }: Rebuild) =>
     [...(geometry?.entities.values() ?? [])].filter(isPart);
   const [then, now] = [bodiesOf(base), bodiesOf(draft)];
@@ -115,6 +119,23 @@ export const partByPart = ({
       return uses === null ? !leftOut.has(featureId) : uses !== undefined && meet(uses, makers);
     });
 
+  const before = new Map(original.map((one) => [one.featureId, JSON.stringify(one)]));
+  const isEdited = new Map<string, boolean>(
+    features.map((one) => [one.featureId, before.get(one.featureId) !== JSON.stringify(one)]),
+  );
+  /** All that a feature is made with in the end, itself included. */
+  const madeWith = (featureId: string) => {
+    const all = new Set<string>();
+    const queue = [featureId];
+    while (queue.length > 0) {
+      const next = queue.pop()!;
+      if (all.has(next)) continue;
+      all.add(next);
+      queue.push(...(changes.uses.get(next) ?? []));
+    }
+    return all;
+  };
+
   const doubtful = new Set<string>();
   for (const { part, makers } of unknown)
     if (meet(makers, changes.features) || isWorkedOn(makers, changed.filter(isShaping)))
@@ -122,7 +143,7 @@ export const partByPart = ({
 
   const replaced = new Set<string>();
   const withheld = new Set<string>();
-  const shown: Array<CadPart> = [];
+  const shown: Array<{ readonly from: ShapeFile; readonly part: CadPart }> = [];
   for (const family of families) {
     const isOf = (body: Entity) => meet(makersOf(body), family);
     const [old, current] = [then.filter(isOf), now.filter(isOf)];
@@ -136,12 +157,16 @@ export const partByPart = ({
         family,
         changed.filter((one) => leftOut.has(one.featureId) && isShaping(one)),
       ) &&
-      // What is new is made on something that this computer has as Onshape does.
-      !changed.some(
-        ({ featureId }) =>
-          family.has(featureId) &&
-          unknown.some(({ makers }) => meet(changes.uses.get(featureId) ?? [], makers)),
-      );
+      // What it is made with is here as in Onshape, too. If it came out right with something that is not,
+      // it still does as long as that stays as it was. Of what the user wrote, nobody knows that.
+      !changed.some(({ featureId }) => {
+        if (!family.has(featureId)) return false;
+        const all = madeWith(featureId);
+        const isOwn = [...all].some((id) => isEdited.get(id));
+        return unknown.some(
+          ({ part, makers }) => (isOwn || doubtful.has(part.partId)) && meet(all, makers),
+        );
+      });
     if (!isSure) {
       for (const { id } of old) {
         const twin = known.get(id);
@@ -154,24 +179,24 @@ export const partByPart = ({
     // The one that was made in the same way before gives it its name and color.
     const wayOf = ({ createdBy }: Entity) => createdBy.join(".");
     for (const body of made) {
-      const part = ours.header.parts.find(({ partId }) => partId === body.id);
-      if (part === undefined) continue;
+      const part = ours?.header.parts.find(({ partId }) => partId === body.id);
+      if (!ours || !part) continue;
       const alike = (all: ReadonlyArray<Entity>) => all.filter((one) => wayOf(one) === wayOf(body));
       const [before, after] = [alike(old), alike(current)];
       const twin = before.length === after.length ? before[after.indexOf(body)] : undefined;
       const look = theirs.header.parts.find(({ partId }) => partId === known.get(twin?.id ?? ""));
-      shown.push(look === undefined ? part : { ...part, name: look.name, color: look.color });
+      shown.push({
+        from: ours,
+        part: look === undefined ? part : { ...part, name: look.name, color: look.color },
+      });
     }
   }
 
   const kept = theirs.header.parts.filter(({ partId }) => !replaced.has(partId));
   return {
-    file: joinParts([
-      ...kept.map((part) => ({ from: theirs, part })),
-      ...shown.map((part) => ({ from: ours, part })),
-    ]),
+    file: joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
     doubtful: kept.flatMap(({ partId, name }) => (doubtful.has(partId) ? [{ partId, name }] : [])),
-    made: shown.map(({ partId }) => partId),
+    made: shown.map(({ part }) => part.partId),
     withheld,
   };
 };
