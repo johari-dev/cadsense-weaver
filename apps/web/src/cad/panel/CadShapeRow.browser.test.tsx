@@ -925,9 +925,15 @@ it("keeps a hundred milestones in reach of the mouse and the keyboard", async ()
   await button("Show shapes").click();
   await expect.element(added).toBeInViewport({ ratio: 1 });
   await expect.element(added).toHaveAttribute("aria-pressed", "true");
-  // The sheet follows the window on a small screen.
+  // Crossing to the sheet remounts the whole panel. Select the long name there, then shrink it.
+  await page.viewport(440, 700);
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(now).toBeInViewport({ ratio: 1 });
+  await added.click();
+  await expect.element(added, SLOW).toHaveAttribute("aria-pressed", "true");
   for (const width of [430, 390, 360, 330]) {
     await page.viewport(width, 700);
+    await expect.element(added).toHaveAttribute("aria-pressed", "true");
     await expect.element(added).toBeInViewport({ ratio: 1 });
   }
 });
