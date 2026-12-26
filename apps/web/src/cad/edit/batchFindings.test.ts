@@ -135,7 +135,7 @@ describe("hole position check", () => {
         partId: "B1",
         point: [0.022, 0, 0.012],
         normal: [0, 0, 1],
-        named: { face: "the top", part: "the plate", isCertain: true },
+        named: { face: "the top", part: "the plate" },
       },
       { operations: [base!, deletion!], variableChanges: [] },
     );
@@ -157,29 +157,6 @@ describe("hole position check", () => {
     const elsewhere = sent("12 mm", { checkedAgainst: "f".repeat(24) });
     expect(await found(elsewhere, 0.014)).toEqual([]);
     expect(await found(elsewhere, 0.014, 0.03)).toEqual(["Hole"]);
-  });
-
-  it("does not hold a face that the draft had moved before the click against the hole", async () => {
-    const kept = new Map<string, string>();
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-    });
-    using _storage = { [Symbol.dispose]: () => void vi.unstubAllGlobals() };
-    // Clicked on Onshape's plate of 12 mm, which the draft had made 14 mm by then.
-    const named = { face: "the top", part: "the plate", isCertain: true };
-    const pick = { kind: "face", id: "JXK", partId: "JHD", named } as const;
-    rememberHole("NewHole", { ...pick, point: [0.022, 0, 0.012], normal: [0, 0, 1] }, null);
-    const found = (x: number) =>
-      misplacedHoles(sent("14 mm"), {
-        boundsOf: async () => ({
-          min: [x - 0.002, -0.002, 0],
-          max: [x + 0.002, 0.002, 0.014],
-          partIds: ["JHD"],
-        }),
-      });
-    expect(await found(0.022)).toEqual([]);
-    expect(await found(0.03)).toEqual(["Hole"]);
   });
 
   it("accepts every hole that Onshape built where it was clicked", () => {

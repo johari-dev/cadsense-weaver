@@ -38,10 +38,10 @@ export interface CadEditPick {
    */
   readonly featureIds?: ReadonlyArray<string>;
   /**
-   * How a feature can name the face and its part, so that this computer can build it as well. Only a name
-   * that `isCertain` may be saved. Another one still tells which face it is.
+   * On this computer's own shape: how a feature names the face and its part, because Onshape does not
+   * know the ids.
    */
-  readonly named?: Pick<CadNamedFace, "face" | "part"> & { readonly isCertain: boolean };
+  readonly named?: Omit<CadNamedFace, "faceId">;
 }
 
 export interface CadBounds {

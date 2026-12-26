@@ -2351,7 +2351,7 @@ it("adds a hole on Onshape's shape by the face's name once this computer knows i
   const builtOf = (draftRevision: number): CadLocalResult => ({
     ...rebuiltHere(server),
     draftRevision,
-    syncedFaces: [{ faceId: "JXK", face, part, isInDraft: true }],
+    syncedFaces: [{ faceId: "JXK", face, part }],
   });
   const addHole = async () => {
     const before = server.features;
@@ -2366,7 +2366,8 @@ it("adds a hole on Onshape's shape by the face's name once this computer knows i
   const named = await addHole();
   expect(named).toContain(JSON.stringify(`query=${face};`));
   expect(named).not.toMatch(/JXK|JHD/);
-  // What was built is of the draft before that hole, so nobody knows whether the name still holds.
+  // The draft has a change now, so what is clicked on Onshape's shape can be otherwise in it.
+  await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
   expect(await addHole()).toContain('"deterministicIds":["JXK"]');
 });
 

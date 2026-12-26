@@ -374,71 +374,28 @@ it.live("D1 D5 S4 rebuilds an edited draft without touching the draft or Onshape
   ),
 );
 
-it.live(
-  "W3 S2 names Onshape's faces as long as the draft has them, and only for the same part",
-  () =>
-    run(
-      Effect.gen(function* () {
-        const world = yield* startWorld();
-        const base = named("Base").featureId;
-        const cap = (end: string) =>
-          `qCapEntity(makeId("${base}"), CapType.${end}, EntityType.FACE)`;
-        const part = `qCreatedBy(makeId("${base}"), EntityType.BODY)`;
-        /** Which ends of the base have a name, and whether the draft still has them under it. */
-        const ends = Effect.map(world.rebuild(), ({ syncedFaces = [] }) =>
-          Object.fromEntries(
-            syncedFaces.map((one) => {
-              assert.strictEqual(one.part, part);
-              return [one.face === cap("END") ? "END" : "START", one.isInDraft];
-            }),
-          ),
-        );
-        assert.deepEqual(yield* ends, { START: true, END: true });
-        yield* world.edit(mine, [thickness("20 mm")]);
-        assert.deepEqual(yield* ends, { START: true, END: true });
-
-        const query = (parameterId: string, text: string) => ({
-          btType: "BTMParameterQueryList-148",
-          parameterId,
-          queries: [{ btType: "BTMIndividualQuery-138", queryString: `query=${text};` }],
-        });
-        const push = decodeFeature({
-          ...named("Base"),
-          featureId: OnshapeFeatureId.make("Push"),
-          name: "Push",
-          parameters: [
-            ...(named("Base").parameters as ReadonlyArray<{ parameterId: string }>).filter(
-              ({ parameterId }) =>
-                !["entities", "operationType", "defaultScope", "booleanScope"].includes(
-                  parameterId,
-                ),
-            ),
-            {
-              btType: "BTMParameterEnum-145",
-              parameterId: "operationType",
-              enumName: "NewBodyOperationType",
-              value: "ADD",
-            },
-            query("entities", cap("END")),
-            { btType: "BTMParameterBoolean-144", parameterId: "defaultScope", value: false },
-            query("booleanScope", part),
-          ],
-        });
-        // The push takes the end with it. Beside rounded corners it would leave no face its name.
-        const [corners, root] = bracket.slice(-2);
-        yield* world.edit(mine, [
-          { _tag: "delete-feature", featureId: root!.featureId },
-          { _tag: "delete-feature", featureId: corners!.featureId },
-          addLast(push, bracket.at(-3)!.featureId),
-        ]);
-        assert.deepEqual(yield* ends, { START: true, END: false });
-        // Without the base nothing can be built to the end.
-        yield* world.edit(mine, [
-          { _tag: "update-feature", feature: { ...named("Base"), suppressed: true } },
-        ]);
-        assert.deepEqual(yield* ends, { START: false, END: false });
-      }),
-    ),
+it.live("W3 names Onshape's own faces, whatever the draft has done to them", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      const { featureId } = named("Base");
+      const { syncedFaces = [], namedFaces = [] } = yield* world.rebuild();
+      const cap = (end: string) =>
+        `qCapEntity(makeId("${featureId}"), CapType.${end}, EntityType.FACE)`;
+      assert.sameMembers(
+        syncedFaces.map(({ face }) => face),
+        [cap("START"), cap("END")],
+      );
+      for (const { part } of syncedFaces)
+        assert.strictEqual(part, `qCreatedBy(makeId("${featureId}"), EntityType.BODY)`);
+      assert.lengthOf(namedFaces, 2);
+      // Without the base there is nothing of it left here, and Onshape's shape is as it was.
+      yield* world.edit(mine, [
+        { _tag: "update-feature", feature: { ...named("Base"), suppressed: true } },
+      ]);
+      assert.deepEqual((yield* world.rebuild()).syncedFaces, syncedFaces);
+    }),
+  ),
 );
 
 it.live("S2 S3 a stop names its feature, and every change that is not in the shape", () =>

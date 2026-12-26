@@ -1,4 +1,9 @@
-import { type CadModelHeader, type CadNamedFace, OnshapeFeature } from "@t3tools/contracts";
+import {
+  type CadModelHeader,
+  type CadNamedFace,
+  OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 import { FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
@@ -6,9 +11,10 @@ import { expect, it } from "vite-plus/test";
 import recorded from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { makeBuilder } from "./buildDraft.ts";
 import { namesInOnshape } from "./namesInOnshape.ts";
+import { measureModel, shapeDifference } from "./shapeDifference.ts";
 
-// Failures these guard against: the top of a thin sheet gets the name of its bottom, a face gets the name of
-// another one in the same place, and a face that has no name gets one.
+// Failures these guard against: a face gets the name of another one in nearly the same place, a face that has
+// no name gets one, and a hole by such a name leaves the face when the part changes.
 
 const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
 const runtime = await FeatureScriptRuntime.withGeometry();
@@ -136,56 +142,86 @@ it("finds the start and the end of the bracket's base, and names nothing else", 
   expect(found).toEqual(all(namedFaces));
 });
 
-it("tells the top of a wide thin sheet from its bottom", () => {
-  // Within the tolerance for faces of this size, both are in the same place.
-  const { namedFaces, found } = names(plate("Sheet", [0.9, 0.6], "0.5 mm"));
-  expect(found).toHaveLength(2);
-  expect(found).toEqual(all(namedFaces));
-});
-
-it("gives no name to a face that another one lies on", () => {
+it("gives no name to a face that another one is close to", () => {
   const below = plate("Below", [0.06, 0.04], "6 mm");
   const end = 'qCapEntity(makeId("Below"), CapType.END, EntityType.FACE)';
   const stacked = [...below, ...plate("Above", [0.06, 0.04], "6 mm", end)];
-  const { namedFaces, found } = names(stacked);
-  expect(namedFaces).toHaveLength(4);
-  // Only the outer two are alone where they are.
-  expect(found.map(({ face }) => /"(\w+)"\), CapType\.(\w+)/.exec(face)?.slice(1))).toEqual([
+  const outer = [
     ["Below", "START"],
     ["Above", "END"],
-  ]);
-  // Two parts in the same place are the same to everybody.
+  ];
+  const ends = (found: ReadonlyArray<CadNamedFace>) =>
+    found.map(({ face }) => /"(\w+)"\), CapType\.(\w+)/.exec(face)?.slice(1));
+  const { namedFaces, found } = names(stacked);
+  expect(namedFaces).toHaveLength(4);
+  expect(ends(found)).toEqual(outer);
+
+  // Two meshes cannot tell these apart, and there the upper one starts where the lower one ends here.
+  const apart = (depth: string, offset: string) => [
+    ...plate("Below", [0.06, 0.04], depth),
+    {
+      btType: "BTMFeature-134",
+      featureId: "Up",
+      featureType: "cPlane",
+      name: "Up",
+      suppressed: false,
+      parameters: [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        query("entities", TOP),
+        { btType: "BTMParameterQuantity-147", parameterId: "offset", expression: offset },
+        { btType: "BTMParameterBoolean-144", parameterId: "oppositeDirection", value: false },
+      ],
+    },
+    ...plate("Above", [0.06, 0.04], "6 mm", 'qCreatedBy(makeId("Up"), EntityType.FACE)'),
+  ];
+  const [here, there] = [apart("6 mm", "6.05 mm"), apart("5.95 mm", "6 mm")];
+  expect(shapeDifference(build(here).model, asOnshape(build(there).model))).toBeNull();
+  expect(ends(names(here, there).found)).toEqual(outer);
+
+  // The two sides of a thin sheet, once it is wide, and two parts in the same place.
+  expect(names(plate("Sheet", [0.9, 0.6], "0.5 mm")).found).toEqual([]);
   const twice = [...below, ...plate("Again", [0.06, 0.04], "6 mm")];
   expect(names(twice).found).toEqual([]);
 });
 
-it("names no face of Onshape's that is another one", () => {
-  const { found } = names(
-    plate("Plate", [0.06, 0.04], "6 mm"),
-    plate("Plate", [0.06, 0.04], "6.05 mm"),
+it("keeps a hole on its face when the plate changes, and stops once that face is in pieces", () => {
+  const recordedAs = (name: string, id: string, change: object, parameters: Array<object>) => {
+    const feature = recorded.features.find((one) => one.name === name)!;
+    const changed = new Set(parameters.map((one) => "parameterId" in one && one.parameterId));
+    const kept = feature.parameters.filter(({ parameterId }) => !changed.has(parameterId));
+    return { ...feature, ...change, featureId: id, name: id, parameters: [...kept, ...parameters] };
+  };
+  const { entities = [] } = recorded.features.find(({ name }) => name === "Bore point")!;
+  const point = recordedAs(
+    "Bore point",
+    "Spot",
+    { entities: [{ ...entities[0], x: 0.05, y: 0.03 }] },
+    [query("sketchPlane", 'qCapEntity(makeId("Plate"), CapType.END, EntityType.FACE)')],
   );
-  // The bottom is where it was. The top is closer than two meshes can tell, but not on that plane.
-  expect(found.map(({ face }) => face)).toEqual([expect.stringContaining("CapType.START")]);
-});
+  const hole = recordedAs("Bore", "Hole", {}, [
+    query("locations", 'qBodyType(qCreatedBy(makeId("Spot"), EntityType.VERTEX), BodyType.POINT)'),
+    query("scope", 'qBodyType(qCreatedBy(makeId("Plate"), EntityType.BODY), BodyType.SOLID)'),
+  ]);
+  const of = (depth: string) => plate("Plate", [0.06, 0.04], depth);
+  /** The middle of the hole's wall, in millimeters. */
+  const wall = (features: ReadonlyArray<unknown>) =>
+    measureModel(build(features).model, true).flatMap(({ faces, faceFeatureIds }) =>
+      faces.flatMap(({ middle }, index) =>
+        faceFeatureIds?.[index]?.includes(OnshapeFeatureId.make("Hole"))
+          ? [middle.map((meters) => Math.round(meters * 1e5) / 100)]
+          : [],
+      ),
+    );
+  expect(wall([...of("6 mm"), point, hole])).toEqual([[50, 30, 3]]);
+  // It goes up with the face, and through all of the plate.
+  expect(wall([...of("9 mm"), point, hole])).toEqual([[50, 30, 4.5]]);
 
-it("keeps a point on its face when the plate changes, and stops once that face is in pieces", () => {
-  const [, made] = plate("Plate", [0.06, 0.04], "6 mm");
-  const end = 'qCapEntity(makeId("Plate"), CapType.END, EntityType.FACE)';
-  const [sketch] = plate("Spot", [0.002, 0.002], "1 mm", end, "ADD", [0.05, 0.03]);
-  const [outline] = plate("Plate", [0.06, 0.04], "6 mm");
-  const [, thicker] = plate("Plate", [0.06, 0.04], "9 mm");
-  expect(rebuild([outline, made, sketch]).stop).toBeNull();
-  expect(rebuild([outline, thicker, sketch]).stop).toBeNull();
-  // A slot right across, before the point.
   const slot = (width: number) =>
     plate("Slot", [0.004, width], "20 mm", TOP, "REMOVE", [0.02, -0.01]);
-  expect(rebuild([outline, made, ...slot(0.02), sketch]).stop).toBeNull();
-  expect(rebuild([outline, made, ...slot(0.06), sketch]).stop).toMatchObject({
-    featureId: "SpotSketch",
-    message: expect.any(String),
-  });
-  // Without its plate it has nothing to stand on.
-  expect(rebuild([outline, { ...made, suppressed: true }, sketch]).stop).toMatchObject({
-    featureId: "SpotSketch",
-  });
+  expect(wall([...of("6 mm"), ...slot(0.02), point, hole])).toEqual([[50, 30, 3]]);
+  // Right across, and there are two of it. Without its plate there is none.
+  expect(rebuild([...of("6 mm"), ...slot(0.06), point, hole]).stop?.featureId).toBe("Spot");
+  const [outline, made] = of("6 mm");
+  const without = [outline, { ...made, suppressed: true }, point, hole];
+  expect(rebuild(without).stop?.featureId).toBe("Spot");
 });

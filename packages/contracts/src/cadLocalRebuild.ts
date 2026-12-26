@@ -101,17 +101,9 @@ export const CadLocalResult = Schema.Struct({
   namedFaces: Schema.optionalKey(Schema.Array(CadNamedFace)),
   /**
    * The same for the faces of Onshape's own shape at the last sync, by Onshape's ids. Only for a part that
-   * this computer builds as Onshape does, without the draft's changes.
+   * this computer builds as Onshape does. The draft's changes are not in them.
    */
-  syncedFaces: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        ...CadNamedFace.fields,
-        /** Whether this draft still has that face under that name, and all of the draft was built. */
-        isInDraft: Schema.Boolean,
-      }),
-    ),
-  ),
+  syncedFaces: Schema.optionalKey(Schema.Array(CadNamedFace)),
 }).check(
   Schema.makeFilter(({ features, stop, leftOut, modelId }) => {
     // What is built is the start of the list, so the first feature that is not ends it.

@@ -1,6 +1,7 @@
 import {
   type CadDraft,
   type CadLocalResult,
+  type CadNamedFace,
   type CadOperation,
   type OnshapeFeature,
   OnshapeFeatureId,
@@ -158,43 +159,47 @@ export const moveHole = (
 
 /** The face and part a tool works on, as its feature names them. */
 const pickedOn = ({ id, partId, named }: CadEditPick) =>
-  named?.isCertain !== true
+  named === undefined
     ? { face: { id }, part: { id: partId } }
     : { face: { query: named.face }, part: { query: named.part } };
 
 /**
- * The tool with what is known of the name of its face on Onshape's shape. The name is certain only if this
- * computer has built this very draft to its end, and found the face under it.
+ * A hole on Onshape's shape by the name of its face, which this computer can build as well. Only while the
+ * draft has no changes, because its faces can look otherwise after them, and with the names of this very draft.
  */
 export const withSyncedName = (
   tool: FeatureTool,
-  draft: Pick<CadDraft, "revision">,
+  draft: Pick<CadDraft, "revision" | "operations" | "variableChanges">,
   built: Pick<CadLocalResult, "draftRevision" | "syncedFaces"> | null,
 ): FeatureTool => {
-  if (tool.kind !== "extrude" && tool.kind !== "hole") return tool;
+  if (tool.kind !== "hole" || tool.pick === null || built?.draftRevision !== draft.revision)
+    return tool;
+  if (draft.operations.length > 0 || draft.variableChanges.length > 0) return tool;
   const { pick } = tool;
-  const known = built?.syncedFaces?.find(({ faceId }) => faceId === pick?.id);
-  if (pick === null || known === undefined) return tool;
-  const { face, part, isInDraft } = known;
-  const isCertain = isInDraft && built?.draftRevision === draft.revision;
-  return { ...tool, pick: { ...pick, named: { face, part, isCertain } } };
+  const known = built.syncedFaces?.find(({ faceId }) => faceId === pick.id);
+  if (known === undefined) return tool;
+  return { ...tool, pick: { ...pick, named: { face: known.face, part: known.part } } };
 };
 
 /** Whether a new feature that is not in Onshape yet would share this face with the tool's own. */
-const isFaceInUse = (tool: FeatureTool, unsynced: Features): boolean => {
+const isFaceInUse = (
+  tool: FeatureTool,
+  unsynced: Features,
+  names: ReadonlyArray<CadNamedFace> | null,
+): boolean => {
   if (tool.kind !== "extrude" && tool.kind !== "hole") return false;
-  const { id, named } = tool.pick ?? {};
-  // The other one can hold the same face by its name.
-  const forms = [id, ...(named === undefined ? [] : [`query=${named.face};`])].map((form) =>
-    JSON.stringify(form),
-  );
+  const id = JSON.stringify(tool.pick?.id);
+  const known = names?.find(({ faceId }) => faceId === tool.pick?.id);
+  // The other one can hold the face by its name. Until the names are here, it could be any that has one.
+  const name =
+    names === null ? '"query=qCapEntity(' : known && JSON.stringify(`query=${known.face};`);
   return unsynced.some(({ featureType, parameters }) => {
     // Holes share a face well. An extrude replaces it, and takes away what others start from.
     const conflicts =
       featureType === "extrude" ||
       (tool.kind === "extrude" && ["newSketch", "fillet", "chamfer"].includes(featureType));
     const text = JSON.stringify(parameters ?? null);
-    return conflicts && forms.some((form) => text.includes(form));
+    return conflicts && [id, name].some((held) => held !== undefined && text.includes(held));
   });
 };
 
@@ -215,10 +220,12 @@ const DEPTH_PROBLEMS = { empty: "depth", "needs-unit": "depth-unit", comma: "com
  * The first input that is missing, or the operations that add the finished feature. Picked ids are the
  * synced model's, and new features change them, so what holds one goes right after the last synced feature.
  * A hole goes last, by its sketch, and so does what holds a `named` face, after the features that made it.
+ * `names` are those of Onshape's faces, null while they are not known yet.
  */
 export const finishTool = (
   tool: FeatureTool,
   draft: VariableSource,
+  names: ReadonlyArray<CadNamedFace> | null = [],
 ): { readonly problem: ToolProblem } | { readonly operations: ReadonlyArray<CadOperation> } => {
   const features = draft.workingFeatures;
   const add = (feature: OnshapeFeature, afterFeatureId: OnshapeFeatureId | null): CadOperation => ({
@@ -234,7 +241,7 @@ export const finishTool = (
     ({ featureType }) => featureType !== "newSketch" && featureType !== "assignVariable",
   );
   // A face with a name keeps it, and the features that made it have to come first.
-  const isNamed = "pick" in tool && tool.pick?.named?.isCertain === true;
+  const isNamed = "pick" in tool && tool.pick?.named !== undefined;
   const pickPlace = next === -1 || isNamed ? features.length : lastSynced + 1 + next;
   const beforePick = features[pickPlace - 1]?.featureId ?? null;
 
@@ -244,7 +251,7 @@ export const finishTool = (
   const size = readSize(tool.size);
   if ("problem" in size) return { problem: SIZE_PROBLEMS[size.problem] };
 
-  if (!isNamed && isFaceInUse(tool, unsynced)) return { problem: "face-in-use" };
+  if (!isNamed && isFaceInUse(tool, unsynced, names)) return { problem: "face-in-use" };
   const above = tool.kind === "hole" ? features : features.slice(0, pickPlace);
   const depthText = tool.kind === "hole" && !tool.through ? tool.depth : "";
   const missing = undefinedVariable(draft, above, `${size.expression} ${depthText}`);

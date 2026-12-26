@@ -88,13 +88,12 @@ const digestOf = (
 export const rememberHole = (
   featureId: string,
   pick: CadEditPick,
-  /** The draft whose shape was clicked. Null if that shape had none of the changes there were. */
-  draft: Pick<CadDraft, "operations" | "variableChanges"> | null,
+  draft: Pick<CadDraft, "operations" | "variableChanges">,
 ) => {
   if (!pick.normal) return;
   const { point, normal, named } = pick;
-  const shown = draft === null ? "another" : digestOf(draft.operations, draft.variableChanges);
-  const pickedOn = named?.isCertain === true ? { pickedOn: shown } : {};
+  const pickedOn =
+    named === undefined ? {} : { pickedOn: digestOf(draft.operations, draft.variableChanges) };
   const spots = { ...readSpots(), [featureId]: { point, normal, ...pickedOn } };
   try {
     const kept = Object.fromEntries(Object.entries(spots).slice(-KEPT_SPOTS));

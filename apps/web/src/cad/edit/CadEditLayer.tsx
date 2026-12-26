@@ -292,7 +292,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const named = local.namedFaces?.find(({ faceId }) => faceId === pick.id);
     return named === undefined
       ? { problem: "unnamed-face" }
-      : pickWithTool(picking, { ...pick, named: { ...named, isCertain: true } });
+      : pickWithTool(picking, { ...pick, named });
   };
   const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
     const used = pickOnShape(picking, pick);
@@ -570,16 +570,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       if (local !== null && latest.revision !== local.draftRevision)
         return { problem: m(TOOL_PROBLEMS["draft-moved"]) };
       const using = local === null ? withSyncedName(adding.tool, latest, props.built) : adding.tool;
-      const finished = finishTool(using, latest);
+      const names = props.built === null ? null : (props.built.syncedFaces ?? []);
+      const finished = finishTool(using, latest, names);
       if ("problem" in finished) return { problem: m(TOOL_PROBLEMS[finished.problem]) };
       const last = finished.operations.at(-1);
       if (last?._tag === "add-feature") {
         added = last.feature.featureId;
         if (using.kind === "hole" && using.pick !== null) {
-          const isShown =
-            local !== null ||
-            (latest.operations.length === 0 && latest.variableChanges.length === 0);
-          rememberHole(added, using.pick, isShown ? latest : null);
+          rememberHole(added, using.pick, latest);
         }
       }
       return { operations: finished.operations };

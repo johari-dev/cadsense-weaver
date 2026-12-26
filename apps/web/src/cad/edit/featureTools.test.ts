@@ -229,7 +229,6 @@ describe("feature tools", () => {
       named: {
         face: 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)',
         part: 'qCreatedBy(makeId("Base"), EntityType.BODY)',
-        isCertain: true,
       },
     };
     // With an extrude in the draft that Onshape does not have, an id would go before it.
@@ -266,48 +265,59 @@ describe("feature tools", () => {
     expect(JSON.stringify([sketch, hole, push])).not.toMatch(/JXK|JHD/);
   });
 
-  it("uses the name of a face from Onshape only when this very draft still has it", () => {
+  describe("on Onshape's shape", () => {
     const top = face([0.02, 0.01, 0.012], [0, 0, 1]);
     const name = {
       faceId: top.id,
       face: 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)',
       part: 'qCreatedBy(makeId("Base"), EntityType.BODY)',
     };
-    const built = (
-      change: { isInDraft?: boolean; draftRevision?: number; faceId?: string } = {},
-    ) => {
-      const { draftRevision = 4, ...rest } = change;
-      return { draftRevision, syncedFaces: [{ ...name, isInDraft: true, ...rest }] };
-    };
+    const built = { draftRevision: 4, syncedFaces: [name] };
+    const unchanged = { revision: 4, operations: [], variableChanges: [] };
     const hole = { ...pick(startTool("hole", bracket), top), size: "5 mm" } as FeatureTool;
-    const saved = (from: Parameters<typeof withSyncedName>[2], tool = hole) =>
-      JSON.stringify(added(withSyncedName(tool, { revision: 4 }, from)).map((one) => one.feature));
-    expect(saved(built())).toContain(JSON.stringify(`query=${name.face};`));
-    expect(saved(built())).not.toMatch(/JXK|JHD/);
-    const byId = saved(null);
-    expect(byId).toContain('"deterministicIds":["JXK"]');
-    const withoutNames = (text: string) => text.replaceAll(/New\w+/g, "New");
-    for (const from of [
-      // Deleted, suppressed, pushed or cut in pieces since, or not built to its end.
-      built({ isInDraft: false }),
-      // The draft has changed, and nobody has built it yet.
-      built({ draftRevision: 3 }),
-      // No twin was found for this face, or an older server gives none.
-      built({ faceId: "JXO" }),
-      { draftRevision: 4 },
-    ])
-      expect(withoutNames(saved(from))).toBe(withoutNames(byId));
-    // Edges have no names.
-    const fillet = { ...pick(startTool("fillet", bracket), edge("a")), size: "1 mm" };
-    expect(saved(built({ faceId: "a" }), fillet)).toContain('"deterministicIds":["a"]');
+    const push = { ...pick(startTool("extrude", bracket), top), size: "3 mm" } as FeatureTool;
 
-    // An extrude that took the face by its name is noticed by a hole that has only the id.
-    const push = { ...pick(startTool("extrude", bracket), top), size: "3 mm" };
-    const pushed = [
-      ...bracket,
-      ...added(withSyncedName(push, { revision: 4 }, built())).map(({ feature }) => feature),
-    ];
-    const next = withSyncedName(hole, { revision: 5 }, built({ isInDraft: false }));
-    expect(finishTool(next, draft(pushed))).toEqual({ problem: "face-in-use" });
+    it("names the face of a hole only while the draft is that very shape", () => {
+      const saved = (
+        ...[of, from]: [Partial<Parameters<typeof withSyncedName>[1]>, typeof built]
+      ) => JSON.stringify(added(withSyncedName(hole, { ...unchanged, ...of }, from)));
+      expect(saved({}, built)).toContain(JSON.stringify(`query=${name.face};`));
+      expect(saved({}, built)).not.toMatch(/JXK|JHD/);
+
+      const isLeft = (tool: FeatureTool, ...rest: [typeof unchanged | object, object | null]) =>
+        expect(withSyncedName(tool, { ...unchanged, ...rest[0] }, rest[1] as typeof built)).toBe(
+          tool,
+        );
+      const [operation] = added(hole);
+      // Any change can leave another face there, or none.
+      isLeft(hole, { operations: [operation] }, built);
+      isLeft(hole, { variableChanges: [{ name: "thk" }] }, built);
+      // The names are those of another draft, as before a sync.
+      isLeft(hole, { revision: 5 }, built);
+      // Nothing is built yet, this computer builds the part differently, or no other face is like it.
+      isLeft(hole, {}, null);
+      isLeft(hole, {}, { draftRevision: 4 });
+      isLeft(hole, {}, { ...built, syncedFaces: [{ ...name, faceId: "JXO" }] });
+      // A push takes along all that its name finds later, and a fillet's edges have none.
+      isLeft(push, {}, built);
+      isLeft(pick(startTool("fillet", bracket), edge(top.id)), {}, built);
+    });
+
+    it("notices that a new feature holds the same face by its name", () => {
+      const withHole = [
+        ...bracket,
+        ...added(withSyncedName(hole, unchanged, built)).map(({ feature }) => feature),
+      ];
+      const inUse = { problem: "face-in-use" };
+      expect(finishTool(push, draft(withHole), built.syncedFaces)).toEqual(inUse);
+      // While the names are still to come, it could be that face.
+      expect(finishTool(push, draft(withHole), null)).toEqual(inUse);
+      // Holes share a face, and another face is free.
+      expect(finishTool(hole, draft(withHole), built.syncedFaces)).toHaveProperty("operations");
+      const others = [{ ...name, faceId: "JXO" }];
+      expect(finishTool(push, draft(withHole), others)).toHaveProperty("operations");
+      // Nothing new holds any face.
+      expect(finishTool(push, draft(), null)).toHaveProperty("operations");
+    });
   });
 });
