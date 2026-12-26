@@ -647,7 +647,7 @@ it.each([
     });
     await card.getByRole("button", { name: "Close" }).click(REACH);
     await button("Merge 3 changes").click(REACH);
-    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(REACH);
+    await expect.element(page.getByRole("alertdialog")).not.toBeInTheDocument();
 
     // The draft can still be edited here, and what goes wrong is said beside the card. While the synced
     // model still loads there is no such place, and it would be a notification.
@@ -832,7 +832,7 @@ it.each([
         ),
       }),
     );
-    await expect.element(button("Done")).toBeVisible();
+    await expect.element(button("Done")).not.toBeInTheDocument();
     for (const name of EDITING) await expect.element(button(name), SLOW).toBeEnabled();
     await expect.element(button("Measure")).toBeEnabled();
     await button("Add hole").click();
@@ -841,13 +841,16 @@ it.each([
     await expect.element(next).toBeVisible();
     // Clicks go through it to the model, so only its place can tell.
     const card = page.getByRole("heading", { name: "In Onshape's main" }).element();
+    const open = page
+      .getByRole("region", { name: "In Onshape's main" })
+      .getByText("Open in Onshape");
     await vi.waitFor(() => {
       const [words, title] = [next.element(), card].map((each) => each.getBoundingClientRect());
-      const done = button("Done").element().getBoundingClientRect();
+      const done = open.element().getBoundingClientRect();
       const isBeside = words!.right < title!.left || words!.top > done.bottom;
       expect(isBeside || words!.bottom < title!.top).toBe(true);
     });
-    await vi.waitFor(() => expect(isOnTop(button("Done"))).toBe(true));
+    await vi.waitFor(() => expect(isOnTop(open)).toBe(true));
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/tools-after-send-${label}.png` });
   },
 );
