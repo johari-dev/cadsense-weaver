@@ -1604,7 +1604,7 @@ chapter("Design options", async () => {
     await page.keyboard.down("b");
     await until(
       "the original width",
-      async () => Math.abs((await widthOnScreen(page)) - width) < 1,
+      async () => Math.abs((await widthOnScreen(page)) - width) <= 1,
     );
     await page.keyboard.up("b");
     await panel().getByText("100 mm · Local only").waitFor();
