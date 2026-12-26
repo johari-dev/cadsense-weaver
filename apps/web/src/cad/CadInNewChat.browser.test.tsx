@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ProjectId, WS_METHODS } from "@t3tools/contracts";
+import { ProjectId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it } from "vite-plus/test";
@@ -54,7 +54,7 @@ async function openEmptyChat(name: string) {
   Object.assign(cadPanelSlots, { Model });
   stack.defer(() => void Object.assign(cadPanelSlots, shipped));
   const before = useComposerDraftStore.getState();
-  stack.defer(() => useComposerDraftStore.setState(before, true));
+  stack.defer(() => void useComposerDraftStore.setState(before, true));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -62,9 +62,11 @@ async function openEmptyChat(name: string) {
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
   await page.viewport(1500, 900);
   const draftId = DraftId.make(name);
-  before.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+  // Not the draft's own id, as in the app.
+  const threadId = ThreadId.make(`thread-of-${name}`);
+  const project = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+  before.setProjectDraftThreadId(project, draftId, { threadId });
   const session = () => useComposerDraftStore.getState().getDraftSession(draftId);
-  const { threadId } = session()!;
   useRightPanelStore.getState().open(scopeThreadRef(ENVIRONMENT_ID, threadId), "cad");
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
@@ -107,10 +109,7 @@ it("E3 E5 E6 E7 keeps a part that was opened before the first message, and lists
     cad: { name: "Gearbox plate" },
   });
 
-  await page
-    .getByRole("button", { name: /^New thread/ })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "New thread in render" }).click();
   await expect.poll(app.isOpen).toBe(false);
   await expect.element(panel).not.toBeInTheDocument();
   await row.click();
