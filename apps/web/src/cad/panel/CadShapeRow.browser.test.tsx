@@ -1053,6 +1053,8 @@ it("H1 H2 B lets go with the window, and is a letter wherever somebody types", a
   await comparison.getByRole("button", { name: "Close" }).click();
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
+  // The key is still down, and goes on repeating.
+  await press("b", document.body, { repeat: true });
   await expect.element(hold).toHaveAttribute("aria-pressed", "false");
 });
 
@@ -1068,6 +1070,13 @@ it("H1 H8 the last one that lets go ends it, and a new branch does not turn it a
   await pointer("pointerdown", 1);
   await press("b");
   await letGo("b");
+  await press(" ", hold.element());
+  await press("Enter", hold.element());
+  await letGo("Enter", hold.element());
+  await pointer("pointerup", 1);
+  await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+  await pointer("pointerdown", 1);
+  await letGo(" ", hold.element());
   await expect.element(hold).toHaveAttribute("aria-pressed", "true");
   await expect.poll(app.model, SLOW).toBe("local");
   await act(() => app.cad.set({ batch: ready }));
@@ -1088,6 +1097,9 @@ it("H2 B stays with whatever the user has given it to", async () => {
   await expect.poll(app.model, SLOW).toBe("milestone");
   await press("b");
   await expect.element(page.getByRole("dialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  // It was never let go here, so it would still be held.
+  await expect.element(hold).toHaveAttribute("aria-pressed", "false");
   expect(app.model()).toBe("milestone");
 });
 
@@ -1113,6 +1125,34 @@ it("H4 there is no button without two shapes to show", async () => {
   );
   await expect.element(comparison).toBeVisible();
   await expect.element(hold).not.toBeInTheDocument();
+});
+
+it("H4 H6 a shape that is gone comes back or takes the button along, each time", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  for (const count of [2, 3]) {
+    // Another window had the server build another one, and this one's shape is gone.
+    app.cad.milestonesBuilding.push("milestone-1");
+    await press("b");
+    await vi.waitFor(() =>
+      expect(app.cad.milestonesBuilding.filter((one) => one === "milestone-2")).toHaveLength(count),
+    );
+    await letGo("b");
+    await expect.element(hold).toBeVisible();
+    await expect.poll(app.model, SLOW).toBe("local");
+  }
+
+  // Onshape has features of the part and nothing to draw.
+  app.synced.isThere = false;
+  await gears.click();
+  await act(() => app.cad.set({ draft: { ...draftOf([], 31) } }));
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await press("b");
+  await expect.element(hold).not.toBeInTheDocument();
+  await expect.poll(app.model, SLOW).toBe("milestone");
 });
 
 it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (width) => {

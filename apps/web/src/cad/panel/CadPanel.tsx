@@ -183,6 +183,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   /** For as long as the user holds the button for it, the panel shows the other one of the two. */
   const [flippedTo, setFlippedTo] = useState<"version" | "now" | null>(null);
   const isFlipped = flippedTo !== null;
+  /** Which of Onshape's shapes turned out to have nothing to see when it was held. */
+  const [emptyNow, setEmptyNow] = useState<string | null>(null);
   const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
   const asked = useLookBack(threadRef, (now) => now.asked);
   /** The last wish from the chat that the panel has taken over. */
@@ -338,12 +340,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       lookingAt?.isWanted === true &&
       (branch === null || lookingAt.branch === branch);
     // The draft as it is now, and nothing else that the row offers.
+    const main = find("synced");
+    const mainRevision = main && `${threadKey} ${modelRevision(main, copy, batch)}`;
     const now = hasChanges
       ? find("local")
       : // Of a part that is still empty in Onshape there is nothing to see.
-        copy.onshape?.canMove === true
+        copy.onshape?.canMove === true || emptyNow === mainRevision
         ? undefined
-        : find("synced");
+        : main;
     const canFlip = milestoneSource !== null && milestoneShape.isLatest && now !== undefined;
     // Whatever it was held for is gone, and must not come back with the next one.
     if (isFlipped && !canFlip) setFlippedTo(null);
@@ -414,6 +418,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                         onHold: (isHeld) => {
                           // Also for the key, or the agent could take the panel elsewhere meanwhile.
                           if (isHeld) onTouch();
+                          // Asked for by the user, so it may be built once more if it is gone by now.
+                          if (isHeld)
+                            setLookingAt(
+                              (last) =>
+                                last && { ...last, choice: { ...last.choice, isRepeat: false } },
+                            );
                           // What it shows stays the same until it is let go, also if a branch comes up.
                           const other = isMilestoneChosen ? "now" : "version";
                           setFlippedTo((last) => (isHeld ? (last ?? other) : null));
@@ -477,7 +487,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             robot={pieces?.assembly ?? null}
             link={link}
             leavesCopies={leavesCopies}
-            onMilestoneGone={() => {
+            onGone={() => {
+              if (source._tag !== "milestone") return setEmptyNow(mainRevision ?? null);
               if (choice === null || choice.isRepeat) return;
               const again = { ...choice, id: Symbol(), isRepeat: true };
               setLookingAt((now) => now && { ...now, choice: again });
@@ -706,7 +717,7 @@ function OpenedPartStudio(props: {
   /** Copies of the part are on a robot in another document, so it must not be merged into this one. */
   readonly leavesCopies: boolean;
   /** The server has built one again since, as for someone in another window. */
-  readonly onMilestoneGone: () => void;
+  readonly onGone: () => void;
   /** It shows this model only while a button is held. */
   readonly isFlipped: boolean;
 }) {
@@ -745,12 +756,12 @@ function OpenedPartStudio(props: {
     onMerging(isMerging);
     return () => onMerging(false);
   }, [isMerging, onMerging]);
-  const isMilestoneGone = props.milestone !== null && phase === "empty";
-  const reportGone = useEffectEvent(props.onMilestoneGone);
+  const isGone = (props.milestone !== null || props.isFlipped) && phase === "empty";
+  const reportGone = useEffectEvent(props.onGone);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the store learns that the server no longer has the shape, when it asks for the file
   useEffect(() => {
-    if (isMilestoneGone) reportGone();
-  }, [isMilestoneGone]);
+    if (isGone) reportGone();
+  }, [isGone]);
   const isCurrent = phase === "live" || phase === "still";
   const { onScreen } = props;
   const see = useEffectEvent(() => props.onSee(onScreen && { facts: onScreen, isCurrent }));

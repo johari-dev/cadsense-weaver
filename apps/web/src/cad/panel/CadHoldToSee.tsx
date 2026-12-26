@@ -27,7 +27,7 @@ export function CadHoldToSee(props: {
   const down = useRef(new Set<string | number>());
   const press = (by: string | number) => {
     down.current.add(by);
-    onHold(true);
+    if (down.current.size === 1) onHold(true);
   };
   const letGo = (by: string | number) => {
     if (down.current.delete(by) && down.current.size === 0) onHold(false);
@@ -48,6 +48,8 @@ export function CadHoldToSee(props: {
       const { key, target } = event;
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.shiftKey || key.toLowerCase() !== KEY || isEditableFocused(target)) return;
+      // Down since before this was here, or since it was let go for another reason.
+      if (event.repeat) return;
       // In a narrow window the panel is in a dialog itself.
       const popup = (target as Element).closest(POPUPS);
       if (popup !== null && !popup.contains(button.current)) return;
@@ -71,7 +73,7 @@ export function CadHoldToSee(props: {
       leave();
     };
   }, []);
-  const isPressKey = ({ key }: Pick<KeyboardEvent, "key">) => key === " " || key === "Enter";
+  const isPressKey = (key: string) => key === " " || key === "Enter";
   return (
     <Button
       ref={button}
@@ -94,14 +96,18 @@ export function CadHoldToSee(props: {
       onPointerCancel={({ pointerId }) => letGo(pointerId)}
       onLostPointerCapture={({ pointerId }) => letGo(pointerId)}
       onKeyDown={(event) => {
-        if (!isPressKey(event)) return;
+        const { key, nativeEvent } = event;
+        if (!isPressKey(key) || hasCommandForKeyDown(nativeEvent)) return;
         event.preventDefault();
-        press("press");
+        if (!event.repeat) press(key);
       }}
-      onKeyUp={(event) => {
-        if (isPressKey(event)) letGo("press");
+      onKeyUp={({ key }) => {
+        if (isPressKey(key)) letGo(key);
       }}
-      onBlur={() => letGo("press")}
+      onBlur={() => {
+        letGo(" ");
+        letGo("Enter");
+      }}
       onContextMenu={(event) => event.preventDefault()}
     >
       {shows === "now" ? <T>Hold to see now</T> : <T>Hold to see before</T>}
