@@ -128,7 +128,7 @@ interface CardProps {
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
   readonly selectedId: string | null;
-  /** Features the last Apply found something wrong with. */
+  /** Features the last send found something wrong with. */
   readonly problemIds: ReadonlySet<string>;
   /** The selected feature opens in the list. It stays closed while its sizes are on the model. */
   readonly expanded: boolean;
@@ -427,7 +427,7 @@ function Variables(props: CardProps) {
       ))}
       {isChanged ? (
         <p className="px-2.5 pb-2 text-muted-foreground text-xs leading-snug">
-          <T>The model still shows the old shape. It updates after Apply.</T>
+          <T>The model still shows the old shape. It updates after you send.</T>
         </p>
       ) : null}
     </>

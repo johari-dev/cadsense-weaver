@@ -28,6 +28,7 @@ import {
 } from "react";
 
 import { Button } from "../../components/ui/button";
+import { CadSendButton } from "./CadSendButton";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import {
   type EnvironmentQueryView,
@@ -653,7 +654,7 @@ function ImportForm(props: {
       text={
         busy
           ? gt`Weaver is reading it from Onshape.`
-          : gt`Paste the link of a Part Studio or an assembly. Changes to a part stay here until you apply them.`
+          : gt`Paste the link of a Part Studio or an assembly. Changes to a part stay here until you send them.`
       }
     >
       <form
@@ -868,7 +869,7 @@ function OpenedPartStudio(props: {
           <p>
             <T>
               Some edits to the working files could not be read, so they are not in the draft. Fix
-              them before you apply.
+              them before you send.
             </T>
           </p>
           <p className="wrap-anywhere text-muted-foreground">{props.workingFilesProblem}</p>
@@ -1062,12 +1063,12 @@ function OpenedPartStudio(props: {
         />
       )}
       <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
-        {/* Applying before the last batch is known could start on top of unfinished work. */}
+        {/* Sending before the last batch is known could start on top of unfinished work. */}
         {batch !== null ||
         draft === null ||
         batchQuery.error !== null ||
         props.isMilestoneChosen ? null : (
-          // Apply sends the draft, and must not seem to send the milestone on screen. While that is only held,
+          // Send acts on the draft, and must not seem to send the milestone on screen. While that is only held,
           // or still there, this keeps what the user has open or types in it.
           <div className={cn("contents", (props.isFlipped || onScreen?.milestone) && "invisible")}>
             <DraftControls
@@ -1140,7 +1141,7 @@ function DraftControls(props: {
   readonly syncing: boolean;
   /**
    * From the local copy: a sync that finds nothing new leaves the draft as it was. Null for a part that
-   * is not in Onshape, which can be neither synced nor applied.
+   * is not in Onshape, which needs a link before it can be sent.
    */
   readonly syncedAt: string | null;
   readonly signedOut: boolean;
@@ -1188,18 +1189,18 @@ function DraftControls(props: {
           <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
         </Button>
         {!canSend || !props.canApply ? null : (
-          <Button
-            size="xs"
+          <CadSendButton
             disabled={syncing || unreadableEdits || actions.pending !== null}
             onClick={() => void actions.apply(draft.revision)}
-          >
-            <T>Apply</T>
-          </Button>
+          />
         )}
       </div>
       {newOnRobot === 0 ? null : (
         <p className={CAD_NOTE_CLASS}>
-          <T>This sends the part only. To send the new parts on the robot too, apply there.</T>
+          <T>
+            This sends the part only. To include the new parts on the robot, send from the robot
+            view.
+          </T>
         </p>
       )}
       {open ? (

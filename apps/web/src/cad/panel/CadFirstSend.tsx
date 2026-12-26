@@ -4,6 +4,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { CadSendButton } from "./CadSendButton";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { cadEnvironment } from "./cadEnvironment";
@@ -60,6 +61,7 @@ export function CadFirstSend(props: {
   /** The connection was lost before the answer came. */
   const [isUnsure, setUnsure] = useState(false);
   const errorId = useId();
+  const linkHint = useId();
   const wasAsking = useRef(false);
   const root = useRef<HTMLElement & HTMLDivElement>(null);
   const { failed } = actions;
@@ -82,23 +84,28 @@ export function CadFirstSend(props: {
     const { current } = root;
     const focused = current?.ownerDocument.activeElement;
     const isHere = focused?.tagName === "BODY" || current?.parentElement?.contains(focused ?? null);
-    if (isHere) current?.querySelector<HTMLElement>("input, button")?.focus();
+    if (!isHere || !current) return;
+    // Wait until after the commit to focus Send, whose tooltip mounts synchronously.
+    const next = current.querySelector<HTMLElement>("input, button");
+    queueMicrotask(() => {
+      // The panel can have caught the focus that the removed button dropped.
+      const now = current.ownerDocument.activeElement;
+      if (now === focused || now?.contains(current)) next?.focus();
+    });
   });
 
   if (!isAsking) {
+    const canAsk = copy.operationCount > 0 && !showsMilestone;
     return (
       <div
         ref={root}
         className={cn("flex shrink-0 flex-wrap items-center gap-2 border-t p-3", props.className)}
       >
         <p className="min-w-0 flex-1 text-muted-foreground">
-          <T>This part is only on this computer.</T>
+          <T>This part is only on this computer.</T>{" "}
+          {canAsk ? <span id={linkHint}>{gt`Choose an empty Part Studio first.`}</span> : null}
         </p>
-        {copy.operationCount === 0 || showsMilestone ? null : (
-          <Button size="xs" onClick={onAsk}>
-            <T>Send to Onshape</T>
-          </Button>
-        )}
+        {canAsk ? <CadSendButton aria-describedby={linkHint} onClick={onAsk} /> : null}
       </div>
     );
   }
@@ -169,9 +176,7 @@ export function CadFirstSend(props: {
             label={gt`Onshape Part Studio link`}
             placeholder={gt`Paste an Onshape Part Studio link`}
           />
-          <Button type="submit" size="sm" disabled={!canSend} onPointerDown={places?.onPress}>
-            <T>Send</T>
-          </Button>
+          <CadSendButton type="submit" disabled={!canSend} onPointerDown={places?.onPress} />
         </form>
       )}
       {showsMilestone ? (
