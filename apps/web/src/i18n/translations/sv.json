@@ -609,7 +609,9 @@
   ],
   "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
-  "72e8fc8d28dc80c7": [["count"], " slutförda"],
+  "72e8fc8d28dc80c7": [
+    ["count", "plural", { "one": [["count"], " slutförd"], "other": [["count"], " slutförda"] }]
+  ],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
     [

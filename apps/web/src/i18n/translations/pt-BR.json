@@ -634,7 +634,9 @@
   ],
   "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
-  "72e8fc8d28dc80c7": [["count"], " concluídos"],
+  "72e8fc8d28dc80c7": [
+    ["count", "plural", { "one": [["count"], " concluído"], "other": [["count"], " concluídos"] }]
+  ],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
     [
