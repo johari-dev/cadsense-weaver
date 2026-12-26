@@ -51,6 +51,8 @@ export class CadPartAndRobot extends Context.Service<
      * For a merge that was not read into the open part, such as one with newer work. Brings the robot up to
      * `source`, as main has it now, if that is on it. Without the caller waiting.
      */
+    /** Returns once neither of the two is being read because of the other any more, also if that failed. */
+    readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
     readonly followMerge: (
       input: CadThreadInput & { readonly source: CadPartStudioRef },
     ) => Effect.Effect<void>;
@@ -327,7 +329,14 @@ const make = Effect.gen(function* () {
         older === "robot" && status !== null ? { ...status, isOlderThanPart: true } : status,
     );
 
+  const settled: CadPartAndRobot["Service"]["settled"] = ({ threadId }) =>
+    Effect.suspend(() => {
+      const fiber = running.get(threadId);
+      return fiber === undefined ? Effect.void : Effect.asVoid(Fiber.await(fiber));
+    });
+
   return CadPartAndRobot.of({
+    settled,
     openRobot: andThenRefresh(assemblies.open),
     syncRobot,
     openPart: andThenRefresh((input) => Effect.asVoid(mirror.importPartStudio(input))),

@@ -3028,6 +3028,30 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  /** What goes on by itself after a merge, for the clients. Only in memory, so a restart ends it. */
+  const finishing = yield* SubscriptionRef.make<
+    ReadonlyMap<ThreadId, { readonly step: NonNullable<CadBatch["finishing"]> }>
+  >(new Map());
+  const beginFinishing = (threadId: ThreadId, step: NonNullable<CadBatch["finishing"]>) => {
+    const mine = { step };
+    return SubscriptionRef.update(finishing, (all) => new Map(all).set(threadId, mine)).pipe(
+      Effect.as({
+        /** Unless another step has begun meanwhile, so that there is no gap between two. */
+        end: SubscriptionRef.update(finishing, (all) =>
+          all.get(threadId) === mine ? new Map([...all].filter(([id]) => id !== threadId)) : all,
+        ),
+      }),
+    );
+  };
+  const whileFinishing = <A, E, R>(
+    threadId: ThreadId,
+    step: NonNullable<CadBatch["finishing"]>,
+    work: Effect.Effect<A, E, R>,
+  ) => Effect.flatMap(beginFinishing(threadId, step), ({ end }) => work.pipe(Effect.ensuring(end)));
+  /** Then also the assembly that is read again because of it is through. */
+  const updateAfterMerge = (input: CadBatchInput) =>
+    afterMerge(input).pipe(Effect.andThen(together.settled({ threadId: input.threadId })));
+
   const sendMerge = Effect.fn("CadBatches.sendMerge")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
@@ -3235,8 +3259,22 @@ const make = Effect.gen(function* () {
 
   /** `settleMerge` for a click, which also finishes what a landed merge leaves to do. */
   const settleFor = Effect.fn("CadBatches.settleFor")(function* (job: Job, input: CadBatchInput) {
-    const { mayRefresh, isUnknown } = yield* settleMerge(job);
-    if (mayRefresh) yield* inBackground(afterMerge(input));
+    const { isUnknown } = yield* whileFinishing(
+      input.threadId,
+      "checking",
+      settleMerge(job).pipe(
+        Effect.tap(({ mayRefresh }) =>
+          mayRefresh
+            ? beginFinishing(input.threadId, "updating").pipe(
+                Effect.flatMap(({ end }) =>
+                  inBackground(updateAfterMerge(input).pipe(Effect.ensuring(end))),
+                ),
+                Effect.uninterruptible,
+              )
+            : Effect.void,
+        ),
+      ),
+    );
     return { isUnknown };
   });
 
@@ -3684,7 +3722,7 @@ const make = Effect.gen(function* () {
     const verified = yield* Deferred.make<void>();
     verifying.set(input.threadId, verified);
     let mayRefresh = false;
-    yield* settle(
+    const verify = settle(
       job,
       sendOnlyMerge(job, branchId, mayBeOvertaken).pipe(
         Effect.map((isAllThere) => {
@@ -3721,7 +3759,19 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    if (mayRefresh) yield* afterMerge(input);
+    yield* whileFinishing(
+      input.threadId,
+      "checking",
+      verify.pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            mayRefresh
+              ? whileFinishing(input.threadId, "updating", updateAfterMerge(input))
+              : Effect.void,
+          ),
+        ),
+      ),
+    );
   });
 
   /** Only while holding `actions`. */
@@ -3978,7 +4028,19 @@ const make = Effect.gen(function* () {
     discard,
     latest: ({ threadId }) =>
       Stream.unwrap(Effect.map(open(threadId), SubscriptionRef.changes)).pipe(
-        Stream.map((saved) => (saved === null ? null : published(saved))),
+        Stream.zipLatest(
+          SubscriptionRef.changes(finishing).pipe(
+            Stream.map((all) => all.get(threadId)?.step),
+            Stream.changes,
+          ),
+        ),
+        Stream.map(([saved, step]) => {
+          if (saved === null) return null;
+          const batch = published(saved);
+          return step !== undefined && hasLanded(batch.state)
+            ? { ...batch, finishing: step }
+            : batch;
+        }),
       ),
   });
 });

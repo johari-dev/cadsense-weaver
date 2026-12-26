@@ -487,6 +487,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(
       Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
         syncPart,
+        settled: () => Effect.void,
         followMerge: ({ source }) =>
           Effect.sync(() => {
             const isMain = source.microversionId === places[place].onshape.main().microversion;
@@ -5499,6 +5500,73 @@ scenario(
         assert.strictEqual(plan.operations.length, 4);
       }
     }),
+);
+
+// What goes on by itself after a merge. The failures (F1 to F18) are in the lane's list.
+
+/** What the panel has heard of a merge that landed: its state, and what Weaver still does about it. */
+const afterLanding = (heard: ReadonlyArray<CadBatch>) =>
+  heard
+    .filter(({ state }) => state._tag.startsWith("merged"))
+    .map(({ state, finishing }) => `${state._tag}, ${finishing ?? "through"}`)
+    .filter((each, index, all) => each !== all[index - 1]);
+/** The batch once it has landed and nothing goes on any more. */
+const through = (heard: ReadonlyArray<CadBatch>) =>
+  Effect.suspend(() => {
+    const last = heard.at(-1);
+    return last?.state._tag.startsWith("merged") && last.finishing === undefined
+      ? Effect.succeed(last)
+      : Effect.fail("still at it" as const);
+  }).pipe(Effect.retry({ times: 2_000, schedule: "5 millis" }), Effect.orDie);
+
+scenario(
+  "F1 F2 F13 F14 a good merge is never without a word that it goes on, until all is done",
+  (world) =>
+    Effect.gen(function* () {
+      const heard = yield* world.told;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* applyAndMerge(world);
+      const last = yield* through(heard);
+      assert.strictEqual(last.branchWorkspaceId, null);
+      assert.deepEqual(afterLanding(heard), [
+        "merged-unverified, checking",
+        "merged, checking",
+        "merged, updating",
+        "merged, through",
+      ]);
+    }),
+);
+
+scenario("F4 F5 F6 F9 F10 nothing goes on once main cannot be read, nor after a restart", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const heard = yield* world.told;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.interfere({ on: () => true, fail: new OnshapeSignedOutError() }),
+      ),
+    });
+    yield* world.merge;
+    const stopped = yield* through(heard);
+    assert.strictEqual(stopped.state._tag, "merged-unverified");
+    yield* world.restart;
+    const again = yield* world.told;
+    assert.deepEqual(afterLanding([yield* through(again)]), ["merged-unverified, through"]);
+    // "Check what happened" goes on where it was.
+    yield* world.merge;
+    yield* through(again);
+    assert.deepEqual(afterLanding(again), [
+      "merged-unverified, through",
+      "merged-unverified, checking",
+      "merged, checking",
+      "merged, updating",
+      "merged, through",
+    ]);
+  }),
 );
 
 // What became of a merge
