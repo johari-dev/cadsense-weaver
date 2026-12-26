@@ -18,7 +18,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
@@ -62,9 +62,8 @@ export function useDrivePanel(
         })
       : null,
   );
-  return query.isSuccess && !query.isPending && query.data?.study.state !== "empty"
-    ? query.data
-    : null;
+  // A live stream keeps waiting for the next edit after each successful value.
+  return query.isSuccess && query.data?.study.state !== "empty" ? query.data : null;
 }
 
 type Point = (ids: ReadonlyArray<string>) => void;
@@ -180,6 +179,26 @@ function calculate(study: CadDrive.Study, input: CadDrive.CheckInput): Check | n
   return result._tag === "Success" ? result.success : null;
 }
 
+function pathFor(
+  study: CadDrive.Study,
+  check: CadDrive.CheckInput | null,
+  output: string | undefined,
+) {
+  if (!output) return null;
+  const result = calculate(
+    study,
+    check?.output === output ? check : { revision: study.revision, output },
+  );
+  if (!result) return null;
+  return {
+    result,
+    rows: result.path.map((group) => ({
+      group,
+      motion: calculate(study, { revision: study.revision, output: group.key }),
+    })),
+  };
+}
+
 function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DriveProps) {
   const gt = useGT();
   const proposal = study.proposal ?? study.confirmed!;
@@ -191,26 +210,14 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
   );
   const [output, setOutput] = useState(check?.output ?? ends.at(-1)?.key);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const path = useMemo(() => {
-    if (!output) return null;
-    const result = calculate(
-      study,
-      check?.output === output ? check : { revision: study.revision, output },
-    );
-    if (!result) return null;
-    return {
-      result,
-      rows: result.path.map((group) => ({
-        group,
-        motion: calculate(study, { revision: study.revision, output: group.key }),
-      })),
-    };
-  }, [study, check, output]);
+  const path = pathFor(study, check, output);
+
   // A different path can replace a hovered row without a pointer-leave event.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the external viewer's transient highlight
-  useEffect(() => () => onPoint([]), [onPoint, output]);
+  useEffect(() => () => onPoint([]), [onPoint]);
   const { goal, mode } = path?.result.input ?? {};
   const format = new Intl.NumberFormat(useFormattingLocale(), { maximumSignificantDigits: 5 });
+  const gap = (value: number) => `≈ ${format.format(value)} mm`;
   const speed = (value: number) => `${format.format(value)} ${path?.result.speedUnit}`;
   return (
     <>
@@ -224,7 +231,9 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
                   viewer={viewer}
                   axis={group.axis}
                   reversed={sense === "negative"}
-                  color={motion.steps.length === 1 ? "text-blue-400" : "text-teal-400"}
+                  color={
+                    motion.steps.length === 1 ? "text-info-foreground" : "text-success-foreground"
+                  }
                 />
               ) : null;
             }),
@@ -239,6 +248,7 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
               className="min-w-0 truncate rounded border bg-card p-1"
               value={output}
               onChange={(event) => {
+                onPoint([]);
                 setOutput(event.target.value);
                 setExpanded(null);
               }}
@@ -327,7 +337,7 @@ function DrivePath({ panel: { study, check }, onPoint, layer, viewer }: DrivePro
                 <span>
                   {from.name || from.id} → {to.name || to.id}
                 </span>
-                <b>{boxGapMm === null ? gt`Unknown` : `≈ ${format.format(boxGapMm)} mm`}</b>
+                <b>{boxGapMm === null ? gt`Unknown` : gap(boxGapMm)}</b>
               </span>
               {closerBox ? (
                 <span className="text-warning-foreground">{gt`Closer box · ${{ name: closerBox.name || closerBox.id }}`}</span>
@@ -406,8 +416,8 @@ function DriveRow({
                 group.kind === "motor"
                   ? "bg-muted-foreground"
                   : motion?.steps.length === 1
-                    ? "bg-blue-400"
-                    : "bg-teal-400",
+                    ? "bg-info-foreground"
+                    : "bg-success-foreground",
               )}
             />
             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
@@ -437,7 +447,7 @@ function DriveRow({
           </p>
           {axis ? (
             <p>
-              XYZ ({axis.direction.join(", ")}) · {axis.source.detail}
+              {axis.direction.join(", ")} · {axis.source.detail}
             </p>
           ) : null}
           {drive ? (
