@@ -39,6 +39,10 @@ export const cadEnvironment = {
   }),
   localCopy,
   assembly,
+  reviewDrive: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:review-drive",
+    tag: CAD_WS_METHODS.reviewDrive,
+  }),
   drive: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:drive",
     tag: CAD_WS_METHODS.subscribeDrive,
