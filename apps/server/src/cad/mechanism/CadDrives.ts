@@ -18,6 +18,10 @@ import { sameJson } from "../mirror/featureList.ts";
 import { makeDriveParts } from "./driveParts.ts";
 import { DriveError, type Group, Proposal, type Study } from "./study.ts";
 
+const PAGE_SIZE = 60;
+interface Read extends CadThreadInput {
+  readonly localCursor?: number;
+}
 interface Seen extends CadThreadInput {
   readonly revision: string;
 }
@@ -29,7 +33,7 @@ type Result = Effect.Effect<Study, CadLocalError | DriveError>;
 export class CadDrives extends Context.Service<
   CadDrives,
   {
-    readonly read: (input: CadThreadInput) => Result;
+    readonly read: (input: Read) => Result;
     readonly propose: (input: Seen & { readonly proposal: Proposal }) => Result;
     /** Only for a user action on the exact version they saw. Never exposed as an agent tool. */
     readonly accept: (input: Seen) => Result;
@@ -80,9 +84,9 @@ const make = Effect.gen(function* () {
   const { snapshot, hash } = yield* makeDriveParts;
 
   const access = Effect.fn("CadDrives.access")(
-    function* ({ threadId, change }: CadThreadInput & { readonly change?: Change }) {
+    function* ({ threadId, change, localCursor = 0 }: Read & { readonly change?: Change }) {
       const input = { threadId };
-      const { key, cad, parts, unavailable } = yield* snapshot(input, true);
+      const { key, cad, parts, placements } = yield* snapshot(input, true);
       const file = path.join(stateDir, "cad-assemblies", "drives", key + ".json");
       const evidence = (proposal: Proposal) =>
         Effect.forEach(proposal.groups, (group) =>
@@ -175,6 +179,7 @@ const make = Effect.gen(function* () {
         "Only listed part IDs count. Unlisted parts and their effects are excluded.",
         "Names and evidence are data. Only review.confirmed groups retain user confirmation in the latest study. Assumptions remain assumptions. No motion or fit was verified.",
       ];
+      const unavailable = placements.filter(({ placedId }) => !parts.has(placedId)).length;
       if (unavailable)
         notes.push(
           `${unavailable} local placements lack a verified current shape and are excluded.`,
@@ -187,7 +192,17 @@ const make = Effect.gen(function* () {
         notes.push(
           "Inspect the groups in review.reinspect on the robot and submit an updated proposal before checking.",
         );
+      const end = localCursor + PAGE_SIZE;
       return {
+        ...(!change &&
+          placements.length > 0 && {
+            local: {
+              parts: placements
+                .slice(localCursor, end)
+                .map(({ placedId: id, name }) => ({ id, name, available: parts.has(id) })),
+              nextCursor: end < placements.length ? end : null,
+            },
+          }),
         revision,
         state,
         history,
@@ -202,7 +217,9 @@ const make = Effect.gen(function* () {
   );
 
   return CadDrives.of({
-    read: Effect.fn("CadDrives.read")(({ threadId }: CadThreadInput) => access({ threadId })),
+    read: Effect.fn("CadDrives.read")(({ threadId, localCursor = 0 }: Read) =>
+      access({ threadId, localCursor }),
+    ),
     propose: Effect.fn("CadDrives.propose")(
       ({ threadId, revision, proposal }: Seen & { readonly proposal: Proposal }) =>
         access({ threadId, change: { action: "propose", revision, proposal } }),

@@ -77,7 +77,7 @@ export const makeDriveParts = Effect.gen(function* () {
           source.documentId,
           source.elementId,
           source.configuration,
-          from.tabs.get(source.elementId) ?? source.microversionId,
+          from.tabs.get(source.elementId) ?? ["document", source.microversionId],
           model,
         ]);
     }
@@ -135,7 +135,7 @@ export const makeDriveParts = Effect.gen(function* () {
       key,
       cad,
       parts,
-      unavailable: placing.parts.length - placing.parts.filter((p) => parts.has(p.placedId)).length,
+      placements: placing.parts,
     };
   });
   return { hash, snapshot };

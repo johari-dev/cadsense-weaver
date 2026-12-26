@@ -28,12 +28,12 @@ import * as ServerConfig from "../../config.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { liveThreadsLayer } from "../../mcp/McpToolAccess.testkit.ts";
-import * as CadAssemblies from "../assembly/CadAssemblies.ts";
 import bracket from "../../mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 import { importParts } from "../../mcp/toolkits/cad/localCopies.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import * as CadPlacedParts from "../assembly/CadPlacedParts.ts";
+import * as CadAssemblies from "../assembly/CadAssemblies.ts";
 import * as CadPlacedDrawing from "../assembly/CadPlacedDrawing.ts";
+import * as CadPlacedParts from "../assembly/CadPlacedParts.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -41,6 +41,8 @@ import * as CadDrives from "./CadDrives.ts";
 import { Study } from "./study.ts";
 
 // Only the open robot is stood in for. Use the app's MCP registration, caller checks and disk store.
+const features = Schema.decodeSync(Schema.Array(OnshapeFeature))(bracket.features);
+const decodeFeature = Schema.decodeSync(Schema.fromJsonString(OnshapeFeature));
 const mine = ThreadId.make("mine");
 const id = (digit: string) => digit.repeat(24);
 const ref = {
@@ -98,7 +100,7 @@ const call = (args?: Record<string, unknown>, threadId = mine) =>
   McpServer.McpServer.pipe(
     Effect.flatMap((mcp) =>
       mcp.callTool({
-        name: args ? "cad_propose_drive" : "cad_read_drive",
+        name: args && "proposal" in args ? "cad_propose_drive" : "cad_read_drive",
         arguments: args ?? {},
       }),
     ),
@@ -405,97 +407,107 @@ it.effect("preserves only supported claims after a sync, drive edit or carrier m
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 
-it.live(
-  "checks a local-only robot against the actual draft rebuild and placement store",
-  () =>
-    Effect.gen(function* () {
-      const { world, start, draft } = yield* setup;
-      world.assembly = { ...assembly, sources: [], pieces: [] };
-      const app = yield* start;
-      const places = Context.get(app, CadPlacedParts.CadPlacedParts);
-      const drives = Context.get(app, CadDrives.CadDrives);
-      const thread = { threadId: mine };
-      const features = Schema.decodeSync(Schema.Array(OnshapeFeature))(bracket.features);
-      const madeBy = features.find((f) => f.featureType === "extrude")!.featureId;
-      yield* draft.drawAsUser(mine, features);
-      const since = (yield* draft.mirror.readDraft(thread)).historySince;
-      const known = {
-        _tag: "known",
-        source: { ...assembly.sources[0]!, versionId: OnshapeVersionId.make(id("1")) },
-        partId: "stock",
-      } as const;
-      const place = assembly.pieces[0]!.transform!;
-      const { on, revision } = yield* places.read(thread);
-      const list = yield* places.edit(
-        {
-          ...thread,
-          on,
-          revision,
-          edits: [
-            { _tag: "place", part: known, name: "Motor", place },
-            { _tag: "place", part: { _tag: "draft", since, nth: 0, madeBy }, name: "Arm", place },
-            { _tag: "place", part: known, name: "Spare", place },
-          ],
-        },
-        "user",
-      );
-      const [input, output, spare] = list.parts.map((one) => one.placedId);
-      const local = {
-        ...proposal,
-        groups: [
-          { ...motor, pieces: [input] },
-          { ...shaft, pieces: [output] },
+it.live("checks a local-only robot against the actual draft rebuild and placement store", () =>
+  Effect.gen(function* () {
+    const { world, start, draft } = yield* setup;
+    world.assembly = { ...assembly, sources: [], pieces: [] };
+    const app = yield* start;
+    const places = Context.get(app, CadPlacedParts.CadPlacedParts);
+    const drives = Context.get(app, CadDrives.CadDrives);
+    const thread = { threadId: mine };
+    const madeBy = features.find((f) => f.featureType === "extrude")!.featureId;
+    yield* draft.drawAsUser(mine, features);
+    const since = (yield* draft.mirror.readDraft(thread)).historySince;
+    const known = {
+      _tag: "known",
+      source: { ...assembly.sources[0]!, versionId: OnshapeVersionId.make(id("1")) },
+      partId: "stock",
+    } as const;
+    const place = assembly.pieces[0]!.transform!;
+    const { on, revision } = yield* places.read(thread);
+    const list = yield* places.edit(
+      {
+        ...thread,
+        on,
+        revision,
+        edits: [
+          { _tag: "place", part: known, name: "Motor", place },
+          { _tag: "place", part: { _tag: "draft", since, nth: 0, madeBy }, name: "Arm", place },
+          ...Array.from({ length: 58 }, () => ({
+            _tag: "place" as const,
+            part: known,
+            name: "Spare",
+            place,
+          })),
+          { _tag: "place", part: known, name: "Second motor", place },
         ],
-      };
-      const inspect = (args?: Record<string, unknown>) => read(args).pipe(Effect.provide(app));
-      const before = draft.calls.length;
-      const pending = yield* inspect({ revision: (yield* inspect()).revision, proposal: local });
-      const accepted = yield* drives.accept({ ...thread, revision: pending.revision });
-      expect(accepted.state).toBe("confirmed");
-      expect(accepted.unlistedParts).toBe(1);
-      const movedSpare = yield* places.edit(
-        {
-          ...thread,
-          on,
-          revision: list.revision,
-          edits: [{ _tag: "move", placedId: spare!, place: moved }],
-        },
-        "user",
-      );
-      const kept = yield* inspect();
-      expect(kept.state).toBe("confirmed");
-      expect(kept.revision).not.toBe(accepted.revision);
-      const variable = features.find((f) => f.name.includes("thk"))!;
-      const feature = Schema.decodeSync(Schema.fromJsonString(OnshapeFeature))(
-        JSON.stringify(variable).replace('"12 mm"', '"20 mm"'),
-      );
-      yield* draft.editAsUser(mine, [{ _tag: "update-feature", feature }]);
-      expect(
-        (yield* call({ revision: kept.revision, proposal: local }).pipe(Effect.provide(app)))
-          .isError,
-      ).toBe(true);
-      const changed = yield* inspect();
-      expect(changed.review).toMatchObject({ confirmed: ["input"], reinspect: ["roller"] });
-      yield* places.edit(
-        {
-          ...thread,
-          on,
-          revision: movedSpare.revision,
-          edits: [{ _tag: "move", placedId: input!, place: moved }],
-        },
-        "user",
-      );
-      expect((yield* inspect()).review.reinspect).toEqual(["input", "roller"]);
-      yield* draft.editAsUser(
-        mine,
-        features.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
-      );
-      expect(
-        (yield* call({ revision: (yield* inspect()).revision, proposal: local }).pipe(
-          Effect.provide(app),
-        )).isError,
-      ).toBe(true);
-      expect(draft.calls).toHaveLength(before);
-    }).pipe(Effect.scoped, Effect.provide(base)),
-  30_000,
+      },
+      "user",
+    );
+    const [input, output, spare] = list.parts.map((one) => one.placedId);
+    const local = {
+      ...proposal,
+      groups: [
+        { ...motor, pieces: [input] },
+        { ...shaft, pieces: [output] },
+      ],
+    };
+    const inspect = (args?: Record<string, unknown>) => read(args).pipe(Effect.provide(app));
+    const before = draft.calls.length;
+    const first = yield* inspect();
+    expect(first.local?.nextCursor).toBe(60);
+    const last = yield* inspect({ localCursor: first.local?.nextCursor });
+    expect(last.revision).toBe(first.revision);
+    expect(last.local).toMatchObject({
+      parts: [{ name: "Second motor", available: true }],
+      nextCursor: null,
+    });
+    expect([...(first.local?.parts ?? []), ...(last.local?.parts ?? [])].map((p) => p.id)).toEqual(
+      list.parts.map((p) => p.placedId),
+    );
+    const pending = yield* inspect({ revision: last.revision, proposal: local });
+    const accepted = yield* drives.accept({ ...thread, revision: pending.revision });
+    expect(accepted.state).toBe("confirmed");
+    expect(accepted.unlistedParts).toBe(59);
+    const movedSpare = yield* places.edit(
+      {
+        ...thread,
+        on,
+        revision: list.revision,
+        edits: [{ _tag: "move", placedId: spare!, place: moved }],
+      },
+      "user",
+    );
+    const kept = yield* inspect();
+    expect(kept.state).toBe("confirmed");
+    expect(kept.revision).not.toBe(accepted.revision);
+    const variable = features.find((f) => f.name.includes("thk"))!;
+    const feature = decodeFeature(JSON.stringify(variable).replace('"12 mm"', '"20 mm"'));
+    yield* draft.editAsUser(mine, [{ _tag: "update-feature", feature }]);
+    expect(
+      (yield* call({ revision: kept.revision, proposal: local }).pipe(Effect.provide(app))).isError,
+    ).toBe(true);
+    const changed = yield* inspect();
+    expect(changed.review).toMatchObject({ confirmed: ["input"], reinspect: ["roller"] });
+    yield* places.edit(
+      {
+        ...thread,
+        on,
+        revision: movedSpare.revision,
+        edits: [{ _tag: "move", placedId: input!, place: moved }],
+      },
+      "user",
+    );
+    expect((yield* inspect()).review.reinspect).toEqual(["input", "roller"]);
+    yield* draft.editAsUser(
+      mine,
+      features.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+    );
+    expect(
+      (yield* call({ revision: (yield* inspect()).revision, proposal: local }).pipe(
+        Effect.provide(app),
+      )).isError,
+    ).toBe(true);
+    expect(draft.calls).toHaveLength(before);
+  }).pipe(Effect.scoped, Effect.provide(base)),
 );
