@@ -16,6 +16,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { openOnshapeSignIn } from "~/state/onshape";
 import { getRouter } from "~/router";
 import { batchOf, CHANGES, draftOf, installFakeCad } from "../../../test/fakeCad";
 import {
@@ -24,7 +25,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { type CadModelSlotProps, cadPanelSlots } from "./slots";
 
 // In a file of its own: the app keeps who is signed in for a server, also from one test to the next.
@@ -220,4 +221,66 @@ it("says who is signed in, without a button where this app cannot sign in", asyn
   await button("Open").click();
   await expect.element(page.getByText("Signed in as Test user")).toBeVisible();
   await expect.element(button("Switch account")).not.toBeInTheDocument();
+});
+
+// The failures (N1 to N8, A1 to A4) are in the lane's list.
+it("N1 to N7 says that it waits for as long as Onshape's window is open, whoever opened it", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using cad = installFakeCad({ session: { _tag: "signed-out" }, draft: draftOf([], 2) });
+  let close = (_isSignedIn: boolean) => {};
+  // One window, however often it is asked for.
+  let shown: Promise<boolean> | null = null;
+  const open = vi.fn(() => (shown ??= new Promise<boolean>((resolve) => (close = resolve))));
+  /** Only for the call, because the app asks the desktop for much more. */
+  const signIn = () => {
+    using _bridge = stubGlobal("desktopBridge", { openOnshapeSignIn: open });
+    return openOnshapeSignIn();
+  };
+  using _slots = withSlots({ signIn: () => void signIn() });
+  await using _app = await openPanel();
+  const panel = page.getByRole("region", { name: /^CAD/ });
+  const waiting = panel.getByText("Waiting for you to sign in on Onshape's page…");
+  await expect.element(waiting).not.toBeInTheDocument();
+  await button("Sign in to Onshape").click();
+  await expect.element(waiting).toBeVisible();
+  await expect.element(button("Sign in to Onshape")).not.toBeInTheDocument();
+  await panel.screenshot({ path: "__screenshots__/cad-panel/waiting-for-sign-in.png" });
+  // It is behind the app by now.
+  await button("Show window").click();
+  expect(open).toHaveBeenCalledTimes(2);
+  await act(() => close(false));
+  await expect.element(button("Sign in to Onshape")).toBeVisible();
+  await expect.element(waiting).not.toBeInTheDocument();
+
+  // From the settings.
+  shown = null;
+  let opened = Promise.resolve<unknown>(null);
+  await act(() => void (opened = signIn()));
+  await expect.element(waiting).toBeVisible();
+  await act(() => cad.set({ session: otherUser }));
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(button("Show window")).not.toBeInTheDocument();
+  await act(() => close(true));
+  await opened;
+});
+
+it("A1 A2 A4 says at Sync and at Send who is signed in, and nothing about it signed out", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using cad = installFakeCad({ session: otherUser, draft: draftOf(CHANGES, 60) });
+  using _slots = withSlots({});
+  await using _app = await openPanel();
+  const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent;
+  await button("Send to Onshape and merge").hover();
+  await expect.poll(tooltip).toBe("Send to Onshape and merge\nSigned in as Other user");
+  await button("3 changes").click();
+  const sync = page.getByRole("button", { name: /^Synced .*\. Sync$/ });
+  await sync.hover();
+  await expect.poll(tooltip).toMatch(/^Synced .*\. Sync\nSigned in as Other user$/);
+
+  await act(() => cad.set({ draft: draftOf([], 61) }));
+  await expect.element(button("3 changes")).not.toBeInTheDocument();
+  await sync.hover();
+  await expect.poll(tooltip).toMatch(/^Synced .*\. Sync\nSigned in as Other user$/);
+  await act(() => cad.set({ session: { _tag: "signed-out" } }));
+  await expect.poll(() => tooltip() ?? "").not.toContain("Signed in as");
 });

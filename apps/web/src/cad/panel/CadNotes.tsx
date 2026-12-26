@@ -18,6 +18,15 @@ import type { CadAction, CadActions } from "./useCadActions";
 export const useOnshapeSession = ({ environmentId }: ScopedThreadRef) =>
   useEnvironmentQuery(cadEnvironment.session({ environmentId, input: {} }));
 
+/** With `label` first, what a button's tooltip says that works with Onshape: also as whom. */
+export function useTooltipWithAccount(threadRef: ScopedThreadRef, label: string) {
+  const gt = useGT();
+  const session = useOnshapeSession(threadRef).data;
+  return session?._tag === "signed-in"
+    ? `${label}\n${gt`Signed in as ${{ name: session.name }}`}`
+    : label;
+}
+
 /** Fills the panel while there is no model to put it over. */
 export function Centered(props: {
   readonly title: string;

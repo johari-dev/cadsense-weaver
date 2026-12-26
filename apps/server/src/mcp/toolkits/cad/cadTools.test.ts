@@ -452,7 +452,7 @@ live("names and colors a part, says which there are, and which name goes to none
     const agent = yield* connect(bracket.features);
     const asked = agent.copies.calls.length;
     const [part = ""] = (yield* agent.call("cad_check")).parts;
-    const [, madeBy = ""] = /; part 1 of feature (\S+)/.exec(part) ?? [];
+    const [, madeBy = ""] = /; part 1 of feature ([^\s;]+)/.exec(part) ?? [];
     const saved = yield* agent.call("cad_edit", {
       revision: 1,
       edits: [
@@ -463,7 +463,7 @@ live("names and colors a part, says which there are, and which name goes to none
     expect(saved.changes[0]).toMatch(/^Part 1 of ".+" \(\S+\): "Tower bracket", #6b7075$/);
     const { parts, problems } = yield* agent.call("cad_check");
     expect(problems).toEqual([]);
-    expect(parts).toEqual([`"Tower bracket"; part 1 of feature ${madeBy}; #6b7075`]);
+    expect(unsized(parts)).toEqual([`"Tower bracket"; part 1 of feature ${madeBy}; #6b7075`]);
     const { mirror } = agent.copies;
     const { partLooks, historySince } = yield* mirror.readDraft({ threadId: mine });
     expect(partLooks?.[0]).toEqual({
@@ -515,10 +515,6 @@ live("names a part once it is drawn, and it keeps the name through a new size", 
     const looksNow = Effect.map(mirror.readDraft({ threadId: mine }), (draft) => draft.partLooks);
 
     const first = yield* agent.call("cad_edit", { revision, edits: add });
-    // Nothing has been built yet, so there is no part to name.
-    expect(yield* agent.refusal("cad_edit", { revision: first.revision, edits: [name] })).toContain(
-      "no shape of the draft now",
-    );
     const part = `part 1 of feature ${featureId}`;
     expect((yield* agent.call("cad_check")).parts).toEqual([expect.stringContaining(part)]);
     const named = yield* agent.call("cad_edit", { revision: first.revision, edits: [name] });
@@ -555,6 +551,9 @@ const emptyPart = Effect.fn("emptyPart")(function* () {
   const now = mirror.readDraft({ threadId: mine });
   return { ...agent, mirror, revision, now };
 });
+/** The lines about parts without the size at their end, which has a test of its own. */
+const unsized = (parts: ReadonlyArray<string> = []) =>
+  parts.map((line) => line.replace(/; [^;]* mm along X, Y, Z, from [^;]*$/, ""));
 const adding = (...features: ReadonlyArray<object>) =>
   features.map((feature) => ({ action: "add", feature }));
 const naming = (featureId: string, name: string, more: object = {}) => ({
@@ -581,7 +580,7 @@ live("V1 draws a part and names it in one call, and one undo takes back both", (
       'Part 1 of "Lid" (lid): "Lid plate"',
     ]);
     expect(saved.revision).toBe((yield* now).revision);
-    expect((yield* call("cad_check")).parts.toSorted()).toEqual([
+    expect(unsized((yield* call("cad_check")).parts).toSorted()).toEqual([
       '"Lid plate"; part 1 of feature lid',
       '"Side rail"; part 1 of feature rail; #336699',
     ]);
@@ -643,7 +642,7 @@ it.effect.each<{
     features: [...blocks("rail", "Rail", [0]), unbuilt("special")],
     name: naming("rail", "Side rail"),
     why: /did not build the shape to its end/,
-    parts: [],
+    parts: ["part 1 of feature rail"],
   },
   {
     title: "nobody knows which feature made one of the parts",
@@ -682,7 +681,7 @@ live("V3 names the parts it can, and says which it cannot", () =>
     ];
     const saved = yield* call("cad_edit", { revision, edits });
     expect(saved.notNamed).toEqual([expect.stringContaining('feature feet: "Foot"')]);
-    expect(saved.parts).toContain('"Side rail"; part 1 of feature rail');
+    expect(unsized(saved.parts)).toContain('"Side rail"; part 1 of feature rail');
     expect(saved.changes[0]).toContain('"Side rail"');
   }),
 );
@@ -949,7 +948,11 @@ live("V19 never says of one name that it is set and that it is not", () =>
     });
     expect(two.notNamed).toEqual([expect.stringContaining('"Old", #ff0000')]);
     expect(two.changes.join("\n")).not.toContain('"Old"');
-    expect(two.parts).toHaveLength(2);
+    expect(two.parts).toEqual([
+      expect.stringContaining('"Old", #ff0000 goes to none'),
+      expect.stringContaining("part 1 of feature rail"),
+      expect.stringContaining("part 2 of feature rail"),
+    ]);
     const checked = yield* call("cad_check");
     expect(checked.changes.join("\n")).not.toContain('"Old"');
     expect(checked.parts[0]).toContain('"Old", #ff0000 goes to none');
@@ -1028,7 +1031,7 @@ live("V15 a part drawn again under an old id does not get the old part's name", 
       ],
     });
     expect((yield* now).partLooks).toBeUndefined();
-    expect((yield* call("cad_check")).parts).toEqual(['"Rail"; part 1 of feature rail']);
+    expect(unsized((yield* call("cad_check")).parts)).toEqual(['"Rail"; part 1 of feature rail']);
   }),
 );
 
@@ -1051,7 +1054,7 @@ live("V10 does not take a new feature for the one whose id it has", () =>
     });
     expect(saved.notNamed).toEqual([expect.stringContaining("drawn again in the same call")]);
     expect((yield* now).partLooks).toBeUndefined();
-    expect((yield* call("cad_check")).parts).toEqual(['"Rail"; part 1 of feature rail']);
+    expect(unsized((yield* call("cad_check")).parts)).toEqual(['"Rail"; part 1 of feature rail']);
   }),
 );
 
@@ -1075,7 +1078,7 @@ live("V11 names a part that was there only if it is still there after the edit",
       ],
     });
     expect(gone.notNamed).toEqual([expect.stringContaining("Number 1 of feature rail is gone")]);
-    expect(gone.parts).toEqual(['"Cover"; part 1 of feature lid']);
+    expect(unsized(gone.parts)).toEqual(['"Cover"; part 1 of feature lid']);
     expect((yield* now).partLooks).toMatchObject([{ madeBy: "lid", name: "Cover" }]);
   }),
 );
@@ -1142,7 +1145,7 @@ live("V7 a check and a read in the same moment as the edit are of the draft afte
       { concurrency: "unbounded" },
     );
     expect(checked.revision).toBe(saved.revision);
-    expect(checked.parts).toEqual(['"Side rail"; part 1 of feature rail']);
+    expect(unsized(checked.parts)).toEqual(['"Side rail"; part 1 of feature rail']);
     expect(read.revision).toBe(saved.revision);
   }),
 );
@@ -1209,6 +1212,43 @@ live("a read waits also for an edit that begins while it waits for another", () 
     const read = yield* Fiber.join(reading);
     expect(read.revision).toBe(saved.revision);
     expect(read.warning).toBeUndefined();
+  }),
+);
+
+live("an edit answers how its rebuild went, and what came out and how large", () =>
+  Effect.gen(function* () {
+    const { call, beforeBodies, holdRebuild, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", { revision, edits: adding(...plate.slice(0, 2)) });
+    expect(first.rebuilt[0]).toBe("The whole draft was rebuilt on this computer.");
+    expect(first.parts).toEqual([
+      expect.stringMatching(
+        /^"Plate"; part 1 of feature \S+; [\d.]+ x [\d.]+ x 6 mm along X, Y, Z, from [-\d.]+, [-\d.]+, 0$/,
+      ),
+    ]);
+    // What cannot be built is said right here, without another call.
+    const second = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: adding(unbuilt("special")),
+    });
+    expect(second.rebuilt[0]).toContain('"Special" (special)');
+    // A mistake of Weaver's own, or a slow rebuild, leaves a saved edit saved.
+    beforeBodies(Effect.die("broken"));
+    const third = yield* call("cad_edit", {
+      revision: second.revision,
+      edits: [{ action: "delete", featureId: "special" }],
+    });
+    expect(third.rebuilt).toEqual([expect.stringContaining("Saved, but")]);
+    expect(third.revision).toBe((yield* now).revision);
+    beforeBodies(Effect.void);
+    holdRebuild();
+    const [fourth, took] = yield* timed(
+      call("cad_edit", {
+        revision: third.revision,
+        edits: adding(...blocks("rail", "Rail", [0.2])),
+      }),
+    );
+    expect(fourth.rebuilt).toEqual([expect.stringContaining("Still being rebuilt")]);
+    expect(took).toBeLessThan(50_000);
   }),
 );
 

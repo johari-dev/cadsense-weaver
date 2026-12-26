@@ -55,6 +55,10 @@ const BODIES_BY_MS = { withFeatures: 26_000, alone: 29_500 };
 const PREPARED_BY_MS = 45_000;
 /** By then it has an answer, also when the disk has none. */
 const ANSWERED_BY_MS = 50_000;
+/** So long it waits for the rebuild that its answer tells of. Large parts can take longer. */
+const TOLD_BY_MS = 35_000;
+/** Of the parts in its answer. cad_check lists them all. */
+const MAX_PARTS_TOLD = 8;
 
 /** The caller's own thread is the only one these tools can name. */
 const threadId = Effect.map(
@@ -481,15 +485,48 @@ const handlersWith = (
           heldSketches(held, after.workingFeatures),
           looseSketches(operations, after.workingFeatures),
         ].flatMap((line) => (line === null ? [] : [clip(line)]));
+        const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+        const [tellBy, lookFor] = [yield* left(TOLD_BY_MS), yield* left(ANSWERED_BY_MS)];
+        // It is saved, so even a defect in here must not look like a failed edit.
+        const outcome = yield* Effect.gen(function* () {
+          const rebuilt = yield* rebuildLines(thread, after, tellBy);
+          // Those that were named are of this very rebuild. Otherwise it is done by now, or took too long.
+          const made =
+            named.bodies.length > 0
+              ? named.bodies
+              : ((yield* inTime(
+                  drawing
+                    .bodiesAt({ threadId: thread, draftRevision: after.revision })
+                    .pipe(Effect.orElseSucceed(() => [])),
+                  Math.min(3_000, lookFor),
+                )) ?? []);
+          const { parts, lost } = partLines(after, made);
+          return {
+            rebuilt: bounded(rebuilt),
+            parts: bounded([
+              // Without any, nobody knows where the names go.
+              ...(made.length === 0 ? [] : lost),
+              ...parts.slice(0, MAX_PARTS_TOLD),
+              ...(parts.length > MAX_PARTS_TOLD
+                ? [`${parts.length - MAX_PARTS_TOLD} more. cad_check lists them.`]
+                : []),
+            ]),
+          };
+        }).pipe(
+          Effect.catchDefect((defect) =>
+            Effect.logWarning("Could not tell what an edit came to.", { defect }).pipe(
+              Effect.as({
+                rebuilt: ["Saved, but this computer cannot say what came of it. Use cad_check."],
+              }),
+            ),
+          ),
+        );
         return {
           revision: named.revision,
           changes,
           problems: boundedProblems(checkDraft(after).problems),
-          ...(notNamed.length > 0 && {
-            notNamed,
-            // Those of the shape after the edit, if it is known.
-            parts: bounded(partLines(after, named.bodies).parts),
-          }),
+          ...outcome,
+          ...(notNamed.length > 0 && { notNamed }),
           ...(sketches.length > 0 && { sketches: sketches.join(" ") }),
           ...(late !== null && { warning: late.words }),
         };

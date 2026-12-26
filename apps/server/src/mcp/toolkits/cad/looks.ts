@@ -297,12 +297,18 @@ export const lookLines = (
   ];
 };
 
+const inMm = (meters: number) => Number((meters * 1000).toPrecision(4));
+/** How large a body is and where, to compare with what was asked for. Round sides come out a little smaller. */
+const sizeLine = ({ min, max }: DraftBody["box"]) =>
+  `${max.map((to, axis) => inMm(to - min[axis]!)).join(" x ")} mm along X, Y, Z, from ${min.map(inMm).join(", ")}`;
+
 /** What the draft makes, and which of its names reach no part. `bodies` are those of the last rebuild. */
 export const partLines = ({ partLooks = [] }: CadDraft, bodies: ReadonlyArray<DraftBody>) => {
   const looks = new Map(partLooks.map((one) => [`${one.nth} ${one.madeBy}`, one]));
   const found = new Set<string>();
-  const parts = bodies.map(({ name, part }) => {
-    if (part === null) return `${quotedName(name)}; nobody knows which feature made it`;
+  const parts = bodies.map(({ name, part, box }) => {
+    if (part === null)
+      return `${quotedName(name)}; nobody knows which feature made it; ${sizeLine(box)}`;
     const key = `${part.nth} ${part.madeBy}`;
     const own = looks.get(key);
     const isFor = own !== undefined && bodyFor(own, bodies) !== null;
@@ -310,7 +316,7 @@ export const partLines = ({ partLooks = [] }: CadDraft, bodies: ReadonlyArray<Dr
     const color = isFor ? own.color : undefined;
     // The shape can be from just before it was named.
     const shown = isFor ? (own.name ?? name) : name;
-    return `${quotedName(shown)}; part ${part.nth + 1} of feature ${part.madeBy}${color ? `; ${hexOf(color)}` : ""}`;
+    return `${quotedName(shown)}; part ${part.nth + 1} of feature ${part.madeBy}${color ? `; ${hexOf(color)}` : ""}; ${sizeLine(box)}`;
   });
   const lost = [...looks].flatMap(([key, one]) =>
     found.has(key)
