@@ -5000,6 +5000,7 @@
   "a28dff6e4d10f8e1": "Rozumiem",
   "368eb73a01ecd1b4": "Synchronizuj",
   "f2ae40a0adc330c1": ["Zsynchronizowano ", ["time"], ". Synchronizuj"],
+  "b2e58d249f1f2596": ["Zsynchronizowano ", ["time"], ". Kliknij, aby zsynchronizować ponownie"],
   "6fa2967345a7e558": ["Otwieranie: ", ["name"]],
   "2c8d0f5b208b8112": "Pojawi się w całości, gdy będą tu wszystkie części.",
   "6c7a041009211754": "Wczytywanie części",
@@ -8626,7 +8627,6 @@
   "c97f58c893793b82": "Ten komputer nie zbudował jeszcze najnowszej wersji roboczej, więc tego nie będzie w podglądzie. Poczekaj chwilę lub naciśnij Enter, aby mimo to dodać.",
   "750a20bc517cb9e4": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część. Jeśli ściana jest też na „Głównym”, wybierz „Główny”, kliknij ją tam i ponownie wybierz narzędzie.",
   "0638c3d9493eae9b": "Konfiguracja określa część tej operacji. Zmień to w Onshape.",
-  "f6670a564a193815": "Z Onshape",
   "d90c48ca35069c18": "Wiązania nie są sprawdzane",
   "7a7e8c7de220ab35": [
     [
@@ -8648,5 +8648,7 @@
   "b35fcc852e4093d2": "Sprzed ostatniej synchronizacji, tylko do obejrzenia",
   "ed9187c660c2eb41": "Sprawdzanie głównego obszaru roboczego",
   "ef44faa0cefa5a2c": "Aktualizowanie panelu",
-  "abe6076992deafa5": "Ten kształt jest na tymczasowej gałęzi, więc nie można nic do niego dodać. Najpierw wybierz inny kształt."
+  "abe6076992deafa5": "Ten kształt jest na tymczasowej gałęzi, więc nie można nic do niego dodać. Najpierw wybierz inny kształt.",
+  "a75ef400a26e60d9": "Nie ma jeszcze kształtu, na którym można tego użyć.",
+  "52319068da5b6268": "Nic nie można dodać, dopóki to wysyłanie się nie skończy."
 }
