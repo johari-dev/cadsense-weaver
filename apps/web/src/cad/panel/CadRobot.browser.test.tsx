@@ -68,7 +68,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { answerRpc } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
-import { act, render, stubGlobal } from "../../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import {
   CAMERA_MOVED_BY_USER,
   type CadFocus,
@@ -1192,8 +1192,7 @@ it("E3 reads only the part that stays picked, and again over what came meanwhile
 
 it("E4 opens the part when asked right after the click, and does not read it again", async () => {
   await using app = await openRobot(withNew([]));
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  using _timers = { [Symbol.dispose]: () => void vi.useRealTimers() };
+  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await app.click("arm p1");
   await expect.element(button("Open part")).toBeEnabled();
   // Not by the mouse, which waits until nothing moves any more.
