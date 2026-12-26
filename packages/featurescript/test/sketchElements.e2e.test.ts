@@ -82,6 +82,11 @@ describe("sketch elements that can't be drawn here", () => {
         /element of type "BTMSketchCurv-4"/,
         { ...plain, entityId: "odd", geometry: ellipse },
       ],
+      [
+        { ...line("odd", [10, 0], [20, 0]), btType: "BTCurveGeometryConic-2284" },
+        /element of type "BTCurveGeometryConic-2284"/,
+        line("odd", [10, 0], [20, 0]),
+      ],
       [other("BTMtoString-158"), /element of type "BTMtoString-158"/, { ...point, x: 0, y: 0.01 }],
       [
         other("BTMSketchPiont-158"),
