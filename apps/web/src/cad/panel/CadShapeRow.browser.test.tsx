@@ -1683,8 +1683,9 @@ it("keeps the shape and the request about it when the last change is taken back"
     .element()
     .querySelector("canvas")!
     .getBoundingClientRect();
-  const middle = { x: x + width / 2, y: y + height * 0.4 };
-  await drawAround(middle, { x: middle.x + 40, y: middle.y + 40 });
+  // On the side. The circled face turns blue, and the shape is told by its color on top.
+  const side = { x: x + width * 0.28, y: y + height * 0.52 };
+  await drawAround(side, { x: side.x + 40, y: side.y + 40 });
   const request = page.getByRole("textbox", { name: "Request" });
   await expect.element(request).toHaveFocus();
   await userEvent.keyboard("Too bulky");
