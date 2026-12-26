@@ -1,5 +1,5 @@
 import { edgePoints } from "../builtins/faceEdit.ts";
-import type { Entity } from "../geometry/Model.ts";
+import { flatNormal, type Entity } from "../geometry/Model.ts";
 import { curveKind, ShapeSet, subShapes, surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
 import { readSavedPick, SavedPickError, type SavedValue } from "../geometry/SavedPick.ts";
 import { keyOf } from "../runtime/Value.ts";
@@ -10,7 +10,7 @@ import {
   type ParameterJson,
   type SketchReferences,
 } from "./FeatureList.ts";
-import type { Rebuild } from "./PartStudio.ts";
+import { namesSetBy, type Rebuild } from "./PartStudio.ts";
 
 /** A rebuild that left out what it couldn't build, with what it was given. */
 export interface Rebuilt {
@@ -44,10 +44,10 @@ const rounded = (values: readonly number[]) =>
   values.map((value) => (Math.round(value * 1e9) / 1e9 || 0).toString()).join(",");
 const lines = (texts: Iterable<string>) => [...texts].toSorted().join("\n");
 
-/** Tells entities by where they are. Two alike are told to be the same, wherever they came from. */
+/** Tells entities by where they are and which way they go. Two alike are the same, wherever they came from. */
 const makePrints = (oc: Oc): Print => {
   const known = new WeakMap<Entity, string>();
-  const printed = ({ type, shape }: Entity): string => {
+  const printed = ({ type, shape, frame }: Entity): string => {
     switch (type) {
       case "VERTEX":
         return rounded(xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape))));
@@ -55,22 +55,30 @@ const makePrints = (oc: Oc): Print => {
         const kind = curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(shape)));
         // An odd number of steps, so that no two of them are across from each other on a closed curve.
         const points = edgePoints(oc, shape, kind === "Line" ? 2 : 8).map(rounded);
-        return `${kind} ${points.toSorted().join(";")}`;
+        return `${kind} ${points.join(";")}`;
       }
       case "FACE": {
         const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
         const kind = surfaceKind(surface);
+        const side = String(shape.Orientation());
         // The edges say where a flat one is. A round one can bulge between the same edges.
-        if (kind === "Plane") return kind;
+        if (kind === "Plane") return `${kind} ${rounded(flatNormal(oc, shape) ?? [])}`;
         const [u, v] = [surface.FirstUParameter(), surface.FirstVParameter()];
         const [du, dv] = [surface.LastUParameter() - u, surface.LastVParameter() - v];
         const points = [0.2, 0.5, 0.7].flatMap((a) =>
           [0.2, 0.5, 0.7].map((b) => rounded(xyz(surface.Value(u + a * du, v + b * dv)))),
         );
-        return `${kind} ${points.toSorted().join(";")}`;
+        return `${kind} ${side} ${points.join(";")}`;
       }
       default:
-        return "";
+        // A mate connector's axes. Any other body is what its faces and edges are.
+        return frame
+          ? [frame, ...(frame.other ? [frame.other] : [])]
+              .flatMap(({ xAxis, zAxis }) => [xAxis, zAxis])
+              .concat([frame.origin])
+              .map(rounded)
+              .join(";")
+          : "";
     }
   };
   return (entity) => {
@@ -246,6 +254,8 @@ function read(
   const byId = new Map(list.features.map((feature) => [feature.featureId, feature]));
   const leftOut = new Set(rebuild.leftOut);
   const before: { one: Read; parts: ReadonlySet<string> }[] = [];
+  /** By name, the last feature that was left out and may have set it. */
+  const unset = new Map<string, Read>();
   const features = rebuild.features.map(({ featureId: id }, index): Read => {
     const { name: _, ...feature } = byId.get(id)!;
     const { picks, given: features } = picksOf(byId.get(id)!, references, ids);
@@ -264,39 +274,61 @@ function read(
     // An import brings parts of another document. Any other that says nothing may use anything.
     const isSilent = uses?.size === 0 && feature.featureType !== "importDerived";
     const model = rebuild.models[index]!;
-    const { entities } = model.geometry;
-    const given = new Set<Entity>();
+    const { entities, continued } = model.geometry;
+    /** The parts it works on, with all that they were before: one that was cut in two is both halves. */
     const parts = new Set<string>();
-    const edges = new ShapeSet<true>(rebuild.oc!);
-    const add = (entity: Entity) => {
-      const body = entities.get(entity.body);
-      if (body && isPart(body)) parts.add(body.id);
-      else given.add(entity);
-      // A region is where its edges are, and those are not all of the sketch's.
-      if (rebuild.oc !== null && entity.type === "FACE")
-        for (const edge of subShapes(rebuild.oc, entity.shape, "EDGE")) edges.set(edge, true);
+    const cameFrom = (body: string) => {
+      if (parts.has(body)) return;
+      parts.add(body);
+      for (const earlier of continued.get(body) ?? []) cameFrom(earlier);
+    };
+    /** All that can be seen from what one of its inputs finds. */
+    const seenFrom = (found: Iterable<Entity>) => {
+      const given = new Set<Entity>();
+      const whole = new Set<string>();
+      const edges = new ShapeSet<true>(rebuild.oc!);
+      for (const entity of found) {
+        given.add(entity);
+        const body = entities.get(entity.body);
+        if (body && isPart(body)) whole.add(body.id);
+        // A region is where its edges are, and those are not all of the sketch's.
+        else if (entity.type === "FACE")
+          for (const edge of subShapes(rebuild.oc!, entity.shape, "EDGE")) edges.set(edge, true);
+      }
+      for (const body of whole) cameFrom(body);
+      const all = [...entities.values()].filter(
+        (one) =>
+          given.has(one) || whole.has(one.body) || (one.type === "EDGE" && edges.has(one.shape)),
+      );
+      return [[...given].map(print), lines(all.map(print))];
     };
     const madeBy = (makers: ReadonlySet<string>) =>
       [...entities.values()].filter(({ createdBy, alsoCreatedBy = [] }) =>
         [createdBy, ...alsoCreatedBy].some(([maker]) => maker !== undefined && makers.has(maker)),
       );
-    if (uses === null || isSilent) for (const entity of entities.values()) add(entity);
-    else {
-      for (const entity of madeBy(new Set(features))) add(entity);
-      for (const pick of picks) {
-        const found = rebuild.find(index, pick!)?.map((one) => entities.get(one)!);
-        // Of one that finds nothing certain, all that the features it names have made.
-        for (const entity of found ?? madeBy(new Set(namedIn(pick!, ids)))) add(entity);
-      }
-    }
-    const all = [...entities.values()].filter(
-      (one) =>
-        given.has(one) || parts.has(one.body) || (one.type === "EDGE" && edges.has(one.shape)),
+    // One by one, since it matters which input finds what.
+    const seen =
+      uses === null || isSilent
+        ? [seenFrom(entities.values())]
+        : [
+            seenFrom(madeBy(new Set(features))),
+            ...picks.map((pick) =>
+              seenFrom(
+                rebuild.find(index, pick!)?.map((one) => entities.get(one)!) ??
+                  // Of one that finds nothing certain, all that the features it names have made.
+                  madeBy(new Set(namedIn(pick!, ids))),
+              ),
+            ),
+          ];
+    const reads = (name: string) =>
+      uses === null || isSilent || new RegExp(`#${RegExp.escape(name)}(?!\\w)`).test(text);
+    const variables = variablesOf(model);
+    const values = [...variables].flatMap(([key, value]) =>
+      reads(key) ? [`${key}=${value}`] : [],
     );
-    const variables = [...variablesOf(model)].flatMap(([key, value]) =>
-      uses === null || isSilent || new RegExp(`#${key}(?!\\w)`).test(text)
-        ? [`${key}=${value}`]
-        : [],
+    // One without a value is what the feature that would have set it was given.
+    const missing = [...unset].flatMap(([key, by]) =>
+      !variables.has(key) && reads(key) ? [[key, by.text, by.found]] : [],
     );
     const earlier = before.filter(
       ({ one, parts: theirs }) =>
@@ -307,11 +339,14 @@ function read(
         (!isSilent && one.uses.size > 0 && [...theirs].some((part) => parts.has(part))),
     );
     const found = JSON.stringify([
-      lines([...all.map(print), ...variables]),
+      seen,
+      lines(values),
+      missing,
       earlier.map(({ one }) => [one.text, one.found]),
     ]);
     const one = { id, text, isOut, uses, found: String(nameOf(found)) };
     before.push({ one, parts });
+    for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
     return one;
   });
   return { features, at: new Map(features.map(({ id }, index) => [id, index])) };

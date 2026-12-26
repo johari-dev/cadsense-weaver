@@ -280,6 +280,18 @@ describe("leaving out what can't be built", () => {
       "Setter",
       "Plate_2",
     ]);
+    // Also where the name is in a list of inputs.
+    const listed = {
+      ...setter("thk"),
+      parameters: [
+        {
+          btType: "BTMParameterArray-2025",
+          parameterId: "rows",
+          items: [{ parameters: setter("thk").parameters }],
+        },
+      ],
+    };
+    expect(gone([thick, outline, listed, plate], studio).leftOut).toEqual(["Setter", "Plate_2"]);
     // What a variable is called by its description isn't one.
     const described = {
       ...variable("other", "3 widgets"),

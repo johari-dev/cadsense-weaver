@@ -9,6 +9,7 @@ import { formatValue, FsBuiltin, FsMap, FsTagged, untag, type FsValue } from "..
 import {
   functionName,
   type FeatureListJson,
+  type ParameterJson,
   type ReplayFeature,
   type SketchReferences,
 } from "./FeatureList.ts";
@@ -99,13 +100,21 @@ const repeats = (feature: FeatureListJson["features"][number] | undefined, featu
 const modelIn = (context: FsValue) => (untag(context) as FsBuiltin<ModelContext>).native;
 
 /** The names of variables that a feature may set: one of a custom feature's can be any text it's given. */
-const namesSetBy = ({ featureType, namespace, parameters }: FeatureListJson["features"][number]) =>
-  parameters.flatMap(({ parameterId, value }) =>
-    typeof value === "string" &&
-    (namespace !== "" || (featureType === "assignVariable" && parameterId === "name"))
-      ? [value]
-      : [],
-  );
+export const namesSetBy = ({
+  featureType,
+  namespace,
+  parameters,
+}: FeatureListJson["features"][number]): string[] => {
+  const textsIn = (inputs: readonly ParameterJson[]): string[] =>
+    inputs.flatMap(({ value, items = [] }) => [
+      ...(typeof value === "string" ? [value] : []),
+      ...items.flatMap((item) => textsIn(item.parameters)),
+    ]);
+  if (namespace !== "") return textsIn(parameters);
+  return featureType === "assignVariable"
+    ? textsIn(parameters.filter(({ parameterId }) => parameterId === "name"))
+    : [];
+};
 
 /** For a feature that repeats others, one of which was left out: std would repeat the rest without a word. */
 const withoutOne = (missing: string): FeatureRun => ({

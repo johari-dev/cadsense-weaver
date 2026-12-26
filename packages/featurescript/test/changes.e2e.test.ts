@@ -74,10 +74,7 @@ const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => 
     rebuild: studio.rebuild({ features }, { leaveOut: true }),
   });
   const makers = (rebuild: Rebuild, ids: ReadonlySet<string>) =>
-    [...ids]
-      .map((id) => rebuild.geometry!.entities.get(id)!)
-      .flatMap(({ bodyType, createdBy }) => (bodyType === "SOLID" ? [createdBy[0]] : []))
-      .toSorted();
+    [...ids].map((id) => rebuild.geometry!.entities.get(id)!.createdBy[0]).toSorted();
   const said = (before: ReturnType<typeof run>, after: ReturnType<typeof run>) => {
     const { features, gone, made: added } = changesBetween(before, after);
     return {
@@ -356,5 +353,80 @@ describe("what a change made different", () => {
       custom("Plate", written("face", 'qCreatedBy(makeId("Side"), EntityType.FACE)')),
     ];
     expect(compared(block(40), block(50)).features).toEqual(["One", "Block", "Side", "Plate"]);
+  });
+
+  it("sees a surface that faces the other way", () => {
+    const wall = (...ends: [[number, number], [number, number]]) => [
+      sketch("One", line("base", ...ends)),
+      feature("Wall", "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SURFACE"),
+        choice("surfaceOperationType", "NewSurfaceOperationType", "NEW"),
+        picks("surfaceEntities", curve("One", "base")),
+        choice("endBound", "BoundingType", "BLIND"),
+        amount("depth", "10 mm"),
+      ]),
+      custom("X", written("part", bodyOf("Wall"))),
+    ];
+    const there = compared(wall([0, 0], [30, 0]), wall([30, 0], [0, 0]));
+    expect(there).toEqual({ features: ["One", "Wall", "X"], gone: ["Wall"], made: ["Wall"] });
+  });
+
+  it("follows a variable that is not set here to all that would read it", () => {
+    const list = (value: string) => [
+      size("a", value),
+      ...rods.slice(0, 2),
+      custom("X", written("part", bodyOf("Rod_1"))),
+      custom("Y", amount("wide", "#b"), written("part", bodyOf("One"))),
+    ];
+    expect(compared(list("3 widgets"), list("4 widgets")).features).toEqual(["V_a", "Rod_1", "X"]);
+  });
+
+  it("follows what may have been done to a part to both halves of it", () => {
+    const split = (wide: string, x: number) => [
+      sketch("One", circle("one", [0, 0], 5)),
+      extrude("Rod_1", "One", "10 mm"),
+      custom("First", written("part", bodyOf("Rod_1")), amount("wide", wide)),
+      sketch(
+        "Slot",
+        line("l0", [-1, -9], [1, -9]),
+        line("l1", [1, -9], [1, 9]),
+        line("l2", [1, 9], [-1, 9]),
+        line("l3", [-1, 9], [-1, -9]),
+      ),
+      extrude("Cut", "Slot", "10 mm", true),
+      custom(
+        "Second",
+        written(
+          "part",
+          `qContainsPoint(qCreatedBy(makeId("Rod_1"), EntityType.BODY), vector(${x}, 0, 5) * millimeter)`,
+        ),
+      ),
+    ];
+    for (const x of [-3, 3])
+      expect(compared(split("1 mm", x), split("2 mm", x)).features).toEqual(["First", "Second"]);
+  });
+
+  it("sees two picks that find each other's geometry", () => {
+    const lines = (from_: number, to: number) => [
+      sketch("One", line("from", [from_, 0], [from_, 9]), line("to", [to, 0], [to, 9])),
+      custom("X", picks("from", curve("One", "from")), picks("to", curve("One", "to"))),
+    ];
+    expect(compared(lines(0, 20), lines(20, 0)).features).toEqual(["One", "X"]);
+  });
+
+  it("sees a mate connector that points the other way", () => {
+    const connector = (flipped: boolean) => [
+      ...sizes("10 mm"),
+      ...rods,
+      feature("Mate", "mateConnector", [
+        choice("originType", "OriginCreationType", "ON_ENTITY"),
+        written("originQuery", 'qCapEntity(makeId("Rod_1"), CapType.END, EntityType.FACE)'),
+        choice("entityInferenceType", "EntityInferenceType", "CENTROID"),
+        flag("flipPrimary", flipped),
+        written("ownerPart", bodyOf("Rod_1")),
+      ]),
+      custom("X", written("at", bodyOf("Mate"))),
+    ];
+    expect(compared(connector(false), connector(true)).features).toEqual(["Mate", "X"]);
   });
 });
