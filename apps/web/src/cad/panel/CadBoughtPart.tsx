@@ -25,9 +25,10 @@ export function AddBoughtPart(props: {
   const { choice, failure, isLoading } = bought;
   const gt = useGT();
   const messages = useMessages();
-  // A request or its answer can outlive the list that started it.
-  const [expanded, setExpanded] = useState(isLoading || choice !== null || failure !== null);
   const [url, setUrl] = useState("");
+  // A pending link keeps the panel here when an agent edits the part. Keep that work in sight.
+  const inUse = url !== "" || isLoading || choice !== null;
+  const [expanded, setExpanded] = useState(inUse || failure !== null);
   const [titleId, errorId, formId] = [useId(), useId(), useId()];
   const load = async (link: string, partId?: CadBoughtPart["partId"]) => {
     const before = props.picked;
@@ -37,15 +38,15 @@ export function AddBoughtPart(props: {
     onLoaded(boughtId(part), before);
   };
   return (
-    <div className="overflow-y-auto overscroll-contain border-b px-1 py-0.5">
+    <div className="max-h-52 shrink-0 overflow-y-auto overscroll-contain border-b px-1 py-0.5">
       <Button
         id={titleId}
         variant="ghost-muted"
-        size="compact"
+        size="xs"
         className="min-h-8 w-full justify-start pointer-coarse:min-h-11"
         aria-expanded={expanded}
         aria-controls={formId}
-        disabled={isLoading}
+        disabled={inUse || failure !== null}
         onClick={() => setExpanded(!expanded)}
       >
         {expanded ? <MinusIcon aria-hidden /> : <PlusIcon aria-hidden />}
@@ -54,9 +55,7 @@ export function AddBoughtPart(props: {
       <form
         id={formId}
         aria-labelledby={titleId}
-        data-cad-in-use={
-          (url !== "" || isLoading || choice !== null ? "tool" : undefined) satisfies InUse
-        }
+        data-cad-in-use={(inUse ? "tool" : undefined) satisfies InUse}
         className={cn("flex flex-col gap-1.5 px-1.5 pb-1.5", !expanded && "hidden")}
         onSubmit={(event) => {
           event.preventDefault();

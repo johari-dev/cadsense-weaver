@@ -1968,6 +1968,21 @@ it("puts a dragged part under the pointer however it gets there, also far from t
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 5]));
 });
 
+it("keeps the bought part controls in view above hundreds of rows", async () => {
+  const pieces = Array.from({ length: 300 }, (_, n) => piece(`panel${n}`, `Panel ${n}`, PLATE));
+  await using _app = await openRobot({ assembly: robot({}, pieces), bought: [] }, 360, buyer);
+  const add = button("Add a bought part");
+  await expect.element(add).toBeVisible();
+  await list.screenshot({ path: "__screenshots__/cad-panel/bought-long.png" });
+  await expect.element(add).toBeInViewport({ ratio: 1 });
+  await add.click();
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await expect.element(field).toBeInViewport({ ratio: 1 });
+  await expect.element(button("Load")).toBeInViewport({ ratio: 1 });
+  await add.click();
+  await expect.element(field).not.toBeInTheDocument();
+});
+
 it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over the robot", async () => {
   await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
@@ -1978,9 +1993,7 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
   await expect.element(button("Load")).toBeDisabled();
   const url = "https://cad.onshape.com/documents/several";
   await field.fill(url);
-  await button("Add a bought part").click();
-  await expect.element(field).not.toBeInTheDocument();
-  await button("Add a bought part").click();
+  await expect.element(button("Add a bought part")).toBeDisabled();
   await expect.element(field).toHaveValue(url);
   await shot("robot-bought-field");
   await button("Load").click();
@@ -2933,6 +2946,7 @@ it("G2 keeps a link of a bought part and the choice behind it", async () => {
   await button("Load").click();
   const question = page.getByText("There are several parts in version V4. Which one?");
   await expect.element(question).toBeVisible();
+  await expect.element(button("Add a bought part")).toBeDisabled();
   await agent.draws();
   await expect.element(question).toBeVisible();
   await button("Gear 40T").click();
