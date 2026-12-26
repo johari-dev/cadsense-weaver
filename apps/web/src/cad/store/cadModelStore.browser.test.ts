@@ -645,6 +645,7 @@ it("W1 W3 W8 tells the viewer once that the panel has kept its size, and saves w
 it("W11 W15 tells it once the next version is there, if the panel kept its size just before", async () => {
   await using app = await setUp();
   app.models.set("a", "red").set("a:batch", "green");
+  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- steps the panel's own wait, while the stand-in viewer draws in real frames
   using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const resizeTo = async (width: string) => {
     app.host.style.width = width;
