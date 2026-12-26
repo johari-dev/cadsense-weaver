@@ -263,8 +263,9 @@ export function readEdges(path: string): Map<string, TessellatedEdges> {
   );
 }
 
-/** How far apart two numbers for the same place can be: Onshape's own rounding, and that of a float. */
-const roundingOf = (value: number) => 1e-9 + Math.abs(value) * 1.5e-7;
+/** How far apart two numbers for the same place can be: Onshape's own rounding, and one step of a float. */
+const roundingOf = (value: number) =>
+  1e-9 + 1.1 * 2 ** (Math.floor(Math.log2(Math.abs(value))) - 23);
 /** Far larger than that, so that nearly every point is well inside one cell. */
 const CELL = 1e-5;
 /**

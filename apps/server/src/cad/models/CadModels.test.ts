@@ -552,9 +552,18 @@ it.layer(layerTest)("CadModels", (it) => {
       Math.fround(value + 5 + (at < wall.length ? 0 : 2 ** -21)),
     );
     expect(edgesOf({ ...cup, positions: far }, [ofWall.length])).toHaveLength(2);
-    // Yet something that thin at the origin keeps both of its sides.
-    const thin = sheet.positions.map((value, at) => (at % 3 === 1 ? value * 5e-8 : value));
-    expect(edgesOf({ ...sheet, positions: thin })).toHaveLength(4);
+    // Yet something that thin at the origin keeps both of its sides, and so does what is two such numbers
+    // wide farther out.
+    for (const [at, wide] of [
+      [0, 1e-7],
+      [0.9, 2 ** -23],
+      [7, 2 ** -20],
+    ] as const) {
+      const thin = sheet.positions.map((value, index) =>
+        index % 3 === 1 ? Math.fround(at) + (value / 2) * wide : value,
+      );
+      expect(edgesOf({ ...sheet, positions: thin })).toHaveLength(4);
+    }
   });
 
   it.effect("does not trust a shape that parts were missing from, or that nobody counted", () =>
