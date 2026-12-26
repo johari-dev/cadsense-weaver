@@ -20,6 +20,7 @@ import { sameJson } from "../mirror/featureList.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
+import * as CadPartAndRobot from "./CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "./CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
 import { type DraftBody, draftBodies } from "./draftBodies.ts";
@@ -86,6 +87,7 @@ export class CadPlacedSends extends Context.Service<
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const assemblies = yield* CadAssemblies.CadAssemblies;
+  const together = yield* CadPartAndRobot.CadPartAndRobot;
   const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
   const placed = yield* CadPlacedParts.CadPlacedParts;
   const fs = yield* FileSystem.FileSystem;
@@ -159,7 +161,7 @@ const make = Effect.gen(function* () {
   const refresh: CadPlacedSends["Service"]["refresh"] = ({ threadId, on }) =>
     assemblies.read({ threadId }).pipe(
       Effect.flatMap(({ assembly }) =>
-        sameJson(placeOf(assembly), on) ? assemblies.sync({ threadId }) : Effect.void,
+        sameJson(placeOf(assembly), on) ? together.syncRobot({ threadId }) : Effect.void,
       ),
       // Then the user sees it as it was until they sync, and loses nothing.
       Effect.catch((error) =>

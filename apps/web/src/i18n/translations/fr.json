@@ -4479,6 +4479,8 @@
   "653405e4ed498d9f": "Envoyer",
   "8c1629ae36ada2af": "Le modèle affiche un jalon. Choisissez Actuel pour envoyer votre brouillon.",
   "6257e1619f2da931": "La connexion a été perdue, donc Weaver ne sait pas encore si l'envoi a eu lieu. S'il n'apparaît pas ici, envoyez-le à nouveau.",
+  "10d206989e48a115": "Cette pièce est plus ancienne que le robot. Synchronisez pour la mettre à jour.",
+  "85ba4f77abf56770": "Cette pièce est plus ancienne que le robot. Terminez cet envoi, puis synchronisez.",
   "a4e9d446f2be169e": "Cliquez sur une ou deux faces ou arêtes. Les courbes sont approximatives.",
   "5e4bd493da5d7ffe": "Le modèle n'affiche pas encore vos modifications.",
   "d758ecc183cbac82": "Seule la pièce sera envoyée. Pour inclure les nouvelles pièces du robot, lancez l’envoi depuis la vue du robot.",

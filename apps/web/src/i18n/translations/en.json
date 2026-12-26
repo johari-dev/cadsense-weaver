@@ -4420,6 +4420,8 @@
   "653405e4ed498d9f": "Send",
   "8c1629ae36ada2af": "The model shows a milestone. Choose Now to send your draft.",
   "6257e1619f2da931": "The connection was lost, so Weaver does not know yet whether this was sent. If the sending does not appear here, send it again.",
+  "10d206989e48a115": "This part is older than the robot. Sync to bring it up to date.",
+  "85ba4f77abf56770": "This part is older than the robot. Finish this send, then sync.",
   "a4e9d446f2be169e": "Click one or two faces or edges. Curves are approximate.",
   "5e4bd493da5d7ffe": "The model does not show your changes yet.",
   "d758ecc183cbac82": "This sends the part only. To include the new parts on the robot, send from the robot view.",

@@ -350,6 +350,11 @@ export const CadLocalCopyStatus = Schema.Struct({
       shapeStoredAt: Schema.NullOr(Schema.String),
       /** How many parts Onshape lists and gave no shape for. Missing from an older server. */
       partsWithoutShape: Schema.optionalKey(NonNegativeInt),
+      /**
+       * The thread's robot shows a newer state of this part, which could not be brought up to it: there is
+       * work in it that nobody sent, or Onshape could not be read.
+       */
+      isOlderThanRobot: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   /** The copy is being imported, synced or started. */

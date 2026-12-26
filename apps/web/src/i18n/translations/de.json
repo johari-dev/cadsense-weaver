@@ -4491,6 +4491,8 @@
   "653405e4ed498d9f": "Senden",
   "8c1629ae36ada2af": "Das Modell zeigt einen Meilenstein. Wähle „Jetzt“, um deinen Entwurf zu senden.",
   "6257e1619f2da931": "Die Verbindung ist abgebrochen, deshalb weiß Weaver noch nicht, ob das gesendet wurde. Wenn das Senden hier nicht erscheint, sende es noch einmal.",
+  "10d206989e48a115": "Dieses Teil ist älter als der Roboter. Synchronisiere, um es zu aktualisieren.",
+  "85ba4f77abf56770": "Dieses Teil ist älter als der Roboter. Schließe diese Sendung ab und synchronisiere dann.",
   "a4e9d446f2be169e": "Klicke auf eine oder zwei Flächen oder Kanten. Kurven sind Näherungswerte.",
   "5e4bd493da5d7ffe": "Das Modell zeigt deine Änderungen noch nicht.",
   "d758ecc183cbac82": "Das sendet nur das Teil. Um auch die neuen Teile auf dem Roboter zu senden, sende aus der Roboteransicht.",

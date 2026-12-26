@@ -3,6 +3,7 @@ import {
   type CadAssembly,
   type CadBatch,
   type CadBatchId,
+  type CadDraft,
   type CadLocalCopyStatus,
   type CadLocalResult,
   type CadMilestone,
@@ -51,6 +52,7 @@ import {
   type CadShape,
   dismissalOf,
   hasBranches,
+  isCopyBehind,
   isOfOtherPart,
   isOfPart,
   locksDraft,
@@ -907,6 +909,15 @@ function OpenedPartStudio(props: {
           props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
         }
       />
+      {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
+        <p role="alert" className={CAD_NOTE_CLASS}>
+          {batch === null || isOther ? (
+            <T>This part is older than the robot. Sync to bring it up to date.</T>
+          ) : (
+            <T>This part is older than the robot. Finish this send, then sync.</T>
+          )}
+        </p>
+      ) : null}
       {toolbar && measuring && viewer !== null ? (
         <p role="status" className={CAD_NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>
@@ -1232,6 +1243,15 @@ function isLoading(phase: CadModelPhase): boolean {
       return false;
   }
 }
+
+/** A send is under way, or was merged and not read into the part yet. Until then main is newer because of it. */
+const isSending = (batch: CadBatch | null, draft: CadDraft | null) => {
+  if (batch === null) return false;
+  const { _tag } = batch.state;
+  return _tag.startsWith("merged")
+    ? isCopyBehind(batch, draft)
+    : ["applying", "checking", "merging"].includes(_tag);
+};
 
 /** Says so whenever the model on screen is not live. */
 function ModelNote(props: {
