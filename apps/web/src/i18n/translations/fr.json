@@ -620,7 +620,14 @@
   "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "72e8fc8d28dc80c7": [
-    ["count", "plural", { "one": [["count"], " terminé"], "other": [["count"], " terminés"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminé"],
+        "other": [["count"], " terminés"]
+      }
+    ]
   ],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -4565,6 +4572,7 @@
   "7e9756c206a36d27": "En local uniquement",
   "c58dc54e828821d8": "Onshape · Branche temporaire",
   "69ad56722096e4e5": "Branche principale Onshape",
+  "b35fcc852e4093d2": "D'avant la dernière synchronisation, à regarder seulement",
   "2e1718311bb9aea9": "Non vérifié par Onshape",
   "0774304ed5b088ed": "Tel que synchronisé",
   "e217dbc4deaaabfe": "Formes",

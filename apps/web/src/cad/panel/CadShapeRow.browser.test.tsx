@@ -1463,6 +1463,33 @@ it("asks for one milestone at a time, and gives up the one the user leaves", asy
   expect(app.cad.milestonesBuilding).toHaveLength(3);
 });
 
+it("shows a milestone from before a sync to look at only, and says so", async () => {
+  const older = milestoneOf("Gears", 2, { canRestore: false });
+  await using app = await openPanel({
+    draft: later,
+    milestones: [older],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const shown = page.getByRole("img", {
+    name: "Gears · Local only. From before the last sync, to look at only",
+  });
+  await expect.element(shown).toBeVisible();
+  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+  await expect.element(button("Add hole")).not.toBeInTheDocument();
+  await expect
+    .element(comparison.getByRole("button", { name: "Continue from Gears" }))
+    .not.toBeInTheDocument();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-before-sync.png" });
+  // Held, it shows the draft as it is, and then the older one again.
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await letGo("b");
+  await expect.poll(app.model, SLOW).toBe("milestone");
+});
+
 it("says why there is no shape of a milestone, and still compares it", async () => {
   const older = milestoneOf("Gears", 2, { canRestore: false });
   const first = milestoneOf("First sketch", 1, { source: null, canRestore: false });

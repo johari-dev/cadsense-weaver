@@ -926,12 +926,13 @@ it.layer(layerTest)("CadModels", (it) => {
     expect(yield* models.saveLocal({ ...input, ...(stays && { keep }) })).toBe(true);
     return {
       source,
-      again: (madeOf = keep.madeOf) => models.keptMilestone(threadId, milestoneId, madeOf),
+      again: (madeOf: string | null = keep.madeOf) =>
+        models.keptMilestone(threadId, milestoneId, madeOf),
       filePath: `${(yield* ServerConfig.ServerConfig).stateDir}/cad-models/${modelId}.cadm`,
     };
   });
 
-  it.effect("K2 K7 K8 keeps milestones' shapes beside each other until a sync", () =>
+  it.effect("K2 K7 keeps milestones' shapes beside each other, and a sync to look at only", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;
       const threadId = thread("looks back");
@@ -950,8 +951,25 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* first.again()).not.toBeNull();
       expect(yield* third.again()).not.toBeNull();
 
+      // Nobody looks at any of them now, and one of the new base that is made of other parts is built.
+      const ids = [first, third].map(({ source }) => source.milestoneId);
       yield* saveRecorded("looks back");
-      expect(yield* first.again()).toBeNull();
+      expect(yield* lookedAt).toBeNull();
+      expect(yield* first.again("parts of the new base")).toBeNull();
+      expect(new Set(yield* models.keptMilestones(threadId))).toEqual(new Set(ids));
+      expect(yield* first.again(null)).toEqual({
+        modelId: first.source.modelId,
+        result: { at: 1 },
+      });
+      expect((yield* read("looks back", first.source)).source).toEqual(first.source);
+      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0 });
+      expect(yield* third.again(null)).not.toBeNull();
+
+      // Those of another part go.
+      const elsewhere = { ...base, elementId: OnshapeElementId.make("e".repeat(24)) };
+      yield* models.dropSynced({ threadId, base: elsewhere, partsWithoutShape: 0 });
+      expect(yield* models.keptMilestones(threadId)).toEqual(new Set());
+      expect(yield* first.again(null)).toBeNull();
       expect(yield* reasonOf(read("looks back", third.source))).toBe("no-model");
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );

@@ -166,7 +166,7 @@ const notBuilt = (featureId: OnshapeFeatureId): CadLocalFeature => ({
   parameterId: null,
 });
 
-const OLDER_BASE =
+export const OLDER_BASE =
   "The part has changed in Onshape since this milestone, or another part was opened. So this computer cannot check whether it builds the milestone right.";
 
 const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
@@ -612,6 +612,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const { threadId, milestoneId } = input;
     const { draft, canRestore } = yield* mirror.milestoneDraft(input);
     if (!canRestore) {
+      const old = yield* models.keptMilestone(threadId, milestoneId, null);
+      const was = old && decodeResult(old.result);
+      // Of another revision, it is of what this message or milestone stood for before.
+      if (
+        was?._tag === "Some" &&
+        was.value.modelId === old.modelId &&
+        was.value.draftRevision === draft.revision
+      )
+        return was.value;
       yield* models.dropLocal(threadId, { _tag: "milestone", milestoneId });
       return {
         draftRevision: draft.revision,

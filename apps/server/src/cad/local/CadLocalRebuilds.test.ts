@@ -208,10 +208,11 @@ const startWorld = Effect.fn("startWorld")(function* (
           keptMilestone: (threadId, milestoneId, madeOf) =>
             Effect.sync(() => {
               const found = kept.get(milestoneId);
-              if (found?.madeOf !== madeOf) return null;
+              if (!found || (madeOf !== null && found.madeOf !== madeOf)) return null;
               savedMilestones.set(threadId, found.shape);
               return { modelId: found.shape.modelId, result: found.result };
             }).pipe(Effect.tap((found) => (found === null ? Effect.void : afterKept))),
+          keptMilestones: () => Effect.sync(() => new Set(kept.keys())),
           dropLocal: (threadId, of) =>
             Effect.sync(() => {
               if (of._tag === "local") saved.delete(threadId);
@@ -1123,6 +1124,8 @@ it.live("S2 S12 a milestone of an older base shows no shape, also when it gets o
           return world.importInto(mine, 1).pipe(Effect.orDie);
         }),
       );
+      // It was compared with what is no longer there, so the store does not take it.
+      world.afterSave(Effect.sync(world.dropMilestones));
       const result = yield* world.rebuildMilestone(milestone);
       assert.deepEqual(saves, ["save"]);
       assert.deepInclude(result.stop, { featureId: null, reason: "not-compared" });
@@ -1131,6 +1134,33 @@ it.live("S2 S12 a milestone of an older base shows no shape, also when it gets o
       assert.isTrue(result.features.every(({ status }) => status === "NOT_BUILT"));
       assert.lengthOf(result.features, bracket.length);
       assert.deepEqual(yield* world.rebuildMilestone(milestone), result);
+    }),
+  ),
+);
+
+it.live("shows a milestone from before a sync as it was, and builds nothing for it", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [other, plate],
+      ]);
+      const [seen, unseen] = [yield* world.keep("Seen"), yield* world.keep("Not seen")];
+      const built = yield* world.rebuildMilestone(seen);
+      assert.isNotNull(built.modelId);
+      // Its draft is of another base from now on. The store keeps the shapes, as after a sync.
+      yield* world.importInto(mine, 1);
+      const saves = world.milestoneSaves.length;
+      assert.deepEqual(yield* world.rebuildMilestone(seen), built);
+      const { modelId, stop } = yield* world.rebuildMilestone(unseen);
+      assert.isNull(modelId);
+      assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
+      assert.lengthOf(world.milestoneSaves, saves);
+      // One of another draft is of what the same message stood for earlier.
+      const { shape, ...keep } = world.kept.get(seen.milestoneId)!;
+      const other = { ...built, draftRevision: built.draftRevision + 1 };
+      world.kept.set(seen.milestoneId, { ...keep, shape, result: other });
+      assert.isNull((yield* world.rebuildMilestone(seen)).modelId);
     }),
   ),
 );

@@ -73,6 +73,15 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
 
   const input = { threadId, milestoneId: milestone.milestoneId };
   const { draft, canRestore } = yield* mirror.milestoneDraft(input);
+  // The panel can still have a shape from before the sync. An agent would take it for the part as it is.
+  if (!canRestore)
+    return {
+      milestone,
+      draft,
+      now: yield* mirror.readDraft({ threadId }),
+      shape: null,
+      reason: CadLocalRebuilds.OLDER_BASE,
+    };
   // On its own, because parts of it cannot be interrupted, and a wait for it must be.
   const rebuilding = yield* Effect.forkDetach(rebuilds.rebuildMilestone(input));
   const result = yield* Fiber.join(rebuilding).pipe(

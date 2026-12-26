@@ -1343,6 +1343,10 @@ const make = Effect.gen(function* () {
       const states = yield* kept.list(copies.requestsDirectory(threadId), baseOf(copy));
       const byId = new Map(states.map(({ milestone }) => [milestone.milestoneId, milestone]));
       const inDraft = new Set(LocalCopies.requestsIn(copy));
+      // Any other can be built when somebody asks for it.
+      const shapes = states.every(({ milestone }) => milestone.canRestore)
+        ? null
+        : yield* models.keptMilestones(threadId).pipe(Effect.orElseSucceed(() => null));
       return copy.requests.flatMap((request): Array<CadRequestState> => {
         const { id, messageId, changes, keptIn } = request;
         const before = byId.get(Milestones.requestStateId(messageId));
@@ -1353,7 +1357,16 @@ const make = Effect.gen(function* () {
         if (before.source === null && !LocalCopies.isForPart(request, copy)) return [];
         const isInDraft = inDraft.has(id);
         return [
-          { messageId, before, changes, isInDraft, keptIn: isInDraft ? null : (keptIn ?? null) },
+          {
+            messageId,
+            before,
+            changes,
+            isInDraft,
+            keptIn: isInDraft ? null : (keptIn ?? null),
+            ...(shapes !== null &&
+              !before.canRestore &&
+              !shapes.has(before.milestoneId) && { hasNoShape: true }),
+          },
         ];
       });
     },

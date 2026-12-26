@@ -297,9 +297,15 @@ const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
   /** What the synced model is of, as `CadModels` keeps it. */
-  const stored: { base: CadModelBase | null; partsWithoutShape: number | null } = {
+  const stored: {
+    base: CadModelBase | null;
+    partsWithoutShape: number | null;
+    /** The milestones and states whose shapes are there. */
+    milestones: ReadonlyArray<CadMilestoneId>;
+  } = {
     base: null,
     partsWithoutShape: 0,
+    milestones: [],
   };
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
@@ -333,6 +339,7 @@ const makeModels = () => {
         }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       keptMilestone: () => Effect.succeed(null),
+      keptMilestones: () => Effect.sync(() => new Set(stored.milestones)),
       dropLocal: () => Effect.void,
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
@@ -3550,6 +3557,30 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       );
       const refused = mirror.restoreMilestone({ ...before("first"), revision });
       expect(yield* Effect.flip(refused)).toMatchObject({ reason: "milestone-of-older-base" });
+    }),
+  );
+
+  it.effect("says of a message from before a sync when nobody has kept the shape before it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, models } = world;
+      const shapeless = mirror.requests({ threadId }).pipe(
+        Stream.runHead,
+        Effect.map((all) => Option.getOrThrow(all).map(({ hasNoShape = false }) => hasNoShape)),
+      );
+      yield* world.import();
+      for (const name of ["first", "second"]) {
+        request.now = MessageId.make(name);
+        yield* addFeature(mirror, name);
+      }
+      // Whatever is not there can be built.
+      expect(yield* shapeless).toEqual([false, false]);
+      const discardRevision = (yield* mirror.readDraft({ threadId })).revision;
+      world.onshape.edit([...base, added("From Onshape")]);
+      yield* mirror.sync({ threadId, discardRevision });
+      expect(yield* shapeless).toEqual([true, true]);
+      models.stored.milestones = [before("second").milestoneId];
+      expect(yield* shapeless).toEqual([true, false]);
     }),
   );
 

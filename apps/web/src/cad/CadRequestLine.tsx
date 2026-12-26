@@ -86,14 +86,16 @@ function RequestLine(props: {
           )}`
         )}
       </span>
-      <Button
-        size="xs"
-        variant={isShown ? "ghost" : "ghost-muted"}
-        aria-pressed={isShown}
-        onClick={() => lookBack(threadRef, before.milestoneId, text)}
-      >
-        {isShown ? <T>Showing before this</T> : <T>Show before this</T>}
-      </Button>
+      {request.hasNoShape ? null : (
+        <Button
+          size="xs"
+          variant={isShown ? "ghost" : "ghost-muted"}
+          aria-pressed={isShown}
+          onClick={() => lookBack(threadRef, before.milestoneId, text)}
+        >
+          {isShown ? <T>Showing before this</T> : <T>Show before this</T>}
+        </Button>
+      )}
       {!isGone ? null : (
         <Button size="xs" variant="ghost-muted" onClick={() => lookBack(threadRef, keptIn, null)}>
           <T>Show what was there</T>
