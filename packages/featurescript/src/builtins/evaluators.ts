@@ -849,7 +849,9 @@ export const EVALUATOR_BUILTINS = {
   evVolume: ([ctx, args], call) => {
     const input = open(call, ctx, args);
     let total = 0;
+    // std: "If no matching 3D bodies are found the total volume will be zero."
     for (const body of all(call, input, "bodies", "BODY")) {
+      if (body.bodyType !== "SOLID") continue;
       total += properties(input.oc, body.shape, 3, call.unsupported).size;
     }
     return quantity(call, total, "VOLUME_UNITS");

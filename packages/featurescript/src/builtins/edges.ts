@@ -532,7 +532,10 @@ export function properties(
   dimension: number,
   stop: (message: string) => never,
 ): Measured {
-  const props = new oc.GProp_GProps();
+  // From a point of its own, not to lose a small shape's moments far from the origin.
+  const [vertex] = subShapes(oc, shape, "VERTEX");
+  const from = vertex ? oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)) : new oc.gp_Pnt(0, 0, 0);
+  const props = new oc.GProp_GProps(from);
   try {
     if (dimension === 1)
       for (const edge of subShapes(oc, shape, "EDGE")) {
@@ -552,6 +555,7 @@ export function properties(
     return measuredOf(oc, props);
   } finally {
     props.delete();
+    from.delete();
   }
 }
 
@@ -559,8 +563,15 @@ export function properties(
 function measuredOf(oc: Oc, props: InstanceType<Oc["GProp_GProps"]>): Measured {
   const size = props.Mass();
   const center = xyz(props.CentreOfMass());
-  const about = (direction: Vec3) =>
-    props.MomentOfInertia(new oc.gp_Ax1(new oc.gp_Pnt(...center), new oc.gp_Dir(...direction)));
+  const middle = new oc.gp_Pnt(...center);
+  const about = (direction: Vec3) => {
+    const way = new oc.gp_Dir(...direction);
+    const axis = new oc.gp_Ax1(middle, way);
+    const moment = props.MomentOfInertia(axis);
+    axis.delete();
+    way.delete();
+    return moment;
+  };
   const [x, y, z] = [about([1, 0, 0]), about([0, 1, 0]), about([0, 0, 1])];
   // About a line between two axes, twice the moment is theirs together less four times xy.
   const between = (direction: Vec3, a: number, b: number) => (a + b) / 2 - about(direction);
@@ -624,8 +635,7 @@ export function measureSolid(
   }
 }
 
-/** Splines up to this many spans are measured well enough by the kernel to tell a sign. */
-const FEW_SPANS = 8;
+/** Faces on which the kernel skips the knots of a spline at the edge. */
 const SKIPPED_ON = new Set<SurfaceKind>(["Plane", "SurfaceOfExtrusion", "SurfaceOfRevolution"]);
 
 /**
@@ -634,14 +644,14 @@ const SKIPPED_ON = new Set<SurfaceKind>(["Plane", "SurfaceOfExtrusion", "Surface
  * can even have the wrong sign.
  */
 export function signedVolume(oc: Oc, shape: Shape): number | null {
-  const isLong = (edge: Shape) => {
+  const isKnotted = (edge: Shape) => {
     const topo = oc.TopoDS.Edge(edge);
     if (oc.BRep_Tool.Degenerated(topo)) return false;
     const curve = new oc.BRepAdaptor_Curve(topo);
     const spans =
       curveKind(curve) === "BSplineCurve" ? curve.NbIntervals(oc.GeomAbs_Shape.GeomAbs_CN) : 1;
     curve.delete();
-    return spans > FEW_SPANS;
+    return spans > 1;
   };
   const faces = subShapes(oc, shape, "FACE").map((face) => {
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
@@ -649,15 +659,15 @@ export function signedVolume(oc: Oc, shape: Shape): number | null {
     surface.delete();
     return { face, kind };
   });
-  // Between a spline surface's own knots the kernel does stop, and other round and flat parts have
-  // no long outline.
-  const hasLong =
+  // Between a spline surface's own knots the kernel does stop. Parts of flat and round faces alone
+  // have no such outline.
+  const hasKnotted =
     faces.some(({ kind }) => !FIXED_ORDER_SURFACES.has(kind)) &&
     faces.some(
       ({ face, kind }) =>
-        SKIPPED_ON.has(kind) && subShapes(oc, face, "EDGE").some((edge) => isLong(edge)),
+        SKIPPED_ON.has(kind) && subShapes(oc, face, "EDGE").some((edge) => isKnotted(edge)),
     );
-  if (hasLong) return integrated(oc, shape, 3)?.size ?? null;
+  if (hasKnotted) return integrated(oc, shape, 3)?.size ?? null;
   const props = new oc.GProp_GProps();
   oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
   const volume = props.Mass();

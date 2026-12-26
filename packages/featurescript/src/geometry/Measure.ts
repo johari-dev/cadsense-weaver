@@ -41,8 +41,8 @@ const AGREED = 1e-12;
 /** The largest share of its size a result may be unsure of. */
 const UNSURE = 1e-7;
 const DEEPEST = 24;
-/** Points looked at before giving up: a few seconds. */
-const PATIENCE = 3_000_000;
+/** Points looked at before giving up: about 20 seconds. */
+const PATIENCE = 5_000_000;
 
 type Sums = number[];
 const COUNT = 10;
@@ -98,7 +98,7 @@ function overFace(
   const topo = oc.TopoDS.Face(face.Oriented(oc.TopAbs_Orientation.TopAbs_FORWARD));
   const surface = new oc.BRepAdaptor_Surface(topo, false);
   const bounded = new oc.BRepAdaptor_Surface(topo, true);
-  const [point, alongU, alongV] = [new oc.gp_Pnt(), new oc.gp_Vec(), new oc.gp_Vec()];
+  const [point, toU, toV] = [new oc.gp_Pnt(), new oc.gp_Vec(), new oc.gp_Vec()];
   const [spot, step] = [new oc.gp_Pnt2d(), new oc.gp_Vec2d()];
   const kind = surfaceKind(surface);
   const straight = STRAIGHT.has(kind);
@@ -107,15 +107,15 @@ function overFace(
   /** The point at (u, v) and which way it goes along u and v. */
   const at = (u: number, v: number) => {
     if (--work.left < 0) throw new GivenUp();
-    surface.D1(u, v, point, alongU, alongV);
+    surface.D1(u, v, point, toU, toV);
     return {
       p: [
         (point.X() - from[0]) * scale,
         (point.Y() - from[1]) * scale,
         (point.Z() - from[2]) * scale,
       ] as Vec3,
-      u: [alongU.X() * scale, alongU.Y() * scale, alongU.Z() * scale] as Vec3,
-      v: [alongV.X() * scale, alongV.Y() * scale, alongV.Z() * scale] as Vec3,
+      u: [toU.X() * scale, toU.Y() * scale, toU.Z() * scale] as Vec3,
+      v: [toV.X() * scale, toV.Y() * scale, toV.Z() * scale] as Vec3,
     };
   };
   const add = (into: Sums, w: number, p: Vec3, a: Vec3, b: Vec3) =>
@@ -137,7 +137,12 @@ function overFace(
     list.delete();
     return knots;
   };
-  const start = straight ? bounded.FirstVParameter() : bounded.FirstUParameter();
+  // Across the face is along v or u: where that's done exactly, or else the way with fewer knots.
+  const [knotsU, knotsV] = [knotsOf("U"), knotsOf("V")];
+  const alongV = straight || (!round && knotsV.length < knotsU.length);
+  const inner = alongV ? knotsV : knotsU;
+  const outer = (alongV ? knotsU : knotsV).slice(1, -1);
+  const start = inner[0]!;
 
   /** The integral across the face from its side at `start` to (u, v), for a bit along the edge. */
   const across = (u: number, v: number, w: number, into: Sums, cuts: number) => {
@@ -172,20 +177,20 @@ function overFace(
         }
       return;
     }
-    const [low, high] = [Math.min(start, u), Math.max(start, u)];
+    const end = alongV ? v : u;
+    const [low, high] = [Math.min(start, end), Math.max(start, end)];
     const ends = [low, ...inner.filter((knot) => knot > low && knot < high), high];
     for (let i = 1; i < ends.length; i++) {
       const half = (ends[i]! - ends[i - 1]!) / cuts / 2;
       if (half === 0) continue;
       for (let k = 0; k < cuts; k++)
         for (const [x, weight] of GAUSS) {
-          const here = at(ends[i - 1]! + half * (2 * k + 1 + x), v);
-          add(into, (u < start ? -w : w) * weight * half, here.p, here.u, here.v);
+          const t = ends[i - 1]! + half * (2 * k + 1 + x);
+          const here = alongV ? at(u, t) : at(t, v);
+          add(into, (end < start ? -w : w) * weight * half, here.p, here.u, here.v);
         }
     }
   };
-  const inner = straight || round ? [] : knotsOf("U");
-  const outer = knotsOf(straight ? "U" : "V").slice(1, -1);
 
   const once = (cuts: number): Sums => {
     const total = zeros();
@@ -197,7 +202,7 @@ function overFace(
       const curve = new oc.BRepAdaptor_Curve2d(edge, topo);
       const along = (t: number) => {
         curve.D0(t, spot);
-        return straight ? spot.X() : spot.Y();
+        return alongV ? spot.X() : spot.Y();
       };
       const stretch = (a: number, b: number): Sums => {
         const sum = zeros();
@@ -206,7 +211,7 @@ function overFace(
           curve.D1(a + half * (1 + x), spot, step);
           const [u, v] = [spot.X(), spot.Y()];
           // The integral over a face is that of F dv round it, or of -G du.
-          const w = straight ? -step.X() : step.Y();
+          const w = alongV ? -step.X() : step.Y();
           if (w !== 0) across(u, v, weight * half * w, sum, cuts);
         }
         return sum;
@@ -250,7 +255,7 @@ function overFace(
     }
     addTo(sums, found);
   } finally {
-    for (const one of [surface, bounded, point, alongU, alongV, spot, step]) one.delete();
+    for (const one of [surface, bounded, point, toU, toV, spot, step]) one.delete();
   }
 }
 

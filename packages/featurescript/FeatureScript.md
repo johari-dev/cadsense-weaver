@@ -370,7 +370,8 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   is clean. `evRaycast` edge/corner hits get the face parameter by projection.
 - Areas, volumes, centroids (`evPlane`'s origin too): fixed-order only where exact
   (plane/cylinder/cone/sphere/torus faces whose parameter-space boundaries are lines, circles,
-  ellipses), adaptive to 1e-12 elsewhere; edge lengths fixed-order only on lines and circles; sizes
+  ellipses); elsewhere integrated here along the faces' edges until it settles (`Measure.ts`), since
+  the kernel skips a spline's knots; edge lengths fixed-order only on lines and circles; sizes
   cached per shape.
 - `evDistance`: maximum stops; sides may be queries, points, Lines, Planes. Extended sides drop
   bodies; line/circle edges become the whole line/circle; plane/cylinder/sphere/torus faces the

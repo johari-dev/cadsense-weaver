@@ -197,6 +197,69 @@ describe("sizes of parts with a spline outline", () => {
     expect(STAR_40.rim * 5 - r.number("wall")).toBeCloseTo(6.970358, 4);
   });
 
+  it("measures lofts, cut aslant too", () => {
+    const top = star("b", 40)
+      .split("opExtrude")[0]!
+      .replace("XY_PLANE", "plane(vector(0, 0, 5) * millimeter, Z_DIRECTION, X_DIRECTION)");
+    const r = run(`${star("a", 40).split("opExtrude")[0]!} ${top}
+      opLoft(context, id + "loft", { "profileSubqueries" : [qSketchRegion(id + "a"), qSketchRegion(id + "b")] });
+      const body = qCreatedBy(id + "loft", EntityType.BODY);
+      ${record("whole", 'evVolume(context, { "entities" : body }) / millimeter^3')}
+      opPlane(context, id + "p", { "plane" : plane(vector(0, 0, 2.5) * millimeter, normalize(vector(0, 0.05, 1))), "width" : 1 * meter, "height" : 1 * meter });
+      opSplitPart(context, id + "cut", { "targets" : body, "tool" : qCreatedBy(id + "p", EntityType.BODY) });
+      ${record("halves", 'mapArray(evaluateQuery(context, body), function(half) { return evVolume(context, { "entities" : half }) / millimeter^3; })')}
+      ${record("area", 'evArea(context, { "entities" : qOwnedByBody(body, EntityType.FACE) }) / millimeter^2')}`);
+    expect(r.status, r.why).toBe("OK");
+    within(r.number("whole"), STAR_40.area * 5, 1e-7);
+    for (const half of r.numbers("halves")) within(half, STAR_40.area * 2.5, 1e-6);
+    within(r.number("area"), 8897.761574, 1e-6);
+  });
+
+  it("stops at one the kernel builds inside out, its knots far from even", () => {
+    const outline = [
+      [20, 0],
+      [20, 10],
+      [20, 20],
+      [10, 20],
+      [0, 20],
+      [0, 10],
+      [0, 0],
+      [10, 5],
+      [20, 0],
+    ];
+    const knots = [0, 0, 0, 1e-4, 2e-4, 3e-4, 4e-4, 5e-4, 6e-4, 1, 1, 1];
+    const guess = [1, 0, 2, 9, ...outline.flat().map((n) => n / 1000), ...knots];
+    const r = run(`const s = newSketchOnPlane(context, id + "s", { "sketchPlane" : XY_PLANE });
+      skSpline(s, "outline", {});
+      skSetInitialGuess(s, { "outline" : [${guess.join(", ")}] });
+      skSolve(s);
+      opExtrude(context, id + "e", { "entities" : qSketchRegion(id + "s"), "direction" : Z_DIRECTION, "endBound" : BoundingType.BLIND, "endDepth" : 5 * millimeter });`);
+    expect(r.fault?.message).toMatch(/has no positive volume/);
+  });
+
+  it("gives a sheet no volume, and a turned part all its moments", () => {
+    const r = run(`${star("a", 40)}
+      opExtractSurface(context, id + "wall", { "faces" : qNonCapEntity(id + "aSolid", EntityType.FACE) });
+      const wall = qCreatedBy(id + "wall", EntityType.BODY);
+      ${record("sheet", 'evVolume(context, { "entities" : wall }) / millimeter^3')}
+      ${record("both", 'evVolume(context, { "entities" : qUnion([wall, aBody]) }) / millimeter^3')}
+      opTransform(context, id + "turn", { "bodies" : aBody, "transform" : rotationAround(line(vector(0, 0, 0) * meter, X_DIRECTION), 30 * degree) });
+      const mass = evApproximateMassProperties(context, { "entities" : aBody, "density" : 1 * kilogram / meter^3 });
+      const inertia = mass.inertia / (kilogram * meter^2);
+      ${record("yz", "[inertia[1][1], inertia[1][2], inertia[2][1], inertia[2][2]]")}`);
+    expect(r.status, r.why).toBe("OK");
+    expect(r.number("sheet")).toBe(0);
+    within(r.number("both"), STAR_40.area * 5);
+    // Upright its moments are about z and, half of that and a plate's 5²/12, about y: turned by 30
+    // degrees, they mix by cos² and sin², and their difference by sin cos.
+    const [yy, yz, zy, zz] = r.numbers("yz") as [number, number, number, number];
+    const [upright, apart] = [STAR_40.about * 5e-15, Math.PI / 6];
+    const flat = (yy * Math.cos(apart) ** 2 - zz * Math.sin(apart) ** 2) / Math.cos(2 * apart);
+    within(yy + zz - flat, upright);
+    within(yz, (flat - upright) * Math.sin(apart) * Math.cos(apart), 1e-8);
+    expect(zy).toBe(yz);
+  });
+
   it("splits a sheet of such walls", () => {
     const r = run(`${star("a", 40)}
       opExtractSurface(context, id + "wall", { "faces" : qNonCapEntity(id + "aSolid", EntityType.FACE) });
@@ -213,7 +276,7 @@ describe("sizes of parts with a spline outline", () => {
     integrated(oc, shape, 2);
     const before = wasmMemoryBytes(oc);
     expect(before).toBeGreaterThan(0);
-    for (let i = 0; i < 30; i++) integrated(oc, shape, 2);
+    for (let i = 0; i < 30; i++) expect(integrated(oc, shape, 2)).not.toBeNull();
     expect(wasmMemoryBytes(oc) - before).toBeLessThan(2 ** 24);
   });
 });
