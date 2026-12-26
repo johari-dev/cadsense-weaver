@@ -17,7 +17,11 @@ export type PanelStep = "undo" | "redo";
 const TEXT = "input, textarea, [contenteditable]:not([contenteditable=false])";
 
 /** What the keys of the panel mean for what it shows now. Each part of it says only what is its own. */
-interface PanelKeys extends Partial<Readonly<Record<PanelStep | "fit", () => void>>> {
+interface PanelKeys extends Partial<Readonly<Record<PanelStep, () => void>>> {
+  /** Null while there is no model to fit. */
+  readonly fit?: (() => void) | null;
+  /** Whatever is typed over a pick is about that: its size, or a wish for the chat. */
+  readonly hasPick?: boolean;
   /** Closes or lets go of one thing, the last first. Returns whether there was something. */
   readonly escape?: () => boolean;
 }
@@ -48,6 +52,7 @@ const panels = new Set<{
   readonly isIn: (event: KeyboardEvent) => boolean;
   /** Whether this is the key that fits its model. */
   readonly fits: (event: KeyboardEvent) => boolean;
+  readonly keyDown: (event: KeyboardEvent) => void;
 }>();
 
 /**
@@ -60,14 +65,21 @@ export const isStepInPanel = (event: KeyboardEvent) =>
 /** Whether this letter is for the model. Any other that is typed beside a field begins a message in the chat. */
 export const isFitInPanel = (event: KeyboardEvent) => [...panels].some(({ fits }) => fits(event));
 
-export const PanelKeysContext = createContext<Set<PanelKeys> | null>(null);
+/** For whatever would close with the panel in it: whether something in there takes this Escape first. */
+export const escapesInPanel = (event: KeyboardEvent) => {
+  // Whoever hears it first does it, and the mark on the event says so to the others.
+  for (const { keyDown } of panels) keyDown(event);
+  return event.defaultPrevented;
+};
+
+export const PanelKeysContext = createContext<Set<() => PanelKeys> | null>(null);
 
 /**
  * Listens to the keys that the whole panel has in common. `keys` is for the views in it, to say what the
  * keys do. The panel's element takes the other two, which React also calls for its menus and questions.
  */
 export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
-  const [keys] = useState(() => new Set<PanelKeys>());
+  const [keys] = useState(() => new Set<() => PanelKeys>());
   const focusedRef = useRef<EventTarget | null>(null);
   /** Whether the last click or focus was in the panel, for when nothing has the focus after it. */
   const wasInRef = useRef(false);
@@ -85,12 +97,13 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
       element.contains(target) || (wasInRef.current && target.contains(element));
     const isIn = ({ target }: KeyboardEvent) =>
       isOn(target as Node) || (target !== null && focusedRef.current === target);
-    // With something picked, whatever is typed is about that: its size, or a wish for the chat.
+    const parts = () => [...keys].map((read) => read());
     const fits = (event: KeyboardEvent) =>
       isFit(event) &&
       isOn(event.target as Node) &&
       (event.target as HTMLElement).closest(TEXT) === null &&
-      element.querySelector('[data-cad-in-use="picked"]') === null;
+      parts().some(({ fit }) => fit) &&
+      !parts().some(({ hasPick }) => hasPick);
     const keyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       // Text has an undo of its own, but not in a field that is already saved.
@@ -98,21 +111,21 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
       if (event.defaultPrevented || types !== null || !isOn(target)) return;
       if (event.key === "Escape") {
         // Otherwise the same key would stop the agent too. One press closes one thing, however long it is held.
-        if (event.repeat || [...keys].some(({ escape }) => escape?.())) event.preventDefault();
+        if (event.repeat || parts().some(({ escape }) => escape?.())) event.preventDefault();
         return;
       }
       if (fits(event)) {
         event.preventDefault();
-        for (const { fit } of keys) fit?.();
+        for (const { fit } of parts()) fit?.();
         return;
       }
       const step = panelStepOf(event);
       if (step === null) return;
       event.preventDefault();
       // One press is one step, or a held key would go on long after it is let go.
-      if (!event.repeat) for (const own of keys) own[step]?.();
+      if (!event.repeat) for (const own of parts()) own[step]?.();
     };
-    const mine = { isIn, fits };
+    const mine = { isIn, fits, keyDown };
     panels.add(mine);
     page.addEventListener("pointerdown", leave, true);
     page.addEventListener("focusin", leave, true);
@@ -139,19 +152,11 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
 /** Says what the keys of the panel do for as long as the caller is on screen. */
 export function usePanelKeys(own: PanelKeys) {
   const keys = use(PanelKeysContext);
-  const undo = useEffectEvent(() => own.undo?.());
-  const redo = useEffectEvent(() => own.redo?.());
-  const fit = useEffectEvent(() => own.fit?.());
-  const escape = useEffectEvent(() => own.escape?.() ?? false);
+  const read = useEffectEvent(() => own);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the listener is outside of what React renders
   useEffect(() => {
     if (keys === null) return;
-    const mine = {
-      undo: () => undo(),
-      redo: () => redo(),
-      fit: () => fit(),
-      escape: () => escape(),
-    };
+    const mine = () => read();
     keys.add(mine);
     return () => void keys.delete(mine);
   }, [keys]);

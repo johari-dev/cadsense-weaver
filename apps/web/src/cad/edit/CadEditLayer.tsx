@@ -228,10 +228,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ? (draft.manifest?.source.microversionId ?? "none")
       : `this computer, ${shape.draftRevision}`;
   const modelVersion = versionOf(local);
-  const selection =
-    lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
-      ? null
-      : lastSelection;
+  // The pick can be something else on another model, and the feature can be gone from the list.
+  const isThere =
+    lastSelection?.from === "model"
+      ? lastSelection.modelVersion === modelVersion
+      : draft.workingFeatures.some(({ featureId }) => featureId === lastSelection?.featureId);
+  const selection = isThere ? lastSelection : null;
   const closeTool = () => {
     setOpen(null);
     if (open?.viewer === null) setMissed(open.modelVersion);
@@ -735,6 +737,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     redo: () => {
       if (!readOnly) redo();
     },
+    hasPick: selection !== null,
     escape: () => {
       if (tool !== null || circling !== null) {
         closeTool();

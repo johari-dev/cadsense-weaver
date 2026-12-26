@@ -777,6 +777,7 @@ it("fits the model by F while nothing is picked, and leaves the letter to text a
     .element(page.getByRole("menuitem", { name: /^Fit to panel/ }))
     .toMatchTextContent(/F$/);
   await userEvent.keyboard("f");
+  await expect.element(page.getByRole("menuitem", { name: "Front" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   expect(fits()).toBe(1);
 
@@ -843,11 +844,15 @@ it("leaves the toolbar, zooming, circling and Escape alone while the model is cu
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("textbox", { name: "Request" })).not.toBeInTheDocument();
   await expect.element(bar).toBeVisible();
+  await button("Measure").click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "false");
+  await expect.element(bar).toBeVisible();
   await arrow.element().focus();
   await userEvent.keyboard("{Escape}");
   await expect.element(bar).not.toBeInTheDocument();
   await userEvent.keyboard("{Escape}");
-  expect(used).toEqual([true, false]);
+  expect(used).toEqual([true, true, false]);
 });
 
 it.each([

@@ -161,17 +161,6 @@ function OpenedRobot(props: {
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   const newParts = useNewParts(props.threadRef, assembly);
-  usePanelKeys({
-    undo: () => void newParts.step("undo"),
-    redo: () => void newParts.step("redo"),
-    escape: () => {
-      if (lit.length > 0 || pickedBought !== null) letGo();
-      else if (measuring) setMeasuring(false);
-      else if (cutting) setCutting(false);
-      else return false;
-      return true;
-    },
-  });
   const bought = useBoughtParts(props.threadRef, assembly);
   const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
   const letGo = () => {
@@ -313,6 +302,19 @@ function OpenedRobot(props: {
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
   const lit = measuring ? [] : selected.filter((id) => known.has(id));
+  const hasPick = lit.length > 0 || pickedBought !== null;
+  usePanelKeys({
+    undo: () => void newParts.step("undo"),
+    redo: () => void newParts.step("redo"),
+    hasPick,
+    escape: () => {
+      if (hasPick) letGo();
+      else if (measuring) setMeasuring(false);
+      else if (cutting) setCutting(false);
+      else return false;
+      return true;
+    },
+  });
   const showLit = useEffectEvent(() => viewer?.select(lit));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
   useEffect(() => {

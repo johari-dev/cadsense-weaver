@@ -922,6 +922,14 @@ it("lets go of what is picked on Escape, one thing at a time, and then gives Esc
   await expect.element(row).toBeVisible();
   expect(used).toEqual([true, true, false]);
   expect(panel.server.features).toEqual(bracket);
+
+  // A feature that was deleted is no pick any more.
+  const fillet = panel.screen.getByRole("button", { name: /^Root fillet/ });
+  await fillet.click();
+  await panel.screen.getByRole("button", { name: "Delete Root fillet" }).click();
+  await expect.element(fillet).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  expect(used).toEqual([true, true, false, false]);
 });
 
 it("says what was not saved when its field goes away", async () => {

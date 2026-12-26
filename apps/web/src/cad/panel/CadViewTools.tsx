@@ -49,7 +49,7 @@ export function CadViewTools(props: {
   const m = useMessages();
   const disabled = viewer === null;
   const [clay, setClay] = useClayView();
-  usePanelKeys({ fit: () => viewer?.setView("fit") });
+  usePanelKeys({ fit: viewer && (() => viewer.setView("fit")) });
   return (
     <>
       <SharedTooltipTrigger

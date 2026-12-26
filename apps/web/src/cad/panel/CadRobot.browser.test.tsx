@@ -205,6 +205,9 @@ const makeViewer = () => {
     onViewChange: () => () => {},
     setMeasuring: () => {},
     onMeasure: () => () => {},
+    // Without a camera there is no plane to cut along, only the tool.
+    camera: () => null,
+    setSection: () => {},
   } as Partial<CadViewer> as CadViewer;
   const click = async (partId: string | null) => {
     // The panel listens once it has the robot.
@@ -1531,7 +1534,7 @@ it("leaves the undo key to a number while it is typed, and to the chat", async (
 });
 
 it("lets go of a part on Escape, then of the tools, and then gives Escape away", async () => {
-  await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] });
+  await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] }, 760, buyer);
   const used: Array<boolean> = [];
   const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
   window.addEventListener("keydown", listen);
@@ -1561,12 +1564,56 @@ it("lets go of a part on Escape, then of the tools, and then gives Escape away",
   await expect.element(button("Place it myself")).not.toBeInTheDocument();
 
   used.length = 0;
+  await button("Section").click();
   await button("Measure").click();
   await userEvent.keyboard("{Escape}");
   await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "false");
+  await expect.element(button("Section")).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Section")).toHaveAttribute("aria-pressed", "false");
   await userEvent.keyboard("{Escape}");
   await expect.element(list).toBeVisible();
-  expect(used).toEqual([true, false]);
+  expect(used).toEqual([true, true, false]);
+});
+
+it("fits the robot by F, unless a part is picked, or there is no robot", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const chat = page.getByTestId("composer-editor");
+  // A search is no pick.
+  await list.getByPlaceholder(/^Search/).fill("br");
+  await list.getByRole("heading", { name: "Parts" }).click();
+  const before = app.asked.fits;
+  await userEvent.keyboard("f");
+  expect(app.asked.fits).toBe(before + 1);
+  await expect.element(chat).toHaveTextContent("");
+  // Nor does a tool hide one. What is typed over it is a wish.
+  await button("Section").click();
+  await app.click("bumper");
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await userEvent.keyboard("fix it");
+  await expect.element(chat).toHaveTextContent("fix it");
+  expect(app.asked.fits).toBe(before + 1);
+});
+
+it("leaves F to the chat while there is no model", async () => {
+  await using _app = await openRobot({ draft: null });
+  await page.getByText("Open a part or a whole robot").click();
+  await userEvent.keyboard("find a part");
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("find a part");
+});
+
+it("lets go of a part on Escape before a narrow window closes the panel", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await page.viewport(900, 700);
+  const sheet = page.getByRole("dialog");
+  await expect.element(sheet).toBeVisible();
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await app.click("bumper");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+  await expect.element(sheet).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(sheet).not.toBeInTheDocument();
 });
 
 it("turns about the middle of the part, and with the keyboard moves by a millimeter", async () => {
