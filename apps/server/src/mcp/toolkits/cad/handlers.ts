@@ -20,6 +20,7 @@ import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { rebuildLines } from "./rebuilt.ts";
+import { sentLines } from "./sent.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -309,6 +310,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     Effect.gen(function* () {
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
+      const sent = yield* sentLines(yield* threadId, draft);
       const rebuilt = yield* rebuildLines(yield* threadId, draft);
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       // The rebuild is done by now, or took too long, which the lines above say.
@@ -320,6 +322,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         );
       const { parts, lost } = partLines(draft, bodies);
       return {
+        ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,
         changes: bounded([...lookLines(draft), ...changeLines(draft)]),
         problems: boundedProblems(problems),

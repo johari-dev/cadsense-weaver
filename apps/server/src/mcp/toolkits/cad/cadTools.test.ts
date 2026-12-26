@@ -5,10 +5,15 @@ import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  type CadBatch,
+  CadBatchId,
+  type CadBatchState,
   type CadDraft,
   type CadModelHeader,
   type CadOperation,
+  type CadShapeCheck,
   EnvironmentId,
+  OnshapeElementId,
   type OnshapeFeature,
   OnshapeFeatureId,
   ProviderInstanceId,
@@ -21,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
+import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
@@ -88,6 +94,7 @@ interface Result {
   readonly changes: ReadonlyArray<string>;
   readonly problems: ReadonlyArray<Problem>;
   readonly rebuilt: ReadonlyArray<string>;
+  readonly sent?: ReadonlyArray<string>;
   readonly parts: ReadonlyArray<string>;
   readonly notChecked: ReadonlyArray<string>;
   readonly warning?: string;
@@ -117,6 +124,8 @@ const connect = Effect.fn("connect")(function* (
   });
   const onshapeShape = yield* makeOnshapeShape(mirror);
   let localRevision: number | null = null;
+  /** What the user sent last. */
+  let batch: CadBatch | null = null;
   /** Of the last shape that this computer made. */
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
   const drawing: Pick<CadPlacedDrawing.CadPlacedDrawing["Service"], "bodiesAt"> = {
@@ -164,6 +173,16 @@ const connect = Effect.fn("connect")(function* (
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" })),
           Layer.provide(NodeServices.layer),
         ),
+      ),
+      Layer.provide(
+        Layer.succeed(CadBatches.CadBatches)({
+          latest: () => Stream.sync(() => batch),
+          setTarget: () => Effect.die("unused"),
+          apply: () => Effect.die("An agent never sends anything."),
+          merge: () => Effect.die("An agent never merges."),
+          checkMerge: () => Effect.die("unused"),
+          discard: () => Effect.die("unused"),
+        }),
       ),
       Layer.provide(
         Layer.succeed(CadPlacedDrawing.CadPlacedDrawing)({
@@ -221,6 +240,8 @@ const connect = Effect.fn("connect")(function* (
   return {
     drafts,
     copies,
+    /** The user sends something, or it gets further. */
+    send: (next: CadBatch) => void (batch = next),
     history: mirror.readHistory({ threadId: mine }),
     editAsUser: (operations: ReadonlyArray<CadOperation>) =>
       copies.editAsUser(mine, operations).pipe(Effect.andThen(look)),
@@ -2230,3 +2251,81 @@ for (const name of recordedLists)
       ).toEqual([]);
     }),
   );
+
+live("tells what became of the last send, and where Onshape built something else", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(plate);
+    const { manifest, revision } = yield* agent.copies.mirror.readDraft({ threadId: mine });
+    const sentLines = Effect.map(agent.call("cad_check"), ({ sent }) => sent);
+    expect(yield* sentLines).toBeUndefined();
+    const send = (
+      state: CadBatchState,
+      elementId = manifest!.source.elementId,
+      unsure: Pick<CadBatch, "mayBeInMain"> = {},
+    ) =>
+      agent.send({
+        ...unsure,
+        batchId: CadBatchId.make("sent"),
+        plan: {
+          source: { ...manifest!.source, elementId },
+          draftRevision: revision,
+          operations: [],
+        },
+        state,
+        branchWorkspaceId: null,
+        checkedAgainst: null,
+        checkedBranch: null,
+        replacedBranchIds: [],
+        // Onshape gave the plate another id than the draft has.
+        featureIds: {
+          [OnshapeFeatureId.make(plateIds.plate)]: OnshapeFeatureId.make("FromOnshape"),
+        },
+        createdAt: "2026-12-25T00:00:00.000Z",
+      });
+    const ready = (shape?: CadShapeCheck) =>
+      ({ _tag: "ready-to-merge", problems: [], ...(shape && { shape }) }) as const;
+
+    send({ _tag: "checking" });
+    expect(yield* sentLines).toBeUndefined();
+    // A send of an older version, which compared nothing.
+    send(ready());
+    expect(yield* sentLines).toHaveLength(1);
+    send(ready({ _tag: "same" }));
+    expect((yield* sentLines)![1]).toContain("is the one that this computer built");
+    send(ready({ _tag: "not-compared", reason: "out-of-time" }));
+    expect((yield* sentLines)![1]).toMatch(/^Nobody has compared .* it took too long\.$/);
+
+    const place = {
+      min: [0.1055, 0.03, 0],
+      max: [0.1345, 0.0586, 0.006],
+      off: 0.01432,
+      material: "less",
+      faceIds: ["JHD"],
+      featureIds: [OnshapeFeatureId.make("FromOnshape")],
+    } as const;
+    const differs = {
+      _tag: "differs",
+      places: Array.from({ length: 20 }, () => place),
+      placeCount: 31,
+      parts: { here: 1, onshape: 2 },
+    } as const;
+    send(ready(differs));
+    const lines = (yield* sentLines)!;
+    expect(lines[1]).toContain("in 31 places");
+    expect(lines[2]).toBe("Onshape has 2 parts, and this computer 1.");
+    expect(lines[3]).toBe(
+      `Onshape has less material around (120, 44.3, 3) mm, in a box of 29 x 28.6 x 6 mm, up to 14.3 mm off. Made by "Plate" (${plateIds.plate}).`,
+    );
+    expect(lines).toContain("19 more places are not shown.");
+
+    // After a merge whose answer got lost, main may have all of it.
+    send(ready(differs), undefined, { mayBeInMain: true });
+    const unsure = (yield* sentLines)!;
+    expect(unsure[0]).toContain("nobody knows whether main has it");
+    expect(unsure.join(" ")).not.toMatch(/not merged|discard/);
+
+    // Of another part, whose branch is still open.
+    send(ready(differs), OnshapeElementId.make("f".repeat(24)));
+    expect(yield* sentLines).toBeUndefined();
+  }),
+);
