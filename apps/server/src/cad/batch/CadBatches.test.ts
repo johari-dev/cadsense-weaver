@@ -524,6 +524,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
         sketchText: () => Effect.succeed(null),
+        learnTabVersion: () => Effect.die("unused"),
         importPartStudio: () => Effect.void,
         startPart: () => Effect.die("A batch starts no part."),
         // As the real one: whatever it refuses leaves the draft as it is.

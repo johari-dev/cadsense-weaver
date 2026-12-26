@@ -11,9 +11,6 @@ import * as Option from "effect/Option";
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 
-/** A part with 300 features took 10 seconds here. Past this the agent goes on, and so does the rebuild. */
-const WAIT = "90 seconds";
-
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
 const ADVICE = {
@@ -75,14 +72,18 @@ const describeRebuild = (
   ];
 };
 
-/** Rebuilds the draft on this computer and says how it went. Never fails the check it is part of. */
+/**
+ * Rebuilds the draft on this computer and says how it went. After `waitMs` the agent goes on, and so does the
+ * rebuild. A part with 300 features took 10 seconds here. Never fails the check it is part of.
+ */
 export const rebuildLines = Effect.fn("CadToolkit.rebuildLines")(function* (
   threadId: ThreadId,
   draft: CadDraft,
+  waitMs: number,
 ) {
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
   return yield* rebuilds.rebuild({ threadId }).pipe(
-    Effect.timeoutOption(WAIT),
+    Effect.timeoutOption(waitMs),
     Effect.map(
       Option.match({
         onNone: () => ["Still being rebuilt on this computer. Use cad_check again later."],
