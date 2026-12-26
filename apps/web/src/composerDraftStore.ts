@@ -1499,16 +1499,21 @@ function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): b
   return Object.keys(readThreadPreviewState(ref).sessions).length > 0;
 }
 
-/** Whether a draft has anything to lose: what the user wrote or pasted, or what its CAD tab has or waits for. */
+/** Whether the user wrote or pasted anything into a draft. */
+export function draftHasMessage(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey">,
+  draftKey: string,
+): boolean {
+  return composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) || hasPendingKeys(draftKey);
+}
+
+/** Whether a draft has anything to lose: its message, or what its CAD tab has or waits for. */
 export function draftHasContent(
   state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
   draftKey: string,
 ): boolean {
-  const session = state.draftThreadsByThreadKey[draftKey];
   return (
-    composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) ||
-    hasPendingKeys(draftKey) ||
-    session?.cad !== undefined
+    draftHasMessage(state, draftKey) || state.draftThreadsByThreadKey[draftKey]?.cad !== undefined
   );
 }
 
