@@ -3,7 +3,13 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
-import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   CadBatch,
   CadBatchId,
@@ -31,6 +37,8 @@ import { CadBoughtAnswer, CadBoughtPart, CadPlacing, CadPlacingEdit } from "./ca
 
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
+  readLink: "cad.readLink",
+  openLink: "cad.openLink",
   importPartStudio: "cad.importPartStudio",
   startPart: "cad.startPart",
   setTarget: "cad.setTarget",
@@ -79,6 +87,12 @@ export class CadNotAvailableError extends Schema.TaggedError<CadNotAvailableErro
 /** The request could not be carried out for this thread. Nothing was changed. */
 export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadRequestError", {
   reason: Schema.Literals([
+    "not-a-document",
+    "company-address",
+    "no-access",
+    "saved-version",
+    "no-tab",
+    "no-cad",
     "not-a-part-studio",
     "not-an-assembly",
     "no-assembly",
@@ -108,6 +122,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "milestone-of-older-base",
     "main-keeps-changing",
     "storage-failed",
+    "project-failed",
     "no-model",
     "reordered",
     "nothing-to-apply",
@@ -122,6 +137,18 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
 }) {
   override get message() {
     switch (this.reason) {
+      case "not-a-document":
+        return "This is not the link of an Onshape document.";
+      case "company-address":
+        return "Only links that begin with cad.onshape.com can be opened yet.";
+      case "no-access":
+        return "The signed-in Onshape account cannot open this link, or what it leads to was deleted.";
+      case "saved-version":
+        return "This link is of a saved version. Open the document in Onshape and copy the link from there.";
+      case "no-tab":
+        return "This link is of a whole document. Open the tab in Onshape and copy the link from there.";
+      case "no-cad":
+        return "This link leads to no assembly and no Part Studio.";
       case "not-a-part-studio":
         return "This link does not open an Onshape Part Studio.";
       case "not-an-assembly":
@@ -180,6 +207,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The Part Studio kept changing while it was being read. Try again.";
       case "storage-failed":
         return "The local copy could not be read or saved on this computer.";
+      case "project-failed":
+        return "It could be opened, but no project could be made for it on this computer.";
       case "no-model":
         return "This model is not ready to view.";
       case "reordered":
@@ -249,6 +278,51 @@ export const CadImportInput = Schema.Struct({
   ...discardFields,
 });
 export type CadImportInput = typeof CadImportInput.Type;
+
+export const CadReadLinkInput = Schema.Struct({ url: CadImportInput.fields.url });
+export type CadReadLinkInput = typeof CadReadLinkInput.Type;
+
+export const CadOpenLinkInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** Of a tab, as `readLink` gives it. */
+  url: CadImportInput.fields.url,
+  /** Of the document, as `readLink` gives it, for a new project. */
+  name: Schema.NullOr(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type CadOpenLinkInput = typeof CadOpenLinkInput.Type;
+
+/** A name in Onshape, on one line and short enough to be a project's. Null when nobody knows it. */
+const LinkName = Schema.NullOr(Schema.String);
+/** What a link leads to. Each `url` opens the tab as it is now. */
+export const CadLink = Schema.Union([
+  Schema.TaggedStruct("tab", {
+    url: Schema.String,
+    /** Of the document. */
+    name: LinkName,
+    /** Onshape says that this account cannot change the document. */
+    isViewOnly: Schema.Boolean,
+    /** The link asks for other sizes than the default ones, which are all that can be opened. */
+    hasConfiguration: Schema.Boolean,
+  }),
+  /** The link names no tab, and there are several to choose from, in the document's order. */
+  Schema.TaggedStruct("document", {
+    name: LinkName,
+    isViewOnly: Schema.Boolean,
+    tabs: Schema.Array(
+      Schema.Struct({
+        url: Schema.String,
+        name: Schema.String,
+        kind: Schema.Literals(["assembly", "part-studio"]),
+      }),
+    ),
+  }),
+  /**
+   * The link is of a saved state, which cannot be opened. `mainUrl` is the same tab in the document's main
+   * workspace as it is now. That can lack the tab, when the version was saved on a branch.
+   */
+  Schema.TaggedStruct("version", { mainUrl: Schema.String, name: LinkName }),
+]);
+export type CadLink = typeof CadLink.Type;
 
 export const CadOpenAssemblyInput = Schema.Struct({
   ...CadThreadInput.fields,
@@ -400,6 +474,27 @@ const CadSubscribeSessionRpc = Rpc.make(CAD_WS_METHODS.subscribeSession, {
 
 /** Who is signed in to Onshape. Served by `apps/server/src/cad/OnshapeBridge.ts`. */
 export const CadSessionRpcGroup = RpcGroup.make(CadSubscribeSessionRpc);
+
+/** Asks Onshape what a pasted link leads to, and changes nothing. A document it cannot describe has no name. */
+const CadReadLinkRpc = Rpc.make(CAD_WS_METHODS.readLink, {
+  payload: CadReadLinkInput,
+  success: CadLink,
+  error,
+});
+
+/**
+ * Opens the assembly or Part Studio in the thread, and only then finds or makes the project of its document.
+ * A link that does not open, or a call that ends before, leaves no project. The thread need not exist yet:
+ * the caller starts it in the project of the answer. Each link gets a thread of its own.
+ */
+const CadOpenLinkRpc = Rpc.make(CAD_WS_METHODS.openLink, {
+  payload: CadOpenLinkInput,
+  success: Schema.Struct({ projectId: ProjectId }),
+  error,
+});
+
+/** Links before a thread has anything open. Served by `apps/server/src/cad/links`. */
+export const CadLinkRpcGroup = RpcGroup.make(CadReadLinkRpc, CadOpenLinkRpc);
 
 export const CadReadModelInput = Schema.Struct({
   ...CadThreadInput.fields,

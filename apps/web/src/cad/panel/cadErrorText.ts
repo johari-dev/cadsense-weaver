@@ -13,6 +13,38 @@ const isServerLost = Schema.is(CadServerLostError);
 
 function requestErrorText(reason: CadRequestError["reason"], resolve: MessageResolver): string {
   switch (reason) {
+    case "not-a-document":
+      return resolve(
+        msg(
+          "This is not the link of an Onshape document. Copy the address of a Part Studio or an assembly.",
+        ),
+      );
+    case "company-address":
+      return resolve(
+        msg(
+          "Weaver can only open links that begin with cad.onshape.com, not a company's own address.",
+        ),
+      );
+    case "no-access":
+      return resolve(
+        msg(
+          "Your Onshape account can't open this link. Ask the owner to share the document with you, or sign in with the account that has it. It may also have been deleted.",
+        ),
+      );
+    case "saved-version":
+      return resolve(
+        msg(
+          "This link is of a saved version. In Onshape, go back to the workspace and copy that link.",
+        ),
+      );
+    case "no-tab":
+      return resolve(
+        msg(
+          "This link is of a whole document. In Onshape, open the Part Studio or assembly you want and copy that link.",
+        ),
+      );
+    case "no-cad":
+      return resolve(msg("This link leads to no Part Studio and no assembly."));
     case "not-a-part-studio":
       return resolve(msg("This link does not open an Onshape Part Studio."));
     case "not-an-assembly":
@@ -105,6 +137,10 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("The Part Studio kept changing while Weaver read it. Try again."));
     case "storage-failed":
       return resolve(msg("Weaver could not read or save the local copy on this computer."));
+    case "project-failed":
+      return resolve(
+        msg("The link opens, but Weaver could not make a project for it on this computer."),
+      );
     case "no-model":
       return resolve(msg("This model is not ready to view."));
     case "nothing-to-apply":
