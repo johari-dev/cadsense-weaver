@@ -4761,7 +4761,7 @@
   "4a508aee7d0f917f": "This link leads to no solid part.",
   "a72aa7bf25ceea93": "Onshape lists this part and gave no shape for it. Trying again later can help.",
   "37dd9dea6e1d89c8": "Too many parts are loaded already. Remove some first.",
-  "6533ee5924a22614": "The assembly is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
+  "8e9e96174d0cfd9d": "Your part and the assembly must be in the same Onshape document and the same workspace. Then Weaver can send them together.",
   "26b505531753470b": "Open a Part Studio in this thread first.",
   "7706c6c8066799f4": "This part is only on this computer. It is not in Onshape yet.",
   "71044d3530edb4e1": "This part already belongs to a Part Studio in Onshape.",

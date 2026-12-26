@@ -4793,7 +4793,7 @@
   "4a508aee7d0f917f": "Den här länken leder inte till någon solid del.",
   "a72aa7bf25ceea93": "Onshape listar den här delen men gav ingen form för den. Det kan hjälpa att försöka igen senare.",
   "37dd9dea6e1d89c8": "För många delar är redan inlästa. Ta bort några först.",
-  "6533ee5924a22614": "Sammanställningen finns i ett annat Onshape-dokument än din del. Weaver kan bara skicka båda tillsammans när de är i samma.",
+  "8e9e96174d0cfd9d": "Din del och sammanställningen måste finnas i samma Onshape-dokument och samma arbetsyta. Då kan Weaver skicka dem tillsammans.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "7706c6c8066799f4": "Den här delen finns bara på den här datorn. Den finns inte i Onshape än.",
   "71044d3530edb4e1": "Den här delen hör redan till en Part Studio i Onshape.",

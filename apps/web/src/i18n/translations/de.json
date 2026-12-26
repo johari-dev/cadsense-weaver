@@ -4827,7 +4827,7 @@
   "4a508aee7d0f917f": "Dieser Link führt zu keinem festen Teil.",
   "a72aa7bf25ceea93": "Onshape führt dieses Teil auf, hat aber keine Form dafür geliefert. Ein späterer Versuch kann helfen.",
   "37dd9dea6e1d89c8": "Es sind schon zu viele Teile geladen. Entferne zuerst einige.",
-  "6533ee5924a22614": "Die Baugruppe ist in einem anderen Onshape-Dokument als dein Teil. Weaver kann beides nur zusammen senden, wenn es im selben ist.",
+  "8e9e96174d0cfd9d": "Dein Teil und die Baugruppe müssen im selben Onshape-Dokument und im selben Arbeitsbereich sein. Dann kann Weaver sie zusammen senden.",
   "26b505531753470b": "Öffne zuerst ein Part Studio in diesem Thread.",
   "7706c6c8066799f4": "Dieses Teil ist nur auf diesem Computer. Es ist noch nicht in Onshape.",
   "71044d3530edb4e1": "Dieses Teil gehört bereits zu einem Part Studio in Onshape.",

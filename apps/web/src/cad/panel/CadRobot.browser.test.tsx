@@ -2934,7 +2934,9 @@ it("F5 F7 stays open and says why nothing was sent", async () => {
   await linkField.fill(`${LINK}4`);
   app.cad.refuse(new CadRequestError({ reason: "assembly-elsewhere" }));
   await button(/^Send to Onshape/).click();
-  await expect.element(page.getByRole("alert")).toMatchTextContent(/in the same one/);
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/in the same Onshape document and the same workspace/);
   app.cad.refuse(null);
   await linkField.fill(LINK);
   await button(/^Send to Onshape/).click();

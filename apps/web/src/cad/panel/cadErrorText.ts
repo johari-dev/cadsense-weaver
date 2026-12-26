@@ -108,7 +108,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "assembly-elsewhere":
       return resolve(
         msg(
-          "The assembly is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
+          "Your part and the assembly must be in the same Onshape document and the same workspace. Then Weaver can send them together.",
         ),
       );
     case "no-local-copy":
