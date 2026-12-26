@@ -1789,24 +1789,35 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const readsOn = ({ saved: { batch, accountId } }: Job, workspaceId: OnshapeWorkspaceId) => {
+    const { documentId, elementId } = batch.plan.source;
+    return PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
+  };
+  const readShape = (
+    job: Job,
+    workspaceId: OnshapeWorkspaceId,
+    microversionId: OnshapeMicroversionId,
+  ) =>
+    readsOn(job, workspaceId)
+      .geometry(microversionId)
+      .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
+
   /**
    * Lets the user see what Onshape rebuilt before they merge. Worth having, not worth failing for: the
    * check has passed, and the panel says when there is no model. Gives the model, null without one, and
-   * the ids of all parts that Onshape lists.
+   * the ids of all parts that Onshape lists. `reading` is what `readShape` gives for the same version.
    */
   const saveShape = (
     job: Job,
     workspaceId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
     features: Features,
+    reading: ReturnType<typeof readShape>,
   ) => {
-    const { batch, accountId, places } = job.saved;
-    const { documentId, elementId } = batch.plan.source;
-    const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
+    const { batch, places } = job.saved;
+    const reads = readsOn(job, workspaceId);
     return Effect.gen(function* () {
-      const [spent, { shape, identities }] = yield* reads
-        .geometry(microversionId)
-        .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
+      const [spent, { shape, identities }] = yield* reading;
       // An earlier branch's shape may still be there if dropping it failed.
       if (shape === null) {
         yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
@@ -1908,8 +1919,8 @@ const make = Effect.gen(function* () {
       (history) => history.findIndex(({ before }) => before === since) + 1 < writes,
     );
 
-  /** Reads the branch, with the microversion it had just before, so that a later edit shows. */
-  const readBranch = Effect.fn("CadBatches.readBranch")(function* (
+  /** The branch's version before it is read, so that a later edit shows. */
+  const seeBranch = Effect.fn("CadBatches.seeBranch")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
   ) {
@@ -1919,11 +1930,19 @@ const make = Effect.gen(function* () {
       const { versionAfter: asLeft = job.saved.batch.checkedAgainst } = job.saved;
       yield* job.set({ ...job.saved, firstSeen: asLeft ?? microversionId });
     }
-    const now = yield* untilConfirmed(
-      job.onshape.features(branchId).pipe(rejected("check")),
-      (read) => isBeforeOurs(job.saved, read.microversionId),
+    return microversionId;
+  });
+  /** Onshape rebuilds a changed part for this. In a large one that takes up to a minute. */
+  const readBranchFeatures = (job: Job, branchId: OnshapeWorkspaceId) =>
+    untilConfirmed(job.onshape.features(branchId).pipe(rejected("check")), (read) =>
+      isBeforeOurs(job.saved, read.microversionId),
     );
-    return { microversionId, now };
+  const readBranch = Effect.fn("CadBatches.readBranch")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const microversionId = yield* seeBranch(job, branchId);
+    return { microversionId, now: yield* readBranchFeatures(job, branchId) };
   });
 
   /**
@@ -1950,16 +1969,18 @@ const make = Effect.gen(function* () {
     return lostIn(job.saved, main.features, now);
   });
 
+  const failedElsewhere = (name: string, problems: ReadonlyArray<CadFeatureProblem>) =>
+    new BatchStopped({ failure: { _tag: "other-part-studio", name, problems } });
   /**
-   * Looks at every other Part Studio that the new values change. Null when they change none, because main
-   * had them already, or there are none. Whatever cannot be looked at stops the send.
+   * Every other Part Studio that has one of the changed tables, as it is on the branch, for `checkOthers`. Null
+   * when no table changes. Changes nothing about the job, so it can go on beside another read.
    */
-  const checkOthers = Effect.fn("CadBatches.checkOthers")(function* (
+  const readOthers = Effect.fn("CadBatches.readOthers")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
   ) {
-    const { accountId, batch } = job.saved;
+    const { accountId, batch, tables } = job.saved;
     const changed = changedTables(job.saved).map(({ before }) => before.elementId);
     if (changed.length === 0) return null;
     const { source } = batch.plan;
@@ -1972,26 +1993,46 @@ const make = Effect.gen(function* () {
       tables: changed,
     });
     const { users, unread } = usersOf(uses, changed);
-    const failed = (name: string, problems: ReadonlyArray<CadFeatureProblem>) =>
-      new BatchStopped({ failure: { _tag: "other-part-studio", name, problems } });
-    if (unread !== null) return yield* failed(unread.name, []);
-    if (users.length === 0) return null;
+    if (unread !== null) return yield* failedElsewhere(unread.name, []);
+    const isSeen = (id: string) => tables?.checked.some(({ tab }) => tab === id) === true;
+    const lists = yield* Effect.forEach(
+      users.filter(({ id }) => !isSeen(id)),
+      ({ id, name, names }) => {
+        const onshape = BatchOnshape.make({
+          bridge,
+          source: { ...source, elementId: id },
+          accountId,
+        });
+        return untilConfirmed(onshape.features(branchId), (list) =>
+          isBeforeOurs(job.saved, list.microversionId),
+        ).pipe(
+          Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failedElsewhere(name, []))),
+          // One that cannot be read must not lose what was found out about those before it.
+          Effect.result,
+          Effect.map((read) => ({ id, name, names, onshape, read })),
+        );
+      },
+      { concurrency: 4 },
+    );
+    return { tabs, users, lists };
+  });
 
+  /**
+   * Looks at every other Part Studio that the new values change. Null when they change none, because main
+   * had them already, or there are none. Whatever cannot be looked at stops the send.
+   */
+  const checkOthers = Effect.fn("CadBatches.checkOthers")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    reading: ReturnType<typeof readOthers>,
+  ) {
+    const others = yield* reading;
+    if (others === null || others.users.length === 0) return null;
+    const { tabs, users, lists } = others;
+    const { batch } = job.saved;
     const seen = () => job.saved.tables?.checked ?? [];
-    for (const { id, name, names } of users) {
-      if (seen().some(({ tab }) => tab === id)) continue;
-      const onshape = BatchOnshape.make({
-        bridge,
-        source: { ...source, elementId: id },
-        accountId,
-      });
-      const read = (workspaceId: OnshapeWorkspaceId) =>
-        onshape
-          .features(workspaceId)
-          .pipe(Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failed(name, []))));
-      const now = yield* untilConfirmed(read(branchId), (list) =>
-        isBeforeOurs(job.saved, list.microversionId),
-      );
+    for (const { id, name, names, onshape, read } of lists) {
+      const now = yield* Effect.fromResult(read);
       // Features below the bar have no state. They are not built in main either.
       const broken = now.features.filter(({ featureId }) => {
         const status = now.statuses[featureId] ?? "UNKNOWN";
@@ -2007,7 +2048,7 @@ const make = Effect.gen(function* () {
                 error.status === 404 &&
                 (yield* job.onshape.microversion(job.mainId).pipe(rejected("check"))) !==
                   batch.checkedAgainst;
-              return isGone ? null : yield* failed(name, []);
+              return isGone ? null : yield* failedElsewhere(name, []);
             }),
           ),
         );
@@ -2030,7 +2071,7 @@ const make = Effect.gen(function* () {
             brokenBefore: false,
             ...Option.getOrUndefined(reasons)?.get(feature.featureId),
           }));
-          return yield* failed(name, problems);
+          return yield* failedElsewhere(name, problems);
         }
       }
       const { tables } = job.saved;
@@ -2531,7 +2572,11 @@ const make = Effect.gen(function* () {
     alreadyRead: Effect.Success<ReturnType<typeof readBranch>> | null,
   ) {
     yield* job.setState({ _tag: "checking" });
-    const { microversionId, now } = alreadyRead ?? (yield* readBranch(job, branchId));
+    const microversionId = alreadyRead?.microversionId ?? (yield* seeBranch(job, branchId));
+    // Beside the features, because each of these can take as long. Nobody looks at them before the features are judged.
+    const askedShape = yield* Effect.forkChild(readShape(job, branchId, microversionId));
+    const askedOthers = yield* Effect.forkChild(readOthers(job, branchId, microversionId));
+    const now = alreadyRead?.now ?? (yield* readBranchFeatures(job, branchId));
 
     const { saved } = job;
     if (!now.isRolledToEnd && !saved.movedRollbackBar) return yield* stopped("rolled-back");
@@ -2563,9 +2608,9 @@ const make = Effect.gen(function* () {
       return { ...doubt, reason: `${doubt.reason} ${also}` };
     });
     const warnings = [...doubts, ...others.values()];
-    const alsoChanges = yield* checkOthers(job, branchId, microversionId);
+    const alsoChanges = yield* checkOthers(job, branchId, Fiber.join(askedOthers));
     const readingShape = yield* Effect.forkChild(
-      saveShape(job, branchId, microversionId, now.features),
+      saveShape(job, branchId, microversionId, now.features, Fiber.join(askedShape)),
     );
     const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
