@@ -65,6 +65,8 @@ describe("parts turned about a rod", () => {
     sketch("Axis_sketch", "Top", [line("l", [0, 40], [10, 40])]),
   ];
   const wall = 'qGeometry(qCreatedBy(makeId("Rod"), EntityType.FACE), GeometryType.CYLINDER)';
+  const end = 'qCapEntity(makeId("Rod"), CapType.END, EntityType.FACE)';
+  const drawnUp = 'sketchEntityQuery(makeId("Up_sketch"), EntityType.EDGE, "up")';
   const hinge = 'sketchEntityQuery(makeId("Hinge_sketch"), EntityType.EDGE, "l")';
   const drawn = 'sketchEntityQuery(makeId("Axis_sketch"), EntityType.EDGE, "l")';
 
@@ -124,6 +126,62 @@ describe("parts turned about a rod", () => {
       [0, 0, -10],
     ]);
     expect(rebuild([...pattern, turned("Once", "Ramp", wall, "90 deg")]).why).toMatch(unknown);
+    // A rod that a pattern made, bored afterwards: known, until something else turns it over.
+    const bored = [
+      ...parts,
+      feature("Row", "linearPattern", [
+        choice("patternType", "PatternType", "FEATURE"),
+        {
+          btType: "BTMParameterFeatureList-1749",
+          parameterId: "instanceFunction",
+          featureIds: ["Rod_sketch", "Rod"],
+        },
+        written("directionOne", drawn),
+        amount("distance", "60 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        flag("fullFeaturePattern", true),
+      ]),
+      sketch("Bore_sketch", "Top", [circle("c", [60, 0], 2)]),
+      feature("Bore", "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "REMOVE"),
+        regionsOf("Bore_sketch"),
+        choice("endBound", "BoundingType", "BLIND"),
+        flag("oppositeDirection", false),
+        amount("depth", "20 mm"),
+        flag("defaultScope", true),
+      ]),
+    ];
+    const bore = 'qGeometry(qCreatedBy(makeId("Bore"), EntityType.FACE), GeometryType.CYLINDER)';
+    const about = [turned("Once", "Ramp", bore, "90 deg")];
+    expect(rebuild([...bored, ...about]).why).toBe("");
+    const { parameters: given, ...flip } = turned("Flip", "Rod", drawn, "180 deg");
+    const flipped = {
+      ...flip,
+      parameters: [
+        written("entities", "qOwnerBody(" + bore + ")"),
+        ...given.filter(({ parameterId }) => parameterId !== "entities"),
+      ],
+    };
+    expect(rebuild([...bored, flipped]).why).toBe("");
+    expect(rebuild([...bored, flipped, ...about]).why).toMatch(unknown);
+  });
+
+  it("still knows the axis of a rod made longer by its end", () => {
+    const longer = feature("Longer", "moveFace", [
+      choice("moveFaceType", "MoveFaceType", "TRANSLATE"),
+      written("moveFaces", `qUnion([${end}, ${wall}])`),
+      written("direction", drawnUp),
+      amount("translationDistance", "3 mm"),
+    ]);
+    const long = [...parts, sketch("Up_sketch", "Front", [line("up", [90, 0], [90, 10])]), longer];
+    expect(middles(rebuild(long))[0]).toEqual([0, 0, 11.5]);
+    const once = rebuild([...long, turned("Once", "Ramp", wall, "90 deg")]);
+    expect(once.why).toBe("");
+    expect(middles(once)[1]).toEqual([0, -30, 5]);
   });
 });
 

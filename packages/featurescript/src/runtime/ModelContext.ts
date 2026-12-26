@@ -137,6 +137,10 @@ const lineages = new WeakMap<GeometryState, Lineage>([
 /** How a context reached `state`, or undefined for a state no context holds. */
 export const lineageOf = (state: GeometryState): Lineage | undefined => lineages.get(state);
 
+/** Whether `id` is `prefix` or continues it. */
+const under = (id: readonly string[], prefix: readonly string[]) =>
+  sameId(id.slice(0, prefix.length), prefix);
+
 /**
  * What a FeatureScript `Context` holds: variables, feature status, and (later) geometry.
  * FeatureScript sees it as an opaque builtin value.
@@ -284,18 +288,19 @@ export class ModelContext {
   }
   /** Whether operation `id` ran inside a feature pattern's instance, which may move what it made. */
   isPatternInstance(id: readonly string[]): boolean {
-    return this.instancesRun.some((instance) => sameId(id.slice(0, instance.length), instance));
+    return this.instancesRun.some((instance) => under(id, instance));
   }
   /** The record of operation `id`, or undefined when it hasn't run. */
   operation(id: readonly string[]): OperationRecord | undefined {
     return this.state.operations.get(keyOf(id));
   }
-  /** Notes that `bodies` and all they have are moved. */
-  noteMoved(bodies: readonly Entity[]) {
-    // An instance of a feature pattern puts what it made itself into place. That's told by what made it.
-    const ids = new Set(
-      bodies.flatMap(({ id, createdBy }) => (this.isPatternInstance(createdBy) ? [] : [id])),
-    );
+  /** Notes that operation `id` moves `bodies` and all they have. */
+  noteMoved(id: readonly string[], bodies: readonly Entity[]) {
+    // An instance of a feature pattern puts what it made itself into place, which the instance tells.
+    const instances = this.instancesRun.filter((instance) => under(id, instance));
+    const placed = (maker: readonly string[]) =>
+      instances.some((instance) => under(maker, instance));
+    const ids = new Set(bodies.flatMap((body) => (placed(body.createdBy) ? [] : [body.id])));
     this.noteMovedParts(
       [...this.geometry.entities.values()].filter(({ id, body }) => ids.has(id) || ids.has(body)),
     );
@@ -377,8 +382,6 @@ export class ModelContext {
    * under its id plus its own name: `makeId("Plate") + "opExtrude"` is the operation `Plate` here.
    */
   named(id: readonly string[]): NamedOperations {
-    const under = (one: readonly string[], prefix: readonly string[]) =>
-      sameId(one.slice(0, prefix.length), prefix);
     const shorter = id.slice(0, -1);
     const own = this.operation(shorter)?.builtin === id.at(-1);
     const named = own ? shorter : id;
