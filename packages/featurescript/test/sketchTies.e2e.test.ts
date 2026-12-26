@@ -166,6 +166,40 @@ describe("points and dimensions", () => {
   });
 });
 
+describe("ellipses", () => {
+  it("puts a point at the end of the axis it's drawn nearest", () => {
+    // 20 by 10 mm around, its long axis 30 degrees up.
+    const { geometry, ...rest } = circle("oval", [0, 0], 20);
+    const oval: Entity = {
+      ...rest,
+      geometry: {
+        ...geometry,
+        btType: "BTCurveGeometryEllipse-1189",
+        minorRadius: 0.01,
+        xDir: Math.cos(Math.PI / 6),
+        yDir: 0.5,
+      },
+    };
+    for (const [reach, angle] of [
+      [20, 30],
+      [10, 120],
+      [20, 210],
+      [10, 300],
+    ] as const) {
+      const [x, y] = around(reach + 1, angle + 4);
+      const [side] = solved(
+        [line("side", [x, y], [50, 50]), oval],
+        [
+          fix("oval"),
+          fix("side.end"),
+          tie("QUADRANT", { localFirst: "side.start", localSecond: "oval" }),
+        ],
+      );
+      expect(side!.start).toEqual(near(around(reach, angle)));
+    }
+  });
+});
+
 describe("patterns", () => {
   /** A ring of circles and the pattern that ties them, with each center a thing of its own too. */
   const ring = (angles: readonly number[], open: boolean, reach = 20) => ({

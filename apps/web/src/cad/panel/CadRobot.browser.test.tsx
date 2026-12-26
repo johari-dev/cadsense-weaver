@@ -1191,7 +1191,7 @@ const asked = () =>
 it("R7.10 R7.11 R7.12 asks about one copy, several alike, and a bought part", async () => {
   await using app = await openRobot({ assembly: robot() });
   await expect.element(list).toBeVisible();
-  const robotLine = `robot: "Practice robot", assembly ${id("a")}, microversion ${id("1")}`;
+  const robotLine = `assembly: "Practice robot", element ${id("a")}, microversion ${id("1")}`;
   await app.click("arm p2");
   await button("Ask about this").click();
   await expect.element(page.getByTestId("composer-editor")).toMatchTextContent(/Arm plate <2>/);

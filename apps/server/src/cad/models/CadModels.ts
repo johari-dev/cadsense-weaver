@@ -135,8 +135,9 @@ export class CadModels extends Context.Service<
       readonly base: CadModelBase | null;
       readonly comparedWith: string | null;
       /**
-       * For a milestone: what to say of the shape when it is needed again, and a name for all that it was
-       * made of. It then stays for `keptMilestone` beside those of other milestones, up to a limit.
+       * What to say of the shape when it is needed again, and a name for all that it was made of. One of a
+       * milestone then stays for `keptMilestone` beside those of others, up to a limit. One of the draft
+       * does so only once `noteDraftShape` has asked for it.
        */
       readonly keep?: { readonly madeOf: string; readonly result: unknown };
     }) => Effect.Effect<boolean, CadLocalError>;
@@ -153,6 +154,20 @@ export class CadModels extends Context.Service<
       { readonly modelId: string; readonly result: unknown } | null,
       CadLocalError
     >;
+    /**
+     * Keeps the shape that the draft has now for a state that is saved of it, to look at after a sync. It is
+     * this computer's one of just `draftRevision`, or Onshape's of `unchanged`, with what to say of it. Does
+     * nothing when neither is here, and never fails.
+     */
+    readonly noteDraftShape: (input: {
+      readonly threadId: ThreadId;
+      readonly milestoneId: CadMilestoneId;
+      readonly draftRevision: number;
+      readonly unchanged: {
+        readonly base: CadModelBase;
+        readonly describe: (modelId: string) => unknown;
+      } | null;
+    }) => Effect.Effect<void>;
     /** The milestones whose shapes are here without a rebuild. */
     readonly keptMilestones: (
       threadId: ThreadId,
@@ -263,7 +278,14 @@ const ThreadModels = Schema.Struct({
   batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
   /** The draft as rebuilt on this computer. Absent in records from before there was one. */
   local: Schema.optionalKey(
-    Schema.NullOr(Schema.Struct({ modelId: savedModel.modelId, draftRevision: NonNegativeInt })),
+    Schema.NullOr(
+      Schema.Struct({
+        modelId: savedModel.modelId,
+        draftRevision: NonNegativeInt,
+        /** What was said of the shape. Absent in older records. */
+        result: Schema.optionalKey(Schema.Unknown),
+      }),
+    ),
   ),
   /** The milestone last rebuilt on this computer. */
   milestone: Schema.optionalKey(
@@ -301,6 +323,8 @@ type ThreadModels = typeof ThreadModels.Type;
 const MAX_KEPT = 20;
 const MAX_KEPT_BYTES = 100 * 1024 ** 2;
 type Kept = NonNullable<ThreadModels["milestones"]>;
+/** Made of nothing that anybody could ask for, so only a version from before a sync gets it. */
+const NOTED = "";
 /** The newest of `others` for which there is room beside this one. */
 const fittingBeside = (keep: Kept[number] | null, others: Kept): Kept => {
   let bytes = keep?.byteLength ?? 0;
@@ -315,6 +339,7 @@ const fittingBeside = (keep: Kept[number] | null, others: Kept): Kept => {
 /**
  * Somebody looks at this milestone from now on. Its own shape stays however large it is, beside the newest
  * others that fit. Without `modelId` it has none to look at, and without `keep` it is gone after the next.
+ * One that was noted stays also then: it is for the time after a sync, whatever this computer builds until then.
  */
 const lookedAt = (
   { milestones = [], ...models }: ThreadModels,
@@ -325,10 +350,12 @@ const lookedAt = (
   keep: Kept[number] | null,
 ): ThreadModels => {
   const others = milestones.filter((one) => one.milestoneId !== milestoneId);
+  const noted = milestones.find((one) => one.milestoneId === milestoneId && one.madeOf === NOTED);
+  const stays = keep ?? noted ?? null;
   return {
     ...models,
     milestone: modelId === null ? null : { modelId, milestoneId },
-    milestones: [...fittingBeside(keep, others), ...(keep === null ? [] : [keep])],
+    milestones: [...fittingBeside(stays, others), ...(stays === null ? [] : [stays])],
   };
 };
 
@@ -823,7 +850,14 @@ const make = Effect.gen(function* () {
       const byteLength = Number((yield* fs.stat(modelPath(modelId))).size);
       yield* update(threadId, (models) => {
         if (source._tag === "local")
-          return { ...models, local: { modelId, draftRevision: source.draftRevision } };
+          return {
+            ...models,
+            local: {
+              modelId,
+              draftRevision: source.draftRevision,
+              ...(keep && { result: keep.result }),
+            },
+          };
         const { milestoneId } = source;
         return lookedAt(
           models,
@@ -852,6 +886,43 @@ const make = Effect.gen(function* () {
       }).pipe(files.withPermit);
     },
     Effect.catch(localFailed),
+  );
+
+  const noteDraftShape: CadModels["Service"]["noteDraftShape"] = Effect.fn(
+    "CadModels.noteDraftShape",
+  )(
+    function* ({ threadId, milestoneId, draftRevision, unchanged }) {
+      const recordPath = yield* threadPath(threadId);
+      if (!(yield* fs.exists(recordPath))) return;
+      const models = yield* readThreadModels(recordPath);
+      const { local, synced } = models;
+      const found =
+        local?.draftRevision === draftRevision && local.result !== undefined
+          ? { modelId: local.modelId, result: local.result }
+          : unchanged && synced && matchOf(models, unchanged.base) === "same"
+            ? { modelId: synced.modelId, result: unchanged.describe(synced.modelId) }
+            : null;
+      if (found === null || !(yield* fs.exists(modelPath(found.modelId)))) return;
+      const byteLength = Number((yield* fs.stat(modelPath(found.modelId))).size);
+      // Nobody has asked for this one, so it must not cost all the others their place.
+      if (byteLength > MAX_KEPT_BYTES) return;
+      const note = { ...found, milestoneId, madeOf: NOTED, byteLength };
+      yield* update(threadId, ({ milestones = [], ...others }) => ({
+        ...others,
+        // One of the same id is from an edit that was never saved.
+        milestones: [
+          ...fittingBeside(
+            note,
+            milestones.filter((one) => one.milestoneId !== milestoneId),
+          ),
+          note,
+        ],
+      }));
+    },
+    files.withPermit,
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not note the shape before a message.", { cause }),
+    ),
   );
 
   const keptMilestones: CadModels["Service"]["keptMilestones"] = Effect.fn(
@@ -1052,6 +1123,7 @@ const make = Effect.gen(function* () {
       saveLocal,
       dropLocal,
       keptMilestone,
+      noteDraftShape,
       keptMilestones,
       keptChanges: Stream.fromPubSub(keptChanges),
       shapesOf,

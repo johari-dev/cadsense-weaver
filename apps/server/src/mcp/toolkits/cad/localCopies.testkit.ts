@@ -118,6 +118,7 @@ export const importParts = Effect.fn("importParts")(function* (
           keptMilestone: () => Effect.succeed(null),
           keptMilestones: () => Effect.succeed(new Set()),
           keptChanges: Stream.empty,
+          noteDraftShape: () => Effect.void,
           dropLocal: () => Effect.void,
           shapesOf: () =>
             Effect.succeed({

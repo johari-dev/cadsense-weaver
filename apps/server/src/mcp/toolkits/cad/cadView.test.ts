@@ -193,6 +193,7 @@ const connect = Effect.fn("connect")(function* (
             dropSynced: () => Effect.die("unused"),
             saveLocal: () => Effect.die("unused"),
             keptMilestone: () => Effect.succeed(null),
+            noteDraftShape: () => Effect.void,
             keptChanges: Stream.empty,
             keptMilestones: () => Effect.succeed(new Set()),
             dropLocal: () => Effect.die("unused"),
@@ -979,7 +980,7 @@ live("says beside the picture that the part is older than the robot", () =>
     world.lag = "has-work";
     const { notShown, notes } = (yield* call()).structuredContent;
     expect(notShown).toHaveLength(1);
-    expect(notes.join(" ")).toContain("OLDER THAN THE ROBOT");
+    expect(notes.join(" ")).toContain("OLDER THAN THE ASSEMBLY");
   }),
 );
 

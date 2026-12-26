@@ -142,6 +142,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ThreadId,
     { readonly milestoneId: CadMilestoneId; readonly modelId: string; readonly bytes: string }
   >();
+  const saidOfDraft = new Map<ThreadId, unknown>();
   const kept = new Map<
     CadMilestoneId,
     {
@@ -219,6 +220,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               savedMilestones.set(threadId, found.shape);
               return { modelId: found.shape.modelId, result: found.result };
             }).pipe(Effect.tap((found) => (found === null ? Effect.void : afterKept))),
+          noteDraftShape: () => Effect.void,
           keptChanges: Stream.empty,
           keptMilestones: () => Effect.sync(() => new Set(kept.keys())),
           dropLocal: (threadId, of) =>
@@ -235,9 +237,10 @@ const startWorld = Effect.fn("startWorld")(function* (
               Effect.orDie,
               Effect.map((bytes) => {
                 const content = Buffer.from(bytes).toString("base64");
-                if (source._tag === "local")
+                if (source._tag === "local") {
+                  saidOfDraft.set(threadId, keep?.result);
                   saved.set(threadId, { revision: source.draftRevision, bytes: content });
-                else {
+                } else {
                   const { milestoneId, modelId } = source;
                   const shape = { milestoneId, modelId, bytes: content };
                   milestoneSaves.push(milestoneId);
@@ -263,6 +266,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     savedMilestones,
     /** Shapes that stay when another milestone is built. */
     kept,
+    /** What the draft's own shape was stored with. */
+    saidOfDraft,
     /** One for each time a milestone was built and its shape stored. */
     milestoneSaves,
     /** As a sync does. */
@@ -433,6 +438,8 @@ it.live("S2 S3 a stop names its feature, and every change that is not in the sha
         "added Someone's feature",
         `deleted ${bracket.at(-1)!.name}`,
       ]);
+      // N3: whoever sees the shape later hears all of this too.
+      assert.deepEqual(world.saidOfDraft.get(mine), result);
     }),
   ),
 );
@@ -1154,6 +1161,8 @@ it.live("shows a milestone from before a sync as it was, and builds nothing for 
       const [seen, unseen] = [yield* world.keep("Seen"), yield* world.keep("Not seen")];
       const built = yield* world.rebuildMilestone(seen);
       assert.isNotNull(built.modelId);
+      // N3: the draft's own can stand for this state later too, with all that was said of it.
+      assert.deepEqual(yield* world.rebuild(), world.saidOfDraft.get(mine));
       // Its draft is of another base from now on. The store keeps the shapes, as after a sync.
       yield* world.importInto(mine, 1);
       const saves = world.milestoneSaves.length;

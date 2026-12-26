@@ -5,7 +5,7 @@ import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const OLDER =
-  "is OLDER THAN THE ROBOT: it has changed in Onshape since it was synced, so sizes and features";
+  "is OLDER THAN THE ASSEMBLY: it has changed in Onshape since it was synced, so sizes and features";
 const IN_PART = `This part ${OLDER} here can be wrong.`;
 const ON_ROBOT = `The part you have open ${OLDER} of what you place from it can be wrong.`;
 const WORDS = {
@@ -15,9 +15,9 @@ const WORDS = {
 } satisfies Record<CadPartAndRobot.PartLag, string>;
 
 const OLDER_ROBOT =
-  "The robot is OLDER THAN THE OPEN PART: that part was synced after the robot, so here it can still have its old shape.";
+  "The assembly is OLDER THAN THE OPEN PART: that part was synced after the assembly, so here it can still have its old shape.";
 const ROBOT_WORDS = {
-  "not-read": `${OLDER_ROBOT} Weaver could not read the robot from Onshape just now. Tell the user to click Sync at the robot in the CAD panel.`,
+  "not-read": `${OLDER_ROBOT} Weaver could not read the assembly from Onshape just now. Tell the user to click Sync at the assembly in the CAD panel.`,
   "being-read": `${OLDER_ROBOT} Weaver is reading the new state right now. Look again in a moment.`,
 } satisfies Record<CadPartAndRobot.RobotLag, string>;
 /** The part was synced after the agent had asked. */

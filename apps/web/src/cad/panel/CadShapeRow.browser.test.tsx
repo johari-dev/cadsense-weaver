@@ -1515,10 +1515,10 @@ it("shows a milestone from before a sync to look at only, and says so", async ()
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
   const shown = page.getByRole("img", {
-    name: "Gears · Local only. From before the last sync, to look at only",
+    name: "Gears. From before the last sync, to look at only",
   });
   await expect.element(shown).toBeVisible();
-  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+  await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
   await expect.element(button("Add hole")).not.toBeInTheDocument();
   await expect
     .element(comparison.getByRole("button", { name: "Continue from Gears" }))
