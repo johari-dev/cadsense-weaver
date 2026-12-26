@@ -209,7 +209,6 @@ export class ModelContext {
     const fork = new ModelContext(this.version, this.oc);
     fork.state = this.state;
     fork.exact = this.exact;
-    fork.turned = this.turned;
     fork.lastActiveId = this.lastActiveId;
     fork.nextToken = this.nextToken;
     fork.instancesRun.push(...this.instancesRun);

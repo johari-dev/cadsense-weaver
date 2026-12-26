@@ -392,8 +392,8 @@ export class FeatureScriptRuntime {
       this.interpreter.notices.length = noticesEnd;
       if (!same)
         throw new FsFault(
-          "unsupported",
-          "This feature goes along or around an edge of a part. Which way Onshape takes that edge isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.",
+          "unsupported-builtin",
+          "Which way Onshape takes an edge or axis this feature goes by isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.",
           [],
         );
       model.noteUnknownWays(same.turned);

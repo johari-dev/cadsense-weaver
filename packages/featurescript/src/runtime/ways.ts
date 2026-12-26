@@ -82,7 +82,7 @@ export function sameResult(
   one: ModelContext,
   other: ModelContext,
 ): { readonly turned: readonly string[] } | null {
-  const [a, b] = [one, other].map((model) => {
+  const changes = (model: ModelContext) => {
     const groups = new Map<string, { entity: Entity; numbers: readonly number[] }[]>();
     for (const [id, entity] of model.geometry.entities) {
       if (before.geometry.entities.get(id) === entity) continue;
@@ -93,7 +93,8 @@ export function sameResult(
       (id) => !model.geometry.entities.has(id),
     );
     return { groups, gone: gone.length };
-  }) as [Changes, Changes];
+  };
+  const [a, b] = [changes(one), changes(other)];
   if (a.gone !== b.gone || a.groups.size !== b.groups.size) return null;
   if (!sameValue(one.variables(), other.variables())) return null;
   const turned: string[] = [];
@@ -115,8 +116,4 @@ export function sameResult(
     }
   }
   return { turned };
-}
-interface Changes {
-  readonly groups: ReadonlyMap<string, { entity: Entity; numbers: readonly number[] }[]>;
-  readonly gone: number;
 }
