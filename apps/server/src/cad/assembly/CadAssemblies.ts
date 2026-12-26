@@ -83,9 +83,12 @@ export class CadAssemblies extends Context.Service<
     ) => Effect.Effect<void, CadError>;
     /**
      * Reads it again as it is in the workspace now, and every shape that is not here yet. That of a tab which
-     * has not changed is, unless the tab has something from another one.
+     * has not changed is, unless the tab has something from another one. `seen` is for a caller that found this
+     * revision too old: does nothing when somebody else has read another one since, so look again then.
      */
-    readonly sync: (input: CadThreadInput) => Effect.Effect<void, CadError>;
+    readonly sync: (
+      input: CadThreadInput & { readonly seen?: number },
+    ) => Effect.Effect<void, CadError>;
     /**
      * Closes the assembly that has this revision, as if it had never been opened, if it has nothing to show
      * yet. Its shapes stay on this computer for a while, for whoever opens it again. Else does nothing.
@@ -108,6 +111,8 @@ export class CadAssemblies extends Context.Service<
     readonly readFrom: (input: CadThreadInput) => Effect.Effect<
       {
         readonly ref: CadAssembly["ref"];
+        /** Another one whenever a sync found another state. */
+        readonly revision: number;
         readonly askedAt: string;
         readonly tabs: ReadonlyMap<string, OnshapeMicroversionId | null>;
       } | null,
@@ -827,11 +832,15 @@ const make = Effect.gen(function* () {
   const open: CadAssemblies["Service"]["open"] = ({ threadId, url }, onSaved) =>
     threadLock.withLock(threadId, start(threadId, url, onSaved));
 
-  const sync: CadAssemblies["Service"]["sync"] = ({ threadId }) =>
+  const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
     find(threadId).pipe(
-      Effect.flatMap(({ saved }) =>
-        saved === null ? Effect.fail(refuse("no-assembly")) : start(threadId, saved.url),
-      ),
+      Effect.flatMap(({ saved }) => {
+        if (saved === null) return Effect.fail(refuse("no-assembly"));
+        // Looked at under the lock, so whoever read it meanwhile is through.
+        return seen !== undefined && seen !== saved.revision
+          ? Effect.void
+          : start(threadId, saved.url);
+      }),
       (effect) => threadLock.withLock(threadId, effect),
     );
 
@@ -866,7 +875,7 @@ const make = Effect.gen(function* () {
     function* ({ threadId }) {
       const { saved } = yield* find(threadId);
       if (saved === null) return null;
-      const { assembly, syncedAt, askedAt = syncedAt, tabVersions = {} } = saved;
+      const { assembly, revision, syncedAt, askedAt = syncedAt, tabVersions = {} } = saved;
       const tabs = new Map(
         assembly.sources.flatMap(({ documentId, versionId, elementId }) =>
           documentId === assembly.ref.documentId && versionId === null
@@ -874,7 +883,7 @@ const make = Effect.gen(function* () {
             : [],
         ),
       );
-      return { ref: assembly.ref, askedAt, tabs };
+      return { ref: assembly.ref, revision, askedAt, tabs };
     },
   );
 

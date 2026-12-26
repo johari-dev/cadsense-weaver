@@ -760,6 +760,12 @@ const saidOf = (checked: SavedBatch["checked"]): NonNullable<CadBatch["agreed"]>
   };
 };
 
+const withoutModel = (saved: SavedBatch): SavedBatch => {
+  if (saved.checked === null) return saved;
+  const { modelId: _, ...checked } = saved.checked;
+  return { ...saved, checked };
+};
+
 const published = ({ batch, checked, retiredBranches, agreed, asks }: SavedBatch): CadBatch => {
   const { mayBeInMain, ...rest } = batch;
   const { plan, state } = batch;
@@ -776,6 +782,7 @@ const published = ({ batch, checked, retiredBranches, agreed, asks }: SavedBatch
     ...(mayBeInMain === true && !hasLanded(state) ? { mayBeInMain } : {}),
     plan: { ...plan, operations },
     checkedBranch: checked?.microversionId ?? null,
+    ...(hasLanded(state) && checked?.modelId !== undefined && { hasBranchShape: true }),
     ...(agreed && { agreed: saidOf(checked) }),
     ...(asks && state._tag === "ready-to-merge" && { asks }),
     replacedBranchIds: retiredBranches.map(({ workspaceId }) => workspaceId),
@@ -1279,9 +1286,15 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const known = refs.get(threadId);
         if (known !== undefined) return known;
-        const loaded = yield* load(threadId);
-        if (loaded !== null) yield* noteNewIds(threadId, loaded);
-        const ref: Ref = yield* SubscriptionRef.make(loaded);
+        const saved = yield* load(threadId);
+        if (saved !== null) yield* noteNewIds(threadId, saved);
+        // The server can have ended before what follows a checked merge or a discard, and nobody goes on with that.
+        // An unchecked merge can still be checked, and its shape is looked at until then.
+        const isDone =
+          saved !== null &&
+          ["merged", "merged-broken", "discarded"].includes(saved.batch.state._tag);
+        if (isDone) yield* dropModel({ threadId, saved });
+        const ref: Ref = yield* SubscriptionRef.make(isDone ? withoutModel(saved) : saved);
         refs.set(threadId, ref);
         return ref;
       }),
@@ -1884,10 +1897,18 @@ const make = Effect.gen(function* () {
   });
 
   /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
-  const dropShape = ({ threadId, saved }: Job) =>
+  const dropModel = ({ threadId, saved }: Pick<Job, "threadId" | "saved">) =>
     models
       .dropBatch({ threadId, batchId: saved.batch.batchId })
       .pipe(logOnly("Could not drop the shape of a CAD batch"));
+  /** After a merge. It goes only once nobody is told to look at it any more. */
+  const dropShape = (job: Job) =>
+    Effect.suspend(() =>
+      job.saved.checked?.modelId === undefined ? Effect.void : job.set(withoutModel(job.saved)),
+    ).pipe(
+      Effect.andThen(dropModel(job)),
+      logOnly("Could not note that the shape of a CAD batch is gone"),
+    );
 
   /** The branch's version, which can be somebody else's, but none from before our own last write. */
   const readVersion = (
@@ -3132,11 +3153,13 @@ const make = Effect.gen(function* () {
         ? { _tag: "merged-broken", ...merged, problems }
         : { _tag: "merged", ...merged },
     );
-    yield* dropShape(job);
     // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
     // changed them back since.
     const hasReferences = !merged.unchecked || isShownIn(job.saved, main.features) === true;
-    return !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
+    const mayRefresh = !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
+    // Else it can be looked at until `afterMerge` has brought main's.
+    if (!mayRefresh) yield* dropShape(job);
+    return mayRefresh;
   });
 
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
@@ -3194,7 +3217,12 @@ const make = Effect.gen(function* () {
       if (!isMerged(state)) return;
       const { threadId } = input;
       const { microversionId } = state;
-      yield* together
+      const source = { ...plan.source, microversionId };
+      // First, because a large part takes long to read, and the robot can show the branch's shape until then.
+      // With something placed on it, `finishMerge` has set that off.
+      if (plan.placed === undefined)
+        yield* together.followMerge({ threadId, source, isPartNext: true });
+      const sync = together
         .syncPart({
           threadId,
           discardRevision: plan.draftRevision,
@@ -3202,9 +3230,7 @@ const make = Effect.gen(function* () {
           expectedMicroversionId: microversionId,
         })
         .pipe(
-          Effect.tapError(() =>
-            together.followMerge({ threadId, source: { ...plan.source, microversionId } }),
-          ),
+          Effect.tapError(() => together.followMerge({ threadId, source })),
           // Then the draft stays. Anything else also keeps the branches.
           Effect.catchIf(
             (error) =>
@@ -3213,6 +3239,7 @@ const make = Effect.gen(function* () {
             (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
           ),
         );
+      yield* sync.pipe(Effect.ensuring(dropShape(job)));
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
       }
@@ -4043,7 +4070,7 @@ const make = Effect.gen(function* () {
       if (!isOfThisApp(job.saved)) return yield* requestError("batch-of-other-app");
       // The lost merge may have landed only just now.
       if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
-      yield* dropShape(job);
+      yield* dropModel(job);
       const { agreed, ...again } = startedOver(job.saved);
       return yield* startApply(job, {
         ...again,
@@ -4211,14 +4238,15 @@ const make = Effect.gen(function* () {
       yield* removeBranches(job, { onlyUnchanged: false });
       const isLost = job.saved.mergeSentAt !== null;
       yield* job.setState({ _tag: "discarded", mayBeInMain: mayBeInMain || isLost });
-      yield* dropShape(job);
-      if (!isLost) return;
+      if (!isLost) return yield* dropModel(job);
       // A lost merge may have landed until its branch was gone. Now it cannot any more. Without an answer
       // the user is told that main may hold it.
       const { isUnknown } = yield* settleIfThere(job, input).pipe(
         Effect.orElseSucceed(() => ({ isUnknown: true })),
       );
+      // Then its shape is looked at until main's is here.
       if (hasLanded(job.saved.batch.state)) return;
+      yield* dropModel(job);
       yield* job.setState({ _tag: "discarded", mayBeInMain: isUnknown });
     }).pipe(
       rejected("discard"),

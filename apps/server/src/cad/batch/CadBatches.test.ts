@@ -5294,14 +5294,14 @@ for (const { what, calls, prepare, edits, value } of plans)
 
 const conflicting = setValue("Fillet", "radius", "6 mm");
 for (const [title, saveCount, prepare] of [
-  ["a batch that merges", 19, () => undefined],
+  ["a batch that merges", 20, () => undefined],
   [
     "a batch that conflicts",
     6,
     ({ onshape }: World) => onshape.edit(onshape.mainId, "fillet radius to 6 mm", conflicting),
   ],
 ] as const) {
-  const change = saveCount === 19 ? everyKind : setValue("Fillet", "radius", "4 mm");
+  const change = saveCount === 20 ? everyKind : setValue("Fillet", "radius", "4 mm");
   for (let nth = 1; nth <= saveCount; nth += 1) {
     scenario(
       `L11 R14 M6 Weaver dies right after save ${nth} of ${saveCount} of ${title}`,
@@ -5318,7 +5318,7 @@ for (const [title, saveCount, prepare] of [
           });
           yield* Effect.raceFirst(died, drive);
           yield* world.restart;
-          if (saveCount === 19) {
+          if (saveCount === 20) {
             yield* finish(world);
             assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
             return;
@@ -9148,6 +9148,144 @@ scenario("shape: the user sees the checked branch before merging, and main after
   }),
 );
 
+scenario(
+  "shape: the checked branch's stays until the refresh after the merge is through",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { batchId, checkedBranch } = yield* world.settled;
+      let during: unknown = "not looked";
+      world.beforeSync(() => void (during = world.shape()));
+      yield* world.merge;
+      yield* world.refreshed;
+      assert.deepEqual(during, { batchId, microversionId: checkedBranch! });
+      assert.isNull(world.shape());
+    }),
+);
+
+scenario(
+  "shape: a merge that nobody could check keeps it over a restart, until main is here",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { batchId } = yield* world.settled;
+      onshape.interfere({
+        on: isMerge,
+        after: Effect.sync(() =>
+          onshape.interfere({ on: () => true, fail: new OnshapeSignedOutError() }),
+        ),
+      });
+      const { through } = yield* follow(world);
+      yield* world.merge;
+      yield* through("merged-unverified");
+      yield* world.restart;
+      assert.strictEqual((yield* world.read)!.state._tag, "merged-unverified");
+      // The panel shows it as soon as the user has it checked.
+      assert.strictEqual(world.shape()?.batchId, batchId);
+      yield* world.merge;
+      yield* world.refreshed;
+      assert.isNull(world.shape());
+    }),
+);
+
+scenario("shape: a lost merge that lands during Discard keeps it until main's is here", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const { batchId } = yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.merge;
+    yield* world.settled;
+    const request = onshape.calls.find(isMerge)!;
+    onshape.interfere({
+      on: isDeleteBranch,
+      before: Effect.sync(() => onshape.arriveLate(request)),
+    });
+    let during: unknown = "not looked";
+    world.beforeSync(() => void (during = world.shape()));
+    assert.strictEqual((yield* world.discard).state._tag, "merged");
+    yield* world.refreshed;
+    assert.deepInclude(during, { batchId });
+    assert.isNull(world.shape());
+  }),
+);
+
+scenario("the assembly is brought up to a merge before the part is read again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.deepEqual(
+      onshape.events.filter((event) => /^Weaver: (brings|refreshes)/.test(event)),
+      ["Weaver: brings the robot up to main", "Weaver: refreshes the draft from main"],
+    );
+  }),
+);
+
+scenario(
+  "shape: the panel hears of it for as long as it is there, also when newer work stays",
+  (world) =>
+    Effect.gen(function* () {
+      const { heard, through } = yield* follow(world);
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      world.change(setValue("Fillet", "radius", "5 mm"));
+      yield* world.merge;
+      yield* through("merged");
+      const said = heard
+        .filter(({ state }) => state._tag.startsWith("merged"))
+        .map(({ hasBranchShape = false }) => hasBranchShape);
+      assert.isTrue(said[0]);
+      assert.isFalse(said.at(-1));
+      assert.isNull(world.shape());
+      yield* world.restart;
+      assert.notProperty(yield* world.read, "hasBranchShape");
+    }),
+);
+
+scenario("shape: a merge that main cannot be refreshed from leaves none", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.edit(onshape.mainId, "Fillet to 6 mm", setValue("Fillet", "radius", "6 mm")),
+      ),
+    });
+    const { through } = yield* follow(world);
+    yield* world.merge;
+    yield* through("merged");
+    assert.isNull(world.shape());
+  }),
+);
+
+scenario("shape: one left behind by a server that ended goes with the next start", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    world.breakModels("die");
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.isNotNull(world.shape(), "it had to stay for this to mean anything");
+    world.breakModels(false);
+    yield* world.restart;
+    assert.strictEqual((yield* world.read)!.state._tag, "merged");
+    assert.isNull(world.shape());
+  }),
+);
+
 const hole = (id: string, name: string) =>
   feature(id, "hole", name, [pick("Boss"), quantity("holeDiameterV3", "4 mm")]);
 
@@ -11123,7 +11261,7 @@ placing("B7 a send that was cut off does not go on with a part that was moved si
   }),
 );
 
-const PLACING_SAVES = 17;
+const PLACING_SAVES = 18;
 for (let nth = 1; nth <= PLACING_SAVES; nth += 1) {
   placing(`B2 B8 Weaver dies right after save ${nth} of ${PLACING_SAVES}`, (world) =>
     Effect.gen(function* () {
@@ -12258,7 +12396,7 @@ placing("N7 a merge that leaves the names behind is not called done", (world) =>
   }),
 );
 
-const NAMING_SAVES = 15;
+const NAMING_SAVES = 16;
 for (let nth = 1; nth <= NAMING_SAVES; nth += 1)
   placing(`N3 Weaver dies right after save ${nth} of ${NAMING_SAVES} of a name`, (world) =>
     Effect.gen(function* () {
@@ -14078,7 +14216,7 @@ scenario(
   (onshape) => onshape.addAssembly({ name: "Robot", copies: [] }),
 );
 
-const HOLDING_SAVES = 20;
+const HOLDING_SAVES = 21;
 for (let nth = 1; nth <= HOLDING_SAVES; nth += 1) {
   placing(`Weaver dies right after save ${nth} of ${HOLDING_SAVES} with a hold`, (world) =>
     Effect.gen(function* () {
