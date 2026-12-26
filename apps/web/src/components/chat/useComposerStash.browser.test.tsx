@@ -1,4 +1,9 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -17,8 +22,10 @@ import {
 import { ToastProvider } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 
+const releaseUpload = vi.hoisted(() => vi.fn());
 vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
   ...(await importOriginal()),
+  releasePersistedAttachmentUpload: releaseUpload,
   verifyStashedAttachmentUpload: async ({ attachmentId }: { attachmentId: string }) =>
     attachmentId.startsWith("expired-")
       ? { status: "missing" as const }
@@ -218,6 +225,137 @@ it("keeps a stashed prompt in the stash until its images finish saving", async (
       .getComposerDraft(target)
       ?.images.map((image) => image.id),
   ).toEqual(["stashed-screenshot"]);
+});
+
+const logMetadata = { name: "same.log", mimeType: "text/plain", sizeBytes: 4 };
+const stashEnvironment = EnvironmentId.make("stash-env");
+
+function uploadedLog(id: string) {
+  return {
+    ...logMetadata,
+    type: "file" as const,
+    id,
+    file: null,
+    uploadedAttachmentId: `${id}-upload`,
+    uploadEnvironmentId: stashEnvironment,
+  };
+}
+
+function stashLogs(id: string, files: { id: string; attachmentId: string }[]) {
+  usePromptStashStore.getState().stashEntry({
+    id,
+    createdAt: "2026-12-19T00:00:00.000Z",
+    prompt: files
+      .map((file) =>
+        formatComposerContextReference({
+          kind: "file",
+          contextId: toKindScopedComposerContextId("file", file.id),
+          label: logMetadata.name,
+        }),
+      )
+      .join(" "),
+    attachments: [],
+    droppedImageNames: [],
+    files: files.map((file) => ({ ...logMetadata, ...file, environmentId: stashEnvironment })),
+  });
+}
+
+it("restores matching file metadata once per upload and keeps only the attached chips", async () => {
+  releaseUpload.mockClear();
+  const target = DraftId.make("stash-matching-logs");
+  const drafts = useComposerDraftStore.getState();
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      drafts.clearComposerContent(target);
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  drafts.addFiles(target, [uploadedLog("draft")], { appendReference: true });
+  const promptRef = { current: drafts.getComposerDraft(target)!.prompt };
+  stashLogs("logs", [
+    { id: "duplicate", attachmentId: "draft-upload" },
+    { id: "stashed", attachmentId: "stashed-upload" },
+    { id: "repeat", attachmentId: "stashed-upload" },
+  ]);
+  await using screen = await render(<RestoreHarness input={queuedEditInput(target, promptRef)} />);
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toEqual([]));
+  const restored = drafts.getComposerDraft(target)!;
+  expect(restored.files).toEqual([uploadedLog("draft"), uploadedLog("stashed")]);
+  expect(promptRef.current).toBe(restored.prompt);
+  expect(collectComposerContextReferences(restored.prompt).map((chip) => chip.contextId)).toEqual([
+    toKindScopedComposerContextId("file", "draft"),
+    toKindScopedComposerContextId("file", "stashed"),
+  ]);
+  expect(releaseUpload).not.toHaveBeenCalled();
+});
+
+it("fills a reattach marker at capacity and releases only unused overflow uploads", async () => {
+  releaseUpload.mockClear();
+  const target = DraftId.make("stash-full");
+  const other = DraftId.make("stash-other-draft");
+  const sending = DraftId.make("stash-sending");
+  const sent = Promise.withResolvers<void>();
+  const drafts = useComposerDraftStore.getState();
+  using _cleanup = {
+    [Symbol.dispose]: () => {
+      sent.resolve();
+      drafts.clearComposerContent(target);
+      drafts.clearComposerContent(other);
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  drafts.addFiles(target, [{ ...logMetadata, type: "file", id: "marker", file: null }], {
+    appendReference: true,
+  });
+  drafts.addFiles(
+    target,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) =>
+      uploadedLog(`draft-${index}`),
+    ),
+    { allowDuplicates: true },
+  );
+  drafts.addFiles(other, [uploadedLog("other")]);
+  drafts.addFiles(sending, [uploadedLog("sending")]);
+  drafts.clearComposerContent(sending, { keepSavedUntil: sent.promise });
+  const promptRef = { current: drafts.getComposerDraft(target)!.prompt };
+  const shared = { id: "shared", attachmentId: "shared-upload" };
+  stashLogs("other-stash", [shared]);
+  stashLogs("logs", [
+    { id: "duplicate", attachmentId: "draft-0-upload" },
+    { id: "replacement", attachmentId: "replacement-upload" },
+    shared,
+    { id: "other", attachmentId: "other-upload" },
+    { id: "sending", attachmentId: "sending-upload" },
+    { id: "overflow", attachmentId: "overflow-upload" },
+  ]);
+  await using screen = await render(<RestoreHarness input={queuedEditInput(target, promptRef)} />);
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toHaveLength(1));
+  const restored = drafts.getComposerDraft(target)!;
+  expect(restored.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+  expect(restored.files[0]).toEqual(uploadedLog("replacement"));
+  expect(promptRef.current).toBe(restored.prompt);
+  // The original marker's chip and the stashed chip now point to the same file.
+  expect(collectComposerContextReferences(restored.prompt).map((chip) => chip.contextId)).toEqual([
+    toKindScopedComposerContextId("file", "replacement"),
+    toKindScopedComposerContextId("file", "replacement"),
+  ]);
+  expect(releaseUpload).toHaveBeenCalledExactlyOnceWith({
+    id: "overflow",
+    attachmentId: "overflow-upload",
+    environmentId: stashEnvironment,
+  });
 });
 
 it("leaves the composer draft alone on Mod+S while a file editor outside the composer has focus", async () => {
