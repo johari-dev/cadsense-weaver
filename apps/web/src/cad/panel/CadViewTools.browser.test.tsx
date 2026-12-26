@@ -649,7 +649,9 @@ it.each([
     await button("Merge 3 changes").click(REACH);
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(REACH);
 
-    // The draft can still be edited here, and what goes wrong is said beside the card.
+    // The draft can still be edited here, and what goes wrong is said beside the card. While the synced
+    // model still loads there is no such place, and it would be a notification.
+    await expect.element(button("Measure"), SLOW).toBeEnabled();
     app.cad.refuseSaves(true);
     await button("5 features").click(REACH);
     await card.getByRole("button", { name: /^Bolt holes/ }).click(REACH);

@@ -335,7 +335,7 @@ const seesLiveModel = async (page: Page) => {
   await page.waitForTimeout(300);
 };
 const seesNoModel = async (page: Page) => check("Models on screen", await pictures(page), []);
-/** Every text of the panel that matches, in any frame until it is asked. */
+/** Every text of the panel that matches, in any frame until all of them are asked for. */
 const watchWords = async (page: Page, words: RegExp) => {
   await page.evaluate((source) => {
     const seen = { words: new Set<string>(), isOver: false };
@@ -348,14 +348,23 @@ const watchWords = async (page: Page, words: RegExp) => {
     };
     look();
   }, words.source);
-  return () =>
-    page.evaluate(() => {
-      const { cadWords } = globalThis as unknown as {
-        cadWords: { words: Set<string>; isOver: boolean };
-      };
-      cadWords.isOver = true;
-      return [...cadWords.words];
-    });
+  return {
+    until: (word: string) =>
+      page.waitForFunction(
+        (word) =>
+          (globalThis as unknown as { cadWords: { words: Set<string> } }).cadWords.words.has(word),
+        word,
+        { timeout: 60_000 },
+      ),
+    all: () =>
+      page.evaluate(() => {
+        const { cadWords } = globalThis as unknown as {
+          cadWords: { words: Set<string>; isOver: boolean };
+        };
+        cadWords.isOver = true;
+        return [...cadWords.words];
+      }),
+  };
 };
 /** Counts, in every frame until it is asked, how often a model comes on screen where there was none. */
 const watchPictures = async (page: Page) => {
@@ -636,6 +645,64 @@ chapter("A part before the first message", async () => {
     await button("14 features").waitFor();
     await panel().getByRole("button", { name: "1 change" }).waitFor();
     return [check("The field was in a new thread", isNew, true)];
+  });
+});
+
+chapter("A link in a chat", async () => {
+  /** Into the message box, as one paste. The machine's own clipboard is not touched. */
+  const pasteInMessage = async (text: string) => {
+    const box = running.page.getByTestId("composer-editor");
+    await box.click();
+    await box.evaluate((element, pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      const event = { clipboardData, bubbles: true, cancelable: true };
+      element.dispatchEvent(new ClipboardEvent("paste", event));
+    }, text);
+  };
+  /** Above the message box, and not in the panel. */
+  const offer = (name: string) => running.page.getByRole("button", { name, exact: true });
+  const beside = () => offer("Open beside this chat");
+  const inProject = () => offer("Open in a new project");
+  await step("Pasted into an empty chat and sent at once, the agent has the part", async (page) => {
+    onshape.fake.clearInterference();
+    onshape.sitDown("ada");
+    removeBranches(onshape.fake);
+    await openThread("Before the link");
+    await page.evaluate(() => void (location.hash = "#/"));
+    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    await pasteInMessage(Onshape.PART_STUDIO_LINK);
+    await page.getByText("The link opens beside this chat").waitFor();
+    await page.keyboard.type(" Set #width to 93 mm");
+    await page.keyboard.press("Enter");
+    await until("the thread", () => page.evaluate(() => !location.hash.startsWith("#/draft/")));
+    await untilWidth(page, 93);
+    await agentSaid(page, "I set #width to 93 mm");
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+  });
+  await step("With a CAD, the chat offers only a new project, and keeps its own", async (page) => {
+    await pasteInMessage(Onshape.SHARED_LINK);
+    await inProject().waitFor();
+    const isOffered = await beside().count();
+    await inProject().click();
+    // The project of that document is there already, and gets another chat.
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await page.goBack();
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+    const message = await page.getByTestId("composer-editor").innerText();
+    await page.keyboard.press("Escape");
+    return [
+      check("Offers to open beside it", isOffered, 0),
+      check("The message", message.trim(), Onshape.SHARED_LINK),
+    ];
+  });
+  await step("A chat with messages opens it beside when asked to", async (page) => {
+    await showThread("Before the link");
+    await pasteInMessage(Onshape.SHARED_LINK);
+    await inProject().waitFor();
+    await beside().click();
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await inProject().waitFor({ state: "detached" });
   });
 });
 
@@ -2974,20 +3041,32 @@ chapter("One click into main", async () => {
     return [check("Main's width", onshape.mainSize("width") === 88, false)];
   });
   await step("It is in main, with one merge, and the branch is gone", async (page) => {
-    // Slow enough to see everything that is on screen only while Weaver goes on by itself.
+    // What is on screen only while Weaver goes on by itself: the check is one read, held until that is seen.
+    const checkSeen = Promise.withResolvers<void>();
+    onshape.fake.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.fake.interfere({
+          on: isListRead,
+          before: Effect.promise(() => checkSeen.promise),
+        }),
+      ),
+    });
     onshape.slowDown(400);
     const heard = await watchWords(
       page,
       /Merged, not checked yet|Check what happened|from before the merge|Delete the temporary branch|Checking your main workspace|Updating the panel/,
     );
     landing.resolve();
+    await heard.until("Checking your main workspace");
+    checkSeen.resolve();
     await isInMain();
     await sees("1 change");
     await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
     await button("Done").waitFor();
     onshape.slowDown(0);
     return [
-      check("What it said meanwhile", await heard(), [
+      check("What it said meanwhile", await heard.all(), [
         "Checking your main workspace",
         "Updating the panel",
       ]),

@@ -74,15 +74,14 @@ const identities = new WeakMap<object, number>();
 let lastIdentity = 0;
 /** A pick's fields. Values in it never change, so the same one is told by being the same object. */
 const contentOf = (query: FsMap) =>
-  query
-    .entries()
-    .map(([key, value]) => {
-      if (typeof value !== "object") return `${keyOf(key)}=${keyOf(value)}`;
+  JSON.stringify(
+    query.entries().map(([key, value]) => {
+      if (typeof value !== "object") return [keyOf(key), keyOf(value)];
       const identity = identities.get(value) ?? ++lastIdentity;
       identities.set(value, identity);
-      return `${keyOf(key)}#${identity}`;
-    })
-    .join("\n");
+      return [keyOf(key), identity];
+    }),
+  );
 
 function resolvePick(env: QueryEnv, query: FsMap): Entity[] {
   checkFields(env, query);

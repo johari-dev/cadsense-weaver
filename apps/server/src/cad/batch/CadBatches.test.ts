@@ -97,6 +97,7 @@ import {
   isTabsRead,
   isUpdate,
   makeFakeOnshape,
+  tableName,
   updateAnswer,
   valueOf,
   withParameter,
@@ -390,7 +391,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       variableTables: [],
       variableStudios: Object.entries(main.tables).map(([tab, rows]) => ({
         elementId: OnshapeElementId.make(tab),
-        name: "Sizes",
+        name: tableName(tab),
         variables: rows.map((row) => ({ ...row, value: "as Onshape worked it out" })),
       })),
       variableChanges: [],
@@ -613,6 +614,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
+        hasPart: () => Effect.die("unused"),
         sketchText: () => Effect.succeed(null),
         learnTabVersion: () => Effect.die("unused"),
         importPartStudio: ({ url, discardRevision }, only) =>
@@ -12558,7 +12560,8 @@ for (const [title, answer] of [
             on: isHistoryRead,
             answer: () => ({ status: 200, body: answer(onshape.branches()[0]!.history) }),
           });
-          // Then it asks again before the very next write.
+          // One that is late is asked again at once, any other before the very next write.
+          const isLate = title.startsWith("is from before");
           let writtenAtNext = 0;
           onshape.interfere({
             on: isHistoryRead,
@@ -12566,7 +12569,7 @@ for (const [title, answer] of [
           });
           if (!isTouched) {
             assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
-            assert.strictEqual(writtenAtNext, 41);
+            assert.strictEqual(writtenAtNext, isLate ? 40 : 41);
             // Once more right after, and at the end.
             return assert.lengthOf(onshape.calls.filter(isHistoryRead), 3);
           }
@@ -13641,10 +13644,11 @@ for (const [what, answer, isUnreadable] of [
   placing(`Onshape answers 200 to a hold and ${what}`, (world) =>
     Effect.gen(function* () {
       world.onshape.interfere({ on: isHold, answer: { status: 200, body: answer } });
+      runOutOfTime(world, (call) => isHistoryRead(call) && world.onshape.calls.some(isHold));
       yield* world.place(heldTo(motor));
       const { state } = yield* applyAndSettle(world);
       assert.notStrictEqual(state._tag, "ready-to-merge");
-      if (isUnreadable === false) assert.strictEqual(stopReason(state), "branch-changed");
+      if (isUnreadable === false) assert.strictEqual(stopReason(state), "not-confirmed");
       assert.deepEqual(groupsInMain(world), []);
     }),
   );
@@ -14318,3 +14322,470 @@ for (const isAgain of [false, true])
         assert.isTrue(isVersionRead(last) && last.path.includes(onshape.mainId), last.path);
       }),
   );
+
+// Onshape answers a write before it shows it, and changes features by itself. G1 to G9 are in the lane's list for
+// sends that stopped with nobody else there.
+
+/** Comes from another tab of the same document. Onshape writes the version of that tab beside it. */
+const derived = feature("Derived", "importDerived", "Derived 1", [
+  {
+    btType: "BTMParameterReferencePartStudio-3302",
+    parameterId: "partStudio",
+    namespace: `e${"9".repeat(24)}::m${"1".repeat(24)}`,
+  },
+]);
+/** As large as the one it happened with, and made up. */
+const bigPart = [derived, ...plate, ...row(191, "Old")];
+const bigScenario = (
+  title: string,
+  run: (world: World) => Effect.Effect<void, unknown, Scope.Scope>,
+) =>
+  scenario(title, run, bigPart, (onshape) => {
+    withSizes(onshape);
+    for (let at = 0; at < 9; at += 1) onshape.forceState(`Old ${at}`, "INFO");
+  });
+const derivedFrom = (features: ReadonlyArray<OnshapeFeature>) =>
+  JSON.stringify(features.find(({ featureId }) => featureId === "Derived")?.parameters);
+const failureOf = ({ state }: CadBatch) =>
+  state._tag === "failed" && state.failure._tag === "stopped" ? state.failure : null;
+/** The time that Weaver gives Onshape is over at its next look of this kind. */
+const runOutOfTime = ({ onshape, passTime }: World, on: (call: OnshapeCall) => boolean) => {
+  let looks = 0;
+  onshape.interfere({
+    on: (call) => on(call) && ++looks === 2,
+    before: Effect.sync(() => passTime(21_000)),
+  });
+};
+const onBranch =
+  (world: World, is: (call: OnshapeCall) => boolean) =>
+  (call: OnshapeCall): boolean =>
+    is(call) && !call.path.includes(world.onshape.mainId);
+
+const lateReads = [
+  ["nothing", () => false, 0],
+  ["the history", isHistoryRead, 1],
+  ["the history, twice", isHistoryRead, 2],
+  ["the version", isVersionRead, 2],
+  ["the features", isListRead, 1],
+  ["the table", isTableRead, 1],
+  ["everything", () => true, 2],
+] as const;
+for (const [what, on, times] of lateReads)
+  bigScenario(`G1 G2 G5 G8 one click merges a value in a large part, late: ${what}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const before = derivedFrom(onshape.main().studio.features);
+      onshape.answerLate(on, times);
+      world.changeVariable();
+      yield* world.sendAll;
+      const { state } = yield* world.rested;
+      assert.strictEqual(state._tag, "merged", describeState(state));
+      assert.isTrue("unchecked" in state && !state.unchecked, describeState(state));
+      yield* world.refreshed;
+      assert.lengthOf(onshape.branches(), 0);
+      assert.deepEqual(sizesIn(world), newSizes);
+      assert.notStrictEqual(derivedFrom(onshape.main().studio.features), before);
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+    }),
+  );
+
+for (const on of [isHistoryRead, isVersionRead, isListRead] as const)
+  bigScenario(`G1 values and features, one after the other, late: ${on.name}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.editTable(onshape.mainId, OUTER, () => sizes.slice(0, 1));
+      world.sync();
+      onshape.answerLate(on, 1);
+      world.changeVariable();
+      world.changeVariable("width", "60 mm", OUTER);
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.sendAll;
+      const { state } = yield* world.rested;
+      assert.strictEqual(state._tag, "merged", describeState(state));
+      assert.lengthOf(onshape.calls.filter(isTableWrite), 2);
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 1);
+    }),
+  );
+
+placing("G1 names and placed parts whose entries come late are merged", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.answerLate(isHistoryRead, 2);
+    world.change(addBrace);
+    world.look(named);
+    yield* world.place(placedAt("Tower brace", ofDraft, 0.4));
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.strictEqual(state._tag, "merged", describeState(state));
+    assert.lengthOf(world.robotInMain(), untouched.length + 1);
+  }),
+);
+
+for (const [what, is] of [
+  ["history", isHistoryRead],
+  ["version", isVersionRead],
+  ["features", isListRead],
+] as const)
+  bigScenario(
+    `G3 a write that never shows in the ${what} is not called an edit, and goes out once`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        const on = onBranch(world, is);
+        onshape.answerLate(on, Number.POSITIVE_INFINITY);
+        // The first look can still be from before any write.
+        const isLate = (call: OnshapeCall) => on(call) && onshape.calls.some(isTableWrite);
+        runOutOfTime(world, isLate);
+        world.changeVariable();
+        yield* world.sendAll;
+        const first = yield* world.rested;
+        assert.strictEqual(failureOf(first)?.reason, "not-confirmed", describeState(first.state));
+        assert.isFalse(onshape.calls.some(isMerge));
+        onshape.answerLate(() => false, 0);
+        yield* world.sendAll;
+        const { state } = yield* world.rested;
+        assert.strictEqual(state._tag, "merged", describeState(state));
+        const written = onshape.calls.filter(isTableWrite).map(({ path }) => path);
+        assert.lengthOf(written, 2);
+        assert.lengthOf(new Set(written), 2, "both went to the same branch");
+      }),
+  );
+
+/** Somebody works on the only branch. */
+const theyWork = ({ onshape }: World, act: (branch: OnshapeWorkspaceId) => void) =>
+  Effect.sync(() => act(onshape.branches()[0]!.id));
+const theirRow = { name: "gap", type: "LENGTH", expression: "2 mm", description: "Theirs" };
+const theirWork = {
+  "in this tab":
+    ({ onshape }: World) =>
+    (branch: OnshapeWorkspaceId) =>
+      onshape.edit(branch, "a thicker boss", setValue("Boss", "depth", "9 mm")),
+  "in the same table":
+    ({ onshape }: World) =>
+    (branch: OnshapeWorkspaceId) =>
+      onshape.editTable(branch, SIZES, (rows) => [...rows, theirRow]),
+  "in another tab": ({ onshape }: World) => onshape.editElsewhere,
+} as const;
+for (const [where, work] of Object.entries(theirWork))
+  for (const when of ["before", "after"] as const)
+    for (const [late, on] of [
+      ["at once", () => false],
+      ["late", isHistoryRead],
+      ["with everything late", () => true],
+    ] as const)
+      bigScenario(`G4 somebody writes ${where} right ${when} the send, shown ${late}`, (world) =>
+        Effect.gen(function* () {
+          const { onshape } = world;
+          onshape.answerLate(on, 1);
+          onshape.interfere({ on: isTableWrite, [when]: theyWork(world, work(world)) });
+          world.changeVariable();
+          yield* world.sendAll;
+          const batch = yield* world.rested;
+          assert.strictEqual(
+            failureOf(batch)?.reason,
+            "branch-changed",
+            describeState(batch.state),
+          );
+          assert.isFalse(onshape.calls.some(isMerge));
+        }),
+      );
+
+for (const hasHistory of [true, false])
+  tableScenario(
+    `G6 an edit of a feature that was not sent stops it ${hasHistory ? "with" : "without"} the history`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.changeVariable();
+        if (!hasHistory) {
+          const isLast = (call: OnshapeCall) =>
+            isHistoryRead(call) && onshape.calls.some(onBranch(world, isListRead));
+          const answer = { status: 200, body: onshape.main().history };
+          onshape.interfere({ on: isLast, answer });
+          const before = Effect.sync(() => world.passTime(21_000));
+          onshape.interfere({ on: isLast, before, answer });
+        }
+        onshape.interfere({
+          on: onBranch(world, isListRead),
+          before: theyWork(world, theirWork["in this tab"](world)),
+        });
+        yield* world.sendAll;
+        const batch = yield* world.rested;
+        const failure = failureOf(batch);
+        assert.strictEqual(failure?.reason, "branch-changed", describeState(batch.state));
+        assert.strictEqual(failure?.mismatch?.featureId, "Boss");
+        assert.isFalse(onshape.calls.some(isMerge));
+      }),
+  );
+
+bigScenario("G7 a derived part that comes out differently is for the user to decide", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.changeVariable();
+    world.comparing.check = differsAt("Derived");
+    yield* world.sendAll;
+    const { state } = yield* waits(world, "ready-to-merge", "shape-differs");
+    assert.deepEqual(state._tag === "ready-to-merge" && state.shape, differsAt("Derived"));
+    assert.lengthOf(world.comparing.asked, 1);
+    assert.notStrictEqual(
+      derivedFrom(onshape.branches()[0]!.studio.features),
+      derivedFrom(onshape.main().studio.features),
+    );
+  }),
+);
+
+tableScenario("G2 another Part Studio that breaks is found when its answer comes late", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addStudio(breaksSide);
+    onshape.answerLate(isListOf(SIDE), 1);
+    world.changeVariable();
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.strictEqual(state._tag === "failed" && state.failure._tag, "other-part-studio");
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
+bigScenario("G9 a user who stops it while Weaver waits for Onshape is heard", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const waiting = yield* Deferred.make<void>();
+    const goOn = yield* Deferred.make<void>();
+    onshape.answerLate(isHistoryRead, 2);
+    let looks = 0;
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && ++looks === 2,
+      before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(goOn))),
+    });
+    world.changeVariable();
+    yield* world.sendAll;
+    yield* Deferred.await(waiting);
+    yield* world.stopSend;
+    yield* Deferred.succeed(goOn, undefined);
+    yield* waits(world, "ready-to-merge");
+  }),
+);
+
+bigScenario(
+  "G5 a derived part is not named as overwritten when somebody else saves a value",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      onshape.interfere({
+        on: isMerge,
+        before: Effect.sync(() => onshape.editTable(onshape.mainId, OUTER, () => [theirRow])),
+      });
+      yield* world.sendAll;
+      const { state } = yield* world.rested;
+      assert.isTrue(state._tag.startsWith("merged"), describeState(state));
+      assert.notInclude(overwrittenOf(state) ?? [], "Derived 1");
+    }),
+);
+
+bigScenario(
+  "G5 work in the tab of a derived part stops it when the history is cut short",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      onshape.interfere({
+        on: isUpdate,
+        // It has a new version then, and only the feature that names it says so.
+        before: theyWork(world, (branch) =>
+          onshape.edit(branch, "the part it comes from", (features) =>
+            features.map((one) =>
+              one.featureId === "Derived"
+                ? withParameter(one, "partStudio", {
+                    namespace: `e${"9".repeat(24)}::m${"2".repeat(24)}`,
+                  })
+                : one,
+            ),
+          ),
+        ),
+      });
+      onshape.interfere({
+        on: (call) => isHistoryRead(call) && onshape.calls.some(isUpdate),
+        answer: () => ({ status: 200, body: onshape.branches()[0]!.history.slice(0, 1) }),
+      });
+      yield* world.sendAll;
+      const batch = yield* world.rested;
+      const failure = failureOf(batch);
+      assert.strictEqual(failure?.reason, "branch-changed", describeState(batch.state));
+      assert.strictEqual(failure?.mismatch?.featureId, "Derived");
+    }),
+);
+
+bigScenario("G3 a value goes out once when the second look at the history fails", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.answerLate(isHistoryRead, 1);
+    let looks = 0;
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && ++looks === 2,
+      fail: new OnshapeUnavailableError({ maybeSent: false }),
+    });
+    world.changeVariable();
+    yield* world.sendAll;
+    const first = yield* world.rested;
+    assert.strictEqual(
+      first.state._tag === "failed" && first.state.failure._tag,
+      "onshape",
+      describeState(first.state),
+    );
+    // Onshape still says that nothing has been written there.
+    const old = onshape.branches()[0]!;
+    onshape.interfere({
+      on: (call) => isVersionRead(call) && call.path.includes(old.id),
+      answer: { status: 200, body: { microversion: onshape.main().microversion } },
+    });
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.strictEqual(state._tag, "merged", describeState(state));
+    const written = onshape.calls.filter(isTableWrite).map(({ path }) => path);
+    assert.lengthOf(written, 2);
+    assert.lengthOf(new Set(written), 2, "both went to the same branch");
+  }),
+);
+
+tableScenario("G2 one of two tables that comes late alone is asked for again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.editTable(onshape.mainId, OUTER, () => sizes.slice(0, 1));
+    world.sync();
+    world.changeVariable();
+    world.changeVariable("width", "60 mm", OUTER);
+    const variables = sizes.slice(0, 1).map((row) => ({ ...row, value: "worked out" }));
+    onshape.interfere({
+      on: (call) =>
+        isTableRead(call) &&
+        call.path.includes(`/e/${OUTER}/`) &&
+        onshape.calls.filter(isTableWrite).length === 2,
+      answer: { status: 200, body: [{ variableStudioReference: null, variables }] },
+    });
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.strictEqual(state._tag, "merged", describeState(state));
+  }),
+);
+
+bigScenario("G4 their entry is not taken for ours while ours is late", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.interfere({
+      on: isTableWrite,
+      before: theyWork(world, theirWork["in this tab"](world)),
+    });
+    // Everything but the table shows their edit and nothing of ours, up to the merge.
+    const isLate = onBranch(world, (call) => !isTableRead(call));
+    onshape.answerLate(isLate, Number.POSITIVE_INFINITY);
+    runOutOfTime(world, (call) => isHistoryRead(call) && onshape.calls.some(isTableWrite));
+    world.changeVariable();
+    yield* world.sendAll;
+    const batch = yield* world.rested;
+    assert.strictEqual(failureOf(batch)?.reason, "branch-changed", describeState(batch.state));
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
+for (const lose of ["request", "answer"] as const)
+  bigScenario(`G3 a value whose ${lose} is lost goes to no branch twice`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.interfere({ on: isTableWrite, lose });
+      world.changeVariable();
+      yield* world.sendAll;
+      assert.strictEqual((yield* world.rested).state._tag, "interrupted");
+      const old = onshape.branches()[0]!;
+      onshape.interfere({
+        on: (call) => isVersionRead(call) && call.path.includes(old.id),
+        answer: { status: 200, body: { microversion: onshape.main().microversion } },
+      });
+      yield* world.sendAll;
+      const { state } = yield* world.rested;
+      assert.strictEqual(state._tag, "merged", describeState(state));
+      const written = onshape.calls.filter(isTableWrite).map(({ path }) => path);
+      assert.lengthOf(new Set(written), written.length, "both went to the same branch");
+    }),
+  );
+
+bigScenario("G5 a look at the history that fails is no edit by somebody", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && onshape.calls.some(onBranch(world, isListRead)),
+      fail: new OnshapeUnavailableError({ maybeSent: false }),
+    });
+    world.changeVariable();
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.strictEqual(state._tag === "failed" && state.failure._tag, "onshape");
+    yield* world.sendAll;
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+    assert.lengthOf(onshape.calls.filter(isTableWrite), 1);
+  }),
+);
+
+scenario("G4 work in another tab keeps the bar where it is after a cut off", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.interfere({ on: isAdd, before: theyWork(world, onshape.editElsewhere) });
+    yield* refuseLastMove(world);
+    const moved = onshape.calls.filter(isBarMove).length;
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.strictEqual(stopReason(state), "branch-changed", describeState(state));
+    assert.lengthOf(onshape.calls.filter(isBarMove), moved);
+  }),
+);
+
+bigScenario("G5 a table that was renamed since the last sync is sent, and at once", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.renameTable(SIZES, "Measures");
+    world.changeVariable();
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.strictEqual(state._tag, "merged", describeState(state));
+    assert.lengthOf(onshape.calls.filter(isHistoryRead), 2);
+  }),
+);
+
+bigScenario("G5 a history that cannot be read is no edit by somebody", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && onshape.calls.some(onBranch(world, isListRead)),
+      answer: { status: 500, body: { message: "Try later." } },
+    });
+    world.changeVariable();
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.notStrictEqual(stopReason(state), "branch-changed", describeState(state));
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
+bigScenario("G4 a table that they wrote to right before goes into main as it was sent", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const work = theyWork(world, theirWork["in the same table"](world));
+    onshape.interfere({ on: isTableWrite, before: work });
+    // Everything but the table shows their write and never ours, which has replaced it.
+    const isLate = onBranch(world, (call) => !isTableRead(call));
+    onshape.answerLate(isLate, Number.POSITIVE_INFINITY);
+    world.changeVariable();
+    yield* world.sendAll;
+    const { state } = yield* world.rested;
+    assert.deepEqual(sizesIn(world), newSizes);
+    const withoutTheirs = onshape
+      .main()
+      .studio.features.filter(({ featureId }) => featureId !== "Derived");
+    assert.isTrue(sameFeatureJson(withoutTheirs, bigPart.slice(1)));
+    // It says that this was not what it had checked.
+    assert.isTrue("unchecked" in state && state.unchecked, describeState(state));
+  }),
+);

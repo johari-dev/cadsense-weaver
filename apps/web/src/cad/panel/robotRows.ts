@@ -98,19 +98,30 @@ export function robotRows(
   return rowsOf(treeFor(pieces), 0, wanted === "");
 }
 
+/** The names in each group that differ only in their numbers. Kept like the trees, because a list asks for hundreds. */
+const names = new WeakMap<ReadonlyArray<CadAssemblyPiece>, ReadonlyMap<string, Set<string>>>();
+const namesFor = (pieces: ReadonlyArray<CadAssemblyPiece>) => {
+  const known = names.get(pieces);
+  if (known !== undefined) return known;
+  const found = new Map<string, Set<string>>();
+  for (const { name, path } of pieces) {
+    const key = `${pieceId(path.slice(0, -1))} ${withoutNumber(name)}`;
+    const same = found.get(key);
+    if (same) same.add(name);
+    else found.set(key, new Set([name]));
+  }
+  names.set(pieces, found);
+  return found;
+};
+
 /** A piece's name as in the list, which has its number only among others of that name. */
 export const nameAmong = (
   pieces: ReadonlyArray<CadAssemblyPiece>,
   { name, path }: CadAssemblyPiece,
 ) => {
   const short = withoutNumber(name);
-  const around = pieceId(path.slice(0, -1));
-  const isAlone = pieces.every(
-    (other) =>
-      withoutNumber(other.name) !== short ||
-      other.name === name ||
-      pieceId(other.path.slice(0, -1)) !== around,
-  );
+  const others = namesFor(pieces).get(`${pieceId(path.slice(0, -1))} ${short}`);
+  const isAlone = others === undefined || [...others].every((other) => other === name);
   return isAlone ? short : name;
 };
 

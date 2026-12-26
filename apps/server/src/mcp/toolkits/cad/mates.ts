@@ -23,7 +23,7 @@ import {
   type Mate,
   mateId,
   namedBy,
-} from "../../../cad/mates/holds.ts";
+} from "@t3tools/shared/cadHolds";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
@@ -216,6 +216,8 @@ const linesOf = (
   const mateById = new Map(mates.features.map((feature) => [mateId(feature), feature]));
   const isActive = new Set(holds.active);
   const isFixed = new Set(mates.fixed.map(pieceId));
+  const isAway = (path: ReadonlyArray<string>) =>
+    around(path).some((id) => ["suppressed", "lost"].includes(byId.get(id)?.state ?? ""));
   const nameOf = (path: ReadonlyArray<string>) => {
     const id = pieceId(path);
     const piece = byId.get(id);
@@ -249,8 +251,11 @@ const linesOf = (
           ...(isStiff ? ["but both sides are fastened or grouped together as well"] : []),
         ];
       }
-      case "group":
-        return [`keeps together ${feature.members.length}: ${listOf(feature.members)}`];
+      case "group": {
+        // Not those that are off, or whose part is gone.
+        const members = feature.members.filter((path) => !isAway(path));
+        return [`keeps together ${members.length}: ${listOf(members)}`];
+      }
       case "relation":
         return [
           `${feature.kind} relation of ${feature.mates
@@ -286,7 +291,9 @@ const linesOf = (
     return [
       `${quotedName(name)} ${wordsOf(feature).join("; ")}`,
       ...statesOf(feature),
-      ...(isResting ? ["at rest, because one of its pieces is switched off"] : []),
+      ...(isResting
+        ? ["at rest, because one of its pieces is switched off or its part is gone"]
+        : []),
       ...(owner.length > 0 ? [`in ${nameOf(owner)}`] : []),
       `id ${mateId(feature)}`,
     ].join("; ");

@@ -79,7 +79,7 @@ const MAX_NAME = 100;
 export const nameOf = (name: string) =>
   [...name.replace(/[\s\p{Cc}]+/gu, " ").trim()].slice(0, MAX_NAME).join("").trim() || null;
 
-/** Each field for itself, because nobody has seen this answer yet, and any of them can do without the others. */
+/** Each field for itself, because any of them can do without the others. */
 const About = Schema.Struct({
   name: Schema.optionalKey(Schema.Unknown),
   defaultWorkspace: Schema.optionalKey(Schema.Unknown),

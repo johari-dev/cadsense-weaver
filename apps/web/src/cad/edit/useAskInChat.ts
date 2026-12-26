@@ -1,10 +1,11 @@
 import type { CadContextRecord, ScopedThreadRef } from "@t3tools/contracts";
+import { useContext } from "react";
 import { useGT } from "gt-react";
 
 import { toastManager } from "~/components/ui/toast";
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { useComposerHandleContext } from "~/composerHandleContext";
-import { useRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
+import { CadCoversChat } from "~/hooks/usePreviewPanelInlineSize";
 import { useRightPanelStore } from "~/rightPanelStore";
 
 /**
@@ -14,7 +15,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 export function useWriteInChat(threadRef: ScopedThreadRef) {
   const composerRef = useComposerHandleContext();
   /** In a narrow window the panel lies over the chat. */
-  const coversChat = useRightPanelSheetLayout();
+  const coversChat = useContext(CadCoversChat);
   const gt = useGT();
   if (composerRef === null) return null;
   return (write: (composer: ChatComposerHandle) => boolean) => {
