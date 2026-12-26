@@ -613,6 +613,13 @@ export interface TimelineEntriesProjection {
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
 ): TimelineEntry[] {
+  return projectTimelineEntries(input);
+}
+
+function projectTimelineEntries(
+  input: TimelineEntriesInput,
+  workByRow?: ReadonlyMap<OrchestrationV2ProjectedTurnItem, WorkLogEntry>,
+): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
   const waitingSteers: TimelineEntry[] = [];
@@ -671,7 +678,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "work",
         createdAt,
-        entry: {
+        entry: workByRow?.get(row) ?? {
           id: item.id,
           createdAt,
           runId: item.runId,
@@ -803,7 +810,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       id: item.id,
       kind: "work",
       createdAt,
-      entry: projectedWorkEntry(row, input.resolve ?? mSource, input.locale),
+      entry: workByRow?.get(row) ?? projectedWorkEntry(row, input.resolve ?? mSource, input.locale),
       ...attemptMetadata,
     });
 
@@ -1051,7 +1058,6 @@ function reuseTimelineEntries(
     !shallow(input.attempts, before.attempts) ||
     !shallow(input.nodes, before.nodes) ||
     !samePlanStatuses(input.plans, before.plans) ||
-    input.resolve !== before.resolve ||
     // A run ending changes which steers count as unread without changing their items.
     !sameUnreadSteers(input.unreadSteers, before.unreadSteers)
   ) {
@@ -1159,10 +1165,24 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection | null = null,
 ): TimelineEntriesProjection {
-  const reused = previous === null ? null : reuseTimelineEntries(input, previous);
-  if (reused !== null) return { input, entries: reused };
-  const entries = deriveTimelineEntriesFromVisibleTurnItems(input);
-  if (previous === null || !shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
+  if (previous === null)
+    return { input, entries: deriveTimelineEntriesFromVisibleTurnItems(input) };
+
+  let workByRow: Map<OrchestrationV2ProjectedTurnItem, WorkLogEntry> | undefined;
+  if (input.resolve === previous.input.resolve && input.locale === previous.input.locale) {
+    const reused = reuseTimelineEntries(input, previous);
+    if (reused !== null) return { input, entries: reused };
+
+    // Work depends on the exact row and localization. Rebuild its wrapper for fresh attempt metadata.
+    workByRow = new Map();
+    for (const entry of previous.entries) {
+      if (entry.kind === "work" && entry.entry.projectedItem !== undefined) {
+        workByRow.set(entry.entry.projectedItem, entry.entry);
+      }
+    }
+  }
+  const entries = projectTimelineEntries(input, workByRow);
+  if (!shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
     return { input, entries };
   }
   const previousMessages = new Map(
