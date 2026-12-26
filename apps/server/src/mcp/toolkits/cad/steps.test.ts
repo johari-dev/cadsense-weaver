@@ -541,6 +541,73 @@ describe("the shape that comes out", async () => {
       expect(edits(step, broken, new Map())).toHaveLength(1);
   });
 
+  /** A size as a person sets it in the panel. */
+  const inPanel = (
+    features: ReadonlyArray<OnshapeFeature>,
+    of: string,
+    parameterId: string,
+    expression: string,
+  ) => {
+    const withSize = (holder: JsonObject) => ({
+      ...holder,
+      parameters: list(holder.parameters).map((one) =>
+        one.parameterId === parameterId ? { ...one, expression } : one,
+      ),
+    });
+    return features.map((one) =>
+      one.featureId === of
+        ? decode(withSize(one))
+        : decode({
+            ...one,
+            ...(one.constraints !== undefined && {
+              constraints: list(one.constraints).map((held) =>
+                held.entityId === of ? withSize(held) : held,
+              ),
+            }),
+          }),
+    );
+  };
+
+  it("mends an outline that had no size, once it has one again", () => {
+    const steps = (w: number) =>
+      `#w = ${w}\nsketch s on Top\n  slot g #w,0 10,0 w 2\nextrude p s 5`;
+    const broken = inPanel(after(steps(20)), "var_w", "lengthValue", "10 mm");
+    expect(solid(after("#w = 5", broken))).toEqual(solid(after(steps(5))));
+  });
+
+  it("still knows a pattern in which somebody changed one circle", () => {
+    const steps = "#k = 10\nsketch s on Top\n  circle c #k,0 d 4 x4 around 0,0\nextrude p s 5";
+    const changed = inPanel(after(steps), "c.diameter2", "length", "6 mm");
+    expect(refusal("#k = 0", changed, new Map())).toContain(
+      "all circles of c would be in one place",
+    );
+    expect(refusal("set s c.diameter 5", changed, new Map())).toContain("Draw it anew instead");
+    expect(solid(after("#k = 20", changed))[0]).toBe(solid(changed)[0]);
+  });
+
+  it("puts a variable that is written again ahead of what still uses it", () => {
+    const steps = "#w = 10\n#h = #w / 2\nsketch s on Top\n  rect r 0,0 #h x 20\nextrude p s 5";
+    expect(solid(after(`${steps}\ndelete var_w\n#w = 20`))[0]).toBe(1000);
+    expect(refusal(`${steps}\n#q = 1\ndelete var_w\n#w = #q`, [], new Map())).toContain(
+      "#w uses something that comes after var_h, which uses #w",
+    );
+  });
+
+  it("looks at what an outline is also while it has no size", () => {
+    const before = after("#w = 4\nsketch s on Top\n  circle c 10,5 d #w");
+    const guide = before.map((one) =>
+      one.featureType === "newSketch"
+        ? decode({
+            ...one,
+            entities: list(one.entities).map((each) => ({ ...each, isConstruction: true })),
+          })
+        : one,
+    );
+    expect(refusal("#w = 0\nset s c.diameter 6", guide, new Map())).toContain(
+      "not as a step draws it",
+    );
+  });
+
   it("follows a variable that is deleted and written again", () => {
     const before = after("#w = 10\nsketch s on Top\n  slot g #w,0 6,0 w 2\nextrude p s 5");
     const now = after("#w = 3\nsketch s on Top\n  slot g #w,0 6,0 w 2\nextrude p s 5");
