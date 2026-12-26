@@ -5,8 +5,10 @@ import {
   type CadDraft,
   type CadLocalResult,
   type CadPartStudioRef,
+  type OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import {
   sanitizeComposerContextLabel,
@@ -105,10 +107,15 @@ const spotOnSynced = (
   };
 };
 
+const labelled = (feature: OnshapeFeature) => ({
+  featureId: feature.featureId,
+  name: sanitizeComposerContextLabel(shownName(feature), "cad"),
+});
+
 /** The draft's own names of features, in its order. Those that have left it are not among them. */
 const namedInDraft = ({ workingFeatures }: CadDraft, ids: ReadonlyArray<string>) =>
-  workingFeatures.flatMap(({ featureId, name }) =>
-    ids.includes(featureId) ? [{ featureId, name: sanitizeComposerContextLabel(name, "cad") }] : [],
+  workingFeatures.flatMap((feature) =>
+    ids.includes(feature.featureId) ? [labelled(feature)] : [],
   );
 
 /** On this computer's own rebuild, a face is told by the features that made it. */
@@ -151,10 +158,7 @@ export function cadContextRecord(
   const features =
     local === null
       ? [
-          ...known.map(({ featureId, name }) => ({
-            featureId,
-            name: sanitizeComposerContextLabel(name, "cad"),
-          })),
+          ...known.map(labelled),
           ...[...wanted].map((id) => ({
             featureId: OnshapeFeatureId.make(id),
             name: sanitizeComposerContextLabel(id, "cad"),

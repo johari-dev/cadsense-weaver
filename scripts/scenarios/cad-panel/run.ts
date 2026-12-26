@@ -21,6 +21,7 @@ import {
   type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -847,8 +848,9 @@ const editDraft = async (
     }),
   );
 };
+/** By the name that people read. The draft has it in Onshape's own form. */
 const featureNamed = ({ workingFeatures }: CadDraft, name: string) =>
-  workingFeatures.find((feature) => feature.name === name)!;
+  workingFeatures.find((feature) => shownName(feature) === name)!;
 const addFillet = (after: string) => (draft: CadDraft) =>
   ({
     _tag: "add-feature",
