@@ -185,8 +185,10 @@ const readRobot = Effect.fn("readRobot")(
       .status({ threadId })
       .pipe(Stream.runHead, Effect.map(Option.flatMap(Option.fromNullishOr)));
     const isAnyDrawn = Option.exists(yield* readStatus, ({ robot }) => !!robot?.placed.length);
-    // Drawing the draft's own ones waits for the same rebuild.
-    const canDraw = !isRebuilding || placing.parts.every(({ part }) => part._tag !== "draft");
+    // Drawing the draft's own ones waits for the same rebuild, and all of it for a robot that is being read.
+    const canDraw =
+      !ofRobot?.isBeingRead &&
+      (!isRebuilding || placing.parts.every(({ part }) => part._tag !== "draft"));
     // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
     if (canDraw && (placing.parts.length > 0 || isAnyDrawn)) yield* drawing.draw({ threadId });
     const status = yield* readStatus;
@@ -195,7 +197,7 @@ const readRobot = Effect.fn("readRobot")(
     // about the open part.
     if (Option.isNone(status) || status.value.revision !== revision || revision !== asked.revision)
       return yield* invalid("The robot was synced just now. Try again.");
-    const older = ofPart === null ? ofRobot : [...ofRobot, ofPart.words];
+    const older = [ofRobot, ofPart].flatMap((lag) => lag?.words ?? []);
     const robot: Robot = { assembly, status: status.value, placing, isRebuilding, older };
     return { ...robot, made: Option.getOrNull(made) };
   },

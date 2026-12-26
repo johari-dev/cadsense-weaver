@@ -84,6 +84,8 @@ const makeOnshape = () => {
     saysVersions: true,
     calls: [] as Array<OnshapeCall>,
     before: (_path: string): Effect.Effect<void> => Effect.void,
+    /** Once Onshape has looked, and before its answer is here. */
+    after: (_path: string): Effect.Effect<void> => Effect.void,
     fails: (_path: string): OnshapeError | null => null,
     /** Somebody saves, and only these tabs change. */
     save: (...tabs: ReadonlyArray<string>) => {
@@ -181,6 +183,7 @@ const makeOnshape = () => {
         const error = onshape.fails(path);
         if (error) return yield* error;
         const found = answer(path);
+        yield* onshape.after(path);
         const headers = { "x-api-version": "v17" };
         return found === null
           ? { status: 400, headers, body: {} }
@@ -877,12 +880,10 @@ scenario("H the robot follows a part that was merged, and reads only that one ag
     assert.isNull(yield* together.robotLag({ threadId }));
     assert.strictEqual(yield* world.robotShows, onshape.now);
     assert.notProperty(yield* world.robotStatus, "isOlderThanPart");
-    assert.include(world.askedOf(PLATE), "gltf");
-    // The other tab is only looked into, once, for whether its version can be trusted.
-    assert.notInclude(
-      onshape.calls.filter(({ path }) => path.includes(ARM)).map(({ path }) => path.slice(-5)),
-      "/gltf",
-    );
+    const shapesOf = (tab: string) =>
+      onshape.calls.filter(({ path }) => path.includes(`/e/${tab}/gltf`));
+    assert.isNotEmpty(shapesOf(PLATE));
+    assert.isEmpty(shapesOf(ARM));
   }),
 );
 
@@ -917,6 +918,76 @@ scenario("H a robot that cannot be read stays, and says that it is older", (worl
     assert.notProperty(yield* world.status, "isOlderThanRobot");
     onshape.fails = () => null;
     assert.isNull(yield* together.robotLag({ threadId }));
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+  }),
+);
+
+scenario("H the failure is told too when only a shape from another tab can have changed", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    onshape.more = { featureType: "importDerived" };
+    yield* world.open(PLATE);
+    yield* world.openRobot;
+    assert.isNull(yield* together.robotLag({ threadId }));
+    yield* TestClock.adjust("1 minute");
+    onshape.save(ARM);
+    onshape.fails = (path) =>
+      path.startsWith("/assemblies/") ? new OnshapeUnavailableError({ maybeSent: false }) : null;
+    yield* together.syncPart({ threadId });
+    assert.strictEqual(yield* together.robotLag({ threadId }), "not-read");
+    assert.strictEqual((yield* world.robotStatus)?.isOlderThanPart, true);
+  }),
+);
+
+scenario(
+  "H a part that is synced and edited before an older robot arrives is the newer one",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let isFirst = true;
+      onshape.after = (path) => {
+        if (!path.startsWith("/assemblies/") || !isFirst) return Effect.void;
+        isFirst = false;
+        return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)));
+      };
+      const syncing = yield* Effect.forkChild(together.syncRobot({ threadId }));
+      yield* Deferred.await(reached);
+      yield* TestClock.adjust("1 second");
+      onshape.heels[PLATE] = 77;
+      onshape.save(PLATE);
+      yield* world.mirror.sync({ threadId });
+      yield* world.edit(95);
+      const edited = yield* world.draft;
+      yield* TestClock.adjust("1 second");
+      yield* Deferred.succeed(released, undefined);
+      yield* Fiber.join(syncing);
+      assert.isNull(yield* together.partLag({ threadId }));
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.deepEqual(yield* world.draft, edited);
+    }),
+);
+
+scenario("H nothing is said when only the last of many reads brings them together", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    yield* TestClock.adjust("1 minute");
+    // Each of the first four reads finds something that the other one does not have yet.
+    let reads = 0;
+    onshape.before = (path) => {
+      const isNext =
+        reads % 2 === 0 ? path.startsWith("/assemblies/") : path.endsWith("/currentmicroversion");
+      if (!isNext || reads === 4) return Effect.void;
+      reads += 1;
+      return TestClock.adjust("1 second").pipe(
+        Effect.andThen(Effect.sync(() => onshape.save(PLATE))),
+      );
+    };
+    yield* together.syncPart({ threadId });
+    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.strictEqual(reads, 4);
     assert.strictEqual(yield* world.robotShows, onshape.now);
   }),
 );

@@ -15,7 +15,7 @@ const WORDS = {
 } satisfies Record<CadPartAndRobot.PartLag, string>;
 
 const OLDER_ROBOT =
-  "The robot is OLDER THAN THE OPEN PART: that part has changed in Onshape since the robot was synced, so here it still has its old shape.";
+  "The robot is OLDER THAN THE OPEN PART: that part was synced after the robot, so here it can still have its old shape.";
 const ROBOT_WORDS = {
   "not-read": `${OLDER_ROBOT} Weaver could not read the robot from Onshape just now. Tell the user to click Sync at the robot in the CAD panel.`,
   "being-read": `${OLDER_ROBOT} Weaver is reading the new state right now. Look again in a moment.`,
@@ -34,12 +34,12 @@ export const robotWith = Effect.fnUntraced(function* <A, E, R>(ask: Effect.Effec
   return { ...now, said: now.revision === before.revision ? said : yield* ask };
 });
 
-/** The same for an agent that reads the robot, as lines for its warnings. */
+/** The same for an agent that reads the robot. While it is being read, nothing else can be drawn on it. */
 export const robotLag = Effect.gen(function* () {
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   const together = yield* CadPartAndRobot.CadPartAndRobot;
   const lag = yield* together.robotLag({ threadId: thread.threadId });
-  return lag === null ? [] : [ROBOT_WORDS[lag]];
+  return lag === null ? null : { isBeingRead: lag === "being-read", words: ROBOT_WORDS[lag] };
 });
 
 /**

@@ -22,7 +22,9 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -159,6 +161,8 @@ const connect = Effect.fn("connect")(function* (
     readonly draft?: CadDraft;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
+    /** How long it takes to hear about the open part. */
+    readonly partLagTakes?: Duration.Input;
     /** Asking about it brings it up to date, once. */
     readonly isBroughtUpToDate?: boolean;
     /** Why it is older than the open part. */
@@ -174,6 +178,9 @@ const connect = Effect.fn("connect")(function* (
   let inFile: ReadonlyArray<CadPlacedId> = [];
   let list: CadPlacedParts.CadPlacedParts["Service"] | null = null;
   let robotRevision = 7;
+  const bringUpToDate = Effect.sync(() => {
+    if (world?.isBroughtUpToDate && robotRevision === 7) robotRevision += 1;
+  });
   const own = UNMOVED.with(12, 0.01);
   const asked: Array<{
     readonly modelId: string;
@@ -240,7 +247,9 @@ const connect = Effect.fn("connect")(function* (
                 }).pipe(
                   Effect.andThen(
                     Effect.flatMap(placed.read({ threadId }), ({ parts }) =>
-                      world?.isRebuilding?.() && parts.some(({ part }) => part._tag === "draft")
+                      // Drawing waits for a robot that is being read.
+                      world?.lag === "being-read" ||
+                      (world?.isRebuilding?.() && parts.some(({ part }) => part._tag === "draft"))
                         ? Effect.never
                         : Effect.void,
                     ),
@@ -265,12 +274,12 @@ const connect = Effect.fn("connect")(function* (
             syncRobot: () => Effect.die("An agent syncs nothing."),
             openPart: () => Effect.die("An agent opens nothing."),
             syncPart: () => Effect.die("An agent syncs nothing."),
-            partLag: () => Effect.succeed(world?.partLag ?? null),
-            robotLag: () =>
-              Effect.sync(() => {
-                if (world?.isBroughtUpToDate && robotRevision === 7) robotRevision += 1;
-                return world?.lag ?? null;
-              }),
+            partLag: () =>
+              Effect.sleep(world?.partLagTakes ?? 0).pipe(
+                Effect.andThen(bringUpToDate),
+                Effect.as(world?.partLag ?? null),
+              ),
+            robotLag: () => bringUpToDate.pipe(Effect.as(world?.lag ?? null)),
             partStatus: () => Stream.die("unused"),
             robotStatus: () => Stream.die("unused"),
           }),
@@ -864,11 +873,11 @@ live("T2 T3 T8 refuses to guess, and to touch what is in Onshape", () =>
 );
 
 /** Time passes faster until the call has its answer. */
-const passingTime = <A, E, R>(call: Effect.Effect<A, E, R>) =>
+const passingTime = <A, E, R>(call: Effect.Effect<A, E, R>, step: Duration.Input = "5 seconds") =>
   Effect.raceFirst(
     call,
     TestClock.withLive(Effect.sleep("20 millis")).pipe(
-      Effect.andThen(TestClock.adjust("5 seconds")),
+      Effect.andThen(TestClock.adjust(step)),
       Effect.forever,
     ),
   );
@@ -952,6 +961,35 @@ live("takes nothing from the open part when the robot is synced while that is re
     isSyncedMeanwhile = false;
     expect((yield* read()).structuredContent.placed.parts).toEqual([]);
     expect((yield* place(0, brace)).isError).toBe(false);
+  }),
+);
+
+live("shows the old picture, and says so, while the robot is being read", () =>
+  Effect.gen(function* () {
+    const world: { status: CadAssemblyStatus; lag?: CadPartAndRobot.RobotLag } = { status };
+    const { place, look } = yield* connect(world);
+    yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] });
+    expect((yield* look()).isError).toBe(false);
+    world.lag = "being-read";
+    const { isError, structuredContent } = yield* look();
+    expect(isError).toBe(false);
+    expect(structuredContent.notes[0]).toContain("The robot is OLDER THAN THE OPEN PART");
+  }),
+);
+
+live("a placement ends within a minute, however often it has to ask about the part", () =>
+  Effect.gen(function* () {
+    const { place } = yield* connect({
+      status,
+      bodies: ["Tower brace"],
+      isRebuilding: () => true,
+      isBroughtUpToDate: true,
+      partLagTakes: "15 seconds",
+    });
+    const brace = { action: "place", part: "Tower brace", at: [0, 0, 0] };
+    const { text } = yield* passingTime(place(0, brace), "250 millis");
+    expect(text).toContain("Your part is still being rebuilt");
+    expect(yield* Clock.currentTimeMillis).toBeLessThan(60_000);
   }),
 );
 

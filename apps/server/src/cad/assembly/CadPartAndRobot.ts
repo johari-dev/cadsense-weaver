@@ -2,7 +2,6 @@ import type {
   CadError,
   CadLocalError,
   CadPartStudioRef,
-  CadSyncInput,
   CadThreadInput,
   ThreadId,
 } from "@t3tools/contracts";
@@ -46,7 +45,7 @@ export class CadPartAndRobot extends Context.Service<
     readonly syncRobot: CadAssemblies.CadAssemblies["Service"]["sync"];
     /** As in `CadMirror`. Then goes on to bring the robot up to date, such as after a merge. */
     readonly openPart: CadMirror.CadMirror["Service"]["importPartStudio"];
-    readonly syncPart: (input: CadSyncInput) => Effect.Effect<void, CadError>;
+    readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
      * For an agent that is about to read or edit the part. Brings it up to date first if it is older than the
      * robot, waits a while for that, and says why it is older all the same. Null when it is not.
@@ -72,13 +71,12 @@ const make = Effect.gen(function* () {
 
   /**
    * Which of the two shows an older state of the open part, null when neither does, from what is on this
-   * computer. Not sure when the part has the same features and variables, and something in it is from another
-   * tab, which can have another shape by now.
+   * computer. `isTold` when that has to be said for as long as it stays so.
    */
   const compare = Effect.fnUntraced(function* (threadId: ThreadId): Effect.fn.Return<
     {
       readonly older: "part" | "robot";
-      readonly isSure: boolean;
+      readonly isTold: boolean;
       readonly studio: Omit<CadPartStudioRef, "microversionId">;
       readonly unknown: { readonly part: boolean; readonly robot: boolean };
     } | null,
@@ -102,13 +100,16 @@ const make = Effect.gen(function* () {
     if (!isOnIt || microversionId === robot.ref.microversionId) return null;
     const onRobot = robot.tabs.get(studio.elementId) ?? null;
     // Without one of the two either can be older, and then it says so rather than not.
-    const isSure = tabVersion === undefined || onRobot === null || tabVersion !== onRobot;
-    if (!isSure && standsAlone(draft.baseFeatures)) return null;
-    // Only a part that was read after all of the robot is the newer one for sure. One that was read at the
-    // same time is asked for again, which costs a single call when it is not older.
-    const older = mainAt > robot.readAt ? "robot" : "part";
+    const isChanged = tabVersion === undefined || onRobot === null || tabVersion !== onRobot;
+    if (!isChanged && standsAlone(draft.baseFeatures)) return null;
+    // When the two were read at the same time this can be wrong, and reading that one again settles it. So it
+    // is the robot rather than the part, which can have work in it and then stays as it is.
+    const older = mainAt > robot.askedAt ? "robot" : "part";
+    // In an unchanged tab only a shape from another tab can be old. The part's features and variables are not,
+    // but the robot shows nothing but shapes.
+    const isTold = isChanged || older === "robot";
     const unknown = { part: tabVersion === undefined, robot: onRobot === null };
-    return { older, isSure, studio, unknown };
+    return { older, isTold, studio, unknown };
   });
 
   /** Reads the open part again. Says why it could not, null when it could. */
@@ -157,10 +158,11 @@ const make = Effect.gen(function* () {
         }
         const part = found.older === "part" ? yield* readPart(threadId, found.studio) : null;
         const robot = found.older === "robot" ? yield* readRobot(threadId) : null;
-        // When only something from another tab can differ, whoever works on it has nothing old before them.
-        if (part !== null || robot !== null) return found.isSure ? { part, robot } : NOTHING;
+        if (part !== null || robot !== null) return found.isTold ? { part, robot } : NOTHING;
       }
-      return { part: "not-read", robot: "not-read" };
+      // The last round can have done it.
+      const left = yield* compare(threadId);
+      return left?.isTold ? { ...NOTHING, [left.older]: "not-read" } : NOTHING;
     },
     Effect.catch((error) =>
       Effect.logWarning("Could not compare a CAD part with its robot.", { error }).pipe(
@@ -194,10 +196,10 @@ const make = Effect.gen(function* () {
     return fiber;
   });
 
-  /** Which one is older for sure, null when none is or nobody can tell. */
+  /** Which one to call older, null for none, or when nobody can tell. */
   const olderOne = (threadId: ThreadId) =>
     compare(threadId).pipe(
-      Effect.map((found) => (found?.isSure ? found.older : null)),
+      Effect.map((found) => (found?.isTold ? found.older : null)),
       Effect.orElseSucceed(() => null),
     );
   const lagOf = <One extends keyof Lags>(one: One) =>

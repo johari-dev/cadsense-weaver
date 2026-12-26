@@ -10,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { boughtLabels, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -207,6 +208,7 @@ const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts
 export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
   cad_place: McpToolAccess.actsAsCaller(({ revision, edits }) =>
     Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
       const { thread } = yield* McpInvocationContext.McpInvocationContext;
       const assemblies = yield* CadAssemblies.CadAssemblies;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
@@ -229,11 +231,12 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
         revision: robotRevision,
         said: lag,
       } = usesPart ? yield* robotWith(partLagOnRobot) : { ...robot, said: null };
+      const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
       const bodies = usesPart
         ? yield* drawing.bodies({ threadId }).pipe(
             Effect.timeoutOrElse({
-              // The tool ends at about a minute, and the part can have been read before this.
-              duration: "40 seconds",
+              // The tool ends at about a minute, and what was read before this is part of that.
+              duration: 55_000 - spentMs,
               orElse: () =>
                 Effect.fail(
                   invalid(
