@@ -37,12 +37,12 @@ export function AddBoughtPart(props: {
     onLoaded(boughtId(part), before);
   };
   return (
-    <div className="overflow-y-auto overscroll-contain border-b">
+    <div className="overflow-y-auto overscroll-contain border-b px-1 py-0.5">
       <Button
         id={titleId}
         variant="ghost-muted"
         size="compact"
-        className="min-h-8 w-full justify-start rounded-none px-2.5 pointer-coarse:min-h-11"
+        className="min-h-8 w-full justify-start pointer-coarse:min-h-11"
         aria-expanded={expanded}
         aria-controls={formId}
         disabled={isLoading}
@@ -57,7 +57,7 @@ export function AddBoughtPart(props: {
         data-cad-in-use={
           (url !== "" || isLoading || choice !== null ? "tool" : undefined) satisfies InUse
         }
-        className={cn("flex flex-col gap-1.5 px-2.5 pb-2", !expanded && "hidden")}
+        className={cn("flex flex-col gap-1.5 px-1.5 pb-1.5", !expanded && "hidden")}
         onSubmit={(event) => {
           event.preventDefault();
           if (url.trim() !== "" && !isLoading) void load(url.trim());
