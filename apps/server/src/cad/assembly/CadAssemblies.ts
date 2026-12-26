@@ -201,6 +201,8 @@ const KnownTab = Schema.fromJsonString(
     modelId: Schema.String,
     /** Whether that version always has this shape. Null until it was needed. */
     standsAlone: Schema.NullOr(Schema.Boolean),
+    /** Hash of the `surroundingsOf` it had this shape in. Absent when they were not known. */
+    among: Schema.optionalKey(Schema.String),
   }),
 );
 const decodeKnownTab = Schema.decodeUnknownEffect(KnownTab);
@@ -212,6 +214,12 @@ const NOT_KNOWN: { readonly modelId: string | null; readonly standsAlone: boolea
 const decodeFeatures = Schema.decodeUnknownEffect(
   Schema.Struct({ features: Schema.Array(OnshapeFeature), isComplete: Schema.Literal(true) }),
 );
+
+/** One version of a tab, and the hash of `surroundingsOf` in that version of the document. */
+interface TabState {
+  readonly version: OnshapeMicroversionId;
+  readonly among: string | null;
+}
 
 /** What one read is for. Two of the same content are equal. */
 class Reading extends Data.Class<{
@@ -273,11 +281,12 @@ const make = Effect.gen(function* () {
   const threads = new Map<ThreadId, Opened>();
 
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
+  const hashOf = (text: string) => digest.digestHex(Digest.sha256, new TextEncoder().encode(text));
   // Hashed, because ids can hold characters that file names cannot.
   const fileOf = (folder: "threads" | "shapes" | "tabs", id: string) =>
-    digest
-      .digestHex(Digest.sha256, new TextEncoder().encode(id))
-      .pipe(Effect.map((hash) => path.join(stateDir, "cad-assemblies", folder, `${hash}.json`)));
+    hashOf(id).pipe(
+      Effect.map((hash) => path.join(stateDir, "cad-assemblies", folder, `${hash}.json`)),
+    );
   const write = (filePath: string, contents: string) =>
     writeFileStringAtomically({ filePath, contents }).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
@@ -363,23 +372,24 @@ const make = Effect.gen(function* () {
   /**
    * The shape that this version of the tab had in an earlier version of the document, and whether it always
    * has that. The shape is null when there is none, or when it could have changed all the same because the
-   * tab has something from another one.
+   * tab has something from another one, and one that it can be from has changed.
    */
   const shapeOfTab = Effect.fnUntraced(
     function* (
       threadId: ThreadId,
       accountId: OnshapeUserId,
       source: CadShapeSource,
-      version: OnshapeMicroversionId,
+      { version, among }: TabState,
     ) {
       const filePath = yield* tabFile(source, version);
       if (!(yield* fs.exists(filePath))) return NOT_KNOWN;
       const known = yield* fs.readFileString(filePath).pipe(Effect.flatMap(decodeKnownTab));
       const { modelId } = known;
-      const without = { ...known, modelId: null };
-      if (known.standsAlone === false || !(yield* models.keepShape({ threadId, modelId })))
-        return without;
-      if (known.standsAlone === true) return known;
+      const without = { modelId: null, standsAlone: known.standsAlone };
+      const isAsThen = among !== null && known.among === among;
+      if (known.standsAlone === false && !isAsThen) return without;
+      if (!(yield* models.keepShape({ threadId, modelId }))) return without;
+      if (known.standsAlone === true || isAsThen) return known;
       const { documentId, microversionId, elementId } = source;
       const { status, body } = yield* bridge
         .call({
@@ -391,7 +401,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.timeout(FEATURES_WAIT));
       if (status !== 200) return without;
       const isAlone = standsAlone((yield* decodeFeatures(body)).features);
-      yield* noteTab(source, version, { modelId, standsAlone: isAlone });
+      yield* noteTab(source, version, { ...known, standsAlone: isAlone });
       return { modelId: isAlone ? modelId : null, standsAlone: isAlone };
     },
     // Reading the shape again is always right.
@@ -443,8 +453,8 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     accountId: OnshapeUserId,
     source: CadShapeSource,
-    /** Of its tab, null when that is not known. */
-    tabVersion: OnshapeMicroversionId | null,
+    /** Null when that is not known. */
+    tab: TabState | null,
   ) {
     // Another thread may have it by now: this one waited for its turn.
     const kept = yield* knownShape(threadId, source);
@@ -454,8 +464,7 @@ const make = Effect.gen(function* () {
       yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
       return { state: "ready", modelId } satisfies Shape;
     });
-    const same =
-      tabVersion === null ? NOT_KNOWN : yield* shapeOfTab(threadId, accountId, source, tabVersion);
+    const same = tab === null ? NOT_KNOWN : yield* shapeOfTab(threadId, accountId, source, tab);
     if (same.modelId !== null) return note(same.modelId);
     const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
     if (geometry.shape === null) return Effect.succeed<Shape>({ state: "empty", modelId: null });
@@ -464,7 +473,11 @@ const make = Effect.gen(function* () {
       if (known !== null) return known;
       const modelId = yield* models.saveShape({ threadId, ...geometry.shape });
       if (modelId === null) return { state: "empty", modelId } satisfies Shape;
-      if (tabVersion !== null) yield* noteTab(source, tabVersion, { ...same, modelId });
+      if (tab !== null) {
+        const { standsAlone } = same;
+        const among = tab.among !== null && { among: tab.among };
+        yield* noteTab(source, tab.version, { modelId, standsAlone, ...among });
+      }
       return yield* note(modelId);
     }).pipe((effect) => sourceLock.withLock(keyOf(source), effect));
   });
@@ -558,16 +571,19 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     accountId: OnshapeUserId,
     opened: Opened & { saved: Saved },
-    tabVersions: TabVersions,
+    { tabVersions, among }: { readonly tabVersions: TabVersions; readonly among: string | null },
   ) {
     const { assembly } = opened.saved;
     /** The versions are of the tabs in this version of this document, and say nothing about any other. */
-    const versionOf = ({ documentId, microversionId, versionId, elementId }: CadShapeSource) =>
-      documentId === assembly.ref.documentId &&
-      microversionId === assembly.ref.microversionId &&
-      versionId === null
-        ? (tabVersions.get(elementId) ?? null)
-        : null;
+    const tabOf = (source: CadShapeSource): TabState | null => {
+      const { documentId, microversionId, versionId, elementId } = source;
+      const isOfThis =
+        documentId === assembly.ref.documentId &&
+        microversionId === assembly.ref.microversionId &&
+        versionId === null;
+      const version = isOfThis ? tabVersions.get(elementId) : undefined;
+      return version === undefined ? null : { version, among };
+    };
     const order = orderOf(assembly);
     /** For asking only, so that the next one is asked for while this one is built. */
     const turns = yield* Semaphore.make(SOURCES_AT_ONCE);
@@ -587,7 +603,7 @@ const make = Effect.gen(function* () {
     const isWaiting = (index: number) => opened.saved.shapes[index]?.state === "waiting";
     const readShape = Effect.fn("CadAssemblies.readShape")(function* (index: number) {
       const source = assembly.sources[index]!;
-      const made = yield* askForShape(threadId, accountId, source, versionOf(source)).pipe(
+      const made = yield* askForShape(threadId, accountId, source, tabOf(source)).pipe(
         turns.withPermit,
         Effect.raceFirst(Deferred.await(stop)),
         Effect.catchIf(
@@ -641,10 +657,16 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     url: string,
     accountId: OnshapeUserId,
-    { assembly, tabVersions, askedAt }: Effect.Success<ReturnType<typeof readAssembly>>,
+    {
+      assembly,
+      tabVersions,
+      surroundings,
+      askedAt,
+    }: Effect.Success<ReturnType<typeof readAssembly>>,
   ) {
     const opened = yield* find(threadId);
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+    const among = surroundings && (yield* hashOf(surroundings));
 
     const before = opened.saved;
 
@@ -674,7 +696,7 @@ const make = Effect.gen(function* () {
       isLoading: true,
       extra: isSamePlace ? opened.extra : NO_EXTRA,
     });
-    opened.loading = yield* load(threadId, accountId, next, tabVersions).pipe(
+    opened.loading = yield* load(threadId, accountId, next, { tabVersions, among }).pipe(
       Effect.ensuring(
         Effect.suspend(() => {
           opened.isLoading = false;
