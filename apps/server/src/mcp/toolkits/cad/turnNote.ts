@@ -19,10 +19,10 @@ export const layer = Layer.effectDiscard(
       Effect.fnUntraced(function* (threadId) {
         if (reading.has(threadId)) return null;
         reading.add(threadId);
-        return yield* mirror.hasPart({ threadId }).pipe(
-          // Most threads have none.
-          Effect.flatMap((hasPart) =>
-            hasPart ? Effect.map(mirror.readDraft({ threadId }), draftBrief) : Effect.succeed(null),
+        return yield* mirror.hasSmallPart({ threadId }).pipe(
+          // Most threads have none. The lines about a large one would only count its features.
+          Effect.flatMap((isSmall) =>
+            isSmall ? Effect.map(mirror.readDraft({ threadId }), draftBrief) : Effect.succeed(null),
           ),
           Effect.orElseSucceed(() => null),
           Effect.ensuring(Effect.sync(() => reading.delete(threadId))),

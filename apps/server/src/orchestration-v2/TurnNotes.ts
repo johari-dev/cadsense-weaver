@@ -5,6 +5,10 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+
+import { withInlineContext } from "./ContextHandoffDelivery.ts";
+
 /** What to tell the agent of a thread, or null for nothing. It is only read as the turn starts. */
 export type TurnNote = (threadId: ThreadId) => Effect.Effect<string | null>;
 
@@ -46,4 +50,29 @@ export const layer = Layer.sync(TurnNotes, () => {
       return all.filter((note) => note !== null);
     }),
   });
+});
+
+/**
+ * The session, whose turns start with these notes ahead of the user's words. Without any, they start just as before.
+ * What is stored and shown of the message stays the user's.
+ */
+export const sessionWith = (
+  session: ProviderAdapterSessionRuntime,
+  notes: Effect.Effect<ReadonlyArray<string>>,
+): ProviderAdapterSessionRuntime => ({
+  ...session,
+  startTurn: (input) =>
+    Effect.flatMap(notes, (all) => {
+      const words = input.message.text;
+      const text = withInlineContext(all.join("\n\n"), words);
+      return session.startTurn(
+        all.length === 0
+          ? input
+          : {
+              ...input,
+              message: { ...input.message, text },
+              inlineContextLength: text.length - words.length,
+            },
+      );
+    }),
 });

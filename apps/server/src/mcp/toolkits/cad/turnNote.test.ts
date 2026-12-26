@@ -24,9 +24,9 @@ it.effect("starts a message with the part as it is then, and only in its own thr
       let [looks, reads] = [0, 0];
       const mirror = CadMirror.CadMirror.of({
         ...copies.mirror,
-        hasPart: (input) => {
+        hasSmallPart: (input) => {
           looks++;
-          return copies.mirror.hasPart(input);
+          return copies.mirror.hasSmallPart(input);
         },
         readDraft: (input) => {
           reads++;

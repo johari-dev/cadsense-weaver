@@ -2824,17 +2824,9 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const needed = [delivery.context, sideChatContext, turnContext]
+          const context = [delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
             .join("\n\n");
-          // Notes only save the agent some work. So they go with nothing but words of the user's, and change nothing
-          // about how the turn starts: no budget, handoff or resume counts on them.
-          const hasNotes =
-            needed === "" && userText !== "" && !turnInput.resume && !compact && !slashCommand;
-          const context =
-            hasNotes && Option.isSome(turnNotes)
-              ? (yield* turnNotes.value.of(run.threadId)).join("\n\n")
-              : needed;
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
@@ -3063,9 +3055,14 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      // Notes only save the agent some work. So they go with nothing but words of the user's, and no budget, handoff or
+      // resume above counts on them.
+      const hasNotes = !manualResume && !slashCommand && userText !== "";
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+        : hasNotes && Option.isSome(turnNotes)
+          ? TurnNotes.sessionWith(session, turnNotes.value.of(run.threadId))
+          : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

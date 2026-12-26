@@ -661,6 +661,38 @@ const resized = (drawn: Drawn, which: string, formula: Formula): Drawn | null =>
       return null;
   }
 };
+/** What goes by a name in a sketch. */
+const calledIn = (sketch: JsonObject, name: string) => {
+  const isCalledSo = ({ entityId }: JsonObject) =>
+    entityId === name || after(name, entityId) !== null;
+  return {
+    entities: objects(sketch.entities).filter(isCalledSo),
+    constraints: objects(sketch.constraints).filter(isCalledSo),
+  };
+};
+/** What holds the construction line that a step turns something around. */
+const axisConstraints = (name: string, axis: string) =>
+  [
+    {
+      constraintType: "COINCIDENT",
+      parameters: [...local(`${name}.start`), pick("externalSecond", ORIGIN)],
+    },
+    { constraintType: axis === "X" ? "HORIZONTAL" : "VERTICAL", parameters: local(name) },
+    { constraintType: "LENGTH", parameters: [...local(name), size("length", plain(10))] },
+  ].map((one, at): JsonObject => ({
+    btType: "BTMSketchConstraint-2",
+    entityId: `${name}.c${at + 1}`,
+    ...one,
+  }));
+const isAxis = (sketch: JsonObject, name: string, axis: string) => {
+  const { entities, constraints } = calledIn(sketch, name);
+  return (
+    entities.length === 1 &&
+    entities.every((one) => isLine(one) && one.isConstruction === true) &&
+    isSaidBy(constraints, axisConstraints(name, axis))
+  );
+};
+
 /** The names of all outlines that steps drew, by the constraints that only they have. */
 const outlinesIn = (sketch: JsonObject): ReadonlySet<string> =>
   new Set(
@@ -695,12 +727,17 @@ export const sketchAsSteps = (sketch: JsonObject, lengths: ReadonlyMap<string, n
     ...partsOf(sketch, id),
   }));
   // What a step draws to turn something around is in the feature that turns it.
-  const isAxis = ({ entityId }: JsonObject) => /^axis[XY]\d*(\.c[123])?$/.test(String(entityId));
-  const known = new Set(outlines.flatMap(({ entities: all, own }) => [...all, ...own]));
-  const isAll =
-    entities.every(
-      (one) => known.has(one) || (isAxis(one) && isLine(one) && one.isConstruction === true),
-    ) && objects(sketch.constraints).every((one) => known.has(one) || isAxis(one));
+  const axes = entities.flatMap(({ entityId }) => {
+    const [name, axis] = /^axis([XY])\d*$/.exec(String(entityId)) ?? [];
+    if (name === undefined || axis === undefined || !isAxis(sketch, name, axis)) return [];
+    const { entities: line, constraints } = calledIn(sketch, name);
+    return [...line, ...constraints];
+  });
+  const known = new Set([
+    ...outlines.flatMap(({ entities: all, own }) => [...all, ...own]),
+    ...axes,
+  ]);
+  const isAll = [...entities, ...objects(sketch.constraints)].every((one) => known.has(one));
   const said = ({ text, isPlain, mm }: Formula) => (isPlain ? String(Number(mm.toFixed(4))) : text);
   const at = ({ x, y }: Spot) => `${said(x)},${said(y)}`;
   const lines = outlines.flatMap(({ id, drawn }) => {
@@ -1031,43 +1068,17 @@ export const readSteps = (
   const revolve = (id: string, sketchId: string, axis: string, way: string, name: string) => {
     const sketch = existing(sketchId, "newSketch");
     const zero = plain(0);
-    const heldAs = (name: string) =>
-      [
-        {
-          constraintType: "COINCIDENT",
-          parameters: [...local(`${name}.start`), pick("externalSecond", ORIGIN)],
-        },
-        { constraintType: axis === "X" ? "HORIZONTAL" : "VERTICAL", parameters: local(name) },
-        { constraintType: "LENGTH", parameters: [...local(name), size("length", plain(10))] },
-      ].map((one, at): JsonObject => ({
-        btType: "BTMSketchConstraint-2",
-        entityId: `${name}.c${at + 1}`,
-        ...one,
-      }));
-    const called = (all: ReadonlyArray<JsonObject>, name: string) =>
-      all.filter(({ entityId }) => entityId === name || after(name, entityId) !== null);
-    /** What goes by that name, which can be something else than an axis that a step drew. */
-    const there = (name: string) => ({
-      entities: called(objects(sketch.entities), name),
-      constraints: called(objects(sketch.constraints), name),
-    });
-    const isAxis = (name: string) => {
-      const { entities, constraints } = there(name);
-      return (
-        entities.length === 1 &&
-        entities.every((one) => isLine(one) && one.isConstruction === true) &&
-        isSaidBy(constraints, heldAs(name))
-      );
-    };
-    const isTaken = (name: string) => Object.values(there(name)).some((all) => all.length > 0);
+    /** Something else than an axis can go by that name. */
+    const isTaken = (name: string) =>
+      Object.values(calledIn(sketch, name)).some((all) => all.length > 0);
     let line = `axis${axis}`;
-    for (let at = 2; isTaken(line) && !isAxis(line); at++) line = `axis${axis}${at}`;
+    for (let at = 2; isTaken(line) && !isAxis(sketch, line, axis); at++) line = `axis${axis}${at}`;
     if (!isTaken(line)) {
       const end = axis === "X" ? { x: plain(10), y: zero } : { x: zero, y: plain(10) };
       write({
         ...sketch,
         entities: [...objects(sketch.entities), segment(line, { x: zero, y: zero }, end, true)],
-        constraints: [...objects(sketch.constraints), ...heldAs(line)],
+        constraints: [...objects(sketch.constraints), ...axisConstraints(line, axis)],
       });
     }
     add(

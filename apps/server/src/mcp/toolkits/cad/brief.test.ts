@@ -96,9 +96,18 @@ describe("the open part in a few lines", () => {
 
   it("does not leave out a constraint that somebody added", () => {
     const [sketch] = drawn("sketch s on Top\n  rect r 0,0 60 x 40");
-    const level = { btType: "BTMSketchConstraint-2", entityId: "mine", constraintType: "FIX" };
-    const constraints = [...(Array.isArray(sketch!.constraints) ? sketch!.constraints : []), level];
-    expect(linesOf([decode({ ...sketch, constraints })])[0]).not.toContain("rect r");
+    for (const entityId of ["mine", "axisX.c1"]) {
+      const more = { btType: "BTMSketchConstraint-2", entityId, constraintType: "FIX" };
+      const constraints = [
+        ...(Array.isArray(sketch!.constraints) ? sketch!.constraints : []),
+        more,
+      ];
+      expect(linesOf([decode({ ...sketch, constraints })])[0]).not.toContain("rect r");
+    }
+    // The axis that a step drew is no more than that.
+    expect(
+      linesOf([drawn("sketch s on Top\n  rect r 0,4 60 x 40\nrevolve p s around X")[0]!]),
+    ).toEqual(["s sketch on Top: rect r 0,4 60 x 40"]);
   });
 
   it("tells evenly spaced circles with all their places", () => {
@@ -120,9 +129,17 @@ describe("the open part in a few lines", () => {
 
   it("holds nothing that an agent's app could take for a command, a skill or a person", () => {
     const [sketch] = drawn("sketch s on Top\n  circle c 0,0 d 5");
-    const names = ["/deploy now", "a /deploy", "$deploy", "@owner", "(/deploy)", "x/y"];
+    const names = [
+      "/deploy now",
+      "a /deploy",
+      "$deploy",
+      "Plate €deploy now",
+      "@owner",
+      "(/deploy)",
+      "x/y",
+    ];
     for (const name of names)
-      expect(draftBrief(draftOf([decode({ ...sketch, name })]))).not.toMatch(/[/$@][a-z]/);
+      expect(draftBrief(draftOf([decode({ ...sketch, name })]))).not.toMatch(/[/@\p{Sc}][a-z]/u);
   });
 
   it("stays short, and says where the rest is", () => {

@@ -16,9 +16,9 @@ const MAX_IN_SKETCH = 40;
 const lengthOf = (list: unknown) => (Array.isArray(list) ? list.length : 0);
 /**
  * Words that somebody else chose, with nothing in them that an agent's app takes for a command, a skill or a person:
- * some look for `/name`, `$name` and `@name` anywhere in a message.
+ * some look for `/name`, `@name`, and `$name` with any currency, anywhere in a message.
  */
-const inert = (text: string) => text.replace(/([/$@])(?=[\p{L}\p{N}_])/gu, "$1 ");
+const inert = (text: string) => text.replace(/([/@\p{Sc}])(?=[\p{L}\p{N}_])/gu, "$1 ");
 
 /**
  * The open part in a few lines, ahead of the user's message: enough to change a small part right away, without
