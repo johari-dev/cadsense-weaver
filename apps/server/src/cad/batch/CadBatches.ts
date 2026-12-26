@@ -1109,7 +1109,13 @@ const make = Effect.gen(function* () {
         return current;
       },
       set,
-      setState: (state: CadBatchState) => set(withState(current, state)),
+      setState: (state: CadBatchState) => {
+        const { draftRevision, source } = current.batch.plan;
+        // First, because nothing after it is sure to happen: main may not be readable, or the app may end.
+        return (
+          hasLanded(state) ? mirror.noteMerge({ threadId, draftRevision, source }) : Effect.void
+        ).pipe(Effect.andThen(set(withState(current, state))));
+      },
       progress: (appliedOperations: number) =>
         Effect.suspend(() => {
           current = withState(current, { _tag: "applying", appliedOperations });

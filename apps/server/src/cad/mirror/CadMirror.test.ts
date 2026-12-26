@@ -3749,14 +3749,14 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       for (let nth = 0; nth < 50; nth++) yield* addFeature(mirror, `More ${nth}`);
       expect((yield* world.history).some((one) => one.revision === linked.revision)).toBe(false);
       onshape.edit([added("One")]);
-      const merged = {
-        threadId,
-        discardRevision: linked.revision,
-        expectedMicroversionId: version(3),
-      };
-      onshape.fails = () => new OnshapeBlockedError({ reason: "limited" });
-      expect(Exit.isFailure(yield* Effect.exit(mirror.sync(merged)))).toBe(true);
-      onshape.fails = () => null;
+      // Onshape has merged it, and nobody could read it back.
+      const draftRevision = linked.revision;
+      const { source } = (yield* world.draft).manifest!;
+      const elsewhere = { ...source, elementId: OnshapeElementId.make(otherTab(0)) };
+      yield* mirror.noteMerge({ threadId, draftRevision, source: elsewhere });
+      const stored = world.path.join(world.path.dirname(world.directory), "local-copy.json");
+      expect(yield* world.fs.readFileString(stored)).not.toContain("landedIn");
+      yield* mirror.noteMerge({ threadId, draftRevision, source });
       expect(yield* messages).toEqual(["first"]);
 
       // Another part comes first, and then the one that was merged.

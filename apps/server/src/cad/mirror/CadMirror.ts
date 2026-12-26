@@ -122,6 +122,16 @@ export class CadMirror extends Context.Service<
     readonly sync: (
       input: CadSyncInput & { readonly expectedMicroversionId?: OnshapeMicroversionId },
     ) => Effect.Effect<void, CadError>;
+    /**
+     * Says that Onshape has merged this revision of the thread's draft into `source`, before anybody has read
+     * main back. The messages for a part that was started here then stay with it. Changes nothing else, and
+     * nothing at all for another part than the one that is open.
+     */
+    readonly noteMerge: (input: {
+      readonly threadId: ThreadId;
+      readonly draftRevision: number;
+      readonly source: CadPartStudioRef;
+    }) => Effect.Effect<void>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     readonly updateDraft: (
       input: CadUpdateDraftInput,
@@ -701,20 +711,7 @@ const make = Effect.gen(function* () {
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
     const { threadId, discardRevision, expectedMicroversionId } = input;
     yield* Effect.gen(function* () {
-      const opened = yield* copyLock.withLock(
-        threadId,
-        openSynced(threadId).pipe(
-          Effect.tap(({ history }) =>
-            // After a merge of this very part. It is in Onshape by now, whether or not that can be read back.
-            // Its first version is always in the history, and the one that was merged may not be.
-            expectedMicroversionId !== undefined &&
-            discardRevision !== undefined &&
-            discardRevision >= (history.at(-1)?.revision ?? Infinity)
-              ? copies.noteLanding(threadId)
-              : Effect.void,
-          ),
-        ),
-      );
+      const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       yield* requireRevision(opened, discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId, apiVersion, idsMissing } = opened.manifest;
@@ -762,6 +759,19 @@ const make = Effect.gen(function* () {
       }).pipe((finish) => copyLock.withLock(threadId, finish));
     }).pipe((run) => whileSyncing(threadId, run));
   });
+
+  const noteMerge: CadMirror["Service"]["noteMerge"] = Effect.fn("CadMirror.noteMerge")(
+    function* ({ threadId, draftRevision, source: { microversionId: _version, ...studio } }) {
+      const copy = yield* open(threadId);
+      // The first version of a part is always in its history. The one that was merged may not be any more.
+      if (isOf(copy, studio) && draftRevision >= (copy.history.at(-1)?.revision ?? Infinity))
+        yield* copies.noteLanding(threadId);
+    },
+    (note, { threadId }) => copyLock.withLock(threadId, note),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not note where a CAD part was merged.", { cause }),
+    ),
+  );
 
   const readDraft: CadMirror["Service"]["readDraft"] = Effect.fn("CadMirror.readDraft")(function* ({
     threadId,
@@ -1271,6 +1281,7 @@ const make = Effect.gen(function* () {
   );
 
   return CadMirror.of({
+    noteMerge,
     saveMilestone,
     readMilestone,
     milestoneDraft,

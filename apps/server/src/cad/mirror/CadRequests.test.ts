@@ -40,9 +40,9 @@ const selected = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   filter: Parameters<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>[2],
 ) => {
-  const latest = runs
-    .toSorted((a, b) => b.ordinal - a.ordinal)
-    .slice(0, filter?.latestRunLimit ?? runs.length);
+  // Asked for by status alone, it knows nothing of the latest ones.
+  const limit = filter?.latestRunLimit ?? (filter?.runStatuses ? 0 : runs.length);
+  const latest = runs.toSorted((a, b) => b.ordinal - a.ordinal).slice(0, limit);
   return runs.filter((one) => latest.includes(one) || filter?.runStatuses?.includes(one.status));
 };
 
@@ -51,6 +51,7 @@ const ask = <A>(
   activeRunId: string | null,
   runs: ReadonlyArray<OrchestrationV2Run>,
   steers: ReadonlyArray<ReturnType<typeof steer>> = [],
+  onRuns: (filter: unknown) => void = () => {},
 ) =>
   Effect.flatMap(CadRequests.CadRequests, question).pipe(
     Effect.provide(
@@ -61,8 +62,9 @@ const ask = <A>(
               Effect.succeed({
                 activeRunId: activeRunId && RunId.make(activeRunId),
               } as OrchestrationV2ThreadShell),
-            getThreadRecords: (_threadId, [field], filter) =>
-              Effect.succeed(
+            getThreadRecords: (_threadId, [field], filter) => {
+              if (field === "runs") onRuns(filter);
+              return Effect.succeed(
                 (field === "runs"
                   ? { runs: selected(runs, filter) }
                   : field === "messages"
@@ -76,7 +78,8 @@ const ask = <A>(
                           ({ id }) => id === filter?.firstUserMessageItemForMessageId,
                         ),
                       }) as never,
-              ),
+              );
+            },
             getRun: (_threadId, runId) => Effect.succeed(runs.find(({ id }) => id === runId)),
           } as Partial<ProjectionStore.ProjectionStoreV2Shape> as ProjectionStore.ProjectionStoreV2Shape),
         ),
@@ -137,6 +140,24 @@ it.effect("finds the work under way behind any number of messages that wait", ()
     expect(yield* at(1_500, ended)).toBe("asked one");
     expect(yield* at(1_650, ended)).toBeNull();
     expect(yield* at(1_800, ended)).toBe("asked two");
+    // In a long thread, a person's own save does not read all that ever ran.
+    const old = Array.from({ length: 60 }, (_, index) =>
+      run(`old ${index}`, index + 1, {
+        ...working,
+        status: "completed",
+        completedAt: DateTime.makeUnsafe(1_100),
+      }),
+    );
+    const asked: Array<unknown> = [];
+    const save = ask(
+      (requests) => requests.at(threadId, 5_000),
+      null,
+      old,
+      [],
+      (filter) => asked.push(filter),
+    );
+    expect(yield* save).toBeNull();
+    expect(asked).toHaveLength(1);
   }),
 );
 

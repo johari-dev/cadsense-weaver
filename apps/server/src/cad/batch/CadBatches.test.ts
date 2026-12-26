@@ -278,6 +278,8 @@ const startWorld = Effect.fn("startWorld")(function* (
   NodeFS.rmSync(file, { force: true });
 
   const syncs = yield* Queue.unbounded<number | undefined>();
+  /** The revisions that the mirror was told are in Onshape. */
+  const merges: Array<number> = [];
   /** The process dies right after this many more saves: later calls hang and later saves are lost. */
   let savesLeft = Number.POSITIVE_INFINITY;
   let saves = 0;
@@ -564,6 +566,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         requests: () => Stream.empty,
         wentBackTo: () => Effect.succeed(null),
         readDraft: () => Effect.sync(() => draft),
+        noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.push(draftRevision)),
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
             if (discardRevision === undefined) return yield* syncKeepingEdits;
@@ -705,6 +708,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     settled,
     landed,
     draft: () => draft,
+    merges,
     placing,
     comparing,
 
@@ -5343,7 +5347,10 @@ scenario("R5 the merge landed but main could not be read afterwards", (world) =>
     });
     yield* world.merge;
     yield* Deferred.await(signedOut);
-    assert.strictEqual((yield* world.settled).state._tag, "merged-unverified");
+    const unread = yield* world.settled;
+    assert.strictEqual(unread.state._tag, "merged-unverified");
+    // Whoever opens another part now has to find the messages of this one again.
+    assert.deepEqual(world.merges, [unread.plan.draftRevision]);
     yield* world.merge;
     const { state, checkedAgainst } = yield* world.settled;
     assert.strictEqual(state._tag, "merged");
