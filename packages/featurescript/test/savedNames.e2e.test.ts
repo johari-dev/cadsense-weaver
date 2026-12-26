@@ -1,0 +1,161 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { FeatureJson, ParameterJson } from "../src/replay/FeatureList.ts";
+import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import {
+  amount,
+  choice,
+  circle,
+  feature,
+  flag,
+  from,
+  line,
+  made,
+  picks,
+  regionsOf,
+  type Saved,
+  TOP,
+} from "./featureJson.ts";
+import { solidVolumes } from "./partStudio.ts";
+
+/**
+ * Forms a part drawn in Onshape has its picks and sizes in. Ways this goes wrong: a shortened name finds
+ * another part, or one with other edges than it says; a list of six that is whole is taken for a
+ * shortened one; of several picks saved as one only the first counts; `PI` is read as a unit or runs
+ * into what's beside it; or a form that isn't known is read as one that is.
+ */
+
+type Spot = [number, number];
+const runtime = await FeatureScriptRuntime.withGeometry();
+const rebuilt = (...features: FeatureJson[]) => {
+  const run = runtime.partStudio().rebuild({ features });
+  return { run, why: run.features.at(-1)!.fault?.message ?? "" };
+};
+const volumes = (...features: FeatureJson[]) => {
+  const { run, why } = rebuilt(...features);
+  expect(run.complete, why).toBe(true);
+  return solidVolumes(run).toSorted((a, b) => a - b);
+};
+
+/** A stair up from (x, 0): two curves for each step, then down its back and along the floor. */
+const stair = (name: string, x: number, steps: number) => {
+  const corners: Spot[] = [[x, 0]];
+  for (let i = 0; i < steps; i++)
+    corners.push([x + 10 * i, 10 * (i + 1)], [x + 10 * (i + 1), 10 * (i + 1)]);
+  corners.push([x + 10 * steps, 0]);
+  return corners.map((corner, i) =>
+    line(`${name}${i}`, corner, corners[(i + 1) % corners.length]!),
+  );
+};
+/** 1 + 2 + ... + n squares of 10 mm. */
+const stairArea = (steps: number) => 50 * steps * (steps + 1);
+const sketch = (id: string, ...entities: NonNullable<FeatureJson["entities"]>) =>
+  feature(id, "newSketch", [picks("sketchPlane", TOP)], {
+    btType: "BTMSketch-151",
+    entities,
+    constraints: [],
+  });
+const extrude = (id: string, of: string, depth: string, scope?: ParameterJson) =>
+  feature(id, "extrude", [
+    choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+    choice("operationType", "NewBodyOperationType", scope ? "REMOVE" : "NEW"),
+    regionsOf(of),
+    choice("endBound", "BoundingType", "BLIND"),
+    amount("depth", depth),
+    ...(scope ? [flag("defaultScope", false), scope] : []),
+  ]);
+const curve = (name: string) =>
+  made("SKETCH_ENTITY", "EDGE", "Stairs/wireOp", { sketchEntityId: name });
+const bodyOf = (...names: string[]) =>
+  made("SWEPT_BODY", "BODY", "Up/opExtrude", from(...names.map(curve)));
+
+// Two stairs of 8 edges each, 300 mm2, and one of 6, 100 mm2 and 50 more. A hole through all of them.
+const stairs = [
+  sketch("Stairs", ...stair("a", 0, 3), ...stair("b", 40, 3), ...stair("c", 80, 2)),
+  extrude("Up", "Stairs", "1 mm"),
+];
+const HOLE = 9 * Math.PI;
+const cut = (...scope: Saved[]) => [
+  ...stairs,
+  sketch("Holes", circle("h", [25, 5], 3), circle("i", [65, 5], 3), circle("j", [95, 5], 3)),
+  extrude("Cut", "Holes", "1 mm", picks("booleanScope", ...scope)),
+];
+const LONG = stairArea(3);
+const SHORT = stairArea(2);
+const near = (...sizes: number[]) =>
+  sizes.toSorted((a, b) => a - b).map((v) => expect.closeTo(v, 6));
+
+describe("parts named by their edges", () => {
+  it("finds a part of many edges by its first three and its last three", () => {
+    expect(volumes(...cut(bodyOf("a0", "a1", "a2", "a5", "a6", "a7")))).toEqual(
+      near(SHORT, LONG, LONG - HOLE),
+    );
+    // In any order, and also by all of them, as an earlier Onshape saved it.
+    expect(volumes(...cut(bodyOf("b7", "b1", "b0", "b5", "b2", "b6")))).toEqual(
+      near(SHORT, LONG, LONG - HOLE),
+    );
+    const all = stair("a", 0, 3).map(({ entityId }) => entityId);
+    expect(volumes(...cut(bodyOf(...all)))).toEqual(near(SHORT, LONG, LONG - HOLE));
+    // Six edges are all that this one has.
+    expect(volumes(...cut(bodyOf("c0", "c1", "c2", "c3", "c4", "c5")))).toEqual(
+      near(SHORT - HOLE, LONG, LONG),
+    );
+  });
+
+  it.each([
+    ["other six of its edges", ["a0", "a1", "a2", "a3", "a6", "a7"]],
+    ["fewer", ["a0", "a1", "a6", "a7"]],
+    ["seven", ["a0", "a1", "a2", "a4", "a5", "a6", "a7"]],
+    ["edges of two parts", ["a0", "a1", "a2", "b5", "b6", "b7"]],
+  ])("stops at a name with %s", (_, names) => {
+    expect(rebuilt(...cut(bodyOf(...names))).why).toMatch(/fits nothing in the local model/);
+  });
+});
+
+describe("several picks saved as one", () => {
+  const [a, b] = [
+    bodyOf("a0", "a1", "a2", "a5", "a6", "a7"),
+    bodyOf("b0", "b1", "b2", "b5", "b6", "b7"),
+  ];
+  it("takes all of them", () => {
+    const both = { queryType: "UNION", subqueries: [a, b] };
+    expect(volumes(...cut(both))).toEqual(near(SHORT, LONG - HOLE, LONG - HOLE));
+    expect(
+      volumes(
+        ...cut({
+          queryType: "UNION",
+          subqueries: [both, bodyOf("c0", "c1", "c2", "c3", "c4", "c5")],
+        }),
+      ),
+    ).toEqual(near(SHORT - HOLE, LONG - HOLE, LONG - HOLE));
+  });
+
+  it("stops where one of them is gone, and at others than a union", () => {
+    const gone = bodyOf("a0", "a1");
+    expect(rebuilt(...cut({ queryType: "UNION", subqueries: [a, gone] })).why).toMatch(
+      /fits nothing/,
+    );
+    expect(rebuilt(...cut({ queryType: "INTERSECTION", subqueries: [a, b] })).why).toMatch(
+      /holding a QueryType is not supported/,
+    );
+  });
+});
+
+describe("sizes with PI", () => {
+  const box = (depth: string) => [
+    sketch("Stairs", ...stair("a", 0, 1)),
+    extrude("Up", "Stairs", depth),
+  ];
+  it.each([
+    ["60 * 5 mm / PI", 300 / Math.PI],
+    ["PI mm", Math.PI],
+    ["(PI * 10 mm + 2 mm) / 2", (10 * Math.PI + 2) / 2],
+    ["cos(PI rad / 3) * 8 mm", 4],
+    ["2 * PI * 1 mm", 2 * Math.PI],
+  ])("reads %s", (depth, height) => {
+    expect(volumes(...box(depth))).toEqual(near(100 * height));
+  });
+  it.each(["2 PI mm", "PI 2 mm", "3 mm PI", "Pi * 1 mm"])("stops at %s", (depth) => {
+    expect(rebuilt(...box(depth)).why).toMatch(/expression.*is not supported/);
+  });
+});

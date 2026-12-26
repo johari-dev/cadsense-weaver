@@ -144,6 +144,16 @@ describe("points and dimensions", () => {
     expect(side!.end[1]).toBeCloseTo(0, 6);
   });
 
+  it("measures the shortest way between two points the same with any alignment", () => {
+    for (const alignment of ["ALIGNED", "ANTI_ALIGNED"])
+      expect(
+        solved(
+          [line("side", [0, 0], [6, 8])],
+          [fix("side.start"), distance("20 mm", "side.start", "side.end", { alignment })],
+        )[0]!.end,
+      ).toEqual(near([12, 16]));
+  });
+
   it("takes a distance of zero along an axis with either alignment", () => {
     for (const alignment of ["ALIGNED", "ANTI_ALIGNED"])
       expect(
