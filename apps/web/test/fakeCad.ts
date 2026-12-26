@@ -29,7 +29,9 @@ import {
   type CadLocalRebuild,
   type CadLocalResult,
   CadNotAvailableError,
+  type CadLink,
   type CadOpenAssemblyInput,
+  type CadReadLinkInput,
   type CadOperation,
   CadPlacedId,
   type CadPlacing,
@@ -459,6 +461,22 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
               : Effect.succeed(assembly.pieces);
         }),
       ),
+    ),
+    answerRpc(CAD_WS_METHODS.readLink, ({ url }: CadReadLinkInput) =>
+      Effect.suspend((): Effect.Effect<CadLink, CadRequestError> => {
+        if (url.includes("/private"))
+          return Effect.fail(new CadRequestError({ reason: "no-access" }));
+        const about = { name: "Practice robot", isViewOnly: false };
+        if (url.includes("/v/"))
+          return Effect.succeed({
+            _tag: "version",
+            mainUrl: url.replace("/v/", "/w/"),
+            name: about.name,
+          });
+        return url.endsWith("/whole")
+          ? Effect.succeed({ _tag: "document", ...about, tabs: [] })
+          : Effect.succeed({ _tag: "tab", ...about, url, hasConfiguration: false });
+      }),
     ),
     answerRpc(CAD_WS_METHODS.openAssembly, (input: CadOpenAssemblyInput) =>
       input.url.includes("/robot")
