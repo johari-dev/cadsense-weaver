@@ -1059,6 +1059,50 @@ scenario("H the robot follows a merge that newer work kept out of the part", (wo
   }),
 );
 
+scenario(
+  "H the robot is here before a merge has been read into the part, and each is read once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const { revision, manifest } = yield* world.draft;
+      const { microversionId: _old, ...studio } = manifest!.source;
+      const source = { ...studio, microversionId: OnshapeMicroversionId.make(onshape.now) };
+      // The part's list is slow, as after a change to a large part.
+      const released = yield* Deferred.make<void>();
+      const isPartsList = (path: string) =>
+        path.startsWith("/partstudios/") && path.includes(PLATE) && path.endsWith("/features");
+      onshape.before = (path) => (isPartsList(path) ? Deferred.await(released) : Effect.void);
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      const syncing = yield* Effect.forkChild(
+        together.syncPart({ threadId, discardRevision: revision }),
+      );
+      yield* together.robotStatus({ threadId }).pipe(
+        Stream.filter((now) => (now?.ref.microversionId as string) === onshape.now),
+        Stream.runHead,
+        passTime,
+      );
+      assert.strictEqual((yield* world.draft).revision, revision, "the part still waits");
+      yield* Deferred.succeed(released, undefined);
+      yield* passTime(Fiber.join(syncing));
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      assert.isNull(yield* world.robotLag);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => isPartsList(path)),
+        1,
+      );
+    }),
+);
+
 scenario("H nothing is read when the part has not changed, or is not on the robot", (world) =>
   Effect.gen(function* () {
     const { onshape, together } = world;

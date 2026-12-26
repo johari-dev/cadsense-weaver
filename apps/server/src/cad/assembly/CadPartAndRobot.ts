@@ -48,11 +48,15 @@ export class CadPartAndRobot extends Context.Service<
     readonly openPart: (input: CadImportInput) => Effect.Effect<void, CadError>;
     readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
-     * For a merge that was not read into the open part, such as one with newer work. Brings the robot up to
-     * `source`, as main has it now, if that is on it. Without the caller waiting.
+     * Brings the robot up to a merge that made this `source`, as main has it now, if that is on it. Without the
+     * caller waiting. `isPartNext` when `syncPart` comes right after it, which then compares the two. Otherwise
+     * the merge was not read into the open part, such as one with newer work.
      */
     readonly followMerge: (
-      input: CadThreadInput & { readonly source: CadPartStudioRef },
+      input: CadThreadInput & {
+        readonly source: CadPartStudioRef;
+        readonly isPartNext?: boolean;
+      },
     ) => Effect.Effect<void>;
     /** Returns once what `followMerge` or a sync has set off is through, also if it failed. */
     readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
@@ -269,11 +273,11 @@ const make = Effect.gen(function* () {
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
-  )(function* ({ threadId, source }) {
+  )(function* ({ threadId, source, isPartNext = false }) {
     const fiber = yield* assemblies.readFrom({ threadId }).pipe(
       Effect.flatMap((robot) =>
         robot !== null && isOn(robot, source) && robot.ref.microversionId !== source.microversionId
-          ? syncRobot({ threadId })
+          ? (isPartNext ? assemblies.sync : syncRobot)({ threadId })
           : Effect.void,
       ),
       Effect.catch((error) =>

@@ -3040,6 +3040,9 @@ const make = Effect.gen(function* () {
       if (!isMerged(state)) return;
       const { threadId } = input;
       const { microversionId } = state;
+      const source = { ...plan.source, microversionId };
+      // First, because a large part takes long to read, and the robot can show the branch's shape until then.
+      yield* together.followMerge({ threadId, source, isPartNext: true });
       const sync = together
         .syncPart({
           threadId,
@@ -3048,9 +3051,7 @@ const make = Effect.gen(function* () {
           expectedMicroversionId: microversionId,
         })
         .pipe(
-          Effect.tapError(() =>
-            together.followMerge({ threadId, source: { ...plan.source, microversionId } }),
-          ),
+          Effect.tapError(() => together.followMerge({ threadId, source })),
           // Then the draft stays. Anything else also keeps the branches.
           Effect.catchIf(
             (error) =>

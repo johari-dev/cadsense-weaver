@@ -9161,6 +9161,21 @@ scenario(
     }),
 );
 
+scenario("the assembly is brought up to a merge before the part is read again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.deepEqual(
+      onshape.events.filter((event) => /^Weaver: (brings|refreshes)/.test(event)),
+      ["Weaver: brings the robot up to main", "Weaver: refreshes the draft from main"],
+    );
+  }),
+);
+
 scenario("shape: a merge that main cannot be refreshed from leaves none", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
