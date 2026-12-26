@@ -229,7 +229,9 @@ describe("patterns", () => {
   it("moves a point whose curve isn't copied", () => {
     const [entities, ties] = row(
       {
-        ...{ "localInstance0,0,0": "h0", "localInstance0,1,0": "h1", "localInstance0,2,0": "" },
+        "localInstance0,0,0": "h0",
+        "localInstance0,1,0": "h1",
+        "localInstance0,2,0": "",
         "localInstance1,0,0": "h0.center",
         "localInstance1,1,0": "h1.center",
         "localInstance1,2,0": "h2.center",
