@@ -1,5 +1,4 @@
 import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export class DriveError extends Schema.TaggedError<DriveError>()("DriveError", {
@@ -40,10 +39,35 @@ const Drive = Schema.Union([
   }),
 ]);
 
-export const TRAVEL_NOTE =
-  "Label stops and derived travel estimated beside each number. For CAD distances name the parts compared or leave travel unknown. Cite other sources directly. No sweep was run. A projecting part can stop motion earlier.";
+export const STROKE_UNKNOWN = "Usable stroke is unknown. No motion was simulated.";
+export const POSITION_NOTE =
+  "Report only the gap between the two named bounding boxes in this position. Boxes may be oversized. Treat closerBox as a warning among listed parts only. Neither overlap nor a missing warning establishes contact or clearance. Never infer travel, stops or gaps in other positions.";
+export const GRIP_NOTE =
+  "Describe tread directions. Any effect on the ball requires an explicit assumption about grip and slip.";
 
-export const Group = Schema.Struct({
+const NamedPart = Schema.Struct({ id: Note, name: Schema.String });
+export const PositionGap = Schema.Struct({
+  group: Key,
+  from: NamedPart,
+  to: NamedPart,
+  boxGapMm: Schema.NullOr(Positive),
+  closerBox: Schema.NullOr(NamedPart),
+});
+
+// MCP normally discards extra fields. Reject them here so a retired range or a
+// caller-supplied distance cannot appear to have been accepted by the tool.
+export function driveInput<const Fields extends Schema.Struct.Fields>(fields: Fields) {
+  return Schema.StructWithRest(Schema.Struct(fields), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]).check(
+    Schema.makeFilter((value) => {
+      const extra = Object.keys(value).find((key) => !Object.hasOwn(fields, key));
+      return extra === undefined || `Unexpected drive field "${extra}". ${STROKE_UNKNOWN}`;
+    }),
+  );
+}
+
+export const Group = driveInput({
   key: Key,
   kind: Schema.Literals(["fixed", "shaft", "slide", "motor"]),
   pieces: Schema.Array(Note).check(Schema.isMinLength(1), Schema.isMaxLength(50)).annotate({
@@ -77,25 +101,13 @@ export const Group = Schema.Struct({
     }),
   ),
   drive: Schema.optionalKey(Drive),
-  limits: Schema.optionalKey(
-    Schema.Struct({
-      // Older studies contain plain distances. They never established clearance either.
-      status: Schema.Literal("estimated").pipe(
-        Schema.withDecodingDefaultKey(Effect.succeed("estimated" as const)),
-      ),
-      unit: Schema.Literals(["deg", "mm"]),
-      min: Schema.Finite,
-      max: Schema.Finite,
-      source: Source,
-      compared: Schema.optionalKey(
-        Schema.Array(Schema.Struct({ id: Note, name: Schema.optionalKey(Schema.String) }))
-          .check(Schema.isMinLength(2), Schema.isMaxLength(20))
-          .annotate({
-            description:
-              "For a CAD estimate give the IDs of all parts compared at the stops. Names are filled in from the robot. Check projecting hardware on both sides. Omit limits if unsure.",
-          }),
-      ),
-    }),
+  gaps: Schema.optionalKey(
+    Schema.Array(driveInput({ from: Note, to: Note }))
+      .check(Schema.isMaxLength(8))
+      .annotate({
+        description:
+          "Optional box gaps in this position only. Give a part ID in this group and another outside it. The tool supplies names and distances. Never supply a stroke or stop angle.",
+      }),
   ),
   mass: Schema.optionalKey(Schema.Struct({ kg: Positive, source: Source })),
 });
@@ -111,16 +123,16 @@ function problem({ groups }: typeof Description.Type) {
   if (byKey.size !== groups.length) return "Give each group a different key.";
   const pieces = groups.flatMap((group) => group.pieces);
   if (new Set(pieces).size !== pieces.length) return "Assign a part ID only once.";
-  for (const { key, kind, axis, limits, drive, motor, carriedBy, pieces: members } of groups) {
+  for (const { key, kind, axis, gaps, drive, motor, carriedBy, pieces: members } of groups) {
     if (axis && !(Math.hypot(...axis.direction) > 0)) return "An axis needs a nonzero direction.";
-    if (kind === "fixed" && (axis || limits || drive || carriedBy))
+    if (kind === "fixed" && (axis || drive || carriedBy))
       return "A fixed group has no motion or carrier.";
-    if (!axis && (limits || motor?.facing.some((face) => face !== "unknown")))
-      return "Give an axis before stating limits or shaft directions.";
+    if (!axis && motor?.facing.some((face) => face !== "unknown"))
+      return "Give an axis before stating shaft directions.";
     if (motor && (kind !== "motor" || motor.facing.length !== members.length))
       return "Give the facing of each motor, only on a motor group.";
-    if (limits && (limits.min >= limits.max || limits.unit !== (kind === "slide" ? "mm" : "deg")))
-      return "Give increasing limits in mm for slides or degrees for shafts.";
+    if (gaps?.some(({ from, to }) => !members.includes(from) || members.includes(to)))
+      return "A gap needs one ID from the group and one outside it.";
     if (drive) {
       const input = byKey.get(drive.from);
       if (!input || input.kind === "fixed" || kind === "motor")
@@ -151,7 +163,32 @@ function problem({ groups }: typeof Description.Type) {
 
 export const Proposal = Description.check(Schema.makeFilter(problem));
 export type Proposal = typeof Proposal.Type;
+// Earlier files may still contain ranges. Only the store can read them, to retain old work.
+const RecordedGroup = Schema.Struct({
+  ...Group.schema.fields,
+  limits: Schema.optionalKey(
+    Schema.Struct({
+      status: Schema.optionalKey(Schema.Literal("estimated")),
+      unit: Schema.Literals(["deg", "mm"]),
+      min: Schema.Finite,
+      max: Schema.Finite,
+      source: Source,
+      compared: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ id: Note, name: Schema.optionalKey(Schema.String) })).check(
+          Schema.isMinLength(2),
+          Schema.isMaxLength(20),
+        ),
+      ),
+    }),
+  ),
+});
+export const RecordedProposal = Schema.Struct({
+  ...Description.fields,
+  groups: Schema.Array(RecordedGroup).check(Schema.isMinLength(1), Schema.isMaxLength(40)),
+}).check(Schema.makeFilter(problem));
+
 export const Study = Schema.Struct({
+  gaps: Schema.Array(PositionGap),
   revision: Schema.String,
   state: Schema.Literals(["empty", "proposed", "confirmed", "stale"]),
   proposal: Schema.NullOr(Proposal),

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { Positive, Source, type Group } from "./study.ts";
+import { driveInput, Positive, Source, type Group } from "./study.ts";
 
 export const Mode = Schema.Struct({
   value: Schema.Literals(["standard", "FOC"]),
@@ -10,13 +10,10 @@ export const Mode = Schema.Struct({
     "Operating mode for this scenario. CAD alone cannot tell. Mark a hypothetical choice as an assumption.",
 });
 
-export const Goal = Schema.Struct({
+export const Goal = driveInput({
   speed: Positive.annotate({ description: "Target output speed magnitude." }),
   unit: Schema.Literals(["rpm", "mm/s"]),
   source: Source,
-  travel: Schema.optionalKey(
-    Schema.Struct({ distance: Positive, unit: Schema.Literals(["deg", "mm"]), source: Source }),
-  ),
   includesBranches: Schema.optionalKey(
     Schema.Boolean.annotate({
       description:
