@@ -8,7 +8,7 @@ import type {
   OnshapeVariableTable,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
   CircleIcon,
@@ -379,10 +379,14 @@ function Variables(props: CardProps) {
       </VariableRow>
     );
   });
-  const overridden = (name: string) =>
+  const overridden = (name: string, mayChange = false) =>
     ownNames.has(name) ? (
       <span className="text-2xs text-muted-foreground leading-snug">
         <T>This part sets its own.</T>
+      </span>
+    ) : mayChange ? (
+      <span className="text-2xs text-muted-foreground leading-snug">
+        <T>May change with your new sizes.</T>
       </span>
     ) : null;
   return (
@@ -409,22 +413,29 @@ function Variables(props: CardProps) {
           {ownRows}
         </VariableGroup>
       )}
-      {fixed.map((table, index) => (
-        <VariableGroup
-          // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
-          key={index}
-          icon={LockIcon}
-          kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
-          name={gt`Variable Studio`}
-          note={gt`These can only be changed in Onshape.`}
-        >
-          {table.variables.map(({ name, expression }) => (
-            <VariableRow key={name} name={name} note={overridden(name)}>
-              <PlainValue expression={expression} />
-            </VariableRow>
-          ))}
-        </VariableGroup>
-      ))}
+      {fixed.map((table, index) => {
+        const uncertain = uncertainNames(draft, table);
+        return (
+          <VariableGroup
+            // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
+            key={index}
+            icon={LockIcon}
+            kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
+            name={gt`Variable Studio`}
+            note={gt`These can only be changed in Onshape.`}
+          >
+            {table.variables.map((row) => (
+              <VariableRow
+                key={row.name}
+                name={row.name}
+                note={overridden(row.name, uncertain.has(row.name))}
+              >
+                <PlainValue expression={expressionOf(row) ?? "–"} />
+              </VariableRow>
+            ))}
+          </VariableGroup>
+        );
+      })}
       {isChanged ? (
         <p className="px-2.5 pb-2 text-muted-foreground text-xs leading-snug">
           <T>The model still shows the old shape. It updates after you send.</T>

@@ -1,6 +1,6 @@
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
 import type { CadProblem } from "./check.ts";
@@ -119,11 +119,14 @@ const lengthsBefore = (draft: CadDraft, earlier: Features) => {
     const studio = draft.variableStudios.find((one) => one.elementId === elementId);
     // Worked out in the whole table, because the part may not have all the rows that one of its own needs.
     const inTable = new Map<string, number>();
-    for (const { name, expression } of studio?.variables ?? table.variables) {
+    const uncertain = uncertainNames(draft, table);
+    for (const row of studio?.variables ?? table.variables) {
+      const { name } = row;
       const change = draft.variableChanges.find(
         (one) => one.elementId === elementId && one.name === name,
       );
-      set(name, change?.expression ?? expression, inTable);
+      const now = change?.expression ?? expressionOf(row) ?? undefined;
+      set(name, uncertain.has(name) ? undefined : now, inTable);
     }
     for (const { name } of table.variables) {
       const length = inTable.get(name);
