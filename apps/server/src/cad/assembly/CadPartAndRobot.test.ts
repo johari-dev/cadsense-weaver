@@ -74,6 +74,8 @@ const makeOnshape = () => {
     more: {} as object,
     now: "",
     tabVersions: {} as Record<string, string>,
+    /** The same at each version of the document. */
+    tabsAt: new Map<string, Record<string, string>>(),
     saysVersions: true,
     calls: [] as Array<OnshapeCall>,
     before: (_path: string): Effect.Effect<void> => Effect.void,
@@ -83,6 +85,7 @@ const makeOnshape = () => {
       version += 1;
       onshape.now = (0xabc000 + version).toString(16).padStart(24, "0");
       for (const tab of tabs) onshape.tabVersions[tab] = onshape.now;
+      onshape.tabsAt.set(onshape.now, { ...onshape.tabVersions });
     },
   };
   onshape.save(ROBOT, PLATE, ARM, LOOSE);
@@ -125,7 +128,9 @@ const makeOnshape = () => {
           id: one,
           name: `Tab ${one[0]}`,
           elementType: one === ROBOT ? "ASSEMBLY" : "PARTSTUDIO",
-          ...(onshape.saysVersions && { microversionId: onshape.tabVersions[one] }),
+          ...(onshape.saysVersions && {
+            microversionId: onshape.tabsAt.get(path.split("/")[5] ?? "")?.[one],
+          }),
         })),
       };
     if (path.endsWith("/variables"))
@@ -186,6 +191,16 @@ const longer = (depth: number): CadOperation => ({
   _tag: "update-feature",
   feature: decodeFeature(extrude(depth)),
 });
+
+/** Moves the clock on in small steps meanwhile, because the panel is told of several changes at once. */
+const passTime = <A, E>(work: Effect.Effect<A, E>) =>
+  Effect.raceFirst(
+    work,
+    TestClock.adjust("100 millis").pipe(
+      Effect.andThen(TestClock.withLive(Effect.sleep("20 millis"))),
+      Effect.forever,
+    ),
+  );
 
 const makeWorld = Effect.gen(function* () {
   const { onshape, bridge } = makeOnshape();
@@ -252,6 +267,7 @@ const makeWorld = Effect.gen(function* () {
       together.partStatus({ threadId }).pipe(
         Stream.filter(({ copy }) => copy !== null && copy.draftRevision > revision),
         Stream.runHead,
+        passTime,
       ),
     edit: (depth: number) =>
       draft.pipe(

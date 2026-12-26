@@ -1761,9 +1761,9 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* world.sync();
         expect(world.onshape.calls).toHaveLength(1);
         const { manifest, ...rest } = yield* world.draft;
-        expect({ ...rest, manifest: { ...manifest, syncedAt: "" } }).toEqual({
+        expect({ ...rest, manifest: { ...manifest, syncedAt: "", mainAt: "" } }).toEqual({
           ...before,
-          manifest: { ...before.manifest, syncedAt: "" },
+          manifest: { ...before.manifest, syncedAt: "", mainAt: "" },
         });
       }),
     );
@@ -3013,9 +3013,12 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     });
     /** Everything the draft says, except when it was synced. */
     const settled = (mirror: CadMirror.CadMirror["Service"]) =>
-      mirror
-        .readDraft({ threadId })
-        .pipe(Effect.map((draft) => ({ ...draft, manifest: { ...draft.manifest, syncedAt: "" } })));
+      mirror.readDraft({ threadId }).pipe(
+        Effect.map((draft) => ({
+          ...draft,
+          manifest: { ...draft.manifest, syncedAt: "", mainAt: "" },
+        })),
+      );
 
     const cases = Object.entries(scenarios).flatMap(([name, run]) =>
       ["crash", "one failure"].map((mode) => ({ name, mode, run })),
