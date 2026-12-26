@@ -7,6 +7,8 @@ import { type Formula, minus, plain, plus, readFormula, times } from "./formula.
 import type { CadEdit } from "./tools.ts";
 
 type Json = Schema.Json;
+/** What the steps of one call may be called. A dot would make `r.x` an outline and a place of another one. */
+const NAME = /^[\w-]+$/;
 /** What a step does. `replace` writes a feature anew, which an edit of the agent's cannot: that only adds. */
 export type StepEdit =
   | CadEdit
@@ -604,6 +606,63 @@ const resized = (drawn: Drawn, which: string, formula: Formula): Drawn | null =>
       return null;
   }
 };
+/** The names of all outlines that steps drew, by the constraints that only they have. */
+const outlinesIn = (sketch: JsonObject): ReadonlySet<string> =>
+  new Set(
+    objects(sketch.constraints).flatMap(({ entityId }) => {
+      const [, outline, called = ""] = /^([\w-]+)\.(\w+)$/.exec(String(entityId)) ?? [];
+      return outline !== undefined && OWN.test(called) ? [outline] : [];
+    }),
+  );
+/**
+ * A sketch as steps would draw it: its face and its outlines, each in one line. Null when that is not all there is
+ * to it. `lengths` are those before it.
+ */
+export const sketchAsSteps = (sketch: JsonObject, lengths: ReadonlyMap<string, number>) => {
+  const [plane] = objects(inputsOf(sketch.parameters).get("sketchPlane")?.queries);
+  const query = String(plane?.queryString ?? "");
+  const [, base] = /^query=qCreatedBy\(makeId\("([^"]+)"\), EntityType\.FACE\);$/.exec(query) ?? [];
+  const [, of, end] =
+    /^query=qCapEntity\(makeId\("([^"]+)"\), CapType\.(END|START), EntityType\.FACE\);$/.exec(
+      query,
+    ) ?? [];
+  const face = base ?? (of === undefined ? null : `${of}.${end === "END" ? "top" : "bottom"}`);
+  const entities = objects(sketch.entities);
+  const loose = entities.flatMap(({ entityId }) =>
+    typeof entityId === "string" && NAME.test(entityId) ? [entityId] : [],
+  );
+  const names = [...new Set([...outlinesIn(sketch), ...loose])].filter(
+    (id) => !id.startsWith("axis"),
+  );
+  const outlines = names.map((id) => ({ id, drawn: readOutline(sketch, id, lengths) }));
+  const known = new Set(outlines.flatMap(({ id }) => partsOf(sketch, id).entities));
+  const isAll = entities.every((one) => known.has(one) || String(one.entityId).startsWith("axis"));
+  const said = ({ text, isPlain, mm }: Formula) => (isPlain ? String(Number(mm.toFixed(4))) : text);
+  const at = ({ x, y }: Spot) => `${said(x)},${said(y)}`;
+  const lines = outlines.flatMap(({ id, drawn }) => {
+    switch (drawn?.kind) {
+      case undefined:
+        return [];
+      case "circle":
+        return [
+          drawn.spots.length === 1
+            ? `circle ${id} ${at(drawn.spots[0]!)} d ${said(drawn.diameter)}`
+            : `${drawn.spots.length} circles ${id} d ${said(drawn.diameter)}, the first at ${at(drawn.spots[0]!)}`,
+        ];
+      case "rect":
+        return [
+          `rect ${id} ${drawn.isCentered ? "center " : ""}${at(drawn.at)} ${said(drawn.width)} x ${said(drawn.height)}`,
+        ];
+      case "slot":
+        return [`slot ${id} ${at(drawn.from)} ${at(drawn.to)} w ${said(drawn.width)}`];
+      case "poly":
+        return [`poly ${id} ${drawn.spots.map(at).join(" ")}`];
+    }
+  });
+  return face !== null && isAll && lines.length === names.length && lines.length > 0
+    ? { face, lines }
+    : null;
+};
 /** Whether a change of lengths turned what is drawn around, so that its constraints no longer lead back to it. */
 const isTurned = (sketch: JsonObject, id: string, outline: Outline) => {
   const { entities, own } = partsOf(sketch, id);
@@ -676,9 +735,6 @@ const closeUp = (line: string) =>
 const words = (line: string) => line.match(/\S+/g) ?? [];
 /** `"A name"` at the end of a step, for people. */
 const NAMED = /\s+"([^"]+)"\s*$/;
-
-/** What the steps of one call may be called. A dot would make `r.x` an outline and a place of another one. */
-const NAME = /^[\w-]+$/;
 
 /**
  * Turns short steps, one in each line, into edits of the draft. `lengthsOf` gives the variables in meters behind
@@ -1017,15 +1073,9 @@ export const readSteps = (
           if (mm <= 0 && (old?.get(key) ?? 1) > 0) throw new Error(`${id} has no ${key}`);
       }
       if (feature.featureType !== "newSketch") continue;
-      const outlines = new Set(
-        objects(feature.constraints).flatMap(({ entityId }) => {
-          const [, outline, called = ""] = /^([\w-]+)\.(\w+)$/.exec(String(entityId)) ?? [];
-          return outline !== undefined && OWN.test(called) ? [outline] : [];
-        }),
-      );
       const there = lengthsOf(listBefore(id));
       let sketch = feature;
-      for (const outline of outlines) {
+      for (const outline of outlinesIn(feature)) {
         const drawn = readOutline(sketch, outline, there);
         if (drawn === null) continue;
         const now = outlineAs(outline, drawn);
