@@ -1,4 +1,8 @@
-import { CadRequestError, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  CadRequestError,
+  OnshapeWrongAccountError,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
@@ -51,6 +55,7 @@ const FAILED_TITLES = {
 } satisfies Record<CadAction, unknown>;
 
 const isRequestError = Schema.is(CadRequestError);
+const isWrongAccount = Schema.is(OnshapeWrongAccountError);
 
 /** What came of the last click, when that failed. */
 export function ActionFailure(props: { readonly actions: CadActions; readonly id?: string }) {
@@ -62,13 +67,17 @@ export function ActionFailure(props: { readonly actions: CadActions; readonly id
     failed.action === "import" &&
     isRequestError(failed.error) &&
     failed.error.reason === "not-a-part-studio";
+  // Nothing is open yet, so there is no other account that the user would have to go back to.
+  const hasSwitched = failed.action === "import" && isWrongAccount(failed.error);
   return (
     <>
       <p id={props.id} role="alert" className="text-destructive-foreground">
         {messages(FAILED_TITLES[failed.action])}{" "}
         {isNeither
           ? gt`This link does not open an Onshape Part Studio or assembly.`
-          : cadFailureText(failed.error, messages)}
+          : hasSwitched
+            ? gt`Your Onshape account changed while the link was opening. Try again.`
+            : cadFailureText(failed.error, messages)}
       </p>
       <OpenOnshapeButton error={failed.error} />
     </>

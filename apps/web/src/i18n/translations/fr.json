@@ -4416,6 +4416,7 @@
   "a5ead274d8d5e7cd": "Impossible de vérifier la fusion.",
   "1b943196d2ee29f8": "Impossible de supprimer la branche temporaire.",
   "d78d65583d67ebf9": "Ce lien n'ouvre ni un Part Studio ni un assemblage Onshape.",
+  "51d94ca8b76deed0": "Votre compte Onshape a changé pendant l'ouverture du lien. Réessayez.",
   "b2f7eb99ddad8e4d": "Impossible d'ouvrir le panneau CAO",
   "5c4bd2589fc2c36b": ["Avant « ", ["message"], " »"],
   "4dee5b05d907e4dd": ["CAO : ", ["name"]],

@@ -4428,6 +4428,7 @@
   "a5ead274d8d5e7cd": "Das Zusammenführen konnte nicht geprüft werden.",
   "1b943196d2ee29f8": "Der temporäre Branch konnte nicht gelöscht werden.",
   "d78d65583d67ebf9": "Dieser Link öffnet weder ein Onshape Part Studio noch eine Baugruppe.",
+  "51d94ca8b76deed0": "Dein Onshape-Konto hat sich geändert, während der Link geöffnet wurde. Versuche es noch einmal.",
   "b2f7eb99ddad8e4d": "Der CAD-Bereich konnte nicht geöffnet werden",
   "5c4bd2589fc2c36b": ["Vor „", ["message"], "“"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],

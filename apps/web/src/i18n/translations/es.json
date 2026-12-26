@@ -4394,6 +4394,7 @@
   "a5ead274d8d5e7cd": "No se pudo comprobar la fusión.",
   "1b943196d2ee29f8": "No se pudo eliminar la rama temporal.",
   "d78d65583d67ebf9": "Este enlace no abre un Part Studio ni un ensamblaje de Onshape.",
+  "51d94ca8b76deed0": "Tu cuenta de Onshape cambió mientras se abría el enlace. Inténtalo de nuevo.",
   "b2f7eb99ddad8e4d": "No se pudo abrir el panel de CAD",
   "5c4bd2589fc2c36b": ["Antes de «", ["message"], "»"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],

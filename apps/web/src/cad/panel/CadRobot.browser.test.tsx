@@ -16,8 +16,10 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  OnshapeWrongAccountError,
   CadMilestoneId,
   MessageId,
 } from "@t3tools/contracts";
@@ -581,6 +583,16 @@ it("says why a link does not open, and keeps it to try again", async () => {
   }
   // Nothing was opened in place of what they lead to.
   expect(app.cad.calls).toEqual([]);
+  // Whoever signed in meanwhile has not opened anything with the other account.
+  const [expected, actual] = ["a", "b"].map((digit) => OnshapeUserId.make(digit.repeat(24)));
+  app.cad.refuse(new OnshapeWrongAccountError({ expected: expected!, actual: actual! }));
+  await link.fill("https://cad.onshape.com/part");
+  await button("Open").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent("Your Onshape account changed while the link was opening. Try again.");
+  app.cad.refuse(null);
+  app.cad.calls.length = 0;
   // The browser would not send this one as an address.
   await link.fill("cad.onshape.com/robot");
   await button("Open").click();

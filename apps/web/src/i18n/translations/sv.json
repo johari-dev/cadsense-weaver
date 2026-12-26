@@ -4389,6 +4389,7 @@
   "a5ead274d8d5e7cd": "Det gick inte att kontrollera sammanslagningen.",
   "1b943196d2ee29f8": "Det gick inte att ta bort den tillfälliga grenen.",
   "d78d65583d67ebf9": "Den här länken öppnar varken en Part Studio eller en sammanställning i Onshape.",
+  "51d94ca8b76deed0": "Ditt Onshape-konto ändrades medan länken öppnades. Försök igen.",
   "b2f7eb99ddad8e4d": "CAD-panelen kunde inte öppnas",
   "5c4bd2589fc2c36b": ["Före ”", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
