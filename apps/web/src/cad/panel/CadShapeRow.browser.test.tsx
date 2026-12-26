@@ -12,11 +12,13 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   MessageId,
+  type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -109,15 +111,21 @@ interface Opening {
   readonly width: number;
   readonly theme: "dark" | "light";
   readonly on: typeof thread;
+  readonly keybindings?: ResolvedKeybindingsConfig;
 }
 
 async function openPanel(
   world: Partial<CadWorld>,
-  { width = 760, theme = "dark", on = thread }: Partial<Opening> = {},
+  { width = 760, theme = "dark", on = thread, keybindings }: Partial<Opening> = {},
 ) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, on.id);
   const stack = new AsyncDisposableStack();
-  stack.use(installFakeEnvironment(on === thread ? [thread, stuckThread] : [on]));
+  stack.use(
+    installFakeEnvironment(
+      on === thread ? [thread, stuckThread] : [on],
+      keybindings && { keybindings },
+    ),
+  );
   const cad = stack.use(installFakeCad(world));
   const files = new Map<string, { readonly relativeUrl: string; readonly byteLength: number }>();
   for (const [name, color] of Object.entries(COLORS)) {
@@ -936,6 +944,253 @@ it.each([
   },
 );
 
+// Holding a button to see the other one of the two. The failures (H1 to H9) are in the lane's list.
+const hold = comparison.getByRole("button", { name: /^Hold to see/ });
+const press = (key: string, target: EventTarget = document.body, fields: KeyboardEventInit = {}) =>
+  act(() => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...fields }),
+    );
+  });
+const letGo = (key: string, target: EventTarget = document.body) =>
+  act(() => {
+    target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+  });
+const compared = {
+  draft: later,
+  milestones: [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)],
+  milestoneShapes: { "milestone-2": shapeOf(2) },
+  ...rebuilt(rebuiltHere(30)),
+};
+
+it.each([
+  ["narrow", 380, "dark"],
+  ["wide", 760, "light"],
+] as const)(
+  "H1 H3 H6 H8 shows the other one for as long as a button is held, %s, %i px, %s",
+  async (size, width, theme) => {
+    await using app = await openPanel(compared, { width, theme });
+    await expect.poll(app.model, SLOW).toBe("local");
+    await gears.click();
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await expect.element(hold).toMatchTextContent(/^Hold to see now/);
+    const at = () => JSON.stringify(hold.element().getBoundingClientRect());
+    const place = at();
+    const shoot = (name: string) =>
+      app.panel.screenshot({ path: `__screenshots__/cad-panel/hold-${name}-${size}-${theme}.png` });
+    await shoot("before");
+
+    await hold.hover();
+    const pointer = (type: string) =>
+      act(() => {
+        const event = new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 });
+        hold.element().dispatchEvent(event);
+      });
+    await pointer("pointerdown");
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(label).toMatchTextContent(/^On this computer/);
+    await expect.element(hold).toMatchTextContent(/^Hold to see now/);
+    await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+    // In the row, the choice stays what it was.
+    await expect.element(gears).toHaveAttribute("aria-pressed", "true");
+    await expect.element(now).toHaveAttribute("aria-pressed", "false");
+    // Only to look at, or the tools would come and go with the finger.
+    await expect.element(button("Add hole")).not.toBeInTheDocument();
+    await expect.element(button("Apply")).not.toBeInTheDocument();
+    await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
+    expect(at()).toBe(place);
+    await shoot("now");
+    await pointer("pointerup");
+    await expect.poll(app.model, SLOW).toBe("milestone");
+
+    // From the draft it is the other way around.
+    await now.click();
+    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.element(hold).toMatchTextContent(/^Hold to see before/);
+    await press("b");
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await expect
+      .element(page.getByRole("status").filter({ hasText: /^Gears, on this computer/ }))
+      .toBeVisible();
+    await expect.element(gears).toHaveAttribute("aria-pressed", "false");
+    await expect.element(now).toHaveAttribute("aria-pressed", "true");
+    await letGo("b");
+    await expect.poll(app.model, SLOW).toBe("local");
+    // Whoever cannot hold a pointer down has the keys on the button itself.
+    (hold.element() as HTMLElement).focus();
+    await press(" ", hold.element());
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await letGo(" ", hold.element());
+    await expect.poll(app.model, SLOW).toBe("local");
+    // The shapes were there all the time.
+    expect(app.cad.milestonesBuilding).toEqual(["milestone-2"]);
+  },
+);
+
+it("H1 a real press is held wherever the mouse goes, and ends where it is let go", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: frame.left + x,
+      y: frame.top + y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  const { x, y } = hold.element().getBoundingClientRect();
+  await mouse("mousePressed", x + 20, y + 10);
+  await expect.poll(app.model, SLOW).toBe("local");
+  await mouse("mouseMoved", 200, 100);
+  await mouse("mouseMoved", 10, 10);
+  await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+  expect(app.model()).toBe("local");
+  await mouse("mouseReleased", 10, 10);
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(hold).toHaveAttribute("aria-pressed", "false");
+});
+
+it("H1 H2 B lets go with the window, and is a letter wherever somebody types", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await press("B");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => void window.dispatchEvent(new Event("blur")));
+  await expect.poll(app.model, SLOW).toBe("milestone");
+
+  const isHeld = () => hold.element().getAttribute("aria-pressed");
+  await press("b", page.getByTestId("composer-editor").element());
+  expect(isHeld()).toBe("false");
+  for (const field of ["ctrlKey", "metaKey", "altKey", "shiftKey"]) {
+    await press("b", document.body, { [field]: true });
+    expect(isHeld()).toBe("false");
+  }
+  await button("Views").click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await press("b", page.getByRole("menu").element());
+  expect(isHeld()).toBe("false");
+  await userEvent.keyboard("{Escape}");
+
+  // Closed while it is held, nothing of it is left for the next one.
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await comparison.getByRole("button", { name: "Close" }).click();
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  // The key is still down, and goes on repeating.
+  await press("b", document.body, { repeat: true });
+  await expect.element(hold).toHaveAttribute("aria-pressed", "false");
+});
+
+it("H1 H8 the last one that lets go ends it, and a new branch does not turn it around", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const pointer = (type: string, pointerId: number) =>
+    act(() => {
+      hold.element().dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId }));
+    });
+  await hold.hover();
+  await pointer("pointerdown", 1);
+  await press("b");
+  await letGo("b");
+  await press(" ", hold.element());
+  await press("Enter", hold.element());
+  await letGo("Enter", hold.element());
+  await pointer("pointerup", 1);
+  await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+  await pointer("pointerdown", 1);
+  await letGo(" ", hold.element());
+  await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => app.cad.set({ batch: ready }));
+  await expect.element(branch).toHaveAttribute("aria-pressed", "true");
+  await expect.element(hold).toMatchTextContent(/^Hold to see now/);
+  expect(app.model()).toBe("local");
+  await pointer("pointerup", 1);
+  await expect.element(hold).toMatchTextContent(/^Hold to see before/);
+  await expect.poll(app.model, SLOW).toBe("batch");
+});
+
+it("H2 B stays with whatever the user has given it to", async () => {
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "b", command: "commandPalette.toggle" },
+  ]);
+  await using app = await openPanel(compared, { keybindings });
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await press("b");
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  // It was never let go here, so it would still be held.
+  await expect.element(hold).toHaveAttribute("aria-pressed", "false");
+  expect(app.model()).toBe("milestone");
+});
+
+it("H4 there is no button without two shapes to show", async () => {
+  await using app = await openPanel({ ...compared, milestoneShapes: {} });
+  await gears.click();
+  await expect.element(comparison).toMatchTextContent(/Building its shape/);
+  await expect.element(hold).not.toBeInTheDocument();
+  await press("b");
+  expect(app.model()).toBe("local");
+  await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2) } }));
+  await expect.element(hold).toBeVisible();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  // The draft itself cannot be built here.
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await act(() => app.cad.set(rebuilt({ ...rebuiltHere(30), modelId: null })));
+  await expect.element(hold).not.toBeInTheDocument();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  // Nor has Onshape a shape of a part that is still empty there.
+  await act(() =>
+    app.cad.set({ draft: { ...draftOf([], 31), baseFeatures: [], workingFeatures: [] } }),
+  );
+  await expect.element(comparison).toBeVisible();
+  await expect.element(hold).not.toBeInTheDocument();
+});
+
+it("H4 H6 a shape that is gone comes back or takes the button along, each time", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  for (const count of [2, 3]) {
+    // Another window had the server build another one, and this one's shape is gone.
+    app.cad.milestonesBuilding.push("milestone-1");
+    await press("b");
+    await vi.waitFor(() =>
+      expect(app.cad.milestonesBuilding.filter((one) => one === "milestone-2")).toHaveLength(count),
+    );
+    // That can take minutes, so it does not come up by itself although the key is still down.
+    await expect.element(hold).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(app.model, SLOW).toBe("local");
+    await letGo("b");
+  }
+
+  // A newer rebuild has replaced the draft's shape, which says nothing about Onshape's.
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  app.replaced.add(rebuiltHere(30).modelId!);
+  await press("b");
+  await expect.element(page.getByText(/no model to show/)).toBeVisible();
+  await letGo("b");
+  await act(() => app.cad.set({ draft: draftOf([], 31) }));
+  await expect.element(hold).toBeVisible();
+
+  // Onshape has features of the part and nothing to draw.
+  app.synced.isThere = false;
+  await press("b");
+  await expect.element(hold).not.toBeInTheDocument();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+});
+
 it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (width) => {
   const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
   await using app = await openPanel(
@@ -1476,6 +1731,11 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   const link = page.getByRole("textbox", { name: "Onshape Part Studio link" });
   await link.fill("https://cad.onshape.com/documents/d/w/w/e/e");
   await expect.element(button("Send")).toBeEnabled();
+  // Nor while it is only held.
+  await press("b");
+  await expect.element(button("Send")).toBeDisabled();
+  await letGo("b");
+  await expect.element(button("Send")).toBeEnabled();
   await gears.click();
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");
   await expect.element(button("Send")).toBeDisabled();
@@ -1626,6 +1886,47 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-lost.png" });
   await button("Got it").click();
   await expect.element(alert).not.toBeInTheDocument();
+});
+
+it("H5 holding saves a name that is being typed, and leaves the list of changes open", async () => {
+  const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+  const spacer = { madeBy: OnshapeFeatureId.make("spacer"), nth: 0, given };
+  const add = { _tag: "add-feature", feature: feature("spacer", "extrude", "spacer") } as const;
+  const operations = [...CHANGES, { ...add, afterFeatureId: null }];
+  const changed = draftOf(operations, 30);
+  const workingFeatures = applyOperations(changed.baseFeatures, operations);
+  await using app = await openPanel(
+    {
+      ...compared,
+      draft: { ...changed, workingFeatures },
+      ...rebuilt(rebuiltHere(30, null, { ownParts: [{ label: "Part 1", ...spacer }] })),
+    },
+    { on: threadWithHistory("thread-rename-hold", 1) },
+  );
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await button("4 changes").click();
+  await button("Rename Part 1").click();
+  await page.getByRole("textbox", { name: "Name of the part" }).fill("Mine");
+  await hold.hover();
+  const pointer = (type: string) => {
+    const event = new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 });
+    hold.element().dispatchEvent(event);
+  };
+  // As a real press: the pointer first, and then the focus leaves the field.
+  await act(() => {
+    pointer("pointerdown");
+    (hold.element() as HTMLElement).focus();
+  });
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await act(() => pointer("pointerup"));
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Rename Mine")).toBeVisible();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  expect(app.cad.draft()?.partLooks).toEqual([{ ...spacer, name: "Mine" }]);
 });
 
 it("keeps what the user types for a part that the agent names, moves or deletes meanwhile", async () => {

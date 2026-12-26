@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { type ReactNode, useState } from "react";
+import { type ComponentProps, type ReactNode, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -26,6 +26,7 @@ import { useMessageAfter } from "./lookBack";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
+import { CadHoldToSee } from "./CadHoldToSee";
 import { locksDraft } from "./cadStage";
 
 const isRequestError = Schema.is(CadRequestError);
@@ -142,6 +143,8 @@ export interface LookedAtMilestone {
   readonly isOnScreen: boolean;
   /** The user wants to see it, and has not gone to another shape since. */
   readonly isWanted: boolean;
+  /** Shows the other one of it and the draft while it is held. Null while there are not two to show. */
+  readonly hold: ComponentProps<typeof CadHoldToSee> | null;
 }
 
 /** What has changed since a milestone, and the way back to it. */
@@ -155,7 +158,7 @@ export function CompareMilestone(props: {
   readonly onWentBack: () => void;
 }) {
   const { batch } = props;
-  const { milestone, result, failure, isShown, isOnScreen, isWanted } = props.lookingAt;
+  const { milestone, result, failure, isShown, isOnScreen, isWanted, hold } = props.lookingAt;
   const { environmentId, threadId } = props.threadRef;
   const { milestoneId } = milestone;
   const gt = useGT();
@@ -298,7 +301,7 @@ export function CompareMilestone(props: {
       )}
       <Failure error={error} />
       {/* In reach also where the window is too low for the rest, which then scrolls. */}
-      <div className="sticky bottom-0 flex gap-1.5 bg-background">
+      <div className="sticky bottom-0 flex flex-wrap gap-1.5 bg-background">
         {draft === null || !milestone.canRestore || changes === null || isSame ? null : (
           <Button
             size="xs"
@@ -315,6 +318,7 @@ export function CompareMilestone(props: {
             )}
           </Button>
         )}
+        {hold === null ? null : <CadHoldToSee {...hold} />}
         <Button size="xs" variant="ghost-muted" onClick={props.onClose}>
           <T>Close</T>
         </Button>
