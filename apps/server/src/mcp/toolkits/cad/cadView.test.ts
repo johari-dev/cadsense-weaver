@@ -960,6 +960,17 @@ live("says which names meant nothing, and which views were left out", () =>
   }),
 );
 
+live("says where the cameras were only to who passed one", () =>
+  Effect.gen(function* () {
+    const { look } = yield* connect();
+    expect(yield* look()).not.toHaveProperty("cameras");
+    expect(yield* look({ views: ["front"] })).not.toHaveProperty("cameras");
+    expect(yield* look({ views: ["front", { azimuth: 20, elevation: 10 }] })).toMatchObject({
+      cameras: [{ azimuth: 0 }, { azimuth: 0 }],
+    });
+  }),
+);
+
 live("says beside the picture that the part is older than the robot", () =>
   Effect.gen(function* () {
     const { call, edit, world } = yield* connect();

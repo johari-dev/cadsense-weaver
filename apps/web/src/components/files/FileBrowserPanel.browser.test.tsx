@@ -127,6 +127,41 @@ describe("FileBrowserPanel", () => {
     });
   });
 
+  it("can open a file that replaced the revealed file's parent folder on refresh", async () => {
+    const onOpenFile = vi.fn();
+    const renderPanel = () => (
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-replace-folder"
+        projectName="repo"
+        selectedPath="src/index.ts"
+        selectedPathRevealId={1}
+        onOpenFile={onOpenFile}
+        workspaceMutationId={null}
+      />
+    );
+    using _listing = withDirectoryListing([...entries, { path: "src/index.ts", kind: "file" }]);
+    await using screen = await render(renderPanel());
+    await vi.waitFor(() =>
+      expect(findTreeRow("src/index.ts")?.getAttribute("aria-selected")).toBe("true"),
+    );
+
+    directory.entries = [...directory.entries, { path: "src/new.ts", kind: "file" }];
+    await screen.rerender(renderPanel());
+    await vi.waitFor(() => expect(findTreeRow("src/new.ts")).not.toBeNull());
+    expect(findTreeRow("src/index.ts")?.getAttribute("aria-selected")).toBe("true");
+
+    directory.entries = [
+      { path: "src", kind: "file" },
+      { path: "README.md", kind: "file" },
+    ];
+    await screen.rerender(renderPanel());
+    await vi.waitFor(() => expect(findTreeRow("src")).not.toBeNull());
+    expect(findTreeRow("src/index.ts")).toBeNull();
+    findTreeRow("src")!.click();
+    await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("src", "preview"));
+  });
+
   it("keeps an open search accurate when a very large folder listing arrives", async () => {
     const renderPanel = () => (
       <FileBrowserPanel

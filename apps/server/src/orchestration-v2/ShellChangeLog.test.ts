@@ -8,6 +8,7 @@ import {
   coalesceShellApplicationEvents,
   planShellResume,
   shouldPublishShellApplicationEvent,
+  shellStreamItemFromThreadShell,
   toShellApplicationEvent,
 } from "./ShellStream.ts";
 
@@ -44,6 +45,19 @@ const THREAD_UPDATES: ReadonlyArray<readonly [string, object?]> = [
 ];
 
 describe("shellReplayFromChanges", () => {
+  it("keeps a deletion through cancellation updates until the id is recreated", () => {
+    const deletion = threadEvent(1, "chat", "thread.deleted");
+    const update = threadEvent(2, "chat", "run.updated");
+    const project = (...events: ApplicationStoredEvent[]) => {
+      const [stored] = coalesceShellApplicationEvents(events.map(toShellApplicationEvent));
+      if (!stored || !("event" in stored)) throw new Error("Expected a thread change");
+      return shellStreamItemFromThreadShell({ stored, shell: null });
+    };
+    expect(project(update)).not.toHaveProperty("deleted");
+    expect(project(deletion, update)).toMatchObject({ sequence: 2, deleted: true });
+    expect(project(deletion, update, created(3, "chat", false))).not.toHaveProperty("deleted");
+  });
+
   it("matches replaying and coalescing the events after any cursor", () => {
     const next = random(7);
     const events: Array<ApplicationStoredEvent> = [

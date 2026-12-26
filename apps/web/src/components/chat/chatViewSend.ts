@@ -16,6 +16,7 @@ import {
   type ComposerSendSnapshot,
   readFileAsDataUrl,
 } from "../ChatView.logic";
+import { restoreDraftAttachments } from "./restoreDraftAttachments";
 
 // Kept per route so a send in flight survives ChatView remounting while the user navigates.
 const draftSendStateByRouteKey = new Map<string, { readonly sendInFlight: { current: boolean } }>();
@@ -54,8 +55,7 @@ export function restoreComposerDraft(
     current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
-  store.addImages(draftTarget, images);
-  store.addFiles(draftTarget, snapshot.files);
+  restoreDraftAttachments(draftTarget, images, snapshot.files);
   store.setThreadContexts(
     draftTarget,
     withRestored(current?.threadContexts, snapshot.threadContexts, (record) => record.contextId),

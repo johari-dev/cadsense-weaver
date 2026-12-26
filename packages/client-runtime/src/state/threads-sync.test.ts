@@ -620,6 +620,7 @@ describe("EnvironmentThreads", () => {
         Effect.gen(function* () {
           const first = yield* makeHarness({ httpSnapshot: { _tag: "missing" }, resumeCache });
           yield* awaitThreadState(first.observed, (value) => value.status === "deleted");
+          expect(yield* Ref.get(first.removedThreads)).toEqual([]);
         }),
       );
       const resumed = yield* makeHarness({
@@ -2206,6 +2207,20 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(harness.loaderCalls)).toBeGreaterThanOrEqual(1);
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
       expect(yield* Ref.get(harness.removedThreads)).toEqual([]);
+    }),
+  );
+
+  it.effect("saves an authoritative rewind after a detail deletion in the same reader", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION, 7));
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* Queue.offer(harness.inputs, deleted(8));
+      yield* awaitThreadState(harness.observed, (value) => value.status === "deleted");
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION, 2));
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* TestClock.adjust("500 millis");
+      expect((yield* Ref.get(harness.savedThreads)).map((s) => s.snapshotSequence)).toEqual([2]);
     }),
   );
 

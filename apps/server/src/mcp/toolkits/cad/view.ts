@@ -45,7 +45,7 @@ export const CadViewTool = Tool.make("cad_view", {
         .check(Schema.isMinLength(1), Schema.isMaxLength(CAD_PICTURE_MAX_VIEWS))
         .annotate({
           description:
-            "Up to 4, in one picture. Default: isometric, the opposite corner from below, top, front. For your own angle pass a camera, starting from one in `cameras`.",
+            "Up to 4, in one picture. Default: isometric, the opposite corner from below, top, front. For your own angle pass a camera. `cameras` then says each one's target and distance.",
         }),
     ),
     fit: Schema.optional(Names.annotate({ description: "Zoom in on these parts or features." })),
@@ -85,7 +85,8 @@ export const CadViewTool = Tool.make("cad_view", {
     notes: Lines,
     size: Schema.String,
     parts: Lines,
-    cameras: Schema.Array(CadPictureCamera),
+    /** Only when one was passed, to go on from. */
+    cameras: Schema.optional(Schema.Array(CadPictureCamera)),
     screenshot: Schema.Struct({
       mimeType: Schema.Literal("image/jpeg"),
       data: Schema.String,
@@ -453,7 +454,8 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           ],
           size: `${size} mm along X, Y, Z`,
           parts: firstOf(picture.parts.map(({ partId, name }) => `${partId} "${clip(name, 80)}"`)),
-          cameras: picture.cameras,
+          ...(views !== DEFAULT_VIEWS &&
+            views.some((view) => typeof view !== "string") && { cameras: picture.cameras }),
           screenshot: {
             mimeType: "image/jpeg" as const,
             data: picture.jpeg,
