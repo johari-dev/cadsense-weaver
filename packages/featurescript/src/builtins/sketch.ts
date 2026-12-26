@@ -89,6 +89,8 @@ const sketchEntity =
       id: String(untag(id)),
       construction: untag(definition.getField("construction")) === true,
       ...(shapes !== undefined && { shapes: String(shapes) }),
+      // Said by the replay too; std's calls have no way to.
+      ...(untag(definition.getField("replayedClockwise")) === true && { clockwise: true }),
     };
     // What refers to a name two things have would find one or the other.
     if (target.names(entity.id) || target.isNamedBy(entity))
@@ -759,7 +761,7 @@ export const SKETCH_BUILTINS = {
     const before = model.geometry.entities;
     model.geometry = addSketch(oc, model.geometry, target, solved);
     recordOwnerPlane(oc, model, before, target.plane);
-    // How Onshape runs an arc drawn clockwise isn't known.
+    // How Onshape runs a curve drawn clockwise isn't known.
     model.noteUnknownWays(
       [...model.geometry.entities.values()]
         .filter(({ id, type, sketch }) => type === "EDGE" && sketch?.clockwise && !before.has(id))
