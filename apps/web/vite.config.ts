@@ -169,6 +169,9 @@ const browserTestProjects = [
       name: "browser-cad",
       include: [CAD_BROWSER_TESTS],
       sequence: { groupOrder: 2 },
+      // The two pages here also keep each other from drawing, and what fades out stays until it is drawn.
+      // The usual second is too short for that.
+      expect: { poll: { timeout: 5_000 } },
       browser: {
         ...browserTestProject.test.browser,
         // `--project` also matches this name, so `--project browser` still finds every browser test.
