@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useLocation } from "@tanstack/react-router";
 
 import { StartScreen } from "../cad/start/StartScreen";
 import { startSlots } from "../cad/start/startSlots";
@@ -10,8 +10,9 @@ export const Route = createFileRoute("/_chat/new")({ component: NewProjectView }
 
 function NewProjectView() {
   const environmentId = usePrimaryEnvironmentId();
+  const handedOver = useLocation({ select: ({ state }) => state.startLink });
   return startSlots.isOffered && environmentId !== null ? (
-    <StartScreen environmentId={environmentId} />
+    <StartScreen environmentId={environmentId} handedOver={handedOver} />
   ) : (
     <NoProjectsHero />
   );

@@ -32,6 +32,7 @@ import * as ConnectionWakeups from "../connection/wakeups.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
+import * as EnvironmentThreads from "./environmentThreads.ts";
 import {
   type EnvironmentRpcInput,
   subscribeDynamicWithInput,
@@ -230,6 +231,7 @@ interface LiveShell {
 export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
+  const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const registry = yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry);
@@ -275,7 +277,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const reloadRequests = yield* Queue.unbounded<void>();
   let defectRetries = 0;
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
-  const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
+  const persistence = yield* Queue.sliding<void>(1);
+  // Live rows can advance during a cache read. Keep the disk cursor replayable
+  // until all earlier deletions succeed. On failure or interruption, the next
+  // shell can resume from before the deletion.
+  let pendingDeletes = 0;
 
   const persistenceLock = yield* Semaphore.make(1);
   let lastPersisted: LiveShell | undefined =
@@ -288,7 +294,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     while (true) {
       if (!(yield* isEnvironmentRegistered)) return;
       const latest = yield* Ref.get(latestLive);
-      if (Option.isNone(latest) || latest.value === lastPersisted) return;
+      if (pendingDeletes > 0 || Option.isNone(latest) || latest.value === lastPersisted) return;
       const { snapshot, origin } = latest.value;
       if (
         lastPersisted !== undefined &&
@@ -506,6 +512,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let receivedAuthoritativeSnapshot = false;
     let snapshotRequired = false;
     let deltas: Array<ShellStreamEvent> = [];
+    let deleted: Map<ThreadId, number> | undefined;
     const receivedAtMs = yield* Clock.currentTimeMillis;
     const flushDeltas = () => {
       if (deltas.length > 0 && Option.isSome(next.snapshot)) {
@@ -524,8 +531,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             case "thread.removed":
               removedAt ??= new Map(next.removedAt);
               removedAt.set(delta.threadId, delta.sequence);
+              if (delta.deleted && delta.location === "active" && identity !== null) {
+                deleted ??= new Map();
+                deleted.set(delta.threadId, delta.sequence);
+              }
               break;
             case "thread.updated":
+              deleted?.delete(delta.thread.id);
               // Replayed catch-up deltas may predate a backward host clock correction.
               if (!waiting) {
                 observeServerTime(
@@ -536,6 +548,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
               }
               break;
             case "thread.patched":
+              deleted?.delete(delta.threadId);
               if (!waiting && delta.patch.updatedAt !== undefined) {
                 observeServerTime(
                   environmentId,
@@ -627,6 +640,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         previousSequence !== undefined &&
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
+      if (rewound && identity !== null) {
+        yield* threads.noteShellRewind(environmentId, nextSnapshot.snapshotSequence);
+      }
+      // A restore can replace a removal in this very batch. Omitted rows prove nothing.
+      if (deleted?.size) {
+        if (rewound) deleted.clear();
+        else {
+          for (const row of nextSnapshot.threads) deleted.delete(row.id);
+          for (const row of nextSnapshot.archivedThreads) deleted.delete(row.id);
+        }
+      }
       next = {
         ...next,
         ...(rewound
@@ -664,6 +688,25 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         identity === null ? undefined : { ...identity, snapshotAt: yield* Clock.currentTimeMillis };
       yield* Ref.set(origin, nextOrigin);
     }
+    if (deleted?.size) {
+      for (const [threadId, sequence] of deleted) {
+        pendingDeletes++;
+        yield* threads.forgetDeleted({ environmentId, threadId }, sequence).pipe(
+          Effect.tap(() => {
+            pendingDeletes--;
+            return pendingDeletes === 0
+              ? Queue.offer(persistence, undefined).pipe(Effect.asVoid)
+              : Effect.void;
+          }),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not remove the cached thread.").pipe(
+              Effect.annotateLogs({ environmentId, threadId, ...safeErrorLogAttributes(error) }),
+            ),
+          ),
+          Effect.forkIn(stateScope, { startImmediately: true }),
+        );
+      }
+    }
     if (next === initial) return receivedAuthoritativeSnapshot;
     if (Option.isSome(next.snapshot)) {
       yield* Ref.set(
@@ -673,7 +716,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     }
     yield* SubscriptionRef.set(state, next);
     if (next.snapshot !== initial.snapshot && Option.isSome(next.snapshot)) {
-      yield* Queue.offer(persistence, next.snapshot.value);
+      yield* Queue.offer(persistence, undefined);
     }
     return receivedAuthoritativeSnapshot;
   });
