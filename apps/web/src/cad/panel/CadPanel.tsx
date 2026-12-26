@@ -824,9 +824,9 @@ function OpenedPartStudio(props: {
   readonly leavesCopies: boolean;
   /** The server has built one again since, as for someone in another window. */
   readonly onGone: () => void;
-  /** It shows this model only while a button is held. */
   /** Another shape is a key away, whichever is on screen. */
   readonly isComparing: boolean;
+  /** It shows this model only while a button is held. */
   readonly isFlipped: boolean;
   /** The user has gone to a milestone, whatever a button shows meanwhile. */
   readonly isMilestoneChosen: boolean;
