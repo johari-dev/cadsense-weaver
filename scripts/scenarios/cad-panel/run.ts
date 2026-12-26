@@ -362,14 +362,15 @@ chapter("The ordinary way", async () => {
     startLink().waitFor({ timeout: STARTUP_MS }),
   );
   await step("The app waits while Onshape's page is open", async (page) => {
-    await pasteAnywhere(Onshape.ROBOT_LINK);
+    // Not the robot, whose parts another chapter watches as they come for the first time.
+    await pasteAnywhere(Onshape.SHARED_LINK);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByText("Waiting for you to sign in").waitFor();
   });
-  await step("Signed in, it goes on to a project with the robot and a chat", async (page) => {
+  await step("Signed in, it goes on to a project with the part and a chat", async (page) => {
     onshape.sitDown("ada");
-    await page.locator('section[aria-label="CAD: Practice robot"]').waitFor();
-    await page.getByRole("button", { name: /^New thread in Practice robot/ }).waitFor();
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await page.getByRole("button", { name: /^New thread in Shared bracket/ }).waitFor();
     await page.getByTestId("composer-editor").waitFor();
     await button("Measure").waitFor();
   });
@@ -382,7 +383,7 @@ chapter("The ordinary way", async () => {
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name: "ada can't open this link" }).waitFor();
     const folders = NodeFS.readdirSync(NodePath.join(home.data, "projects"));
-    return [check("Folders of projects", folders, ["practice-robot"])];
+    return [check("Folders of projects", folders, ["shared-bracket"])];
   });
   await step("The right panel offers CAD", async (page) => {
     ({ id: projectId } = await addProject(page, "Bracket", home.project));
