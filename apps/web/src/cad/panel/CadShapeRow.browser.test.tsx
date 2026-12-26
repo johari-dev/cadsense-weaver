@@ -1143,13 +1143,14 @@ it.each([360, 540])(
     await expect.poll(app.model, SLOW).toBe("milestone");
     await now.click();
     await expect.poll(app.model, SLOW).toBe("local");
-    // A still fills the same space as the live model but can have a different aspect ratio.
-    const rect = () => {
+    const liveRect = async () => {
+      await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
       const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
-      const { top, left, width, height } = canvas.parentElement!.getBoundingClientRect();
+      await expect.element(canvas).toBeVisible();
+      const { top, left, width, height } = canvas.getBoundingClientRect();
       return { top, left, width, height };
     };
-    const draftRect = rect();
+    const draftRect = await liveRect();
     for (const control of [
       button("6 features"),
       label,
@@ -1164,11 +1165,11 @@ it.each([360, 540])(
     await expect
       .element(page.getByRole("status").filter({ hasText: name }))
       .toMatchTextContent(/ · Local only/);
-    expect(rect()).toEqual(draftRect);
+    expect(await liveRect()).toEqual(draftRect);
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/hold-long-${width}.png` });
     await letGo("b");
     await expect.poll(app.model, SLOW).toBe("local");
-    expect(rect()).toEqual(draftRect);
+    expect(await liveRect()).toEqual(draftRect);
   },
 );
 
