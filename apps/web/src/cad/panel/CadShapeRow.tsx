@@ -661,11 +661,14 @@ export function CadShapeLabel(props: {
         : shown._tag === "batch"
           ? gt`Onshape · Temporary branch`
           : gt`Onshape Main`;
-  const detail = isLocal
-    ? gt`Not checked by Onshape`
-    : shown._tag === "synced"
-      ? gt`As last synced`
-      : null;
+  const detail =
+    milestone?.canRestore === false
+      ? gt`From before the last sync, to look at only`
+      : isLocal
+        ? gt`Not checked by Onshape`
+        : shown._tag === "synced"
+          ? gt`As last synced`
+          : null;
   const label = detail === null ? source : `${source}. ${detail}`;
   return (
     <p

@@ -183,6 +183,8 @@ const connect = Effect.fn("connect")(function* (
                   return true;
                 }),
               keptMilestone: () => Effect.succeed(null),
+              keptChanges: Stream.empty,
+              keptMilestones: () => Effect.succeed(new Set()),
               // Without a solid there is no shape any more, as in the real one.
               dropLocal: () => Effect.sync(() => void (shape = null)),
               shapesOf: (threadId) =>
