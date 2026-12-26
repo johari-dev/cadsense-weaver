@@ -1,4 +1,4 @@
-import { emptyGeometry, type GeometryState } from "../geometry/Model.ts";
+import { emptyGeometry, type Entity, type GeometryState } from "../geometry/Model.ts";
 import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
 import type { SketchPlane } from "../geometry/Sketch.ts";
 import type { NamedOperations } from "../geometry/Query.ts";
@@ -19,6 +19,8 @@ export interface ContextState {
   readonly operations: ReadonlyMap<string, OperationRecord>;
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
+  /** The ids of everything that was moved outside a pattern after it was made. */
+  readonly moved: ReadonlySet<string>;
   /** Each solved sketch's plane, and the shapes of what it drew. */
   readonly sketches: readonly { readonly plane: SketchPlane; readonly drawn: ShapeSet<true> }[];
 }
@@ -150,6 +152,7 @@ export class ModelContext {
     modifiedBy: new Map(),
     operations: new Map(),
     patternInstances: [],
+    moved: new Set(),
     sketches: [],
   };
   /** The geometry kernel, or null when the runtime was created without one. */
@@ -287,11 +290,34 @@ export class ModelContext {
   operation(id: readonly string[]): OperationRecord | undefined {
     return this.state.operations.get(keyOf(id));
   }
-  /** Whether bodies were moved outside a pattern, after which what made them isn't where they are. */
-  hasMovedBodies(): boolean {
-    return [...this.state.operations.values()].some(
-      ({ builtin, id }) => builtin === "opTransform" && !this.isPatternInstance(id),
-    );
+  /** Notes that operation `id` moves `bodies` and all they have. */
+  noteMoved(id: readonly string[], bodies: readonly Entity[]) {
+    if (this.isPatternInstance(id)) return;
+    const ids = new Set(bodies.map((body) => body.id));
+    const parts = [...this.geometry.entities.values()].filter(({ body }) => ids.has(body));
+    this.state = {
+      ...this.state,
+      moved: new Set([...this.state.moved, ...ids, ...parts.map((part) => part.id)]),
+    };
+  }
+  /**
+   * Whether an entity, or anything it was made of, was moved outside a pattern since it was made:
+   * what made it then doesn't tell where it is or which way it runs.
+   */
+  wasMoved(id: string): boolean {
+    const { lineage, origins } = this.geometry;
+    const queue = [id];
+    const seen = new Set<string>();
+    for (const next of queue) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (this.state.moved.has(next)) return true;
+      queue.push(
+        ...(lineage.get(next) ?? []),
+        ...(origins.get(next) ?? []).flatMap(({ from }) => from),
+      );
+    }
+    return false;
   }
   /** Leaves the instance `id` and any inside it. */
   leavePatternInstance(id: readonly string[]) {

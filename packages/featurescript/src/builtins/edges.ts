@@ -37,6 +37,8 @@ const WEIGHTS: readonly number[] = [
 ];
 /** Arc length is found to this fraction of each piece's length, or the run stops. */
 const LENGTH_TOLERANCE = 1e-12;
+/** How much of a face's parameter box more is looked at for a point on its edge. */
+const BESIDE_FACE = 1e-6;
 /** Pieces each continuity interval starts as, before adaptive refinement. */
 const MIN_PIECES = 8;
 /** Halvings of a piece before arc length gives up. */
@@ -46,7 +48,8 @@ const MAX_DEPTH = 40;
  * A point's parameters on a face's surface relative to the face's parameter box (0 to 1 across
  * it, as std's face evaluators take them), and how far the point is from the surface. Found by
  * projecting onto the surface within the box, so it works wherever on the face the point is,
- * edges and corners included.
+ * edges and corners included. A point on an edge can lie a hair outside the box, where nothing in it
+ * is square to the surface: then a little more of the surface is looked at.
  */
 export function faceParameters(
   oc: Oc,
@@ -55,20 +58,25 @@ export function faceParameters(
 ): { readonly parameters: readonly [number, number]; readonly off: number } | null {
   const face = oc.TopoDS.Face(shape);
   const box = oc.BRepTools.UVBounds(face);
-  const projection = new oc.GeomAPI_ProjectPointOnSurf(
-    new oc.gp_Pnt(...point),
-    oc.BRep_Tool.Surface(face),
-    box.UMin,
-    box.UMax,
-    box.VMin,
-    box.VMax,
-  );
-  if (projection.NbPoints() === 0) return null;
-  const { U, V } = projection.LowerDistanceParameters();
-  return {
-    parameters: [(U - box.UMin) / (box.UMax - box.UMin), (V - box.VMin) / (box.VMax - box.VMin)],
-    off: projection.LowerDistance(),
-  };
+  const [across, along] = [box.UMax - box.UMin, box.VMax - box.VMin];
+  for (const more of [0, BESIDE_FACE]) {
+    const projection = new oc.GeomAPI_ProjectPointOnSurf(
+      new oc.gp_Pnt(...point),
+      oc.BRep_Tool.Surface(face),
+      box.UMin - more * across,
+      box.UMax + more * across,
+      box.VMin - more * along,
+      box.VMax + more * along,
+    );
+    if (projection.NbPoints() === 0) continue;
+    const { U, V } = projection.LowerDistanceParameters();
+    const within = (t: number) => (more ? Math.min(1, Math.max(0, t)) : t);
+    return {
+      parameters: [within((U - box.UMin) / across), within((V - box.VMin) / along)],
+      off: projection.LowerDistance(),
+    };
+  }
+  return null;
 }
 
 /**
