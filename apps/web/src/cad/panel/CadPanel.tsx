@@ -179,6 +179,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly isWanted: boolean;
   } | null>(null);
+  /** For as long as the user holds the button for it, the panel shows the other one of the two. */
+  const [isFlipped, setFlipped] = useState(false);
   const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
   const asked = useLookBack(threadRef, (now) => now.asked);
   /** The last wish from the chat that the panel has taken over. */
@@ -326,15 +328,21 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // Not only while the held shape can stay: any other shape of the draft keeps what is in use.
     const milestoneModelId = milestoneShape.result?.modelId ?? null;
     const milestoneSource: CadModelSource | null =
-      !isInUse &&
-      milestone !== null &&
-      milestoneModelId !== null &&
-      lookingAt?.isWanted === true &&
-      (branch === null || lookingAt.branch === branch)
+      !isInUse && milestone !== null && milestoneModelId !== null
         ? { _tag: "milestone", milestoneId: milestone.milestoneId, modelId: milestoneModelId }
         : null;
-    const isMilestoneShown = milestoneSource !== null;
-    const source = isHeld ? held.source : (milestoneSource ?? wanted);
+    const isMilestoneChosen =
+      milestoneSource !== null &&
+      lookingAt?.isWanted === true &&
+      (branch === null || lookingAt.branch === branch);
+    // The draft as it is now, and nothing else that the row offers.
+    const now = find(hasChanges ? "local" : "synced");
+    const canFlip = milestoneSource !== null && milestoneShape.isLatest && now !== undefined;
+    // Whatever it was held for is gone, and must not come back with the next one.
+    if (isFlipped && !canFlip) setFlipped(false);
+    const isMilestoneShown = isFlipped && canFlip ? !isMilestoneChosen : isMilestoneChosen;
+    const draftSource = isFlipped && canFlip ? now : wanted;
+    const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
     const result = isHeld
       ? held.result
       : isMilestoneShown
@@ -391,7 +399,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               : {
                   milestone,
                   ...milestoneShape,
-                  isShown: isMilestoneShown,
+                  isShown: isMilestoneChosen,
+                  hold: canFlip ? { isHeld: isFlipped, onHold: setFlipped } : null,
                   isOnScreen: onScreen?.facts.milestone?.milestoneId === milestone.milestoneId,
                   isWanted: lookingAt?.isWanted === true,
                 }
@@ -436,6 +445,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             failure={failure}
             viewer={viewer}
             source={source}
+            isFlipped={isFlipped}
             hasRow={row !== null}
             localResult={result}
             milestone={isMilestoneShown ? milestone : null}
@@ -479,7 +489,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             threadRef={threadRef}
             copy={copy}
             syncing={syncing}
-            showsMilestone={isMilestoneShown || onScreen?.facts.milestone != null}
+            // Not for as long as the other one is held, or the form would come and go with it.
+            showsMilestone={isMilestoneChosen || (!isFlipped && onScreen?.facts.milestone != null)}
             isAsking={link.isAsking}
             onAsk={() => link.ask()}
             onClose={() => link.stop()}
@@ -675,6 +686,8 @@ function OpenedPartStudio(props: {
   readonly leavesCopies: boolean;
   /** The server has built one again since, as for someone in another window. */
   readonly onMilestoneGone: () => void;
+  /** It shows this model only while a button is held. */
+  readonly isFlipped: boolean;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -758,9 +771,14 @@ function OpenedPartStudio(props: {
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
-  // A milestone is not the draft, so there is nothing on it to edit.
+  // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
+  // held is not for editing either.
   const shows =
-    source._tag === "local" ? props.localResult : source._tag === "milestone" ? null : source._tag;
+    props.isFlipped || source._tag === "milestone"
+      ? null
+      : source._tag === "local"
+        ? props.localResult
+        : source._tag;
   const batch = shownBatch(latest, draft, dismissed);
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
