@@ -58,7 +58,8 @@ const MORE = "more";
 /** The first few names, and how many more there are. */
 function useListed() {
   const gt = useGT();
-  return (all: ReadonlyArray<string>, count = all.length) => {
+  return (all: ReadonlyArray<string>, inAll?: number) => {
+    const count = inAll ?? all.length;
     const names = all.slice(0, MOST_NAMES).join(", ");
     const more = count - MOST_NAMES;
     return more <= 0 ? names : gt`${{ names }} and ${{ count: more }} more`;
