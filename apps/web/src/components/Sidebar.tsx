@@ -1646,7 +1646,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           session.promotedTo == null &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
-          (session.cad !== undefined ||
+          (session.cad?.isThere === true ||
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );

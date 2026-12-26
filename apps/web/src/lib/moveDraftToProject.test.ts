@@ -56,7 +56,7 @@ describe("moveDraftToProject", () => {
   it("moves a draft with a CAD part, but not to a server that does not have the part", () => {
     const store = useComposerDraftStore.getState();
     const { threadId } = store.getDraftSession(draftId)!;
-    store.setDraftCad({ environmentId, threadId }, { name: "Bracket" });
+    store.setDraftCad({ environmentId, threadId }, { isThere: true, name: "Bracket" });
 
     const elsewhere = { ...added, environmentId: EnvironmentId.make("environment-elsewhere") };
     expect(moveDraftToProject(draftId, elsewhere)).toBe(false);
@@ -66,7 +66,7 @@ describe("moveDraftToProject", () => {
     expect(store.getDraftSessionByProjectRef(addedRef)).toMatchObject({
       draftId,
       threadId,
-      cad: { name: "Bracket" },
+      cad: { isThere: true, name: "Bracket" },
     });
   });
 

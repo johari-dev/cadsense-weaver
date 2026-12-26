@@ -2,12 +2,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { deriveLogicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
-import {
-  type DraftId,
-  draftHasCad,
-  draftHasContent,
-  useComposerDraftStore,
-} from "../composerDraftStore";
+import { type DraftId, draftHasContent, useComposerDraftStore } from "../composerDraftStore";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
 
 /**
@@ -22,7 +17,7 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     session === null ||
     session.promotedTo != null ||
     !draftHasContent(store, draftId) ||
-    (session.environmentId !== project.environmentId && draftHasCad(session))
+    (session.cad !== undefined && session.environmentId !== project.environmentId)
   ) {
     return false;
   }

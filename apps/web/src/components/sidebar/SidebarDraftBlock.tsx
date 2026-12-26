@@ -269,7 +269,7 @@ export function useSidebarDrafts(
         // Composer edits stay frozen while open; pending keys and a CAD part come and go live.
         const isListed =
           pendingOwners.has(draftKey) ||
-          session.cad !== undefined ||
+          session.cad?.isThere === true ||
           (draftKey === routeDraftId
             ? routeDraftComposer !== null
             : composerDraftHasUserContent(store.draftsByThreadKey[draftKey]));
@@ -335,7 +335,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             draftId={draftId}
             composer={composer}
             fallbackLabel={
-              session.cad
+              session.cad?.isThere
                 ? (session.cad.name ?? gt`CAD part`)
                 : pendingOwners.has(draftId)
                   ? gt`API key`
