@@ -234,6 +234,11 @@ export interface CadViewer {
 
   /** Moves to a standard view, or with `fit` frames the model from the current direction. */
   setView(view: CadStandardView | "fit"): void;
+  /**
+   * For once the canvas has kept a new size: fits the model if all of it was in view at the size before and
+   * is not any more. A view that `show` was given counts from the size it was first drawn at.
+   */
+  followSize(): void;
   /** Looks at the same spot from the other side of a plane with this normal, which has length one. */
   lookAcross(normal: Vec3): void;
   setPickMode(mode: CadPickMode): void;
