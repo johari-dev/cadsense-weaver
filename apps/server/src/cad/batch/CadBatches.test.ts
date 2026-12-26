@@ -13915,7 +13915,11 @@ scenario(
         on: (call) => isListRead(call) && onshape.calls.some(isMerge),
         before: Effect.sync(() => onshape.edit(onshape.mainId, "again", theirs)),
       });
-      const { state } = yield* applyAndMerge(world);
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.merge;
+      // No sync follows, because main does not hold the draft any more.
+      const { state } = yield* world.landed;
       assert.deepEqual(overwrittenOf(state), ["Fillet 1"], describeState(state));
     }),
 );
