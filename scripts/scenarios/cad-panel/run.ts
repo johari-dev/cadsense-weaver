@@ -2202,6 +2202,8 @@ chapter("New parts on the robot", async () => {
 
 chapter("New parts with no part open", async () => {
   const { robot } = onshape;
+  // Other chapters may have put parts there already.
+  const before = robot.placed();
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   await step("The robot is open, and the agent places one part", async (page) => {
     await openThread("Second motor");
@@ -2209,7 +2211,7 @@ chapter("New parts with no part open", async () => {
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
     await button("Open").click();
     await sees("Mates are not checked");
-    await sendMessage("Place Drive motor on the robot at 0, 60, 500");
+    await sendMessage("Place Drive motor on the robot at 0, 60, 420");
     await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
     await sees("1 new part, not in Onshape.");
     return [check("Parts open", await button(/^Back to /).count(), 0)];
@@ -2219,7 +2221,7 @@ chapter("New parts with no part open", async () => {
     await card("Ready to merge").waitFor();
     await sees("The new part is where you placed it.");
     await seesLiveModel(page);
-    return [check("On the robot in main before the merge", robot.placed().length, 0)];
+    return [check("On the robot in main before the merge", robot.placed(), before)];
   });
   await step("It is merged, and the panel is still at the robot", async () => {
     await button("Merge 1 new part").click();
@@ -2227,7 +2229,7 @@ chapter("New parts with no part open", async () => {
     await card("Merged").waitFor();
     await button("Done").click();
     await parts().waitFor();
-    return [check("On the robot in main", robot.placed().join(" | "), "PART at 0, 60, 500")];
+    return [check("On the robot in main", robot.placed(), [...before, "PART at 0, 60, 420"])];
   });
 });
 
