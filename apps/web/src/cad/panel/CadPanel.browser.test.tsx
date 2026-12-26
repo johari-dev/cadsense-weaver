@@ -478,6 +478,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Sync",
     },
     {
+      name: "merged-over-their-edit",
+      show: during({ _tag: "merged", ...raced, overwritten: ["Fillet 1", "Practice robot"] }),
+      says: "this may have overwritten their changes to: Fillet 1, Practice robot.",
+      next: "Sync",
+    },
+    {
       name: "merged-answer-lost",
       show: during({ _tag: "merged", ...lost }),
       says: "Your main workspace may have more or less than what was checked.",
@@ -1692,6 +1698,29 @@ it("locks the draft while edits to it would be lost", async () => {
   await expect
     .element(page.getByText("Delete the temporary branch before you send again."))
     .toBeVisible();
+});
+
+it("O8 says where the document is as somebody else left it right before the merge", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "merged", ...raced }));
+  await using _app = await openPanel(WIDE);
+  const where = page.getByText(
+    /open Versions and history in Onshape\. The entry right before your merge .* before the first one\./,
+  );
+  await expect.element(where).toBeVisible();
+  const { documentId, workspaceId, elementId } = draft.manifest!.source;
+  await expect
+    .element(page.getByRole("link", { name: "Open in Onshape" }))
+    .toHaveAttribute(
+      "href",
+      `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+    );
+  // Nobody is known to have saved.
+  for (const state of [lost, { ...merge, unchecked: true }, merge]) {
+    await act(() => cad.set(during({ _tag: "merged", ...state })));
+    await expect.element(where).not.toBeInTheDocument();
+  }
 });
 
 it("asks before a sync drops a version that another save may have replaced", async () => {
