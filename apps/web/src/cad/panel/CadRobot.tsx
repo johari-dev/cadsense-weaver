@@ -426,8 +426,14 @@ function OpenedRobot(props: {
   const [servedClick, setServedClick] = useState<string | null>(null);
   if (isPickedOpen && servedClick !== click) setServedClick(click);
   const isReplaced = click !== null && !isPickedOpen && servedClick === click;
+  /**
+   * The click whose part the user then asked to open. A read for it could still start when that is done and not
+   * yet known here, and would keep them at the assembly.
+   */
+  const [openedClick, setOpenedClick] = useState<string | null>(null);
+  const wantsSizes = !isPickedOpen && !isReplaced && openedClick !== click;
   const loading = useLoadPicked(props.threadRef, {
-    url: studio !== null && !isPickedOpen && !isReplaced && canLoad ? linkOf(studio) : null,
+    url: studio !== null && wantsSizes && canLoad ? linkOf(studio) : null,
     openUrl: copy?.onshape ? linkOf(copy.onshape.source) : null,
     draft: copy?.draftRevision ?? null,
     placing: newParts.placing,
@@ -593,7 +599,10 @@ function OpenedRobot(props: {
           isReplaced={isReplaced}
           // Of another part, which has to go first.
           waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
-          onOpen={(url, name) => void opening.open(url, name)}
+          onOpen={(url, name) => {
+            setOpenedClick(click);
+            void opening.open(url, name);
+          }}
           onShowPart={onShowPart}
         />
       )}
