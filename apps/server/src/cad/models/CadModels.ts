@@ -431,6 +431,8 @@ const make = Effect.gen(function* () {
         ...usedBy(before).filter((modelId) => needed.has(modelId) && !used.has(modelId)),
       ]);
     },
+    // Its record and since when its files are unused belong together.
+    Effect.uninterruptible,
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
