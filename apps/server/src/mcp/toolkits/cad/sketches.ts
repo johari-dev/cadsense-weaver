@@ -29,6 +29,23 @@ const looseness = ({ entities, constraints }: OnshapeFeature) => {
   return hasDimension || followsOthers ? null : "no dimension";
 };
 
+/** One line about the sketches that got constraints from Weaver, as they are after the edit. */
+export const heldSketches = (
+  held: ReadonlySet<string>,
+  features: ReadonlyArray<OnshapeFeature>,
+): string | null => {
+  const lines = features.flatMap((sketch) => {
+    if (!held.has(sketch.featureId) || !Array.isArray(sketch.constraints)) return [];
+    const kinds = new Set(
+      sketch.constraints.filter(isObject).map(({ constraintType }) => String(constraintType)),
+    );
+    return [`"${shownName(sketch)}" (${sketch.featureId}) got ${[...kinds].join(", ")}`];
+  });
+  return lines.length === 0
+    ? null
+    : `Weaver added constraints that already hold as drawn: ${lines.join("; ")}.`;
+};
+
 /**
  * One line about the new sketches that fall apart, or keep their size, when somebody changes them by hand.
  * `features` are those after the edit, because a later step of it may change or delete what it drew.
