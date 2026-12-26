@@ -1301,3 +1301,19 @@ scenario("S giving up while it is being saved takes it away as well", (world) =>
     assert.isUndefined(yield* world.robotShows);
   }),
 );
+
+scenario("E opening a part ends with its shape, like any other opening by the user", (world) =>
+  Effect.gen(function* () {
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    world.onshape.before = (path) =>
+      path.endsWith("/gltf")
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    const opening = yield* Effect.forkChild(intoEmpty(world, PLATE));
+    yield* Deferred.await(reached);
+    yield* TestClock.adjust("1 second");
+    assert.isUndefined(opening.pollUnsafe());
+    yield* Deferred.succeed(released, undefined);
+    assert.equal(yield* Fiber.join(opening), "open");
+  }),
+);

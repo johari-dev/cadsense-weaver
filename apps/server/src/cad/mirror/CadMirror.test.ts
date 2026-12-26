@@ -1824,6 +1824,23 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    it.effect("U1 a link for an empty thread brings all that any other import does", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        const input = { threadId, url: URL, onlyIfEmpty: true };
+        yield* world.mirror.importPartStudio(input);
+        // Nobody waits for the rest of it: neither who else has the table nor the shape comes later.
+        expect(world.onshape.calls.some(({ path }) => path.endsWith("/gltf"))).toBe(true);
+        const draft = yield* world.draft;
+        expect(draft.variableStudios[0]?.usedBy).toEqual(["Part Studio 2"]);
+        // Also at the moment it is saved, whatever has come into the thread by then.
+        const refused = yield* Effect.flip(world.mirror.importPartStudio(input));
+        expect(refused).toMatchObject({ reason: "has-a-cad" });
+        expect(yield* world.draft).toEqual(draft);
+      }),
+    );
+
     it.effect(
       "U1 U5 name who uses a table through another one, by the names of the last sync",
       () =>
