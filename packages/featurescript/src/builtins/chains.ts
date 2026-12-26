@@ -12,7 +12,7 @@ export type Vec2 = readonly [number, number];
 export interface Segment {
   readonly from: Vec2;
   readonly to: Vec2;
-  readonly arc: { readonly center: Vec2; readonly turn: 1 | -1 } | null;
+  readonly arc: { readonly center: Vec2; readonly turn: 1 | -1; readonly whole: boolean } | null;
 }
 /** Ends nearer than this meet, in meters; nearer than {@link APART} it isn't known if they do. */
 const MEET = 1e-8;
@@ -31,7 +31,7 @@ export const rightOf = (way: Vec2): Vec2 => [way[1], -way[0]];
 export const turned = ({ from, to, arc }: Segment): Segment => ({
   from: to,
   to: from,
-  arc: arc && { center: arc.center, turn: arc.turn === 1 ? -1 : 1 },
+  arc: arc && { ...arc, turn: arc.turn === 1 ? -1 : 1 },
 });
 /** The way a segment runs at its start or end. */
 export const wayAt = ({ from, to, arc }: Segment, end: "from" | "to"): Vec2 => {
@@ -42,6 +42,7 @@ export const wayAt = ({ from, to, arc }: Segment, end: "from" | "to"): Vec2 => {
 /** How far an arc turns, in radians. */
 const angleOf = ({ from, to, arc }: Segment) => {
   if (!arc) return 0;
+  if (arc.whole) return 2 * Math.PI;
   const [a, b] = [minus(from, arc.center), minus(to, arc.center)];
   const angle = Math.atan2(cross(a, b) * arc.turn, dot(a, b));
   return angle > 0 ? angle : angle + 2 * Math.PI;
@@ -95,16 +96,24 @@ export function segmentOf(
     [curve.FirstParameter(), curve.LastParameter()].some((t) => above(xyz(curve.Value(t))) > MEET)
   )
     return call.unsupported(severalPlanes);
-  if (kind === "Line") return { from, to, arc: null };
-  if (kind !== "Circle")
+  if (kind !== "Line" && kind !== "Circle")
     return call.unsupported(`A ${what} of splines or ellipses is not supported locally yet.`);
-  if (Math.abs(dot3(xyz(curve.Circle().Axis().Direction()), normal)) < 1 - 1e-12)
+  // A line or arc hardly there, or an arc hardly open, comes out as another shape too easily.
+  const whole = kind === "Circle" && curve.IsClosed();
+  if (!whole && size(minus(from, to)) < APART)
+    return call.unsupported(
+      `A ${what} of a curve whose ends lie less than 0.001 mm apart is not supported locally.`,
+    );
+  if (kind === "Line") return { from, to, arc: null };
+  const circle = curve.Circle();
+  const axis = xyz(circle.Axis().Direction());
+  // How far out of the plane its slant takes it.
+  if (Math.hypot(...cross3(axis, normal)) * circle.Radius() > MEET)
     return call.unsupported(severalPlanes);
   if (sketch?.clockwise)
     return call.unsupported("Which way a clockwise arc runs in Onshape isn't known locally.");
-  const circle = curve.Circle();
-  const turn = dot3(xyz(circle.Axis().Direction()), normal) > 0 ? 1 : -1;
-  return { from, to, arc: { center: flat(xyz(circle.Location())), turn } };
+  const turn = dot3(axis, normal) > 0 ? 1 : -1;
+  return { from, to, arc: { center: flat(xyz(circle.Location())), turn, whole } };
 }
 
 /** The edge of a segment, which runs its way. */
@@ -124,8 +133,7 @@ export function edgeOf(oc: Oc, { normal, raised }: Flat, segment: Segment) {
     : new oc.BRepBuilderAPI_MakeEdge(circle, 0, angleOf(segment)).Edge();
 }
 /** Whether a segment is a whole circle. */
-const isWhole = ({ from, to, arc }: Segment) =>
-  arc !== null && size(minus(from, to)) <= MEET;
+const isWhole = ({ arc }: Segment) => arc?.whole === true;
 
 export interface Chain {
   /** The picked edge it starts from. */

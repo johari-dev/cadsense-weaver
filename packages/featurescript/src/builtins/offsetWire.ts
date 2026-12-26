@@ -63,6 +63,8 @@ function moved(
     ];
     // To the right of a counterclockwise arc is outside.
     if (arc && size(minus(segment.from, arc.center)) + by * arc.turn < APART) return tooThick();
+    // Too short to tell from none, or from a whole circle.
+    if (arc && !arc.whole && size(minus(from, to)) < APART) return tooThick();
     return { from, to, arc };
   });
   /** Where one runs into the next. */
@@ -77,6 +79,11 @@ function moved(
     if (a.arc || b.arc)
       return call.unsupported(
         "How Onshape carries on an arc at a thin wall's corner isn't known. Make the arc run smoothly into the next line.",
+      );
+    // Two nearly straight lines meet far from where they're drawn when their ends are a hair apart.
+    if (size(minus(a.to, b.from)) > APART * Math.abs(cross(into, out)))
+      return call.unsupported(
+        "Two lines of this thin wall nearly meet, and nearly run on straight. Where Onshape has their corner isn't known; draw them to the same point.",
       );
     const ahead = minus(beside[(index + 1) % segments.length]!.from, at);
     return plus(at, into, cross(ahead, out) / cross(into, out));
