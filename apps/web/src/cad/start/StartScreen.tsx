@@ -171,25 +171,34 @@ function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId })
   const startPart = useAtomCommand(cadEnvironment.startPart, { reportFailure: false });
   const openNewThread = useNewThreadHandler();
   const chatEnvironmentId = scratchEnvironmentId(environmentId);
+  /** The user has pasted a link meanwhile, or left the screen. */
+  const isOver = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a slow start must not take the user away from what they went on to
+  useEffect(() => {
+    isOver.current = false;
+    return () => void (isOver.current = true);
+  }, []);
   const startChat = async (target: EnvironmentId) => {
     // It tells the user itself what went wrong.
     const project = await openScratchProject(target);
-    if (project === null) return;
+    if (project === null || isOver.current) return;
     await completeOnboarding().catch(() => undefined);
+    if (isOver.current) return;
     await openNewThread(scopeProjectRef(target, project.id), { replace: true }).catch(
       () => void toastManager.add({ type: "error", title: gt`Could not start without a project` }),
     );
   };
   const startNewPart = async () => {
     const project = await openScratchProject(environmentId);
-    if (project === null) return;
+    if (project === null || isOver.current) return;
     const threadId = newThreadId();
     const started = await startPart({ environmentId, input: { threadId } });
     const tellFailure = () =>
       void toastManager.add({ type: "error", title: gt`Could not start a new part.` });
     if (started._tag === "Failure") return tellFailure();
-    useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "cad");
     await completeOnboarding().catch(() => undefined);
+    if (isOver.current) return;
+    useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "cad");
     await openNewThread(scopeProjectRef(environmentId, project.id), {
       replace: true,
       cad: { threadId, name: null },

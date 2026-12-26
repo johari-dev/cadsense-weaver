@@ -77,8 +77,11 @@ async function openScreen(at = "/new", hasProjects = true) {
       scratchWorkspaceRoot: "/workspace/scratch",
     }),
   );
+  const scratch = { wait: Effect.void as Effect.Effect<void> };
   stack.use(
-    answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.succeed({ projectId: SCRATCH })),
+    answerRpc(WS_METHODS.projectsEnsureScratch, () =>
+      Effect.suspend(() => scratch.wait).pipe(Effect.as({ projectId: SCRATCH })),
+    ),
   );
   const cad = stack.use(installFakeCad({}));
   const server = {
@@ -133,6 +136,7 @@ async function openScreen(at = "/new", hasProjects = true) {
   return Object.assign(stack, {
     cad,
     server,
+    scratch,
     signIn,
     signOut,
     router,
@@ -457,6 +461,20 @@ it("S9 S12 is the first screen of all, and leads to a part, a chat and the agent
   await act(() => app.router.navigate({ to: "/welcome", search: { agents: true } }));
   await expect.element(page.getByRole("heading", { name: "Agents" })).toBeVisible();
   await expect.element(field).not.toBeInTheDocument();
+});
+
+it("S4 leaves the user alone who did something else while a plain chat was on its way", async () => {
+  await using app = await openScreen();
+  const ready = Promise.withResolvers<void>();
+  app.scratch.wait = Effect.promise(() => ready.promise);
+  app.server.link = () => new CadRequestError({ reason: "no-access" });
+  await button("Just chat").click();
+  await paste(document.body, LINK);
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await act(async () => ready.resolve());
+  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(app.path()).toBe("/new");
+  await expect.element(field).toHaveValue(LINK);
 });
 
 it("S8 does not come back at a start with projects", async () => {
