@@ -3821,10 +3821,12 @@ const make = Effect.gen(function* () {
       if (workspaceId === job.mainId) continue;
       if (!isProven && id === workspaceId && versionAfter) {
         const history = yield* verifyHistory(job, id).pipe(
-          Effect.catchIf(isForeignWork, () => Effect.succeed(null)),
           Effect.catchIf(
             (error) =>
-              isStopped(error) && error.failure._tag === "rejected" && error.failure.status === 404,
+              (isStopped(error) &&
+                error.failure._tag === "rejected" &&
+                error.failure.status === 404) ||
+              isForeignWork(error),
             () => Effect.succeed(null),
           ),
         );
