@@ -7,6 +7,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
+import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CloudIcon, RefreshCwIcon } from "lucide-react";
@@ -45,6 +46,7 @@ import {
   PartsCount,
   RobotVisibility,
 } from "./CadNewParts";
+import { HoldRow, type NotChosen } from "./CadHoldPart";
 import { MatesMark } from "./CadMates";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadOpenAnother } from "./CadOpenAnother";
@@ -392,11 +394,39 @@ function OpenedRobot(props: {
     moving,
   );
   const hasPick = lit.length > 0 || pickedBought !== null;
+  const litIds = new Set(lit);
+  const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
+  /** The new parts for which the next click says what holds them, by their ids. Letting go of them ends it. */
+  const [holding, setHolding] = useState<{
+    readonly of: string;
+    readonly notChosen: NotChosen | null;
+  } | null>(null);
+  const holdingOf = pickedNew.map(({ placedId }) => placedId).join(" ");
+  const isHolding = newParts.canHold && holdingOf !== "" && holding?.of === holdingOf;
+  /** Whether a click on these parts was the answer to that, so that it picks nothing. */
+  const takeHold = useStableCallback((ids: ReadonlyArray<string>) => {
+    if (!isHolding) return false;
+    const [id, ...others] = ids;
+    // Beside everything, or a whole row of them. Nobody meant to hold it to that.
+    if (id === undefined) return true;
+    const target = newParts.parts.some(({ placedId }) => placedId === id)
+      ? "a-new-part"
+      : others.length > 0
+        ? "a-group"
+        : holdTargetOf(assembly, id);
+    if (typeof target === "string") setHolding({ of: holdingOf, notChosen: target });
+    else {
+      setHolding(null);
+      void newParts.hold(pickedNew, id);
+    }
+    return true;
+  });
   usePanelKeys({
     undo: () => void newParts.step("undo"),
     redo: () => void newParts.step("redo"),
     escape: () => {
-      if (hasPick) letGo();
+      if (isHolding) setHolding(null);
+      else if (hasPick) letGo();
       // Without a robot it only waits to go on.
       else if (measuring && viewer !== null) setMeasuring(false);
       else if (cutting) setCutting(false);
@@ -415,6 +445,7 @@ function OpenedRobot(props: {
   useEffect(() => {
     if (viewer === null) return;
     const stop = viewer.onSelect((pick) => {
+      if (takeHold(pick === null ? [] : [pick.partId])) return;
       setPickedBoughtId(null);
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
@@ -483,8 +514,6 @@ function OpenedRobot(props: {
     setListOpen(false);
   };
   const picked = pickedPart(assembly, lit);
-  const litIds = new Set(lit);
-  const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
   /** Parts that were taken back, or sent, and are in the robot's file until it is made anew. */
   const isGoneDrawn = drawnNew.length < drawn.size;
   // The robot from before stays for as long as the next one loads, with the new parts it had then. One that is
@@ -552,6 +581,17 @@ function OpenedRobot(props: {
           {move === null ? null : (
             <MoveRow key={move.id} move={move} onDone={() => setSelected([])} />
           )}
+          {newParts.canHold ? (
+            <HoldRow
+              assembly={assembly}
+              picked={pickedNew}
+              isChoosing={isHolding}
+              notChosen={isHolding ? holding.notChosen : null}
+              onChoose={(isOn) => setHolding(isOn ? { of: holdingOf, notChosen: null } : null)}
+              onLetGo={() => void newParts.hold(pickedNew, null)}
+              onPoint={setPointed}
+            />
+          ) : null}
         </NewPartCard>
       )}
       {bought === null || pickedBought === null ? null : (
@@ -689,6 +729,7 @@ function OpenedRobot(props: {
               setClicked(null);
             }}
             onSelect={(ids) => {
+              if (takeHold(ids)) return;
               setPickedBoughtId(null);
               setSelected(ids);
               setClicked(null);

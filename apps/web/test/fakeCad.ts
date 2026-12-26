@@ -36,6 +36,7 @@ import {
   type CadReadLinkInput,
   type CadOperation,
   CadPlacedId,
+  type CadPlacedPart,
   type CadPlacing,
   type CadPlacingEdit,
   type CadReadDraftVersionInput,
@@ -57,6 +58,7 @@ import {
   type CadRequestState,
   type ThreadId,
 } from "@t3tools/contracts";
+import { holdTargetOf } from "@t3tools/shared/cadHoldTarget";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -430,6 +432,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   /** What undo and redo of placed parts lead to, the next step last. */
   const placedBefore: Array<CadPlacing["parts"]> = [];
   const placedAfter: Array<CadPlacing["parts"]> = [];
+  /** As the server does it, for a part that can hold one. */
+  const heldTo = ({ hold: _, ...loose }: CadPlacedPart, to: string | null): CadPlacedPart => {
+    const assembly = SubscriptionRef.getUnsafe(world).assembly?.pieces?.assembly;
+    const hold = to === null || !assembly ? null : holdTargetOf(assembly, to);
+    return hold === null || typeof hold === "string" ? loose : { ...loose, hold };
+  };
   const changePlacing = (
     on: CadPlacing["on"],
     revision: number,
@@ -553,9 +561,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
                   ? now.map((one) =>
                       one.placedId === edit.placedId ? { ...one, place: edit.place } : one,
                     )
-                  : // Nothing in the panel holds a part yet.
-                    edit._tag === "hold"
-                    ? now
+                  : edit._tag === "hold"
+                    ? now.map((one) =>
+                        one.placedId === edit.placedId ? heldTo(one, edit.to) : one,
+                      )
                     : now.concat({
                         placedId: CadPlacedId.make(`placed-${now.length + 1}`),
                         part: edit.part,

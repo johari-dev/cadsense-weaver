@@ -21,7 +21,7 @@ import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
-import { holdTargetOf, type NotHoldable } from "../../../cad/mates/holdTarget.ts";
+import { holdTargetOf, type NotHoldable } from "@t3tools/shared/cadHoldTarget";
 import { sameJson } from "../../../cad/mirror/featureList.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

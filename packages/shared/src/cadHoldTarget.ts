@@ -1,7 +1,7 @@
 import type { CadAssembly, CadHold } from "@t3tools/contracts";
-import { pieceId } from "@t3tools/shared/cadAssembly";
 
-import { holdsOf, namedBy } from "@t3tools/shared/cadHolds";
+import { pieceId } from "./cadAssembly.ts";
+import { holdsOf, namedBy } from "./cadHolds.ts";
 
 /**
  * Why a new part cannot be held to a piece. Each of them could tie together or move what the user did not mean, or
@@ -37,7 +37,9 @@ export const holdTargetOf = (
     return "in-a-mate-group";
   if (mates.notKnown.owners.some((owner) => owner.length === 0) || mates.notKnown.unread > 0)
     return "mates-not-known";
-  if (holdsOf({ pieces, mates }).bodyOf(piece.path)?.unconfirmed.length) return "mates-not-known";
+  // Of a mate in a module real Onshape never says whether it works, and that would rule out nearly everything.
+  const { unconfirmed = [] } = holdsOf({ pieces, mates }).bodyOf(piece.path) ?? {};
+  if (unconfirmed.some(({ owner }) => owner.length === 0)) return "mates-not-known";
   const { documentId, elementId, versionId, configuration } = sources[shape.source]!;
   const what = { documentId, elementId, versionId, configuration, partId: shape.partId };
   return { to: id, what };
