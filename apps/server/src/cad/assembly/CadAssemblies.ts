@@ -185,7 +185,10 @@ const Saved = Schema.Struct({
   assembly: CadAssembly,
   /** Of each tab of its document, by id. Absent in what an older Weaver saved. */
   tabVersions: Schema.optionalKey(Schema.Record(Schema.String, OnshapeMicroversionId)),
-  /** By source. Only one that is `ready` has a file. */
+  /**
+   * By source. Only one that is `ready` has a file, or one that is still `waiting` for Onshape to say whether this is
+   * it. Then it most likely is, and is drawn until then.
+   */
   shapes: Schema.Array(
     Schema.Struct({ state: CadShapeState, modelId: Schema.NullOr(Schema.String) }),
   ),
@@ -241,11 +244,6 @@ interface Opened {
   readonly drawing: Semaphore.Semaphore;
   /** What the file on disk was put together from, null when that is not known. */
   drawn: unknown;
-  /**
-   * By source, the shape that its tab had last, for one that is still waiting. It has the same version, and only something
-   * it may be made from has another one. Drawn until Onshape has said whether it is still so.
-   */
-  likely: ReadonlyMap<number, string>;
   /** As in `expectShape`, by document and tab. Until a load has ended with everything. */
   expected: ReadonlyMap<string, string>;
   isLoading: boolean;
@@ -267,15 +265,17 @@ const orderOf = ({ sources, pieces }: CadAssembly) => {
   return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);
 };
 
+const hasSomethingForAll = ({ shapes }: Saved) =>
+  shapes.every(({ state, modelId }) => state !== "waiting" || modelId !== null);
 const isMissingShapes = ({ shapes }: Saved) => shapes.some(({ state }) => state === "waiting");
 /**
  * Nobody sees a robot that is still being read. One that lacks shapes, because the reading was stopped, is
  * better than none, but could lack more than a whole one, or one from before that reading.
  */
-const staysAsItIs = (saved: Saved, likely: Opened["likely"]) =>
+const staysAsItIs = (saved: Saved) =>
   isMissingShapes(saved) &&
   // With something likely for all that is missing, it lacks nothing.
-  !saved.shapes.every(({ state }, index) => state !== "waiting" || likely.has(index)) &&
+  !hasSomethingForAll(saved) &&
   (saved.stoppedBy === null ||
     (saved.robot !== null && (saved.robot.isWhole || saved.robot.revision !== saved.revision)));
 
@@ -345,7 +345,6 @@ const make = Effect.gen(function* () {
         extra: NO_EXTRA,
         drawing: yield* Semaphore.make(1),
         drawn: null,
-        likely: new Map(),
         expected: new Map(),
         isLoading: false,
         loading: null,
@@ -560,12 +559,10 @@ const make = Effect.gen(function* () {
     const extra = yield* Effect.forEach(shapes, (modelId) =>
       Effect.map(models.keepShape({ threadId, modelId }), (isHere) => (isHere ? modelId : null)),
     );
-    const { saved, likely } = opened;
-    if (saved === null || staysAsItIs(saved, likely)) return;
+    const { saved } = opened;
+    if (saved === null || staysAsItIs(saved)) return;
     const { assembly, revision } = saved;
-    const own = saved.shapes.map(({ state, modelId }, index) =>
-      state === "waiting" ? (likely.get(index) ?? null) : modelId,
-    );
+    const own = saved.shapes.map(({ modelId }) => modelId);
     const isWhole = !isMissingShapes(saved);
     // Whether it is whole counts too: the store keeps more shapes as long as it is not.
     const wanted = [revision, isWhole, own, extra, pieces.map(({ path, shape }) => [path, shape])];
@@ -653,7 +650,6 @@ const make = Effect.gen(function* () {
     const stop = yield* Deferred.make<never, LoadStopped>();
     // The file can still be of the assembly before this one.
     opened.drawn = null;
-    opened.likely = new Map();
     /** Why a shape never came, and whether none has come since. */
     let silence: OnshapeError | null = null;
     /** Why nothing more is asked for. */
@@ -699,18 +695,16 @@ const make = Effect.gen(function* () {
     }
     // Whoever has an assembly on screen sees the new one at once, if there is something to draw for all of it.
     if (opened.saved.robot !== null && order.some(isWaiting)) {
-      const likely = new Map<number, string>();
       for (const index of order.filter(isWaiting)) {
         const source = assembly.sources[index]!;
         const tab = tabOf(source);
-        const last = yield* tab === null
-          ? Effect.succeed(null)
-          : (expectedOf(threadId, opened, source) ?? lastShapeOfTab(threadId, source, tab.version));
-        if (last === null) break;
-        likely.set(index, last);
+        if (tab === null) continue;
+        const modelId = yield* (
+          expectedOf(threadId, opened, source) ?? lastShapeOfTab(threadId, source, tab.version)
+        );
+        yield* setShape(index, { state: "waiting", modelId });
       }
-      opened.likely = likely;
-      if (!staysAsItIs(opened.saved, likely)) yield* draw(threadId, opened);
+      if (hasSomethingForAll(opened.saved)) yield* draw(threadId, opened);
     }
     yield* Effect.forEach(
       order.filter(isWaiting),
