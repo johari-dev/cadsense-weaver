@@ -1,4 +1,5 @@
-import { fitSplineCurve } from "./FitSpline.ts";
+import { crossesItself, type BezierSpan } from "./Crossing.ts";
+import { fitSplineCurve, fitSplineRun } from "./FitSpline.ts";
 import { addBodies, historyOf, imagesOf, type EntityType, type GeometryState } from "./Model.ts";
 import { runOn, curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
 
@@ -784,67 +785,74 @@ function loopsOf(oc: Oc, regions: readonly Shape[], loops: readonly Shape[]): Sh
   return found;
 }
 
+/** A free curve's spans, each by its Bézier control points; a conic never comes back to itself. */
+function spansOf(curve: FreeCurve): BezierSpan[] {
+  switch (curve.kind) {
+    case "conic":
+      return [];
+    case "bezier":
+      return [curve.poles];
+    case "fitSpline": {
+      const closed = isClosed(curve);
+      const { startDerivative, endDerivative } = curve;
+      const flat = ([x, y]: Vec2): Vec3 => [x, y, 0];
+      const { parameters, derivatives } = fitSplineRun({
+        points: (closed ? curve.points.slice(0, -1) : curve.points).map(flat),
+        closed,
+        parameters: curve.parameters ?? undefined,
+        ...(startDerivative && { start: flat(startDerivative) }),
+        ...(endDerivative && { end: flat(endDerivative) }),
+      });
+      return curve.points.slice(1).map((end, i) => {
+        const start = curve.points[i]!;
+        const third = (parameters[i + 1]! - parameters[i]!) / 3;
+        const [out, into] = [derivatives[i]!, derivatives[(i + 1) % derivatives.length]!];
+        return [
+          start,
+          [start[0] + out[0] * third, start[1] + out[1] * third],
+          [end[0] - into[0] * third, end[1] - into[1] * third],
+          end,
+        ];
+      });
+    }
+    case "spline": {
+      const { degree, poles, knots, from, to } = curve;
+      return Array.from({ length: poles.length - degree }, (_, i) => i + degree).flatMap((span) => {
+        const [low, high] = [Math.max(from, knots[span]!), Math.min(to, knots[span + 1]!)];
+        // Its polar form: the control points are its values at so many times one end and the other.
+        const at = (ends: readonly number[]) => {
+          let points = poles.slice(span - degree, span + 1);
+          for (const [level, t] of ends.entries())
+            points = points.slice(1).map((point, k): Vec2 => {
+              const [a, b] = [knots[span - degree + level + 1 + k]!, knots[span + 1 + k]!];
+              const share = (t - a) / (b - a);
+              return [
+                points[k]![0] * (1 - share) + point[0] * share,
+                points[k]![1] * (1 - share) + point[1] * share,
+              ];
+            });
+          return points[0]!;
+        };
+        return low < high
+          ? [
+              Array.from({ length: degree + 1 }, (_, highs) =>
+                at(Array.from({ length: degree }, (_, k) => (k < highs ? high : low))),
+              ),
+            ]
+          : [];
+      });
+    }
+  }
+}
+
 /**
  * The first of `entities` whose curve crosses itself, leaving out construction: OpenCascade doesn't
- * cut a curve with itself, so the loop's region would be missing. It's followed as a chain of short
- * lines, so a loop much smaller than the curve's bends can go by.
+ * cut a curve with itself, so the loop's region would be missing.
  */
-export function crossingItself(
-  oc: Oc,
-  plane: SketchPlane,
-  entities: readonly SketchEntity[],
-): FreeCurve | undefined {
-  return entities.filter(isFree).find((entity) => {
-    if (entity.construction || entity.kind === "conic") return false;
-    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edgeOf(oc, plane, entity)));
-    const smooth = oc.GeomAbs_Shape.GeomAbs_CN;
-    const count = curve.NbIntervals(smooth);
-    const breaks = new oc.NCollection_Array1_double(1, count + 1);
-    curve.Intervals(breaks, smooth);
-    const y = cross(plane.normal, plane.x);
-    const at = (t: number): Vec2 => {
-      const point = xyz(curve.Value(t));
-      const along = (axis: Vec3) => axis.reduce((sum, n, i) => sum + n * point[i]!, 0);
-      return [along(plane.x), along(y)];
-    };
-    const spans = Array.from({ length: count }, (_, i) => {
-      const [from, to] = [breaks.Value(i + 1), breaks.Value(i + 2)];
-      return Array.from({ length: STEPS }, (_, k) => at(from + ((to - from) * k) / STEPS));
-    });
-    return chainCrosses([...spans.flat(), at(curve.LastParameter())]);
-  });
-}
-/** Lines each span of a curve is followed by. */
-const STEPS = 48;
-
-/** Whether a chain of lines crosses itself; that its last point may be its first doesn't count. */
-function chainCrosses(points: readonly Vec2[]): boolean {
-  const last = points.length - 2;
-  const lines = points.slice(1).map((end, index) => {
-    const start = points[index]!;
-    return { index, start, end, low: Math.min(start[0], end[0]), high: Math.max(start[0], end[0]) };
-  });
-  const isLoop = same(points[0]!, points.at(-1)!);
-  /** Which side of the line from `a` to `b` a point is on. */
-  const side = (a: Vec2, b: Vec2, p: Vec2) =>
-    Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
-  // From left to right, each against those that still reach it.
-  let open: typeof lines = [];
-  for (const line of lines.sort((p, q) => p.low - q.low)) {
-    open = open.filter((other) => other.high >= line.low);
-    for (const other of open) {
-      const apart = Math.abs(other.index - line.index);
-      if (apart <= 1 || (isLoop && apart === last)) continue;
-      if (
-        side(line.start, line.end, other.start) !== side(line.start, line.end, other.end) &&
-        side(other.start, other.end, line.start) !== side(other.start, other.end, line.end)
-      )
-        return true;
-    }
-    open.push(line);
-  }
-  return false;
-}
+export const crossingItself = (entities: readonly SketchEntity[]): FreeCurve | undefined =>
+  entities
+    .filter(isFree)
+    .find((curve) => !curve.construction && crossesItself(spansOf(curve), !curveEnds(curve)));
 
 /**
  * Adds a solved sketch to the context with the topology std documents for Onshape:

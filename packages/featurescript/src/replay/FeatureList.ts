@@ -508,7 +508,9 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
     Number(key) < points.length - 1 &&
     typeof value === "object" &&
     value !== null &&
-    Object.values(value).filter(Number.isFinite).length >= 2;
+    (!Array.isArray(value) || value.every(Number.isFinite)) &&
+    Object.values(value).filter(Number.isFinite).length >= 2 &&
+    Object.values(value).some((n) => Number.isFinite(n) && n !== 0);
   if (inner.length > 0)
     return inner.every(isInner)
       ? undrawn("a spline given a direction at a point between its ends")

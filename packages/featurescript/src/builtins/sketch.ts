@@ -91,9 +91,7 @@ const sketchEntity =
     };
     // What refers to a name two things have would find one or the other.
     if (target.names(entity.id) || target.isNamedBy(entity))
-      return call.unsupported(
-        `Two things in a sketch have the name ${entity.id}, or that of one of its points. Give one another.`,
-      );
+      return call.unsupported(twoNamed(entity.id));
     target.entities.push(entity);
     const named = (part: string) => `${entity.id}.${part}`;
     switch (entity.kind) {
@@ -146,6 +144,9 @@ function ellipseOf(call: BuiltinCall, value: FsMap) {
     minorRadius: optional(call, value, "minorRadius", 0),
   };
 }
+
+const twoNamed = (id: string) =>
+  `Two things in a sketch have the name ${id}, or that of one of its points. Give one another.`;
 
 const UNPLACED_SPLINE = {
   kind: "spline",
@@ -587,7 +588,10 @@ export const SKETCH_BUILTINS = {
     for (const [i, entity] of target.entities.entries()) {
       const numbers = target.guesses.get(entity.id);
       const placed = numbers ? withGuess(entity, numbers) : entity;
-      if (typeof placed !== "string") target.entities[i] = placed;
+      if (typeof placed === "string") continue;
+      // It has ends to name only now.
+      if (target.isNamedBy(placed)) return call.unsupported(twoNamed(placed.id));
+      target.entities[i] = placed;
     }
     return undefined;
   },
@@ -635,10 +639,10 @@ export const SKETCH_BUILTINS = {
     // Checked on the solved geometry: constraints may size what was drawn empty.
     if (solved.some(degenerate)) return regenError(call, "SKETCH_INPUT_INVALID");
     const oc = model.oc!;
-    const crossed = crossingItself(oc, target.plane, solved);
+    const crossed = crossingItself(solved);
     if (crossed)
       return call.unsupported(
-        `${crossed.id} (${describe(crossed)}) crosses itself, and which regions that makes is not supported locally yet.`,
+        `${crossed.id} (${describe(crossed)}) crosses or touches itself, and which regions that makes is not supported locally yet.`,
       );
     const before = model.geometry.entities;
     model.geometry = addSketch(oc, model.geometry, target, solved);

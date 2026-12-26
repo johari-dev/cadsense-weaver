@@ -431,6 +431,8 @@ describe("splines that stop", () => {
     const start = { ...again, entityId: "wave.start", x: 0.04, y: 0 };
     expect(why([wave(), base, start])).toMatch(named);
     expect(why([start, wave(), base])).toMatch(named);
+    // Also where the ends are only known once the spline is placed.
+    expect(why([start, segment(poles(HILLS, 3, HILLS_KNOTS))])).toMatch(named);
   });
 
   it("stops at a spline that crosses itself, whose loop would go missing", () => {
@@ -443,7 +445,7 @@ describe("splines that stop", () => {
     ];
     const bezier = (construction: boolean) =>
       segment(poles(crossed, 3, ONE_SPAN, { isBezier: true }), { isConstruction: construction });
-    expect(why([bezier(false), ring])).toMatch(/wave \(a Bézier curve\) crosses itself/);
+    expect(why([bezier(false), ring])).toMatch(/wave \(a Bézier curve\) crosses or touches itself/);
     expect(area([bezier(true), ring])).toEqual([expect.closeTo(25 * Math.PI, 5)]);
     // An eight through points: the two halves meet in the middle.
     const eight = through(
@@ -459,7 +461,44 @@ describe("splines that stop", () => {
       [30, 60],
       [60, 10],
     );
-    expect(why([segment(eight), ring])).toMatch(/crosses itself/);
+    expect(why([segment(eight), ring])).toMatch(/crosses or touches itself/);
+    // Its end just reaches over its first bend, at (47, 46.02).
+    const reaching: Point[] = [
+      [0, 0],
+      [48, 94],
+      [96, -4],
+      [96, 96],
+      [47, 46.01],
+    ];
+    const hook = (points: Point[]) => segment(poles(points, 2, [0, 0, 0, 0.5, 0.5, 1, 1, 1]));
+    expect(why([hook(reaching), ring])).toMatch(/crosses or touches itself/);
+    expect(rebuilt([hook([...reaching.slice(0, 4), [47, 46.03]]), ring]).complete).toBe(true);
+    // One that would cross just before its start doesn't.
+    const near: Point[] = [
+      [0, 0],
+      [30, 0],
+      [0, 30],
+      [-40.03, -60],
+    ];
+    const passing = segment(poles(near, 3, ONE_SPAN, { isBezier: true }));
+    expect(rebuilt([passing, ring]).complete).toBe(true);
+    // Nor does one with a sharp bend, or a long one, straight up. In a cusp it does touch itself.
+    const bent = (reach: number): Point[] => [
+      [0, 0],
+      [30 + reach, 20],
+      [-reach, 20],
+      [30, 0],
+    ];
+    const bend = (reach: number) => segment(poles(bent(reach), 3, ONE_SPAN, { isBezier: true }));
+    expect(rebuilt([bend(-0.01), ring]).complete).toBe(true);
+    expect(why([bend(0), ring])).toMatch(/crosses or touches itself/);
+    expect(why([bend(0.5), ring])).toMatch(/crosses or touches itself/);
+    const up = through(
+      Array.from({ length: 1000 }, (_, i): Point => [(i % 2) / 10, i]),
+      [0, 999],
+      [0, 999],
+    );
+    expect(rebuilt([segment(up)]).features[0]!.fault).toBeNull();
   });
 
   it("keeps a trim, or stops where the kernel would round it away", () => {
@@ -546,6 +585,8 @@ describe("splines that stop", () => {
     ["derivatives written this way", wave({ derivatives: { 0: [0.02, 0.05] } })],
     ["derivatives written this way", wave({ derivatives: { 1: null } })],
     ["derivatives written this way", wave({ derivatives: { 1: [] } })],
+    ["derivatives written this way", wave({ derivatives: { 1: [0, 0] } })],
+    ["derivatives written this way", wave({ derivatives: { 1: [0.1, 0, "mm"] } })],
     ["endParam isn't a number", wave({}, { endParam: "1/2" as never })],
     [
       "endParam isn't a number",
