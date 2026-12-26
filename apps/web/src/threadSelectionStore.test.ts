@@ -33,6 +33,83 @@ describe("threadSelectionStore", () => {
   });
 
   describe("rangeSelectTo", () => {
+    it.each([
+      ["narrows", THREAD_C, [THREAD_B, THREAD_C]],
+      ["reverses", THREAD_A, [THREAD_A, THREAD_B]],
+    ] as const)("%s the range from the open thread", (_, target, expected) => {
+      const store = useThreadSelectionStore.getState();
+      store.rangeSelectTo(THREAD_E, ORDERED, THREAD_B);
+      store.rangeSelectTo(target, ORDERED, THREAD_B);
+
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(new Set(expected));
+    });
+
+    it("keeps Cmd/Ctrl picks that the previous range covered", () => {
+      const store = useThreadSelectionStore.getState();
+      store.toggleThread(THREAD_D);
+      store.toggleThread(THREAD_B);
+      store.rangeSelectTo(THREAD_E, ORDERED);
+      store.rangeSelectTo(THREAD_C, ORDERED);
+
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+        new Set([THREAD_B, THREAD_C, THREAD_D]),
+      );
+    });
+
+    it("keeps the previous range when Cmd/Ctrl starts a new anchor", () => {
+      const store = useThreadSelectionStore.getState();
+      store.rangeSelectTo(THREAD_B, ORDERED, THREAD_A);
+      store.toggleThread(THREAD_E, THREAD_A);
+      store.rangeSelectTo(THREAD_D, ORDERED, THREAD_A);
+
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+        new Set([THREAD_A, THREAD_B, THREAD_D, THREAD_E]),
+      );
+    });
+
+    it.each([
+      ["anchor", THREAD_B],
+      ["target", THREAD_E],
+    ] as const)("keeps the previous range when the %s leaves the list", (_, hidden) => {
+      const store = useThreadSelectionStore.getState();
+      store.toggleThread(THREAD_B);
+      store.rangeSelectTo(THREAD_D, ORDERED);
+      store.rangeSelectTo(
+        THREAD_E,
+        ORDERED.filter((key) => key !== hidden),
+      );
+
+      const state = useThreadSelectionStore.getState();
+      expect(state.anchorThreadKey).toBe(THREAD_E);
+      expect(state.selectedThreadKeys).toEqual(new Set([THREAD_B, THREAD_C, THREAD_D, THREAD_E]));
+      store.rangeSelectTo(THREAD_E, ORDERED);
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+        state.selectedThreadKeys,
+      );
+    });
+
+    it("can still narrow the range after a non-anchor thread is removed", () => {
+      const store = useThreadSelectionStore.getState();
+      store.rangeSelectTo(THREAD_E, ORDERED, THREAD_B);
+      store.removeFromSelection([THREAD_D]);
+      store.rangeSelectTo(THREAD_C, ORDERED, THREAD_B);
+
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+        new Set([THREAD_B, THREAD_C]),
+      );
+    });
+
+    it("keeps the remaining threads when the anchor is removed", () => {
+      const store = useThreadSelectionStore.getState();
+      store.rangeSelectTo(THREAD_D, ORDERED, THREAD_B);
+      store.removeFromSelection([THREAD_B]);
+      store.rangeSelectTo(THREAD_A, ORDERED, THREAD_B);
+
+      expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(
+        new Set([THREAD_A, THREAD_C, THREAD_D]),
+      );
+    });
+
     it("preserves previously selected threads outside the range", () => {
       const store = useThreadSelectionStore.getState();
       store.toggleThread(THREAD_A);

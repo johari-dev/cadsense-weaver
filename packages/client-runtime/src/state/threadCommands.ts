@@ -2,11 +2,7 @@ import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3to
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
-import {
-  WS_METHODS,
-  type EnvironmentId,
-  type OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type OrchestrationV2ShellSnapshot } from "@t3tools/contracts";
 
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
@@ -15,7 +11,6 @@ import {
   type AtomCommand,
   createAtomCommandScheduler,
   createEnvironmentCommand,
-  createEnvironmentRpcCommand,
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "./runtime.ts";
@@ -60,7 +55,6 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
-import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
@@ -182,37 +176,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     return { requestId, sequence: result.sequence };
   });
 
-  // The environment's time of the last sign-in to a server in a thread, until the app reloads.
-  const mcpSignedInAtFamily = Atom.family((_key: string) =>
-    Atom.make<number | null>(null).pipe(Atom.keepAlive),
-  );
-  const mcpSignInKey = (
-    environmentId: EnvironmentId,
-    input: { readonly threadId: ThreadId; readonly server: string },
-  ) => JSON.stringify([environmentId, input.threadId, input.server]);
-  const markMcpSignedIn = (
-    registry: AtomRegistry.AtomRegistry,
-    environmentId: EnvironmentId,
-    input: { readonly threadId: ThreadId; readonly server: string },
-    signedInAt: string,
-  ) =>
-    registry.update(mcpSignedInAtFamily(mcpSignInKey(environmentId, input)), (current) =>
-      Math.max(current ?? 0, Date.parse(signedInAt)),
-    );
-  const mcpNoticeSignedInFamily = Atom.family((key: string) => {
-    const [signInKey, noticeAt] = JSON.parse(key) as [string, number];
-    // A notice newer than the sign-in means the server needs one again.
-    return Atom.make((get) => {
-      const signedInAt = get(mcpSignedInAtFamily(signInKey));
-      return signedInAt !== null && noticeAt <= signedInAt;
-    });
-  });
-  /** Whether a sign-in notice, by its environment time, came before the server was signed in. */
-  const mcpSignedInAtom = (
-    environmentId: EnvironmentId,
-    input: { readonly threadId: ThreadId; readonly server: string; readonly noticeAt: number },
-  ) =>
-    mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
@@ -269,27 +232,6 @@ export function createThreadEnvironmentAtoms<R, E>(
           `history:${JSON.stringify([environmentId, input.threadId])}`,
       },
     }),
-    // Outside the thread's queue: finishing can wait on the agent, and messages must not.
-    mcpSignInStart: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:commands:thread:mcp-sign-in-start",
-      tag: WS_METHODS.providerMcpSignInStart,
-      onSuccess: ({ environmentId, input }, registry, result) =>
-        Effect.sync(() => {
-          if (result.signedInAt !== null) {
-            markMcpSignedIn(registry, environmentId, input, result.signedInAt);
-          }
-        }),
-    }),
-    mcpSignInComplete: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:commands:thread:mcp-sign-in-complete",
-      tag: WS_METHODS.providerMcpSignInComplete,
-      onSuccess: ({ environmentId, input }, registry, result) =>
-        Effect.sync(() => {
-          markMcpSignedIn(registry, environmentId, input, result.signedInAt);
-          // A gateway sign-in from a thread changes the server's state and icon too.
-          bumpMcpGatewayRevision(registry, environmentId);
-        }),
-    }),
   };
   const commands = {
     ...sent,
@@ -342,7 +284,6 @@ export function createThreadEnvironmentAtoms<R, E>(
   return {
     ...commands,
     regenerateTitle,
-    mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: optimistic.pendingSyncAtom,
