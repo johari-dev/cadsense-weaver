@@ -56,6 +56,9 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   } = props;
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
+    defaultWidth: tabs.surfaces.some((tab) => tab.id === tabs.activeSurfaceId && tab.kind === "cad")
+      ? "half"
+      : tabs.defaultWidth,
     widthStorageKey,
   });
   const previewState = useThreadPreviewState(threadRef);

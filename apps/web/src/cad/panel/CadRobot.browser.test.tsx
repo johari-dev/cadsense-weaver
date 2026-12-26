@@ -307,7 +307,10 @@ async function openRobot(
   useComposerDraftStore.getState().clearComposerContent(ref);
   useLate.setState({ late: null });
   useBroken.setState({ error: null });
-  localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
+  localStorage.setItem(
+    `t3code:preview-panel-width:${scopedThreadKey(ref)}`,
+    JSON.stringify({ width }),
+  );
   localStorage.setItem("t3code:theme-appearance-mode", "dark");
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
