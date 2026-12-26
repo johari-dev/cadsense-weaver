@@ -481,7 +481,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "merged-over-their-edit",
       show: during({ _tag: "merged", ...raced, overwritten: ["Fillet 1", "Practice robot"] }),
       says: "this may have overwritten their changes to: Fillet 1, Practice robot.",
-      next: "Open in Onshape",
+      next: "Sync",
     },
     {
       name: "merged-answer-lost",
