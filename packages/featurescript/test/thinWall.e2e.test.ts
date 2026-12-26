@@ -150,6 +150,10 @@ describe("thin walls", () => {
       both(2, 0),
       /nearly meet/,
     );
+    // A single edge of the region: which way it runs isn't known, which only one side minds.
+    const side = `qFarthestAlong(qAdjacent(${region}, AdjacencyType.EDGE, EntityType.EDGE), vector(0, -1, 0))`;
+    stops(box, [side], both(2, 0), /Pick a line drawn/);
+    expect(wall(box, [side], middle(2)).why).toBe("");
     // An arc that meets a line at a corner.
     const bent = [line("a", [0, 0], [30, 0]), arc("e", [30, 5], 5, 0, 90)];
     stops(

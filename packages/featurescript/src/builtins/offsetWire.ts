@@ -62,6 +62,8 @@ interface Band {
   readonly sides: readonly [right: readonly Segment[], left: readonly Segment[]];
 }
 interface Chain {
+  /** The picked edge it starts from. */
+  readonly first: Segment;
   readonly segments: readonly Segment[];
   readonly closed: boolean;
 }
@@ -100,13 +102,17 @@ function chainsOf(call: BuiltinCall, edges: readonly Segment[]): Chain[] {
     if (!isClosed())
       for (let one = next(first.from); one; one = next(turned(one).to))
         segments.unshift(turned(one));
-    chains.push({ segments, closed: isClosed() });
+    chains.push({ first, segments, closed: isClosed() });
   }
   return chains;
 }
 
 /** `chain` moved `by` to its right, or to its left where that's negative. */
-function moved(call: BuiltinCall, { segments, closed }: Chain, by: number): readonly Segment[] {
+function moved(
+  call: BuiltinCall,
+  { segments, closed }: Omit<Chain, "first">,
+  by: number,
+): readonly Segment[] {
   const tooThick = (): never =>
     call.unsupported(
       "A side of this thin wall is shorter than its corners need at this thickness. What Onshape makes of that isn't known; use a smaller thickness.",
@@ -189,11 +195,16 @@ export const OFFSET_WIRE_BUILTINS = {
       origin[1] + u * x[1] + v * y[1],
       origin[2] + u * x[2] + v * y[2],
     ];
-    const chains = chainsOf(
-      call,
-      edges.map((edge) => segmentOf(call, oc, edge, normal, flat)),
+    const segments = edges.map((edge) => segmentOf(call, oc, edge, normal, flat));
+    // Only a sketch's own curve is known to run the way it's drawn, not a region's or a part's edge.
+    const drawn = new Set(
+      segments.filter((_, i) => typeof edges[i]!.sketch?.entityId === "string"),
     );
-    const shapes = chains.map((chain): Band => {
+    const shapes = chainsOf(call, segments).map((chain): Band => {
+      if (!chain.closed && right !== left && !drawn.has(chain.first))
+        return call.unsupported(
+          "Which side of this edge Onshape puts a thin wall's thickness on isn't known. Pick a line drawn in the sketch.",
+        );
       // Around a loop the first thickness goes outward: to the right, counterclockwise.
       const way =
         chain.closed && !isCounterclockwise(chain.segments)
