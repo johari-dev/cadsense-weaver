@@ -8,7 +8,7 @@ import {
   wholes,
   type QueryEnv,
 } from "../geometry/Query.ts";
-import type { Entity } from "../geometry/Model.ts";
+import { flatNormal, type Entity } from "../geometry/Model.ts";
 import type { Vec2, Vec3 } from "../geometry/Sketch.ts";
 import type { Oc } from "../geometry/occt.ts";
 import type { BuiltinCall } from "../runtime/Interpreter.ts";
@@ -100,6 +100,25 @@ export function isOrdered(
         inOrder(asPick(env, pick.label), pick.query),
     )
   );
+}
+
+/**
+ * Whether it's known which way what a query finds faces, for std takes the first: where a pick finds
+ * several without a known order, they have to face the same way.
+ */
+export function isFacingKnown(call: BuiltinCall, model: ModelContext, oc: Oc, query: FsValue) {
+  if (!model.exact) return true;
+  const env = queryEnv(call, model, oc);
+  return picksIn(query).every((pick) => {
+    const strict = asPick(env, pick.label);
+    const [first, ...others] = evaluateQuery(strict, pick.query).flatMap(({ type, shape }) => {
+      const normal =
+        model.sketchPlane(shape)?.normal ?? (type === "FACE" ? flatNormal(oc, shape) : null);
+      return normal ? [normal] : [];
+    });
+    const isTurned = (normal: Vec3) => normal.reduce((sum, c, i) => sum + c * first![i]!, 0) < 0;
+    return !others.some(isTurned) || inOrder(strict, pick.query);
+  });
 }
 
 /** How a builtin that takes one entity tells what will do. */

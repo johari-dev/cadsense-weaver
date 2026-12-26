@@ -38,9 +38,11 @@ const wall = (
   picks: readonly string[],
   thickness: FeatureJson["parameters"],
   down = false,
+  before: readonly FeatureJson[] = [],
 ) => {
   const run = runtime.partStudio().rebuild({
     features: [
+      ...before,
       sketch(entities),
       feature("Wall", "extrude", [
         choice("bodyType", "ExtendedToolBodyType", "THIN"),
@@ -186,6 +188,26 @@ describe("thin walls", () => {
     stops(bothWays, [lines], both(2, 0), /drawn both ways/);
     expect(wall(bothWays, [every], both(2, 0)).why).toBe("");
     expect(wall(bothWays, [lines], both(1, 1)).why).toBe("");
+    // Two sketches, one seen from below: the first says which way the wall is extruded.
+    const under = [
+      feature("Under", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        written("entities", 'qCreatedBy(makeId("Top"), EntityType.FACE)'),
+        amount("offset", "0 mm"),
+        flag("flipNormal", true),
+      ]),
+      feature(
+        "Other",
+        "newSketch",
+        [written("sketchPlane", 'qCreatedBy(makeId("Under"), EntityType.FACE)')],
+        { btType: "BTMSketch-151", entities: [line("u", [0, 50], [30, 50])], constraints: [] },
+      ),
+    ];
+    const anywhere =
+      "qBodyType(qSketchFilter(qGeometry(qEverything(EntityType.EDGE), GeometryType.LINE), SketchObject.YES), BodyType.WIRE)";
+    expect(wall(straight, [anywhere], middle(2), false, under).why).toMatch(/face opposite ways/);
+    const named = 'sketchEntityQuery(makeId("Other"), EntityType.EDGE, "u")';
+    expect(wall(straight, [edge("a"), named], middle(2), false, under).why).toBe("");
     // Next to nothing from the start, and one that is on its inner side.
     for (const end of [30.000005, 30 + 1e-8])
       stops([arc("a", [0, 0], 100, 30, end)], [edge("a")], both(2, 0), /less than 0.001 mm/);
