@@ -166,7 +166,12 @@ const runTurn = async (threadId, turnId, prompt) => {
           },
         ],
       }));
-      if (/refine b/i.test(prompt)) {
+      if (/without a synced shape/i.test(prompt)) {
+        const result = await call("cad_options", { revision, options });
+        if (!result.isError || !JSON.stringify(result.content).includes("compare it with Onshape"))
+          throw new Error(JSON.stringify(result.content));
+        await say("The original shape could not be checked. No options offered.");
+      } else if (/refine b/i.test(prompt)) {
         const { choices } = await use("cad_options", { revision });
         const refine = /option-[a-f0-9-]+/.exec(choices[1])[0];
         const [revised] = options;

@@ -1525,14 +1525,22 @@ chapter("Options on a synced part", async () => {
     await page.getByText("Three widths are ready. Broken was refused.").last().waitFor();
   };
   try {
-    await step("A synced bracket with no edits", async (page) => {
+    await step("No options without a verified original", async (page) => {
       first.edit(first.mainId, "opens the unrounded bracket", () => features);
+      onshape.withholdShape(true);
       onshape.sitDown("ada");
       await openThread("Synced options");
       await openCadPanel();
       await panel().getByLabel("Onshape link").fill(Onshape.EMPTY_LINKS.first);
       await button("Open").click();
       await button(`${NEW_FEATURES} features`).waitFor();
+      await sendMessage("Offer three widths without a synced shape");
+      await agentSaid(page, "The original shape could not be checked. No options offered.");
+      return [check("Choices", await button(/^Preview [A-D] ·/).count(), 0)];
+    });
+    await step("A sync brings the bracket with no edits", async (page) => {
+      onshape.withholdShape(false);
+      await button(/Sync/).click();
       await seesLiveModel(page);
       const built = await rebuiltHere(page, NEW_FEATURES);
       return [check("Local comparison", built.stop, null)];
@@ -1550,6 +1558,9 @@ chapter("Options on a synced part", async () => {
       ];
     });
     await step("A choice enables Send, undo takes it back", async (page) => {
+      // An unchanged refresh must not invalidate a pick.
+      const threadId = await currentThread(page);
+      await ask(page, (client) => client["cad.sync"]({ threadId }));
       await button("Use B").click();
       await untilWidth(page, 100);
       await button("Send to Onshape").waitFor();
@@ -1614,6 +1625,7 @@ chapter("Options on a synced part", async () => {
       ];
     });
   } finally {
+    onshape.withholdShape(false);
     removeBranches(first);
     first.edit(first.mainId, "restores the original part", () => previous);
   }
