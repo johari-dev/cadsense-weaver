@@ -501,13 +501,14 @@ chapter("A window of its own", async () => {
     await seesLiveModel(running.page);
   });
   /** Through the palette, because the thread's own menu is the system's and cannot be driven. */
-  const choose = async (page: Page, what: string) => {
+  const choose = async (page: Page, what: RegExp) => {
     await page.keyboard.press("ControlOrMeta+k");
-    await page.keyboard.type("pop out");
-    await page.getByRole("option", { name: what }).first().click();
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("pop out");
+    await palette.getByRole("option", { name: what }).click();
   };
   await step("Windows for threads are turned on", async (page) => {
-    await choose(page, "Thread pop-out windows");
+    await choose(page, /^Thread pop-out windows/);
     await page
       .getByRole("switch", { name: /pop-out/i })
       .first()
@@ -519,7 +520,8 @@ chapter("A window of its own", async () => {
   await step("The thread's own window shows the live model", async (page) => {
     [own] = await Promise.all([
       page.context().waitForEvent("page", { timeout: 10_000 }),
-      choose(page, "Pop out into window"),
+      // Not "Thread: Pop Out into Window", which is the setting of its shortcut.
+      choose(page, /^Pop out into window/),
     ]);
     const inside = own.locator('section[aria-label^="CAD"]');
     await inside.getByText("14 features").waitFor({ timeout: 10_000 });
