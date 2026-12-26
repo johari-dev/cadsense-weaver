@@ -618,7 +618,12 @@ chapter("A part before the first message", async () => {
     await showThread("Beside the empty chat");
     await panel().waitFor({ state: "detached" });
     await row().click();
-    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    // The project picker inside the sentence can add a space before the question mark
+    // in the accessible name. Check the displayed sentence and the picker separately.
+    const question = page
+      .getByRole("heading")
+      .filter({ hasText: "What should change on Bracket?" });
+    await question.getByRole("combobox", { name: "Bracket" }).waitFor();
     await button("14 features").waitFor();
     await seesLiveModel(page);
   });
@@ -634,18 +639,16 @@ chapter("A part before the first message", async () => {
     await row().waitFor({ state: "detached" });
     return [check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1)];
   });
-  await step("Another CAD opens in a new thread, and this one keeps its part", async (page) => {
-    await button("Open another CAD in a new thread").click();
-    const link = panel().getByLabel("Onshape link");
-    await until("the cursor in the link field", () =>
-      link.evaluate((field) => field === document.activeElement),
-    );
-    const isNew = await isDraft(page);
-    await page.goBack();
-    await button("14 features").waitFor();
-    await panel().getByRole("button", { name: "1 change" }).waitFor();
-    return [check("The field was in a new thread", isNew, true)];
-  });
+  await step(
+    "Another CAD starts at the first screen, and this chat keeps its part",
+    async (page) => {
+      await button("Open another CAD").click();
+      await page.getByRole("main", { name: "Home" }).getByLabel("Onshape link").waitFor();
+      await page.goBack();
+      await button("14 features").waitFor();
+      await panel().getByRole("button", { name: "1 change" }).waitFor();
+    },
+  );
 });
 
 chapter("A link in a chat", async () => {

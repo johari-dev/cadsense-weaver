@@ -2834,7 +2834,6 @@
   "880f88aeff828c3d": "No se puede añadir el hilo",
   "e2255e49d1938b75": "Este servidor no admite archivos adjuntos.",
   "986d460ef539bde2": "Expandir el cuadro de mensaje",
-  "8c0b1d41a7ce30df": "Activa un proveedor en Ajustes",
   "409d88c5c6a1eabc": "Pregunta lo que quieras...",
   "c1f54d3646d691c0": "Buscando skills del espacio de trabajo...",
   "162c2231ff3c1679": "Buscando archivos del espacio de trabajo...",
@@ -2846,7 +2845,6 @@
   "f0974c4ebb196184": "Escribe tu respuesta",
   "5ab6871c01dee1db": "Escribe tu propia respuesta o déjalo en blanco para usar la opción seleccionada",
   "dda50387fe076103": "Elige un proyecto arriba para iniciar un hilo",
-  "94722bcbd8fb621e": "Activa un proveedor en Ajustes para enviar un mensaje",
   "aa043d5d3cbc027c": "Usar el prompt sugerido",
   "6f4555929091e289": "Proteger clave",
   "c26bcadea290b1d5": ["Proteger todas (", ["count"], ")"],
@@ -2949,7 +2947,6 @@
   "cd358c393d027b01": "No se encontraron skills. Prueba con / para explorar los comandos del proveedor.",
   "9b58ae686ab3c847": "No hay archivos ni carpetas que coincidan.",
   "c073826b4a985c97": "Ningún comando coincide.",
-  "4d6e99a8f2d89906": "Abrir ajustes del proveedor",
   "4a2910e1cc245da8": "No hay ningún proveedor disponible",
   "aca49af80df5d1da": ["Permisos: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permisos: ", ["mode"]],
@@ -4395,7 +4392,6 @@
   "1b943196d2ee29f8": "No se pudo eliminar la rama temporal.",
   "d78d65583d67ebf9": "Este enlace no abre un Part Studio ni un ensamblaje de Onshape.",
   "51d94ca8b76deed0": "Tu cuenta de Onshape cambió mientras se abría el enlace. Inténtalo de nuevo.",
-  "447b4ebad66d5b86": "Abrir otro CAD en un hilo nuevo",
   "b2f7eb99ddad8e4d": "No se pudo abrir el panel de CAD",
   "5c4bd2589fc2c36b": ["Antes de «", ["message"], "»"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -8300,5 +8296,9 @@
   "52319068da5b6268": "No se puede añadir nada hasta que termine este envío.",
   "5ce624b5f7b1f649": "Sin vista previa de los cambios de esta pieza",
   "c35722467ff7a304": "Por eso ves la pieza sin tus cambios.",
-  "5a1fe631be0350ce": "Tus cambios se conservan. Al enviarlos se comprueban en Onshape."
+  "5a1fe631be0350ce": "Tus cambios se conservan. Al enviarlos se comprueban en Onshape.",
+  "0af7f2aa07a7e954": "Configura un agente para enviar un mensaje",
+  "795a33e189ecbd90": ["¿Qué debería cambiar en ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Abrir otro CAD",
+  "156fb2cf39d219ca": "Abrir el enlace"
 }
