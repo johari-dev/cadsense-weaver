@@ -53,6 +53,23 @@ describe("moveDraftToProject", () => {
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
   });
 
+  it("moves a draft with a CAD part, but not to a server that does not have the part", () => {
+    const store = useComposerDraftStore.getState();
+    const { threadId } = store.getDraftSession(draftId)!;
+    store.setDraftCad({ environmentId, threadId }, { name: "Bracket" });
+
+    const elsewhere = { ...added, environmentId: EnvironmentId.make("environment-elsewhere") };
+    expect(moveDraftToProject(draftId, elsewhere)).toBe(false);
+    expect(store.getDraftSessionByProjectRef(currentRef)?.draftId).toBe(draftId);
+
+    expect(moveDraftToProject(draftId, added)).toBe(true);
+    expect(store.getDraftSessionByProjectRef(addedRef)).toMatchObject({
+      draftId,
+      threadId,
+      cad: { name: "Bracket" },
+    });
+  });
+
   it("moves a draft holding only pasted keys that are not saved yet", () => {
     const store = useComposerDraftStore.getState();
     pendingKeys.ownerKey = composerTargetKey(draftId);

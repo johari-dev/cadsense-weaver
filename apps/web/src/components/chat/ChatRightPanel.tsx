@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { CadAssemblyStatus, CadLocalCopyStatus, ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect } from "react";
 
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
 import { cadEnvironment } from "../../cad/panel/cadEnvironment";
 import { useRobotOrPart } from "../../cad/panel/robotOrPart";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { useThreadPreviewState } from "../../previewStateStore";
 import { RightPanelSheet } from "../RightPanelSheet";
@@ -66,6 +69,15 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   const assembly = useAtomValue(hasCad ? cadEnvironment.assembly(target) : NO_ASSEMBLY, assemblyOf);
   const robot = useRobotOrPart(threadRef).robotOnScreen(assembly, copy);
   const partStudioName = robot?.name ?? copy?.onshape?.name ?? null;
+  const hasWork = assembly !== null || copy?.onshape != null || (copy?.operationCount ?? 0) > 0;
+  const cadName = assembly?.name ?? copy?.onshape?.name ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the part is on the server, and a chat without a message is only here: without this it would count as empty and be dropped
+  useEffect(() => {
+    if (!hasWork) return;
+    useComposerDraftStore
+      .getState()
+      .setDraftCad(scopeThreadRef(environmentId, threadId), { name: cadName });
+  }, [hasWork, cadName, environmentId, threadId]);
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
   if (!sheet) {
