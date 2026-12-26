@@ -2839,7 +2839,14 @@ chapter("One click into main", async () => {
   const isInMain = () => card("In Onshape's main").waitFor({ timeout: 60_000 });
   /** What the server sent to Onshape since, to count the merges. */
   let from = onshape.fake.events.length;
-  await step("Open the bracket", () => openBracket("One click"));
+  await step("Open the bracket", async () => {
+    // Onshape drops the text of what the agent's hole refers to. Without it nothing is built here, and so no
+    // shape can be compared.
+    onshape.fake.edit(onshape.fake.mainId, "takes out the agent's hole", (features) =>
+      features.filter(({ name }) => !name.startsWith("Side hole")),
+    );
+    await openBracket("One click");
+  });
   const landing = Promise.withResolvers<void>();
   await step("One line says how far it is, and no card asks to merge", async (page) => {
     await draftSize("width", "88 mm");
@@ -2859,6 +2866,7 @@ chapter("One click into main", async () => {
     return [
       check("Main's width", onshape.mainSize("width"), 88),
       check("Merges", times(from, "MERGE"), 1),
+      check("Shapes not compared", await panel().getByText("Nobody could compare").count(), 0),
     ];
   });
   await step("Stop takes back the yes, and the user decides", async () => {
