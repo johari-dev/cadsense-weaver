@@ -25,6 +25,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -53,6 +54,8 @@ import { keyOf, placeOf, readAssembly, readTabs, type TabVersions } from "./read
 
 /** With recorded answer times, more bring nothing: by then it is the largest one that everybody waits for. */
 const SOURCES_AT_ONCE = 4;
+/** With answers that wait for their file to be built, which can be tens of megabytes each. */
+const SOURCES_IN_HAND = 2 * SOURCES_AT_ONCE;
 /** Longer than any shape has taken. One that never comes must not keep the others from the screen for ever. */
 const SHAPE_WAIT = "3 minutes";
 /** For the features of one tab, which take a moment. Without them its shape is read again. */
@@ -435,7 +438,8 @@ const make = Effect.gen(function* () {
     ),
   });
 
-  const readShape = Effect.fn("CadAssemblies.readShape")(function* (
+  /** Whatever Onshape has to say about a shape. What it gives makes the shape from that, on this computer. */
+  const askForShape = Effect.fnUntraced(function* (
     threadId: ThreadId,
     accountId: OnshapeUserId,
     source: CadShapeSource,
@@ -444,7 +448,7 @@ const make = Effect.gen(function* () {
   ) {
     // Another thread may have it by now: this one waited for its turn.
     const kept = yield* knownShape(threadId, source);
-    if (kept !== null) return kept;
+    if (kept !== null) return Effect.succeed(kept);
     const note = Effect.fnUntraced(function* (modelId: string) {
       const filePath = yield* fileOf("shapes", keyOf(source));
       yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
@@ -452,10 +456,10 @@ const make = Effect.gen(function* () {
     });
     const same =
       tabVersion === null ? NOT_KNOWN : yield* shapeOfTab(threadId, accountId, source, tabVersion);
-    if (same.modelId !== null) return yield* note(same.modelId);
+    if (same.modelId !== null) return note(same.modelId);
     const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
-    if (geometry.shape === null) return { state: "empty", modelId: null } satisfies Shape;
-    return yield* Effect.gen(function* () {
+    if (geometry.shape === null) return Effect.succeed<Shape>({ state: "empty", modelId: null });
+    return Effect.gen(function* () {
       const known = yield* knownShape(threadId, source);
       if (known !== null) return known;
       const modelId = yield* models.saveShape({ threadId, ...geometry.shape });
@@ -463,17 +467,11 @@ const make = Effect.gen(function* () {
       if (tabVersion !== null) yield* noteTab(source, tabVersion, { ...same, modelId });
       return yield* note(modelId);
     }).pipe((effect) => sourceLock.withLock(keyOf(source), effect));
-  }, Effect.scoped);
-  /** One shape, from before or from Onshape. Fails only with what ends the whole load. */
-  const findShape = (...of: Parameters<typeof readShape>) =>
-    readShape(...of).pipe(
-      Effect.catchIf(
-        (error) => error._tag !== "LoadStopped",
-        (cause) =>
-          Effect.logWarning("Could not read a shape of a CAD assembly.", { cause }).pipe(
-            Effect.as<Shape>({ state: "failed", modelId: null }),
-          ),
-      ),
+  });
+  /** For a shape that cannot be had, while the others still can. */
+  const asFailed = (cause: unknown) =>
+    Effect.logWarning("Could not read a shape of a CAD assembly.", { cause }).pipe(
+      Effect.as<Shape>({ state: "failed", modelId: null }),
     );
 
   const changeSaved = (threadId: ThreadId, opened: Opened, next: Partial<Saved>) =>
@@ -571,28 +569,49 @@ const make = Effect.gen(function* () {
         ? (tabVersions.get(elementId) ?? null)
         : null;
     const order = orderOf(assembly);
+    /** For asking only, so that the next one is asked for while this one is built. */
+    const turns = yield* Semaphore.make(SOURCES_AT_ONCE);
+    /** Ends the asking, and nothing else: what is here by then is still built, and shown. */
+    const stop = yield* Deferred.make<never, LoadStopped>();
     // The file can still be of the assembly before this one.
     opened.drawn = null;
     /** Why a shape never came, and whether none has come since. */
     let silence: OnshapeError | null = null;
+    /** Why nothing more is asked for. */
+    let ended: OnshapeError | null = null;
     let isSilent = false;
 
     const change = (next: Partial<Saved>) => changeSaved(threadId, opened, next);
     const setShape = (index: number, shape: Shape) =>
       Effect.suspend(() => change({ shapes: opened.saved.shapes.with(index, shape) }));
     const isWaiting = (index: number) => opened.saved.shapes[index]?.state === "waiting";
+    const readShape = Effect.fn("CadAssemblies.readShape")(function* (index: number) {
+      const source = assembly.sources[index]!;
+      const made = yield* askForShape(threadId, accountId, source, versionOf(source)).pipe(
+        turns.withPermit,
+        Effect.raceFirst(Deferred.await(stop)),
+        Effect.catchIf(
+          (error) => error._tag !== "LoadStopped",
+          (cause) => Effect.succeed(asFailed(cause)),
+        ),
+        // Also after a refusal, which is an answer.
+        Effect.tap(() => Effect.sync(() => (isSilent = false))),
+      );
+      yield* setShape(index, yield* made.pipe(Effect.catch(asFailed)));
+    }, Effect.scoped);
     /** One large part can be too much for Onshape. Two in a row are Onshape itself, or the connection. */
-    const goOnWithout = (stopped: LoadStopped) => {
+    const goOnOrStop = (index: number) => (stopped: LoadStopped) => {
+      const { error } = stopped;
+      // It was still being asked for, or waited for its turn, when another one ended it.
+      if (ended !== null) return Effect.void;
       // The robot on screen can still have the part, so it stays until all of the next one is here.
-      if (
-        stopped.error._tag !== "OnshapeUnavailableError" ||
-        isSilent ||
-        opened.saved.robot !== null
-      )
-        return Effect.fail(stopped);
+      if (error._tag !== "OnshapeUnavailableError" || isSilent || opened.saved.robot !== null) {
+        ended = error;
+        return Deferred.fail(stop, stopped);
+      }
       isSilent = true;
-      silence = stopped.error;
-      return Effect.succeed<Shape>({ state: "failed", modelId: null });
+      silence = error;
+      return setShape(index, { state: "failed", modelId: null });
     };
 
     for (const index of order) {
@@ -601,25 +620,12 @@ const make = Effect.gen(function* () {
     }
     yield* Effect.forEach(
       order.filter(isWaiting),
-      (index) =>
-        findShape(
-          threadId,
-          accountId,
-          assembly.sources[index]!,
-          versionOf(assembly.sources[index]!),
-        ).pipe(
-          Effect.tap(() => Effect.sync(() => (isSilent = false))),
-          Effect.catch(goOnWithout),
-          Effect.flatMap((shape) => setShape(index, shape)),
-        ),
-      { concurrency: SOURCES_AT_ONCE, discard: true },
-    ).pipe(
-      // Not before, because this says that no more will come.
-      Effect.andThen(
-        Effect.suspend(() => (silence ? change({ stoppedBy: silence }) : Effect.void)),
-      ),
-      Effect.catch(({ error }) => change({ stoppedBy: error })),
+      (index) => readShape(index).pipe(Effect.catch(goOnOrStop(index))),
+      { concurrency: SOURCES_IN_HAND, discard: true },
     );
+    // Not before, because this says that no more will come.
+    const stoppedBy = ended ?? silence;
+    if (stoppedBy !== null) yield* change({ stoppedBy });
     yield* draw(threadId, opened);
   });
 
@@ -811,7 +817,9 @@ const make = Effect.gen(function* () {
 
   const loadShape: CadAssemblies["Service"]["loadShape"] = Effect.fn("CadAssemblies.loadShape")(
     function* ({ threadId, accountId, source, partId }) {
-      const { modelId } = yield* readShape(threadId, accountId, source, null).pipe(
+      const { modelId } = yield* askForShape(threadId, accountId, source, null).pipe(
+        Effect.flatten,
+        Effect.scoped,
         Effect.catchTags({
           LoadStopped: ({ error }) => Effect.fail(error),
           SchemaError: storageFailed,

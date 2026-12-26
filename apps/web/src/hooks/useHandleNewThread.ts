@@ -66,6 +66,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       replace?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      /** For a thread that has a CAD on the server already, and so gets a draft of its own under this id. */
+      cad?: { readonly threadId: ThreadId; readonly name: string | null };
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -75,10 +77,12 @@ export function createNewThreadHandler(router: AnyRouter) {
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
     const {
       getComposerDraft,
+      getDraftIdByRef,
       getDraftSessionByLogicalProjectKey,
       getDraftSession,
       getDraftThread,
       applyStickyState,
+      setDraftCad,
       setLogicalProjectDraftThreadId,
       setModelSelection,
       setPrompt,
@@ -162,7 +166,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? getDraftThread(currentRouteTarget.threadRef)
         : getDraftSession(currentRouteTarget.draftId)
       : null;
-    if (emptyStoredDraftThread) {
+    if (emptyStoredDraftThread && options?.cad === undefined) {
       return (async () => {
         const isDraftAlreadyOpen =
           currentRouteTarget?.kind === "draft" &&
@@ -213,6 +217,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     }
 
     if (
+      options?.cad === undefined &&
       latestActiveDraftThread &&
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
@@ -232,8 +237,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       });
     }
 
-    const draftId = newDraftId();
-    const threadId = newThreadId();
+    const threadId = options?.cad?.threadId ?? newThreadId();
+    // One draft for a thread, also when an earlier try did not get to its page.
+    const draftId =
+      getDraftIdByRef(scopeThreadRef(projectRef.environmentId, threadId)) ?? newDraftId();
     const createdAt = new Date().toISOString();
     return (async () => {
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
@@ -242,6 +249,10 @@ export function createNewThreadHandler(router: AnyRouter) {
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
       });
+      if (options?.cad !== undefined) {
+        const threadRef = scopeThreadRef(projectRef.environmentId, threadId);
+        setDraftCad(threadRef, { isThere: true, name: options.cad.name });
+      }
       applyStickyState(draftId);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {

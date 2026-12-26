@@ -234,6 +234,13 @@ it.effect("leads from a saved version to the same tab in main", () =>
         mainUrl: linkTo(ROBOT),
         name,
       });
+    const configured = yield* read(`${linkTo(ROBOT, `v/${VERSION}`)}?configuration=List_a%3DLong`);
+    assert.strictEqual(configured._tag, "version");
+    if (configured._tag === "version")
+      assert.deepStrictEqual(yield* read(configured.mainUrl), {
+        ...ROBOT_TAB,
+        hasConfiguration: true,
+      });
     assert.deepStrictEqual(yield* read(`${SITE}/${DOCUMENT}/v/${VERSION}`), {
       _tag: "version",
       mainUrl: `${SITE}/${DOCUMENT}/w/${MAIN}`,

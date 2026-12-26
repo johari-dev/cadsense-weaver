@@ -320,6 +320,7 @@ export const makeBuilder = (
             ...(why === fault && {
               unbuildable: names.get(last.featureId as OnshapeFeatureId) ?? last.name,
             }),
+            ...(last.isFinal && { isFinal: true }),
           }
         : null;
     on.onDrawing();

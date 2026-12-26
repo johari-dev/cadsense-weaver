@@ -1810,6 +1810,7 @@
   "80cd3498537b75c5": "Befehlspalette",
   "302a342c960809a4": "Diese Verbindung kann keine Host-Ordner durchsuchen.",
   "feb51d2aa0bc4416": "Neues Projekt",
+  "c1f81875be1b0903": "Neuer leerer Ordner",
   "abd95723403df0ca": ["Neuer Thread in ", ["project"]],
   "7ad1ff3a368cfe88": "Neuer Thread in...",
   "571ffaa4bc0b1432": "Neuer Thread ohne Projekt",
@@ -2041,16 +2042,6 @@
   "e9787fb7160934a0": "Du kannst nicht zurückkehren, solange deine Änderungen auf dem Weg nach Onshape sind. Sobald sie zusammengeführt sind, kannst du weiterhin sehen, was sich seitdem geändert hat.",
   "b359fdc89c768a3a": "Werte aus Variable Studios sind die aktuellen, außer dort, wo diese Version sie geändert hat.",
   "91121830d4555a3f": "Von hier weitermachen",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, nicht in Onshape."],
-        "other": [["count"], " neue Teile, nicht in Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Der Link konnte nicht geöffnet werden.",
   "fca27cf2f3dfaccd": "Abbrechen war nicht möglich.",
   "8d870b2068d01d62": "Das Teil konnte nicht geöffnet werden.",
@@ -4396,12 +4387,12 @@
   "da160fc1ca06fab5": [["name"], " schließen"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
   "a30bab612a9993f9": "Teile",
-  "4dacce77e010579a": "Neu, vielleicht in Onshape",
-  "5f161ebdf6ca68a5": "Neu, nicht in Onshape",
   "252afd47fd479350": "Gekaufte Teile",
   "b2b5ab84bf342e8b": "nicht platziert",
   "5b9a5d5bab8d0285": "Diese Baugruppe ist leer.",
   "207fdb9952893c4f": "Kein Teil heißt so.",
+  "896f557e8904de2c": "Neu, nicht in Onshape.",
+  "8eb9a8b86ee1bb28": "Neu, vielleicht in Onshape.",
   "71e76e863097aec0": "Aus einem anderen Dokument",
   "7d04b60f57cfa3bf": [
     [
@@ -4413,29 +4404,8 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, vielleicht in Onshape"],
-        "other": [["count"], " neue Teile, vielleicht in Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, nicht in Onshape"],
-        "other": [["count"], " neue Teile, nicht in Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Neues Teil",
   "484c26a6d6198f32": ["In ", ["group"], "."],
-  "f4b71fb27c7353cb": "Deins.",
   "8a87998706dbd7fd": "Aus einem anderen Dokument, in einer festen Version. Es kann nur dort geändert werden.",
   "2507cf0af260dd99": [["name"], " öffnen und deine Änderungen verwerfen?"],
   "0c87aaf6fa40ce5a": "Dein neues Teil gibt es nur auf diesem Computer. Es geht mit allem darin verloren.",
@@ -4611,11 +4581,10 @@
   "2e1718311bb9aea9": "Nicht von Onshape geprüft",
   "0774304ed5b088ed": "Stand der letzten Synchronisierung",
   "e217dbc4deaaabfe": "Formen",
-  "6b44e6302dbc5271": "Von Onshape",
   "09ac823980548f5e": "Wie vor der letzten Synchronisierung",
-  "ade87c0b94288d1a": "Verknüpfungen werden nicht geprüft",
   "00468ccfa8a2ee1b": "Den Rest laden",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Vom Agenten platziert.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4632,12 +4601,6 @@
   ],
   "7f65a96032220666": "Platzieren rückgängig machen",
   "58166bcf8fb42af3": "Platzieren wiederholen",
-  "d7447ac64dd53b0f": "Nichts prüft, ob sie passen.",
-  "6209e8087d5fbe12": "Roboter ausblenden",
-  "14698c3ab01e81c9": "Roboter zeigen",
-  "852b649af9d06325": "Neu, vielleicht in Onshape.",
-  "7101e928fb8b879a": "Neu, nicht in Onshape.",
-  "5493ac1df23dbf78": "Vom Agenten platziert.",
   "3f43171afdb752a5": "Gerade nicht gezeichnet. Es wird noch gebaut, oder dein Teil erzeugt es nicht mehr.",
   "a28dff6e4d10f8e1": "Verstanden",
   "368eb73a01ecd1b4": "Synchronisieren",
@@ -4822,6 +4785,7 @@
   "14177e7eaeee7838": "Weaver konnte die Datei nicht lesen.",
   "9cc69ca98d524133": "Die Grafikkarte hat dafür nicht genug freien Speicher.",
   "343cf84cd607cfe5": "Die 3D-Grafik ist mehr als einmal ausgefallen.",
+  "bc0912a081524a59": "Melde dich bei Onshape an, um ihn zu öffnen",
   "4f612bf1873cfdc6": "Neuer Versuch…",
   "fe07417ad744e88c": "Agentenzugriff",
   "bb13948928f4ce11": "Wird installiert…",
@@ -5255,6 +5219,7 @@
   "897019fddeb93b95": "Warten auf deine Anmeldung auf der Seite von Onshape…",
   "aff9e966901a2426": "Für die Anmeldung bei Onshape ist die Desktop-App nötig.",
   "95eff86a64081c08": "Das Onshape-Fenster wurde geschlossen, bevor du dich angemeldet hast.",
+  "1b451828116c6007": "Auf Onshapes eigener Seite. Agenten kommen nicht in dieses Fenster. Danach geht es von selbst weiter.",
   "a7d5c21341bf7841": "Deine Onshape-Sitzung ist beendet. Melde dich erneut an, um weiter zu bearbeiten.",
   "831fdf6dc99fb250": "Optional. Melde dich an, um Part Studios neben deinem Chat zu bearbeiten.",
   "9e1a8b96101361ec": "Cadsense Weaver arbeitet über deine eigene Onshape-Sitzung und kann daher nur öffnen, was du öffnen kannst. Du meldest dich auf der Seite von Onshape in einem separaten Browserprofil auf diesem Computer an, und Agenten können dieses Profil nicht öffnen. In Onshape ändert sich nichts, bis du auf „Senden“ klickst.",
@@ -5355,6 +5320,23 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Aktivieren: ", ["agent"]],
   "d2c60c72dce56502": "Anmelden",
+  "95b321eb9871385f": "Was soll geöffnet werden?",
+  "8f85870f8dbe4073": "Part Studio",
+  "a27ce201bbf6a585": "Dieser Link gehört zu einer gespeicherten Version",
+  "dac39fce71b01560": "Weaver öffnet das Dokument so, wie es jetzt ist, in seinem Hauptarbeitsbereich. Das kann von der Version abweichen.",
+  "4363210cce783d84": "Du kannst dieses Dokument nur ansehen",
+  "858b6ff89630ba3a": "Dieser Link gehört zu einer anderen Konfiguration",
+  "ca167155d4f4445c": "Es lässt sich öffnen, und deine Änderungen bleiben auf diesem Computer. Um sie zu senden, brauchst du eine eigene Kopie in Onshape.",
+  "1fc57d447f85f8c8": "Weaver öffnet die Standardkonfiguration, die andere Maße haben kann.",
+  "cc155c454d034daf": [["name"], " kann diesen Link nicht öffnen"],
+  "28b4a7e518f1bce8": "Bitte die Person, der das Dokument gehört, es mit dir zu teilen, oder nutze das Konto, das Zugriff hat. Es kann auch gelöscht worden sein.",
+  "9277a6f1acdd714c": "Hauptarbeitsbereich öffnen",
+  "6c768a4a6f0c94b9": "Öffnen",
+  "f2f23e07cf6ed0fc": "Konto wechseln",
+  "52ad46f5fa6462bf": "Link entfernen",
+  "68c36389358f63ef": "Ordner öffnen",
+  "9ac021ca4a690868": "Nur chatten",
+  "7a64f1f0863cdd59": "Noch kein Agent. Ein CAD lässt sich auch ohne öffnen.",
   "c3d8d2c3bec5635f": "Einrichten",
   "ee4d104c54e60bd3": "Agenten",
   "179565d65b7426ab": "Weitere Agenten hinzufügen",
@@ -7818,6 +7800,7 @@
   "d810ec7c6078968a": [["name"], " löschen"],
   "11f73890c3937756": "Features und Variablen",
   "ed0e83be5c4c238b": "Anzeigen",
+  "5ada4dd68270c9ff": "Hinzugefügt",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Dieses Teil",
   "e1dba9a36840f16b": "Anderes Dokument",
@@ -8047,6 +8030,21 @@
   "c97f58c893793b82": "Dieser Computer hat den neuesten Entwurf noch nicht gebaut, deshalb fehlt dies in der Vorschau. Warte einen Moment oder drücke die Eingabetaste, um es trotzdem hinzuzufügen.",
   "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal.",
   "0638c3d9493eae9b": "Die Konfiguration bestimmt einen Teil dieses Features. Ändere das in Onshape.",
+  "618f41f8fe6b3c37": "Roboter ausblenden",
+  "67c233e8c51fc24b": "Roboter zeigen",
+  "f6670a564a193815": "Von Onshape",
+  "d90c48ca35069c18": "Verknüpfungen werden nicht geprüft",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil, nur auf diesem Computer"],
+        "other": [["count"], " neue Teile, nur auf diesem Computer"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "Die Passung wird nicht geprüft.",
   "4cf98795323ee1a4": "Dieses Part Studio ist leer. Sag dem Agenten, was er bauen soll.",
   "a7dfb4038a3b8049": ["Weaver kann „", ["name"], "“ auf diesem Computer noch nicht aufbauen."]
 }
