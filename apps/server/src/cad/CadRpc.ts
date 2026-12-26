@@ -118,6 +118,7 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.syncAssembly]: (input) => together.syncRobot(input),
         [CAD_WS_METHODS.cancelAssembly]: (input) => assemblies.cancel(input),
         [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
+        [CAD_WS_METHODS.readAssemblyThumbnail]: (input) => assemblies.readThumbnail(input),
         [CAD_WS_METHODS.readAssemblyModel]: (input) => assemblies.readModel(input),
         [CAD_WS_METHODS.subscribeAssembly]: (input) => together.robotStatus(input),
         [CAD_WS_METHODS.subscribeDrive]: (input) => drives.watch(input),
