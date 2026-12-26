@@ -303,6 +303,21 @@ it("C1 C5 keeps the keyboard in the message while the panel opens", async () => 
   await expect.element(box).toHaveFocus();
 });
 
+it("C1 does not come back over the message where the panel filled the window before", async () => {
+  await using app = await openChat("empty", "maximized");
+  const panels = useRightPanelStore.getState();
+  await act(() => panels.open(app.threadRef, "cad"));
+  await act(() => panels.setMaximized(app.threadRef, true));
+  await act(() => panels.closeSurface(app.threadRef, "cad"));
+  app.server.wait = Effect.never;
+  await userEvent.click(box);
+  await paste(LINK);
+  await expect.element(page.getByRole("heading", { name: "Opening the link" })).toBeVisible();
+  await expect.element(box).toHaveFocus();
+  await userEvent.keyboard(" Set the width");
+  expect(app.text()).toBe(`${LINK} Set the width`);
+});
+
 it("C1 C7 does not cover the chat with the panel in a narrow window, unless asked to", async () => {
   await using app = await openChat("empty", "narrow");
   await act(() => page.viewport(900, 800));
