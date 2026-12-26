@@ -4,6 +4,7 @@ import {
   CadBatchId,
   type CadDraft,
   type CadBatchFailure,
+  type CadPlacedCheck,
   type CadBatchState,
   CAD_WS_METHODS,
   CadRequestError,
@@ -244,8 +245,19 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "already-placed": "An earlier send may have put it there",
   "maybe-placed": "the robot has one more of it since",
   "placed-twice": "twice at the same spot",
+  "hold-target-gone": "hold it to another part or leave it loose",
 };
 const MAY_BE_OVER = ["picks-unreadable", "too-few-bar-moves"];
+
+/** Two new parts, one of them held to a part that is there. */
+const HELD: CadPlacedCheck = {
+  count: 2,
+  others: 5,
+  changedSinceSync: [],
+  alsoChanged: [],
+  maybeDifferent: [],
+  held: { count: 1, moved: [] },
+};
 
 /** Bores that Onshape put on the corners of the plate, where the preview has none. */
 const CUT_CORNERS = {
@@ -392,6 +404,31 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Merge anyway",
     },
     {
+      name: "ready-and-held",
+      show: during({ _tag: "ready-to-merge", problems: [], placed: HELD }),
+      says: "1 of the 2 new parts are held together with the part chosen for them, as a group.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-and-moves-others",
+      show: during({
+        _tag: "ready-to-merge",
+        problems: [],
+        placed: {
+          ...HELD,
+          held: {
+            count: 1,
+            moved: [
+              { name: "Wheel <1>", millimeters: 20, degrees: 0 },
+              { name: "Arm <1>", millimeters: 0, degrees: 0.0005 },
+            ],
+          },
+        },
+      }),
+      says: "This also moves Wheel <1> (20 mm), Arm <1> (< 0.001°).",
+      next: "Merge 3 changes",
+    },
+    {
       name: "ready-with-old-problem",
       show: during({ _tag: "ready-to-merge", problems: [problem({ brokenBefore: true })] }),
       says: "Your changes caused no new errors in this Part Studio.",
@@ -404,6 +441,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "merged-unverified-answer-lost",
       show: during({ _tag: "merged-unverified", ...lost }),
       says: "Your main workspace may have more or less than what was checked.",
+      next: "Check what happened",
+    },
+    {
+      name: "merged-unverified-holds",
+      show: during({ _tag: "merged-unverified", ...merge, lacksHolds: true }),
+      says: "Weaver has not confirmed yet that the robot there is the one that was checked.",
       next: "Check what happened",
     },
     {
@@ -534,6 +577,18 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       says,
       next: MAY_BE_OVER.includes(reason) ? "Try again" : "Back to draft",
     })),
+    {
+      name: "failed-holds-change-others",
+      show: failed({
+        _tag: "holds-change-others",
+        parts: ["Motor"],
+        moved: [{ name: "Wheel <1>", millimeters: 50, degrees: 0 }],
+        changed: [],
+        isUnreadable: false,
+      }),
+      says: "These would move: Wheel <1>.",
+      next: "Back to draft",
+    },
     {
       name: "failed-too-few-bar-moves-counted",
       show: failed({

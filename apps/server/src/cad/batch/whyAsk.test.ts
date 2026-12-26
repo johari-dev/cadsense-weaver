@@ -106,6 +106,21 @@ it.each<[string, CadAskReason, object]>([
     "robot",
     { placed: { ...clean.placed, changedSinceSync: [piece] } },
   ],
+  [
+    "another part that moves with a held one",
+    "robot",
+    {
+      placed: {
+        ...clean.placed,
+        held: { count: 0, moved: [{ name: "Wheel", millimeters: 2, degrees: 0 }] },
+      },
+    },
+  ],
+  [
+    "a part that is held and was sent loose",
+    "unknown",
+    { placed: { ...clean.placed, held: { count: 1, moved: [] } } },
+  ],
   ["names that nobody looked at", "look", { looks: undefined }],
   [
     "a name without its part",

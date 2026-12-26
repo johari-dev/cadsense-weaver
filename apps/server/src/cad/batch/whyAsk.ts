@@ -49,7 +49,7 @@ export const whyAsk = (
   const isNoNews = ({ brokenBefore, operationIndex, status }: CadFeatureProblem) =>
     brokenBefore && operationIndex === null && (status === "ERROR" || status === "WARNING");
   if (!problems.every(isNoNews)) return "feature";
-  const parts = whyAskOfPlaced(placed, plan.placed?.count ?? null);
+  const parts = whyAskOfPlaced(placed, plan.placed ?? null);
   if (parts !== null) return parts;
   const namesParts = (plan.partLooks?.length ?? 0) > 0;
   if (looks === undefined ? namesParts : !namesParts || !areLooksClean(looks)) return "look";
@@ -68,13 +68,23 @@ export const whyAsk = (
 const whyAskOfPlaced = (
   placed: Checked["placed"],
   /** Null when no parts were sent. */
-  sent: number | null,
+  sent: Pick<NonNullable<CadPlan["placed"]>, "count" | "held"> | null,
 ): CadAskReason | null => {
   if (placed === undefined) return sent === null ? null : "unknown";
-  const { count, others: _others, changedSinceSync, maybeDifferent, alsoChanged, ...rest } = placed;
-  if (changedSinceSync.length + alsoChanged.length > 0) return "robot";
+  const {
+    count,
+    others: _others,
+    changedSinceSync,
+    maybeDifferent,
+    alsoChanged,
+    held,
+    ...rest
+  } = placed;
+  // Others of the robot can move with a part that is held.
+  if (changedSinceSync.length + alsoChanged.length + (held?.moved.length ?? 0) > 0) return "robot";
   if (maybeDifferent.length > 0) return "placed-part";
-  return count === sent && hasNoMore(rest) ? null : "unknown";
+  const isAllThere = count === sent?.count && (held?.count ?? 0) === (sent.held ?? 0);
+  return isAllThere && hasNoMore(rest) ? null : "unknown";
 };
 
 const areLooksClean = ({ count: _count, missing, ...rest }: NonNullable<Checked["looks"]>) =>
