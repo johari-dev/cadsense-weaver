@@ -235,21 +235,21 @@ export const withoutOutdated = (before: OnshapeFeature, after: OnshapeFeature): 
     old.some((other: Json) => Equal.equals(one, other));
   if (!after.constraints.some(isOurs)) return after;
   const shown = obviousConstraints({ ...after, constraints: [] });
+  const { curves } = drawingOf(after);
   const isLevel = tiedBy(shown, "HORIZONTAL");
   const isUpright = tiedBy(shown, "VERTICAL");
   const constraints = after.constraints.filter((one: Json) => {
     if (!isOurs(one)) return true;
     const inputs = inputsOf(one.parameters);
-    const ends = endsOf(
-      ["localFirst", "localSecond"].flatMap((id) => {
-        const name = inputs.get(id)?.value;
-        return typeof name === "string" ? [name] : [];
-      }),
-    );
-    return (
-      (one.constraintType === "VERTICAL" || isLevel(ends)) &&
-      (one.constraintType === "HORIZONTAL" || isUpright(ends))
-    );
+    const of = ["localFirst", "localSecond"].flatMap((id) => {
+      const name = inputs.get(id)?.value;
+      return typeof name === "string" ? [name] : [];
+    });
+    const ends = endsOf(of);
+    if (one.constraintType === "COINCIDENT") return isLevel(ends) && isUpright(ends);
+    // A line may have become an arc, which has no direction although its ends are level.
+    if (curves.get(of[0] ?? "")?.kind !== "line") return false;
+    return one.constraintType === "HORIZONTAL" ? isLevel(ends) : isUpright(ends);
   });
   return constraints.length === after.constraints.length ? after : { ...after, constraints };
 };

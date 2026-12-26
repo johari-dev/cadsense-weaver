@@ -281,6 +281,10 @@ describe("constraints a sketch shows by itself", () => {
       constraints.filter((one) => one !== added[0] && one !== isLevel),
     );
     expect(startsAtLeft).toMatchObject({ constraintType: "COINCIDENT" });
+    // The bottom becomes an arc, whose ends are level because of a new line between them.
+    const bow = arc("bottom", [0.03, 0], 0.03);
+    const chord = line("chord", [0.06, 0], [0, 0]);
+    expect(change([bow, ...rest, chord])).not.toContain(isLevel);
     // One that was changed belongs to who changed it.
     const changed = { ...isLevel, constraintType: "PARALLEL" };
     expect(change([line("bottom", [0, 0], [0.06, 0.01])], [changed])).toBe("all");
