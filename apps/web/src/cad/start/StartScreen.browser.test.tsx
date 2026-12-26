@@ -472,7 +472,11 @@ it("S4 leaves the user alone who did something else while a plain chat was on it
   await paste(document.body, LINK);
   await expect.element(page.getByRole("alert")).toBeVisible();
   await act(async () => ready.resolve());
-  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  // The server answers in order, so by the next answer the chat would be there.
+  const asked = app.server.asked.length;
+  await button("Try again").click();
+  await vi.waitFor(() => expect(app.server.asked).toHaveLength(asked + 1));
+  await expect.element(page.getByRole("alert")).toBeVisible();
   expect(app.path()).toBe("/new");
   await expect.element(field).toHaveValue(LINK);
 });

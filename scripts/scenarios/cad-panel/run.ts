@@ -374,6 +374,12 @@ chapter("The ordinary way", async () => {
     await page.getByTestId("composer-editor").waitFor();
     await button("Measure").waitFor();
   });
+  await step("The first message makes it a thread of that project", async (page) => {
+    await sendMessage("Hello");
+    await until("the thread", () => page.evaluate(() => !location.hash.startsWith("#/draft/")));
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await page.getByTestId("sidebar-draft-row").waitFor({ state: "detached" });
+  });
   await step("A link without access says so, and makes no project", async (page) => {
     await page.keyboard.press("ControlOrMeta+K");
     const palette = page.getByRole("dialog", { name: "Command palette" });
