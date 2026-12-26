@@ -37,18 +37,18 @@ const MAX_QUOTE = 160;
 const inert = (text: string) =>
   text
     .replace(/(?<![\p{L}\p{N}_/:.])\/(?=[\p{L}\p{N}_])/gu, "$&\u2060")
-    .replace(/(?<![\p{L}\p{N}_])[@\p{Sc}](?=[\p{L}\p{N}_"'])/gu, "$&\u2060");
+    // A file can be named as @./plate.step or @"My plate.step".
+    .replace(/(?<![\p{L}\p{N}_])(?:@(?=\S)|\p{Sc}(?=[\p{L}\p{N}_]))/gu, "$&\u2060");
 
 /** What the user typed. A pick or a file is only its name, and of an answer they quoted just the beginning. */
 const typed = (text: string) => {
-  const quoted = collectAssistantCitations(stripAttachmentOnlyBootstrapPrompt(text)).reduceRight(
-    (words, { citation, start, end }) => {
-      const line = citation.text.replaceAll(/\s+/g, " ").trim();
-      const quote = `(on your words "${line.slice(0, MAX_QUOTE).toWellFormed()}${line.length > MAX_QUOTE ? "…" : ""}")`;
-      return `${words.slice(0, start)}${[quote, citation.comment].filter(Boolean).join(" ")}${words.slice(end)}`;
-    },
-    stripAttachmentOnlyBootstrapPrompt(text),
-  );
+  // What the app adds for the effort, and for a message that is only a file.
+  const own = stripAttachmentOnlyBootstrapPrompt(text.replace(/^\s*Ultrathink:\s*/i, ""));
+  const quoted = collectAssistantCitations(own).reduceRight((words, { citation, start, end }) => {
+    const line = citation.text.replaceAll(/\s+/g, " ").trim();
+    const quote = `(on your words "${line.slice(0, MAX_QUOTE).toWellFormed()}${line.length > MAX_QUOTE ? "…" : ""}")`;
+    return `${words.slice(0, start)}${[quote, citation.comment].filter(Boolean).join(" ")}${words.slice(end)}`;
+  }, own);
   return replaceComposerContextReferences(quoted, ({ label }) => label).trim();
 };
 

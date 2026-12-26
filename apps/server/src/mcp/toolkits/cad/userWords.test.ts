@@ -112,9 +112,15 @@ it("keeps sizes, addresses and paths as they are, and holds no command", () => {
   const [slash] = messages(chat([says(1, "/plate.step needs 12 mm clearance"), shortens(1)]));
   expect(slash).toBe("(1) /plate.step needs 12 mm clearance");
   const inside = told(
-    chat([says(1, '/x, then /deploy, @owner, @"My Part.step", $ship and (€run)'), shortens(1)]),
+    chat([
+      says(
+        1,
+        '/x, then /deploy, @owner, @"My Part.step", @./plate.step, @~/b.step, $ship and (€run)',
+      ),
+      shortens(1),
+    ]),
   );
-  expect(inside).not.toMatch(/[/@\p{Sc}]["a-z]/u);
+  expect(inside).not.toMatch(/@[^\s\u2060]|(?<![.~])[/\p{Sc}][a-z]/u);
   expect(inside?.replaceAll("\u2060", "")).toContain(
     '/x, then /deploy, @owner, @"My Part.step", $ship and (€run)',
   );
@@ -150,11 +156,15 @@ it("has only what the user typed, and says which answer they mean", () => {
   const records = chat([
     says(1, "Remove the clearance?\nNo", { messageId: "async-answer:1" }),
     says(2, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, { attachments: [{}] }),
-    shortens(2),
+    says(3, `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`, { attachments: [{}] }),
+    says(4, "Ultrathink:\nMake it wider"),
+    shortens(4),
   ]);
   expect(messages(records)).toEqual([
     "(1) (your question, and the answer) Remove the clearance?\nNo",
     "(2) (with 1 attached)",
+    "(3) (with 1 attached)",
+    "(4) Make it wider",
   ]);
 });
 
