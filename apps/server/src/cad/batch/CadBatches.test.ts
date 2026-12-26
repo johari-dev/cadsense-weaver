@@ -613,6 +613,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
+        hasPart: () => Effect.die("unused"),
         sketchText: () => Effect.succeed(null),
         learnTabVersion: () => Effect.die("unused"),
         importPartStudio: ({ url, discardRevision }, only) =>

@@ -157,6 +157,11 @@ export const importParts = Effect.fn("importParts")(function* (
   let beforeReads: Effect.Effect<void> = Effect.void;
   const mirror = CadMirror.CadMirror.of({
     ...real,
+    hasPart: (input) =>
+      Effect.suspend(() => beforeReads).pipe(
+        Effect.andThen(real.hasPart(input)),
+        Effect.uninterruptible,
+      ),
     // As the real one, which opens the files in one go.
     readDraft: (input) =>
       Effect.suspend(() => beforeReads).pipe(

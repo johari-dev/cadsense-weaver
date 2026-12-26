@@ -43,6 +43,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
+import * as CadLoaded from "./loaded.ts";
 import { importParts, type TestTable } from "./localCopies.testkit.ts";
 import { plate, plateIds } from "./plate.testkit.ts";
 
@@ -142,7 +143,7 @@ const connect = Effect.fn("connect")(function* (
     providerInstanceId: ProviderInstanceId.make("codex"),
   });
   yield* HttpRouter.serve(
-    McpHttpServer.layerMcpTransport(McpHttpServer.layerCadViewToolkit).pipe(
+    McpHttpServer.layerMcpTransport(McpHttpServer.layerCadViewToolkit, CadLoaded.loadedTools).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(CadMirror.CadMirror)({
@@ -303,6 +304,7 @@ const connect = Effect.fn("connect")(function* (
     world,
     draft,
     call,
+    listed: post("tools/list", {}, session).pipe(Effect.flatMap((response) => response.json)),
     /** The answer, and what the page was asked to draw for it. */
     look: (args: object = {}) =>
       Effect.map(call(args), (result) => {
@@ -396,6 +398,15 @@ live("shows the synced shape of its own thread, and says it has everything", () 
       "text",
       "image/jpeg",
     ]);
+  }),
+);
+
+live("is there from the agent's first request on, as the other tools for a part are", () =>
+  Effect.gen(function* () {
+    const { listed } = yield* connect();
+    expect(yield* listed).toMatchObject({
+      result: { tools: [{ name: "cad_view", _meta: { "anthropic/alwaysLoad": true } }] },
+    });
   }),
 );
 
