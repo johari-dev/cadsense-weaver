@@ -90,7 +90,11 @@ interface RightPanelStoreState {
   getUserActionRevision: (ref: ScopedThreadRef) => number;
   markUserAction: (ref: ScopedThreadRef) => number;
   /** Opens the CAD tab for what an agent made, unless this thread had it before. */
-  openCadOnce: (ref: ScopedThreadRef, options: { readonly isUserInPanel: boolean }) => void;
+  openCadOnce: (
+    ref: ScopedThreadRef,
+    /** As the window shows it: one of its own leaves out the tabs with conversations. */
+    panel: { readonly isVisible: boolean; readonly hasFocus: boolean },
+  ) => void;
   /** Refused if the user chose a panel after expectedUserActionRevision was read. */
   openProactive: (
     ref: ScopedThreadRef,
@@ -651,20 +655,20 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         return opened;
       },
-      openCadOnce: (ref, { isUserInPanel }) =>
+      openCadOnce: (ref, { isVisible, hasFocus }) =>
         set((state) => {
-          const { cadSeen, surfaces, isOpen, activeSurfaceId } = selectThreadRightPanelState(
+          const { cadSeen, surfaces, activeSurfaceId } = selectThreadRightPanelState(
             state.byThreadKey,
             ref,
           );
           if (cadSeen) return state;
           const active = surfaces.find(({ id }) => id === activeSurfaceId);
           // In front of a side chat it would unmount what is typed there.
-          const activate = !isOpen || (!isUserInPanel && active?.kind !== "thread");
+          const activate = !isVisible || !active || (!hasFocus && active.kind !== "thread");
           return automaticUpdate(state, scopedThreadKey(ref), ({ maximized, ...thread }) => ({
             ...upsertSurface(thread, singletonSurface("cad"), activate),
             // One that was closed while it filled the window would take the chat away.
-            ...(isOpen && maximized && { maximized }),
+            ...(isVisible && maximized && { maximized }),
           }));
         }),
       open: (ref, kind) =>

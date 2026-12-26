@@ -38,6 +38,24 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  // A window of the chat's own leaves out the side chat, so it shows no panel, and the CAD fills it.
+  it("does not fill a window with the CAD that showed no panel before, and opens it once", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openThread(refA, ThreadId.make("side-chat"));
+    store.setMaximized(refA, true);
+    store.openCadOnce(refA, { isVisible: false, hasFocus: false });
+    expect(state()).toMatchObject({ isOpen: true, activeSurfaceId: "cad", cadSeen: true });
+    expect(state().maximized).toBeUndefined();
+    expect(state().surfaces.map(({ kind }) => kind)).toEqual(["thread", "cad"]);
+
+    store.closeAllSurfaces(refA);
+    await reloadRightPanelStore();
+    store.openCadOnce(refA, { isVisible: false, hasFocus: false });
+    expect(state()).toMatchObject({ isOpen: false, surfaces: [], cadSeen: true });
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

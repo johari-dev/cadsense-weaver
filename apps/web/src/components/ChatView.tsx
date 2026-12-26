@@ -1781,6 +1781,7 @@ export default function ChatView(props: ChatViewProps) {
       CAD_ENABLED && isServerThread && !embedded && !backgroundThread && !prefersPlanSidebarSheet
         ? activeThreadRef
         : null,
+    isPanelVisible: rightPanelOpen,
     draftTarget: composerDraftTarget,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize

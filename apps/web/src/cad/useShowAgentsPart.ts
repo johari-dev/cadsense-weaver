@@ -22,10 +22,12 @@ const hasAgentsWork = (
 export function useShowAgentsPart(options: {
   /** Null while there is no panel beside this chat, or somebody else is in front of it. */
   readonly threadRef: ScopedThreadRef | null;
+  /** Whether this window shows the panel, with whatever tab. */
+  readonly isPanelVisible: boolean;
   /** What the message box writes to. */
   readonly draftTarget: ScopedThreadRef | DraftId;
 }) {
-  const { threadRef, draftTarget } = options;
+  const { threadRef, isPanelVisible, draftTarget } = options;
   const view = useOwnerWindow();
   const hasSeen = useRightPanelStore(
     ({ byThreadKey }) => selectThreadRightPanelState(byThreadKey, threadRef).cadSeen === true,
@@ -52,8 +54,9 @@ export function useShowAgentsPart(options: {
         Boolean(drafts.getState().getComposerDraft(draftTarget)?.prompt);
       if (isTyping) return;
       stop();
-      const isUserInPanel = isPreviewFocused(page);
-      useRightPanelStore.getState().openCadOnce(threadRef, { isUserInPanel });
+      useRightPanelStore
+        .getState()
+        .openCadOnce(threadRef, { isVisible: isPanelVisible, hasFocus: isPreviewFocused(page) });
     };
     // While the focus moves, nothing has it.
     let moving: ReturnType<typeof setTimeout> | undefined;
@@ -70,5 +73,5 @@ export function useShowAgentsPart(options: {
     };
     open();
     return stop;
-  }, [isDue, threadRef, draftTarget, view]);
+  }, [isDue, threadRef, isPanelVisible, draftTarget, view]);
 }

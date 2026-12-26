@@ -177,6 +177,14 @@ it("O7 comes in front of another tab", async () => {
   expect(app.kinds()).toEqual(["files", "cad"]);
 });
 
+it("O7 takes the place of the list of what to open, which has the keyboard", async () => {
+  await using app = await openChat(threadWithHistory("thread-choosing", 1));
+  await page.getByRole("button", { name: "Toggle right panel" }).click();
+  await expect.element(page.getByLabelText("Open a surface")).toBeVisible();
+  await app.edits();
+  await expect.element(panel).toBeVisible();
+});
+
 it("O6 O7 stays behind the tab that the user is in", async () => {
   await using app = await openChat(threadWithHistory("thread-in-files", 1));
   await act(() => app.panels.open(app.ref, "files"));
