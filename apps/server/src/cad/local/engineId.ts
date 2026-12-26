@@ -35,6 +35,6 @@ export const engineIdOf = Effect.fn("engineIdOf")(function* (input: {
   let folder = path.dirname(input.worker);
   while (!(yield* fs.exists(path.join(folder, KERNEL))) && path.dirname(folder) !== folder)
     folder = path.dirname(folder);
-  yield* addFiles(path.join(folder, KERNEL), (name) => /\.(js|wasm)$/.test(name));
+  yield* addFiles(path.join(folder, KERNEL), (name: string) => /\.(js|wasm)$/.test(name));
   return hash.digest("hex");
 });
