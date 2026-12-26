@@ -573,9 +573,7 @@ chapter("A new hole", async () => {
     await apply();
     await readyAndChecked(page);
     // This computer cannot build a hole that hangs on a click, so there is no preview to compare with.
-    await sees(
-      "Not compared with the preview, because this computer cannot build all of this part.",
-    );
+    await sees("Not compared, because this computer has no reliable shape of this part.");
     await sees(WARNING);
     const said = await panel().getByText(WARNING).first().innerText();
     return [said, check("It names the hole", said.includes("Hole 1"), true)];
@@ -593,16 +591,20 @@ chapter("A new hole", async () => {
 });
 
 chapter("Onshape builds something else", async () => {
-  /** How much of the model is marked, in pixels. Nothing else in the panel's middle is orange. */
+  /** The marks on the model, in pixels: how many, and how much of its width they reach over. */
   const orangeOnModel = async (page: Page) => {
     await seesLiveModel(page);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     const [width, height] = [Math.round(canvas.width * 0.7), Math.round(canvas.height * 0.6)];
     const y = Math.round(canvas.y + canvas.height * 0.2);
     const data = await pixels(page, { x: Math.round(canvas.x), y, width, height });
-    return Array.from({ length: width * height }, (_, at) => data.slice(at * 4, at * 4 + 3)).filter(
-      ([red = 0, green = 0, blue = 0]) => red > 110 && red > green * 1.3 && green > blue * 1.3,
-    ).length;
+    const marked = Array.from({ length: width * height }, (_, at) => at).filter((at) => {
+      const [red = 0, green = 0, blue = 0] = data.slice(at * 4, at * 4 + 3);
+      return red > 110 && red > green * 1.3 && green > blue * 1.3;
+    });
+    const across = marked.map((at) => at % width);
+    const reach = across.reduce((most, x) => Math.max(most, x), 0) - Math.min(...across, width);
+    return { count: marked.length, share: Math.max(0, reach) / width };
   };
   await step("Open the bracket", () => openBracket("Something else"));
   await step("A hole that nobody asked for is named, and orange on the model", async (page) => {
@@ -616,18 +618,26 @@ chapter("Onshape builds something else", async () => {
     const thick = onshape.mainSize("thickness");
     const place = `Onshape has less material around (22; -4; ${thick / 2}) mm, in an area of 6 × 6 × ${thick} mm.`;
     await sees(place);
-    const orange = await orangeOnModel(page);
-    return [place, check("It is marked", orange > 20, true)];
+    const { count, share } = await orangeOnModel(page);
+    return [
+      place,
+      check("It is marked", count > 20, true),
+      // Six millimeters of ninety, and not the whole plate.
+      check("Only there", share < 0.2, true),
+    ];
   });
   await step("The preview beside it has nothing orange", async (page) => {
     await button(/^Now, from this computer/).click();
-    const orange = await orangeOnModel(page);
+    const { count } = await orangeOnModel(page);
     await button("Branch, from Onshape. It differs from the preview").click();
-    return [check("It is marked", orange > 20, false)];
+    return [check("It is marked", count > 20, false)];
   });
   await step("Ask agent writes it into the chat", async (page) => {
     await button("Ask agent").click();
-    await page.getByTestId("composer-editor").getByText("Use cad_check to see").waitFor();
+    await page
+      .getByTestId("composer-editor")
+      .getByText("Look at the differences with cad_check")
+      .waitFor();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.press("Delete");
   });
@@ -643,13 +653,22 @@ chapter("Onshape builds something else", async () => {
     onshape.addHole(false);
     await apply();
     await card("Ready to merge").waitFor();
-    await sees("Onshape built the same shape you saw here.");
-    return [check("It is marked", (await orangeOnModel(page)) > 20, false)];
+    await sees("Onshape built the same shape as this computer did.");
+    return [check("It is marked", (await orangeOnModel(page)).count > 20, false)];
   });
-  await step("Discard", async () => {
+  await step("A user who wants Onshape's shape gets it", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
-    await button("Apply").waitFor();
+    await draftSize("width", "92 mm");
+    onshape.addHole(true);
+    await apply();
+    await card(ANOTHER_SHAPE).waitFor();
+    // Only the branch had it, so that main is what the other chapters expect.
+    onshape.addHole(false);
+    await button("Merge anyway").click();
+    await confirm("Merge 1 change");
+    await card("Merged").waitFor();
+    return [check("Main's width", onshape.mainSize("width"), 92)];
   });
 });
 

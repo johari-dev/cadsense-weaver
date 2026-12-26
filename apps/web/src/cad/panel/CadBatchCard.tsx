@@ -691,7 +691,7 @@ function ReadyToMerge(
               text={[
                 gt`Onshape built another shape than the preview.`,
                 largest(another, unit),
-                gt`Use cad_check to see every place, find out why, and fix it in the draft.`,
+                gt`Look at the differences with cad_check, find out why, and fix the draft.`,
               ]
                 .filter((line) => line !== null)
                 .join(" ")}
@@ -985,7 +985,7 @@ function MergeButton(
         title={gt`Merge into your main workspace?`}
         description={gt`Everyone who can open this document will see these changes.`}
         warnings={[
-          isAnotherShape ? (
+          asked.state._tag === "ready-to-merge" && differs(asked.state.shape) ? (
             <T>They will get the shape that Onshape built, which differs from your preview.</T>
           ) : null,
           batch.mayBeInMain ? <MayBeInMain /> : null,

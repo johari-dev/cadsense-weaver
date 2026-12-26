@@ -23,10 +23,15 @@ export function useLargestPlace() {
     const { meters, digits } = UNITS[unit];
     const format = new Intl.NumberFormat(locale, { maximumFractionDigits: digits });
     const { min, max, material } = place;
-    const amounts = (of: (low: number, high: number) => number, between: string) =>
-      min.map((low, axis) => format.format(of(low, max[axis]!) / meters)).join(between);
-    const at = `(${amounts((low, high) => (low + high) / 2, "; ")}) ${unit}`;
-    const size = `${amounts((low, high) => high - low, " × ")} ${unit}`;
+    const least = 10 ** -digits;
+    const middle = min.map((low, axis) => format.format((low + max[axis]!) / 2 / meters));
+    const at = `(${middle.join("; ")}) ${unit}`;
+    const lengths = min.map((low, axis) => {
+      const length = (max[axis]! - low) / meters;
+      // Too thin to show is not nothing.
+      return length > 0 && length < least / 2 ? `< ${format.format(least)}` : format.format(length);
+    });
+    const size = `${lengths.join(" × ")} ${unit}`;
     switch (material) {
       case "less":
         return gt`Onshape has less material around ${{ at }}, in an area of ${{ size }}.`;
@@ -80,14 +85,14 @@ export function ShapeDifference(props: {
 export function ShapeAgrees({ shape }: { readonly shape: CadShapeCheck | undefined }) {
   switch (shape?._tag) {
     case "same":
-      return <T>Onshape built the same shape you saw here.</T>;
+      return <T>Onshape built the same shape as this computer did.</T>;
     case "not-compared":
       switch (shape.reason) {
         case "not-built-here":
           return (
             <T>
-              Not compared with the preview, because this computer cannot build all of this part.
-              Look at the model before you merge.
+              Not compared, because this computer has no reliable shape of this part. Look at the
+              model before you merge.
             </T>
           );
         case "no-shape":
@@ -104,11 +109,17 @@ export function ShapeAgrees({ shape }: { readonly shape: CadShapeCheck | undefin
             </T>
           );
         case "copy-changed":
+          return (
+            <T>
+              Not compared, because this computer's copy of the part has changed since. Look at the
+              model before you merge.
+            </T>
+          );
         case "newer-main":
           return (
             <T>
-              Not compared with the preview, because the part has changed in Onshape since. Look at
-              the model before you merge.
+              Not compared, because the part had changed in Onshape since the last sync. Look at the
+              model before you merge.
             </T>
           );
       }

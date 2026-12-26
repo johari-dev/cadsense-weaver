@@ -172,7 +172,9 @@ export function CadShapeRow(props: {
     );
   };
   const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
-  const isAnother = batch?.state._tag === "ready-to-merge" && differs(batch.state.shape);
+  // A merge that is under way says nothing about whether the two agree.
+  const isReady = batch?.state._tag === "ready-to-merge";
+  const isAnother = isReady && differs(batch.state.shape);
   const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
@@ -277,9 +279,9 @@ export function CadShapeRow(props: {
                     : gt`Branch, from Onshape`,
                   isAnother ? (
                     <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
-                  ) : (
+                  ) : isReady ? (
                     <TileMark icon={CheckIcon} className="bg-success text-black" />
-                  ),
+                  ) : null,
                 )
               ) : (
                 <NoBranch

@@ -359,7 +359,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "ready-and-compared",
       show: during({ _tag: "ready-to-merge", problems: [], shape: { _tag: "same" } }),
-      says: "Onshape built the same shape you saw here.",
+      says: "Onshape built the same shape as this computer did.",
       next: "Merge 3 changes",
     },
     {
@@ -369,13 +369,26 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         problems: [],
         shape: { _tag: "not-compared", reason: "not-built-here" },
       }),
-      says: "Not compared with the preview, because this computer cannot build all of this part.",
+      says: "Not compared, because this computer has no reliable shape of this part.",
       next: "Merge 3 changes",
     },
     {
       name: "ready-but-another-shape",
       show: during({ _tag: "ready-to-merge", problems: [], shape: CUT_CORNERS }),
       says: "The part on the temporary branch differs from the preview in 6 places.",
+      next: "Merge anyway",
+    },
+    {
+      name: "ready-but-thinner",
+      show: during({
+        _tag: "ready-to-merge",
+        problems: [],
+        shape: {
+          ...CUT_CORNERS,
+          places: [{ ...CUT_CORNERS.places[0]!, min: [0, 0, 0], max: [0.0254, 0.00254, 0.0001] }],
+        },
+      }),
+      says: "in an area of 1 × 0.1 × < 0.01 in.",
       next: "Merge anyway",
     },
     {
@@ -1291,10 +1304,26 @@ it("marks where Onshape built something else, and asks before that is merged", a
   await cancelWithEnter();
   expect(cad.calls).toEqual([]);
 
-  // The next check finds nothing.
+  // The next check finds nothing. A question that is still open is about what the user saw.
+  await card.getByRole("button", { name: "Merge anyway" }).click();
+  const branch = page.getByRole("button", { name: /^Branch, from Onshape/ });
+  const check = () => branch.element().querySelector(".bg-success");
+  expect(check()).toBeNull();
   await act(() => cad.set(ready({ _tag: "same" })));
+  await vi.waitFor(() => expect(focus).toBeNull());
+  await expect.element(dialog).toMatchTextContent(/differs from your preview/);
+  await cancelWithEnter();
   await expect.element(page.getByRole("region", { name: "Ready to merge" })).toBeVisible();
-  expect(focus).toBeNull();
+  expect(check()).not.toBeNull();
+
+  // Nothing says that the shapes agree while they are merged.
+  await act(() => cad.set(ready(CUT_CORNERS)));
+  await card.getByRole("button", { name: "Merge anyway" }).click();
+  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
+  await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect.element(branch).toBeVisible();
+  expect(check()).toBeNull();
 });
 
 it("names its tab after the Part Studio once there is one", async () => {

@@ -1701,8 +1701,20 @@ it("marks single faces and frames places, and fades nothing for it", async () =>
     expect([-2, -1, 0, 1, 2].some((off) => isOrange(around + off, 150))).toBe(true),
   );
   // An edit's hint comes and goes beside it.
+  const isFramed = () => [-2, -1, 0, 1, 2].some((off) => isOrange(around + off, 150));
+  const base: ReadonlyArray<Vec3> = [
+    [0.014, 0.014, 0.005],
+    [0.026, 0.014, 0.005],
+    [0.026, 0.026, 0.005],
+    [0.014, 0.026, 0.005],
+  ];
+  const withFrame = shot();
+  viewer.setHint([{ effect: "add", loops: [base], along: [0, 0, 0.002] }]);
+  await until(() => expect(changed(shot(), withFrame)).toBeGreaterThan(SAME_PICTURE));
+  expect(isFramed()).toBe(true);
   viewer.setHint(null);
-  expect([-2, -1, 0, 1, 2].some((off) => isOrange(around + off, 150))).toBe(true);
+  await until(() => expect(changed(shot(), withFrame)).toBeLessThan(SAME_PICTURE));
+  expect(isFramed()).toBe(true);
   viewer.setFocus(null);
   await until(() => expect(changed(shot(), before)).toBeLessThan(SAME_PICTURE));
 });
