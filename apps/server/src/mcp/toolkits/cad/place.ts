@@ -185,7 +185,7 @@ const findPlaceable = (
   return [...found.values()];
 };
 
-/** How the user can send what is placed, in the words of the CAD panel. None while Apply sends all of it. */
+/** How the user can send what is placed, in the words of the CAD panel. None when the user can already send everything together. */
 const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts }: CadPlacing) {
   if (parts.length === 0) return [];
   const mirror = yield* CadMirror.CadMirror;

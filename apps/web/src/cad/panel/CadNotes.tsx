@@ -44,7 +44,7 @@ const FAILED_TITLES = {
   start: msg("Could not start a new part."),
   send: msg("Could not send."),
   sync: msg("Could not sync."),
-  apply: msg("Could not apply."),
+  apply: msg("Could not send."),
   merge: msg("Could not merge."),
   check: msg("Could not check the merge."),
   discard: msg("Could not delete the temporary branch."),

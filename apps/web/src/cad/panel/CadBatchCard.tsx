@@ -160,7 +160,7 @@ function useFailureTitle() {
       case "onshape":
         switch (failure.during) {
           case "applying":
-            return gt`The changes were not applied`;
+            return gt`Could not send all changes`;
           case "checking":
             return gt`The changes could not be checked`;
           case "merging":
@@ -210,7 +210,7 @@ function useBatchTitle() {
       case "interrupted":
         return state.during === "merging"
           ? gt`Lost contact while merging`
-          : gt`Lost contact while applying`;
+          : gt`Lost contact while sending`;
       case "discarded":
         return state.mayBeInMain ? gt`Discarded, but check Onshape` : gt`Discarded`;
     }
@@ -579,7 +579,7 @@ function DiscardButton(props: {
               ? gt`This does not undo the merge. The branch may still have your version of every change, so compare them first if something looks wrong.`
               : props.isOfOtherPart
                 ? gt`This does not change your main workspace.`
-                : gt`Your draft keeps its changes, so you can edit them and apply again. This does not change your main workspace.`,
+                : gt`Your draft keeps its changes, so you can edit them and send again. This does not change your main workspace.`,
           ...(props.isOfOtherPart && hasBranch && !landed
             ? [gt`The branch may have the only copy of these changes.`]
             : []),
@@ -612,7 +612,7 @@ const NewerChanges = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">)
     </p>
   ) : null;
 
-/** A batch is fixed when the user applies, while an agent or another window can still edit the draft. */
+/** A batch is fixed when the user sends it, while an agent or another window can still edit the draft. */
 const LaterEdits = ({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) =>
   hasNewerChanges(batch, draft) ? (
     <NewerChanges batch={batch} draft={draft} />
@@ -657,7 +657,7 @@ const BuiltOnNewerMain = ({ batch }: Pick<BatchCardProps, "batch">) =>
 const NewerLeftOut = () => (
   <T>
     The draft changed after this check. Merging leaves those newer changes out, and your next sync
-    drops them. To keep them, discard and apply again.
+    drops them. To keep them, discard and send again.
   </T>
 );
 
@@ -769,7 +769,7 @@ function ReadyToMerge(
         <p className="text-warning-foreground">
           <T>
             The new parts changed after this check. Merging sends them as they were, and only while
-            those are still in their places. To send them as they are now, discard and apply again.
+            those are still in their places. To send them as they are now, discard and send again.
           </T>
         </p>
       ) : null}
@@ -1086,12 +1086,12 @@ function AfterMergeButtons(props: BatchCardProps) {
 const CannotContinue = (props: Pick<BatchCardProps, "batch" | "draft" | "robot">) =>
   hasNewerChanges(props.batch, props.draft) ? (
     <p>
-      <T>The draft has changed since, so this cannot continue. Go back to it and apply again.</T>
+      <T>The draft has changed since, so this cannot continue. Go back to it and send again.</T>
     </p>
   ) : hasNewerPlaces(props) ? (
     <p>
       <T>
-        The new parts have changed since, so this cannot continue. Go back to the draft and apply
+        The new parts have changed since, so this cannot continue. Go back to the draft and send
         again.
       </T>
     </p>
@@ -1104,23 +1104,23 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
       return (
         <T>
           Features below it cannot be checked. Move it to the end of the feature list in Onshape,
-          then go back to your draft and apply again.
+          then go back to your draft and send again.
         </T>
       );
     case "branch-missing":
-      return <T>It was deleted in Onshape. Go back to your draft and apply again.</T>;
+      return <T>It was deleted in Onshape. Go back to your draft and send again.</T>;
     case "branch-changed":
       return (
         <T>
           It was changed in Onshape, so it no longer matches your draft. Go back to your draft and
-          apply again.
+          send again.
         </T>
       );
     case "unexpected-result":
       return (
         <T>
           What is on the temporary branch is not what your draft asked for. Go back to your draft
-          and apply again.
+          and send again.
         </T>
       );
     case "picks-unreadable":
@@ -1133,7 +1133,7 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
         </T>
       );
     case "other-app":
-      return <T>This version cannot continue it. Go back to your draft and apply again.</T>;
+      return <T>This version cannot continue it. Go back to your draft and send again.</T>;
     case "too-few-bar-moves":
       return (
         <>
@@ -1159,7 +1159,7 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
       return (
         <T>
           Weaver cannot be sure which part in Onshape <Var>{failure.part}</Var> is, and does not
-          guess. Go back to your draft and apply again. If it stays so, take the new parts off the
+          guess. Go back to your draft and send again. If it stays so, take the new parts off the
           robot and place them again after the merge.
         </T>
       );
@@ -1175,7 +1175,7 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
         <T>
           Onshape did not answer when Weaver placed <Var>{failure.part}</Var>, and the robot has one
           more of it since. Go back to your draft and sync the robot. If it is yours, take the new
-          part back. If not, apply again.
+          part back. If not, send again.
         </T>
       );
     case "placed-twice":
@@ -1500,7 +1500,7 @@ export function CadBatchCard(props: BatchCardProps) {
             ))}
           </ul>
           <p>
-            <T>Go back to your draft, take these changes out, then apply again.</T>
+            <T>Go back to your draft, take these changes out, then send again.</T>
           </p>
           {notices}
         </Card>
@@ -1611,7 +1611,7 @@ export function CadBatchCard(props: BatchCardProps) {
         >
           <p>
             <T>
-              The merge reached your main workspace. Fix what broke here and apply again, or restore
+              The merge reached your main workspace. Fix what broke here and send again, or restore
               the earlier version from the document's history in Onshape. Restoring also drops
               anything saved after it.
             </T>
@@ -1707,7 +1707,7 @@ export function CadBatchCard(props: BatchCardProps) {
             <T>
               Weaver could not confirm what became of the merge, and Onshape has changed since. Some
               of these changes may be in your main workspace. Look it over in Onshape before you
-              apply again.
+              send again.
             </T>
           </p>
           {notices}
@@ -1740,7 +1740,7 @@ function LeftToDo({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
   if (!isCopyBehind(batch, draft)) {
     return !hasBranches(batch) ? null : (
       <p>
-        <T>Delete the temporary branch before you apply again.</T>
+        <T>Delete the temporary branch before you send again.</T>
       </p>
     );
   }

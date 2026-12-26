@@ -4,6 +4,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { CadSendButton } from "./CadSendButton";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { cadEnvironment } from "./cadEnvironment";
@@ -95,9 +96,7 @@ export function CadFirstSend(props: {
           <T>This part is only on this computer.</T>
         </p>
         {copy.operationCount === 0 || showsMilestone ? null : (
-          <Button size="xs" onClick={onAsk}>
-            <T>Send to Onshape</T>
-          </Button>
+          <CadSendButton asksForLink onClick={onAsk} />
         )}
       </div>
     );
@@ -169,9 +168,7 @@ export function CadFirstSend(props: {
             label={gt`Onshape Part Studio link`}
             placeholder={gt`Paste an Onshape Part Studio link`}
           />
-          <Button type="submit" size="sm" disabled={!canSend} onPointerDown={places?.onPress}>
-            <T>Send</T>
-          </Button>
+          <CadSendButton type="submit" disabled={!canSend} onPointerDown={places?.onPress} />
         </form>
       )}
       {showsMilestone ? (

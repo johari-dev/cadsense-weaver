@@ -772,7 +772,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           />
         ) : onModel === undefined ? (
           <Note>
-            <T>Not on the model yet. It appears after Apply.</T>
+            <T>Not on the model yet. It appears after you send.</T>
           </Note>
         ) : draftOperations([onModel], [feature]).length === 0 ||
           // On the synced model, something may differ that Onshape sets itself, with nothing to apply.
@@ -781,7 +781,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               (one) => one._tag !== "delete-feature" && one.feature.featureId === feature.featureId,
             )) ? null : (
           <Note>
-            <T>The model still shows the old shape. It updates after Apply.</T>
+            <T>The model still shows the old shape. It updates after you send.</T>
           </Note>
         )}
       </>

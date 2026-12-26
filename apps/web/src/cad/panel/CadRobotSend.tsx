@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 
-import { Button } from "../../components/ui/button";
+import { CadSendButton } from "./CadSendButton";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
@@ -83,7 +83,7 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
-  /** What was on screen when the user pressed Apply or Send, which can save a number that was still being typed. */
+  /** What was on screen when the user pressed Send, which can save a number that was still being typed. */
   const pressed = useRef<number | null>(null);
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
   const draft = draftQuery.data;
@@ -117,7 +117,7 @@ export function RobotSend(props: {
         <p>
           <T>
             Some edits to the working files could not be read, so they are not in the draft. Fix
-            them before you apply.
+            them before you send.
           </T>
         </p>
       )}
@@ -227,15 +227,17 @@ export function RobotSend(props: {
           </span>
           {needsLink ? (
             // Asking before the last batch is known could start on top of unfinished work.
-            <Button size="xs" disabled={!batchQuery.isSuccess} onClick={() => link.ask()}>
-              <T>Send to Onshape</T>
-            </Button>
+            <CadSendButton
+              key="link"
+              asksForLink
+              disabled={!batchQuery.isSuccess}
+              onClick={() => link.ask()}
+            />
           ) : (
-            <Button
-              size="xs"
+            <CadSendButton
               disabled={
                 draft === null ||
-                // Applying before the last batch is known could start on top of unfinished work.
+                // Sending before the last batch is known could start on top of unfinished work.
                 !batchQuery.isSuccess ||
                 isSaving ||
                 props.syncing ||
@@ -246,9 +248,7 @@ export function RobotSend(props: {
               }
               onPointerDown={onPress}
               onClick={() => void send()}
-            >
-              <T>Apply</T>
-            </Button>
+            />
           )}
         </div>
       )}
