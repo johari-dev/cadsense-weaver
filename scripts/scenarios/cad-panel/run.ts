@@ -618,7 +618,12 @@ chapter("A part before the first message", async () => {
     await showThread("Beside the empty chat");
     await panel().waitFor({ state: "detached" });
     await row().click();
-    await page.getByRole("heading", { name: "What should change on Bracket?" }).waitFor();
+    // The project picker inside the sentence can add a space before the question mark
+    // in the accessible name. Check the displayed sentence and the picker separately.
+    const question = page
+      .getByRole("heading")
+      .filter({ hasText: "What should change on Bracket?" });
+    await question.getByRole("combobox", { name: "Bracket" }).waitFor();
     await button("14 features").waitFor();
     await seesLiveModel(page);
   });
