@@ -41,9 +41,9 @@ const REBUILT_BY_MS = 50_000;
 const NAMED_BY_MS = 30_000;
 /**
  * Until then a name waits for the parts that were there before the edit. After it, the robot is looked at once
- * more, which can take 15 seconds.
+ * more, which can take over 15 seconds. Features that come along get more room for that: a name can wait.
  */
-const BODIES_BY_MS = 29_500;
+const BODIES_BY_MS = { withFeatures: 26_000, alone: 29_500 };
 /** An edit that is not ready to be saved by then is not saved. */
 const PREPARED_BY_MS = 45_000;
 /** By then it has an answer, also when the disk has none. */
@@ -358,6 +358,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           const operations = yield* operationsFor(draft, edits);
           const variableChanges = yield* valuesFor(draft, edits);
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+          const isOnlyNames = edits.every(({ action }) => action === "set_part");
           const { meant, refused, bodies } = yield* partsMeant(
             draft,
             operations,
@@ -368,11 +369,11 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
               const looking = drawing
                 .bodiesAt({ threadId: thread, draftRevision: draft.revision })
                 .pipe(Effect.orElseSucceed(() => []));
-              return (yield* inTime(looking, yield* left(BODIES_BY_MS))) ?? [];
+              const byMs = isOnlyNames ? BODIES_BY_MS.alone : BODIES_BY_MS.withFeatures;
+              return (yield* inTime(looking, yield* left(byMs))) ?? [];
             }),
           );
           const [first] = refused;
-          const isOnlyNames = edits.every(({ action }) => action === "set_part");
           // Features and sizes are never lost over a name. Alone, it is refused like any other edit.
           if (first !== undefined && isOnlyNames)
             return yield* invalid(`${first.why} Nothing was saved.`);
