@@ -2162,11 +2162,8 @@ chapter("New parts on the robot", async () => {
       const thread = page.locator(
         `li[data-thread-item$=":${decodeURIComponent(link.split("/").at(-1)!)}"]`,
       );
-      const settle = thread.getByRole("button", { name: "Settle thread" });
-      await until("the answer in the other thread", async () => {
-        await thread.hover();
-        return settle.isVisible();
-      });
+      const isThere = async () => (await thread.count()) > 0;
+      await until("the other thread", isThere);
       const threadId = await currentThread(page);
       const places = async () => {
         const placing = await ask(page, (client) =>
@@ -2175,8 +2172,15 @@ chapter("New parts on the robot", async () => {
         return Option.getOrThrow(placing)!.parts.map(({ place }) => place);
       };
       const before = await places();
-      await settle.click();
-      await settle.waitFor({ state: "hidden" });
+      const offer = page.getByText("Ctrl+Z to undo");
+      await until("the other thread to be settled", async () => {
+        if (await offer.isVisible()) return true;
+        // Refused for as long as its agent still works, so it is asked again.
+        await thread.hover({ timeout: 1_000 });
+        await thread.getByRole("button", { name: "Settle thread" }).click({ timeout: 1_000 });
+        await page.waitForTimeout(300);
+        return offer.isVisible();
+      });
       await dragUp(page);
       await page.keyboard.press("Control+z");
       // Only something that was undone can be redone.
@@ -2193,11 +2197,10 @@ chapter("New parts on the robot", async () => {
         "the drag to be undone again",
         async () => (await movedUp().inputValue()) === shown,
       );
-      await thread.hover({ timeout: 1_000 }).catch(() => {});
       return [
         check("The brace is up by", shown, "60"),
         check("It is where it was for the agent too", after, before),
-        check("The thread came back", await settle.isVisible(), false),
+        check("The thread came back", await isThere(), false),
       ];
     },
   );
