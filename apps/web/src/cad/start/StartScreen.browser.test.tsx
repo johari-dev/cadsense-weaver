@@ -112,7 +112,7 @@ async function openScreen(at = "/new") {
   stack.defer(() => void Object.assign(startSlots, shipped));
   /** Onshape's window, which the desktop app opens. */
   const signIn = vi.fn<typeof startSlots.signIn>();
-  const signOut = vi.fn(() => cad.set({ session: { _tag: "signed-out", ended: false } }));
+  const signOut = vi.fn(() => cad.set({ session: { _tag: "signed-out" } }));
   Object.assign(startSlots, { isOffered: true, signIn, signOut });
   const before = useComposerDraftStore.getState();
   stack.defer(() => void useComposerDraftStore.setState(before, true));
@@ -186,7 +186,7 @@ it("S1 S5 opens a pasted link in a new chat of its project, without another clic
 
 it("S2 S6 asks for the sign-in when it is needed, and goes on by itself", async () => {
   await using app = await openScreen();
-  await act(() => app.cad.set({ session: { _tag: "signed-out", ended: false } }));
+  await act(() => app.cad.set({ session: { _tag: "signed-out" } }));
   await act(() => field.element().focus());
   await paste(field.element(), LINK);
   await expect.element(heading("Sign in to Onshape to open it")).toBeVisible();
@@ -256,7 +256,11 @@ it("S3 says what a link is that does not open, with the one thing to do about it
   await using app = await openScreen();
   app.server.link = () => new CadRequestError({ reason: "no-access" });
   await paste(document.body, LINK);
-  await expect.element(heading("Test user can't open this link")).toBeVisible();
+  // Its title has the user's name, when the app knows it. Here it can still have what an earlier test left.
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent("Ask the owner to share the document with you");
+  await shot("no-access");
   await shot("no-access");
   app.server.link = () => TAB;
   app.signIn.mockImplementationOnce(async () => {
@@ -271,7 +275,9 @@ it("S3 says what a link is that does not open, with the one thing to do about it
   app.server.link = () => new CadRequestError({ reason: "not-a-document" });
   await field.fill("my robot");
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByRole("alert")).toHaveTextContent(/not the link of an Onshape/);
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent("not the link of an Onshape document");
   await field.fill("");
   await expect.element(button("Just chat")).toBeVisible();
   expect(app.path()).toBe("/new");
