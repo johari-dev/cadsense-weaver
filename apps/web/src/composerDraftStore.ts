@@ -63,6 +63,7 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -1495,15 +1496,31 @@ function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): b
   return Object.keys(readThreadPreviewState(ref).sessions).length > 0;
 }
 
-/** Whether a draft has anything to lose: what the user wrote or pasted, or a part in its CAD tab. */
+/**
+ * Whether the CAD tab of a draft has something, or may be about to: a link can be on its way there, and
+ * until Onshape says what it is, nobody but the open tab knows.
+ */
+export function draftHasCad(draftThread: DraftThreadState): boolean {
+  if (draftThread.cad !== undefined) return true;
+  const ref = scopeThreadRef(draftThread.environmentId, draftThread.threadId);
+  return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.some(
+    ({ kind }) => kind === "cad",
+  );
+}
+
+/**
+ * Whether a draft has anything to lose: what the user wrote or pasted, or what its CAD tab has or may be
+ * about to have. Only `cad` says that there is a part, for the list and for what is saved.
+ */
 export function draftHasContent(
   state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
   draftKey: string,
 ): boolean {
+  const session = state.draftThreadsByThreadKey[draftKey];
   return (
     composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) ||
     hasPendingKeys(draftKey) ||
-    state.draftThreadsByThreadKey[draftKey]?.cad !== undefined
+    (session !== undefined && draftHasCad(session))
   );
 }
 

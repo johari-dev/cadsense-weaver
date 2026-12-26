@@ -25,15 +25,19 @@ export function DraftCads() {
       ),
     ),
   );
+  // Also without the tab once something is noted: what was loading when it closed can still fail.
   const drafts = useComposerDraftStore(
     useShallow(({ draftThreadsByThreadKey }) =>
-      Object.values(draftThreadsByThreadKey).flatMap(({ environmentId, threadId, promotedTo }) =>
-        promotedTo ? [] : [scopedThreadKey(scopeThreadRef(environmentId, threadId))],
+      Object.values(draftThreadsByThreadKey).flatMap(
+        ({ environmentId, threadId, promotedTo, cad }) => {
+          const key = scopedThreadKey(scopeThreadRef(environmentId, threadId));
+          return !promotedTo && (cad !== undefined || withCadTab.includes(key)) ? [key] : [];
+        },
       ),
     ),
   );
   return drafts.map((key) => {
-    const threadRef = withCadTab.includes(key) ? parseScopedThreadKey(key) : null;
+    const threadRef = parseScopedThreadKey(key);
     return threadRef && <DraftCad key={key} {...threadRef} />;
   });
 }

@@ -136,6 +136,34 @@ it("E3 E6 keeps one that still loads while another chat is open, and forgets one
   expect(app.session()?.cad).toBeUndefined();
 });
 
+it("E3 E4 keeps a chat whose link Onshape has not answered yet, and takes it to another project", async () => {
+  await using app = await openEmptyChat("draft-asking");
+  await expect.element(page.getByLabelText("Onshape link")).toBeVisible();
+  // Nothing says yet that something is on its way. The tab is open, which has to do.
+  await page.getByRole("button", { name: "or start without a project" }).click();
+  await expect.poll(() => app.session()?.projectId).toBe(SCRATCH);
+  expect(app.isOpen()).toBe(true);
+  await page
+    .getByRole("button", { name: /^New thread in/ })
+    .last()
+    .click();
+  await expect.poll(app.isOpen).toBe(false);
+  await expect.element(row).not.toBeInTheDocument();
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 3) }));
+  await expect.element(row).toHaveAccessibleName(/^Gearbox plate, Unsent draft/);
+});
+
+it("E6 a tab that is closed while it loads leaves no row when nothing comes", async () => {
+  await using app = await openEmptyChat("draft-closed-tab");
+  await act(() => app.cad.set({ syncing: true }));
+  await expect.element(row).toBeVisible();
+  const ref = scopeThreadRef(ENVIRONMENT_ID, app.threadId);
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "cad"));
+  await expect.element(row).toBeVisible();
+  await act(() => app.cad.set({ syncing: false }));
+  await expect.element(row).not.toBeInTheDocument();
+});
+
 it("E3 a new part counts before anything is in it", async () => {
   await using app = await openEmptyChat("draft-new-part");
   const nothing = { baseFeatures: [], workingFeatures: [], manifest: null };
