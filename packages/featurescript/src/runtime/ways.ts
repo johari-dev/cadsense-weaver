@@ -1,6 +1,7 @@
 import { EdgeWalk, isReversed } from "../builtins/edges.ts";
 import { flatNormal, type Entity } from "../geometry/Model.ts";
 import { surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
+import type { Vec3 } from "../geometry/Sketch.ts";
 import type { ModelContext } from "./ModelContext.ts";
 import { equals, FsMap, untag, type FsValue } from "./Value.ts";
 
@@ -41,14 +42,14 @@ function sameValue(one: FsValue, other: FsValue): boolean {
 }
 
 /** Directions around which the moments of inertia tell all of them. */
-const AXES = [
+const AXES: readonly Vec3[] = [
   [1, 0, 0],
   [0, 1, 0],
   [0, 0, 1],
   [1, 1, 0],
   [0, 1, 1],
   [1, 0, 1],
-] as const;
+];
 /** What an entity is, by numbers that don't mind how OpenCascade built it, and which way it faces. */
 function measured(oc: Oc, entity: Entity): readonly number[] {
   const { type, shape, frame, bodyType } = entity;
