@@ -250,10 +250,7 @@ export function RobotSend(props: {
   const asSeen = async () => {
     const seen = pressed.current ?? newParts.look();
     pressed.current = null;
-    setSaving(true);
-    const now = await newParts.asOnScreen(seen);
-    setSaving(false);
-    return now;
+    return await newParts.asOnScreen(seen);
   };
   const isReady = canSendWith(copy, assembly);
   /** An open part that cannot go into the robot's document any more. */
@@ -269,13 +266,16 @@ export function RobotSend(props: {
     if (isLoading) return;
     const page = root.current?.ownerDocument ?? document;
     setSaving(true);
-    // A size of the open part can still be on its way from the field that this click has left.
-    const revision = draft === null ? null : await openEdits.settle(draft.revision, page);
+    // Both from the click on: a number of a new part or a size of the open one can still be on its way from the
+    // field that it has left.
+    const [revision, now] = await Promise.all([
+      draft === null ? null : openEdits.settle(draft.revision, page),
+      hasNew ? asSeen() : null,
+    ]);
     setSaving(false);
     if (draft !== null && revision === null) return;
     // The open part's changes alone, which can also go to a document of their own.
     if (!hasNew) return revision === null ? undefined : await actions.apply(way, revision);
-    const now = await asSeen();
     if (now === null || now.parts.length === 0) return;
     if (isReady && revision !== null) await actions.apply(way, revision, now);
     else if (isElsewhere) setToClose({ of: copy, placing: now, way, isOpen: true });
@@ -337,7 +337,16 @@ export function RobotSend(props: {
           isAsking
           onAsk={() => link.ask()}
           onClose={() => link.stop()}
-          places={{ count, asSeen, onPress }}
+          places={{
+            count,
+            asSeen: async () => {
+              setSaving(true);
+              const now = await asSeen();
+              setSaving(false);
+              return now;
+            },
+            onPress,
+          }}
           className={cn(CAD_SURFACE_CLASS, "w-75 max-w-full")}
         />
       ) : (
