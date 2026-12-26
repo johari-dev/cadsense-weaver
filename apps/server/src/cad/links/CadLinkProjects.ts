@@ -1,0 +1,143 @@
+import {
+  type CadError,
+  type CadOpenLinkInput,
+  CadRequestError,
+  CommandId,
+  type OnshapeDocumentId,
+  ProjectId,
+} from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+
+import * as ServerConfig from "../../config.ts";
+import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as CadAssemblies from "../assembly/CadAssemblies.ts";
+import * as CadPartAndRobot from "../assembly/CadPartAndRobot.ts";
+import * as CadMirror from "../mirror/CadMirror.ts";
+import { linkOf, nameOf, parseLink } from "./CadLinks.ts";
+
+/** The project a pasted link becomes. Only a paste or click of the user may ask. */
+export class CadLinkProjects extends Context.Service<
+  CadLinkProjects,
+  {
+    /**
+     * Opens the link in the thread as the panel does, and then gives the project of its document: the one that
+     * an earlier link has made, or a new one in Weaver's own folder. Nothing of a project is there before the
+     * link is open, so whatever goes wrong until then leaves none behind.
+     */
+    readonly open: (
+      input: CadOpenLinkInput,
+    ) => Effect.Effect<{ readonly projectId: ProjectId }, CadError>;
+  }
+>()("t3/cad/links/CadLinkProjects") {}
+
+const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
+
+/** The project that the links of one document lead to. */
+const Note = Schema.fromJsonString(
+  Schema.Struct({ formatVersion: Schema.Literal(1), projectId: ProjectId }),
+);
+const decodeNote = Schema.decodeUnknownEffect(Note);
+const encodeNote = Schema.encodeEffect(Note);
+
+const make = Effect.gen(function* () {
+  const together = yield* CadPartAndRobot.CadPartAndRobot;
+  const assemblies = yield* CadAssemblies.CadAssemblies;
+  const mirror = yield* CadMirror.CadMirror;
+  const projects = yield* ProjectService.ProjectService;
+  const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const random = yield* SecureRandom.SecureRandom;
+  const documentLock = yield* KeyedLock.make<OnshapeDocumentId>();
+
+  /** The project that a link of this document has made, null when it is gone. */
+  const knownProject = Effect.fnUntraced(function* (note: string) {
+    if (!(yield* fs.exists(note))) return null;
+    const { projectId } = yield* fs.readFileString(note).pipe(Effect.flatMap(decodeNote));
+    const project = Option.getOrNull(yield* projects.getById(projectId));
+    if (project === null) return null;
+    // Whoever opens its document again wants it back, with its chats.
+    if (project.archivedAt != null) {
+      const commandId = CommandId.make(`cad-link:${yield* random.uuidV4()}`);
+      yield* projects.update({ commandId, projectId, archived: false });
+    }
+    const { workspaceRoot } = project;
+    // Its chats are still there, so somebody who has only tidied up gets the folder back, empty.
+    if (path.dirname(workspaceRoot) === folders.namedProjectsRoot)
+      yield* fs.makeDirectory(workspaceRoot, { recursive: true });
+    return projectId;
+  });
+  const projectFor = Effect.fn("CadLinkProjects.projectFor")(
+    function* (documentId: OnshapeDocumentId, name: string) {
+      const note = path.join(stateDir, "cad-projects", `${documentId}.json`);
+      const known = yield* knownProject(note).pipe(
+        // One that cannot be read must not keep the document closed for good.
+        Effect.catchTags({
+          SchemaError: (cause) =>
+            Effect.logWarning("Could not read which project a CAD document has.", { cause }).pipe(
+              Effect.as(null),
+            ),
+        }),
+      );
+      if (known !== null) return known;
+      const { projectId } = yield* folders.createNamedProject({ name });
+      yield* encodeNote({ formatVersion: 1, projectId }).pipe(
+        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: note, contents })),
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+        // The project is there and can be used. Only a later link would not find it.
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not note which project a CAD document has.", { cause }),
+        ),
+      );
+      return projectId;
+    },
+    Effect.catch((cause) =>
+      Effect.logError("Could not make a project for a CAD document.", { cause }).pipe(
+        Effect.andThen(Effect.fail(refuse("project-failed"))),
+      ),
+    ),
+    // Or a client that goes away in between would leave a project that no link finds.
+    Effect.uninterruptible,
+    (effect, documentId) => documentLock.withLock(documentId, effect),
+  );
+
+  const open: CadLinkProjects["Service"]["open"] = Effect.fn("CadLinkProjects.open")(function* ({
+    threadId,
+    url,
+    name,
+  }) {
+    const { documentId, workspaceId, elementId } = yield* parseLink(url);
+    if (workspaceId === undefined || elementId === undefined) return yield* refuse("no-tab");
+    const input = { threadId, url: linkOf(documentId, workspaceId, elementId) };
+    const tabName = yield* together.openRobot(input).pipe(
+      Effect.andThen(assemblies.read({ threadId })),
+      Effect.map(({ assembly }) => assembly.name),
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "not-an-assembly",
+        () =>
+          together.openPart(input).pipe(
+            Effect.andThen(mirror.readDraft({ threadId })),
+            Effect.map(({ manifest }) => manifest?.name ?? ""),
+          ),
+      ),
+    );
+    const title = nameOf(name ?? "") ?? nameOf(tabName) ?? "Onshape project";
+    return { projectId: yield* projectFor(documentId, title) };
+  });
+
+  return CadLinkProjects.of({ open });
+});
+
+export const layer = Layer.effect(CadLinkProjects, make);
