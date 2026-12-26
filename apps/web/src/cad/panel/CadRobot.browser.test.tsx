@@ -1379,9 +1379,9 @@ it("R5.19 finds the row of a new part that was clicked before the list had it", 
   ]);
   await act(() => app.cad.set({ assembly: { ...after, pieces: before.pieces } }));
   await app.click("arm gear hub");
-  expect(app.asked.lit).toEqual([]);
-  await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
   const hub = list.getByRole("button", { name: "Hub", exact: true });
+  await expect.element(hub).not.toBeInTheDocument();
+  await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
   await expect.element(hub).toHaveAttribute("aria-pressed", "true");
   expect(app.asked.lit).toEqual(["arm gear hub"]);
 });
