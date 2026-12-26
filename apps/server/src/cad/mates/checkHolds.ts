@@ -280,7 +280,8 @@ export const checkHolds = (input: {
       members.every((member) => isPartIn(after, member)) &&
       feature["featureType"] === "mateGroup" &&
       feature["suppressed"] === false &&
-      feature["status"] === "OK" &&
+      // Real Onshape has it only in the list.
+      (feature["status"] === undefined || feature["status"] === "OK") &&
       listed["btType"] === GROUP_TYPE &&
       listed["suppressed"] === false &&
       listed["parentSuppressed"] !== true &&
@@ -387,10 +388,13 @@ export const checkHolds = (input: {
     const above = start.features.get(key)!.path.slice(0, -1);
     // One in a module that is off everywhere has no place on the robot, so its parts are not known.
     const isPlaced = above.length > 0 || key.startsWith("|");
+    // Of a mate at the top the list says whether it still works. Of one in a module real Onshape does not, so a part
+    // that is another one now has to leave it as it was.
+    const isStated = key.startsWith("|") || one["status"] !== undefined;
     const [was, is] = [one, other].map((json) =>
       withoutOrigins(json, (path) => {
         const tab = start.tabs.get(pieceId([...above, ...path]));
-        return isPlaced && tab !== undefined && input.edited.includes(tab);
+        return isStated && isPlaced && tab !== undefined && input.edited.includes(tab);
       }),
     ) as [JsonObject, JsonObject];
     return noWorse("status")(was, is, key);

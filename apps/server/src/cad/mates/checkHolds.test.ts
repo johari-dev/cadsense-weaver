@@ -1,6 +1,8 @@
 import { assert, it } from "@effect/vitest";
 
-import { checkHolds, fingerprintOf } from "./checkHolds.ts";
+import { checkHoldable, checkHolds, fingerprintOf, isSameRobot } from "./checkHolds.ts";
+import broken from "./fixtures/broken-mate.json" with { type: "json" };
+import recorded from "./fixtures/held-parts.json" with { type: "json" };
 import type { RobotRead } from "./robotRead.ts";
 
 // How it could go wrong. Passing although: something else moved, turned, was fixed, hidden, locked or came
@@ -289,8 +291,9 @@ it("stops when the group is not there as it was sent, or does not work", () => {
   ]);
   assert.deepEqual(faultsOf({ parameters: { Held: [] } }), ["not-said"]);
   const isOk = { states: { Held: { featureStatus: "OK" } } };
-  for (const status of ["INFO", "ERROR", ""])
+  for (const status of ["INFO", "ERROR"])
     assert.deepEqual(faultsOf({ features: [PIVOT, { ...HELD, status }], ...isOk }), FAULT);
+  assert.deepEqual(faultsOf({ features: [PIVOT, { ...HELD, status: "" }], ...isOk }), ["not-said"]);
   const listed = listOf({ features: [PIVOT, HELD] });
   const isOffAbove = listed.map((one) =>
     one["featureId"] === "Held" ? { ...one, parentSuppressed: true } : one,
@@ -718,7 +721,9 @@ it("stops when Onshape left something out, which could hide anything", () => {
     { instance: { Arm: { suppressed: null } } },
     { instance: { Left: { suppressed: null }, Right: { suppressed: null } } },
     { root: { patterns: [{ id: "P", suppressed: false, status: "OK" }] } },
-    { root: { patterns: [{ id: "P", suppressed: false, seedToPatternInstances: {} }] } },
+    {
+      root: { patterns: [{ id: "P", suppressed: false, status: "", seedToPatternInstances: {} }] },
+    },
     { list: { features: listOf({}).map((one) => ({ ...one, parameters: null })) } },
     // A mate that only a part speaks of, and a group of nobody knows what.
     { features: [], occurrence: { Arm: { mateStatuses: { Pivot: "OK" } } } },
@@ -933,6 +938,8 @@ it("stops for every single value that the hold changes or takes away", () => {
           /^features\.1\.(name|parameters\.0\.parameterId)( left out)?$/,
           /^rootAssembly\.features\.1\.featureData(\.name)?( left out)?$/,
           /^rootAssembly\.features\.1\.featureData\.occurrences left out$/,
+          // Real Onshape has it only in the list.
+          /^rootAssembly\.features\.1\.status left out$/,
           // Of the user's own document, which every write gives another one.
           /\.documentMicroversion( left out)?$/,
         ),
@@ -1311,4 +1318,135 @@ it("knows a robot again, and only when nothing of it is said otherwise", () => {
   assert.notStrictEqual(fingerprintOf(robot(WITH, { ...held, at: { Arm: rowsAt(1.2) } })), seen);
   assert.notStrictEqual(fingerprintOf(robot(WITH)), seen);
   assert.isNull(fingerprintOf(robot(WITH, { ...held, list: { isComplete: false } })));
+});
+
+/**
+ * From real Onshape, with other ids: an assembly with a limited revolute mate, a group and a module twice, whose two
+ * parts turn on each other. Three new parts are held to a loose, a fixed and a turning one, and merged after a
+ * teammate has added a mate to main, which moved a part.
+ */
+const { made } = recorded;
+const held = (after: RobotRead = recorded.after, before: RobotRead = recorded.before) =>
+  checkHolds({
+    start: recorded.start,
+    before,
+    after,
+    inserted: made.ids,
+    groups: made.groups as unknown as Parameters<typeof checkHolds>[0]["groups"],
+    edited: [],
+    renamed: [],
+  });
+
+it("lets through what real Onshape says of three held parts", () => {
+  assert.deepEqual(
+    checkHoldable({
+      start: recorded.start,
+      before: recorded.before,
+      inserted: made.ids,
+      holds: made.groups.map(({ members: [added, target] }) => [added!, target!] as const),
+    }),
+    [],
+  );
+  assert.deepEqual(held(), { faults: [], moved: [] });
+  assert.isNotNull(fingerprintOf(recorded.after));
+  assert.isTrue(isSameRobot(recorded.after, recorded.after));
+  assert.isFalse(isSameRobot(recorded.after, recorded.main));
+});
+
+type Path = ReadonlyArray<string | number>;
+/** Every single value in it, with the path to it. */
+const valuesIn = (value: unknown, path: Path = []): ReadonlyArray<readonly [Path, unknown]> =>
+  typeof value === "object" && value !== null
+    ? Object.entries(value).flatMap(([key, one]) => valuesIn(one, [...path, key]))
+    : [[path, value]];
+const changedAt = (value: unknown, [key, ...rest]: Path, to: unknown): unknown =>
+  key === undefined
+    ? to
+    : Array.isArray(value)
+      ? value.with(Number(key), changedAt(value[Number(key)], rest, to))
+      : {
+          ...(value as object),
+          [key]: changedAt((value as Record<string | number, unknown>)[key], rest, to),
+        };
+
+it("notices every value of the real answers that says something else after the hold", () => {
+  const isNew = new Set(made.groups.map(({ id }) => id));
+  /** All that is said of the three groups themselves, which other tests look at. */
+  const isOfNew = (path: Path) => {
+    const things = path[0] === "list" ? recorded.after.list.features : null;
+    const [thing] = [things ?? recorded.after.definition.rootAssembly.features]
+      .flat()
+      .filter((_, at) => path[path.indexOf("features") + 1] === String(at));
+    const id = thing && ("featureId" in thing ? thing.featureId : thing.id);
+    return path.some((key) => isNew.has(String(key))) || isNew.has(id ?? "");
+  };
+  const unseen = valuesIn(recorded.after).flatMap(([path, value]) => {
+    if (isOfNew(path)) return [];
+    const other =
+      typeof value === "number"
+        ? value + 1
+        : typeof value === "boolean"
+          ? !value
+          : value === null
+            ? "something"
+            : value === "OK"
+              ? "ERROR"
+              : `${String(value)}x`;
+    const { faults } = held(changedAt(recorded.after, path, other) as RobotRead);
+    return faults.length === 0 ? path.at(-1)! : [];
+  });
+  // Made anew with every read.
+  assert.deepEqual([...new Set(unseen)].toSorted(), ["metadataHref", "nodeId"]);
+});
+
+it("can read a real assembly with a broken mate, one that is off, and a pattern", () => {
+  assert.isNotNull(fingerprintOf(broken));
+  // Neither its pattern's copy nor what is in a group can hold a new part.
+  const { patterns, features, instances } = broken.definition.rootAssembly;
+  const [copy] = Object.values(patterns[0]!.seedToPatternInstances)[0]!;
+  const inGroup = features.find(({ featureType }) => featureType === "mateGroup")!.featureData
+    .occurrences![0]!.occurrence[0]!;
+  const added = instances[0]!.id;
+  for (const target of [copy!, inGroup])
+    assert.include(
+      checkHoldable({ start: broken, before: broken, inserted: [], holds: [[added, target]] }).map(
+        ({ _tag }) => _tag,
+      ),
+      "not-held",
+    );
+});
+
+it("stops when a size in the same send moves where a mate in a module sits, whose state nobody says", () => {
+  const { definition } = recorded.start;
+  const [module] = definition.subAssemblies;
+  const partOf = module!.instances.find(({ type }) => type === "Part")!;
+  const moved = (read: RobotRead) =>
+    changedAt(
+      read,
+      [
+        "definition",
+        "subAssemblies",
+        0,
+        "features",
+        0,
+        "featureData",
+        "matedEntities",
+        0,
+        "matedCS",
+      ],
+      { ...module!.features[0]!.featureData.matedEntities![0]!.matedCS, origin: [0.01, 0, 0.0254] },
+    ) as RobotRead;
+  const { faults } = checkHolds({
+    start: recorded.start,
+    before: moved(recorded.before),
+    after: moved(recorded.after),
+    inserted: made.ids,
+    groups: made.groups as unknown as Parameters<typeof checkHolds>[0]["groups"],
+    edited: [partOf.elementId],
+    renamed: [],
+  });
+  assert.deepEqual(
+    faults.map(({ _tag }) => _tag),
+    ["changed"],
+  );
 });
