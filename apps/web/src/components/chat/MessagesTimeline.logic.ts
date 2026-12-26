@@ -3123,6 +3123,12 @@ export function computeStableMessagesTimelineRows(
   return anyChanged ? { byId: rebuiltIndex ?? previous.byId, result } : previous;
 }
 
+// A rebuild can regroup the same entries. Avoid hashing their tool payloads in that case.
+function sameWorkEntries(a: ReadonlyArray<WorkLogEntry>, b: ReadonlyArray<WorkLogEntry>): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((entry, index) => entry === b[index]) || Equal.equals(a, b);
+}
+
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
   if (a.kind !== b.kind || a.id !== b.id || a.continuesWorkLog !== b.continuesWorkLog) return false;
 
@@ -3231,7 +3237,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.isExpandedToolGroup === bw.isExpandedToolGroup &&
         a.displayLabel === bw.displayLabel &&
-        Equal.equals(a.groupedEntries, bw.groupedEntries)
+        sameWorkEntries(a.groupedEntries, bw.groupedEntries)
       );
     }
 
@@ -3243,7 +3249,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.expanded === bw.expanded &&
         a.active === bw.active &&
         Equal.equals(a.entry, bw.entry) &&
-        Equal.equals(a.groupedEntries, bw.groupedEntries)
+        sameWorkEntries(a.groupedEntries, bw.groupedEntries)
       );
     }
 
