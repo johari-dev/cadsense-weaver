@@ -1,4 +1,5 @@
 import type { Entity } from "../geometry/Model.ts";
+import { integrated, isIntegratedFast, type Measured } from "../geometry/Measure.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
   curveKind,
@@ -410,8 +411,6 @@ export function edgeJoint(
   };
 }
 
-/** Areas, volumes and their moments are integrated to this relative accuracy where needed. */
-export const PROPERTY_ACCURACY = 1e-12;
 /** Surfaces, and boundary curves in their parameter plane, that fixed-order integration gets exact. */
 const FIXED_ORDER_SURFACES = new Set<SurfaceKind>(["Plane", "Cylinder", "Cone", "Sphere", "Torus"]);
 const FIXED_ORDER_BOUNDARIES = new Set<CurveKind>(["Line", "Circle", "Ellipse"]);
@@ -424,10 +423,16 @@ const FIXED_ORDER_BOUNDARIES = new Set<CurveKind>(["Line", "Circle", "Ellipse"])
  */
 function fixedOrderExact(oc: Oc, shape: Shape): boolean {
   const face = oc.TopoDS.Face(shape);
-  if (!FIXED_ORDER_SURFACES.has(surfaceKind(new oc.BRepAdaptor_Surface(face, false)))) return false;
-  return subShapes(oc, shape, "EDGE").every((edge) =>
-    FIXED_ORDER_BOUNDARIES.has(curveKind(new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), face))),
-  );
+  const surface = new oc.BRepAdaptor_Surface(face, false);
+  const kind = surfaceKind(surface);
+  surface.delete();
+  if (!FIXED_ORDER_SURFACES.has(kind)) return false;
+  return subShapes(oc, shape, "EDGE").every((edge) => {
+    const curve = new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), face);
+    const isExact = FIXED_ORDER_BOUNDARIES.has(curveKind(curve));
+    curve.delete();
+    return isExact;
+  });
 }
 
 /**
@@ -466,20 +471,6 @@ function edgeProperties(
     );
     return one;
   };
-  const refine = (a: number, b: number, whole: InstanceType<Oc["GProp_GProps"]>, depth: number) => {
-    const middle = (a + b) / 2;
-    const [left, right] = [piece(a, middle), piece(middle, b)];
-    const sum = left.Mass() + right.Mass();
-    if (Math.abs(sum - whole.Mass()) <= LENGTH_TOLERANCE * Math.max(sum, 1e-300)) {
-      props.Add(left, 1);
-      props.Add(right, 1);
-      return;
-    }
-    if (depth >= MAX_DEPTH)
-      return stop("An edge's length can't be found accurately enough locally.");
-    refine(a, middle, left, depth + 1);
-    refine(middle, b, right, depth + 1);
-  };
   const shape = oc.GeomAbs_Shape.GeomAbs_C3;
   const count = curve.NbIntervals(shape);
   const breaks = new oc.NCollection_Array1_double(1, count + 1);
@@ -488,10 +479,37 @@ function edgeProperties(
     const [a, b] = [breaks.Value(i), breaks.Value(i + 1)];
     for (let k = 0; k < MIN_PIECES; k++) {
       const [p, q] = [a + ((b - a) * k) / MIN_PIECES, a + ((b - a) * (k + 1)) / MIN_PIECES];
-      refine(p, q, piece(p, q), 0);
+      settle(props, piece, [p, q], () =>
+        stop("An edge's length can't be found accurately enough locally."),
+      );
     }
   }
   return props;
+}
+
+/**
+ * Adds to `props` what `piece` measures from `from` to `to`, halved until a piece measures as much as
+ * its halves to `LENGTH_TOLERANCE`.
+ */
+function settle(
+  props: InstanceType<Oc["GProp_GProps"]>,
+  piece: (from: number, to: number) => InstanceType<Oc["GProp_GProps"]>,
+  [from, to]: readonly [number, number],
+  stop: () => never,
+  whole = piece(from, to),
+  depth = 0,
+): void {
+  const middle = (from + to) / 2;
+  const [left, right] = [piece(from, middle), piece(middle, to)];
+  const sum = left.Mass() + right.Mass();
+  if (Math.abs(sum - whole.Mass()) <= LENGTH_TOLERANCE * Math.max(sum, 1e-300)) {
+    props.Add(left, 1);
+    props.Add(right, 1);
+    return;
+  }
+  if (depth >= MAX_DEPTH) stop();
+  settle(props, piece, [from, middle], stop, left, depth + 1);
+  settle(props, piece, [middle, to], stop, right, depth + 1);
 }
 
 /**
@@ -508,31 +526,186 @@ export function exactlyMeasured(oc: Oc, shape: Shape, dimension: number): boolea
 }
 
 /**
- * Mass properties at unit density for a dimension (3 volume, 2 area, 1 length). Faces where fixed
- * order is exact use it; the rest are integrated adaptively to `PROPERTY_ACCURACY`, which costs 5x
- * to 26x more. Areas add up face by face; a volume is adaptive when any of its faces needs it.
- * Lengths add up edge by edge (`edgeProperties`). `stop` ends the run when an edge's length
- * won't settle.
+ * The size of `shape` in a dimension (3 volume, 2 area, 1 length) with its center and moments, at unit
+ * density. Shapes whose every face OpenCascade's fixed order gets exact use it, as that's fastest; the
+ * rest are integrated here (`integrated`). Lengths add up edge by edge (`edgeProperties`). `stop` ends
+ * the run when something can't be measured well.
  */
 export function properties(
   oc: Oc,
   shape: Shape,
   dimension: number,
   stop: (message: string) => never,
-): InstanceType<Oc["GProp_GProps"]> {
+): Measured {
+  // From a point of its own, not to lose a small shape's moments far from the origin.
+  const [vertex] = subShapes(oc, shape, "VERTEX");
+  const from = vertex ? oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)) : new oc.gp_Pnt(0, 0, 0);
+  const props = new oc.GProp_GProps(from);
+  try {
+    if (dimension === 1)
+      for (const edge of subShapes(oc, shape, "EDGE")) {
+        const one = edgeProperties(oc, edge, stop);
+        props.Add(one, 1);
+        one.delete();
+      }
+    else if (!subShapes(oc, shape, "FACE").every((face) => fixedOrderExact(oc, face)))
+      return (
+        integrated(oc, shape, dimension === 3 ? 3 : 2) ??
+        stop(
+          `The ${dimension === 3 ? "volume" : "area"} of this shape can't be found accurately enough locally.`,
+        )
+      );
+    else if (dimension === 3) oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
+    else oc.BRepGProp.SurfaceProperties(shape, props, true, false);
+    return measuredOf(oc, props);
+  } finally {
+    props.delete();
+    from.delete();
+  }
+}
+
+/** What OpenCascade measured. The binding can't return its matrix, so that's read axis by axis. */
+function measuredOf(oc: Oc, props: InstanceType<Oc["GProp_GProps"]>): Measured {
+  const size = props.Mass();
+  const center = xyz(props.CentreOfMass());
+  const middle = new oc.gp_Pnt(...center);
+  const about = (direction: Vec3) => {
+    const way = new oc.gp_Dir(...direction);
+    const axis = new oc.gp_Ax1(middle, way);
+    const moment = props.MomentOfInertia(axis);
+    axis.delete();
+    way.delete();
+    return moment;
+  };
+  const [x, y, z] = [about([1, 0, 0]), about([0, 1, 0]), about([0, 0, 1])];
+  // About a line between two axes, twice the moment is theirs together less four times xy.
+  const between = (direction: Vec3, a: number, b: number) => (a + b) / 2 - about(direction);
+  return {
+    size,
+    center,
+    spread: [
+      (y + z - x) / 2,
+      (z + x - y) / 2,
+      (x + y - z) / 2,
+      between([1, 1, 0], x, y),
+      between([0, 1, 1], y, z),
+      between([1, 0, 1], z, x),
+    ],
+  };
+}
+
+/** Several measured together. */
+export function together(parts: readonly Measured[]): Measured {
+  const size = parts.reduce((sum, part) => sum + part.size, 0);
+  const center = [0, 1, 2].map(
+    (axis) => parts.reduce((sum, part) => sum + part.size * part.center[axis]!, 0) / size,
+  ) as unknown as Vec3;
+  const pairs = [
+    [0, 0],
+    [1, 1],
+    [2, 2],
+    [0, 1],
+    [1, 2],
+    [2, 0],
+  ] as const;
+  const spread = pairs.map(([a, b], i) =>
+    parts.reduce(
+      (sum, part) =>
+        sum +
+        part.spread[i]! +
+        part.size * (part.center[a] - center[a]) * (part.center[b] - center[b]),
+      0,
+    ),
+  );
+  return { size, center, spread };
+}
+
+/**
+ * A solid's volume (cubic meters) and center of mass (meters) at even density, as `evVolume` and
+ * `evApproximateMassProperties` give them; null if they can't be found accurately enough.
+ */
+export function measureSolid(
+  oc: Oc,
+  solid: Shape,
+): { readonly volume: number; readonly center: Vec3 } | null {
+  const refused = new Error("not accurate enough");
+  try {
+    const { size, center } = properties(oc, solid, 3, () => {
+      throw refused;
+    });
+    return { volume: size, center };
+  } catch (error) {
+    if (error === refused) return null;
+    throw error;
+  }
+}
+
+/** Faces on which the kernel skips the knots of a spline at the edge. */
+const SKIPPED_ON = new Set<SurfaceKind>(["Plane", "SurfaceOfExtrusion", "SurfaceOfRevolution"]);
+
+/** Whether a shape has a spline of several spans round a face the kernel then measures wrong. */
+function hasKnottedOutline(oc: Oc, shape: Shape): boolean {
+  const isKnotted = (edge: Shape) => {
+    const topo = oc.TopoDS.Edge(edge);
+    if (oc.BRep_Tool.Degenerated(topo)) return false;
+    const curve = new oc.BRepAdaptor_Curve(topo);
+    const spans =
+      curveKind(curve) === "BSplineCurve" ? curve.NbIntervals(oc.GeomAbs_Shape.GeomAbs_CN) : 1;
+    curve.delete();
+    return spans > 1;
+  };
+  const faces = subShapes(oc, shape, "FACE").map((face) => {
+    const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
+    const kind = surfaceKind(surface);
+    surface.delete();
+    return { face, kind };
+  });
+  // Between a spline surface's own knots the kernel does stop. Parts of flat and round faces alone
+  // have no such outline.
+  return (
+    faces.some(({ kind }) => !FIXED_ORDER_SURFACES.has(kind)) &&
+    faces.some(
+      ({ face, kind }) => SKIPPED_ON.has(kind) && subShapes(oc, face, "EDGE").some(isKnotted),
+    )
+  );
+}
+
+/** What a shell encloses, below zero when it's inside out; null if that can't be found. */
+export function signedVolume(oc: Oc, shape: Shape): number | null {
+  if (hasKnottedOutline(oc, shape)) return integrated(oc, shape, 3)?.size ?? null;
   const props = new oc.GProp_GProps();
-  if (dimension === 1)
-    for (const edge of subShapes(oc, shape, "EDGE")) props.Add(edgeProperties(oc, edge, stop), 1);
-  else if (dimension === 3) {
-    if (subShapes(oc, shape, "FACE").every((face) => fixedOrderExact(oc, face)))
-      oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
-    else oc.BRepGProp.VolumeProperties(shape, props, PROPERTY_ACCURACY, false, false);
-  } else
-    for (const face of subShapes(oc, shape, "FACE")) {
-      const one = new oc.GProp_GProps();
-      if (fixedOrderExact(oc, face)) oc.BRepGProp.SurfaceProperties(face, one, false, false);
-      else oc.BRepGProp.SurfaceProperties(face, one, PROPERTY_ACCURACY, false);
-      props.Add(one, 1);
-    }
-  return props;
+  oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
+  const volume = props.Mass();
+  props.delete();
+  return volume;
+}
+export const UNMEASURED = "How much this shape encloses can't be found accurately enough locally.";
+
+/**
+ * `solid` with its outside out, and whether it already was. By its volume, unless that would take
+ * long: then by which side of it is endless.
+ */
+export function turnedOut(
+  oc: Oc,
+  solid: Shape,
+): { readonly solid: Shape; readonly wasInsideOut: boolean } {
+  const isSlow = () =>
+    subShapes(oc, solid, "FACE").some((face) => {
+      const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
+      const kind = surfaceKind(surface);
+      surface.delete();
+      return !isIntegratedFast(kind);
+    });
+  const isSolid = String(solid.ShapeType()) === "TopAbs_SOLID";
+  if (isSolid && hasKnottedOutline(oc, solid) && isSlow()) {
+    const copy = oc.TopoDS.Solid(solid.Oriented(solid.Orientation()));
+    if (oc.BRepLib.OrientClosedSolid(copy))
+      return copy.IsEqual(solid)
+        ? { solid, wasInsideOut: false }
+        : { solid: copy, wasInsideOut: true };
+  }
+  const volume = signedVolume(oc, solid) ?? 0;
+  return volume <= 0
+    ? { solid: solid.Reversed(), wasInsideOut: true }
+    : { solid, wasInsideOut: false };
 }

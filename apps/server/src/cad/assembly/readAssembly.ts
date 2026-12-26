@@ -261,6 +261,13 @@ export const readPieces = Effect.fn("readPieces")(function* (
   };
 });
 
+/** The pieces in an answer about an assembly that somebody has already. */
+export const readDefinition = (answer: unknown) =>
+  decodeDefinition(answer).pipe(
+    Effect.map((definition) => piecesOf(definition, false)),
+    Effect.catchTags({ SchemaError: notUnderstood }),
+  );
+
 /** The tabs of its document at one version of it, with the version of each tab alone. */
 export const readTabs = Effect.fn("readTabs")(function* (
   input: AssemblyRead,

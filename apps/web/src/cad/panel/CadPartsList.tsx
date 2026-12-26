@@ -144,7 +144,7 @@ export function CadPartsList(props: {
       aria-label={gt`Parts`}
       data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
       className={cn(
-        "pointer-events-auto flex min-h-0 max-h-[calc(100%-5.75rem)] w-64 max-w-full flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-8.25rem)]",
+        "pointer-events-auto flex min-h-0 max-h-[calc(100%-5.75rem)] w-64 max-w-full flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-8.25rem)]",
         props.className,
       )}
     >
@@ -182,7 +182,7 @@ export function CadPartsList(props: {
       {bought === null ? null : (
         <AddBoughtPart bought={bought} picked={props.pickedBought} onLoaded={props.onLoadBought} />
       )}
-      <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
+      <ul ref={list} className="min-h-12 overflow-y-auto py-1">
         {newRows.length === 0 ? null : (
           <li data-new-parts className="mb-1 border-b pb-1">
             <ul aria-label={props.newLabel}>
