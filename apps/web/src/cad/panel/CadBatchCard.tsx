@@ -123,6 +123,8 @@ function useFailureTitle() {
         return gt`The temporary branch is gone`;
       case "branch-changed":
         return gt`The temporary branch was edited`;
+      case "not-confirmed":
+        return gt`Onshape has not confirmed the changes yet`;
       case "unexpected-result":
         return gt`Onshape's result does not match your draft`;
       case "picks-unreadable":
@@ -1372,6 +1374,13 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
           send again.
         </T>
       );
+    case "not-confirmed":
+      return (
+        <T>
+          Onshape took the changes but does not show them yet. This can happen in a large document.
+          Try again in a moment.
+        </T>
+      );
     case "unexpected-result":
       return (
         <T>
@@ -1682,7 +1691,9 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
       );
     case "stopped": {
       const mayBeOver =
-        failure.reason === "picks-unreadable" || failure.reason === "too-few-bar-moves";
+        failure.reason === "picks-unreadable" ||
+        failure.reason === "too-few-bar-moves" ||
+        failure.reason === "not-confirmed";
       return (
         <Card
           tone="error"

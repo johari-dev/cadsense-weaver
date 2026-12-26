@@ -160,8 +160,9 @@ export interface FakeStudio {
   readonly reference?: Readonly<Record<string, Schema.Json>>;
 }
 type Tables = Readonly<Record<string, ReadonlyArray<FakeRow>>>;
-const tableName = (tab: string) => `Table ${tab[0]}`;
-const setsTable = (tab: string) => `${tableName(tab)} :: Set variable studio variables`;
+export const tableName = (tab: string) => (tab.startsWith("b") ? "Sizes" : `Table ${tab[0]}`);
+const setsTable = (tab: string, name = tableName(tab)) =>
+  `${name} :: Set variable studio variables`;
 
 /** An assembly in the same document. A copy has its part for as long as the feature that makes it is there. */
 export interface FakeAssembly {
@@ -359,6 +360,8 @@ export const makeFakeOnshape = (
   const hiddenStates = new Set<string>();
   const assemblies: Array<FakeAssembly> = [];
   const studios: Array<FakeStudio> = [];
+  /** Of Variable Studios that somebody has renamed. */
+  const names = new Map<string, string>();
   /** Which Variable Studios have others inside, by tab. */
   const inside = new Map<string, ReadonlyArray<string>>();
   /** Geometry that nothing is left of, and whether main has lost it too. */
@@ -380,6 +383,9 @@ export const makeFakeOnshape = (
   /** What the next copies and groups are called, in this order. Else they get made up ones. */
   const ids = { copies: [] as Array<string>, groups: [] as Array<string> };
   /** Says something else than the stand-in would, for as long as it is there. */
+  let late: { readonly on: (call: OnshapeCall) => boolean; readonly times: number } | null = null;
+  /** What such reads still answer from, and how often. */
+  const behind = new Map<string, { readonly from: Workspace; left: number }>();
   let overlay = (_call: OnshapeCall, usual: OnshapeResponse) => usual;
   let mergesRobots = true;
   let mergesHolds = true;
@@ -507,6 +513,19 @@ export const makeFakeOnshape = (
     );
   };
 
+  /** Seen on real Onshape: a change to a Variable Studio gives every tab a new version, also where a feature names it. */
+  const withNewTabVersions = (studio: Studio): Studio => ({
+    ...studio,
+    features: studio.features.map((feature) => {
+      const before = JSON.stringify(feature);
+      const after = before.replaceAll(
+        /("namespace":"e[0-9a-f]{24}::m)[0-9a-f]{24}"/g,
+        (_, tab: string) => `${tab}${nextHex()}"`,
+      );
+      return after === before ? feature : decodeFeature(JSON.parse(after));
+    }),
+  });
+
   const save = (
     workspace: Workspace,
     studio: Studio,
@@ -517,7 +536,8 @@ export const makeFakeOnshape = (
     const before = workspace.microversion;
     const entry = { description, microversionId: microversion, nextMicroversionId: before };
     const history = [entry, ...workspace.history];
-    const next = { ...workspace, studio, tables, microversion, history };
+    const moved = tables === workspace.tables ? studio : withNewTabVersions(studio);
+    const next = { ...workspace, studio: moved, tables, microversion, history };
     workspaces.set(workspace.id, next);
     versions.set(microversion, next);
     return next;
@@ -684,7 +704,7 @@ export const makeFakeOnshape = (
           ...studios.map(({ tab, name }) => ({ id: tab, name, elementType: "PARTSTUDIO" })),
           ...Object.entries(tables).map(([id, content]) => ({
             id,
-            name: tableName(id),
+            name: names.get(id) ?? tableName(id),
             elementType: "VARIABLESTUDIO",
             content,
           })),
@@ -936,7 +956,7 @@ export const makeFakeOnshape = (
         [...expression.matchAll(/#(\w+)/g)].some(([, name]) => !known.has(name!)),
       );
       if (bad !== undefined) return refuse(400, `Bad variable expression: ${bad.expression}`);
-      save(workspace, studio, { ...workspace.tables, [tab]: next }, setsTable(tab));
+      save(workspace, studio, { ...workspace.tables, [tab]: next }, setsTable(tab, names.get(tab)));
       return { status: 204, headers: {} };
     }
     if (isSetLook(call)) {
@@ -1033,7 +1053,10 @@ export const makeFakeOnshape = (
         const added = rows.filter((row) => isOurs(row) && !isIn(main ?? [], row));
         return [[tab, [...kept, ...added]] as const];
       });
-      const tables = { ...workspace.tables, ...Object.fromEntries(changed) };
+      const tables =
+        changed.length === 0
+          ? workspace.tables
+          : { ...workspace.tables, ...Object.fromEntries(changed) };
       const what = `Merge from ${branch.name}`;
       // Seen on real Onshape: copy by copy, by id. A copy that main moved or got meanwhile stays, beside those
       // of the branch, also when both are called the same.
@@ -1205,6 +1228,28 @@ export const makeFakeOnshape = (
     return "list workspaces";
   };
 
+  /** As `perform`, with the reads that come too early after a write. */
+  const performInTime = (request: OnshapeCall): OnshapeResponse => {
+    const id = /\/(?:w|workspaces)\/([0-9a-f]{24})/.exec(request.path)?.[1] ?? "";
+    const now = [...workspaces.values()].find((one) => one.id === id);
+    if (late === null || now === undefined) return perform(request);
+    if (isWrite(request)) {
+      const from = (behind.get(id)?.left ?? 0) > 0 ? behind.get(id)!.from : now;
+      const answer = perform(request);
+      if (answer.status < 300 && !isCreateBranch(request))
+        behind.set(id, { from, left: late.times });
+      return answer;
+    }
+    const old = behind.get(id);
+    if (old === undefined || old.left === 0 || !late.on(request)) return perform(request);
+    old.left -= 1;
+    workspaces.set(now.id, old.from);
+    const answer = perform(request);
+    workspaces.set(now.id, now);
+    events.push("Onshape: answers from before the last write");
+    return answer;
+  };
+
   const call = (request: OnshapeCall): Effect.Effect<OnshapeResponse, OnshapeError> =>
     Effect.gen(function* () {
       calls.push(request);
@@ -1228,7 +1273,9 @@ export const makeFakeOnshape = (
       }
       const given = interference?.answer;
       const answered = typeof given === "function" ? given(request) : given;
-      const response = answered ? { headers: {}, ...answered } : overlay(request, perform(request));
+      const response = answered
+        ? { headers: {}, ...answered }
+        : overlay(request, performInTime(request));
       if (interference?.lose === "answer") log("connection lost (it took effect)");
       else log(`${response.status}${interference?.twice ? " (sent twice)" : ""}`);
       if (interference?.after) yield* interference.after;
@@ -1268,6 +1315,7 @@ export const makeFakeOnshape = (
     editElsewhere,
     interfere: (interference: Interference) => void interferences.push(interference),
     addStudio: (studio: FakeStudio) => void studios.push(studio),
+    renameTable: (tab: string, name: string) => void names.set(tab, name),
     putInside: (outer: string, inner: string) => void inside.set(outer, [inner]),
     /** Someone else working in a Variable Studio, or making one. Null deletes it. */
     editTable: (
@@ -1360,6 +1408,8 @@ export const makeFakeOnshape = (
       assemblies.forEach((assembly, index) => (assemblies[index] = { ...assembly, copies: [] }));
       editElsewhere(mainId);
     },
+    /** After every write, so many of these reads still answer from before it. */
+    answerLate: (on: (call: OnshapeCall) => boolean, times: number) => void (late = { on, times }),
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
     // These three have names as people read them. `namesShown` is what Onshape makes of the stored ones.

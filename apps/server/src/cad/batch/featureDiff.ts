@@ -654,9 +654,11 @@ export const findMismatch = (
   input: Parameters<typeof orderAfter>[0] & {
     readonly actual: ReadonlyArray<OnshapeFeature>;
     readonly answers: Answers;
+    /** Of the features that no step wrote to, only that they are there and in order. */
+    readonly onlyWritten?: boolean;
   },
 ): CadMismatch | null => {
-  const { actual, answers } = input;
+  const { actual, answers, onlyWritten = false } = input;
   const order = orderAfter(input);
   const expected = byId([...input.start, ...Object.values(answers)]);
 
@@ -671,6 +673,7 @@ export const findMismatch = (
   }
 
   for (const feature of actual) {
+    if (onlyWritten && answers[feature.featureId] === undefined) continue;
     const before = expected.get(feature.featureId);
     const isSame = answers[feature.featureId] === undefined ? sameButForIds : isAsAnswered;
     if (before === undefined || isSame(before, feature)) continue;
@@ -961,9 +964,29 @@ export const lacksIds = (features: ReadonlyArray<OnshapeFeature>) => {
   return picks.length > 0 && picks.every(({ node }) => !hasIds(node));
 };
 
+/**
+ * A derived part or a custom feature names the tab of the same document that it comes from, with that tab's version.
+ * Seen on real Onshape: a new value in a Variable Studio gives the tab a new version, and this follows by itself. Good
+ * for saying what somebody did to a feature, and no proof that nobody has worked in that tab.
+ */
+const withoutTabVersions = (value: Json): Json => {
+  if (Array.isArray(value)) return value.map(withoutTabVersions);
+  if (!isJsonObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      key === "namespace" && typeof item === "string"
+        ? item.replace(/^(e[0-9a-f]{24})::m[0-9a-f]{24}$/, "$1")
+        : withoutTabVersions(item),
+    ]),
+  );
+};
+
 export const sameFeaturesButForIds = (
   left: ReadonlyArray<OnshapeFeature>,
   right: ReadonlyArray<OnshapeFeature>,
 ) =>
   left.length === right.length &&
-  left.every((feature, index) => sameButForIds(feature, right[index]));
+  left.every((feature, index) =>
+    sameButForIds(withoutTabVersions(feature), withoutTabVersions(right[index]!)),
+  );
