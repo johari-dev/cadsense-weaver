@@ -113,7 +113,7 @@ export function segmentOf(
   if (Math.hypot(...cross3(axis, normal)) * circle.Radius() > MEET)
     return call.unsupported(severalPlanes);
   if (sketch?.clockwise)
-    return call.unsupported("Which way a clockwise arc runs in Onshape isn't known locally.");
+    return call.unsupported("Which way a clockwise curve runs in Onshape isn't known locally.");
   const turn = dot3(axis, normal) > 0 ? 1 : -1;
   return { from, to, arc: { center: flat(xyz(circle.Location())), turn, whole } };
 }
