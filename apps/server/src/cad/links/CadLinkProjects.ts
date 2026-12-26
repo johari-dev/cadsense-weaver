@@ -23,6 +23,7 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as CadAssemblies from "../assembly/CadAssemblies.ts";
 import * as CadPartAndRobot from "../assembly/CadPartAndRobot.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { linkOf, nameOf, parseLink } from "./CadLinks.ts";
 
 /** The project a pasted link becomes. Only a paste or click of the user may ask. */
@@ -50,6 +51,7 @@ const decodeNote = Schema.decodeUnknownEffect(Note);
 const encodeNote = Schema.encodeEffect(Note);
 
 const make = Effect.gen(function* () {
+  const bridge = yield* OnshapeBridge.OnshapeBridge;
   const together = yield* CadPartAndRobot.CadPartAndRobot;
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const mirror = yield* CadMirror.CadMirror;
@@ -99,7 +101,8 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );
-      yield* folders.createNamedProject({ name, projectId });
+      // Whole or not at all. Until here, whoever cancels leaves nothing but a note that means nothing.
+      yield* Effect.uninterruptible(folders.createNamedProject({ name, projectId }));
       return projectId;
     },
     Effect.catch((cause) =>
@@ -107,8 +110,6 @@ const make = Effect.gen(function* () {
         Effect.andThen(Effect.fail(refuse("project-failed"))),
       ),
     ),
-    // A client that goes away in between would leave a project it knows nothing of.
-    Effect.uninterruptible,
     (effect, documentId) => documentLock.withLock(documentId, effect),
   );
 
@@ -134,6 +135,9 @@ const make = Effect.gen(function* () {
           ),
       ),
     );
+    // What an assembly can do without is read last, and may be missing because the user signed out meanwhile. Then
+    // its shapes would not come either, so the link waits for the next sign-in.
+    yield* OnshapeBridge.signedInAccount(bridge);
     const title = nameOf(name ?? "") ?? nameOf(tabName) ?? "Onshape project";
     return { projectId: yield* projectFor(documentId, title) };
   });

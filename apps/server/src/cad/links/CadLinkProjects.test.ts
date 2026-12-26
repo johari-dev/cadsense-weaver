@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import * as RuntimeLayer from "../../orchestration-v2/runtimeLayer.ts";
@@ -34,6 +35,7 @@ import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import * as CadAssemblies from "../assembly/CadAssemblies.ts";
 import * as CadPartAndRobot from "../assembly/CadPartAndRobot.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadLinkProjects from "./CadLinkProjects.ts";
 
 // The failures (P1 to P10) are in the lane's list for projects. Projects and their folders are real. What
@@ -70,6 +72,7 @@ const makeWorld = Effect.gen(function* () {
     /** Ends before the link is open. */
     wait: Effect.void as Effect.Effect<void>,
     tabName: "Whole robot",
+    session: { _tag: "signed-in", accountId: id("c"), name: "Someone" } as object,
     opened: [] as Array<string>,
   };
   const open = (kind: string, threadId: ThreadId) =>
@@ -89,6 +92,10 @@ const makeWorld = Effect.gen(function* () {
     Layer.succeed(CadAssemblies.CadAssemblies, {
       read: () => Effect.sync(() => ({ assembly: { name: cad.tabName } })),
     } as never),
+    Layer.succeed(OnshapeBridge.OnshapeBridge, {
+      call: () => Effect.never,
+      session: Stream.suspend(() => Stream.make(cad.session as never)),
+    }),
     Layer.succeed(CadMirror.CadMirror, {
       readDraft: () => Effect.sync(() => ({ manifest: { name: cad.tabName } })),
     } as never),
@@ -209,6 +216,21 @@ scenario("P2 makes nothing for a user who left meanwhile", ({ cad, links, left }
     yield* Deferred.succeed(answered, undefined);
     assert.deepStrictEqual(yield* left, NOTHING);
   }),
+);
+
+scenario(
+  "P2 waits for the next sign-in when the user signs out meanwhile",
+  ({ cad, links, left }) =>
+    Effect.gen(function* () {
+      const before = cad.session;
+      cad.wait = Effect.sync(() => void (cad.session = { _tag: "signed-out" }));
+      const open = links.open({ threadId: thread("one"), url: ROBOT, name });
+      assert.deepStrictEqual(yield* Effect.flip(open), new OnshapeSignedOutError());
+      assert.deepStrictEqual(yield* left, NOTHING);
+      cad.wait = Effect.sync(() => void (cad.session = before));
+      yield* open;
+      assert.deepStrictEqual((yield* left).titles, [name]);
+    }),
 );
 
 scenario("P3 P9 has one project for a document, whatever links lead to it", (world) =>
