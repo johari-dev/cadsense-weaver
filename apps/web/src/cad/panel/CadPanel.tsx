@@ -45,7 +45,7 @@ import { NO_MODEL } from "../edit/useBatchChecks";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
 import { PanelKeysContext, usePanelKeys, usePanelKeysIn } from "../panelKeys";
 import type { CadViewer } from "../viewer/cadViewerTypes";
-import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
+import { BatchAnnouncement, CadBatchCard, UnreadableEdits } from "./CadBatchCard";
 import { CadChangeList, type RenamePart } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText } from "./cadErrorText";
@@ -957,17 +957,9 @@ function OpenedPartStudio(props: {
           />
         </div>
       )}
-      {unreadableEdits ? (
-        <div>
-          <p>
-            <T>
-              Some edits to the working files could not be read, so they are not in the draft. Fix
-              them before you send.
-            </T>
-          </p>
-          <p className="wrap-anywhere text-muted-foreground">{props.workingFilesProblem}</p>
-        </div>
-      ) : null}
+      {props.workingFilesProblem === null ? null : (
+        <UnreadableEdits threadRef={actions.threadRef} problem={props.workingFilesProblem} />
+      )}
     </>
   );
   // Without a draft there is no editing layer to put them in.

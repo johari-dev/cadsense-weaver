@@ -21,7 +21,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
 import { NO_MODEL } from "../edit/useBatchChecks";
-import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
+import { BatchAnnouncement, CadBatchCard, UnreadableEdits } from "./CadBatchCard";
 import { changeCount } from "./cadChanges";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
@@ -164,16 +164,10 @@ export function RobotSend(props: {
           <RetryButton onClick={broken.refresh} />
         </div>
       )}
-      {!hasUnreadableEdits ? null : (
-        <div className="flex flex-col items-start gap-2">
-          <p>
-            <T>
-              Some edits to the working files could not be read, so they are not in the draft. Fix
-              them before you send.
-            </T>
-          </p>
+      {!copy?.workingFilesProblem ? null : (
+        <UnreadableEdits threadRef={props.threadRef} problem={copy.workingFilesProblem}>
           {showPart}
-        </div>
+        </UnreadableEdits>
       )}
     </>
   );

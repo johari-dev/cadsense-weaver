@@ -2538,6 +2538,10 @@
       }
     ]
   ],
+  "e19cf3fa71c4e921": [
+    "Weaver n'a pas pu utiliser certaines modifications des fichiers de travail CAO. ",
+    ["problem"]
+  ],
   "0d494bf97c2838c0": ["Autres fonctions en erreur à cause d'elles : ", ["count"], "."],
   "3fc5c982f4e884b2": "Supprimer la branche temporaire ?",
   "b7c7035b1f232b87": "Revenir à votre brouillon ?",

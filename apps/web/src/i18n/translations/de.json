@@ -2541,6 +2541,10 @@
       }
     ]
   ],
+  "e19cf3fa71c4e921": [
+    "Weaver konnte einige Änderungen an den CAD-Arbeitsdateien nicht verwenden. ",
+    ["problem"]
+  ],
   "0d494bf97c2838c0": ["Weitere Features, die deswegen defekt sind: ", ["count"], "."],
   "3fc5c982f4e884b2": "Temporären Branch löschen?",
   "b7c7035b1f232b87": "Zurück zu deinem Entwurf?",

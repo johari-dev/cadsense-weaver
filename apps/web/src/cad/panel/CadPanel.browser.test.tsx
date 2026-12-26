@@ -691,7 +691,7 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
       draft: { ...draft, workingFilesProblem: "features[2] has no name." },
     },
     says: "Fix them before you send.",
-    next: "3 changes",
+    next: "Ask agent",
   },
   {
     name: "draft-with-changes",
