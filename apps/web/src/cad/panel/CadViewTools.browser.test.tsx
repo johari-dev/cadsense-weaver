@@ -737,7 +737,10 @@ it("T2 T3 T4 T8 looks at the part during a send, and edits nothing", async () =>
   await expect.element(measured, SLOW).toBeVisible();
 
   await act(() =>
-    app.cad.set({ draft: draftOf(CHANGES, 3), batch: batchOf({ _tag: "checking" }) }),
+    app.cad.set({
+      draft: draftOf(CHANGES, 3),
+      batch: batchOf({ _tag: "checking" }, { agreed: {} }),
+    }),
   );
   await expect.element(button("Stop")).toBeVisible();
   await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "true");
@@ -768,12 +771,10 @@ it.each([
     await act(() =>
       app.cad.set({
         draft: draftOf([], revision + 1, MOVED),
-        batch: batchOf({
-          _tag: "merged",
-          mergedInto: SYNCED,
-          microversionId: MOVED,
-          unchecked: false,
-        }),
+        batch: batchOf(
+          { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+          { branchWorkspaceId: null },
+        ),
       }),
     );
     await expect.element(button("Done")).toBeVisible();
