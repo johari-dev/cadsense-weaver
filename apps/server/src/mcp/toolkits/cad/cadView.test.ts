@@ -942,10 +942,13 @@ live("says which names meant nothing, and which views were left out", () =>
 
 live("says beside the picture that the part is older than the robot", () =>
   Effect.gen(function* () {
-    const { call, world } = yield* connect();
-    world.lag = "not-read";
-    const result = yield* call();
-    expect(JSON.stringify(result.content)).toContain("OLDER THAN THE ROBOT");
+    const { call, edit, world } = yield* connect();
+    // Also when something else is said first.
+    yield* edit(resize("7 mm"));
+    world.lag = "has-work";
+    const { notShown, notes } = (yield* call()).structuredContent;
+    expect(notShown).toHaveLength(1);
+    expect(notes.join(" ")).toContain("OLDER THAN THE ROBOT");
   }),
 );
 

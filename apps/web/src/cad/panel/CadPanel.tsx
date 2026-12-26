@@ -906,9 +906,7 @@ function OpenedPartStudio(props: {
           props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
         }
       />
-      {copy?.isOlderThanRobot &&
-      !syncing &&
-      (batch === null || batch.state._tag === "discarded") ? (
+      {copy?.isOlderThanRobot && !syncing && !isSending(batch) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
           <T>This part is older than the robot. Sync to bring it up to date.</T>
         </p>
@@ -1245,6 +1243,12 @@ function isLoading(phase: CadModelPhase): boolean {
       return false;
   }
 }
+
+/** A send is under way or through. Then main is newer than the part because of it, until the user is done with it. */
+const isSending = (batch: CadBatch | null) => {
+  const state = batch?.state._tag ?? "discarded";
+  return ["applying", "checking", "merging"].includes(state) || state.startsWith("merged");
+};
 
 /** Says so whenever the model on screen is not live. */
 function ModelNote(props: {

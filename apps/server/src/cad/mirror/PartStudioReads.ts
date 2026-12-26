@@ -18,6 +18,7 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -186,10 +187,13 @@ export const make = (
               ),
             ),
       );
+      const mainAt = DateTime.formatIso(yield* DateTime.now);
       const after = yield* microversion;
       if (after === before)
         return {
           microversionId: after,
+          /** Main was asked for its version after this, and still had it. */
+          mainAt,
           variableTables,
           studioTables: own.filter((table) => table !== null && table !== "unread"),
           /** False when one could not be reached. One that cannot be changed from here never can. */

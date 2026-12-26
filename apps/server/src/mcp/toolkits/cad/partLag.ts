@@ -19,5 +19,6 @@ export const partLag = Effect.gen(function* () {
   const { thread } = yield* McpInvocationContext.McpInvocationContext;
   const together = yield* CadPartAndRobot.CadPartAndRobot;
   const lag = yield* together.partLag({ threadId: thread.threadId });
-  return lag === null ? null : { isBeingRead: lag === "being-read", words: WORDS[lag] };
+  // With work in it, the user has chosen to go on from it, and the agent goes on with them.
+  return lag === null ? null : { canEdit: lag === "has-work", words: WORDS[lag] };
 });

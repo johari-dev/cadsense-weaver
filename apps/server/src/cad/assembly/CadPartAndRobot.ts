@@ -70,13 +70,14 @@ const make = Effect.gen(function* () {
       ),
     );
     if (!draft?.manifest) return "same";
-    const { source, tabVersion, syncedAt } = draft.manifest;
+    const { source, tabVersion, syncedAt, mainAt = syncedAt } = draft.manifest;
     const isOnIt =
       source.documentId === robot.ref.documentId &&
       source.workspaceId === robot.ref.workspaceId &&
       robot.tabs.has(source.elementId);
-    // The one that was read last is the newer one. If they were read at once, the other one follows.
-    if (!isOnIt || source.microversionId === robot.ref.microversionId || syncedAt > robot.syncedAt)
+    // Only a part that was read after all of the robot is the newer one for sure. One that was read at the
+    // same time is asked for again, which costs a single call when it is not older.
+    if (!isOnIt || source.microversionId === robot.ref.microversionId || mainAt > robot.syncedAt)
       return "same";
     if (tabVersion === undefined || tabVersion !== robot.tabs.get(source.elementId)) return "older";
     return standsAlone(draft.baseFeatures) ? "same" : "unsure";
@@ -84,9 +85,21 @@ const make = Effect.gen(function* () {
 
   const refreshPart = Effect.fn("CadPartAndRobot.refreshPart")(
     function* (threadId: ThreadId): Effect.fn.Return<PartLag | null, CadLocalError> {
+      const isOld = (yield* compare(threadId)) !== "same";
+      if (!isOld) return null;
+      // Without it, a change to any other tab would look like one to this one.
+      yield* mirror
+        .learnTabVersion({ threadId })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not find out the version of a CAD part's tab.", { error }),
+          ),
+        );
       const before = yield* compare(threadId);
-      if (before === "same") return null;
-      return yield* mirror.sync({ threadId, leavesWork: true }).pipe(
+      const { manifest } = yield* mirror.readDraft({ threadId });
+      if (before === "same" || manifest === null) return null;
+      const { microversionId: _version, ...studio } = manifest.source;
+      return yield* mirror.sync({ threadId, leavesWork: studio }).pipe(
         Effect.as(null),
         Effect.catch((error) =>
           Effect.gen(function* () {
@@ -107,20 +120,46 @@ const make = Effect.gen(function* () {
       ),
     ),
   );
+  /** What is being read now, for everybody who waits for it. */
+  const running = new Map<ThreadId, Fiber.Fiber<PartLag | null>>();
+  /** It failed after those who waited were told that it goes on. Whoever asks next hears that first. */
+  const unheard = new Set<ThreadId>();
   /** Goes on when the caller does not, or a window that closes would leave the part half read. */
-  const startRefresh = (threadId: ThreadId) => Effect.forkIn(refreshPart(threadId), scope);
-
-  const partLag: CadPartAndRobot["Service"]["partLag"] = ({ threadId }) =>
-    startRefresh(threadId).pipe(
-      Effect.flatMap(Fiber.join),
-      Effect.timeoutOption(AGENT_WAIT),
-      Effect.map(Option.getOrElse(() => "being-read" as const)),
+  const startRefresh = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const known = running.get(threadId);
+    if (known !== undefined) return known;
+    const fiber = yield* refreshPart(threadId).pipe(
+      Effect.ensuring(Effect.sync(() => running.delete(threadId))),
+      Effect.forkIn(scope),
     );
+    // Unless it is through already.
+    if (fiber.pollUnsafe() === undefined) running.set(threadId, fiber);
+    return fiber;
+  });
+
+  const partLag: CadPartAndRobot["Service"]["partLag"] = Effect.fn("CadPartAndRobot.partLag")(
+    function* ({ threadId }) {
+      if (unheard.delete(threadId)) return "not-read" as const;
+      const fiber = yield* startRefresh(threadId);
+      const lag = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(AGENT_WAIT));
+      if (Option.isSome(lag)) return lag.value;
+      yield* Fiber.join(fiber).pipe(
+        Effect.tap((late) => Effect.sync(() => late === "not-read" && unheard.add(threadId))),
+        Effect.forkIn(scope),
+      );
+      return "being-read" as const;
+    },
+  );
 
   const thenPart =
     <Input extends CadThreadInput>(read: (input: Input) => Effect.Effect<void, CadError>) =>
     (input: Input) =>
-      read(input).pipe(Effect.tap(() => startRefresh(input.threadId)));
+      read(input).pipe(
+        Effect.tap(() => {
+          unheard.delete(input.threadId);
+          return startRefresh(input.threadId);
+        }),
+      );
 
   const partStatus: CadPartAndRobot["Service"]["partStatus"] = ({ threadId }) => {
     const robots = assemblies.status({ threadId }).pipe(

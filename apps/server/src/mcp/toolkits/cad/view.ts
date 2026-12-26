@@ -320,13 +320,13 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const isLocal = shape.source === "local";
         const whole = milestone === null ? "draft" : "milestone";
         const warnings = [
-          ...(lag === null ? [] : [lag.words]),
           ...(notShown.length === 0
             ? []
             : [`NOT SHOWN, ${count(notShown.length, `${whole} change`)}: ${notShown.join("; ")}`]),
           ...(outdated.length === 0
             ? []
             : [`SHOWN BUT NO LONGER IN THE DRAFT: ${outdated.join("; ")}`]),
+          ...(lag === null ? [] : [lag.words]),
           ...new Set([...shape.doubts, ...reasons]),
         ];
         // Against a milestone, what matters is what changed since, which the notes say.

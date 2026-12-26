@@ -1568,7 +1568,13 @@ it("says that the part is older than the robot, until a sync has brought it up t
   await expect.element(note).not.toBeInTheDocument();
   await act(() => app.cad.set({ syncing: false }));
   await expect.element(note).toBeVisible();
-  await act(() => app.cad.set({ isOlderThanRobot: false }));
+  // A send that waits for the user has the old sizes in it too. One that is merged has made the new ones.
+  const olderThanRobot = page.getByText("This part is older than the robot.");
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
+  await expect.element(olderThanRobot).toBeVisible();
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merged", mergedInto: null } as never) }));
+  await expect.element(olderThanRobot).not.toBeInTheDocument();
+  await act(() => app.cad.set({ batch: null, isOlderThanRobot: false }));
   await expect.element(note).not.toBeInTheDocument();
 });
 

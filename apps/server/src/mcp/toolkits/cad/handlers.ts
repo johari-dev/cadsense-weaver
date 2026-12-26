@@ -306,7 +306,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
       const lag = yield* partLag;
-      if (lag?.isBeingRead) return yield* invalid(`${lag.words} Nothing was changed.`);
+      if (lag?.canEdit === false) return yield* invalid(`${lag.words} Nothing was changed.`);
       const draft = yield* readDraft;
       // Before its edits are looked at, which may name features that are gone since.
       if (draft.revision !== revision)

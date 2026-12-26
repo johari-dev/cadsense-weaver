@@ -344,11 +344,14 @@ live("reads and edits a part only as new as the robot, or says that it is older"
     expect((yield* agent.call("cad_check")).notChecked[0]).toMatch(older);
     const edited = yield* agent.call("cad_edit", { revision, edits });
     expect(edited.warning).toMatch(older);
-    // While it is being read, an edit would be made on what is about to be replaced.
-    agent.stands(Effect.succeed("being-read"));
+    // Without any work in it yet, an edit would be made on sizes that are known to be old.
     const before = yield* agent.history;
     const again = { revision: edited.revision, edits };
-    expect(yield* agent.refusal("cad_edit", again)).toMatch(older);
+    for (const lag of ["being-read", "not-read"] as const) {
+      agent.stands(Effect.succeed(lag));
+      expect((yield* agent.call("cad_read")).warning).toMatch(older);
+      expect(yield* agent.refusal("cad_edit", again)).toMatch(older);
+    }
     expect(yield* agent.history).toEqual(before);
     // Brought up to date first, it has another revision than the one the agent read.
     const rest = bracket.features.slice(0, -1);

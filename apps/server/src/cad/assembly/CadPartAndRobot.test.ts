@@ -247,6 +247,12 @@ const makeWorld = Effect.gen(function* () {
       yield* robotIs;
       return yield* together.partLag({ threadId });
     }),
+    /** Waits for the panel to hear of another draft, without asking for one. */
+    isNewerThan: (revision: number) =>
+      together.partStatus({ threadId }).pipe(
+        Stream.filter(({ copy }) => copy !== null && copy.draftRevision > revision),
+        Stream.runHead,
+      ),
     edit: (depth: number) =>
       draft.pipe(
         Effect.flatMap(({ revision }) =>
@@ -292,10 +298,7 @@ scenario("A so it does when only the panel looks, and no agent asks", (world) =>
     yield* shortenInOnshape(world);
     const { revision } = yield* world.draft;
     yield* world.together.syncRobot({ threadId });
-    yield* world.together.partStatus({ threadId }).pipe(
-      Stream.filter(({ copy }) => copy !== null && copy.draftRevision > revision),
-      Stream.runHead,
-    );
+    yield* world.isNewerThan(revision);
     assert.deepEqual(yield* world.heel, NEW);
   }),
 );
@@ -305,8 +308,9 @@ scenario("A a robot that is opened from its link does the same", (world) =>
     yield* world.open(PLATE);
     world.onshape.heels[PLATE] = 88;
     world.onshape.save(PLATE);
+    const { revision } = yield* world.draft;
     yield* world.openRobot;
-    assert.isNull(yield* world.together.partLag({ threadId }));
+    yield* world.isNewerThan(revision);
     assert.deepEqual(yield* world.heel, NEW);
   }),
 );
@@ -321,12 +325,12 @@ scenario("B asks nothing about the part when another tab changed", (world) =>
     onshape.save(ARM);
     onshape.calls.length = 0;
     assert.isNull(yield* world.syncRobot);
-    // Only whether its shape can be from another tab, which is asked once.
-    assert.deepEqual(world.askedOf(PLATE), ["features"]);
     assert.notInclude(
       onshape.calls.map(({ path }) => path.split("/").at(-1)),
       "currentmicroversion",
     );
+    // Only whether its shape can be from another tab, which is asked once.
+    assert.deepEqual(world.askedOf(PLATE), ["features"]);
     assert.notProperty(yield* world.status, "isOlderThanRobot");
   }),
 );
@@ -397,6 +401,30 @@ scenario("C work that begins while the part is being read stays too", (world) =>
   }),
 );
 
+scenario(
+  "C a part that is opened meanwhile is not read again in the place of the old one",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      onshape.before = (path) =>
+        path.includes(`/e/${LOOSE}/gltf`)
+          ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+          : Effect.void;
+      const opening = yield* Effect.forkChild(world.open(LOOSE));
+      yield* Deferred.await(reached);
+      yield* together.syncRobot({ threadId });
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(released, undefined);
+      yield* Fiber.join(opening);
+      assert.isNull(yield* together.partLag({ threadId }));
+      const reads = world.askedOf(LOOSE).filter((asked) => asked === "variables");
+      assert.lengthOf(reads, 1);
+      assert.strictEqual((yield* world.draft).manifest?.source.elementId as string, LOOSE);
+    }),
+);
+
 // D: the sync fails half way or there is no connection, and the old part passes for the new one.
 for (const [what, failure, isPart] of [
   ["there is no connection", new OnshapeUnavailableError({ maybeSent: false }), () => true],
@@ -460,6 +488,27 @@ scenario("E a copy without a tab version is read again", (world) =>
   }),
 );
 
+scenario(
+  "E a copy without one, with work in it, is not called older for another tab's change",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.saysVersions = false;
+      yield* world.open(PLATE);
+      onshape.saysVersions = true;
+      yield* world.openRobot;
+      yield* world.edit(95);
+      const before = yield* world.draft;
+      onshape.save(ARM);
+      assert.isNull(yield* world.syncRobot);
+      assert.notProperty(yield* world.status, "isOlderThanRobot");
+      assert.deepEqual((yield* world.draft).workingFeatures, before.workingFeatures);
+      // Its own change is one all the same.
+      onshape.save(PLATE);
+      assert.strictEqual(yield* world.syncRobot, "has-work");
+    }),
+);
+
 scenario("E a part with something from another tab is read again at the same version", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -488,6 +537,38 @@ scenario("F two that ask at once read the part once", (world) =>
     const reads = world.onshape.calls.filter(({ path }) => path.endsWith("/variables"));
     assert.lengthOf(reads, 1);
   }),
+);
+
+scenario(
+  "F an agent that waited hears of a failure the next time, and not only that it goes on",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      onshape.before = (path) =>
+        path.endsWith("/variables")
+          ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+          : Effect.void;
+      onshape.fails = (path) =>
+        path.endsWith("/variables") ? new OnshapeUnavailableError({ maybeSent: false }) : null;
+      yield* together.syncRobot({ threadId });
+      yield* Deferred.await(reached);
+      for (const _again of [1, 2]) {
+        const waiting = yield* Effect.forkChild(together.partLag({ threadId }));
+        yield* TestClock.adjust("16 seconds");
+        assert.strictEqual(yield* Fiber.join(waiting), "being-read");
+      }
+      const asked = () => onshape.calls.filter(({ path }) => path.endsWith("/variables")).length;
+      assert.strictEqual(asked(), 1);
+      yield* Deferred.succeed(released, undefined);
+      yield* world.status;
+      assert.strictEqual(yield* together.partLag({ threadId }), "not-read");
+      assert.strictEqual(asked(), 1);
+      onshape.fails = () => null;
+      assert.isNull(yield* together.partLag({ threadId }));
+      assert.deepEqual(yield* world.heel, NEW);
+    }),
 );
 
 scenario("F an agent does not wait for ever, and the reading goes on", (world) =>
@@ -521,4 +602,33 @@ scenario("G a part that was synced after the robot is not older", (world) =>
     assert.lengthOf(world.onshape.calls, 0);
     assert.notProperty(yield* world.status, "isOlderThanRobot");
   }),
+);
+
+scenario(
+  "G nor is one newer that was read while Onshape changed and the robot was synced",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      // The part's own sync has its sizes already, and waits long for the shape.
+      onshape.before = (path) =>
+        path.includes(`/e/${PLATE}/gltf`)
+          ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+          : Effect.void;
+      const syncing = yield* Effect.forkChild(world.mirror.sync({ threadId }));
+      yield* Deferred.await(reached);
+      yield* TestClock.adjust("1 minute");
+      onshape.heels[PLATE] = 77;
+      onshape.save(PLATE);
+      // Only the part's sync is slow.
+      onshape.before = () => Effect.void;
+      yield* together.syncRobot({ threadId });
+      yield* TestClock.adjust("1 minute");
+      yield* Deferred.succeed(released, undefined);
+      yield* Fiber.join(syncing);
+      assert.isNull(yield* together.partLag({ threadId }));
+      assert.deepEqual(yield* world.heel, { variable: "77 mm", feature: "77" });
+      assert.notProperty(yield* world.status, "isOlderThanRobot");
+    }),
 );
