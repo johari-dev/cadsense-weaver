@@ -660,6 +660,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         readDraftVersion: () => Effect.fail(new CadRequestError({ reason: "unknown-version" })),
         saveMilestone: () => Effect.die("A batch saves no milestone."),
         milestoneDraft: () => Effect.die("unused"),
+        whileRestorable: () => Effect.die("unused"),
         readMilestone: () => Effect.die("A batch reads no milestone."),
         restoreMilestone: () => Effect.die("A batch never changes the draft."),
         milestones: () => Stream.empty,

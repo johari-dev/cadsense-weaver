@@ -3613,6 +3613,41 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  it.effect(
+    "saves what is made of a milestone before a sync takes its base away, or not at all",
+    () =>
+      Effect.gen(function* () {
+        const { mirror, models, onshape, ...world } = yield* makeWorld;
+        yield* world.import();
+        const { revision } = yield* world.draft;
+        const { milestoneId } = yield* mirror.saveMilestone(
+          { threadId, revision, name: "A" },
+          "user",
+        );
+        const about = { threadId, milestoneId };
+        const [inside, proceed] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const saving = yield* mirror
+          .whileRestorable(
+            about,
+            Deferred.succeed(inside, undefined).pipe(
+              Effect.andThen(Deferred.await(proceed)),
+              Effect.map(() => models.stays.length),
+            ),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(inside);
+        onshape.edit([...base, added("From Onshape")]);
+        const syncing = yield* Effect.forkScoped(world.sync());
+        // Long enough for a sync that does not wait.
+        yield* Effect.sleep("200 millis");
+        yield* Deferred.succeed(proceed, undefined);
+        expect(yield* Fiber.join(saving)).toBe(1);
+        yield* Fiber.join(syncing);
+        expect(models.stays).toEqual([false, true]);
+        expect(yield* mirror.whileRestorable(about, Effect.die("saved all the same"))).toBeNull();
+      }),
+  );
+
   it.effect("S1 S2 keeps the shapes of milestones for the part that was open, and no other", () =>
     Effect.gen(function* () {
       const { mirror, models, onshape, ...world } = yield* makeWorld;
