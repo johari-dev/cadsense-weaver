@@ -543,7 +543,7 @@ it("shows a part of which only some solids are built here, and names those that 
   const { leftOut } = rebuiltHere(3, "bolts");
   await act(() => app.cad.set(rebuilt(inParts([], leftOut))));
   await expect.element(app.panel.getByText("Some of your changes are not shown")).toBeVisible();
-  await expect.element(app.panel).toMatchTextContent(/Your changes that are not shown: Bolt/);
+  await expect.element(app.panel).toMatchTextContent(/Your changes that are not shown: Hole 4\./);
 });
 
 it("names what stops the draft, too, in a part without a preview, for as long as it is so", async () => {
