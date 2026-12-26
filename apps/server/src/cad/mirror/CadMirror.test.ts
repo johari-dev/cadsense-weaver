@@ -3668,6 +3668,13 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         ["first", 1, false],
         ["second", 1, true],
       ]);
+
+      // Another part does not take the second one's work out, so nothing says that it did.
+      const { revision } = yield* mirror.readDraft({ threadId });
+      yield* world.startPart(revision);
+      const later = Option.getOrThrow(yield* mirror.requests({ threadId }).pipe(Stream.runHead));
+      expect(later[0]!.keptIn).toBe(all[0]!.keptIn);
+      expect(later[1]).toMatchObject({ isInDraft: false, keptIn: null });
     }),
   );
 

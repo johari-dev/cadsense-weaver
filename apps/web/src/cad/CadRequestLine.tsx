@@ -4,8 +4,8 @@ import { part, plural, T, useGT } from "gt-react";
 
 import { Button } from "../components/ui/button";
 import {
-  rightPanelHostRef,
   selectThreadRightPanelState,
+  useHasOwnRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { useEnvironmentQueryData, useEnvironmentQuerySelector } from "../state/query";
@@ -21,6 +21,8 @@ interface Props {
   readonly text: string;
 }
 
+const nothing = () => null;
+
 /** Under a message that changed the thread's CAD part: how much, and the way back to before it. */
 export function CadRequestLine(props: Props) {
   // Any other thread asks the server nothing.
@@ -30,13 +32,16 @@ export function CadRequestLine(props: Props) {
     ),
   );
   // A side chat beside its parent has no panel of its own to show anything in.
-  const hasPanel = rightPanelHostRef(props.threadRef) === props.threadRef;
+  const hasPanel = useHasOwnRightPanel(props.threadRef);
   return hasCad && hasPanel ? <Line {...props} /> : null;
 }
 
 function Line({ threadRef, messageId, text }: Props) {
   const { environmentId, threadId } = threadRef;
   const target = { environmentId, input: { threadId } };
+  // The server watches the working files for as long as somebody asks for this, so it has to come before
+  // the first message has a line.
+  useEnvironmentQuerySelector(cadEnvironment.localCopy(target), nothing);
   const request = useEnvironmentQuerySelector(
     cadEnvironment.requests(target),
     (result: RequestsResult) =>
@@ -55,7 +60,6 @@ function RequestLine(props: {
   const { threadRef, request, text } = props;
   const gt = useGT();
   const { environmentId, threadId } = threadRef;
-  // The server watches the working files for as long as somebody asks for this.
   const copy = useEnvironmentQueryData(
     cadEnvironment.localCopy({ environmentId, input: { threadId } }),
   )?.copy;

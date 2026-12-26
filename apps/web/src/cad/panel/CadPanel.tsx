@@ -185,10 +185,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const [takenId, setTakenId] = useState<symbol | null>(null);
   const goToPart = useEffectEvent(() => choose("part"));
   const askedId = asked?.id;
+  const isRobotShown = robotOnScreen(assembly, partNow) !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat is outside this tree, and what it asks for is of the part, wherever the agent works
   useEffect(() => {
-    if (askedId !== undefined) goToPart();
-  }, [askedId]);
+    if (askedId !== undefined && isRobotShown) goToPart();
+    // Again if the agent changes the robot before the part is there to take the wish over.
+  }, [askedId, isRobotShown]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- or the chat would ask again when the panel comes back
   useEffect(() => {
     if (takenId !== null) tookOver({ environmentId, threadId }, takenId);

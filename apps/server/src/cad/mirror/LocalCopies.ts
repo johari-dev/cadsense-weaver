@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 
 import * as ServerConfig from "../../config.ts";
@@ -445,7 +446,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       .map((one) =>
         wentBack && before.includes(one.id) && !held.includes(one.id)
           ? { ...one, keptIn: wentBack.keptIn }
-          : one,
+          : one.keptIn !== undefined && held.includes(one.id)
+            ? // It is back, and a new start later is no going back.
+              Struct.omit(one, ["keptIn"])
+            : one,
       )
       .slice(-MAX_REQUESTS);
     const ids = new Set(requests.map(({ id }) => id));

@@ -88,17 +88,18 @@ export function CadShapeRow(props: {
     NO_IDS,
     MilestoneIds,
   );
+  /** The chat asked for it, so it is there although the pictures are folded away. */
+  const latestId = useLookBack(props.threadRef, (now) => now.latestId);
+  const isAsked = lookingAt !== null && lookingAt.milestone.milestoneId === latestId;
   /** The form that saves one is open under the pictures. */
   const [isSaving, setSaving] = useState(false);
   const canSave =
     copy.operationCount > 0 &&
     !milestones.some((one) => one.name !== null && one.draftRevision === copy.draftRevision);
   // Closed for good, not hidden, or it would come back later and take what is typed elsewhere.
-  if (isSaving && !canSave) setSaving(false);
+  // Nor over what the chat asks for: the name would be of the draft, which is not what is compared.
+  if (isSaving && (!canSave || isAsked)) setSaving(false);
   const isOpen = isSaving || lookingAt !== null;
-  /** The chat asked for it, so it is there although the pictures are folded away. */
-  const latestId = useLookBack(props.threadRef, (now) => now.latestId);
-  const isAsked = lookingAt !== null && lookingAt.milestone.milestoneId === latestId;
   const openedId = lookingAt?.milestone.milestoneId;
   const latestOpened = useRef(openedId);
   const root = useRef<HTMLDivElement>(null);
@@ -316,7 +317,7 @@ export function CadShapeRow(props: {
           )}
         </div>
         {folded ? null : props.milestonesProblem}
-        {folded && !isAsked ? null : isSaving && canSave && !isAsked ? (
+        {folded && !isAsked ? null : isSaving && canSave ? (
           <SaveMilestone
             threadRef={props.threadRef}
             revision={copy.draftRevision}
