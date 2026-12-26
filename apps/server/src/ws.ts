@@ -109,6 +109,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as CadRpc from "./cad/CadRpc.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
+import * as McpSavedServers from "./mcp/McpSavedServers.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
@@ -2535,6 +2536,7 @@ const layerWsRpc = (
         const threadSearch = yield* ThreadSearch.ThreadSearch;
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
         const mcpSignIn = yield* McpSignIn.McpSignIn;
+        const mcpSavedServers = yield* McpSavedServers.McpSavedServers;
         const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
         const threadViewers = yield* ThreadViewers.ThreadViewers;
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2801,7 +2803,7 @@ const layerWsRpc = (
           [WS_METHODS.mcpServerIcons]: () => mcpSignIn.serverIcons,
           [WS_METHODS.mcpGatewaySignInStart]: (input) => mcpSignIn.gatewaySignInStart(input),
           [WS_METHODS.mcpGatewaySignInComplete]: (input) => mcpSignIn.gatewaySignInComplete(input),
-          [WS_METHODS.mcpGatewaySignOut]: (input) => mcpSignIn.gatewaySignOut(input),
+          [WS_METHODS.mcpGatewayRemoveServer]: (input) => mcpSavedServers.remove(input),
           [WS_METHODS.serverUpdateProvider]: (input) =>
             providerMaintenanceRunner.updateProvider(input),
           [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),

@@ -1,7 +1,7 @@
 // Cadsense Weaver signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { McpServerName, ResolvedMcpServer } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -9,6 +9,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
+import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
@@ -58,6 +59,11 @@ const StoredToken = Schema.fromJsonString(
 type StoredToken = typeof StoredToken.Type;
 const decodeStored = Schema.decodeUnknownOption(StoredToken);
 const encodeStored = Schema.encodeEffect(StoredToken);
+/** All it takes to tell whose sign-in it is, however damaged the rest. */
+const decodeStoredUrl = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ url: Schema.String })),
+);
+const STORED_FILE = /^(mcp-client-oauth-[0-9a-f]{32})\.bin$/;
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeJsonObject = Schema.decodeUnknownOption(JsonObject);
 const encodeRegistration = Schema.encodeEffect(
@@ -264,13 +270,16 @@ export class McpClientOAuth extends Context.Service<
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
-    /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
-    readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
+    /** Whether the sign-in is gone for good. False too while the secret store can't be read. */
+    readonly hasEnded: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
+    /** Forgets every sign-in held under a server name, whatever address each was made for. */
+    readonly signOutOf: (name: McpServerName) => Effect.Effect<void, McpClientOAuthError>;
   }
 >()("t3/mcp/McpClientOAuth") {}
 
 const make = Effect.gen(function* () {
   const store = yield* ServerSecretStore.ServerSecretStore;
+  const fileSystem = yield* FileSystem.FileSystem;
   const http = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
@@ -393,20 +402,23 @@ const make = Effect.gen(function* () {
     return value;
   });
 
-  const readStored = Effect.fn("McpClientOAuth.readStored")(function* (server: ResolvedMcpServer) {
+  const readStoredOrFail = Effect.fn("McpClientOAuth.readStored")(function* (
+    server: ResolvedMcpServer,
+  ) {
     const key = yield* keyOf(server);
     const held = unsaved.get(key);
     const stored =
       held !== undefined
         ? Option.some(held)
-        : Option.flatMap(
-            yield* store.get(key).pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>())),
-            (value) => decodeStored(new TextDecoder().decode(value)),
+        : Option.flatMap(yield* store.get(key), (value) =>
+            decodeStored(new TextDecoder().decode(value)),
           );
     return stored.pipe(
       Option.filter((token) => token.url === urlOf(server) && grantMatches(server, token)),
     );
   });
+  const readStored = (server: ResolvedMcpServer) =>
+    readStoredOrFail(server).pipe(Effect.orElseSucceed(() => Option.none<StoredToken>()));
   const writeStored = Effect.fn("McpClientOAuth.writeStored")(function* (
     server: ResolvedMcpServer,
     token: StoredToken,
@@ -824,15 +836,25 @@ const make = Effect.gen(function* () {
 
   /** Whether T3 holds a sign-in for this server at its current URL; reads only the store. */
   const holdsToken = Effect.fn("McpClientOAuth.holdsToken")(function* (server: ResolvedMcpServer) {
-    const stored = yield* readStored(server);
-    if (Option.isNone(stored)) return false;
-    const { expiresAt, refreshToken } = stored.value;
-    return (
-      refreshToken !== undefined ||
-      expiresAt === undefined ||
-      expiresAt > (yield* Clock.currentTimeMillis)
-    );
+    return Option.isSome(yield* readStored(server).pipe(Effect.flatMap(stillUsable)));
   });
+  const stillUsable = (stored: Option.Option<StoredToken>) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.map((now) =>
+        Option.filter(
+          stored,
+          ({ expiresAt, refreshToken }) =>
+            refreshToken !== undefined || expiresAt === undefined || expiresAt > now,
+        ),
+      ),
+    );
+
+  const hasEnded = Effect.fn("McpClientOAuth.hasEnded")(
+    function* (server: ResolvedMcpServer) {
+      return Option.isNone(yield* readStoredOrFail(server).pipe(Effect.flatMap(stillUsable)));
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+  );
 
   const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
     const key = yield* keyOf(server);
@@ -853,7 +875,43 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signOut });
+  const signOutOf = Effect.fn("McpClientOAuth.signOutOf")(function* (name: McpServerName) {
+    const { directory } = store;
+    if (directory === undefined) return;
+    const unreadable = () =>
+      new McpClientOAuthError({ server: name, detail: `Couldn't read the sign-ins of ${name}.` });
+    const files = (yield* fileSystem.exists(directory).pipe(Effect.mapError(unreadable)))
+      ? yield* fileSystem.readDirectory(directory).pipe(Effect.mapError(unreadable))
+      : [];
+    // All are read before the first goes, so one that can't be read leaves everything as it was.
+    const theirs: Array<ResolvedMcpServer> = [];
+    for (const file of files) {
+      const key = STORED_FILE.exec(file)?.[1];
+      if (key === undefined) continue;
+      const stored = Option.flatMap(
+        yield* store.get(key).pipe(Effect.mapError(unreadable)),
+        (value) => decodeStoredUrl(new TextDecoder().decode(value)),
+      );
+      if (Option.isNone(stored)) continue;
+      // The key names server and address, and the sign-in knows its address.
+      const server: ResolvedMcpServer = {
+        name,
+        transport: { type: "http", url: stored.value.url, headers: [] },
+      };
+      if ((yield* keyOf(server)) === key) theirs.push(server);
+    }
+    yield* Effect.forEach(theirs, signOut, { discard: true });
+  });
+
+  return McpClientOAuth.of({
+    start,
+    complete,
+    status,
+    accessToken,
+    holdsToken,
+    hasEnded,
+    signOutOf,
+  });
 });
 
 export const layer = Layer.effect(McpClientOAuth, make);
