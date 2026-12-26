@@ -1768,6 +1768,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           { ...nestedRow(null), type: null, description: null },
           { ...nestedRow(5), name: "number" },
           { ...nestedRow("1 meter"), name: null },
+          null,
+          "wall",
         ]);
         const { variableTables } = yield* world.draft;
         const none = { expression: null, value: null };

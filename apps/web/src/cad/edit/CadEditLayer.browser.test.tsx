@@ -3166,10 +3166,11 @@ it("P11 lists a size that Onshape gives only the value of, with nothing to type 
     value,
   });
   await using panel = await openVariables({
-    variableStudios: [],
+    variableStudios: [sizes],
     variableTables: [
+      sizesTable,
       {
-        variableStudioReference: { referenceElementId: SIZES },
+        variableStudioReference: { referenceElementId: "d".repeat(24) },
         variables: [listed("corner", "0.07 meter"), listed("odd", null)],
       },
     ],
@@ -3180,6 +3181,11 @@ it("P11 lists a size that Onshape gives only the value of, with nothing to type 
   await expect.element(fixed.getByText("#odd")).toBeVisible();
   await expect.element(fixed.getByText("–")).toBeVisible();
   expect(fixed.getByRole("textbox").query()).toBeNull();
+  // It may have the other one inside, and Onshape does not say.
+  const maybe = fixed.getByText("May change with your new sizes.");
+  expect(maybe.query()).toBeNull();
+  await act(() => panel.server.save("agent", bracket, [span("90 mm")]));
+  await expect.element(maybe.first()).toBeVisible();
 });
 
 it("P8 P10 keeps the sizes in sight when names are many or long", async () => {

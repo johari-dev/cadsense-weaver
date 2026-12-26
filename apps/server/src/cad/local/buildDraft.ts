@@ -29,6 +29,8 @@ export type TableVariable = { readonly name: string } & (
        * when nobody here knows it.
        */
       readonly value: string | null;
+      /** It is not known because the draft's new values may reach it. */
+      readonly mayChange?: true;
     }
   | {
       /** To be worked out here. It may refer to variables before it in the list. */
@@ -257,8 +259,9 @@ export const makeBuilder = (
         (variable) =>
           inputOf(variable) === null && message.includes(`Variable "${variable.name}" not found`),
       );
-      return missing === undefined
-        ? message
+      if (missing === undefined) return message;
+      return "mayChange" in missing
+        ? `#${missing.name} may change with the new values in a Variable Studio, and only Onshape can work it out. Send to see the shape.`
         : `This computer cannot read the value of #${missing.name}, which comes from a Variable Studio.`;
     };
     const rebuild = current.studio.rebuild(

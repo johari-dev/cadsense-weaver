@@ -6,7 +6,7 @@ import type {
   OnshapeFeatureId,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf, outdatedNames } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import type * as Schema from "effect/Schema";
@@ -488,14 +488,14 @@ export const variablesOf = (draft: VariableSource): ReadonlyArray<CadVariable> =
   ]);
   const others = draft.variableTables.flatMap((table) => {
     const elementId = changeableStudioOf(table);
-    const outdated = outdatedNames(draft, table);
+    const uncertain = uncertainNames(draft, table);
     return table.variables
       .filter(({ name }) => !seen.has(name))
       .map((row): CadVariable => ({
         name: row.name,
         expression:
           (elementId && sharedValue(draft, elementId, row.name)) ??
-          (outdated.has(row.name) ? null : expressionOf(row)) ??
+          (uncertain.has(row.name) ? null : expressionOf(row)) ??
           "",
         featureId: null,
         size: null,

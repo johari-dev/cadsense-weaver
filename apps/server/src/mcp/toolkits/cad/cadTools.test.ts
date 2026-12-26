@@ -842,19 +842,39 @@ live("G13 lists sizes that Onshape gives only the value of, and lets features us
       value,
     });
     const agent = yield* connect(bracket.features, [
-      { ...standards, variables: [nested("corner", "0.07 meter"), nested("tilt", null)] },
+      sizes,
+      {
+        variableStudioReference: { referenceElementId: "b".repeat(24) },
+        variables: [nested("corner", "0.07 meter"), nested("tilt", null), size("wall", "3 mm")],
+      },
+      // The part's own table, with one that no feature here makes.
+      {
+        variableStudioReference: null,
+        variables: [size("thk", "12 mm"), nested("length", "0.2 meter")],
+      },
     ]);
     const { variables } = yield* agent.call("cad_read");
-    const why =
-      "(from a Variable Studio, not editable here, Onshape does not say how it is worked out)";
-    expect(variables).toContain(`#corner: 70 mm ${why}`);
-    expect(variables).toContain(`#tilt: no value ${why}`);
+    const fixed = "from a Variable Studio, not editable here";
+    const unsaid = "Onshape does not say how it is worked out";
+    expect(variables?.slice(-4)).toEqual([
+      `#corner: 70 mm (${fixed}, ${unsaid})`,
+      `#tilt: no value (${fixed}, ${unsaid})`,
+      `#wall: 3 mm (${fixed})`,
+      `#length: 200 mm (from Onshape, not editable here, ${unsaid})`,
+    ]);
     const thicker = update(ids.thickness, {
       parameterId: "lengthValue",
       expression: "#corner / 5",
     });
-    const { problems } = yield* agent.call("cad_edit", { revision: 1, edits: [thicker] });
+    const { problems, revision } = yield* agent.call("cad_edit", { revision: 1, edits: [thicker] });
     expect(problems).toEqual([]);
+
+    // Which of them have the new size inside, nobody can tell.
+    yield* agent.call("cad_edit", { revision, edits: [setSpan("90 mm")] });
+    const now = (yield* agent.call("cad_read")).variables;
+    const maybe = "may change with the draft's new values";
+    expect(now).toContain(`#corner: 70 mm (${fixed}, ${unsaid}, ${maybe})`);
+    expect(now).toContain(`#wall: 3 mm (${fixed})`);
   }),
 );
 

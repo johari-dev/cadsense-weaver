@@ -244,19 +244,30 @@ describe("variables", () => {
             listed("turn", null, "0.5235987755982988 radian"),
             listed("odd", null, null),
             listed("double", "#wall * 2", "0.006 meter"),
+            listed("plain", "5 mm", "0.005 meter"),
+            listed("half", "#plain / 2", "0.0025 meter"),
           ],
         },
       ],
     };
     const shown = (source: VariableSource) =>
       variablesOf(source).map(({ name, expression }) => `${name} ${expression}`);
-    expect(shown(nested)).toEqual(["wall 3 mm", "turn 30 deg", "odd ", "double #wall * 2"]);
-    const variableChanges = [{ elementId: SIZES, name: "wall", expression: "4 mm" }];
-    expect(shown({ ...nested, variableChanges })).toEqual([
-      "wall ",
+    const certain = ["plain 5 mm", "half #plain / 2"];
+    expect(shown(nested)).toEqual([
+      "wall 3 mm",
       "turn 30 deg",
       "odd ",
+      "double #wall * 2",
+      ...certain,
+    ]);
+    const variableChanges = [{ elementId: SIZES, name: "wall", expression: "4 mm" }];
+    // Onshape does not say what a row without an expression needs, so any of them may change.
+    expect(shown({ ...nested, variableChanges })).toEqual([
+      "wall ",
+      "turn ",
+      "odd ",
       "double ",
+      ...certain,
     ]);
   });
 

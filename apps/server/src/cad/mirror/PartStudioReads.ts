@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
+import { hasAllExpressions } from "../batch/tables.ts";
 import { readBytes, readGeometry } from "../readGeometry.ts";
 
 /** A Part Studio in a workspace, before we know which microversion to read. */
@@ -56,13 +57,12 @@ const Elements = Schema.Array(
     microversionId: Schema.optionalKey(Schema.Unknown),
   }),
 );
-const JsonObjects = Schema.Array(Schema.Record(Schema.String, Schema.Json));
+const decodeRow = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json));
 /** Only the names matter to the part, so whatever else is odd about a row must not keep it from opening. */
 const AnsweredTables = Schema.Array(
-  Schema.StructWithRest(
-    Schema.Struct({ variables: Schema.optionalKey(Schema.NullOr(JsonObjects)) }),
-    [Schema.Record(Schema.String, Schema.Json)],
-  ),
+  Schema.StructWithRest(Schema.Struct({ variables: Schema.optionalKey(Schema.Json) }), [
+    Schema.Record(Schema.String, Schema.Json),
+  ]),
 );
 const textOf = (value: unknown) =>
   typeof value === "string" && value.trim() !== "" ? value : null;
@@ -71,10 +71,11 @@ const listedTables = (
 ): ReadonlyArray<typeof OnshapeVariableTable.Encoded> =>
   tables.map(({ variables, ...table }) => ({
     ...table,
-    variables: (variables ?? []).flatMap((row) => {
-      const name = textOf(row.name);
+    variables: (Array.isArray(variables) ? variables : []).flatMap((answered: unknown) => {
+      const row = Option.getOrNull(decodeRow(answered));
+      const name = textOf(row?.name);
       // Nothing can use one without a name.
-      if (name === null) return [];
+      if (row === null || name === null) return [];
       const [expression, value] = [textOf(row.expression), textOf(row.value)];
       return [{ ...row, name, type: textOf(row.type) ?? "UNKNOWN", expression, value }];
     }),
@@ -91,9 +92,7 @@ const OwnTable = Schema.Tuple([
 ]);
 const decodeTable = Schema.decodeUnknownOption(OwnTable);
 export const decodeOwnTable = (body: unknown) =>
-  decodeTable(body).pipe(
-    Option.filter(([{ variables }]) => variables.every((row) => textOf(row.expression) !== null)),
-  );
+  decodeTable(body).pipe(Option.filter(([table]) => hasAllExpressions(table)));
 const isFeatureStatus = Schema.is(OnshapeFeatureStatus);
 /** `isComplete` is false when Onshape left features out, which must never become a base. */
 const FeatureList = Schema.Struct({

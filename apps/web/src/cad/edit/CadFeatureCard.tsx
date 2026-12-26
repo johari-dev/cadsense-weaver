@@ -8,7 +8,7 @@ import type {
   OnshapeVariableTable,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
   CircleIcon,
@@ -379,10 +379,14 @@ function Variables(props: CardProps) {
       </VariableRow>
     );
   });
-  const overridden = (name: string) =>
+  const overridden = (name: string, mayChange = false) =>
     ownNames.has(name) ? (
       <span className="text-2xs text-muted-foreground leading-snug">
         <T>This part sets its own.</T>
+      </span>
+    ) : mayChange ? (
+      <span className="text-2xs text-muted-foreground leading-snug">
+        <T>May change with your new sizes.</T>
       </span>
     ) : null;
   return (
@@ -419,7 +423,11 @@ function Variables(props: CardProps) {
           note={gt`These can only be changed in Onshape.`}
         >
           {table.variables.map((row) => (
-            <VariableRow key={row.name} name={row.name} note={overridden(row.name)}>
+            <VariableRow
+              key={row.name}
+              name={row.name}
+              note={overridden(row.name, uncertainNames(draft, table).has(row.name))}
+            >
               <PlainValue expression={expressionOf(row) ?? "–"} />
             </VariableRow>
           ))}

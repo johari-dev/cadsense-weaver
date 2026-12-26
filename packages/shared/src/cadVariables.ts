@@ -46,39 +46,38 @@ export const expressionOf = ({
   return `${Number((Number(amount) * factor).toPrecision(12))} ${name}`;
 };
 
-const REFERENCE = /#([A-Za-z_]\w*)/g;
+/** A variable in an expression, such as `#width`. Its name can have letters of any language. */
+export const VARIABLE_REFERENCE = /#([\p{L}_][\p{L}\p{N}_]*)/gu;
 const namesIn = (expression: string) =>
-  Array.from(expression.matchAll(REFERENCE), ([, name]) => name!);
+  Array.from(expression.matchAll(VARIABLE_REFERENCE), ([, name]) => name!);
 
 /**
- * The variables of a part's table whose value may be an old one, because the draft changes a Variable Studio
- * that can be inside this one. Onshape does not say where a row without an expression is from.
+ * The variables of a part's table that may come to something else with the draft's new values, and nobody
+ * here can say what. A Variable Studio can have the changed one inside, however deep, and Onshape shows
+ * neither that nor how such a row is worked out. So only a row that needs nothing out of sight is certain.
  */
-export const outdatedNames = (
+export const uncertainNames = (
   { variableStudios, variableChanges }: Pick<CadDraft, "variableStudios" | "variableChanges">,
   table: OnshapeVariableTable,
 ): ReadonlySet<string> => {
-  const outdated = new Set<string>();
+  const { variableStudioReference: reference } = table;
   const tab = changeableStudioOf(table);
-  // Of a whole table, every row is known.
-  if (variableStudios.some(({ elementId }) => elementId === tab)) return outdated;
-  const changed = new Set<string>();
-  for (const { elementId, variables } of variableStudios) {
-    const reached = new Set<string>();
-    for (const { name, expression } of variables)
-      if (
-        variableChanges.some((one) => one.elementId === elementId && one.name === name) ||
-        namesIn(expression).some((used) => reached.has(used))
-      )
-        reached.add(name);
-    for (const name of reached) changed.add(name);
-  }
+  const isFixed =
+    typeof reference === "object" &&
+    reference !== null &&
+    "referenceVersionId" in reference &&
+    Boolean(reference.referenceVersionId);
+  // Of a whole table every row is known, and a version of one never changes.
+  if (
+    variableChanges.length === 0 ||
+    isFixed ||
+    variableStudios.some(({ elementId }) => elementId === tab)
+  )
+    return new Set();
+  const certain = new Set<string>();
   for (const { name, expression } of table.variables)
-    if (
-      expression === null
-        ? changed.has(name)
-        : namesIn(expression).some((used) => outdated.has(used))
-    )
-      outdated.add(name);
-  return outdated;
+    if (expression !== null && namesIn(expression).every((used) => certain.has(used)))
+      certain.add(name);
+    else certain.delete(name);
+  return new Set(table.variables.map(({ name }) => name).filter((name) => !certain.has(name)));
 };

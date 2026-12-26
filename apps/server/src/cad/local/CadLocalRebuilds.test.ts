@@ -1299,7 +1299,10 @@ it.live("T1 T5 T7 a part with its sizes in a Variable Studio is built like one w
 
 /** What a part lists of a Variable Studio with another one inside. That one's rows have no expression. */
 const OUTER = "b".repeat(24);
-const outerTable = (...rows: ReadonlyArray<Row>) => tableOf({ referenceElementId: OUTER }, rows);
+const outerTable = (...rows: ReadonlyArray<Row>): TestTable => ({
+  ...tableOf({ referenceElementId: OUTER }, rows),
+  hasInside: true,
+});
 
 it.live(
   "T9 a size without an expression is built with its value, and one without a value stops",
@@ -1327,26 +1330,44 @@ it.live(
     ),
 );
 
-it.live("T9 a new value does not leave the old one in a table that may have it inside", () =>
+it.live.each<readonly [string, ReadonlyArray<Row>]>([
+  [
+    "whose rows it has",
+    [
+      [width[0], null, width[2]],
+      ["thk", "#width * 0.15", "0.012 meter"],
+    ],
+  ],
+  ["that is not listed", [["thk", "#width * 0.15", "0.012 meter"]]],
+  ["further inside, whose formula nobody sees", [["thk", null, "0.012 meter"]]],
+  ["with a name in another language", [["thk", "#größe * 0.15", "0.012 meter"]]],
+])("T10 no old value is built when a new one may reach it through a table %s", ([, listed]) =>
   run(
     Effect.gen(function* () {
-      const inside = [
-        [width[0], null, width[2]],
-        ["thk", null, "0.012 meter"],
-      ] as const;
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width), outerTable(...listed), ownTable()],
+      });
+      assert.isNull((yield* world.rebuild()).stop);
+      yield* setValues(world, { width: "90 mm" });
+      const { stop, modelId } = yield* world.rebuild();
+      assert.match(stop?.message ?? "", /^#(thk|width) may change with the new values/);
+      assert.isNull(modelId);
+    }),
+  ),
+);
+
+it.live("T10 a plain size in such a table is certain, and is still built", () =>
+  run(
+    Effect.gen(function* () {
       const world = yield* startWorld([[mine, withoutSizes]], {
         variableTables: [
-          studioTable(width, ["other", "1 mm", "0.001 meter"], thk),
-          outerTable(...inside, ["double", "#thk * 2", "0.024 meter"]),
+          studioTable(width),
+          outerTable(["base", "12 mm", "0.012 meter"], ["thk", "#base", "0.012 meter"]),
           ownTable(),
         ],
       });
-      yield* setValues(world, { other: "2 mm" });
-      assert.isNull((yield* world.rebuild()).stop, "nothing here uses that one");
       yield* setValues(world, { width: "90 mm" });
-      const { stop, modelId } = yield* world.rebuild();
-      assert.include(stop?.message, "#width");
-      assert.isNull(modelId);
+      assert.isNull((yield* world.rebuild()).stop);
     }),
   ),
 );

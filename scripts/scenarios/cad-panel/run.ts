@@ -1970,8 +1970,10 @@ chapter("The whole robot", async () => {
     const fixed = panel().getByRole("region", { name: "Variable Studio", exact: true });
     await fixed.getByText("#corner").waitFor();
     await fixed.getByText("5 mm").waitFor();
-    await button("14 features").click();
-    return [check("Fields to type in", await fixed.getByRole("textbox").count(), 0)];
+    const fields = await fixed.getByRole("textbox").count();
+    await button("Close").click();
+    await button("14 features").waitFor();
+    return [check("Fields to type in", fields, 0)];
   });
   await step(
     "Somebody changes it in Onshape, and one sync of the robot updates it too",

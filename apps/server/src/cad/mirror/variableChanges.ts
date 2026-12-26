@@ -4,7 +4,11 @@ import {
   type CadVariableStudio,
   type OnshapeElementId,
 } from "@t3tools/contracts";
-import { changeableStudioOf, outdatedNames } from "@t3tools/shared/cadVariables";
+import {
+  changeableStudioOf,
+  uncertainNames,
+  VARIABLE_REFERENCE,
+} from "@t3tools/shared/cadVariables";
 
 import type { TableVariable } from "../local/buildDraft.ts";
 import { sameJson } from "./featureList.ts";
@@ -51,8 +55,6 @@ export const hasSameTables = (now: Studios, tables: Studios) => {
   );
 };
 
-const REFERENCE = /#([A-Za-z_]\w*)/g;
-
 /**
  * What the part gets from Variable Studios, for a rebuild on this computer. Its own variables are features.
  * A value that no change reaches is the one
@@ -80,14 +82,14 @@ export const insertedVariables = ({
     variables.map(({ name, type, expression: before, value }) => {
       const row = inTable(elementId, name);
       const expression = changed.get(row) ?? before;
-      const needs = Array.from(expression.matchAll(REFERENCE), ([, other]) =>
+      const needs = Array.from(expression.matchAll(VARIABLE_REFERENCE), ([, other]) =>
         inTable(elementId, other!),
       );
       if (!changed.has(row) && !needs.some((other) => reached.has(other)))
         return { row, needs: [], variable: { name: row, value } };
       reached.add(row);
       const formula = expression.replaceAll(
-        REFERENCE,
+        VARIABLE_REFERENCE,
         (_reference, other: string) => `#${inTable(elementId, other)}`,
       );
       return { row, needs, variable: { name: row, formula, type, shownAs: name } };
@@ -96,12 +98,11 @@ export const insertedVariables = ({
   const inserted = variableTables.flatMap((table) => {
     if (!table.variableStudioReference) return [];
     const elementId = changeableStudioOf(table);
-    const outdated = outdatedNames({ variableStudios, variableChanges }, table);
+    const uncertain = uncertainNames({ variableStudios, variableChanges }, table);
     return table.variables.map(({ name, type, value }): TableVariable => {
       const row = elementId === null ? "" : inTable(elementId, name);
-      return reached.has(row)
-        ? { name, formula: `#${row}`, type, shownAs: name }
-        : { name, value: outdated.has(name) ? null : value };
+      if (reached.has(row)) return { name, formula: `#${row}`, type, shownAs: name };
+      return uncertain.has(name) ? { name, value: null, mayChange: true } : { name, value };
     });
   });
   // One that the part does without may hold what cannot be worked out here. A row needs only earlier ones.
