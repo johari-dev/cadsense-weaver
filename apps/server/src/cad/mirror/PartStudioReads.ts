@@ -18,6 +18,7 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -47,7 +48,12 @@ export const parseTabUrl = (url: string): Option.Option<PartStudio> => {
 
 const Microversion = Schema.Struct({ microversion: OnshapeMicroversionId });
 const Elements = Schema.Array(
-  Schema.Struct({ id: Schema.String, name: Schema.String, elementType: Schema.String }),
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    elementType: Schema.String,
+    microversionId: Schema.optionalKey(Schema.Unknown),
+  }),
 );
 const VariableTables = Schema.Array(OnshapeVariableTable);
 /** A second table in the answer would be another studio inside this one. */
@@ -73,6 +79,7 @@ const decodeFeatureStatuses = Schema.decodeUnknownEffect(FeatureStatuses);
 
 const decodeMicroversion = Schema.decodeUnknownEffect(Microversion);
 const decodeElements = Schema.decodeUnknownEffect(Elements);
+const decodeTabVersion = Schema.decodeUnknownOption(OnshapeMicroversionId);
 const decodeVariableTables = Schema.decodeUnknownEffect(VariableTables);
 const decodeFeatureList = Schema.decodeUnknownEffect(FeatureList);
 
@@ -180,10 +187,13 @@ export const make = (
               ),
             ),
       );
+      const mainAt = DateTime.formatIso(yield* DateTime.now);
       const after = yield* microversion;
       if (after === before)
         return {
           microversionId: after,
+          /** Main was asked for its version after this, and still had it. */
+          mainAt,
           variableTables,
           studioTables: own.filter((table) => table !== null && table !== "unread"),
           /** False when one could not be reached. One that cannot be changed from here never can. */
@@ -235,6 +245,8 @@ export const make = (
       return yield* new CadRequestError({ reason: "not-a-part-studio" });
     return {
       partStudio: element.name,
+      /** Null when Onshape does not say. */
+      tabVersion: Option.getOrNull(decodeTabVersion(element.microversionId)),
       nameOf: (id: OnshapeElementId) =>
         elements.find((candidate) => candidate.id === id)?.name ?? "Variable Studio",
     };

@@ -12,7 +12,7 @@ import {
   NonNegativeInt,
   OnshapeError,
   OnshapeFeature,
-  type OnshapeMicroversionId,
+  OnshapeMicroversionId,
   type OnshapeUserId,
   ThreadId,
   type CadThreadInput,
@@ -47,7 +47,7 @@ import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { readGeometry } from "../readGeometry.ts";
 import { standsAlone } from "../variableUsers.ts";
-import { keyOf, placeOf, readAssembly, type TabVersions } from "./readAssembly.ts";
+import { keyOf, placeOf, readAssembly, readTabs, type TabVersions } from "./readAssembly.ts";
 
 /** More would only wait for each other, and leave the user's own calls waiting too. */
 const SOURCES_AT_ONCE = 3;
@@ -79,6 +79,21 @@ export class CadAssemblies extends Context.Service<
       { readonly revision: number; readonly assembly: CadAssembly },
       CadLocalError
     >;
+    /**
+     * What it was read from, null when there is none. Anything asked for after `readAt` can only be newer, while
+     * `syncedAt` of its status is when all of it was here. `tabs` are its own Part Studios, each with the version
+     * of the tab alone, or null when that is not known.
+     */
+    readonly readFrom: (input: CadThreadInput) => Effect.Effect<
+      {
+        readonly ref: CadAssembly["ref"];
+        readonly readAt: string;
+        readonly tabs: ReadonlyMap<string, OnshapeMicroversionId | null>;
+      } | null,
+      CadLocalError
+    >;
+    /** Asks for the versions of the `tabs` of `readFrom` as of the last sync, for a robot saved without them. */
+    readonly learnTabVersions: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     /**
      * Draws these pieces too, until they are replaced or the server restarts. `read` never has them, and
      * `CadAssemblyStatus.robot` says which are in its file. One that only moves makes no new file. Fails
@@ -130,7 +145,11 @@ const Saved = Schema.Struct({
   url: Schema.String,
   revision: NonNegativeInt,
   syncedAt: IsoDateTime,
+  /** Absent in what an older Weaver saved. */
+  readAt: Schema.optionalKey(IsoDateTime),
   assembly: CadAssembly,
+  /** Of each tab of its document, by id. Absent in what an older Weaver saved. */
+  tabVersions: Schema.optionalKey(Schema.Record(Schema.String, OnshapeMicroversionId)),
   /** By source. Only one that is `ready` has a file. */
   shapes: Schema.Array(
     Schema.Struct({ state: CadShapeState, modelId: Schema.NullOr(Schema.String) }),
@@ -561,7 +580,7 @@ const make = Effect.gen(function* () {
     const tab = Option.getOrNull(parseTabUrl(url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const { assembly, tabVersions } = yield* readAssembly({ bridge, tab, accountId });
+    const { assembly, tabVersions, readAt } = yield* readAssembly({ bridge, tab, accountId });
     const opened = yield* find(threadId);
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
 
@@ -577,7 +596,9 @@ const make = Effect.gen(function* () {
       url,
       revision: isUnchanged ? before.revision : Math.max(now, (before?.revision ?? 0) + 1),
       syncedAt: DateTime.formatIso(yield* DateTime.now),
+      readAt: DateTime.formatIso(readAt),
       assembly,
+      tabVersions: Object.fromEntries(tabVersions),
       shapes: assembly.sources.map(() => ({ state: "waiting", modelId: null })),
       robot,
       isDrawingBroken: false,
@@ -618,6 +639,35 @@ const make = Effect.gen(function* () {
     const { saved } = yield* find(threadId);
     if (saved === null) return yield* refuse("no-assembly");
     return { revision: saved.revision, assembly: saved.assembly };
+  });
+
+  const readFrom: CadAssemblies["Service"]["readFrom"] = Effect.fn("CadAssemblies.readFrom")(
+    function* ({ threadId }) {
+      const { saved } = yield* find(threadId);
+      if (saved === null) return null;
+      const { assembly, syncedAt, readAt = syncedAt, tabVersions = {} } = saved;
+      const tabs = new Map(
+        assembly.sources.flatMap(({ documentId, versionId, elementId }) =>
+          documentId === assembly.ref.documentId && versionId === null
+            ? [[elementId, tabVersions[elementId] ?? null] as const]
+            : [],
+        ),
+      );
+      return { ref: assembly.ref, readAt, tabs };
+    },
+  );
+
+  const learnTabVersions: CadAssemblies["Service"]["learnTabVersions"] = Effect.fn(
+    "CadAssemblies.learnTabVersions",
+  )(function* ({ threadId }) {
+    const opened = yield* find(threadId);
+    if (opened.saved === null) return;
+    const { ref } = opened.saved.assembly;
+    const accountId = yield* OnshapeBridge.signedInAccount(bridge);
+    const { versions } = yield* readTabs({ bridge, tab: ref, accountId }, ref.microversionId);
+    // Another state of it, or another robot, can be here by now. The next change to it is saved with them.
+    if (sameJson(opened.saved.assembly.ref, ref))
+      opened.saved = { ...opened.saved, tabVersions: Object.fromEntries(versions) };
   });
 
   const drawWith: CadAssemblies["Service"]["drawWith"] = Effect.fn("CadAssemblies.drawWith")(
@@ -724,6 +774,8 @@ const make = Effect.gen(function* () {
     open,
     sync,
     read,
+    readFrom,
+    learnTabVersions,
     drawWith,
     shapeOf,
     loadShape,

@@ -83,6 +83,11 @@ export const CadManifest = Schema.Struct({
   name: Schema.String,
   /** What the base feature list was read from. */
   source: CadPartStudioRef,
+  /**
+   * The version of the tab alone, which the document's says nothing about. The same one has the same
+   * features and variables. Absent in older copies, and when Onshape did not say.
+   */
+  tabVersion: Schema.optionalKey(OnshapeMicroversionId),
   /** Apply refuses to run as anyone else. */
   accountId: OnshapeUserId,
   /** Onshape rejects or upgrades a write whose versions differ from the feature list it came from. */
@@ -109,5 +114,10 @@ export const CadManifest = Schema.Struct({
     Schema.Record(OnshapeFeatureId, Schema.Array(Schema.Array(Schema.String))),
   ),
   syncedAt: IsoDateTime,
+  /**
+   * It is at least as new as main was then. Reading all of it can take long, so main can have changed again
+   * before `syncedAt`. Absent in older copies.
+   */
+  mainAt: Schema.optionalKey(IsoDateTime),
 });
 export type CadManifest = typeof CadManifest.Type;

@@ -9,6 +9,7 @@ import { Tool, Toolkit } from "effect/ai";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -24,6 +25,7 @@ const shared = {
     CadLocalRebuilds.CadLocalRebuilds,
     CadBatches.CadBatches,
     CadPlacedDrawing.CadPlacedDrawing,
+    CadPartAndRobot.CadPartAndRobot,
   ],
 };
 
