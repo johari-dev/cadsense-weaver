@@ -130,12 +130,15 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
     const main = partIdentities(yield* get(`/parts/${tab}`), elementId, checkedAgainst);
     if (!main) return false;
     // A split or join can keep an id. Require the same underlying part and kind too.
-    // Onshape gives a part its identity when it is first put on an assembly: of over 400 recorded parts on one, none
-    // was without. So nobody misses one that has none in main. All the same it has to be there still.
+    // A new part may have no identity yet. Only the parts in main need one.
     for (const { partId, partIdentity, bodyType } of main.values()) {
       const part = input.branchParts?.get(partId);
-      if (part === undefined || part.bodyType !== bodyType) return false;
-      if (partIdentity !== null && part.partIdentity !== partIdentity) return false;
+      if (
+        partIdentity === null ||
+        part?.partIdentity !== partIdentity ||
+        part.bodyType !== bodyType
+      )
+        return false;
     }
     // Even an empty list is only the default. A copy in another configuration could lose its part.
     const { sourceMicroversion } = yield* decodeUnconfigured(
