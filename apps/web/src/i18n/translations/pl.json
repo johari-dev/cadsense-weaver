@@ -2204,11 +2204,11 @@
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
-  "19180f7cff28da58": "Nie udało się dokończyć wątku",
-  "a2443e01cb5501bc": "Nie udało się cofnąć dokończenia wątku",
+  "69266e9183f4d2f7": "Nie udało się oznaczyć wątku jako gotowego",
+  "677900cad1e0a864": "Nie udało się ponownie otworzyć wątku",
   "aaaf9d1c347e7d96": "Nie udało się przypiąć wątku",
   "00659cc1f70ba570": "Nie udało się odpiąć wątku",
-  "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
+  "f91b71475752b228": ["Oznacz jako gotowe (", ["count"], ")"],
   "bc5ec5a92e253965": "Niestandardowe…",
   "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
@@ -2228,7 +2228,6 @@
   "2f1902bea5d4da3c": "Nie udało się usunąć wątków",
   "d83ad0e030e11756": "Projekt utworzony",
   "34a59f5a86403a52": "Nie udało się przekształcić wątku w projekt",
-  "47ceb9578c6420dc": "Nie udało się zaktualizować automatycznego dokańczania",
   "d496164500ab1b6d": "Ścieżka niedostępna",
   "aed3c03f29d8a756": "Ten wątek nie ma ścieżki obszaru roboczego do skopiowania.",
   "4bc62b1c19ddcfc8": ["Zarchiwizować wątek \\\"", ["title"], "\\\"?"],
@@ -2261,7 +2260,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Pokaż mniej",
-  "663f4b255cfd45d7": "Dokończone",
+  "05898f3af596d5b5": "Gotowe",
   "3fa8f2db539948b2": "Wczytywanie",
   "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
   "08ff4b5e32bc46b8": "Brak pasujących projektów.",
@@ -2309,15 +2308,15 @@
   "4764ea56fa675e1b": "Znajdź w wątku",
   "b57c98da94af259e": "Odepnij wątek",
   "2d8ddf92810b7fc5": "Przypnij wątek",
-  "f3d6329e49155a25": "Cofnij dokończenie wątku",
-  "62430a10261a50af": "Dokończ wątek",
+  "d35dab2fc09121a6": "Otwórz wątek ponownie",
+  "d7aa46775702ba07": "Oznacz jako gotowe",
   "8b6b79702f5776bd": "Zmień nazwę wątku",
+  "83a1044494ba4d0c": "Automatycznie oznaczaj jako gotowe",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
   "37217296b2d03faf": "Przenieś do projektu…",
   "be9c6f9e4e9bd781": "Przekształć w projekt",
-  "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "8f769eaef1b7d7e8": "Nigdy",
   "53f81ff92ff07943": "Identyfikator wątku",
@@ -2381,16 +2380,15 @@
   "3a703b6967707a9a": "Nieznany błąd zapisu IndexedDB",
   "95f022c48452dc26": "Nieznany błąd usuwania IndexedDB",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
-  "fc37d0dc21caa8aa": [
-    "Dokończono ",
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "few": [["count"], " wątki"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątek"],
-        "other": [["count"], " wątków"]
+        "one": ["Oznaczono ", ["count"], " wątek jako gotowy"],
+        "few": ["Oznaczono ", ["count"], " wątki jako gotowe"],
+        "many": ["Oznaczono ", ["count"], " wątków jako gotowe"],
+        "other": ["Oznaczono ", ["count"], " wątków jako gotowe"]
       }
     ]
   ],
@@ -2433,16 +2431,15 @@
       }
     ]
   ],
-  "0571a101175a0207": [
-    "Cofnięto dokończenie ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "few": [["count"], " wątków"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątku"],
-        "other": [["count"], " wątków"]
+        "one": ["Ponownie otwarto ", ["count"], " wątek"],
+        "few": ["Ponownie otwarto ", ["count"], " wątki"],
+        "many": ["Ponownie otwarto ", ["count"], " wątków"],
+        "other": ["Ponownie otwarto ", ["count"], " wątków"]
       }
     ]
   ],
@@ -2518,11 +2515,12 @@
   "98fbae839ccbf26f": ["Nie udało się zapisać na ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Zapis nie powiódł się. Spróbuj ponownie połączyć się i zapisać.",
   "5ddd22b70b76ed3e": "Otwórz w panelu bocznym",
+  "e30f66e5361ba944": "Nie udało się zmienić ustawień automatycznego oznaczania wątku jako gotowego",
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
   "26510fdbb3f18bcb": "Ten wątek nie został jeszcze wczytany.",
   "bc7f37aa902e403d": "Nie można archiwizować, gdy dostawca jest aktywny.",
-  "00fd39155f15d018": "Serwer tego środowiska nie obsługuje jeszcze dokańczania. Zaktualizuj serwer, aby użyć Dokończ.",
-  "c773f8ffc9995bd7": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego dokańczania per wątek. Zaktualizuj serwer, aby z tego korzystać.",
+  "d79e79e0661180fa": "Zaktualizuj serwer tego środowiska, aby oznaczać wątki jako gotowe.",
+  "c978b28664d0ec94": "Zaktualizuj serwer tego środowiska, aby wyłączyć automatyczne oznaczanie wybranych wątków jako gotowe.",
   "9ade536105186bfc": "Serwer tego środowiska nie obsługuje jeszcze przypinania. Zaktualizuj serwer, aby użyć Przypnij.",
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
@@ -2531,7 +2529,6 @@
   "e7948a6f2bea1555": "Nie udało się cofnąć archiwizacji",
   "397b79de870fa784": "Przypięto 1 wątek",
   "f61766fb193b1c87": "Nie udało się cofnąć odpięcia",
-  "94a54b6af4ff09a7": "Nie udało się cofnąć dokończenia",
   "d87195520fdeccd9": "Usunąć wątek \\\"ten wątek\\\"?",
   "73ea724d46b688d0": "Pasek boczny pokazany",
   "1ed74c01ee24f8c4": "Pasek boczny ukryty",
@@ -3842,6 +3839,7 @@
   ],
   "3237699bd13dd4bb": "Zatrzymaj subagenta",
   "075398ac562d74b0": "Rozłącz sesję agenta",
+  "5525775069143368": ["Gotowe ", ["time"]],
   "97979066245a093e": ["Pokaż ", ["count"], " więcej"],
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",
@@ -4381,10 +4379,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Nie udało się zatrzymać pracy w tle.",
   "7675677d0e0f3d4d": "Ten wątek nie jest już dostępny",
-  "623ede11df14bf5a": ["Dokończone ", ["time"]],
-  "8a93e58d6891b837": "Dokończone",
-  "6f1c7414253a4eeb": "Cofanie dokończenia...",
-  "728c07da35340d07": "Cofnij dokończenie",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
   "fdf333d770d205eb": "Nie udało się sforkować tej odpowiedzi.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -5885,8 +5879,8 @@
   "de02a440be900529": "Zarchiwizowane wątki pozostają tutaj i można je przywrócić w dowolnym momencie.",
   "478049513e5dde48": "Zarchiwizuj wątek",
   "f0e943bdf993c7da": "Z jego menu na pasku bocznym.",
-  "96e36e0333af5535": "Dokończone wątki",
-  "ce399c8daf2eb57c": "Usunięte z Dokończonych.",
+  "7a6241b51f194812": "Wątki oznaczone jako gotowe",
+  "3fcf439a111b5dc5": "Usunięto z sekcji Gotowe.",
   "5792186af998d39a": [
     "Zarchiwizowano ",
     {
@@ -6339,7 +6333,7 @@
   "b81f5fc9003057ee": "Wątek: Poprzednia tura",
   "173fd40dfa216f55": "Wątek: Następna tura",
   "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
-  "f3d8f81de0f3f663": "Wątek: Dokończ",
+  "eeab7f6eb538f0b6": "Wątek: Oznacz jako gotowe",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
   "e1fd2948276c18e3": "Wątek: Cofnij",
@@ -7177,7 +7171,7 @@
   "3ac964c639e5b2de": "Format czasu",
   "6a994710fa6038b8": "Powiadomienia w aplikacji",
   "c1ad7ceaf68ebad5": "Kolejność projektów",
-  "2cbe9321e5d8acd4": "Automatyczne dokańczanie nieaktywnych wątków",
+  "1b097c415dcc1676": "Oznaczaj nieaktywne wątki jako gotowe",
   "0b9bf3c26e587da8": "Wznawianie po limitach użycia",
   "ce4c1599719b5fd0": "Zawijanie wierszy",
   "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
@@ -7206,7 +7200,7 @@
   "80689a0dc7d82e6c": "Instrukcje tytułów wątków",
   "3536e53c8aeccfaa": "Przywrócić ustawienia domyślne?",
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
-  "6fe6f36c8f891637": "Dni bezczynności przed automatycznym dokończeniem",
+  "eb48cc23b2b5fdb5": "Liczba dni bez aktywności przed oznaczeniem jako gotowe",
   "6274c9c302ffafc6": "Pasek boczny",
   "2d56fec612cd7754": "Zresetuj kolejność projektów do domyślnej",
   "3ab816eed991790d": "Potwierdzenia",
@@ -7282,10 +7276,9 @@
   "45d2bd7dfbb9f73a": "Zresetuj katalog bazowy dodawania projektów do domyślnego",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki po zresetowaniu ich limitów użycia. Automatyczne wznawianie możesz anulować w każdym wątku.",
-  "c3f360650bc87130": "Automatyczne dokańczanie",
-  "b15891e39aabdcdc": "Wątki na pasku bocznym bez aktywności przez ten czas są dokańczane automatycznie.",
-  "f04a742044ab187f": "Zresetuj automatyczne dokańczanie do domyślnego",
-  "35529621835469c0": "Każda nowa aktywność automatycznie przywraca wątek.",
+  "38f940b22d04a18a": "Po podanej niżej liczbie dni bez aktywności wątki trafiają do sekcji Gotowe.",
+  "8556b5acc765fa6a": "Przywróć domyślny czas oznaczania jako gotowe",
+  "30391f4aa9b845ca": "Nowa aktywność automatycznie otwiera wątek ponownie.",
   "2817cd8f9d90912d": "Generowanie tekstu",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Zresetuj model generowania tekstu do domyślnego",
@@ -7386,7 +7379,7 @@
   "6d49999f19231b80": "Resetuj",
   "5a0b65cefe9ba43f": "Układ · przeciągnij elementy, aby je przenieść",
   "7a867ef413c4517b": "Odstęp",
-  "0f7bd4a3bc5eb8e5": "Status wątku, np. Pracuje lub Gotowe, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
+  "4dd0d2067a4b0d5f": "Status wątku, np. Pracuje lub Ukończone, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
   "53943fffe1a49f5a": "Upuść tu element, aby go ukryć.",
   "a6fdb122dbfc803d": "odstęp",
   "fa7abddc6635a0c7": "Podgląd",
@@ -7954,7 +7947,7 @@
   "ade891d044b9530c": "Do jutra",
   "7737f15cc36390b8": ", potrzebuje Ciebie",
   "47b0ec14afc8d78e": ", niepowodzenie",
-  "d65c42826207b5ea": ", gotowe",
+  "c4a0680c17b8bb3d": ", ukończone",
   "ed6d7d499e49f776": ", pracuje",
   "689aaab6a2ebc383": ["Nowy wątek (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
@@ -7981,7 +7974,10 @@
   "853f8ef3cf7eddc8": "Wejście",
   "4e2cda7e59c8b279": "Ograniczone",
   "f2c2d92538d121a6": "Niepowodzenie",
+  "6161042f53498ea0": "Ukończone",
   "3289313a9cc92802": "Gotowe",
+  "0757781b553d5bb3": "Ponowne otwieranie...",
+  "9f25feb90583ab95": "Otwórz ponownie",
   "915c92ecde05b381": "Oczekujące",
   "5d951bbad16901a1": "Przypięty",
   "c44f94c59e5d5430": [
@@ -8005,22 +8001,19 @@
       "v": "v"
     }
   ],
-  "8e800a9dfe7f9487": "Dokończ",
-  "dd46b84dfd8849bd": "Cofnij dokończenie",
+  "c237763b1075b047": "Oznacz jako gotowe",
+  "182049c015041be2": "Otwórz ponownie",
   "f8fec76a8dea38d4": "Niewysłany szkic",
   "b0b811c800c8af57": "Odepnij wątek",
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
-  "467c8192b9726ba6": "Cofnij dokończenie wątku",
-  "9e8470dfcf1004d6": "Dokończ wątek",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Otwórz wątek ponownie",
+  "17411170f5ce70b4": [
     [
       "count",
       "plural",
       {
-        "=1": "Dokończone,",
-        "few": ["Dokończone ", ["count"], ","],
-        "many": ["Dokończone ", ["count"], ","],
-        "other": ["Dokończone ", ["count"], ","]
+        "=1": "Oznaczono jako gotowe,",
+        "other": ["Oznaczono jako gotowe (", ["count"], "),"]
       }
     ]
   ],
@@ -8168,14 +8161,14 @@
   "0a764ad416af5d9f": "Skopiowano ścieżkę folderu",
   "8b7fe7c0b46f87af": "Nie udało się skopiować ścieżki folderu",
   "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
-  "f80e32a081fb3147": "Cofnij dokończenie",
   "232e5d23fb153493": "Archiwizuj",
   "f9849d33b5718e2e": "Odepnij",
   "3929694003d683ca": "Usuń…",
   "fcdec2506ba52c87": "Uporządkuj",
   "73d28359cd450c43": "Zmień nazwę…",
   "1d0c0c1419decff5": "Przypnij",
-  "aefb74928bd5de6a": "Dokończ",
+  "fbcbdce878f85753": "Otwórz ponownie",
+  "fdf35f8601d2ebe2": "Oznacz jako gotowe",
   "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Przenieś wyżej",
   "020d18c320e5dd3f": "Przenieś niżej",

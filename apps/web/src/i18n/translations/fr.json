@@ -2074,11 +2074,11 @@
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
   "44d341907571bd4f": "Échec du renommage du fil",
-  "19180f7cff28da58": "Échec de la clôture du fil",
-  "a2443e01cb5501bc": "Échec de la réouverture du fil",
+  "69266e9183f4d2f7": "Impossible de marquer le fil comme fait",
+  "677900cad1e0a864": "Impossible de rouvrir le fil",
   "aaaf9d1c347e7d96": "Échec de l’épinglage du fil",
   "00659cc1f70ba570": "Échec du désépinglage du fil",
-  "4155b76a259950e4": ["Clore (", ["count"], ")"],
+  "f91b71475752b228": ["Marquer comme fait (", ["count"], ")"],
   "bc5ec5a92e253965": "Personnalisé…",
   "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
@@ -2096,7 +2096,6 @@
   "2f1902bea5d4da3c": "Échec de la suppression des fils",
   "d83ad0e030e11756": "Projet créé",
   "34a59f5a86403a52": "Impossible de transformer le fil en projet",
-  "47ceb9578c6420dc": "Échec de la mise à jour de la clôture automatique",
   "d496164500ab1b6d": "Chemin indisponible",
   "aed3c03f29d8a756": "Ce fil n’a pas de chemin d’espace de travail à copier.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
@@ -2127,7 +2126,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Afficher moins",
-  "663f4b255cfd45d7": "Clos",
+  "05898f3af596d5b5": "Faits",
   "3fa8f2db539948b2": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "08ff4b5e32bc46b8": "Aucun projet correspondant.",
@@ -2175,15 +2174,15 @@
   "4764ea56fa675e1b": "Rechercher dans le fil",
   "b57c98da94af259e": "Désépingler le fil",
   "2d8ddf92810b7fc5": "Épingler le fil",
-  "f3d6329e49155a25": "Rouvrir le fil",
-  "62430a10261a50af": "Clore le fil",
+  "d35dab2fc09121a6": "Rouvrir le fil",
+  "d7aa46775702ba07": "Marquer comme fait",
   "8b6b79702f5776bd": "Renommer le fil",
+  "83a1044494ba4d0c": "Marquer automatiquement comme fait",
   "3c857a9759c68dc6": "Régénération…",
   "a63790d180d14271": "Régénérer le titre",
   "9d28d58651b90271": "Marquer comme non lu",
   "37217296b2d03faf": "Déplacer vers un projet…",
   "be9c6f9e4e9bd781": "Transformer en projet",
-  "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "8f769eaef1b7d7e8": "Jamais",
   "53f81ff92ff07943": "ID du fil",
@@ -2238,13 +2237,13 @@
   "3a703b6967707a9a": "Erreur d’écriture IndexedDB inconnue",
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
-  "fc37d0dc21caa8aa": [
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " fil clos"],
-        "other": [["count"], " fils clos"]
+        "one": [["count"], " fil marqué comme fait"],
+        "other": [["count"], " fils marqués comme faits"]
       }
     ]
   ],
@@ -2278,14 +2277,13 @@
       }
     ]
   ],
-  "0571a101175a0207": [
-    "Clôture annulée pour ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " fil"],
-        "other": [["count"], " fils"]
+        "one": [["count"], " fil rouvert"],
+        "other": [["count"], " fils rouverts"]
       }
     ]
   ],
@@ -2355,11 +2353,12 @@
   "98fbae839ccbf26f": ["Impossible d’enregistrer sur ", ["label"], " : ", ["error"]],
   "b17960a16cc445b4": "L’enregistrement a échoué. Essayez de vous reconnecter puis d’enregistrer à nouveau.",
   "5ddd22b70b76ed3e": "Ouvrir dans le panneau latéral",
+  "e30f66e5361ba944": "Impossible de modifier le délai de marquage automatique de ce fil comme fait",
   "73a5d7d37a9886ae": "Actions sur le fil indisponibles",
   "26510fdbb3f18bcb": "Ce fil n’est pas encore chargé.",
   "bc7f37aa902e403d": "Impossible d’archiver tant que le fournisseur est actif.",
-  "00fd39155f15d018": "Le serveur de cet environnement ne permet pas encore de clore les fils. Mettez à jour le serveur pour utiliser Clore.",
-  "c773f8ffc9995bd7": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par fil. Mettez à jour le serveur pour l’utiliser.",
+  "d79e79e0661180fa": "Mettez à jour le serveur de cet environnement pour marquer les fils comme faits.",
+  "c978b28664d0ec94": "Mettez à jour le serveur de cet environnement pour empêcher le marquage automatique de certains fils comme faits.",
   "9ade536105186bfc": "Le serveur de cet environnement ne permet pas encore l’épinglage. Mettez à jour le serveur pour utiliser Épingler.",
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
@@ -2368,7 +2367,6 @@
   "e7948a6f2bea1555": "Échec de l’annulation de l’archivage",
   "397b79de870fa784": "1 fil épinglé",
   "f61766fb193b1c87": "Échec de l’annulation du désépinglage",
-  "94a54b6af4ff09a7": "Échec de l’annulation de la clôture",
   "d87195520fdeccd9": "Supprimer le fil « ce fil » ?",
   "73ea724d46b688d0": "Barre latérale affichée",
   "1ed74c01ee24f8c4": "Barre latérale masquée",
@@ -3634,6 +3632,7 @@
   ],
   "3237699bd13dd4bb": "Arrêter le sous-agent",
   "075398ac562d74b0": "Déconnecter la session de l’agent",
+  "5525775069143368": ["Fait ", ["time"]],
   "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "98221e86b713e652": "Vérification…",
   "82bae19370780d87": "Vérifier à nouveau",
@@ -4140,10 +4139,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Échec de l’arrêt du travail en arrière-plan.",
   "7675677d0e0f3d4d": "Ce fil n’est plus disponible",
-  "623ede11df14bf5a": ["Clos ", ["time"]],
-  "8a93e58d6891b837": "Clos",
-  "6f1c7414253a4eeb": "Réouverture...",
-  "728c07da35340d07": "Rouvrir",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -5591,8 +5586,8 @@
   "de02a440be900529": "Les fils que vous archivez restent ici et peuvent être restaurés à tout moment.",
   "478049513e5dde48": "Archiver un fil",
   "f0e943bdf993c7da": "Depuis son menu dans la barre latérale.",
-  "96e36e0333af5535": "Fils clos",
-  "ce399c8daf2eb57c": "Retiré de Clos.",
+  "7a6241b51f194812": "Fils marqués comme faits",
+  "3fcf439a111b5dc5": "Retiré de Faits.",
   "5792186af998d39a": [
     "Archivé ",
     {
@@ -6045,7 +6040,7 @@
   "b81f5fc9003057ee": "Fil : tour précédent",
   "173fd40dfa216f55": "Fil : tour suivant",
   "30d79ff11cedf981": "Fil : Basculer entre lu et non lu",
-  "f3d8f81de0f3f663": "Fil : clore",
+  "eeab7f6eb538f0b6": "Fil : marquer comme fait",
   "81af34b9e2bb4ed7": "Fil : épingler",
   "8298dd9ebe225f36": "Fil : régénérer le titre",
   "e1fd2948276c18e3": "Fil : annuler",
@@ -6878,7 +6873,7 @@
   "3ac964c639e5b2de": "Format de l’heure",
   "6a994710fa6038b8": "Notifications dans l’app",
   "c1ad7ceaf68ebad5": "Ordre des projets",
-  "2cbe9321e5d8acd4": "Clore automatiquement les fils inactifs",
+  "1b097c415dcc1676": "Marquer les fils inactifs comme faits",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "ce4c1599719b5fd0": "Retour à la ligne",
   "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
@@ -6907,7 +6902,7 @@
   "80689a0dc7d82e6c": "Instructions pour le titre des fils",
   "3536e53c8aeccfaa": "Restaurer les paramètres par défaut ?",
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
-  "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
+  "eb48cc23b2b5fdb5": "Jours d’inactivité avant le marquage comme fait",
   "6274c9c302ffafc6": "Barre latérale",
   "2d56fec612cd7754": "Réinitialiser l’ordre des projets à la valeur par défaut",
   "3ab816eed991790d": "Confirmations",
@@ -6983,10 +6978,9 @@
   "45d2bd7dfbb9f73a": "Réinitialiser le répertoire de base pour l’ajout de projets à la valeur par défaut",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
-  "c3f360650bc87130": "Clôture automatique",
-  "b15891e39aabdcdc": "Les fils de la barre latérale sans activité pendant cette durée sont clos automatiquement.",
-  "f04a742044ab187f": "Réinitialiser la clôture automatique à la valeur par défaut",
-  "35529621835469c0": "Toute nouvelle activité rouvre automatiquement un fil clos.",
+  "38f940b22d04a18a": "Les fils inactifs passent dans Faits après le nombre de jours indiqué ci-dessous.",
+  "8556b5acc765fa6a": "Réinitialiser le délai de marquage comme fait",
+  "30391f4aa9b845ca": "Toute nouvelle activité rouvre automatiquement le fil.",
   "2817cd8f9d90912d": "Génération de texte",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Réinitialiser le modèle de génération de texte à la valeur par défaut",
@@ -7086,7 +7080,7 @@
   "6d49999f19231b80": "Réinitialiser",
   "5a0b65cefe9ba43f": "Disposition · faites glisser les éléments pour les déplacer",
   "7a867ef413c4517b": "Espace",
-  "0f7bd4a3bc5eb8e5": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
+  "4dd0d2067a4b0d5f": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
   "53943fffe1a49f5a": "Déposez un élément ici pour le masquer.",
   "a6fdb122dbfc803d": "espace",
   "fa7abddc6635a0c7": "Aperçu",
@@ -7572,7 +7566,7 @@
   "ade891d044b9530c": "Jusqu’à demain",
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
-  "d65c42826207b5ea": ", terminé",
+  "c4a0680c17b8bb3d": ", terminé",
   "ed6d7d499e49f776": ", en cours",
   "689aaab6a2ebc383": ["Nouveau fil (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Recherches récentes",
@@ -7599,7 +7593,10 @@
   "853f8ef3cf7eddc8": "Réponse",
   "4e2cda7e59c8b279": "Limité",
   "f2c2d92538d121a6": "Échec",
-  "3289313a9cc92802": "Terminé",
+  "6161042f53498ea0": "Terminé",
+  "3289313a9cc92802": "Fait",
+  "0757781b553d5bb3": "Réouverture...",
+  "9f25feb90583ab95": "Rouvrir",
   "915c92ecde05b381": "En attente",
   "5d951bbad16901a1": "Épinglés",
   "c44f94c59e5d5430": [
@@ -7621,20 +7618,19 @@
       "v": "v"
     }
   ],
-  "8e800a9dfe7f9487": "Clore",
-  "dd46b84dfd8849bd": "Rouvrir",
+  "c237763b1075b047": "Marquer comme fait",
+  "182049c015041be2": "Rouvrir",
   "f8fec76a8dea38d4": "Brouillon non envoyé",
   "b0b811c800c8af57": "Désépingler le fil",
   "4fca00950ff1db87": "Régénération du titre",
-  "467c8192b9726ba6": "Rouvrir le fil",
-  "9e8470dfcf1004d6": "Clore le fil",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Rouvrir le fil",
+  "17411170f5ce70b4": [
     [
       "count",
       "plural",
       {
-        "=1": "Clos,",
-        "other": [["count"], " clos,"]
+        "=1": "Marqué comme fait,",
+        "other": [["count"], " marqués comme faits,"]
       }
     ]
   ],
@@ -7774,14 +7770,14 @@
   "0a764ad416af5d9f": "Chemin du dossier copié",
   "8b7fe7c0b46f87af": "Impossible de copier le chemin du dossier",
   "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
-  "f80e32a081fb3147": "Rouvrir",
   "232e5d23fb153493": "Archiver",
   "f9849d33b5718e2e": "Désépingler",
   "3929694003d683ca": "Supprimer…",
   "fcdec2506ba52c87": "Organiser",
   "73d28359cd450c43": "Renommer…",
   "1d0c0c1419decff5": "Épingler",
-  "aefb74928bd5de6a": "Clore",
+  "fbcbdce878f85753": "Rouvrir",
+  "fdf35f8601d2ebe2": "Marquer comme fait",
   "00965e5fc25107db": ["Interrompre (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Monter",
   "020d18c320e5dd3f": "Descendre",

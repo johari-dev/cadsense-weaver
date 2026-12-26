@@ -2071,11 +2071,11 @@
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
   "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
-  "19180f7cff28da58": "Thread konnte nicht erledigt werden",
-  "a2443e01cb5501bc": "Erledigt-Status konnte nicht aufgehoben werden",
+  "69266e9183f4d2f7": "Thread konnte nicht als erledigt markiert werden",
+  "677900cad1e0a864": "Thread konnte nicht wieder geöffnet werden",
   "aaaf9d1c347e7d96": "Thread konnte nicht angeheftet werden",
   "00659cc1f70ba570": "Thread konnte nicht losgelöst werden",
-  "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
+  "f91b71475752b228": ["Als erledigt markieren (", ["count"], ")"],
   "bc5ec5a92e253965": "Benutzerdefiniert…",
   "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
@@ -2093,7 +2093,6 @@
   "2f1902bea5d4da3c": "Threads konnten nicht gelöscht werden",
   "d83ad0e030e11756": "Projekt erstellt",
   "34a59f5a86403a52": "Thread konnte nicht in ein Projekt umgewandelt werden",
-  "47ceb9578c6420dc": "Automatisches Erledigen konnte nicht aktualisiert werden",
   "d496164500ab1b6d": "Pfad nicht verfügbar",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "4bc62b1c19ddcfc8": ["Thread „", ["title"], "“ archivieren?"],
@@ -2124,7 +2123,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Weniger anzeigen",
-  "663f4b255cfd45d7": "Erledigt",
+  "05898f3af596d5b5": "Erledigt",
   "3fa8f2db539948b2": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
@@ -2172,15 +2171,15 @@
   "4764ea56fa675e1b": "Im Thread suchen",
   "b57c98da94af259e": "Thread loslösen",
   "2d8ddf92810b7fc5": "Thread anheften",
-  "f3d6329e49155a25": "Erledigt aufheben",
-  "62430a10261a50af": "Thread erledigen",
+  "d35dab2fc09121a6": "Thread wieder öffnen",
+  "d7aa46775702ba07": "Als erledigt markieren",
   "8b6b79702f5776bd": "Thread umbenennen",
+  "83a1044494ba4d0c": "Automatisch als erledigt markieren",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
   "9d28d58651b90271": "Als ungelesen markieren",
   "37217296b2d03faf": "In ein Projekt verschieben…",
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
-  "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "8f769eaef1b7d7e8": "Nie",
   "53f81ff92ff07943": "Thread-ID",
@@ -2240,16 +2239,15 @@
   "3a703b6967707a9a": "Unbekannter IndexedDB-Schreibfehler",
   "95f022c48452dc26": "Unbekannter IndexedDB-Fehler beim Entfernen",
   "209af684ae725118": "Unbekannter IndexedDB-Cursorfehler",
-  "fc37d0dc21caa8aa": [
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Thread"],
-        "other": [["count"], " Threads"]
+        "one": [["count"], " Thread als erledigt markiert"],
+        "other": [["count"], " Threads als erledigt markiert"]
       }
-    ],
-    " erledigt"
+    ]
   ],
   "f7fe3cc2801edda5": [
     [
@@ -2284,17 +2282,15 @@
     ],
     " verworfen"
   ],
-  "0571a101175a0207": [
-    "Erledigen von ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Thread"],
-        "other": [["count"], " Threads"]
+        "one": [["count"], " Thread wieder geöffnet"],
+        "other": [["count"], " Threads wieder geöffnet"]
       }
-    ],
-    " rückgängig gemacht"
+    ]
   ],
   "ead08e66b5cca9e2": [
     "Loslösen von ",
@@ -2369,11 +2365,12 @@
   "98fbae839ccbf26f": ["Konnte nicht auf ", ["label"], " gespeichert werden: ", ["error"]],
   "b17960a16cc445b4": "Das Speichern ist fehlgeschlagen. Verbinde dich neu und speichere erneut.",
   "5ddd22b70b76ed3e": "In Seitenleiste öffnen",
+  "e30f66e5361ba944": "Zeitpunkt für das automatische Erledigen konnte nicht aktualisiert werden",
   "73a5d7d37a9886ae": "Thread-Aktionen nicht verfügbar",
   "26510fdbb3f18bcb": "Dieser Thread wurde noch nicht geladen.",
   "bc7f37aa902e403d": "Archivieren ist nicht möglich, während der Anbieter aktiv ist.",
-  "00fd39155f15d018": "Der Server dieser Umgebung unterstützt das Erledigen noch nicht. Aktualisiere den Server, um „Erledigen“ zu nutzen.",
-  "c773f8ffc9995bd7": "Der Server dieser Umgebung unterstützt das Abschalten des automatischen Erledigens pro Thread noch nicht. Aktualisiere den Server, um es zu nutzen.",
+  "d79e79e0661180fa": "Aktualisiere den Server dieser Umgebung, um Threads als erledigt zu markieren.",
+  "c978b28664d0ec94": "Aktualisiere den Server dieser Umgebung, um die automatische Markierung als erledigt für einzelne Threads abzuschalten.",
   "9ade536105186bfc": "Der Server dieser Umgebung unterstützt das Anheften noch nicht. Aktualisiere den Server, um „Anheften“ zu nutzen.",
   "d1b05dce314d9c1e": "Thread „dieser Thread“ loslösen?",
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
@@ -2382,7 +2379,6 @@
   "e7948a6f2bea1555": "Archivieren konnte nicht rückgängig gemacht werden",
   "397b79de870fa784": "1 Thread angeheftet",
   "f61766fb193b1c87": "Loslösen konnte nicht rückgängig gemacht werden",
-  "94a54b6af4ff09a7": "Erledigen konnte nicht rückgängig gemacht werden",
   "d87195520fdeccd9": "Thread „dieser Thread“ löschen?",
   "73ea724d46b688d0": "Seitenleiste eingeblendet",
   "1ed74c01ee24f8c4": "Seitenleiste ausgeblendet",
@@ -3649,6 +3645,7 @@
   ],
   "3237699bd13dd4bb": "Subagent stoppen",
   "075398ac562d74b0": "Agentensitzung trennen",
+  "5525775069143368": ["Erledigt ", ["time"]],
   "97979066245a093e": [["count"], " weitere anzeigen"],
   "98221e86b713e652": "Wird geprüft…",
   "82bae19370780d87": "Erneut prüfen",
@@ -4150,10 +4147,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Hintergrundarbeit konnte nicht gestoppt werden.",
   "7675677d0e0f3d4d": "Dieser Thread ist nicht mehr verfügbar",
-  "623ede11df14bf5a": ["Erledigt ", ["time"]],
-  "8a93e58d6891b837": "Erledigt",
-  "6f1c7414253a4eeb": "Erledigt wird aufgehoben...",
-  "728c07da35340d07": "Erledigt aufheben",
   "6742616f8bdf1698": ["Fork von ", ["title"]],
   "fdf333d770d205eb": "Diese Antwort konnte nicht geforkt werden.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -5607,8 +5600,8 @@
   "de02a440be900529": "Threads, die du archivierst, bleiben hier und können jederzeit wiederhergestellt werden.",
   "478049513e5dde48": "Einen Thread archivieren",
   "f0e943bdf993c7da": "Über sein Menü in der Seitenleiste.",
-  "96e36e0333af5535": "Erledigte Threads",
-  "ce399c8daf2eb57c": "Aus „Erledigt“ entfernt.",
+  "7a6241b51f194812": "Als erledigt markierte Threads",
+  "3fcf439a111b5dc5": "Aus „Erledigt“ entfernt.",
   "5792186af998d39a": [
     "Archiviert ",
     {
@@ -6063,7 +6056,7 @@
   "b81f5fc9003057ee": "Thread: Vorherige Runde",
   "173fd40dfa216f55": "Thread: Nächste Runde",
   "30d79ff11cedf981": "Thread: Zwischen gelesen und ungelesen wechseln",
-  "f3d8f81de0f3f663": "Thread: Erledigen",
+  "eeab7f6eb538f0b6": "Thread: Als erledigt markieren",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
   "e1fd2948276c18e3": "Thread: Rückgängig",
@@ -6867,7 +6860,7 @@
   "3ac964c639e5b2de": "Uhrzeitformat",
   "6a994710fa6038b8": "In-App-Benachrichtigungen",
   "c1ad7ceaf68ebad5": "Projektreihenfolge",
-  "2cbe9321e5d8acd4": "Inaktive Threads automatisch erledigen",
+  "1b097c415dcc1676": "Inaktive Threads als erledigt markieren",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "ce4c1599719b5fd0": "Zeilenumbruch",
   "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
@@ -6896,7 +6889,7 @@
   "80689a0dc7d82e6c": "Anweisungen für Thread-Titel",
   "3536e53c8aeccfaa": "Standardeinstellungen wiederherstellen?",
   "921adb918d97c345": ["Dadurch wird zurückgesetzt: ", ["settings"], "."],
-  "6fe6f36c8f891637": "Tage der Inaktivität bis zum automatischen Erledigen",
+  "eb48cc23b2b5fdb5": "Tage ohne Aktivität bis zur Markierung als erledigt",
   "6274c9c302ffafc6": "Seitenleiste",
   "2d56fec612cd7754": "Projektreihenfolge auf Standard zurücksetzen",
   "3ab816eed991790d": "Bestätigungen",
@@ -6972,10 +6965,9 @@
   "45d2bd7dfbb9f73a": "Basisverzeichnis für neue Projekte auf Standard zurücksetzen",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
-  "c3f360650bc87130": "Automatisch erledigen",
-  "b15891e39aabdcdc": "Threads in der Seitenleiste ohne Aktivität für diese Dauer werden automatisch erledigt.",
-  "f04a742044ab187f": "Automatisch erledigen auf Standard zurücksetzen",
-  "35529621835469c0": "Jede neue Aktivität hebt den Erledigt-Status eines Threads automatisch auf.",
+  "38f940b22d04a18a": "Nach der unten angegebenen Anzahl von Tagen ohne Aktivität wandern Threads in „Erledigt“.",
+  "8556b5acc765fa6a": "Frist für die Markierung als erledigt zurücksetzen",
+  "30391f4aa9b845ca": "Neue Aktivität öffnet den Thread automatisch wieder.",
   "2817cd8f9d90912d": "Textgenerierung",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Modell für Textgenerierung auf Standard zurücksetzen",
@@ -7075,7 +7067,7 @@
   "6d49999f19231b80": "Zurücksetzen",
   "5a0b65cefe9ba43f": "Anordnung · Elemente zum Verschieben ziehen",
   "7a867ef413c4517b": "Abstand",
-  "0f7bd4a3bc5eb8e5": "Der Status eines Threads, etwa „Arbeitet“ oder „Fertig“, erscheint anstelle der Zeit. Ist die Zeit ausgeblendet, bleibt der Status am Ende der oberen Zeile.",
+  "4dd0d2067a4b0d5f": "Der Status eines Threads, etwa „Arbeitet“ oder „Abgeschlossen“, erscheint anstelle der Zeit. Ist die Zeit ausgeblendet, bleibt der Status am Ende der oberen Zeile.",
   "53943fffe1a49f5a": "Lege ein Element hier ab, um es auszublenden.",
   "a6fdb122dbfc803d": "Abstand",
   "fa7abddc6635a0c7": "Vorschau",
@@ -7560,7 +7552,7 @@
   "ade891d044b9530c": "Bis morgen",
   "7737f15cc36390b8": ", braucht dich",
   "47b0ec14afc8d78e": ", fehlgeschlagen",
-  "d65c42826207b5ea": ", fertig",
+  "c4a0680c17b8bb3d": ", abgeschlossen",
   "ed6d7d499e49f776": ", arbeitet",
   "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
@@ -7587,7 +7579,10 @@
   "853f8ef3cf7eddc8": "Eingabe",
   "4e2cda7e59c8b279": "Limitiert",
   "f2c2d92538d121a6": "Fehlgeschlagen",
-  "3289313a9cc92802": "Fertig",
+  "6161042f53498ea0": "Abgeschlossen",
+  "3289313a9cc92802": "Erledigt",
+  "0757781b553d5bb3": "Wird wieder geöffnet...",
+  "9f25feb90583ab95": "Wieder öffnen",
   "915c92ecde05b381": "Ausstehend",
   "5d951bbad16901a1": "Angeheftet",
   "c44f94c59e5d5430": [
@@ -7609,20 +7604,19 @@
       "v": "v"
     }
   ],
-  "8e800a9dfe7f9487": "Erledigen",
-  "dd46b84dfd8849bd": "Erledigt aufheben",
+  "c237763b1075b047": "Als erledigt markieren",
+  "182049c015041be2": "Wieder öffnen",
   "f8fec76a8dea38d4": "Nicht gesendeter Entwurf",
   "b0b811c800c8af57": "Thread loslösen",
   "4fca00950ff1db87": "Titel wird neu generiert",
-  "467c8192b9726ba6": "Erledigt aufheben",
-  "9e8470dfcf1004d6": "Thread erledigen",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Thread wieder öffnen",
+  "17411170f5ce70b4": [
     [
       "count",
       "plural",
       {
-        "=1": "Erledigt,",
-        "other": [["count"], " erledigt,"]
+        "=1": "Als erledigt markiert,",
+        "other": [["count"], " als erledigt markiert,"]
       }
     ]
   ],
@@ -7762,14 +7756,14 @@
   "0a764ad416af5d9f": "Ordnerpfad kopiert",
   "8b7fe7c0b46f87af": "Ordnerpfad konnte nicht kopiert werden",
   "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread",
-  "f80e32a081fb3147": "Erledigt aufheben",
   "232e5d23fb153493": "Archivieren",
   "f9849d33b5718e2e": "Loslösen",
   "3929694003d683ca": "Löschen…",
   "fcdec2506ba52c87": "Organisieren",
   "73d28359cd450c43": "Umbenennen…",
   "1d0c0c1419decff5": "Anheften",
-  "aefb74928bd5de6a": "Erledigen",
+  "fbcbdce878f85753": "Wieder öffnen",
+  "fdf35f8601d2ebe2": "Als erledigt markieren",
   "00965e5fc25107db": ["Unterbrechen (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Nach oben",
   "020d18c320e5dd3f": "Nach unten",
