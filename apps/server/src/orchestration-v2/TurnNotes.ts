@@ -59,9 +59,8 @@ export const layer = Layer.sync(TurnNotes, () => {
 export const sessionWith = (
   session: ProviderAdapterSessionRuntime,
   notes: Effect.Effect<ReadonlyArray<string>>,
-): ProviderAdapterSessionRuntime => ({
-  ...session,
-  startTurn: (input) =>
+): ProviderAdapterSessionRuntime => {
+  const startTurn: ProviderAdapterSessionRuntime["startTurn"] = (input) =>
     Effect.flatMap(notes, (all) => {
       const words = input.message.text;
       const text = withInlineContext(all.join("\n\n"), words);
@@ -74,5 +73,10 @@ export const sessionWith = (
               inlineContextLength: text.length - words.length,
             },
       );
-    }),
-});
+    });
+  // Not a plain copy: some fields say how the session is at the moment they are read.
+  return Object.defineProperties({} as ProviderAdapterSessionRuntime, {
+    ...Object.getOwnPropertyDescriptors(session),
+    startTurn: { value: startTurn, enumerable: true },
+  });
+};

@@ -142,6 +142,25 @@ describe("the open part in a few lines", () => {
       expect(draftBrief(draftOf([decode({ ...sketch, name })]))).not.toMatch(/[/@\p{Sc}][a-z]/u);
   });
 
+  it("tells nothing of a part with an id that such an app could take for one, since ids cannot be changed", () => {
+    const [sketch, plate] = drawn("sketch s on Top\n  circle c 0,0 d 5\nextrude p s 5");
+    for (const id of ["€deploy", "@owner", "/deploy", "a b"])
+      for (const features of [
+        [decode({ ...sketch, featureId: id })],
+        [sketch!, decode({ ...plate, featureType: id })],
+      ])
+        expect(draftBrief(draftOf(features))).toMatch(/cad_read lists them\.\]$/);
+    // As Onshape writes them.
+    expect(linesOf([decode({ ...sketch, featureId: "F5x/aB+9Zq_0" })])[0]).toContain("circle c");
+  });
+
+  it("says what a part is turned around", () => {
+    const turned = (axis: string) =>
+      linesOf(drawn(`sketch s on Top\n  rect r 5,4 10 x 5\nrevolve p s around ${axis}`)).at(-1);
+    expect(turned("X")).toMatch(/^p revolve of s around X /);
+    expect(turned("Y")).toMatch(/^p revolve of s around Y /);
+  });
+
   it("stays short, and says where the rest is", () => {
     const many = Array.from(
       { length: 200 },

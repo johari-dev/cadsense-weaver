@@ -33,7 +33,11 @@ it.effect("gives the notes that come in time, and never fails or waits for the o
 it.effect("puts them ahead of the user's words, and leaves a turn alone that has none", () =>
   Effect.gen(function* () {
     const started: Array<ProviderAdapterTurnInput> = [];
+    let phase = "starting";
     const session = {
+      get providerSession() {
+        return phase;
+      },
       startTurn: (input: ProviderAdapterTurnInput) => Effect.sync(() => void started.push(input)),
     } as unknown as ProviderAdapterSessionRuntime;
     const input = { message: { text: "Make it wider" } } as unknown as ProviderAdapterTurnInput;
@@ -42,6 +46,9 @@ it.effect("puts them ahead of the user's words, and leaves a turn alone that has
     yield* TurnNotes.sessionWith(session, Effect.succeed(["one", "two"])).startTurn(input);
     const { message, inlineContextLength = 0 } = started[1]!;
     expect(message.text).toBe("one\n\ntwo\n\nUser message:\nMake it wider");
+    const wrapped = TurnNotes.sessionWith(session, Effect.succeed(["one"]));
+    phase = "ready";
+    expect(wrapped.providerSession).toBe("ready");
     // By this others find the user's own words again.
     expect(message.text.slice(inlineContextLength)).toBe("Make it wider");
   }),

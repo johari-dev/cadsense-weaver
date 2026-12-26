@@ -1,4 +1,4 @@
-import type { CadDraft } from "@t3tools/contracts";
+import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
 import { quotedName } from "@t3tools/shared/cadAssembly";
 import { shownName } from "@t3tools/shared/cadNames";
 
@@ -13,11 +13,17 @@ const MAX_TEXT = 4_000;
 const MAX_FEATURES = 60;
 const MAX_IN_SKETCH = 40;
 
+const pickOf = (feature: OnshapeFeature, parameterId: string) => {
+  const { queries } = inputsOf(feature.parameters).get(parameterId) ?? {};
+  return Array.isArray(queries) && isObject(queries[0]) ? queries[0] : undefined;
+};
 const lengthOf = (list: unknown) => (Array.isArray(list) ? list.length : 0);
 /**
  * Words that somebody else chose, with nothing in them that an agent's app takes for a command, a skill or a person:
  * some look for `/name`, `@name`, and `$name` with any currency, anywhere in a message.
  */
+/** What an agent has to write back as it is, so it cannot be changed. Others than these are never told. */
+const PLAIN_ID = /^[A-Za-z0-9_][\w/+.-]*$/;
 const inert = (text: string) => text.replace(/([/@\p{Sc}])(?=[\p{L}\p{N}_])/gu, "$1 ");
 
 /**
@@ -43,12 +49,22 @@ export const draftBrief = (draft: CadDraft): string | null => {
         ? sketchAsSteps(feature, lengthsBefore(draft, features.slice(0, at)))
         : null;
     const sizes = isSmall ? inert(sizesOf(feature).join(", ")) : "";
-    const { queries } = inputsOf(feature.parameters).get("entities") ?? {};
-    const from = Array.isArray(queries) && isObject(queries[0]) ? queries[0].featureId : undefined;
+    const from = pickOf(feature, "entities")?.featureId;
+    // What it is turned around is a line in the sketch, which is not told there.
+    const [, axis] = /"axis([XY])\d*"\);$/.exec(String(pickOf(feature, "axis")?.queryString)) ?? [];
+    if (
+      ![featureId, featureType, from ?? "none", sketch?.face ?? "none"].every((one) =>
+        PLAIN_ID.test(String(one)),
+      )
+    )
+      return inShort;
     const line = [
       `${featureId} ${featureType === "newSketch" ? "sketch" : featureType}`,
       ...(name === featureId ? [] : [quotedName(inert(name))]),
       ...(typeof from === "string" ? [`of ${from}`] : []),
+      ...(featureType === "revolve"
+        ? [axis === undefined ? "around an axis that is not told here," : `around ${axis}`]
+        : []),
       ...(suppressed === true ? ["(suppressed)"] : []),
       sketch === null ? sizes : `on ${sketch.face}: ${inert(sketch.lines.join("; "))}`,
     ]
