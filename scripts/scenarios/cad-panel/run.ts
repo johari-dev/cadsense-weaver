@@ -2766,6 +2766,13 @@ chapter("A new part for the robot", async () => {
     await seesLocalShape(page);
     await sendMessage("Name the part Gusset, color #6b7075");
     await agentSaid(page, /^The part is "Gusset"; .*#6b7075; .* mm along X, Y, Z, from .*\.$/);
+    // The agent knows the part without asking, and the user sees only their own words.
+    await sendMessage("What were you told?");
+    await agentSaid(
+      page,
+      new RegExp(`^The app told me: .*revision \\d+, ${NEW_FEATURES} features`),
+    );
+    await page.getByText("What were you told?", { exact: true }).waitFor();
     // The user has another name for it, and the color stays.
     await button(`${NEW_FEATURES + 1} changes`).click();
     await button("Rename Gusset").click();

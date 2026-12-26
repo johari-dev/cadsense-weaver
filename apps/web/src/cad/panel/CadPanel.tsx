@@ -114,9 +114,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const rebuildQuery = useEnvironmentQuery(cadEnvironment.localRebuild(target));
   // They are only in the row of shapes, and each edit makes the server read them again.
   const assembly = useEnvironmentQuery(cadEnvironment.assembly(target)).data;
-  const historySince =
-    useEnvironmentQuery(localCopy.data?.copy ? cadEnvironment.draft(target) : null).data
-      ?.historySince ?? null;
+  const draft =
+    useEnvironmentQuery(localCopy.data?.copy ? cadEnvironment.draft(target) : null).data ?? null;
+  const historySince = draft?.historySince ?? null;
   const pieces = useEnvironmentQuery(
     assembly === null ? null : cadEnvironment.assemblyPieces(target),
   ).data;
@@ -452,6 +452,13 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           }
           onLookAt={lookAt}
           isMerging={isMerging}
+          // Also one that was put away: that takes nothing back from Onshape.
+          // Until the draft is there, nobody knows whether a merged one was read into it.
+          isSent={
+            batch !== null &&
+            batch.plan.draftRevision >= copy.draftRevision &&
+            (draft === null || shownBatch(batch, draft, null) !== null)
+          }
           milestonesProblem={
             milestonesQuery.error === null ? null : (
               <div className="flex flex-wrap items-center gap-2 px-1">
