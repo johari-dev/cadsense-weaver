@@ -476,6 +476,17 @@ describe("a feature that goes by a part's edge", () => {
       [pointAt("0.5")],
       [composite],
       [turned("Turn", "Wedge", edge, "180 deg")],
+      // With a cone on it.
+      [
+        sketch("Pin_sketch", [circle("c", [100, 20], 4)]),
+        extrude("Pin"),
+        feature("Bevel", "chamfer", [
+          written("entities", at(made("Pin", "EDGE"), 104, 20, 6)),
+          choice("chamferType", "ChamferType", "EQUAL_OFFSETS"),
+          amount("width", "1 mm"),
+        ]),
+        turned("Turn", "Pin", edge, "180 deg"),
+      ],
       // Where it points is only the way it's drawn, until something goes by it.
       [connector("MID_POINT", edge)],
       [...rod, connector("CENTER", rim)],

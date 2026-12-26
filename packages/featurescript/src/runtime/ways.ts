@@ -97,18 +97,12 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
     ),
   ];
   if (type !== "FACE") return numbers;
-  // What reads a round or flat face's coordinate system goes by where OpenCascade put it.
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
   const kind = surfaceKind(surface);
-  const position =
-    kind === "Plane"
-      ? surface.Plane().Position()
-      : kind === "Cylinder"
-        ? surface.Cylinder().Position()
-        : kind === "Cone"
-          ? surface.Cone().Position()
-          : null;
-  if (position) numbers.push(...xyz(position.Location()), ...xyz(position.XDirection()));
+  // What reads a flat or round face's coordinate system goes by where OpenCascade put it, which where
+  // its parameters start tells.
+  if (kind === "Plane" || kind === "Cylinder" || kind === "Cone")
+    numbers.push(...xyz(surface.Value(0, 0)), ...xyz(surface.Value(0.01, 0)));
   if (bodyType === "SOLID") return numbers;
   // A surface or plane has a side of its own.
   if (kind === "Plane") return [...numbers, ...flatNormal(oc, shape)!];
