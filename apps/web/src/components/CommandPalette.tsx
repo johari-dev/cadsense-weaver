@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { CAN_START_FROM_LINK } from "../cad/enabled";
+import { startSlots } from "../cad/start/startSlots";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 
@@ -1127,7 +1127,7 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (CAN_START_FROM_LINK) {
+  if (startSlots.isOffered) {
     actionItems.push({
       kind: "action",
       value: "action:start-screen",
@@ -1145,7 +1145,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:new-project",
       searchTerms: ["new project", "create project", "empty", "folder"],
-      title: CAN_START_FROM_LINK ? gt`New empty folder` : gt`New project`,
+      title: startSlots.isOffered ? gt`New empty folder` : gt`New project`,
       icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
       keepOpen: true,
       run: async () => {

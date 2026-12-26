@@ -3,8 +3,8 @@ import { T, useGT } from "gt-react";
 import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
-import { CAN_START_FROM_LINK } from "../cad/enabled";
 import { StartScreen } from "../cad/start/StartScreen";
+import { startSlots } from "../cad/start/startSlots";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -15,7 +15,7 @@ import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 export function NoProjectsHero() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  return CAN_START_FROM_LINK && primaryEnvironmentId !== null ? (
+  return startSlots.isOffered && primaryEnvironmentId !== null ? (
     <StartScreen environmentId={primaryEnvironmentId} />
   ) : (
     <AddProjectHero />

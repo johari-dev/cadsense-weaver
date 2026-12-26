@@ -7,7 +7,6 @@ import {
   type CadOpenLinkInput,
   type CadReadLinkInput,
   CadRequestError,
-  type DesktopBridge,
   OnshapeSignedOutError,
   OnshapeUserId,
   ProjectId,
@@ -15,7 +14,6 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -27,6 +25,7 @@ import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { startSlots } from "./startSlots";
 import { installFakeCad } from "../../../test/fakeCad";
 import {
   answerRpc,
@@ -40,17 +39,6 @@ import { act, render } from "../../../test/render";
 
 // The failures (S1 to S12) are in the lane's list for the first screen.
 
-// Only the desktop app has the screen. The rest of the app runs as in a browser, against the fake server.
-vi.mock(import("~/cad/enabled"), async (original) => ({
-  ...(await original()),
-  CAN_START_FROM_LINK: true,
-}));
-/** Onshape's window, which the desktop app opens. */
-const mocks = vi.hoisted(() => ({ signIn: vi.fn<() => Promise<"signed-in" | "closed">>() }));
-vi.mock(import("~/state/onshape"), async (original) => ({
-  ...(await original()),
-  openOnshapeSignIn: mocks.signIn,
-}));
 installFakeSocket();
 
 const ROBOT = ProjectId.make("project-robot");
@@ -61,13 +49,13 @@ const SIGNED_IN = {
   name: "Test user",
 } as const;
 const LINK = "https://cad.onshape.com/documents/robot";
-const TAB = {
+const TAB: CadLink = {
   _tag: "tab",
   url: LINK,
   name: "Practice robot",
   isViewOnly: false,
   hasConfiguration: false,
-} as const satisfies CadLink;
+};
 
 const field = page.getByRole("textbox", { name: "Onshape link" });
 const button = (name: string) => page.getByRole("button", { name, exact: true });
@@ -120,7 +108,12 @@ async function openScreen(at = "/new") {
       }).pipe(Effect.onInterrupt(() => Effect.sync(() => (server.cancelled += 1)))),
     ),
   );
-  mocks.signIn.mockReset();
+  const shipped = { ...startSlots };
+  stack.defer(() => void Object.assign(startSlots, shipped));
+  /** Onshape's window, which the desktop app opens. */
+  const signIn = vi.fn<typeof startSlots.signIn>();
+  const signOut = vi.fn(() => cad.set({ session: { _tag: "signed-out", ended: false } }));
+  Object.assign(startSlots, { isOffered: true, signIn, signOut });
   const before = useComposerDraftStore.getState();
   stack.defer(() => void useComposerDraftStore.setState(before, true));
   stack.defer(() => localStorage.removeItem("weaver:start-link:v1"));
@@ -137,6 +130,8 @@ async function openScreen(at = "/new") {
   return Object.assign(stack, {
     cad,
     server,
+    signIn,
+    signOut,
     router,
     path: () => router.state.location.pathname,
     /** The chat that is open, if it is one that waits for its first message. */
@@ -200,14 +195,14 @@ it("S2 S6 asks for the sign-in when it is needed, and goes on by itself", async 
   // It is there again after a restart.
   expect(localStorage.getItem("weaver:start-link:v1")).toContain(LINK);
 
-  mocks.signIn.mockResolvedValueOnce("closed");
+  app.signIn.mockResolvedValueOnce("closed");
   await button("Sign in").click();
   await expect
     .element(page.getByText("The Onshape window closed before you signed in."))
     .toBeVisible();
   await expect.element(field).toHaveValue(LINK);
 
-  mocks.signIn.mockImplementationOnce(async () => {
+  app.signIn.mockImplementationOnce(async () => {
     await app.cad.set({ session: SIGNED_IN });
     return "signed-in";
   });
@@ -226,8 +221,8 @@ it("S2 S3 keeps the link when the session ends while it opens", async () => {
 
 it("S4 opens nothing for a user who cancelled, went elsewhere or pasted another link", async () => {
   await using app = await openScreen();
-  const opened = Deferred.makeUnsafe<void>();
-  app.server.wait = Deferred.await(opened);
+  const opened = Promise.withResolvers<void>();
+  app.server.wait = Effect.promise(() => opened.promise);
   await paste(document.body, LINK);
   await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
   await shot("opening");
@@ -241,7 +236,7 @@ it("S4 opens nothing for a user who cancelled, went elsewhere or pasted another 
   await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
   await act(() => app.router.navigate({ to: "/settings/about" }));
   await vi.waitFor(() => expect(app.server.cancelled).toBe(2));
-  await act(() => Effect.runPromise(Deferred.succeed(opened, undefined)));
+  await act(async () => opened.resolve());
   expect(app.path()).toBe("/settings/about");
 });
 
@@ -264,19 +259,13 @@ it("S3 says what a link is that does not open, with the one thing to do about it
   await expect.element(heading("Test user can't open this link")).toBeVisible();
   await shot("no-access");
   app.server.link = () => TAB;
-  mocks.signIn.mockImplementationOnce(async () => {
+  app.signIn.mockImplementationOnce(async () => {
     await app.cad.set({ session: { ...SIGNED_IN, name: "Other user" } });
     return "signed-in";
   });
-  // Not for longer, because the whole app looks at whether there is one.
-  const signOutOfOnshape = vi.fn(() =>
-    app.cad.set({ session: { _tag: "signed-out", ended: false } }),
-  );
-  window.desktopBridge = { signOutOfOnshape } as unknown as DesktopBridge;
   await button("Switch account").click();
-  Reflect.deleteProperty(window, "desktopBridge");
   await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
-  expect(signOutOfOnshape).toHaveBeenCalledOnce();
+  expect(app.signOut).toHaveBeenCalledOnce();
 
   await act(() => app.router.navigate({ to: "/new" }));
   app.server.link = () => new CadRequestError({ reason: "not-a-document" });

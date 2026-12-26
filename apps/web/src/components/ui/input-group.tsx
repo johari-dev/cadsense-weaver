@@ -15,6 +15,8 @@ const inputGroupVariants = cva(
       size: {
         default: null,
         lg: "h-9",
+        /** The one thing to do on a page. */
+        hero: "h-13 rounded-xl px-2 **:[input]:text-base",
       },
       variant: {
         default:

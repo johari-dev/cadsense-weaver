@@ -14,9 +14,10 @@ import { newThreadId } from "../../lib/utils";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { waitForProject } from "../../state/entities";
-import { openOnshapeSignIn, useOnshapeStatus } from "../../state/onshape";
+import { useOnshapeStatus } from "../../state/onshape";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "../panel/cadEnvironment";
+import { startSlots } from "./startSlots";
 
 type LinkTo<Tag extends CadLink["_tag"]> = Extract<CadLink, { readonly _tag: Tag }>;
 type Tab = Omit<LinkTo<"tab">, "_tag">;
@@ -108,7 +109,7 @@ export function useStartLink(environmentId: EnvironmentId) {
 
   const signIn = async () => {
     const signal = begin({ _tag: "sign-in", closedEarly: false });
-    const result = await openOnshapeSignIn();
+    const result = await startSlots.signIn();
     if (signal.aborted) return;
     if (result === "signed-in") return read(text.trim());
     setStep({ _tag: "sign-in", closedEarly: result === "closed" });
@@ -135,7 +136,7 @@ export function useStartLink(environmentId: EnvironmentId) {
     signIn,
     switchAccount: async () => {
       // The app is signed out by then, and only failed to delete what it saved.
-      await window.desktopBridge?.signOutOfOnshape().catch(() => undefined);
+      await startSlots.signOut().catch(() => undefined);
       return signIn();
     },
     /** The link stays in the field. */

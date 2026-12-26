@@ -25,7 +25,7 @@ import type { StartLink } from "./useStartLink";
 const isRequestError = Schema.is(CadRequestError);
 
 /** Under the field: what the link is, and the one thing to do about it. */
-export function StartLinkCard({ link }: { readonly link: StartLink }) {
+export default function StartLinkCard({ link }: { readonly link: StartLink }) {
   const gt = useGT();
   const messages = useMessages();
   const { step, status } = link;

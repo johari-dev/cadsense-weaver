@@ -13,7 +13,7 @@ import {
   PlusIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useEffectEvent, useId, useRef } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useId, useRef } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { useWelcomeAgents } from "../../components/onboarding/WelcomePage";
@@ -33,8 +33,10 @@ import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "../panel/cadEnvironment";
-import { StartLinkCard } from "./StartLinkCard";
 import { useStartLink } from "./useStartLink";
+
+/** Has the texts of the CAD panel, and with them all of it. Whoever pastes a link needs that next anyway. */
+const StartLinkCard = lazy(() => import("./StartLinkCard"));
 
 /** Other text on the clipboard is not for this screen. */
 const isForUs = (text: string) => /onshape\.com/i.test(text);
@@ -82,7 +84,7 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-6 pt-[26vh] pb-8">
+          <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-3 px-6 pt-24 pb-8 sm:pt-56">
             <h1 className="mb-3 text-center text-3xl font-semibold tracking-tight text-balance">
               <T>What should we work on?</T>
             </h1>
@@ -93,14 +95,13 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
                 if (!isBusy) void link.start(text);
               }}
             >
-              <InputGroup className="h-13 rounded-xl">
-                <InputGroupAddon className="ps-4">
+              <InputGroup size="hero">
+                <InputGroupAddon>
                   <LinkIcon aria-hidden />
                 </InputGroupAddon>
                 <InputGroupInput
                   ref={field}
                   type="url"
-                  className="text-base"
                   value={text}
                   readOnly={isBusy}
                   maxLength={2048}
@@ -116,11 +117,9 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
                     void link.start(pasted);
                   }}
                 />
-                <InputGroupAddon align="inline-end" className="pe-3">
+                <InputGroupAddon align="inline-end">
                   {text === "" ? (
-                    <Kbd className="px-1.5 whitespace-nowrap">
-                      {isMacPlatform(navigator.platform) ? "⌘V" : "Ctrl V"}
-                    </Kbd>
+                    <Kbd>{isMacPlatform(navigator.platform) ? "⌘V" : "Ctrl V"}</Kbd>
                   ) : (
                     <Button
                       size="icon-sm"
@@ -138,7 +137,11 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
               </InputGroup>
             </form>
             <div id={cardId} aria-live="polite">
-              <StartLinkCard link={link} />
+              {step._tag === "idle" ? null : (
+                <Suspense fallback={null}>
+                  <StartLinkCard link={link} />
+                </Suspense>
+              )}
             </div>
             {step._tag === "idle" ? <OtherWays environmentId={environmentId} /> : null}
           </div>
