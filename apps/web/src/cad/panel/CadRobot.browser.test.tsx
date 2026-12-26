@@ -182,6 +182,8 @@ const makeViewer = () => {
     sizes: {} as Record<string, Vec3>,
   };
   let onSelect: ((pick: CadPick | null) => void) | null = null;
+  const ONE: Vec3 = [1, 1, 1];
+  let model = { min: [0, 0, 0] as Vec3, max: ONE, hasUnknownBodies: false };
   const viewer = {
     canvas: document.createElement("canvas"),
     setView: (view) => {
@@ -198,8 +200,10 @@ const makeViewer = () => {
     // Looks along Y from the front: a meter is a thousand pixels, and Y points at the user.
     project: ([x, , z]) => ({ x: 380 + x * 1_000, y: 350 - z * 1_000 }),
     model: () => {
-      const max = asked.sizes[asked.models.at(-1)!] ?? [1, 1, 1];
-      return { min: [0, 0, 0], max, hasUnknownBodies: false };
+      const max = asked.sizes[asked.models.at(-1)!] ?? ONE;
+      // React asks again and again, and stops only for the same one.
+      if (model.max !== max) model = { min: [0, 0, 0], max, hasUnknownBodies: false };
+      return model;
     },
     onCameraSettled: (listener) => {
       settled.add(listener);
@@ -208,6 +212,8 @@ const makeViewer = () => {
     onViewChange: () => () => {},
     setMeasuring: () => {},
     onMeasure: () => () => {},
+    camera: () => ({ target: [0, 0, 0], azimuth: -Math.PI / 2, elevation: 0, distance: 3 }),
+    setSection: () => {},
   } as Partial<CadViewer> as CadViewer;
   const click = async (partId: string | null) => {
     // The panel listens once it has the robot.
@@ -1633,6 +1639,85 @@ it("leaves the undo key to a number while it is typed, and to the chat", async (
   await moved("Up").click();
   await userEvent.keyboard("{Escape}{Control>}z{/Control}");
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
+});
+
+it("lets go of a part on Escape, then of the tools, and then gives Escape away", async () => {
+  await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] }, 760, buyer);
+  const used: Array<boolean> = [];
+  const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
+  window.addEventListener("keydown", listen);
+  onTestFinished(() => window.removeEventListener("keydown", listen));
+  // The model here is not real, so its clicks do not say that the user is in the panel.
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await app.click("bumper");
+  await expect.element(button("Open part")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+  expect(app.asked.lit).toEqual([]);
+
+  // A new one, with a number half typed.
+  await app.click("placed-1");
+  await moved("Up").fill("4");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(moved("Up")).toHaveValue("0");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(moved("Up")).not.toBeInTheDocument();
+  expect(app.asked.lit).toEqual([]);
+  expect(app.cad.placingEdits()).toBe(0);
+
+  // A bought one that is on no robot yet.
+  await list.getByRole("button", { name: /^Gear 20T/ }).click();
+  await expect.element(button("Place it myself")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Place it myself")).not.toBeInTheDocument();
+
+  used.length = 0;
+  await button("Section").click();
+  await button("Measure").click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "false");
+  await expect.element(button("Section")).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Section")).toHaveAttribute("aria-pressed", "false");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(list).toBeVisible();
+  expect(used).toEqual([true, true, false]);
+});
+
+it("fits the robot by F, whatever is picked or open, and leaves the letter to a search", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const search = list.getByPlaceholder(/^Search/);
+  const before = app.asked.fits;
+  await search.click();
+  await userEvent.keyboard("buf");
+  await expect.element(search).toHaveValue("buf");
+  await search.fill("bum");
+  expect(app.asked.fits).toBe(before);
+  await button("Section").click();
+  await app.click("bumper");
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await userEvent.keyboard("f");
+  expect(app.asked.fits).toBe(before + 1);
+  await expect.element(search).toHaveValue("bum");
+});
+
+it("lets go of a part on Escape before a narrow window closes the panel", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await page.viewport(900, 700);
+  const sheet = page.getByRole("dialog");
+  await expect.element(sheet).toBeVisible();
+  const search = list.getByPlaceholder(/^Search/);
+  await search.click();
+  await userEvent.keyboard("frame{Escape}");
+  await expect.element(search).toHaveValue("");
+  await expect.element(sheet).toBeVisible();
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await app.click("bumper");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+  await expect.element(sheet).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(sheet).not.toBeInTheDocument();
 });
 
 it("turns about the middle of the part, and with the keyboard moves by a millimeter", async () => {

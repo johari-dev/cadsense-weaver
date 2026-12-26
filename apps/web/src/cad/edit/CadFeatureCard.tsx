@@ -8,7 +8,12 @@ import type {
   OnshapeVariableTable,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
+import {
+  changeableStudioOf,
+  expressionOf,
+  studioInDocument,
+  uncertainNames,
+} from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
   CircleIcon,
@@ -32,6 +37,7 @@ import { type ReactNode, Suspense, useId, useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -128,8 +134,8 @@ interface CardProps {
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
   readonly selectedId: string | null;
-  /** Features the last send found something wrong with. */
-  readonly problemIds: ReadonlySet<string>;
+  /** What is wrong with a feature in Onshape, null when nothing is known. */
+  readonly problemOf: (featureId: string) => string | null;
   /** The selected feature opens in the list. It stays closed while its sizes are on the model. */
   readonly expanded: boolean;
   readonly onSelect: (featureId: OnshapeFeatureId | null) => void;
@@ -196,6 +202,7 @@ function Features(props: CardProps) {
           size !== undefined &&
           sizesOf(before).sizes.find(({ key }) => key === size.key)?.expression !== size.expression;
         const suppressed = feature.suppressed === true;
+        const problem = props.problemOf(feature.featureId);
         return (
           <li key={feature.featureId}>
             <button
@@ -216,14 +223,19 @@ function Features(props: CardProps) {
                 )}
               />
               <span className="min-w-0 flex-1 truncate">{shownName(feature)}</span>
-              {props.problemIds.has(feature.featureId) ? (
-                <>
-                  <TriangleAlertIcon className="size-3.5 shrink-0 text-destructive-foreground" />
-                  <span className="sr-only">
-                    <T>Has a problem</T>
-                  </span>
-                </>
-              ) : null}
+              {problem === null ? null : (
+                <SharedTooltipTrigger
+                  label={problem}
+                  render={
+                    <span className="shrink-0">
+                      <TriangleAlertIcon className="size-3.5 text-destructive-foreground" />
+                      <span className="sr-only">
+                        <T>Has a problem</T>
+                      </span>
+                    </span>
+                  }
+                />
+              )}
               {suppressed ? <EyeOffIcon className="size-3 shrink-0" /> : null}
               {size === undefined || feature.featureType === "newSketch" ? null : (
                 <span
@@ -321,11 +333,15 @@ const usersText = (gt: ReturnType<typeof useGT>, { usedBy }: CadVariableStudio) 
     : gt`Also available in ${{ names: [first, ...others].join(", ") }} and ${{ name: last }}`;
 };
 
-const isOfOtherDocument = ({ variableStudioReference: studio }: OnshapeVariableTable) =>
+const isOfOtherDocument = (
+  { variableStudioReference: studio }: OnshapeVariableTable,
+  documentId: string | undefined,
+) =>
   typeof studio === "object" &&
   studio !== null &&
   "referenceDocumentId" in studio &&
-  Boolean(studio.referenceDocumentId);
+  Boolean(studio.referenceDocumentId) &&
+  studio.referenceDocumentId !== documentId;
 
 function Variables(props: CardProps) {
   const { draft } = props;
@@ -415,13 +431,22 @@ function Variables(props: CardProps) {
       )}
       {fixed.map((table, index) => {
         const uncertain = uncertainNames(draft, table);
+        const documentId = draft.manifest?.source.documentId;
+        const tab = documentId === undefined ? null : studioInDocument(table, documentId);
+        const name = tab === null ? undefined : draft.manifest?.fixedStudioNames?.[tab];
         return (
           <VariableGroup
             // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
             key={index}
             icon={LockIcon}
-            kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
-            name={gt`Variable Studio`}
+            kind={
+              isOfOtherDocument(table, documentId)
+                ? gt`Other document`
+                : name === undefined
+                  ? undefined
+                  : gt`Variable Studio`
+            }
+            name={name ?? gt`Variable Studio`}
             note={gt`These can only be changed in Onshape.`}
           >
             {table.variables.map((row) => (
