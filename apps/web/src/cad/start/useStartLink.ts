@@ -19,18 +19,19 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "../panel/cadEnvironment";
 
 type LinkTo<Tag extends CadLink["_tag"]> = Extract<CadLink, { readonly _tag: Tag }>;
-type Step =
+type Tab = Omit<LinkTo<"tab">, "_tag">;
+export type StartStep =
   | { readonly _tag: "idle" }
   | { readonly _tag: "reading" }
   /** Goes on by itself once somebody has signed in. */
   | { readonly _tag: "sign-in"; readonly closedEarly: boolean }
   /** It opens, and not quite as the user may think. */
-  | { readonly _tag: "ask"; readonly link: LinkTo<"tab"> }
+  | { readonly _tag: "ask"; readonly tab: Tab }
   | { readonly _tag: "choose"; readonly link: LinkTo<"document"> }
   | { readonly _tag: "saved"; readonly link: LinkTo<"version"> }
   | { readonly _tag: "opening"; readonly name: string | null }
   | { readonly _tag: "failed"; readonly error: unknown };
-const IDLE: Step = { _tag: "idle" };
+const IDLE: StartStep = { _tag: "idle" };
 
 const isSignedOut = Schema.is(OnshapeSignedOutError);
 
@@ -38,7 +39,7 @@ const isSignedOut = Schema.is(OnshapeSignedOutError);
 export function useStartLink(environmentId: EnvironmentId) {
   // Kept until it is open, also when the app is closed in between.
   const [text, setText] = useLocalStorage("weaver:start-link:v1", "", Schema.String);
-  const [step, setStep] = useState<Step>(IDLE);
+  const [step, setStep] = useState<StartStep>(IDLE);
   const quiet = { reportFailure: false };
   const readLink = useAtomCommand(cadEnvironment.readLink, quiet);
   const openLink = useAtomCommand(cadEnvironment.openLink, quiet);
@@ -48,7 +49,7 @@ export function useStartLink(environmentId: EnvironmentId) {
   const wish = useRef<AbortController | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link must not open a chat once the user has left the screen
   useEffect(() => () => wish.current?.abort(), []);
-  const begin = (next: Step) => {
+  const begin = (next: StartStep) => {
     wish.current?.abort();
     const { signal } = (wish.current = new AbortController());
     setStep(next);
@@ -101,11 +102,12 @@ export function useStartLink(environmentId: EnvironmentId) {
       case "version":
         return setStep({ _tag: "saved", link });
       case "tab":
-        return link.isViewOnly || link.hasConfiguration
-          ? setStep({ _tag: "ask", link })
-          : open(link);
+        return choose(link);
     }
   };
+  /** Opens it, or says first what would be different from what the user may expect. */
+  const choose = (tab: Tab) =>
+    tab.isViewOnly || tab.hasConfiguration ? void begin({ _tag: "ask", tab }) : open(tab);
 
   const signIn = async () => {
     const signal = begin({ _tag: "sign-in", closedEarly: false });
@@ -131,6 +133,7 @@ export function useStartLink(environmentId: EnvironmentId) {
       if (status._tag === "signed-out") return void begin({ _tag: "sign-in", closedEarly: false });
       return read(url.trim());
     },
+    choose,
     open,
     signIn,
     switchAccount: async () => {
