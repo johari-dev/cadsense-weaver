@@ -287,6 +287,27 @@ it("S15 brings the chat with the open CAD at the next try, and opens nothing twi
   expect(app.chat()?.cad).toBeDefined();
 });
 
+it("S14 S15 cannot be cancelled on the way to the chat, and Enter tries only that again", async () => {
+  await using app = await openScreen();
+  const { navigate } = app.router;
+  const moved = Promise.withResolvers<void>();
+  app.router.navigate = () => moved.promise;
+  await paste(document.body, LINK);
+  await vi.waitFor(() => expect(app.server.asked).toHaveLength(2));
+  await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
+  await expect.element(button("Cancel")).not.toBeInTheDocument();
+  // Too late for another one.
+  await paste(document.body, `${LINK}/other`);
+  await act(async () => moved.reject(new Error("The page did not load.")));
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(field).toHaveValue(LINK);
+  app.router.navigate = navigate;
+  await userEvent.click(field);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.server.asked).toHaveLength(2);
+});
+
 it("S15 forgets an open CAD when its link is taken away, and asks again", async () => {
   await using app = await openScreen();
   app.server.link = () => ({

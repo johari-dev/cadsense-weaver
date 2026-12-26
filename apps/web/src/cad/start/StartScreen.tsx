@@ -51,7 +51,8 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
   const card = useRef<HTMLDivElement>(null);
   const cardId = useId();
   const { step, text } = link;
-  const isBusy = step._tag === "reading" || step._tag === "opening";
+  const isEntering = step._tag === "entering";
+  const isBusy = isEntering || step._tag === "reading" || step._tag === "opening";
 
   const onPasteAnywhere = useEffectEvent((event: ClipboardEvent) => {
     const { target } = event;
@@ -59,7 +60,7 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
     if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable]"))
       return;
     const pasted = event.clipboardData?.getData("text/plain") ?? "";
-    if (isForUs(pasted)) void link.start(pasted);
+    if (isForUs(pasted) && !isEntering) void link.start(pasted);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a paste with nothing focused goes to the document, outside this tree
   useEffect(() => {
@@ -89,7 +90,7 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
         const dropped = event.dataTransfer.getData("text/uri-list");
         if (!isForUs(dropped)) return;
         event.preventDefault();
-        void link.start(dropped);
+        if (!isEntering) void link.start(dropped);
       }}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -104,7 +105,7 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
               noValidate
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!isBusy) void link.start(text);
+                if (!isBusy) void link.again();
               }}
             >
               <InputGroup size="hero">
@@ -126,7 +127,7 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
                     const pasted = event.clipboardData.getData("text/plain");
                     if (!isForUs(pasted)) return;
                     event.preventDefault();
-                    void link.start(pasted);
+                    if (!isEntering) void link.start(pasted);
                   }}
                 />
                 <InputGroupAddon align="inline-end">
@@ -166,15 +167,18 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
 
 function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const { scratchEnvironmentId, openScratchProject, startScratchThread } = useScratchProject();
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const startPart = useAtomCommand(cadEnvironment.startPart, { reportFailure: false });
   const openNewThread = useNewThreadHandler();
   const chatEnvironmentId = scratchEnvironmentId(environmentId);
   const startChat = async (target: EnvironmentId) => {
-    // First, because a setup that ends in nothing is not complete. Both tell the user what went wrong.
-    if ((await openScratchProject(target)) === null) return;
+    // It tells the user itself what went wrong.
+    const project = await openScratchProject(target);
+    if (project === null) return;
     await completeOnboarding().catch(() => undefined);
-    await startScratchThread(target);
+    await openNewThread(scopeProjectRef(target, project.id), { replace: true }).catch(
+      () => void toastManager.add({ type: "error", title: gt`Could not start without a project` }),
+    );
   };
   const startNewPart = async () => {
     const project = await openScratchProject(environmentId);

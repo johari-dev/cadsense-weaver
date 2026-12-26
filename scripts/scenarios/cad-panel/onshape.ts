@@ -494,12 +494,11 @@ export const start = async (options: {
       }
       if (request.method === "GET" && path === `/documents/${documentId}`) {
         // As Onshape's API description has it. Nobody has recorded one yet.
-        const defaultWorkspace = { id: WID, name: "Main" };
         return answer({
           jsonType: "document",
           id: documentId,
-          name,
-          defaultWorkspace,
+          name: itsRobot === undefined ? name : ROBOT_TAB.name,
+          defaultWorkspace: { id: WID, name: "Main" },
           permission: "OWNER",
         });
       }

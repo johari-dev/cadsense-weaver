@@ -34,21 +34,24 @@ export default function StartLinkCard({ link }: { readonly link: StartLink }) {
       return null;
     case "reading":
     case "opening":
+    case "entering":
       return (
         <div className="flex flex-col items-center gap-3 py-4 text-center text-sm">
           <div role="status">
             <p className="font-medium">
-              {step._tag === "opening" && step.name !== null
+              {step._tag !== "reading" && step.name !== null
                 ? gt`Opening ${{ name: step.name }}`
                 : gt`Opening the link`}
             </p>
-            {step._tag === "opening" && step.isOpen ? null : (
+            {step._tag === "entering" || (step._tag === "opening" && step.isOpen) ? null : (
               <p className="text-muted-foreground">{gt`Weaver is reading it from Onshape.`}</p>
             )}
           </div>
-          <Button size="sm" variant="outline" onClick={link.cancel}>
-            <T>Cancel</T>
-          </Button>
+          {step._tag === "entering" ? null : (
+            <Button size="sm" variant="outline" onClick={link.cancel}>
+              <T>Cancel</T>
+            </Button>
+          )}
         </div>
       );
     case "sign-in": {
@@ -136,16 +139,10 @@ export default function StartLinkCard({ link }: { readonly link: StartLink }) {
       );
     }
     case "failed": {
-      const { error, landing } = step;
+      const { error } = step;
       const reason = isRequestError(error) ? error.reason : null;
       const tryAgain = (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() =>
-            void (landing === undefined ? link.start(link.text) : link.retryLanding(landing))
-          }
-        >
+        <Button size="sm" variant="outline" onClick={() => void link.again()}>
           <RefreshIcon />
           <T>Try again</T>
         </Button>

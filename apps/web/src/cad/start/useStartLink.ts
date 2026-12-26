@@ -38,6 +38,8 @@ export type StartStep =
   | { readonly _tag: "saved"; readonly link: LinkTo<"version"> }
   /** With `isOpen`, only the chat for it is still to come. */
   | { readonly _tag: "opening"; readonly name: string | null; readonly isOpen?: boolean }
+  /** On the way to the chat. It is over in a moment, and nothing can come in between. */
+  | { readonly _tag: "entering"; readonly name: string | null }
   | { readonly _tag: "failed"; readonly error: unknown; readonly landing?: Landing };
 const IDLE: StartStep = { _tag: "idle" };
 /** A CAD that is open on the server, and whose chat is not open yet. */
@@ -108,7 +110,8 @@ export function useStartLink(environmentId: EnvironmentId) {
       await completeOnboarding().catch(() => undefined);
       if (signal.aborted) return;
       useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "cad");
-      // Not afterwards: the field can have another link by then, or this screen is gone.
+      setStep({ _tag: "entering", name });
+      // Not afterwards, because this screen is gone by then.
       setText("");
       await openNewThread(projectRef, { replace: true, cad: { threadId, name } });
     } catch (error) {
@@ -148,6 +151,15 @@ export function useStartLink(environmentId: EnvironmentId) {
     setStep({ _tag: "sign-in", closedEarly: result === "closed" });
   };
 
+  /** Goes on until the CAD is open, or until it needs the user. */
+  const start = async (typed: string) => {
+    setText(typed);
+    const url = typed.trim();
+    if (url === "") return void begin(IDLE);
+    if (status._tag === "signed-out") return void begin({ _tag: "sign-in", closedEarly: false });
+    return status._tag === "signing-in" ? signIn(url) : read(url);
+  };
+
   return {
     text,
     step,
@@ -157,19 +169,15 @@ export function useStartLink(environmentId: EnvironmentId) {
       begin(IDLE);
       setText(next);
     },
-    /** Goes on until the CAD is open, or until it needs the user. */
-    start: async (typed: string) => {
-      setText(typed);
-      const url = typed.trim();
-      if (url === "") return void begin(IDLE);
-      if (status._tag === "signed-out") return void begin({ _tag: "sign-in", closedEarly: false });
-      return status._tag === "signing-in" ? signIn(url) : read(url);
-    },
+    start,
     choose,
     open,
-    /** Only the way into the chat, for a CAD that is open already. */
-    retryLanding: (landing: Landing) =>
-      land(landing, begin({ _tag: "opening", name: landing.name, isOpen: true })),
+    /** The same link again. If its CAD is open already, only the way into the chat. */
+    again: async () => {
+      if (step._tag !== "failed" || step.landing === undefined) return start(text);
+      const { landing } = step;
+      return land(landing, begin({ _tag: "opening", name: landing.name, isOpen: true }));
+    },
     signIn: () => signIn(link.current),
     // After a failure the app is signed out too, and only could not delete what it saved.
     switchAccount: () => signIn(link.current, () => startSlots.signOut().catch(() => undefined)),
