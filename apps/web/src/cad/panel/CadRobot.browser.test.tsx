@@ -1711,6 +1711,30 @@ it("E9 keeps the sizes locked while a merge is asked for, whichever view is open
   await expect.element(radius).toBeVisible();
 });
 
+it("E9 frees the sizes when the send is ready again on another branch, without an answer", async () => {
+  const draft = partOf("4", 499);
+  const { source } = draft.manifest!;
+  const batch = batchOf(
+    { _tag: "ready-to-merge", problems: [] },
+    { plan: { source, draftRevision: 499, operations: CHANGES } },
+  );
+  await using app = await openRobot({ ...withNew([]), draft, batch });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  const radius = page.getByRole("textbox", { name: /^Bore lead-in/ });
+  await expect.element(radius).toBeVisible();
+  const answer = Promise.withResolvers<void>();
+  app.cad.holdMerges(answer.promise);
+  await button("Merge 3 changes").click();
+  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  await expect.element(radius).not.toBeInTheDocument();
+  // Main had moved. The news between the two was for another chat.
+  const checkedBranch = OnshapeMicroversionId.make(id("f"));
+  await act(() => app.cad.set({ batch: { ...batch, checkedBranch } }));
+  await expect.element(radius).toBeVisible();
+  answer.resolve();
+});
+
 it("E5 says once when the draft of a part cannot be read, and reads it on a click", async () => {
   await using app = await openRobot({ ...withNew([]), draft: partOf("4", 497) });
   await app.click("arm p1");

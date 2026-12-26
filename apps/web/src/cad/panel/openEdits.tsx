@@ -118,7 +118,8 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
         if (isLate()) {
           for (const edit of edits.running) edit.isGivenUp = true;
           edits.running.clear();
-          if (!isDone) edits.last = saving = Promise.resolve();
+          // An edit can have begun to save since this round started, so not only when this one is not through.
+          edits.last = saving = Promise.resolve();
         }
         await frame();
       } while (saving !== edits.last && !hasGoneOn && !isLate());

@@ -26,8 +26,12 @@ import { cadEnvironment } from "./cadEnvironment";
 const useAskedMerges = create<Readonly<Record<string, CadBatch | undefined>>>(() => ({}));
 const forgetMerge = (key: string, asked: CadBatch) =>
   useAskedMerges.setState((now) => (now[key] === asked ? { [key]: undefined } : now));
+/** The same send can be ready once more on another branch, because main had moved. */
 const isAsAsked = (asked: CadBatch, now: CadBatch | null) =>
-  now?.batchId === asked.batchId && now.state._tag === asked.state._tag;
+  now?.batchId === asked.batchId &&
+  now.state._tag === asked.state._tag &&
+  now.checkedBranch === asked.checkedBranch &&
+  now.branchWorkspaceId === asked.branchWorkspaceId;
 /** The draft must not change under a merge, whose state comes from the server only later. */
 export const useIsMerging = (threadRef: ScopedThreadRef) => {
   const key = scopedThreadKey(threadRef);
