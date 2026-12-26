@@ -2550,17 +2550,23 @@ describe("a tool on Main while the draft has changes", () => {
     await expect.poll(() => server.features.length).toBe(length + 3);
   });
 
-  it("can answer by Enter after a click, unless the face is taken by then", async () => {
-    await using panel = await openOnMain();
-    const { screen, server, show, viewer } = panel;
-    await viewer.click(side);
+  it("keeps the focus for the answer, and the question only while that would add it", async () => {
+    await using panel = await openWithChat();
+    const { screen, server, viewer } = panel;
+    // Nothing is built yet, also not after the changes below.
+    await screen.rerender(panel.panel({ canBuild: true }));
+    const letThrough = holdSaves(server);
+    await viewer.clickFace([BORE]);
+    await screen.getByRole("button", { name: "Suppress Bore" }).click();
     await screen.getByRole("button", { name: "Add hole" }).click();
     await viewer.click(top);
     await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
-    // The one in the form, which comes before the tool.
+    // The one in the form, which comes before the tool. It waits for the save before it.
     const add = screen.getByRole("button", { name: "Add hole" }).first();
     await add.click();
-    const question = screen.getByText(/^On Main, this will not be in the preview/);
+    await expect.element(add).toHaveAttribute("aria-disabled", "true");
+    letThrough();
+    const question = screen.getByText(/^This computer has not built the newest draft/);
     await expect.element(question).toBeVisible();
     await expect.element(add).toHaveFocus();
     // Another window pushes that face.
@@ -2569,9 +2575,7 @@ describe("a tool on Main while the draft has changes", () => {
       { face: { id: "JXK" }, part: { id: "JHD" }, depth: "3 mm", operation: "ADD" },
     );
     await act(() => server.save("agent", [...server.features, push]));
-    await show({ canBuild: true });
     await expect.element(question).not.toBeInTheDocument();
-    await expect.element(add).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByText(/^Another new feature already uses/)).toBeVisible();
   });
