@@ -700,7 +700,7 @@ export function turnedOut(
   if (isSolid && hasKnottedOutline(oc, solid) && isSlow()) {
     const copy = oc.TopoDS.Solid(solid.Oriented(solid.Orientation()));
     if (oc.BRepLib.OrientClosedSolid(copy))
-      return copy.IsPartner(solid)
+      return copy.IsEqual(solid)
         ? { solid, wasInsideOut: false }
         : { solid: copy, wasInsideOut: true };
   }

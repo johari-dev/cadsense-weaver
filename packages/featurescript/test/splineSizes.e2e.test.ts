@@ -197,6 +197,86 @@ describe("sizes of parts with a spline outline", () => {
     expect(STAR_40.rim * 5 - r.number("wall")).toBeCloseTo(6.970358, 4);
   });
 
+  it("builds a sweep downwards the right way out, with a hole", () => {
+    const profile = Array.from({ length: 21 }, (_, i) => {
+      const angle = (2 * Math.PI * (i % 20)) / 20;
+      const reach = 10 + 1.5 * Math.cos(4 * angle);
+      return `vector(${(reach * Math.cos(angle)).toFixed(9)}, ${(reach * Math.sin(angle)).toFixed(9)}) * millimeter`;
+    });
+    const swept = (z: number) =>
+      run(`const s = newSketchOnPlane(context, id + "s", { "sketchPlane" : XY_PLANE });
+        skFitSpline(s, "outline", { "points" : [${profile.join(", ")}] });
+        skCircle(s, "hole", { "center" : vector(0, 0) * meter, "radius" : 3 * millimeter });
+        skSolve(s);
+        const path = newSketchOnPlane(context, id + "path", { "sketchPlane" : plane(vector(0, 0, 0) * meter, vector(0, -1, 0), vector(1, 0, 0)) });
+        skLineSegment(path, "way", { "start" : vector(0, 0) * millimeter, "end" : vector(0, ${z}) * millimeter });
+        skSolve(path);
+        opSweep(context, id + "e", { "profiles" : qContainsPoint(qSketchRegion(id + "s"), vector(5, 0, 0) * millimeter), "path" : sketchEntityQuery(id + "path", EntityType.EDGE, "way") });
+        ${record("volume", 'evVolume(context, { "entities" : qCreatedBy(id + "e", EntityType.BODY) }) / millimeter^3')}`);
+    for (const z of [100, -100]) {
+      const r = swept(z);
+      expect(r.status, `${z}: ${r.why}`).toBe("OK");
+      expect(r.number("volume"), `${z}`).toBeCloseTo(28911.944142, 4);
+    }
+  });
+
+  it("measures a face past where its surface comes round", () => {
+    // Half a tube wall of radius 10 and height 20 mm: a surface that closes after 4, from 3 to 5.
+    const { oc } = run(star("a", 5));
+    const [h, w] = [Math.SQRT1_2, 0.01];
+    const ring = [
+      [1, 0],
+      [1, 1],
+      [0, 1],
+      [-1, 1],
+      [-1, 0],
+      [-1, -1],
+      [0, -1],
+      [1, -1],
+    ];
+    const poles = new oc.NCollection_Array2_gp_Pnt(1, 8, 1, 2);
+    const weights = new oc.NCollection_Array2_double(1, 8, 1, 2);
+    ring.forEach(([x, y], i) =>
+      [0, 0.02].forEach((z, k) => {
+        poles.SetValue(i + 1, k + 1, new oc.gp_Pnt(x! * w, y! * w, z));
+        weights.SetValue(i + 1, k + 1, i % 2 ? h : 1);
+      }),
+    );
+    const doubles = (list: number[]) => {
+      const array = new oc.NCollection_Array1_double(1, list.length);
+      list.forEach((n, i) => array.SetValue(i + 1, n));
+      return array;
+    };
+    const times = (list: number[]) => {
+      const array = new oc.NCollection_Array1_int(1, list.length);
+      list.forEach((n, i) => array.SetValue(i + 1, n));
+      return array;
+    };
+    const surface = new oc.Geom_BSplineSurface(
+      poles,
+      weights,
+      doubles([0, 1, 2, 3, 4]),
+      doubles([0, 1]),
+      times([2, 2, 2, 2, 2]),
+      times([2, 2]),
+      2,
+      1,
+      true,
+      false,
+    );
+    for (const [from, to] of [
+      [1, 3],
+      [3, 5],
+    ] as const) {
+      const face = new oc.BRepBuilderAPI_MakeFace(surface, from, to, 0, 1, 1e-9).Face();
+      const { size, center } = integrated(oc, face, 2)!;
+      within(size, Math.PI * 0.01 * 0.02);
+      // Its middle is 2/π of the radius out, on the side it's on.
+      expect(center[0]).toBeCloseTo(((from === 1 ? -1 : 1) * 0.02) / Math.PI, 12);
+      expect(center[1]).toBeCloseTo(0, 12);
+    }
+  });
+
   it("measures lofts, cut aslant too", () => {
     const top = star("b", 40)
       .split("opExtrude")[0]!

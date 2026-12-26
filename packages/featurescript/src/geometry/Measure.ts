@@ -345,6 +345,7 @@ function splineSurface(
   scale: number,
 ): (u: number, v: number) => Place {
   const surface = new oc.Geom_BSplineSurface(adaptor.BSpline());
+  const [turnsU, turnsV] = [surface.IsUPeriodic(), surface.IsVPeriodic()];
   surface.SetUNotPeriodic();
   surface.SetVNotPeriodic();
   const [degreeU, degreeV] = [surface.UDegree(), surface.VDegree()];
@@ -384,8 +385,22 @@ function splineSurface(
   surface.delete();
   const alongU = basis(knotsU, degreeU, countU);
   const alongV = basis(knotsV, degreeV, countV);
+  // A face may go on past where a surface that closes comes round, or start before.
+  const within = (
+    t: number,
+    turns: boolean,
+    knots: Float64Array,
+    degree: number,
+    count: number,
+  ) => {
+    const [low, high] = [knots[degree]!, knots[count]!];
+    return turns && (t < low || t > high)
+      ? t - Math.floor((t - low) / (high - low)) * (high - low)
+      : t;
+  };
   return (u, v) => {
-    const [a, b] = [alongU(u), alongV(v)];
+    const a = alongU(within(u, turnsU, knotsU, degreeU, countU));
+    const b = alongV(within(v, turnsV, knotsV, degreeV, countV));
     const [s, su, sv] = [
       [0, 0, 0, 0],
       [0, 0, 0, 0],
