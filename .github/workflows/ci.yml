@@ -333,7 +333,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.test_web != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # The CAD tests draw 3D without a graphics card, which takes most of the job: up to 10 minutes in all.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
