@@ -77,6 +77,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
     const {
       getComposerDraft,
+      getDraftIdByRef,
       getDraftSessionByLogicalProjectKey,
       getDraftSession,
       getDraftThread,
@@ -236,8 +237,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       });
     }
 
-    const draftId = newDraftId();
     const threadId = options?.cad?.threadId ?? newThreadId();
+    // One draft for a thread, also when an earlier try did not get to its page.
+    const draftId =
+      getDraftIdByRef(scopeThreadRef(projectRef.environmentId, threadId)) ?? newDraftId();
     const createdAt = new Date().toISOString();
     return (async () => {
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {

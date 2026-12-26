@@ -281,6 +281,34 @@ it("S15 brings the chat with the open CAD at the next try, and opens nothing twi
   await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
   const opened = app.server.asked.flatMap((one) => ("open" in one ? [one.open.threadId] : []));
   expect(opened).toEqual([app.chat()?.threadId]);
+  // And one chat has it, which knows of its CAD.
+  const drafts = Object.values(useComposerDraftStore.getState().draftThreadsByThreadKey);
+  expect(drafts.filter(({ threadId }) => threadId === opened[0])).toHaveLength(1);
+  expect(app.chat()?.cad).toBeDefined();
+});
+
+it("S15 forgets an open CAD when its link is taken away, and asks again", async () => {
+  await using app = await openScreen();
+  app.server.link = () => ({
+    _tag: "document",
+    name: "Practice robot",
+    isViewOnly: false,
+    tabs: [
+      { url: LINK, name: "Whole robot", kind: "assembly" },
+      { url: `${LINK}/plate`, name: "Side plate", kind: "part-studio" },
+    ],
+  });
+  const { navigate } = app.router;
+  app.router.navigate = () => Promise.reject(new Error("The page did not load."));
+  await paste(document.body, LINK);
+  await page.getByRole("button", { name: /Whole robot/ }).click();
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  app.router.navigate = navigate;
+  await button("Remove the link").click();
+  await paste(document.body, LINK);
+  await page.getByRole("button", { name: /Side plate/ }).click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.server.asked.at(-1)).toMatchObject({ open: { url: `${LINK}/plate` } });
 });
 
 it("S16 S17 goes on with the link that is in the field when somebody has signed in", async () => {

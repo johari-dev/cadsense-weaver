@@ -42,7 +42,9 @@ export default function StartLinkCard({ link }: { readonly link: StartLink }) {
                 ? gt`Opening ${{ name: step.name }}`
                 : gt`Opening the link`}
             </p>
-            <p className="text-muted-foreground">{gt`Weaver is reading it from Onshape.`}</p>
+            {step._tag === "opening" && step.isOpen ? null : (
+              <p className="text-muted-foreground">{gt`Weaver is reading it from Onshape.`}</p>
+            )}
           </div>
           <Button size="sm" variant="outline" onClick={link.cancel}>
             <T>Cancel</T>
@@ -134,10 +136,16 @@ export default function StartLinkCard({ link }: { readonly link: StartLink }) {
       );
     }
     case "failed": {
-      const { error } = step;
+      const { error, landing } = step;
       const reason = isRequestError(error) ? error.reason : null;
       const tryAgain = (
-        <Button size="sm" variant="outline" onClick={() => void link.start(link.text)}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            void (landing === undefined ? link.start(link.text) : link.retryLanding(landing))
+          }
+        >
           <RefreshIcon />
           <T>Try again</T>
         </Button>

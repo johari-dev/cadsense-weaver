@@ -166,31 +166,30 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
 
 function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
+  const { scratchEnvironmentId, openScratchProject, startScratchThread } = useScratchProject();
   const startPart = useAtomCommand(cadEnvironment.startPart, { reportFailure: false });
   const openNewThread = useNewThreadHandler();
   const chatEnvironmentId = scratchEnvironmentId(environmentId);
   const startChat = async (target: EnvironmentId) => {
-    const project = await openScratchProject(target);
-    if (project === null) return;
+    // First, because a setup that ends in nothing is not complete. Both tell the user what went wrong.
+    if ((await openScratchProject(target)) === null) return;
     await completeOnboarding().catch(() => undefined);
-    await openNewThread(scopeProjectRef(target, project.id), { replace: true });
+    await startScratchThread(target);
   };
   const startNewPart = async () => {
     const project = await openScratchProject(environmentId);
     if (project === null) return;
     const threadId = newThreadId();
     const started = await startPart({ environmentId, input: { threadId } });
-    if (started._tag === "Failure") {
-      toastManager.add({ type: "error", title: gt`Could not start a new part.` });
-      return;
-    }
+    const tellFailure = () =>
+      void toastManager.add({ type: "error", title: gt`Could not start a new part.` });
+    if (started._tag === "Failure") return tellFailure();
     useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "cad");
     await completeOnboarding().catch(() => undefined);
     await openNewThread(scopeProjectRef(environmentId, project.id), {
       replace: true,
       cad: { threadId, name: null },
-    });
+    }).catch(tellFailure);
   };
   return (
     <div className="flex flex-wrap justify-center gap-1">
