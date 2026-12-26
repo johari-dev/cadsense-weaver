@@ -111,7 +111,7 @@ export const readUses = Effect.fn("readUses")(function* (input: {
 /**
  * The other Part Studios that have one of these Variable Studios, directly or through another one. Onshape
  * gives some to every Part Studio, so `mayUse` tells who uses it. A version of a tab says nothing about it:
- * Onshape gives every tab a new one with every change.
+ * a change to a Variable Studio gives every tab a new one.
  */
 export const usersOf = (others: Uses, changed: ReadonlyArray<OnshapeElementId>) => {
   const affected = new Set<string>(changed);
@@ -147,22 +147,59 @@ const PLAIN_INPUTS = new Set([
   "BTMParameterString-149",
 ]);
 
+/** Whether nothing in these features is from elsewhere: what a custom feature or another tab uses is out of sight. */
+const holdAllTheyMean = (features: ReadonlyArray<OnshapeFeature>) => {
+  const text = JSON.stringify(features);
+  return (
+    features.every(({ featureType }) => featureType !== "importDerived") &&
+    !/"namespace":"[^"]/.test(text) &&
+    Array.from(text.matchAll(/"btType":"(BTMParameter[^"]*)"/g)).every(([, kind]) =>
+      PLAIN_INPUTS.has(kind!),
+    )
+  );
+};
+const decodeInputs = Schema.decodeUnknownOption(
+  Schema.Array(
+    Schema.StructWithRest(Schema.Struct({ btType: Schema.String, parameterId: Schema.String }), [
+      Schema.Record(Schema.String, Schema.Json),
+    ]),
+  ),
+);
+/** An import whose file stays the same, as something plain. One that follows a tab with the file is left as it is. */
+const asPlain = (feature: OnshapeFeature): OnshapeFeature => {
+  const inputs = Option.getOrNull(decodeInputs(feature.parameters));
+  const isFixed = inputs?.some(
+    ({ parameterId, value }) => parameterId === "dependsOnBlob" && value === false,
+  );
+  return feature.featureType === "importForeign" && inputs !== null && isFixed
+    ? {
+        ...feature,
+        featureType: "fixed import",
+        parameters: inputs.filter(({ btType }) => btType !== FILE_INPUT),
+      }
+    : feature;
+};
+const FILE_INPUT = "BTMParameterForeignId-146";
+/**
+ * Whether a Part Studio with these features has the same shape for as long as its tab has the same version.
+ * Onshape gives the tab a new one with every change to its features, to the names and colors of its parts,
+ * and to the Variable Studios it uses. Nobody has seen yet what it does for a part from another tab.
+ */
+export const standsAlone = (features: ReadonlyArray<OnshapeFeature>) => {
+  const own = features.map(asPlain);
+  return holdAllTheyMean(own) && !/"featureType":"import/.test(JSON.stringify(own));
+};
+
 /**
  * Whether these features may use one of the variables. Only a list that names none of them, and has nothing
- * from elsewhere in it, says no: what a custom feature or another tab uses is out of sight.
+ * from elsewhere in it, says no.
  */
 export const mayUse = (
   features: ReadonlyArray<OnshapeFeature>,
   names: ReadonlyArray<string> | null,
 ) => {
-  const text = JSON.stringify(features);
-  const found = (pattern: RegExp) => Array.from(text.matchAll(pattern), ([, match]) => match!);
-  const mentioned = new Set(found(/#([\p{L}\p{N}_]+)/gu));
-  return (
-    names === null ||
-    names.some((name) => mentioned.has(name)) ||
-    features.some(({ featureType }) => featureType === "importDerived") ||
-    found(/"namespace":"([^"]+)"/g).length > 0 ||
-    found(/"btType":"(BTMParameter[^"]*)"/g).some((kind) => !PLAIN_INPUTS.has(kind))
+  const mentioned = new Set(
+    Array.from(JSON.stringify(features).matchAll(/#([\p{L}\p{N}_]+)/gu), ([, name]) => name!),
   );
+  return names === null || names.some((name) => mentioned.has(name)) || !holdAllTheyMean(features);
 };
