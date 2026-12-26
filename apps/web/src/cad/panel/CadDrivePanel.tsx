@@ -252,12 +252,17 @@ function DrivePath({
   paused,
 }: DriveProps) {
   const gt = useGT();
-  const review = useDriveReview(threadRef, study, paused);
+  const review = useDriveReview(threadRef, study, paused, () => {
+    // A new revision clears the agent check. Keep the shaft the user just edited in view.
+    if (output) onChoose(output);
+  });
   const { groups } = review.proposal;
   const ends = groups.filter(
     (g) =>
       g.kind !== "fixed" &&
-      (g.key === check?.output || !groups.some((other) => other.drive?.from === g.key)),
+      (g.key === chosen ||
+        g.key === check?.output ||
+        !groups.some((other) => other.drive?.from === g.key)),
   );
   const output = ends.find(({ key }) => key === chosen)?.key ?? check?.output ?? ends.at(-1)?.key;
   const [trial, setTrial] = useState<CadDrive.Goal | null>(null);
@@ -404,7 +409,13 @@ function DrivePath({
                     <T>Trial</T>
                   </span>
                 ) : null}
-                <SpeedTrial goal={goal} onTry={setTrial} />
+                <SpeedTrial
+                  goal={goal}
+                  canTry={(speed) =>
+                    calculate(study, { ...path.result.input, goal: { ...goal, speed } }) !== null
+                  }
+                  onTry={setTrial}
+                />
               </div>
               {path.result.ruledOut.length ? (
                 <details>

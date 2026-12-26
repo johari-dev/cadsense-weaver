@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AskAgent } from "./CadBatchCard";
 import { CadConfirm } from "./CadConfirm";
@@ -18,6 +19,7 @@ export function useDriveReview(
   { threadId, environmentId }: ScopedThreadRef,
   study: CadDrive.Study,
   paused: boolean,
+  onSubmit: () => void,
 ) {
   const review = useAtomCommand(cadEnvironment.reviewDrive, { reportFailure: false });
   const [state, setState] = useState<"idle" | "waiting" | "failed">("idle");
@@ -25,6 +27,7 @@ export function useDriveReview(
   const disabled = paused || state === "waiting";
   const submit = async (change: Change) => {
     if (disabled) return;
+    onSubmit();
     setState("waiting");
     const result = await review({
       environmentId,
@@ -315,20 +318,30 @@ export function DriveFooter({
 
 export function SpeedTrial({
   goal,
+  canTry,
   onTry,
 }: {
   readonly goal: CadDrive.Goal;
+  readonly canTry: (speed: number) => boolean;
   readonly onTry: (goal: CadDrive.Goal) => void;
 }) {
   const gt = useGT();
   const [text, setText] = useState<string | null>(null);
-  const speed = text && /^\s*\d+(?:[.,]\d+)?\s*$/.test(text) ? Number(text.replace(",", ".")) : 0;
-  const valid = speed > 0 && Number.isFinite(speed);
+  // Only the displayed locale's decimal mark is valid. Never read a thousands separator as a decimal.
+  const format = new Intl.NumberFormat(useFormattingLocale(), {
+    useGrouping: false,
+    maximumSignificantDigits: 21,
+  });
+  const decimal = format.formatToParts(1.5).find((part) => part.type === "decimal")?.value ?? ".";
+  const parts = text?.trim().split(decimal);
+  const speed =
+    parts && parts.length <= 2 && parts.every((s) => /^\d+$/.test(s)) ? Number(parts.join(".")) : 0;
+  const valid = speed > 0 && Number.isFinite(speed) && canTry(speed);
   return text === null ? (
     <SharedTooltipTrigger
       label={gt`Try a speed here without changing the saved drive.`}
       render={
-        <Button variant="outline" size="xs" onClick={() => setText(String(goal.speed))}>
+        <Button variant="outline" size="xs" onClick={() => setText(format.format(goal.speed))}>
           <SlidersHorizontalIcon aria-hidden />
           <T>Edit goal</T>
         </Button>
@@ -349,6 +362,7 @@ export function SpeedTrial({
       }}
     >
       <input
+        autoFocus
         aria-label={gt`Goal`}
         inputMode="decimal"
         value={text}

@@ -3778,15 +3778,17 @@ it("edits a belt without accepting the path, then asks about the whole current s
     kind: "shaft",
     pieces: ["arm p1"],
     source: sourceOfDrive,
+    drive: { from: "roller", kind: "crossed_belt", source: sourceOfDrive },
   };
   const original = driveStudy.proposal!;
-  const proposal = { ...original, groups: [other, ...original.groups] };
+  const proposal = { ...original, groups: [...original.groups, other] };
   const study = {
     ...driveStudy,
     proposal,
     review: { ...driveStudy.review, removed: ["old shaft"] },
   };
-  await using app = await openRobot({ ...withNew([]), drive: { study, check: null } }, 420);
+  const check = { revision: study.revision, output: "roller" };
+  await using app = await openRobot({ ...withNew([]), drive: { study, check } }, 420);
   await button("Drive check").click();
   const drive = page.getByRole("region", { name: "Drive" });
   await drive.getByRole("button", { name: "Open", exact: true }).click();
@@ -3795,8 +3797,9 @@ it("edits a belt without accepting the path, then asks about the whole current s
   expect(first.revision).toBe("before");
   if (first.change.action !== "propose") throw new Error("A correction must propose, never accept");
   const corrected = first.change.proposal;
-  expect(corrected.groups.slice(0, 2)).toEqual(proposal.groups.slice(0, 2));
-  expect(corrected.groups.at(-1)?.drive).toMatchObject({
+  expect(corrected.groups[0]).toEqual(proposal.groups[0]);
+  expect(corrected.groups[2]).toEqual(other);
+  expect(corrected.groups[1]?.drive).toMatchObject({
     kind: "open_belt",
     teeth: { driver: 30, driven: 24 },
     source: { kind: "assumption" },
@@ -3804,6 +3807,7 @@ it("edits a belt without accepting the path, then asks about the whole current s
   expect(corrected.omissions).toEqual(proposal.omissions);
   const next = { ...study, revision: "corrected", proposal: corrected };
   await act(() => app.cad.set({ drive: { study: next, check: null } }));
+  await expect.element(drive.getByRole("combobox")).toHaveValue("roller");
   await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/reversed/));
   await button("Looks right").click();
   const dialog = page.getByRole("alertdialog");
@@ -3871,12 +3875,17 @@ it("tries a different speed without saving or changing the agent's target", asyn
   const drive = page.getByRole("region", { name: "Drive" });
   await button("Edit goal").click();
   const field = drive.getByRole("textbox", { name: "Goal" });
-  await field.fill("0");
-  await expect.element(button("Try speed")).toBeDisabled();
-  await field.fill("6000");
+  for (const invalid of ["0", "6,000", "0." + "0".repeat(323) + "5"]) {
+    await field.fill(invalid);
+    await expect.element(button("Try speed")).toBeDisabled();
+  }
+  await field.fill("6000.5");
   await button("Try speed").click();
-  await vi.waitFor(() => expect(drive.element().textContent).toContain("6,000 rpm"));
+  await vi.waitFor(() => expect(drive.element().textContent).toContain("6,000.5 rpm"));
   expect(drive.element().textContent).not.toContain("Out of reach");
+  await button("Edit goal").click();
+  await expect.element(field).toHaveFocus();
+  await expect.element(field).toHaveValue("6000.5");
   expect(app.cad.reviews).toHaveLength(0);
   expect(app.cad.now().drive?.check).toEqual(check);
   await button("Close drive check").click();
