@@ -27,6 +27,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { BoughtPartCard } from "./CadBoughtPart";
 import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
+import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import { isOfOtherPart, mayHaveLanded } from "./cadStage";
@@ -93,7 +94,7 @@ export function CadRobot(props: {
   }
   const { assembly, revision } = pieces.data;
   return (
-    <CadModelArea>
+    <CadModelArea another={<CadOpenAnother threadRef={threadRef} />}>
       <cadPanelSlots.Robot
         threadRef={threadRef}
         visible={props.visible}

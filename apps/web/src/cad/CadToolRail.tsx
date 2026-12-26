@@ -61,10 +61,13 @@ export function HeaderButton(props: {
 export function CadModelArea({
   children,
   back,
+  another,
   comparing,
 }: {
   readonly children: ReactNode;
   readonly back?: ReactNode;
+  /** The way to another CAD. */
+  readonly another?: ReactNode;
   readonly comparing?: boolean;
 }) {
   const [start, setStart] = useState<HTMLDivElement | null>(null);
@@ -76,6 +79,7 @@ export function CadModelArea({
         {/* Holding a milestone can hide every button. Keep their row in place. */}
         <div ref={setStart} className="flex min-h-7 items-center gap-0.5 pointer-coarse:min-h-11">
           {back}
+          {another}
         </div>
         <div
           ref={setSource}
