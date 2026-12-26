@@ -1779,7 +1779,7 @@ export const OPERATION_BUILTINS = {
           chainedWire(
             call,
             oc,
-            edges.map((edge) => edge.shape),
+            edges.map((edge) => model.oriented(edge)),
             "LOFT_PROFILE_FAILED",
           ),
         );
@@ -1869,9 +1869,11 @@ export const OPERATION_BUILTINS = {
       );
     const [startGap, endGap] = [gap(along.FirstParameter()), gap(along.LastParameter())];
     // As far from both ends, it goes the path's own way, which only a drawn one is known to have.
-    const [firstEdge] = path as [Entity];
-    const isTie = Math.abs(endGap - startGap) <= 1e-9 && !model.knowsWay(firstEdge);
-    const backward = isTie ? model.isTurned(firstEdge.id) : endGap < startGap - 1e-9;
+    const unknown = path.find((edge) => !model.knowsWay(edge));
+    const isTie = Math.abs(endGap - startGap) <= 1e-9;
+    const backward = isTie
+      ? unknown !== undefined && model.isTurned(unknown.id)
+      : endGap < startGap;
     const spine = backward ? oc.TopoDS.Wire(chained.Reversed()) : chained;
     // Sweeping only one way from a profile partway along the path needs the path cut there.
     if (
@@ -1932,7 +1934,8 @@ export const OPERATION_BUILTINS = {
                   chainedWire(
                     call,
                     oc,
-                    profileEdges.map((edge) => edge.shape),
+                    // Which side of the sheet is its front goes by them.
+                    profileEdges.map((edge) => model.oriented(edge)),
                     "SWEEP_PROFILE_FAILED",
                   ),
                   "SHEET",

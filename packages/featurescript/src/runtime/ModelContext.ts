@@ -21,6 +21,8 @@ export interface ContextState {
   readonly patternInstances: readonly PatternInstance[];
   /** Curves by themselves whose way isn't known, as they were made of a part's edges. */
   readonly unknownWays: ReadonlySet<string>;
+  /** Operations, by `keyOf` their id, whose definition hangs on the way of an edge. */
+  readonly unsureOperations: ReadonlySet<string>;
   /** The ids of everything that was moved after it was made. */
   readonly moved: ReadonlySet<string>;
   /** Each solved sketch's plane, and the shapes of what it drew. */
@@ -159,6 +161,7 @@ export class ModelContext {
     operations: new Map(),
     patternInstances: [],
     unknownWays: new Set(),
+    unsureOperations: new Set(),
     moved: new Set(),
     sketches: [],
   };
@@ -304,6 +307,21 @@ export class ModelContext {
   /** The record of operation `id`, or undefined when it hasn't run. */
   operation(id: readonly string[]): OperationRecord | undefined {
     return this.state.operations.get(keyOf(id));
+  }
+  /** All operations that ran, by `keyOf` their id. */
+  get operations(): ReadonlyMap<string, OperationRecord> {
+    return this.state.operations;
+  }
+  /** Whether an operation got something that hangs on the way of an edge, like a full turn's axis. */
+  isUnsureOperation(id: readonly string[]): boolean {
+    return this.state.unsureOperations.has(keyOf(id));
+  }
+  noteUnsureOperations(keys: readonly string[]) {
+    if (keys.length)
+      this.state = {
+        ...this.state,
+        unsureOperations: new Set([...this.state.unsureOperations, ...keys]),
+      };
   }
   /** Notes that `bodies` and all they have are moved, by a pattern's instance too. */
   noteMoved(bodies: readonly Entity[]) {

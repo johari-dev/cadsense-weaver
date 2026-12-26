@@ -73,6 +73,7 @@ function givenDirection(
 ): Vec3 | null {
   // A pattern instance is moved after it's made, so what it was given isn't where it points.
   if (model.isPatternInstance(origin.operation)) return null;
+  if (model.isUnsureOperation(origin.operation)) return null;
   const record = model.operation(origin.operation);
   if (record?.builtin !== builtin) return null;
   const definition = untag(record.definition);

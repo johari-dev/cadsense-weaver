@@ -3,7 +3,7 @@ import { flatNormal, type Entity, type Frame } from "../geometry/Model.ts";
 import { surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import type { ModelContext } from "./ModelContext.ts";
-import { equals, FsMap, untag, type FsValue } from "./Value.ts";
+import { equals, FsMap, FsTagged, untag, type FsValue } from "./Value.ts";
 
 /**
  * Which way Onshape runs an edge of a part isn't known here. A feature that asked is run again with
@@ -44,6 +44,9 @@ function samples(ids: readonly string[]): string[][] {
 const SAME = 1e-7;
 /** Whether two values are the same, but for the last digits. What reads one could make much of less. */
 function sameValue(one: FsValue, other: FsValue): boolean {
+  // A vector isn't a plain array, though it holds the same.
+  if (one instanceof FsTagged !== other instanceof FsTagged) return false;
+  if (one instanceof FsTagged && other instanceof FsTagged && one.tag !== other.tag) return false;
   const [a, b] = [untag(one), untag(other)];
   if (typeof a === "number" && typeof b === "number")
     return a === b || Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a));
@@ -111,6 +114,8 @@ interface Same {
   readonly turned: readonly string[];
   /** Mate connectors, body and point, that pointed another way, and how. */
   readonly frames: ReadonlyMap<string, Pick<Frame, "xAxis" | "zAxis">>;
+  /** Operations that were given something else, by their key, like a full turn's axis. */
+  readonly operations: readonly string[];
   /** Which attributes of an entity had another value. */
   readonly notes: ReadonlyMap<string, readonly number[]>;
 }
@@ -128,6 +133,11 @@ export function sameResult(
 ): Same | null {
   if (!sameValue(one.variables(), other.variables())) return null;
   if (!sameValue(one.queryVariables(), other.queryVariables())) return null;
+  const operations = [...one.operations].flatMap(([key, { definition }]) =>
+    before.operations.has(key) || sameValue(definition, other.operations.get(key)?.definition)
+      ? []
+      : [key],
+  );
   const known = before.geometry.entities;
   /** What a later pick could tell it by: a thing that was there by its id, a new one by its makers. */
   const nameOf = (model: ModelContext, { id, type, bodyType, construction, ...entity }: Entity) =>
@@ -180,7 +190,7 @@ export function sameResult(
       if (p!.some((c, i) => Math.abs(c - q![i]!) > SAME)) turned.push(entity.id);
     }
   }
-  return { turned, frames, notes };
+  return { turned, frames, notes, operations };
 }
 
 /** Whether two entities have attributes of the same names, and the same properties like a color. */

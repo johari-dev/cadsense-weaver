@@ -21,6 +21,7 @@ import {
   type Shape,
 } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
+import type { ModelContext } from "../runtime/ModelContext.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
 import { cutEach } from "./cuts.ts";
@@ -467,7 +468,13 @@ function buildTool(
  * Distance along `axis` to an up-to entity: where it crosses a planar face or a mate connector's XY
  * plane, or a vertex's plane square to the axis (as std's own up-to depth does).
  */
-function endBoundDistance(call: BuiltinCall, oc: Oc, entity: Entity | undefined, axis: Axis) {
+function endBoundDistance(
+  call: BuiltinCall,
+  oc: Oc,
+  model: ModelContext,
+  entity: Entity | undefined,
+  axis: Axis,
+) {
   if (!entity) return null;
   const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const crossing = (origin: Vec3, normal: Vec3) => {
@@ -477,7 +484,8 @@ function endBoundDistance(call: BuiltinCall, oc: Oc, entity: Entity | undefined,
       dot(normal, [0, 1, 2].map((k) => origin[k]! - axis.origin[k]!) as unknown as Vec3) / across
     );
   };
-  if (entity.frame) return crossing(entity.frame.origin, entity.frame.zAxis);
+  const frame = model.frameOf(entity);
+  if (frame) return crossing(frame.origin, frame.zAxis);
   if (entity.type === "FACE") {
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(entity.shape), true);
     if (surfaceKind(surface) !== "Plane")
@@ -638,7 +646,7 @@ export const HOLE_BUILTINS = {
       const placement = place(
         call,
         profiles,
-        rootFinder(hits, () => endBoundDistance(call, oc, endBound, axis)),
+        rootFinder(hits, () => endBoundDistance(call, oc, model, endBound, axis)),
       );
       const naming = { operation: idOf(id), identity: identities[i] ?? null };
       const tool = placement.ok ? buildTool(oc, axis, placement.placed, faceNames, naming) : null;

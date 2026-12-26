@@ -25,6 +25,7 @@ import {
   topologyNamesOf,
   type Entity,
   type EntityType,
+  type Frame,
   type GeometryState,
 } from "./Model.ts";
 import {
@@ -64,6 +65,8 @@ export interface QueryEnv {
   readonly picked?: ((pick: string, found: boolean, key?: string) => void) | undefined;
   /** An edge's shape, running the way to take it (see `ModelContext.oriented`). */
   readonly oriented?: (edge: Entity, inPick: boolean) => Shape;
+  /** A mate connector's axes, the way to take them (see `ModelContext.frameOf`). */
+  readonly frameOf?: (connector: Entity) => Frame | undefined;
   /**
    * The replayed pick being evaluated. Every member of a union in it, and everything it names by a
    * feature's id, must find something too.
@@ -2527,7 +2530,10 @@ function axisOf(
   entity: Entity,
 ): { origin: readonly number[]; direction: readonly number[] } | null {
   const { oc } = env;
-  if (entity.frame) return { origin: entity.frame.origin, direction: entity.frame.zAxis };
+  if (entity.frame) {
+    const frame = env.frameOf?.(entity) ?? entity.frame;
+    return { origin: frame.origin, direction: frame.zAxis };
+  }
   if (entity.type === "EDGE") {
     const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
     const kind = curveKind(curve);

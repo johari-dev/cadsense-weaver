@@ -379,6 +379,8 @@ export class FeatureScriptRuntime {
       throw new FsFault("unsupported-builtin", UNKNOWN_WAY, []);
     };
     const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
+    // Taken the other way round, it may ask about others, which then have to be tried as well.
+    const asked = new Map(model.waysAsked);
     /** What it comes to with some of them turned round; null when that's something else. */
     const comesTo = (turned: ReadonlySet<string>) => {
       const again = forked(start);
@@ -386,6 +388,8 @@ export class FeatureScriptRuntime {
       other.turned = turned;
       try {
         run(again);
+        for (const [one, inPick] of other.waysAsked)
+          asked.set(one, inPick || asked.get(one) === true);
         return outcome(other) === outcome(model)
           ? sameResult(model.oc!, modelOf(start), model, other)
           : null;
@@ -397,12 +401,19 @@ export class FeatureScriptRuntime {
         this.interpreter.notices.length = noticesEnd;
       }
     };
-    const turned = turnings(model.waysAsked);
-    for (const some of turned ?? []) {
-      const same = comesTo(some);
+    const tried = new Set<string>();
+    const nameOf = (turned: ReadonlySet<string>) => [...turned].toSorted().join();
+    for (;;) {
+      const sets = turnings(asked);
+      if (!sets) return stop();
+      const next = sets.find((turned) => !tried.has(nameOf(turned)));
+      if (!next) break;
+      tried.add(nameOf(next));
+      const same = comesTo(next);
       // A connector may have two ways to point, but no more.
-      if (!same || (same.frames.size && turned!.length > 1)) return stop();
+      if (!same || (same.frames.size && asked.size > 1)) return stop();
       model.noteUnknownWays(same.turned);
+      model.noteUnsureOperations(same.operations);
       model.geometry = updateEntities(model.geometry, [...same.frames.keys()], (entity) => ({
         ...entity,
         frame: { ...entity.frame!, other: same.frames.get(entity.id)! },
@@ -414,7 +425,6 @@ export class FeatureScriptRuntime {
         ),
       }));
     }
-    if (!turned) stop();
   }
 
   /**

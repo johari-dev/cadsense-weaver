@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { xyz } from "../src/geometry/occt.ts";
-import type { FeatureJson } from "../src/replay/FeatureList.ts";
+import { functionName, type FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import { amount, choice, circle, feature, flag, line, regionsOf, written } from "./featureJson.ts";
 
@@ -211,6 +211,61 @@ describe("a feature that goes by a part's edge", () => {
         `qNthElement(qSubtraction(qUnion([${corner(60, 0)}, ${corner(0, 40)}]), qIntersection([qEdgeVertex(${edge}, true), qEdgeVertex(${at(made("Wedge", "EDGE"), 30, 0, 6)}, false)])), 0)`,
       ),
     ],
+    "a corner told by an edge that only one way leads to": [
+      connector(
+        "POINT",
+        `qNthElement(qSubtraction(qUnion([${corner(60, 0)}, ${corner(0, 40)}]), qEdgeVertex(qParallelEdges(qAdjacent(qEdgeVertex(${edge}, true), AdjacencyType.VERTEX, EntityType.EDGE), vector(0, 0, 1)), false)), 0)`,
+      ),
+    ],
+    "a pattern around the rim of a full turn about it": [
+      sketch("Disc_sketch", [
+        line("a", [0, 0], [20, 0]),
+        line("b", [20, 0], [20, 10]),
+        line("c", [20, 10], [0, 10]),
+        line("d", [0, 10], [0, 0]),
+      ]),
+      feature("Disc", "revolve", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        regionsOf("Disc_sketch"),
+        written("axis", at(made("Wedge", "EDGE"), 30, 0, 0)),
+        flag("fullRevolve", true),
+        flag("defaultScope", false),
+      ]),
+      row(at(made("Disc", "EDGE"), 0, 10, 0)),
+    ],
+    "a hole down to a connector that leans on it": [
+      ...square,
+      sketch("Site", [point("location", 2, 1)]),
+      connector(
+        "MID_POINT",
+        at(made("Wedge", "EDGE"), 0, 0, 3),
+        flag("transform", true),
+        choice("rotationType", "RotationType", "ABOUT_X"),
+        amount("rotation", "45 deg"),
+      ),
+      feature("Bore", "hole", [
+        choice("style", "HoleStyle", "SIMPLE"),
+        choice("endStyle", "HoleEndStyle", "UP_TO_ENTITY"),
+        choice("startStyle", "HoleStartStyle", "SKETCH"),
+        flag("oppositeDirection", true),
+        amount("holeDiameter", "2 mm"),
+        written("locations", 'sketchEntityQuery(makeId("Site"), EntityType.VERTEX, "location")'),
+        written("scope", made("Box", "BODY")),
+        written("endBoundEntity", mate),
+        flag("offset", false),
+        choice("tipAngleStyle", "TipAngleStyle", "FLAT"),
+        amount("holeDepthComputed", "3 mm"),
+      ]),
+    ],
+    "a surface swept from it": [
+      feature("Sheet", "sweep", [
+        choice("bodyType", "ExtendedToolBodyType", "SURFACE"),
+        choice("surfaceOperationType", "NewSurfaceOperationType", "NEW"),
+        written("surfaceProfiles", at(made("Wedge", "EDGE"), 30, 0, 0)),
+        written("path", at(made("Wedge", "EDGE"), 0, 0, 3)),
+      ]),
+    ],
     "a remembered corner": [
       feature("Corner", "queryVariable", [
         text("name", "corner"),
@@ -328,6 +383,42 @@ describe("a feature that goes by a part's edge", () => {
     // Nothing of it stays.
     const last = features.at(-1)!.featureId;
     expect([...run.geometry!.entities.values()].filter((e) => e.createdBy[0] === last)).toEqual([]);
+  });
+
+  it("stops a feature of one's own the same way", () => {
+    const { source, features } = runtime.readFeatureList({ features: [...wedge, ...rod] });
+    const own = {
+      byPlane: `const plane = evPlanarEdge(context, { "edge" : ${rim} });
+        opPoint(context, id + "Point", { "point" : plane.origin + plane.normal * 10 * millimeter });`,
+      // A plain array and a vector with the same numbers.
+      byType: `const start = evVertexPoint(context, { "vertex" : qEdgeVertex(${edge}, true) });
+        setVariable(context, "value", start[0] > 30 * millimeter ? vector(1, 2, 3) : [1, 2, 3]);`,
+      byMiddle: `const middle = evEdgeTangentLine(context, { "edge" : ${edge}, "parameter" : 0.5 });
+        opPoint(context, id + "Point", { "point" : middle.origin });`,
+    };
+    const module = runtime.load(
+      "ways/own.fs",
+      source +
+        "\n" +
+        Object.entries(own)
+          .map(
+            ([name, body]) =>
+              `export const ${name} = function(context is Context, id is Id) { ${body}\n};`,
+          )
+          .join("\n"),
+    );
+    for (const name of Object.keys(own)) {
+      const run = runtime.runFeatures([
+        ...features.map(({ featureId }) => ({
+          module,
+          feature: functionName(featureId),
+          id: featureId,
+        })),
+        { module, feature: name, id: "Own" },
+      ]);
+      const why = run.features.at(-1)!.fault?.message ?? "";
+      expect(why, name).toMatch(name === "byMiddle" ? /^$/ : /^Which way Onshape takes/);
+    }
   });
 
   it("builds what is the same either way", () => {
