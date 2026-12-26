@@ -2455,22 +2455,64 @@ describe("a tool on Main while the draft has changes", () => {
     ["Extrude a face", "Depth"],
   ])("asks for '%s' also right after a change that is not here yet", async (name, size) => {
     await using panel = await openOnMain();
-    const { screen, server, show, viewer } = panel;
+    const { now, screen, server, show, viewer } = panel;
+    // Undo leaves the draft with one change of two.
+    await act(() => server.save("user", change(server.features, BORE, "holeDiameterV3", "7 mm")));
+    const built = { ...now, draftRevision: 3 };
+    await show({ built, now: built });
     await viewer.click(side);
     await screen.getByRole("button", { name }).click();
     await viewer.click(top);
     await screen.getByRole("textbox", { name: size }).fill("5 mm");
     server.late = true;
     await screen.getByRole("button", { name: /^Undo/ }).click();
-    await expect.poll(() => server.revision).toBe(3);
+    await expect.poll(() => server.revision).toBe(4);
     const count = server.features.length;
-    await show({ canBuild: true, newestRevision: 3 });
+    await show({ built, now: built, canBuild: true, newestRevision: 4 });
     await screen.getByRole("textbox", { name: size }).click();
     await userEvent.keyboard("{Enter}");
     await expect
       .element(screen.getByText(/^This computer has not built the newest draft/))
       .toBeVisible();
     expect(server.features).toHaveLength(count);
+  });
+
+  it("asks although the draft on screen still has a push that was just undone", async () => {
+    await using panel = await openWithChat();
+    const { screen, server, viewer } = panel;
+    const built = {
+      ...rebuiltHere(server),
+      stop: null,
+      syncedFaces: [{ faceId: "JXK", face, part }],
+    };
+    await screen.rerender(panel.panel({ built, canBuild: true }));
+    const start = async (name: string, size: string) => {
+      await screen.getByRole("button", { name }).click();
+      await viewer.click(top);
+      await screen.getByRole("textbox", { name: size }).fill("5 mm");
+      await userEvent.keyboard("{Enter}");
+    };
+    await start("Extrude a face", "Depth");
+    await expect.poll(() => server.revision).toBe(2);
+    await start("Add hole", "Diameter");
+    await expect.element(screen.getByText(/^Another new feature already uses/)).toBeVisible();
+    server.late = true;
+    await screen.getByRole("button", { name: /^Undo/ }).click();
+    await expect.poll(() => server.revision).toBe(3);
+    // The list of features is open since the push, and in front of the form.
+    (screen.getByRole("textbox", { name: "Diameter" }).element() as HTMLInputElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const question = screen.getByText(/^This computer has not built the newest draft/);
+    await expect.element(question).toBeVisible();
+    expect(server.features).toEqual(bracket);
+    // It stays when the draft is here, until the part is built.
+    await act(() => server.deliver("draft", "history"));
+    await expect.element(question).toBeVisible();
+    await screen.rerender(panel.panel({ built: { ...built, draftRevision: 3 }, canBuild: true }));
+    await expect.element(question).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBe(bracket.length + 2);
+    expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
   });
 
   it("holds the shape it went to only once that is there", async () => {
