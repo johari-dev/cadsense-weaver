@@ -106,11 +106,10 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
         .pipe(Effect.mapError(toFailure))).draft
     : draft;
   const builds = yield* CadLocalRebuilds.CadLocalRebuilds;
-  const measure = (candidate: CadDraft) =>
-    builds.measureOption(threadId, candidate).pipe(Effect.mapError(toFailure));
-  const base = yield* measure(draft);
+  const measure = yield* builds.measureOption(threadId, draft).pipe(Effect.mapError(toFailure));
+  const base = yield* measure(draft).pipe(Effect.mapError(toFailure));
   if ("problem" in base)
-    return yield* invalid(`The starting part could not be built. ${base.problem}`);
+    return yield* invalid(`Options need a complete starting part. ${base.problem}`);
   const shapes = new Set([base.shape]);
   const proposals: Proposal[] = [];
   for (const { name, tradeoff, edits } of options) {
@@ -137,7 +136,7 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
       problems.push(`${name}: ${issue.feature}. ${issue.problem} ${issue.fix}`);
       continue;
     }
-    const built = yield* measure(candidate);
+    const built = yield* measure(candidate).pipe(Effect.mapError(toFailure));
     if ("problem" in built || shapes.has(built.shape)) {
       problems.push(`${name}: ${"problem" in built ? built.problem : "No distinct shape."}`);
       continue;

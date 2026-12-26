@@ -61,12 +61,17 @@ export class CadLocalRebuilds extends Context.Service<
     readonly watch: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
     /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
     readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
-    /** Try a single-part design without replacing the live or displayed model. */
+    /** Compare the base once for a set, then measure each candidate without replacing the displayed model. */
     readonly measureOption: (
       threadId: ThreadId,
       draft: CadDraft,
     ) => Effect.Effect<
-      { readonly problem: string } | { readonly volumeMm3: number; readonly shape: string },
+      (
+        candidate: CadDraft,
+      ) => Effect.Effect<
+        { readonly problem: string } | { readonly volumeMm3: number; readonly shape: string },
+        CadLocalError
+      >,
       CadLocalError
     >;
     /** Of the draft that going back to it would give. Ending the call ends the rebuild. */
@@ -680,16 +685,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     );
 
-  const measureOption: CadLocalRebuilds["Service"]["measureOption"] = Effect.fn(
-    "CadLocalRebuilds.measureOption",
-  )(
-    function* (threadId, draft) {
+  const measure = Effect.fn("CadLocalRebuilds.measure")(
+    function* (threadId: ThreadId, base: Base, draft: CadDraft) {
       const dir = yield* fs.makeTempDirectoryScoped();
       const modelPath = path.join(dir, "option.cadm");
-      // Apply the same comparison, variable values and sketch references as the preview.
-      const entry = yield* entryOf(threadId);
-      const shapes = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
-      const base = yield* baseOf(threadId, entry, draft, shapes);
       yield* judgeBase(threadId, modelPath, base);
       if (base.comparison?.result !== "same") return { problem: withoutShape(base, null).message };
       const { threadId: _, ...request } = toBuild(threadId, modelPath, base.request, draft);
@@ -705,7 +704,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const failed = built.features.find(
         (one) => one.status === "ERROR" || one.status === "NOT_BUILT",
       );
-      if (failed) return { problem: failed.message ?? "A feature failed to build." };
+      if (failed) {
+        const feature = draft.workingFeatures.find((one) => one.featureId === failed.featureId);
+        const name = feature ? shownName(feature) : failed.featureId;
+        return { problem: `${name} failed. ${failed.message ?? "Fix this feature first."}` };
+      }
       if (!built.modelId || built.volumeMm3 === undefined)
         return { problem: "Expected one solid part." };
       // Ignore names, colors and feature ids in the header. Renaming is not a new shape.
@@ -721,6 +724,16 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       PlatformError: () => Effect.fail(new CadRequestError({ reason: "storage-failed" })),
     }),
   );
+
+  // The panel may be closed, with no live rebuild to remember the comparison for us.
+  const measureOption: CadLocalRebuilds["Service"]["measureOption"] = Effect.fn(
+    "CadLocalRebuilds.measureOption",
+  )(function* (threadId, draft) {
+    const entry = yield* entryOf(threadId);
+    const shapes = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
+    const base = yield* baseOf(threadId, entry, draft, shapes);
+    return (candidate: CadDraft) => measure(threadId, base, candidate);
+  });
 
   const notCompared = (
     reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
