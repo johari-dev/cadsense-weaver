@@ -5,6 +5,8 @@ export type BezierSpan = readonly Vec2[];
 
 /** Pieces nearer than this, in meters, count as touching. */
 const TOUCH = 1e-9;
+/** Points nearer than this are one, given with a rounding error. */
+const ROUNDING = 1e-12;
 /** Looks at one pair of pieces, and at all, before those that run along each other count as touching. */
 const PATIENCE = 20_000;
 const PATIENCE_IN_ALL = 2_000_000;
@@ -74,22 +76,28 @@ function keepsOn(...spans: readonly BezierSpan[]): boolean {
  * until something comes between them, so what isn't found apart isn't.
  */
 export function crossesItself(spans: readonly BezierSpan[]): boolean {
-  const pieces: { readonly span: BezierSpan; readonly box: Box }[] = [];
+  const parts: BezierSpan[] = [];
   /** Whether it turns right back within less than `TOUCH`. */
   let hasCusp = false;
   const straighten = (span: BezierSpan) => {
-    const box = boxOf(span);
-    const size = sizeOf(box);
-    if (size === 0) return;
-    if (size <= TOUCH) hasCusp = true;
-    else if (keepsOn(span)) pieces.push({ span, box });
+    const size = sizeOf(boxOf(span));
+    // Such as what a trim leaves before a knot it's meant to be at.
+    if (size <= ROUNDING) return;
+    if (keepsOn(span)) parts.push(span);
+    else if (size <= TOUCH) hasCusp = true;
     else split(span).forEach(straighten);
   };
   spans.forEach(straighten);
   if (hasCusp) return true;
-  const [start, end] = [pieces[0]?.span[0], pieces.at(-1)?.span.at(-1)];
-  if (!start || !end) return false;
-  const isLoop = Math.hypot(end[0] - start[0], end[1] - start[1]) <= TOUCH;
+  const isOne = (p: Vec2 | undefined, q: Vec2 | undefined) =>
+    p !== undefined && q !== undefined && Math.hypot(p[0] - q[0], p[1] - q[1]) <= ROUNDING;
+  const isLoop = isOne(parts[0]?.[0], parts.at(-1)?.at(-1));
+  // Pieces that follow each other share their point to the last digit, which `keepsOn` goes by.
+  const pieces = parts.map((part, i) => {
+    const before = i > 0 ? parts[i - 1]! : isLoop ? parts.at(-1)! : null;
+    const span = before ? [before.at(-1)!, ...part.slice(1)] : part;
+    return { span, box: boxOf(span) };
+  });
 
   let [looked, inAll] = [0, 0];
   /** `ab`: b starts where a ends. `ba`: a starts where b ends. */

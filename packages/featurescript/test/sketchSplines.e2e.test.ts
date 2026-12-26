@@ -492,6 +492,37 @@ describe("splines that stop", () => {
     expect(why([segment(poles(hair, 1, [0, 0, 0.3, 0.7, 1, 1])), ring])).toMatch(
       /crosses or touches itself/,
     );
+    // A loop that closes but for less than a hair, and crosses itself just before.
+    const loop = (gap: number): Entity => ({
+      btType: "BTMSketchCurve-4",
+      entityId: "wave",
+      isConstruction: false,
+      geometry: poles(
+        [
+          [0, 0],
+          [100, 0],
+          [100, 20],
+          [80, 1e-3],
+          [0, gap],
+        ],
+        1,
+        [0, 0, 0.2, 0.4, 0.6, 1, 1],
+        { isPeriodic: true },
+      ),
+    });
+    expect(why([loop(-8e-7), ring])).toMatch(/crosses or touches itself/);
+    expect(rebuilt([loop(0), ring]).complete).toBe(true);
+    // A trim a rounding error before a knot.
+    const rising: Point[] = [
+      [0, 0],
+      [30, 0],
+      [40, 20],
+      [60, 20],
+    ];
+    const before = segment(poles(rising, 2, [0, 0, 0, 0.3, 1, 1, 1]), {
+      startParam: 0.29999999999999993,
+    });
+    expect(rebuilt([before, ring]).complete).toBe(true);
     // A corner whose first leg has no length, and a slanted zigzag, long and close but never touching.
     const corner: Point[] = [
       [0, 0],
