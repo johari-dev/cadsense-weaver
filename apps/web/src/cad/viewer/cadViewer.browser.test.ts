@@ -2847,6 +2847,54 @@ it("V22 still knows what was there before a look when the next version never cam
   expect(isInPicture(viewer, pair(0.05))).toBe(true);
 });
 
+// A part that grew while its thread was closed. The failures (G1 to G13) are in the lane's list.
+it("G1 G4 G6 opens a part that has grown since fitted, from its first picture on", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  const seen = new Set<CadCamera>();
+  viewer.onViewChange(() => seen.add(viewer.camera()!));
+  await viewer.show("large", FRONT_CAMERA, true);
+  const fitted = await restingCamera(viewer);
+  expect([...seen]).toEqual([fitted]);
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+  expect(fitted.azimuth).toBe(FRONT_CAMERA.azimuth);
+  expect(fitted.elevation).toBe(FRONT_CAMERA.elevation);
+  // From there the small one is in view too, and stays as it is.
+  await viewer.show("cubes", fitted, true);
+  expect(await restingCamera(viewer)).toEqual(fitted);
+  await viewer.show("large", FRONT_CAMERA);
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+});
+
+it("G10 waits for the canvas to have a size before it judges a part that has grown since", async () => {
+  using opened = await openPair();
+  const { viewer, host } = opened;
+  host.style.height = "0";
+  await until(async () => expect(await viewer.capture()).toBeNull());
+  const shown = viewer.show("large", FRONT_CAMERA, true);
+  host.style.height = "300px";
+  await shown;
+  await restingCamera(viewer);
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+});
+
+it("G3 G11 says of a picture whether all of the model is in it, as the file has it", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  const isWhole = async () => {
+    await restingCamera(viewer);
+    return (await viewer.capture())!.isWhole;
+  };
+  expect(await isWhole()).toBe(true);
+  // Neither is in the picture that is taken.
+  viewer.setSection({ normal: [1, 0, 0], offset: 0 });
+  viewer.setPlaces(new Map([["other", [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.3, 0, 0, 1]]]));
+  await until(() => expect(viewer.model()!.max[0]).toBeCloseTo(0.305, 6));
+  expect(await isWhole()).toBe(true);
+  await viewer.show("large", FRONT_CAMERA);
+  expect(await isWhole()).toBe(false);
+});
+
 it("carries a movement on into the other version", async () => {
   using opened = await openCubes();
   const { viewer } = opened;
