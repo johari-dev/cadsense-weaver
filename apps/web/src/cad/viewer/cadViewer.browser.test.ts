@@ -2952,6 +2952,22 @@ it("W14 leaves the view alone when an equal version comes while the canvas is be
   expect(await restingCamera(viewer)).toEqual(before);
 });
 
+it("W16 leaves a part alone that has grown and fits the wider canvas, until that is narrow again", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  const before = await restingCamera(viewer);
+  await viewer.load("larger", cubes(pair(0.033)));
+  await narrow(opened, 800);
+  await viewer.show("larger", "in-view");
+  expect(await restingCamera(viewer)).toEqual(before);
+  expect(isWithin(viewer, 800, pair(0.038))).toBe(true);
+  await narrow(opened, 400);
+  expect(isWithin(viewer, 400, pair(0.038))).toBe(false);
+  viewer.followSize();
+  expect((await restingCamera(viewer)).distance).toBeGreaterThan(before.distance);
+  expect(isWithin(viewer, 400, pair(0.038))).toBe(true);
+});
+
 it("W13 leaves a zoom alone that came after the new size", async () => {
   using opened = await openCubes(pair(0.01));
   const { viewer } = opened;
