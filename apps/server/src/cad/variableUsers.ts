@@ -165,14 +165,18 @@ const decodeInputs = Schema.decodeUnknownOption(
     ]),
   ),
 );
-/** An import without the file it is of, which stays the same unless the import follows a tab that has it. */
-const withoutFixedFile = (feature: OnshapeFeature): OnshapeFeature => {
+/** An import whose file stays the same, as something plain. One that follows a tab with the file is left as it is. */
+const asPlain = (feature: OnshapeFeature): OnshapeFeature => {
   const inputs = Option.getOrNull(decodeInputs(feature.parameters));
   const isFixed = inputs?.some(
     ({ parameterId, value }) => parameterId === "dependsOnBlob" && value === false,
   );
   return feature.featureType === "importForeign" && inputs !== null && isFixed
-    ? { ...feature, parameters: inputs.filter(({ btType }) => btType !== FILE_INPUT) }
+    ? {
+        ...feature,
+        featureType: "fixed import",
+        parameters: inputs.filter(({ btType }) => btType !== FILE_INPUT),
+      }
     : feature;
 };
 const FILE_INPUT = "BTMParameterForeignId-146";
@@ -181,8 +185,10 @@ const FILE_INPUT = "BTMParameterForeignId-146";
  * Onshape gives the tab a new one with every change to its features, to the names and colors of its parts,
  * and to the Variable Studios it uses. Nobody has seen yet what it does for a part from another tab.
  */
-export const standsAlone = (features: ReadonlyArray<OnshapeFeature>) =>
-  holdAllTheyMean(features.map(withoutFixedFile));
+export const standsAlone = (features: ReadonlyArray<OnshapeFeature>) => {
+  const own = features.map(asPlain);
+  return holdAllTheyMean(own) && !/"featureType":"import/.test(JSON.stringify(own));
+};
 
 /**
  * Whether these features may use one of the variables. Only a list that names none of them, and has nothing

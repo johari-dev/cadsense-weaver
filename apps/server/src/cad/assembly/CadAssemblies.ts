@@ -12,6 +12,7 @@ import {
   NonNegativeInt,
   OnshapeError,
   OnshapeFeature,
+  type OnshapeMicroversionId,
   type OnshapeUserId,
   ThreadId,
   type CadThreadInput,
@@ -158,6 +159,10 @@ const KnownTab = Schema.fromJsonString(
 );
 const decodeKnownTab = Schema.decodeUnknownEffect(KnownTab);
 const encodeKnownTab = Schema.encodeEffect(KnownTab);
+const NOT_KNOWN: { readonly modelId: string | null; readonly standsAlone: boolean | null } = {
+  modelId: null,
+  standsAlone: null,
+};
 const decodeFeatures = Schema.decodeUnknownEffect(
   Schema.Struct({ features: Schema.Array(OnshapeFeature), isComplete: Schema.Literal(true) }),
 );
@@ -297,50 +302,56 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const tabFile = ({ documentId, elementId, configuration }: CadShapeSource, version: string) =>
-    fileOf("tabs", [documentId, elementId, version, configuration].join(" "));
+  const tabFile = (
+    { documentId, elementId, configuration }: CadShapeSource,
+    version: OnshapeMicroversionId,
+  ) => fileOf("tabs", [documentId, elementId, version, configuration].join(" "));
   const noteTab = Effect.fnUntraced(
-    function* (source: CadShapeSource, version: string, known: typeof KnownTab.Type) {
+    function* (
+      source: CadShapeSource,
+      version: OnshapeMicroversionId,
+      known: typeof KnownTab.Type,
+    ) {
       yield* write(yield* tabFile(source, version), yield* encodeKnownTab(known));
     },
     Effect.ignore({ log: true }),
   );
   /**
-   * The shape that this version of the tab had in an earlier version of the document. Null when there is none,
-   * or when it could have changed all the same because the tab has something from another one.
+   * The shape that this version of the tab had in an earlier version of the document, and whether it always
+   * has that. The shape is null when there is none, or when it could have changed all the same because the
+   * tab has something from another one.
    */
   const shapeOfTab = Effect.fnUntraced(
     function* (
       threadId: ThreadId,
       accountId: OnshapeUserId,
       source: CadShapeSource,
-      version: string,
+      version: OnshapeMicroversionId,
     ) {
       const filePath = yield* tabFile(source, version);
-      if (!(yield* fs.exists(filePath))) return null;
+      if (!(yield* fs.exists(filePath))) return NOT_KNOWN;
       const known = yield* fs.readFileString(filePath).pipe(Effect.flatMap(decodeKnownTab));
       const { modelId } = known;
+      const without = { ...known, modelId: null };
       if (known.standsAlone === false || !(yield* models.keepShape({ threadId, modelId })))
-        return null;
-      if (known.standsAlone === null) {
-        const { documentId, microversionId, elementId } = source;
-        const { status, body } = yield* bridge.call({
-          route: "read",
-          method: "GET",
-          path: `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
-          accountId,
-        });
-        if (status !== 200) return null;
-        const isAlone = standsAlone((yield* decodeFeatures(body)).features);
-        yield* noteTab(source, version, { modelId, standsAlone: isAlone });
-        if (!isAlone) return null;
-      }
-      return modelId;
+        return without;
+      if (known.standsAlone === true) return known;
+      const { documentId, microversionId, elementId } = source;
+      const { status, body } = yield* bridge.call({
+        route: "read",
+        method: "GET",
+        path: `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
+        accountId,
+      });
+      if (status !== 200) return without;
+      const isAlone = standsAlone((yield* decodeFeatures(body)).features);
+      yield* noteTab(source, version, { modelId, standsAlone: isAlone });
+      return { modelId: isAlone ? modelId : null, standsAlone: isAlone };
     },
     // Reading the shape again is always right.
     Effect.catch((cause) =>
       Effect.logWarning("Could not tell whether a tab still has its shape.", { cause }).pipe(
-        Effect.as(null),
+        Effect.as(NOT_KNOWN),
       ),
     ),
   );
@@ -379,7 +390,7 @@ const make = Effect.gen(function* () {
     accountId: OnshapeUserId,
     source: CadShapeSource,
     /** Of its tab, null when that is not known. */
-    tabVersion: string | null,
+    tabVersion: OnshapeMicroversionId | null,
   ) {
     // Another thread may have it by now: this one waited for its turn.
     const kept = yield* knownShape(threadId, source);
@@ -389,10 +400,9 @@ const make = Effect.gen(function* () {
       yield* write(filePath, yield* encodeKnown({ modelId })).pipe(Effect.ignore({ log: true }));
       return { state: "ready", modelId } satisfies Shape;
     });
-    if (tabVersion !== null) {
-      const same = yield* shapeOfTab(threadId, accountId, source, tabVersion);
-      if (same !== null) return yield* note(same);
-    }
+    const same =
+      tabVersion === null ? NOT_KNOWN : yield* shapeOfTab(threadId, accountId, source, tabVersion);
+    if (same.modelId !== null) return yield* note(same.modelId);
     const geometry = yield* RcMap.get(readings, new Reading({ accountId, source }));
     if (geometry.shape === null) return { state: "empty", modelId: null } satisfies Shape;
     return yield* Effect.gen(function* () {
@@ -400,7 +410,7 @@ const make = Effect.gen(function* () {
       if (known !== null) return known;
       const modelId = yield* models.saveShape({ threadId, ...geometry.shape });
       if (modelId === null) return { state: "empty", modelId } satisfies Shape;
-      if (tabVersion !== null) yield* noteTab(source, tabVersion, { modelId, standsAlone: null });
+      if (tabVersion !== null) yield* noteTab(source, tabVersion, { ...same, modelId });
       return yield* note(modelId);
     }).pipe((effect) => sourceLock.withLock(keyOf(source), effect));
   }, Effect.scoped);

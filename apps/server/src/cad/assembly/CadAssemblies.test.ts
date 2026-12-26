@@ -507,7 +507,7 @@ robotTest("R2.12 a sync reads only the tabs that changed, also after a restart",
   Effect.gen(function* () {
     const { onshape, shapeReads } = world;
     const assemblies = yield* world.start;
-    onshape.tabVersions = { [PLATE]: "plate 1", [ARM]: "arm 1" };
+    onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
     onshape.features = { [ARM]: [importOf(false)] };
     /** Somebody saves, and only what is given here is new. Says what the sync read. */
     const syncAfter = Effect.fnUntraced(function* (
@@ -537,7 +537,7 @@ robotTest("R2.12 a sync reads only the tabs that changed, also after a restart",
     );
 
     onshape.lengths[PLATE] = 0.5;
-    const second = yield* syncAfter("7", assemblies, { [PLATE]: "plate 2" });
+    const second = yield* syncAfter("7", assemblies, { [PLATE]: "a2".repeat(12) });
     assert.deepInclude(second, { shapes: ["plate"], features: ["arm"] });
     assert.notStrictEqual(second.status.robot?.modelId, first.robot?.modelId);
     // Only the file of the arm is kept as it is, and what it is made of need not be asked again.
@@ -548,7 +548,7 @@ robotTest("R2.12 a sync reads only the tabs that changed, also after a restart",
     assert.deepInclude(yield* syncAfter("9", later), { shapes: [], features: [] });
 
     onshape.lengths[ARM] = 0.7;
-    const last = yield* syncAfter("e", later, { [ARM]: "arm 2" });
+    const last = yield* syncAfter("e", later, { [ARM]: "b2".repeat(12) });
     assert.deepInclude(last, { shapes: ["arm"], features: [] });
     assert.notStrictEqual(last.status.robot?.modelId, third.status.robot?.modelId);
   }),
@@ -564,6 +564,16 @@ for (const [what, features, status] of [
   ],
   ["has an import that follows its file", [importOf(true)], 200],
   [
+    "has an import that follows its file, and names none",
+    [{ ...importOf(true), parameters: importOf(true).parameters.slice(0, 1) }],
+    200,
+  ],
+  [
+    "has an import that does not say what it follows",
+    [{ ...importOf(false), parameters: [] }],
+    200,
+  ],
+  [
     "has an import with something unknown",
     [importOf(false, [{ btType: "BTMParameterNew-9", parameterId: "new" }])],
     200,
@@ -574,11 +584,12 @@ for (const [what, features, status] of [
     Effect.gen(function* () {
       const { onshape, shapeReads } = world;
       const assemblies = yield* world.start;
-      onshape.tabVersions = { [ARM]: "arm 1" };
+      onshape.tabVersions = { [ARM]: "b1".repeat(12) };
       onshape.features = { [ARM]: features };
       onshape.status = (path) => (path.endsWith("/features") ? status : 200);
       yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
       const before = yield* settled(assemblies);
+      let asked = 0;
       for (const now of ["7", "8"]) {
         onshape.now = id(now);
         onshape.lengths[ARM] = Number(now) / 10;
@@ -586,16 +597,33 @@ for (const [what, features, status] of [
         yield* assemblies.sync({ threadId });
         const after = yield* settled(assemblies);
         assert.isTrue(shapeReads().some(({ path }) => path.includes(ARM)));
+        asked += onshape.calls.filter(({ path }) => path.endsWith("/features")).length;
         assert.notStrictEqual(after.robot?.modelId, before.robot?.modelId);
       }
+      // Once it is known, nobody has to ask again.
+      assert.strictEqual(asked, status === 200 ? 1 : 2);
     }),
   );
+
+robotTest("R2.15 takes no version that Onshape could not have given", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [PLATE]: " ", [ARM]: "" };
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    onshape.now = id("7");
+    yield* assemblies.sync({ threadId });
+    assert.strictEqual((yield* settled(assemblies)).name, "Robot a");
+    assert.lengthOf(shapeReads(), 5);
+  }),
+);
 
 robotTest("R2.14 reads every tab again when Onshape does not list the tabs", (world) =>
   Effect.gen(function* () {
     const { onshape, shapeReads } = world;
     const assemblies = yield* world.start;
-    onshape.tabVersions = { [PLATE]: "plate 1", [ARM]: "arm 1" };
+    onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(assemblies);
     onshape.now = id("7");

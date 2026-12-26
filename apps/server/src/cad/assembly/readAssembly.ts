@@ -68,12 +68,13 @@ const decodeTabs = Schema.decodeUnknownEffect(
       id: Schema.String,
       name: Schema.String,
       /** Of the tab alone. The one of the document changes with every change to any tab. */
-      microversionId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      microversionId: Schema.optionalKey(Schema.Unknown),
     }),
   ),
 );
+const decodeVersion = Schema.decodeUnknownOption(OnshapeMicroversionId);
 /** The version of each tab of the assembly's own document, by its id. Empty when Onshape does not list them. */
-export type TabVersions = ReadonlyMap<string, string>;
+export type TabVersions = ReadonlyMap<string, OnshapeMicroversionId>;
 
 const sourceOf = (reference: typeof Reference.Type): CadShapeSource => ({
   documentId: reference.documentId,
@@ -255,7 +256,9 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       ...found,
     },
     tabVersions: new Map(
-      tabs.flatMap(({ id, microversionId: own }) => (own ? [[id, own] as const] : [])),
+      tabs.flatMap(({ id, microversionId: own }) =>
+        Option.toArray(decodeVersion(own)).map((version) => [id, version] as const),
+      ),
     ),
   };
 });
