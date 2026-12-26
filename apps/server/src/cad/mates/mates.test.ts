@@ -14,10 +14,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { readAssembly } from "../assembly/readAssembly.ts";
+import recorded from "./fixtures/broken-mate.json" with { type: "json" };
 import { holdsOf, mateId } from "./holds.ts";
 
-// Nobody has recorded a mate on real Onshape for Weaver. The answers are in the shape of Onshape's public API
-// description, and of published samples where that says nothing.
+// Most answers are in the shape of Onshape's public API description, and of published samples where that says
+// nothing. Real Onshape leaves out the state of every mate, as in the recorded one.
 
 const decodeAssembly = Schema.decodeEffect(CadAssembly);
 const id = (digit: string) => digit.repeat(24);
@@ -92,13 +93,19 @@ interface Robot {
   /** What is in each copy of the module. */
   readonly inside?: Json;
 }
-const readWith = (answer: (hasMates: boolean) => Effect.Effect<unknown, OnshapeTooLargeError>) =>
+const readWith = (
+  answer: (hasMates: boolean) => Effect.Effect<unknown, OnshapeTooLargeError>,
+  /** The list of the mates at the top, at the version that the first answer is of. */
+  list: Effect.Effect<unknown, OnshapeTooLargeError> = Effect.succeed({}),
+) =>
   readAssembly({
     bridge: {
       call: ({ path, query }) =>
         (path.endsWith("/elements")
           ? Effect.succeed([{ id: ROBOT, name: "Practice robot" }])
-          : answer(query?.["includeMateFeatures"] === "true")
+          : path.endsWith("/features")
+            ? list
+            : answer(query?.["includeMateFeatures"] === "true")
         ).pipe(Effect.map((body) => ({ status: 200, headers: {}, body }))),
       session: Stream.fail(new OnshapeSignedOutError()).pipe(Stream.orDie),
     },
@@ -537,5 +544,48 @@ it.effect("joins a thousand modules of one group", () =>
       bodies.map((body) => body.length),
       [19_000],
     );
+  }),
+);
+
+/** From real Onshape, with other ids: a broken mate, one that is off, a pattern, groups, and a module twice. */
+it.effect("says of the mates on real Onshape which one is broken", () =>
+  Effect.gen(function* () {
+    const { definition, list } = recorded;
+    const statesWith = Effect.fnUntraced(function* (answer: Parameters<typeof readWith>[1]) {
+      const { mates } = yield* readWith(() => Effect.succeed(definition), answer);
+      return mates!.features.map(
+        ({ name, owner, state, isOff }) =>
+          `${name}${owner.length > 0 ? " in a module" : ""}: ${state}${isOff ? ", off" : ""}`,
+      );
+    });
+    assert.deepEqual(yield* statesWith(Effect.succeed(list)), [
+      "Revolute 1: broken",
+      "Group 1: ok",
+      "Parallel 1: ok, off",
+      "2-group-1: ok",
+      "2-group-2: ok",
+      "2-group-3: ok",
+      "Revolute 1 in a module: unknown",
+      "Revolute 1 in a module: unknown",
+    ]);
+    const failed = yield* statesWith(Effect.fail(new OnshapeTooLargeError({ limitBytes: 1 })));
+    assert.isTrue(failed.every((line) => line.includes("unknown")));
+    // Of another version, not whole, or without the mate itself.
+    const features = list.features.slice(1);
+    for (const wrong of [
+      { sourceMicroversion: id("7") },
+      { microversionSkew: true },
+      { isComplete: false },
+      { features },
+    ])
+      assert.include(
+        yield* statesWith(Effect.succeed({ ...list, ...wrong })),
+        "Revolute 1: unknown",
+      );
+    const inactive = Object.fromEntries(
+      Object.entries(list.featureStates).map(([key, one]) => [key, { ...one, inactive: true }]),
+    );
+    const resting = yield* statesWith(Effect.succeed({ ...list, featureStates: inactive }));
+    assert.include(resting, "Group 1: ok, off");
   }),
 );

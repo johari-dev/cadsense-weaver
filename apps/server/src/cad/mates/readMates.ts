@@ -262,3 +262,42 @@ export const matesOf = (
     },
   };
 };
+
+const decodeStates = Schema.decodeUnknownOption(
+  Schema.Struct({
+    isComplete: Schema.Literal(true),
+    microversionSkew: Schema.Literal(false),
+    sourceMicroversion: Schema.String,
+    features: Schema.Array(Schema.Struct({ featureId: Schema.String })),
+    featureStates: Schema.Record(Schema.String, Schema.Unknown),
+  }),
+);
+const decodeState = Schema.decodeUnknownOption(
+  Schema.Struct({ featureStatus: Schema.String, inactive: Schema.Boolean }),
+);
+/**
+ * With what the list of mates says of those of the open assembly itself. Seen on real Onshape: the assembly's own
+ * answer has no state of any mate, not even of a broken one, and those in modules have none anywhere. A list that is
+ * of another version than the mates, or not whole, says nothing.
+ */
+export const withStates = (mates: CadMates, list: unknown, version: string): CadMates => {
+  const read = Option.getOrNull(decodeStates(list));
+  if (read?.sourceMicroversion !== version) return mates;
+  const states = new Map(
+    read.features.flatMap(({ featureId }) =>
+      Option.toArray(decodeState(read.featureStates[featureId])).map(
+        (state) => [featureId, state] as const,
+      ),
+    ),
+  );
+  return {
+    ...mates,
+    features: mates.features.map((feature) => {
+      const state = feature.owner.length === 0 ? states.get(feature.id) : undefined;
+      if (state === undefined) return feature;
+      const said = feature.state === "unknown" ? stateOf(state.featureStatus) : feature.state;
+      // One that Onshape leaves out of its work holds nothing, however sound it is.
+      return { ...feature, state: said, isOff: feature.isOff || state.inactive };
+    }),
+  };
+};
