@@ -39,6 +39,7 @@ import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadDrives from "./CadDrives.ts";
+import { DriveCheck } from "./check.ts";
 import { Study } from "./study.ts";
 
 // Only the open robot is stood in for. Use the app's MCP registration, caller checks and disk store.
@@ -101,7 +102,12 @@ const call = (args?: Record<string, unknown>, threadId = mine) =>
   McpServer.McpServer.pipe(
     Effect.flatMap((mcp) =>
       mcp.callTool({
-        name: args && "proposal" in args ? "cad_propose_drive" : "cad_read_drive",
+        name:
+          args && "proposal" in args
+            ? "cad_propose_drive"
+            : args && "output" in args
+              ? "cad_check_drive"
+              : "cad_read_drive",
         arguments: args ?? {},
       }),
     ),
@@ -543,5 +549,213 @@ it.effect("says that the proposal was saved when the robot becomes unavailable a
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("The drive study was saved");
     expect((yield* read().pipe(Effect.provide(app))).proposal).toEqual(proposal);
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+const decodedCheck = Schema.decodeUnknownEffect(DriveCheck);
+const check = (args: Record<string, unknown>) =>
+  call(args).pipe(Effect.flatMap((result) => decodedCheck(result.structuredContent)));
+const assumed = { kind: "assumption", detail: "Synthetic bench test" };
+const mode = { value: "standard", source: assumed };
+const bank = {
+  ...motor,
+  axis: shaft.axis,
+  motor: { model: "Kraken X60", facing: ["along"], source: assumed },
+};
+const goal = { speed: 1500, unit: "rpm", source: assumed };
+const load = { resistance: 7.09, unit: "N m", source: assumed };
+const efficiency = { value: 1, source: assumed };
+const limit = (amps: number) => ({ amps, source: assumed });
+
+it.effect(
+  "checks a tentative belt path, keeps unknowns and refuses results from another revision",
+  () =>
+    Effect.gen(function* () {
+      const { start, world } = yield* setup;
+      const app = yield* start;
+      const inspect = (args?: Record<string, unknown>) => read(args).pipe(Effect.provide(app));
+      const save = Effect.fn("test.saveDrive")(function* (groups: readonly unknown[]) {
+        const { revision } = yield* inspect();
+        return yield* inspect({ revision, proposal: { groups, omissions: [] } });
+      });
+      const run = (args: Record<string, unknown>) => check(args).pipe(Effect.provide(app));
+      const initial = yield* save([motor, shaft]);
+      const args = { output: "roller", revision: initial.revision };
+      const unknown = yield* run(args);
+      expect(unknown).toMatchObject({
+        basis: "proposed",
+        motorRatio: { magnitude: 0.5, sense: null },
+        unloadedSpeed: null,
+        secondsToSpeed: null,
+      });
+      expect(unknown.unknowns.length).toBeGreaterThan(0);
+      const opposed = {
+        ...shaft,
+        axis: { ...shaft.axis, direction: [-2, 0, 0] },
+        drive: { ...shaft.drive, kind: "open_belt", teeth: { driver: 30, driven: 24 } },
+      };
+      const third = {
+        ...shaft,
+        key: "third",
+        pieces: ["b"],
+        drive: {
+          ...shaft.drive,
+          kind: "open_belt",
+          from: "roller",
+          teeth: { driver: 15, driven: 36 },
+        },
+      };
+      const next = yield* save([bank, opposed, third]);
+      expect((yield* call(args).pipe(Effect.provide(app))).isError).toBe(true);
+      const fresh = { ...args, mode, revision: next.revision };
+      const first = yield* run({ ...fresh, goal: { ...goal, speed: 8000 } });
+      expect(first).toMatchObject({
+        unloadedSpeed: 7500,
+        speedUnit: "rpm",
+        motorRatio: { magnitude: 1.25, sense: "negative" },
+        table: { freeRpm: 6000 },
+      });
+      expect(first.ruledOut).toHaveLength(1);
+      expect(first.path[1]!.drive?.source).toEqual(source);
+      const final = yield* run({ ...fresh, output: "third" });
+      expect(final.steps.map((s) => s.sense)).toEqual(["negative", "negative"]);
+      expect(final.motorRatio?.sense).toBe("positive");
+      expect(final.unloadedSpeed).toBeCloseTo(3125);
+      expect(final.input.mode?.source).toEqual(assumed);
+      expect((yield* inspect()).revision).toBe(next.revision);
+      expect((yield* run({ ...fresh, mode: undefined })).unloadedSpeed).toBeNull();
+      expect(
+        (yield* call({ ...fresh, goal: { ...goal, unit: "mm/s" } }).pipe(Effect.provide(app)))
+          .isError,
+      ).toBe(true);
+      world.assembly = movedShaft;
+      const stale = yield* inspect();
+      expect(
+        (yield* call({ ...fresh, revision: stale.revision }).pipe(Effect.provide(app))).isError,
+      ).toBe(true);
+      const skew = yield* save([bank, { ...shaft, axis: { ...shaft.axis, direction: [0, 0, 1] } }]);
+      expect((yield* run({ ...fresh, revision: skew.revision })).unloadedSpeed).toBeNull();
+      const disconnected = yield* save([{ ...shaft, drive: undefined }]);
+      expect((yield* run({ ...fresh, revision: disconnected.revision })).motorRatio).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect("separates motor current, load margin and time to speed on the actual tool", () =>
+  Effect.gen(function* () {
+    const { start } = yield* setup;
+    const app = yield* start;
+    const { revision } = yield* read().pipe(Effect.provide(app));
+    const pair = {
+      ...bank,
+      pieces: ["motor", "b"],
+      motor: { ...bank.motor, facing: ["along", "against"] },
+    };
+    const pending = yield* read({
+      revision,
+      proposal: { ...proposal, groups: [pair, shaft] },
+    }).pipe(Effect.provide(app));
+    const saved = yield* Context.get(app, CadDrives.CadDrives).accept({
+      threadId: mine,
+      revision: pending.revision,
+    });
+    const run = (request: Record<string, unknown>) => check(request).pipe(Effect.provide(app));
+    const args = { revision: saved.revision, output: "roller", mode };
+    const full = { ...goal, load, efficiency, statorLimit: limit(60) };
+    const under = yield* run({ ...args, goal: full });
+    expect(under).toMatchObject({
+      basis: "confirmed",
+      motorRatio: { magnitude: 0.5, sense: "negative" },
+      requiredMotorRpm: 3000,
+      requiredStatorA: 93,
+      secondsToSpeed: null,
+    });
+    expect(under.ruledOut.join(" ")).toContain("current");
+    expect(under.notes.join(" ")).toContain("polarity");
+    expect((yield* run({ ...args, goal: { ...goal, load } })).requiredStatorA).toBeNull();
+    const direct = { ...args, output: "input" };
+    const one = yield* read({
+      revision: saved.revision,
+      proposal: { ...proposal, groups: [bank] },
+    }).pipe(Effect.provide(app));
+    const speedCheck = (speed: number, amps: number) =>
+      run({
+        ...direct,
+        revision: one.revision,
+        goal: {
+          ...goal,
+          speed,
+          efficiency,
+          statorLimit: limit(amps),
+          load: { ...load, resistance: 0 },
+          inertia: { unit: "kg m^2", value: 7.09 / (200 * Math.PI), source: assumed },
+        },
+      });
+    expect((yield* speedCheck(3000, 366)).secondsToSpeed).toBeCloseTo(Math.log(2), 8);
+    expect((yield* speedCheck(4500, 184)).secondsToSpeed).toBeCloseTo(1 + Math.log(2), 8);
+    expect((yield* speedCheck(6000, 366)).secondsToSpeed).toBeNull();
+    expect((yield* speedCheck(1500, 1)).ruledOut.length).toBeGreaterThan(0);
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect("composes absolute stage travel once and checks stroke and force limits", () =>
+  Effect.gen(function* () {
+    const { start } = yield* setup;
+    const app = yield* start;
+    const { revision } = yield* read().pipe(Effect.provide(app));
+    const slide = {
+      key: "stage",
+      pieces: ["a"],
+      kind: "slide",
+      axis: shaft.axis,
+      source,
+      limits: { unit: "mm", min: 0, max: 400, source },
+      drive: {
+        from: "input",
+        kind: "other",
+        unit: "mm/rev",
+        magnitude: 12.5,
+        sense: "negative",
+        source,
+      },
+    };
+    const carriage = {
+      ...slide,
+      key: "carriage",
+      pieces: ["b"],
+      carriedBy: "stage",
+      limits: { ...slide.limits, max: 1300 },
+      drive: { ...slide.drive, from: "stage", unit: "mm/mm", magnitude: 3, sense: "positive" },
+    };
+    const pending = yield* read({
+      revision,
+      proposal: { ...proposal, groups: [bank, slide, carriage] },
+    }).pipe(Effect.provide(app));
+    const run = (distance: number, resistance?: number) =>
+      check({
+        revision: pending.revision,
+        mode,
+        output: "carriage",
+        goal: {
+          source: assumed,
+          speed: 3750,
+          unit: "mm/s",
+          travel: { distance, unit: "mm", source: assumed },
+          ...(resistance !== undefined && {
+            load: { unit: "N", resistance, source: assumed },
+            efficiency,
+          }),
+        },
+      }).pipe(Effect.provide(app));
+    const lift = yield* run(1200);
+    expect(lift).toMatchObject({
+      unloadedSpeed: 3750,
+      speedUnit: "mm/s",
+      motorRatio: { magnitude: 37.5, sense: "negative", unit: "mm/rev" },
+      minTravelSeconds: 0.32,
+    });
+    expect((yield* run(1201)).ruledOut.join(" ")).toContain("stage");
+    const loaded = yield* run(1200, 20);
+    expect(loaded.ruledOut.length).toBeGreaterThan(0);
+    expect(loaded.secondsToSpeed).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(base)),
 );

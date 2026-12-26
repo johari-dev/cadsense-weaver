@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadDrives from "../../../cad/mechanism/CadDrives.ts";
+import { CheckInput, DriveCheck, checkDrive } from "../../../cad/mechanism/check.ts";
 import { Proposal, Study } from "../../../cad/mechanism/study.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -44,7 +45,20 @@ const ProposeDrive = Tool.make("cad_propose_drive", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
-export const CadDriveToolkit = Toolkit.make(ReadDrive, ProposeDrive);
+const CheckDrive = Tool.make("cad_check_drive", {
+  ...shared,
+  description:
+    "Trace one moving group from the latest study. Use the revision from cad_read_drive or cad_propose_drive. Check direction and ratios even with gaps. Give a sourced motor mode for a nominal speed ceiling and an optional speed goal for a load check. Leave unknowns out. Hypotheses are never measurements. An empty ruledOut list does not establish feasibility. No ball flight or contact.",
+  parameters: CheckInput,
+  success: DriveCheck,
+})
+  .annotate(Tool.Title, "Check a drive path")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+export const CadDriveToolkit = Toolkit.make(ReadDrive, ProposeDrive, CheckDrive);
 
 const study = Effect.fn("cad.drive")(
   function* (
@@ -66,6 +80,13 @@ const study = Effect.fn("cad.drive")(
 );
 
 export const layer = McpToolAccess.toLayer(CadDriveToolkit, {
+  cad_check_drive: McpToolAccess.reads((input) =>
+    study({}).pipe(
+      Effect.flatMap((current) =>
+        checkDrive(current, input).pipe(Effect.mapError((error) => invalid(error.message))),
+      ),
+    ),
+  ),
   cad_read_drive: McpToolAccess.reads((input) => study(input)),
   cad_propose_drive: McpToolAccess.actsAsCaller((input) => study(input)),
 });
