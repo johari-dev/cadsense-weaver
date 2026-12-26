@@ -268,9 +268,11 @@ it("splits the row with CAD until a drag and returns to half on double click", a
   // Even a deliberate drag to the old default now counts as a choice.
   const edge = () =>
     page.elementLocator(host().querySelector<HTMLElement>(':scope > [role="separator"]')!);
+  const start = edge().element().getBoundingClientRect().left + 1;
   await userEvent.dragAndDrop(edge(), page.elementLocator(document.body), {
     force: true,
-    targetPosition: { x: window.innerWidth - 540 + 2, y: 300 },
+    sourcePosition: { x: 1, y: 300 },
+    targetPosition: { x: start + width() - 540, y: 300 },
   });
   await expect.poll(width).toBe(540);
   await page.viewport(1280, 900);
