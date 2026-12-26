@@ -2264,9 +2264,14 @@ chapter("New parts on the robot", async () => {
       const offer = page.getByText("Ctrl+Z to undo").first();
       await until("the other thread to be marked as done", async () => {
         if (await offer.isVisible()) return true;
-        // Refused for as long as its agent still works, so it is asked again.
-        await thread.hover({ timeout: 1_000 });
-        await thread.getByRole("button", { name: "Mark as done" }).click({ timeout: 1_000 });
+        // Refused for as long as its agent still works, and the row may move or be gone by now. So a try
+        // that fails is no reason to stop.
+        await thread
+          .hover({ timeout: 1_000 })
+          .then(() =>
+            thread.getByRole("button", { name: "Mark as done" }).click({ timeout: 1_000 }),
+          )
+          .catch(() => undefined);
         await page.waitForTimeout(300);
         return offer.isVisible();
       });
