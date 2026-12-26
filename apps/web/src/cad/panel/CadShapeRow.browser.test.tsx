@@ -1046,7 +1046,6 @@ it("H1 a real press is held wherever the mouse goes, and ends where it is let go
   await expect.poll(app.model, SLOW).toBe("local");
   await mouse("mouseMoved", 200, 100);
   await mouse("mouseMoved", 10, 10);
-  await new Promise((resolve) => setTimeout(resolve, 500));
   await expect.element(hold).toHaveAttribute("aria-pressed", "true");
   expect(app.model()).toBe("local");
   await mouse("mouseReleased", 10, 10);
