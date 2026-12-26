@@ -98,7 +98,10 @@ type Kept = Pick<
 /** A document can have many tabs, and a sync does not wait for all of them. */
 const TABLE_USERS_TIMEOUT = "8 seconds";
 
-/** For an import that nobody asked for by itself. Both hold when the copy is replaced. */
+/**
+ * For an import that nobody asked for by itself. Both hold when the copy is replaced. It ends once the features are
+ * here, because a send waits for it that only needs those. The shape follows, and who else uses a Variable Studio is not asked.
+ */
 interface OnlyInPlaceOf {
   /**
    * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
@@ -384,6 +387,8 @@ const make = Effect.gen(function* () {
   const syncing = new Map<ThreadId, number>();
   const scope = yield* Effect.scope;
   const readingText = new Map<ThreadId, Fiber.Fiber<void>>();
+  /** The shape that still follows a copy opened for a send. */
+  const readingShape = new Map<ThreadId, Fiber.Fiber<void>>();
 
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
   // A shape can also go to make room, for a milestone or for another thread's.
@@ -406,19 +411,71 @@ const make = Effect.gen(function* () {
     return manifest === null ? yield* refuse("not-in-onshape") : { ...copy, manifest };
   });
 
-  const whileSyncing = <A, E>(threadId: ThreadId, sync: Effect.Effect<A, E>) => {
-    const count = (change: number) =>
-      Effect.suspend(() => {
-        syncing.set(threadId, (syncing.get(threadId) ?? 0) + change);
-        if (syncing.get(threadId) === 0) syncing.delete(threadId);
-        return announce(threadId);
-      });
-    return Effect.acquireUseRelease(
-      count(1),
+  const countSync = (threadId: ThreadId, change: 1 | -1) =>
+    Effect.suspend(() => {
+      syncing.set(threadId, (syncing.get(threadId) ?? 0) + change);
+      if (syncing.get(threadId) === 0) syncing.delete(threadId);
+      return announce(threadId);
+    });
+  const whileSyncing = <A, E>(threadId: ThreadId, sync: Effect.Effect<A, E>) =>
+    Effect.acquireUseRelease(
+      countSync(threadId, 1),
       () => syncLock.withLock(threadId, sync),
-      () => count(-1),
+      () => countSync(threadId, -1),
     );
-  };
+
+  /** Another copy is here, so nobody needs that shape any more. Goes on at once: it can wait for what the caller holds. */
+  const leaveShape = (threadId: ThreadId) =>
+    Effect.sync(() => {
+      readingShape.get(threadId)?.interruptUnsafe();
+      readingShape.delete(threadId);
+    });
+
+  /** Reads the shape for a copy that was just saved without it, unless a sync is quicker. */
+  const readShapeLater = Effect.fn("CadMirror.readShapeLater")(function* (
+    threadId: ThreadId,
+    reads: ReturnType<typeof PartStudioReads.make>,
+    source: CadManifest["source"],
+    features: LocalCopies.OpenCopy["baseFeatures"],
+  ) {
+    const { elementId, microversionId } = source;
+    const base = { elementId, microversionId };
+    yield* countSync(threadId, 1);
+    const reading = yield* Effect.gen(function* () {
+      const { shape, partsWithoutShape } = yield* reads.geometry(microversionId);
+      const faceFeatureIds =
+        shape === null ? null : yield* reads.faceMakers(microversionId, features);
+      yield* Effect.gen(function* () {
+        const copy = yield* open(threadId);
+        if (!sameJson(copy?.manifest?.source, source)) return;
+        if ((yield* models.shapesOf(threadId, base)).synced === "same") return;
+        const isDrawn =
+          shape !== null &&
+          (yield* models.save({
+            threadId,
+            source: { _tag: "synced", base },
+            microversionId,
+            ...shape,
+            faceFeatureIds: faceFeatureIds ?? new Map(),
+            isSamePart: true,
+          })) !== null;
+        if (shape === null)
+          yield* models.dropSynced({ threadId, base, partsWithoutShape, isSamePart: true });
+        // Without any parts there are no faces to ask about.
+        const isEmpty = shape === null && partsWithoutShape === 0;
+        if (isEmpty || (isDrawn && faceFeatureIds !== null))
+          yield* copies.touch(threadId, { faceMakersKnown: true });
+      }).pipe((save) => copyLock.withLock(threadId, save));
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not read the shape of a CAD part opened for a send.", { cause }),
+      ),
+      Effect.interruptible,
+      Effect.ensuring(countSync(threadId, -1)),
+      Effect.forkIn(scope),
+    );
+    readingShape.set(threadId, reading);
+  }, Effect.uninterruptible);
 
   /**
    * Reads the text for a copy that was just saved, if its sketches need it. Afterwards and apart from
@@ -498,9 +555,11 @@ const make = Effect.gen(function* () {
     {
       neededTables,
       expected,
+      asksForUsers = true,
     }: {
       readonly neededTables: Parameters<PartStudioReads.Reads["variables"]>[1];
       readonly expected?: OnshapeMicroversionId | undefined;
+      readonly asksForUsers?: boolean;
     },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
@@ -528,7 +587,7 @@ const make = Effect.gen(function* () {
         findTableUsers(
           source,
           accountId,
-          studioTables.map(({ elementId }) => elementId),
+          asksForUsers ? studioTables.map(({ elementId }) => elementId) : [],
         ),
       ],
       { concurrency: 2 },
@@ -591,6 +650,7 @@ const make = Effect.gen(function* () {
             ? input.opened.variableStudios.map(({ elementId }) => elementId)
             : [],
         expected: input.expectedMicroversionId,
+        asksForUsers: input.only === undefined,
       },
     );
     const { microversionId } = manifest.source;
@@ -645,10 +705,11 @@ const make = Effect.gen(function* () {
     yield* nextDraft(input.opened);
 
     const keepsShape = input.shapeKnownAt === microversionId;
+    const isShapeLater = input.only !== undefined && features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
     const { shape, partsWithoutShape } =
-      keepsShape || features.length === 0
-        ? { shape: null, partsWithoutShape: 0 }
+      keepsShape || features.length === 0 || isShapeLater
+        ? { shape: null, partsWithoutShape: isShapeLater ? null : 0 }
         : yield* reads.geometry(microversionId);
     const faceFeatureIds =
       shape === null ? new Map<string, never>() : yield* reads.faceMakers(microversionId, features);
@@ -675,24 +736,33 @@ const make = Effect.gen(function* () {
           isSamePart,
         });
       }
-      const revision = yield* copies.save(
-        threadId,
-        latest,
-        {
-          manifest: { ...manifest, ...noted(unseen), syncedAt },
-          baseFeatures,
-          workingFeatures,
-          variableTables,
-          variableStudios,
-          variableChanges,
-          partLooks,
-          tablesRead,
-          faceMakersKnown: keepsShape
-            ? (latest?.faceMakersKnown ?? false)
-            : faceFeatureIds !== null,
-        },
-        { author: "user", history },
-      );
+      const revision = yield* copies
+        .save(
+          threadId,
+          latest,
+          {
+            manifest: { ...manifest, ...noted(unseen), syncedAt },
+            baseFeatures,
+            workingFeatures,
+            variableTables,
+            variableStudios,
+            variableChanges,
+            partLooks,
+            tablesRead,
+            faceMakersKnown: keepsShape
+              ? (latest?.faceMakersKnown ?? false)
+              : faceFeatureIds !== null && !isShapeLater,
+          },
+          { author: "user", history },
+        )
+        .pipe(
+          Effect.tap(() => leaveShape(threadId)),
+          Effect.tap(() =>
+            isShapeLater ? readShapeLater(threadId, reads, manifest.source, features) : Effect.void,
+          ),
+          // In one step, or a caller that leaves in between would keep the shape of the copy before this one coming.
+          Effect.uninterruptible,
+        );
       yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
       return revision;
     }).pipe(
@@ -741,6 +811,7 @@ const make = Effect.gen(function* () {
         partsWithoutShape: 0,
         isSamePart: false,
       });
+      yield* leaveShape(threadId);
       return yield* copies.save(
         threadId,
         copy,

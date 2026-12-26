@@ -55,6 +55,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -2333,7 +2334,14 @@ const make = Effect.gen(function* () {
     const inserts = yield* findInserts(job, branch);
     const double = findTwice(inserts);
     if (double !== -1) return yield* stopped("placed-twice", null, places.parts[double]!.name);
-    const before = yield* readRobotOnBranch(job, on, branchId);
+    // Read already, when the branch is still as it was made. Asked now, because this is right before the insert.
+    const before =
+      branch.microversionId === batch.checkedAgainst
+        ? {
+            ...places.start,
+            microversionId: yield* job.onshape.microversion(branchId).pipe(rejected("check")),
+          }
+        : yield* readRobotOnBranch(job, on, branchId);
     if (before.microversionId !== branch.microversionId) return yield* stopped("branch-changed");
     const twice = inserts.findIndex((insert) => findPart(before, insert) !== undefined);
     if (twice !== -1) return yield* stopped("already-placed", null, places.parts[twice]!.name);
@@ -2444,7 +2452,15 @@ const make = Effect.gen(function* () {
     });
     const warnings = [...doubts, ...others.values()];
     const alsoChanges = yield* checkOthers(job, branchId, microversionId);
-    const model = yield* saveShape(job, branchId, microversionId, now.features);
+    const readingShape = yield* Effect.forkChild(
+      saveShape(job, branchId, microversionId, now.features),
+    );
+    const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
+    const isForPlacesOnly =
+      operations.length + variableChanges.length + partLooks.length === 0 &&
+      saved.places?.parts.every(({ part }) => part._tag === "known") === true;
+    // Nothing that is placed comes from that shape, and it stays at its version, so it is read meanwhile.
+    const model = isForPlacesOnly ? null : yield* Fiber.join(readingShape);
     const modelId = model?.modelId ?? null;
     // Before the names, which change nothing about it but give it another version.
     const shape = yield* compareShape(job, model);
@@ -2458,17 +2474,23 @@ const make = Effect.gen(function* () {
     });
     const checkedVersion = inserted?.microversionId ?? namedVersion;
     const { accountId, batch } = job.saved;
+    // Placing and naming parts give the branch another version, and take no part away. Somebody else could.
+    const hasSameParts = checkedVersion === microversionId || isAllProven(job.saved);
     // After the shape, because a refusal can stop every later read, and the shape matters more.
-    const assemblies = yield* checkAssemblies({
-      bridge,
-      source: batch.plan.source,
-      accountId,
-      branchId,
-      microversionId: checkedVersion,
-      // Placing or naming parts after the shape was read can give the branch another version.
-      branchParts: checkedVersion === microversionId ? (model?.identities ?? null) : null,
-      checkedAgainst: batch.checkedAgainst,
-    });
+    const assemblies: CadAssemblyCheck =
+      operations.length + variableChanges.length === 0 && hasSameParts
+        ? { lostParts: [], isComplete: true }
+        : yield* checkAssemblies({
+            bridge,
+            source: batch.plan.source,
+            accountId,
+            branchId,
+            microversionId: checkedVersion,
+            branchParts: hasSameParts ? (model?.identities ?? null) : null,
+            checkedAgainst: batch.checkedAgainst,
+          });
+    // The user can look at it before they merge.
+    yield* Fiber.join(readingShape);
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = {
       problems: warnings.map((problem) => withPlace(problem, shape)),
