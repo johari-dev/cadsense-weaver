@@ -413,9 +413,9 @@ describe("provider projection", () => {
     expect(local).not.toContain("microversion");
     // Only some parts of it are from here, and the picked one can be an old one.
     const inParts = projectComposerContextForProvider({
-      text: "",
+      text: "[Face](t3-context://v1/cad/cad_1)",
       records: [
-        entry("cad", {
+        decodeRecord({
           version: 1,
           kind: "cad",
           contextId: "cad_1",
