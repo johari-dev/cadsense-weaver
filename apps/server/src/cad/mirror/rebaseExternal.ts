@@ -7,6 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import { fitsFields, insertionIndex, planSteps } from "../batch/featureDiff.ts";
+import { sameFeatureJson } from "../batch/sameFeatureJson.ts";
 import { findValueConflicts } from "../batch/tables.ts";
 import { diffFeatures, workingListProblem } from "./featureList.ts";
 import { variableChangesOn } from "./variableChanges.ts";
@@ -21,8 +22,22 @@ export const rebaseExternal = Effect.fnUntraced(function* (
   edits: Edits,
   microversionId: OnshapeMicroversionId,
   use: "main" | "local" | undefined,
+  acceptedDeletions: Edits["variableChanges"] = [],
 ) {
-  const operations = diffFeatures(base.baseFeatures, edits.workingFeatures);
+  const incoming = new Map(main.baseFeatures.map((feature) => [feature.featureId, feature]));
+  const current = new Map(incoming);
+  const originals = new Map(base.baseFeatures.map((feature) => [feature.featureId, feature]));
+  const operations = [...diffFeatures(base.baseFeatures, edits.workingFeatures)];
+  // A name or color is also an edit to a body whose maker has disappeared from main.
+  for (const { madeBy } of edits.partLooks ?? []) {
+    const feature = originals.get(madeBy);
+    if (
+      feature &&
+      !current.has(madeBy) &&
+      !operations.some((op) => op._tag === "update-feature" && op.feature.featureId === madeBy)
+    )
+      operations.push({ _tag: "update-feature", feature });
+  }
   const plan = planSteps({
     base: base.baseFeatures,
     main: main.baseFeatures,
@@ -36,6 +51,14 @@ export const rebaseExternal = Effect.fnUntraced(function* (
       main: main.variableStudios,
       changes: [change],
     });
+    // A variable the user agreed to lose no longer has a row, even in an older draft.
+    if (
+      clash.some((one) => one._tag === "variable-value" && one.main === null) &&
+      acceptedDeletions.some(
+        (one) => one.elementId === change.elementId && one.name === change.name,
+      )
+    )
+      return false;
     conflicts.push(...clash);
     return clash.length === 0 || use !== "main";
   });
@@ -45,16 +68,24 @@ export const rebaseExternal = Effect.fnUntraced(function* (
       syncConflict: { microversionId, conflicts },
     });
 
-  const unsafe = new CadRequestError({ reason: "invalid-edit" });
+  const unsafe = new CadRequestError({ reason: "draft-has-edits" });
   const variableChanges = variableChangesOn(main.variableStudios, changes);
   if (variableChanges === null || plan.hasMissingPick || plan.unreadable.length)
     return yield* unsafe;
 
-  const originals = new Map(base.baseFeatures.map((feature) => [feature.featureId, feature]));
-  const current = new Map(main.baseFeatures.map((feature) => [feature.featureId, feature]));
   for (const step of plan.steps) {
     if (step._tag === "delete") current.delete(step.featureId);
     if (step._tag === "update") current.set(step.to.featureId, step.to);
+  }
+  // If only the draft touched a feature the planner cannot express, carry it over intact.
+  for (const operation of operations) {
+    if (operation._tag !== "update-feature") continue;
+    const { feature } = operation;
+    const original = originals.get(feature.featureId);
+    const from = incoming.get(feature.featureId);
+    if (!original || !from || fitsFields(original, feature)) continue;
+    if (!sameFeatureJson(original, from)) return yield* unsafe;
+    current.set(feature.featureId, feature);
   }
   const workingFeatures = [...current.values()];
   // Preserve insertion order even when main deleted the preceding feature. A local edit of
@@ -64,8 +95,6 @@ export const rebaseExternal = Effect.fnUntraced(function* (
     const { feature } = operation;
     const placeholder = feature.featureId;
     if (operation._tag === "update-feature") {
-      const original = originals.get(placeholder);
-      if (!original || !fitsFields(original, feature)) return yield* unsafe;
       if (current.has(placeholder) || use === "main") continue;
     } else if (current.has(placeholder)) return yield* unsafe;
     const index = insertionIndex({
@@ -76,7 +105,9 @@ export const rebaseExternal = Effect.fnUntraced(function* (
     });
     workingFeatures.splice(index, 0, feature);
   }
-  const partLooks = edits.partLooks ?? [];
+  const partLooks = (edits.partLooks ?? []).filter(
+    ({ madeBy }) => use !== "main" || workingFeatures.some((one) => one.featureId === madeBy),
+  );
   if (
     workingListProblem(main.baseFeatures, workingFeatures) ||
     partLooks.some(({ madeBy }) => !workingFeatures.some((one) => one.featureId === madeBy))

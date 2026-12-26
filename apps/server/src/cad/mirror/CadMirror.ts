@@ -711,7 +711,12 @@ const make = Effect.gen(function* () {
           ]),
           history: "continue",
         } as const;
-      if (input.keep && known !== null && holdsWork(copy)) {
+      if (
+        input.keep &&
+        known !== null &&
+        holdsWork(copy) &&
+        copy.manifest?.apiVersion === manifest.apiVersion
+      ) {
         const main = { baseFeatures, variableStudios };
         const moved = yield* rebaseExternal(
           copy,
@@ -727,7 +732,15 @@ const make = Effect.gen(function* () {
           // Only run this after checking the revision again, inside the copy lock.
           history: () =>
             copies.rebaseHistory(threadId, copy, { baseFeatures, ...moved }, (edits) =>
-              rebaseExternal(copy, main, edits, microversionId, "local"),
+              // Only an explicit undo or redo will put an older value back on top of main.
+              rebaseExternal(
+                copy,
+                main,
+                edits,
+                microversionId,
+                "local",
+                input.keep?.resolution?.use === "main" ? copy.variableChanges : [],
+              ),
             ),
         };
       }

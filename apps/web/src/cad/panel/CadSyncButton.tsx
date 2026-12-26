@@ -15,7 +15,10 @@ import { type CadActions, syncConflictOf, wouldDropWork } from "./useCadActions"
 export interface SyncQuestion {
   readonly revision: number;
   readonly count: number;
-  readonly conflict?: CadRequestError["syncConflict"];
+  readonly conflict?: NonNullable<CadRequestError["syncConflict"]> & {
+    /** Even after resolving the conflict, an incompatible history may still need consent. */
+    readonly onIncompatible: () => void;
+  };
   /** Nothing is changed now, and only undo or redo leads to what would be lost. */
   readonly isHistory: boolean;
   /**
@@ -53,12 +56,12 @@ export function CadSyncButton(props: {
   const count = changeCount(draft);
   const time = synced.status === "relative" ? synced.label : null;
 
-  const ask = (isHistory: boolean, conflict?: SyncQuestion["conflict"]) =>
+  const ask = (isHistory: boolean, conflict?: CadRequestError["syncConflict"]): void =>
     props.onAsk({
       revision: draft.revision,
       count,
       isHistory,
-      conflict,
+      ...(conflict && { conflict: { ...conflict, onIncompatible: () => ask(false) } }),
       merged,
       unreadableEdits: props.unreadableEdits,
     });
@@ -140,29 +143,28 @@ export function CadSyncQuestion(props: {
   const { merged } = asked;
   const gt = useGT();
   if (asked.conflict) {
-    const { microversionId, conflicts } = asked.conflict;
-    const resolve = (use: "main" | "local") =>
-      void props.actions.sync({
+    const { microversionId, conflicts, onIncompatible } = asked.conflict;
+    const resolve = async (use: "main" | "local") => {
+      const result = await props.actions.sync({
         keep: { revision: asked.revision, resolution: { microversionId, use } },
       });
+      if (wouldDropWork(result)) onIncompatible();
+    };
     const canKeep = !conflicts.some((one) => one._tag === "variable-value" && one.main === null);
     const show = (value: unknown) =>
-      conflictValue(value) ??
-      (value === undefined || value === null
-        ? gt`Deleted`
-        : typeof value === "boolean"
-          ? String(value)
-          : gt`Edited`);
+      conflictValue(value) ?? (value === undefined || value === null ? gt`Deleted` : gt`Edited`);
     return (
       <CadConfirm
         open={props.open}
         onOpenChange={props.onOpenChange}
         title={gt`Which changes should Sync keep?`}
         description={gt`You and Onshape changed the same settings. Your other changes stay.`}
-        {...(canKeep && { alternative: { label: gt`Keep mine`, onClick: () => resolve("local") } })}
+        {...(canKeep && {
+          alternative: { label: gt`Keep mine`, onClick: () => void resolve("local") },
+        })}
         confirmLabel={gt`Use Onshape`}
         variant="default"
-        onConfirm={() => resolve("main")}
+        onConfirm={() => void resolve("main")}
       >
         <div className="grid max-h-[50vh] grid-cols-2 gap-x-3 gap-y-1 overflow-auto text-sm wrap-anywhere">
           <span className="text-muted-foreground">

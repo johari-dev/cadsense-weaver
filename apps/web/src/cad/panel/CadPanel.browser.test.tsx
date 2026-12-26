@@ -1622,6 +1622,14 @@ it("syncs with edits in one click and asks only about conflicting values", async
             local: { expression: "#width / 2" },
             main: { expression: "10 mm" },
           },
+          {
+            _tag: "same-field",
+            featureId: OnshapeFeatureId.make("bore"),
+            name: "Bore",
+            field: "endType",
+            local: { value: "BLIND" },
+            main: { value: "THROUGH_ALL" },
+          },
           { _tag: "variable-value", table: "Sizes", name: "width", local: "12 mm", main: "14 mm" },
         ],
       },
@@ -1631,6 +1639,7 @@ it("syncs with edits in one click and asks only about conflicting values", async
   await expect
     .element(dialog)
     .toMatchTextContent(/Bore.*depth.*#width \/ 2.*10 mm.*#width.*12 mm.*14 mm/);
+  await expect.element(dialog).toMatchTextContent(/BLIND.*THROUGH_ALL/);
   await cancelWithEnter();
   expect(cad.calls).toHaveLength(2);
   await button(/Sync$/).click();

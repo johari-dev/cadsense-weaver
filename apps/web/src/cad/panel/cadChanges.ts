@@ -68,12 +68,12 @@ export const fieldLabel = (field: string) =>
 
 /** Values are Onshape's own JSON. A size shows as the user typed it, and anything larger does not show. */
 export function conflictValue(value: unknown): string | null {
-  if (typeof value === "string" || typeof value === "number") return String(value);
-  return typeof value === "object" &&
-    value !== null &&
-    "expression" in value &&
-    typeof value.expression === "string"
-    ? value.expression
+  if (typeof value === "object" && value !== null) {
+    if ("expression" in value && typeof value.expression === "string") return value.expression;
+    if ("value" in value) value = value.value;
+  }
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+    ? String(value)
     : null;
 }
 

@@ -211,8 +211,7 @@ export function useCadActions(
           environmentId,
           input: { threadId, ...input },
         }),
-        (result) =>
-          input.discardRevision === undefined && !input.keep?.resolution && wouldDropWork(result),
+        (result) => input.discardRevision === undefined && wouldDropWork(result),
       ),
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (way: SendWay, revision: number, placing?: SeenPlacing) =>
