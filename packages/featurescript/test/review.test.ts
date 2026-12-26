@@ -1749,8 +1749,8 @@ describe("23. measuring edges", () => {
     oc.BRepGProp.LinearProperties(edge, props, false, false);
     return props.Mass();
   };
-  // A quadratic spline through three points, bent 90 degrees.
-  const bend = `opFitSpline(context, id + "bend", { "points" : [vector(0, 0, 0) * millimeter, vector(40, 0, 0) * millimeter, vector(40, 40, 0) * millimeter] });`;
+  // A parabola through three points, bent 90 degrees.
+  const bend = `opCreateBSplineCurve(context, id + "bend", { "bSplineCurve" : bSplineCurve({ "degree" : 2, "isPeriodic" : false, "controlPoints" : [vector(0, 0, 0) * millimeter, vector(60, -20, 0) * millimeter, vector(40, 40, 0) * millimeter] }) });`;
 
   it("measure a bent spline's length and centroid, and compare it by length", async () => {
     const oc = await loadOcct();

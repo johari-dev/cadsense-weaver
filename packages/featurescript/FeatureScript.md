@@ -325,8 +325,11 @@ STEP bases keep geometry only. This OpenCascade build (`replicad-opencascadejs` 
 `STEPCAFControl_Writer` and the `XCAFDoc_*` tools but no `STEPCAFControl_Reader`, so part names and
 colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
 
-- Sketches: points, lines, circles, arcs, ellipses, elliptical arcs, Bezier curves, conics and fit
-  splines, plus std's rectangle, polygon and polyline helpers. `skSolve` solves `skConstraint`'s
+- Sketches: points, lines, circles, arcs, ellipses, elliptical arcs, Bezier curves, conics, fit
+  splines and splines by their control points (`skSpline`, `skSplineSegment`, placed by an initial
+  guess), plus std's rectangle, polygon and polyline helpers. A fit spline is Onshape's: cubic,
+  spaced by the square root of each gap, without curvature at an end that has no derivative, smooth
+  all round when closed (`FitSpline.ts`). `skSolve` solves `skConstraint`'s
   constraints and dimensions (coincident, horizontal, vertical, parallel, perpendicular, tangent,
   equal, concentric, midpoint, mirror, fix, normal, distance, angle, length, radius, diameter, major
   and minor diameter), moving the drawing as little as they allow, so geometry that already
@@ -447,8 +450,8 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   direction, lock faces, scale and twist along straight paths are supported, and profiles with
   holes sweep along closed paths. Sweeps that would fold, stall or run into themselves stop. A
   300-turn spring's volume matches area times path length to 2e-8.
-- `opLoft` takes one vertex connection. `opFitSpline` spaces points centripetally, per
-  `std/fitSpline.fs`.
+- `opLoft` takes one vertex connection. `opFitSpline` makes the same spline as a
+  sketch.
 - `opOffsetWire` makes thin walls of lines and arcs as recorded: the first thickness to the right of
   the first picked line, outward around a loop, corners run on to a point, ends cut square. It stops
   at arcs at a corner or drawn clockwise, walls that touch themselves or another, too thick ones, and
@@ -480,9 +483,8 @@ curve and surface definitions, `evFaceCurvatureDerivatives`, the curve and surfa
 above, sketch constraints of other types (patterns, silhouette, rho, curvature, freeze), sketch
 references to outside geometry the sketch sees as anything but a point, line or circle, quadrants and
 offsets of curves other than lines and circles, constraints that would move Bezier
-curves, conics or fit splines, ellipse constraints beyond centers, diameters, axis direction and
-points on them, distances between circles, and `skSpline`, `skSplineSegment`,
-`skInterpolatedSpline`, `skInterpolatedSplineSegment`, `skText`, `skImage`.
+curves, conics or splines (points and tangents at their ends may hold as drawn), ellipse constraints beyond centers, diameters, axis direction and
+points on them, distances between circles, and `skInterpolatedSpline`, `skInterpolatedSplineSegment`, `skText`, `skImage`.
 
 To confirm against Onshape:
 
