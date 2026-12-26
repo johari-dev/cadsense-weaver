@@ -7,9 +7,9 @@ import type {
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
+import { inTime } from "./inTime.ts";
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -78,28 +78,27 @@ const describeRebuild = (
 };
 
 /**
- * Rebuilds the draft on this computer and says how it went. After `waitMs` the agent goes on, and so does the
- * rebuild. A part with 300 features took 10 seconds here. Never fails the check it is part of.
+ * Rebuilds the draft on this computer and says how it went, with the result if there is one of this draft. After
+ * `waitMs` the agent goes on, and so does the rebuild. A part with 300 features took 10 seconds here. Never fails
+ * the check it is part of.
  */
-export const rebuildLines = Effect.fn("CadToolkit.rebuildLines")(function* (
+export const rebuildDraft = Effect.fn("CadToolkit.rebuildDraft")(function* (
   threadId: ThreadId,
   draft: CadDraft,
   waitMs: number,
 ) {
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
-  return yield* rebuilds.rebuild({ threadId }).pipe(
-    Effect.timeoutOption(waitMs),
-    Effect.map(
-      Option.match({
-        onNone: () => ["Still being rebuilt on this computer. Use cad_check again later."],
-        onSome: (result) =>
-          result.draftRevision === draft.revision
-            ? describeRebuild(draft, result)
-            : ["The draft changed during its rebuild. Use cad_check again."],
-      }),
+  const without = (line: string) => ({ lines: [line], result: null });
+  return yield* inTime(rebuilds.rebuild({ threadId }), waitMs).pipe(
+    Effect.map((result) =>
+      result === null
+        ? without("Still being rebuilt on this computer. Use cad_check again later.")
+        : result.draftRevision === draft.revision
+          ? { lines: describeRebuild(draft, result), result }
+          : without("The draft changed during its rebuild. Use cad_check again."),
     ),
     Effect.catch((error: CadLocalError) =>
-      Effect.succeed([`This computer could not rebuild the draft: ${error.message}`]),
+      Effect.succeed(without(`This computer could not rebuild the draft: ${error.message}`)),
     ),
   );
 });
