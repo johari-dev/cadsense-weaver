@@ -1263,7 +1263,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt`Failed to settle thread`,
+              title: gt`Failed to mark thread as done`,
               description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
             }),
           );
@@ -1309,7 +1309,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: gt`Failed to un-settle thread`,
+            title: gt`Failed to reopen thread`,
             description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           }),
         );
@@ -1651,7 +1651,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 : []),
               {
                 id: "settle",
-                label: gt`Settle (${{ count: settlingThreads.length }})`,
+                label: gt`Mark as done (${{ count: settlingThreads.length }})`,
                 disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads, true),
               },
               ...(markUnreadThreads.length > 0
@@ -2578,7 +2578,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         key="settled-shelf-header"
                         shelf="settled"
                         className="mt-auto"
-                        label={gt({ context: "sidebar section" })`Settled`}
+                        label={gt({ context: "sidebar section" })`Done`}
                         count={settledCount}
                         expanded={settledShelfExpanded}
                         onToggle={toggleSettledShelf}

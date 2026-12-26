@@ -2349,7 +2349,7 @@ chapter("New parts on the robot", async () => {
     "The undo key right after a drag is for the brace, and for no thread",
     async (page) => {
       // For some seconds after this, the thread list offers to undo it by the same key.
-      const link = await startThread(page, projectId, "Settled before a drag");
+      const link = await startThread(page, projectId, "Done before a drag");
       const thread = page.locator(
         `li[data-thread-item$=":${decodeURIComponent(link.split("/").at(-1)!)}"]`,
       );
@@ -2365,14 +2365,14 @@ chapter("New parts on the robot", async () => {
       const before = await places();
       // It is there once more for screen readers.
       const offer = page.getByText("Ctrl+Z to undo").first();
-      await until("the other thread to be settled", async () => {
+      await until("the other thread to be marked as done", async () => {
         if (await offer.isVisible()) return true;
         // Refused for as long as its agent still works, and the row may move or be gone by now. So a try
         // that fails is no reason to stop.
         await thread
           .hover({ timeout: 1_000 })
           .then(() =>
-            thread.getByRole("button", { name: "Settle thread" }).click({ timeout: 1_000 }),
+            thread.getByRole("button", { name: "Mark as done" }).click({ timeout: 1_000 }),
           )
           .catch(() => undefined);
         await page.waitForTimeout(300);
