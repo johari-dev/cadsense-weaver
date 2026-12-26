@@ -13,6 +13,7 @@ import {
   hasPendingKeys,
   movePendingKeys,
 } from "./components/chat/pendingKeys";
+import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import {
   ResponseContextRecord,
@@ -1504,7 +1505,11 @@ export function draftHasMessage(
   state: Pick<ComposerDraftStoreState, "draftsByThreadKey">,
   draftKey: string,
 ): boolean {
-  return composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) || hasPendingKeys(draftKey);
+  return (
+    composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) ||
+    hasPendingKeys(draftKey) ||
+    countPreparingComposerImages(draftKey) > 0
+  );
 }
 
 /** Whether a draft has anything to lose: its message, or what its CAD tab has or waits for. */
