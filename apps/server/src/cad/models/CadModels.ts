@@ -30,6 +30,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -360,6 +361,7 @@ const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment = yield* HostProcess.Environment;
   const node = yield* HostProcess.ExecutablePath;
+  const scope = yield* Effect.scope;
   // A cleanup must not run between writing a model and recording who uses it.
   const files = yield* Semaphore.make(1);
   // One at a time: each may need hundreds of megabytes.
@@ -541,11 +543,13 @@ const make = Effect.gen(function* () {
       total -= bytes;
     }
   }).pipe(
-    // Node goes on removing a file for someone who has left, and by then another one could have saved it.
-    Effect.uninterruptible,
     files.withPermit,
     Effect.catchCause((cause) => Effect.logWarning("CAD model cleanup failed.", { cause })),
     Effect.withSpan("CadModels.cleanUp"),
+    // Of its own, so that whoever began it can leave at once and it still ends with the permit. Node goes on
+    // removing a file for someone who has left, and by then another one could have saved it again.
+    Effect.forkIn(scope),
+    Effect.flatMap(Fiber.join),
   );
 
   type SaveInput = Parameters<CadModels["Service"]["save"]>[0];
