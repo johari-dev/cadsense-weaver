@@ -2678,7 +2678,7 @@ async function openPair() {
   return opening;
 }
 
-// A part that outgrows the view. The failures (V1 to V23) are in the lane's list.
+// A part that outgrows the view. The failures (V1 to V24) are in the lane's list.
 it("V1 V3 fits a part that has outgrown the view from the same side, and no smaller one", async () => {
   using opened = await openPair();
   const { viewer } = opened;
@@ -2750,6 +2750,20 @@ it("V20 does not take it from a hand that starts to turn before the new version 
   viewer.resume();
   await shown;
   await rightButton("mouseReleased", 140);
+  expect((await restingCamera(viewer)).distance).toBe(FRONT_CAMERA.distance);
+});
+
+it("V24 leaves it alone when the hand lets go just before the decision", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await rightButton("mousePressed", 100);
+  await rightButton("mouseMoved", 140);
+  await until(() => expect(viewer.camera()!.azimuth).not.toBe(FRONT_CAMERA.azimuth));
+  viewer.suspend();
+  const shown = viewer.show("large", "in-view");
+  await rightButton("mouseReleased", 140);
+  viewer.resume();
+  await shown;
   expect((await restingCamera(viewer)).distance).toBe(FRONT_CAMERA.distance);
 });
 

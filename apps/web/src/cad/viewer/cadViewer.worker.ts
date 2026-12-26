@@ -168,9 +168,7 @@ function onFrame(now: number) {
   if (arriving && !showing) {
     const { animate, margin } = arriving;
     arriving = null;
-    // Not out of the hand of somebody who is turning it.
-    if (!nextView && !dragging && hasOutgrownView())
-      receive({ type: "view", view: "fit", animate, margin });
+    if (!nextView && hasOutgrownView()) receive({ type: "view", view: "fit", animate, margin });
   }
   if (nextView && !showing) {
     const view = nextView;
@@ -466,7 +464,8 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
       camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
   } else shown = { ...before, isLookedAt, camera: camera ?? before.camera };
-  arriving = kept && asked === "in-view" ? { animate, margin } : null;
+  // Not out of the hand of somebody who is turning it.
+  arriving = kept && asked === "in-view" && !dragging ? { animate, margin } : null;
   hoverPending = true;
   requestFrame();
 }
@@ -730,6 +729,7 @@ function receive(message: CadViewerMessage) {
     case "drag": {
       clearHover();
       dragging = true;
+      arriving = null;
       const [dx, dy] = message.by;
       const from = goal ?? shown.camera;
       return moveTo(
