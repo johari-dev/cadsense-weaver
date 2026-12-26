@@ -340,6 +340,8 @@ const SavedBatch = Schema.Struct({
       placed: Schema.optionalKey(CadPlacedCheck),
       /** Of the whole robot, when a part of it is held. Onshape could say something else of that version later. */
       fingerprint: Schema.optionalKey(Schema.String),
+      /** The model of the Part Studio as it was seen on the branch. Good to look at, and no proof of what main has. */
+      modelId: Schema.optionalKey(Schema.String),
       shape: Schema.optionalKey(CadShapeCheck),
       looks: Schema.optionalKey(CadLooksCheck),
     }),
@@ -2490,7 +2492,8 @@ const make = Effect.gen(function* () {
             checkedAgainst: batch.checkedAgainst,
           });
     // The user can look at it before they merge.
-    yield* Fiber.join(readingShape);
+    const drawn = yield* Fiber.join(readingShape);
+    const shownModel = named?.modelId ?? drawn?.modelId ?? null;
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = {
       problems: warnings.map((problem) => withPlace(problem, shape)),
@@ -2507,6 +2510,7 @@ const make = Effect.gen(function* () {
         features: now.features,
         ...found,
         ...(inserted?.fingerprint && { fingerprint: inserted.fingerprint }),
+        ...(shownModel !== null && { modelId: shownModel }),
       },
     });
   });
@@ -2902,7 +2906,16 @@ const make = Effect.gen(function* () {
       microversionId: main.microversionId,
       unchecked: result.unchecked || main.microversionId !== result.microversionId,
     };
-    const { placed } = job.saved.batch.plan;
+    const { placed, source } = job.saved.batch.plan;
+    const modelId = job.saved.checked?.modelId;
+    // Before anything below has the assembly read again.
+    if (modelId !== undefined)
+      yield* placedSends.expectShape({
+        threadId: job.threadId,
+        documentId: source.documentId,
+        elementId: source.elementId,
+        modelId,
+      });
     // First, because those that are there leave the list, whatever else is missing. They would be sent again.
     const inMain = placed === undefined ? null : yield* placedInMain(job);
     if (placed !== undefined && inMain !== null && inMain !== "unclear" && inMain.size > 0)

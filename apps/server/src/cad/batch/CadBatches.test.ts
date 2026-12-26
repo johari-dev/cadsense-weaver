@@ -443,6 +443,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     here: null as ReadonlyArray<DraftBody> | null,
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
+    /** The shapes that the assembly was told to expect after a merge. */
+    expectedShapes: [] as Array<string>,
     movedTooLate: [] as ReadonlyArray<CadPlacedPart>,
     /** New ids of features cannot be noted. */
     isDiskFull: false,
@@ -536,6 +538,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               bodies: here ?? own,
             });
           }),
+        expectShape: ({ modelId }) => Effect.sync(() => void placing.expectedShapes.push(modelId)),
         rename: ({ newIds }) =>
           Effect.suspend(() => {
             if (placing.isDiskFull)
@@ -1475,6 +1478,18 @@ scenario("M2 L1 main moves after the check into a conflict", (world) =>
     assert.isFalse(onshape.calls.some(isMerge));
     yield* world.discard;
     assert.strictEqual(onshape.branches().length, 0);
+  }),
+);
+
+scenario("a merge tells the assembly what the part looked like on the branch", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    assert.deepEqual(world.placing.expectedShapes, []);
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.deepEqual(world.placing.expectedShapes, ["what Onshape rebuilt"]);
   }),
 );
 

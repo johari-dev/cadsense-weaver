@@ -84,6 +84,10 @@ export class CadPlacedSends extends Context.Service<
       readonly modelId: string;
       readonly buildOrder: ReadonlyArray<OnshapeFeatureId>;
     }) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
+    /** As in `CadAssemblies`. Never in the way of a send. */
+    readonly expectShape: (
+      input: Parameters<CadAssemblies.CadAssemblies["Service"]["expectShape"]>[0],
+    ) => Effect.Effect<void>;
     /** As in `CadPlacedParts`. */
     readonly rename: CadPlacedParts.CadPlacedParts["Service"]["rename"];
     /** Reads the assembly again if it is still open, without waiting for it. */
@@ -195,6 +199,7 @@ const make = Effect.gen(function* () {
     take,
     copiesOn,
     studioFor: assemblies.studioFor,
+    expectShape: (input) => assemblies.expectShape(input).pipe(Effect.ignore({ log: true })),
     whileAsSeen: placed.whileAsSeen,
     areAsTaken,
     whileAsTaken,

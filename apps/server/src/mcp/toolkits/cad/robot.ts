@@ -356,7 +356,7 @@ const warningsOf = (robot: Robot) => {
     ...(isBefore ? ["The picture is still of the assembly from before the last sync."] : []),
     ...(status.robot?.isWhole === false
       ? [
-          "The picture is from before everything was loaded, so it can lack parts that are here by now.",
+          "The picture is from before everything was loaded, so it can lack parts that are here by now, or show some as they were.",
         ]
       : []),
     ...(waiting === 0
