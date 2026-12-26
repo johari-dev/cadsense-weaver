@@ -80,13 +80,14 @@ export function CadModelArea({
           ref={setSource}
           className={cn(
             "flex min-h-8 min-w-0 flex-1 justify-center empty:hidden pointer-coarse:@max-[460px]:order-last pointer-coarse:@max-[460px]:basis-full",
-            back && "@max-[460px]:order-last @max-[460px]:basis-full",
-            // A draft can be both older and incomplete. Keep room for the source and both
-            // warnings even when holding a complete milestone in its place.
-            comparing && "@max-xl:min-h-12",
+            // During comparison the buttons can come and go. Give the source the full
+            // width on small panels so larger counts never squeeze its warnings.
+            (back || comparing) && "@max-[460px]:order-last @max-[460px]:basis-full",
+            // Keep room for both warnings when the draft is older and incomplete.
+            comparing && "@min-[460px]:@max-xl:min-h-12",
           )}
         />
-        <div ref={setEnd} className="flex items-center gap-1" />
+        <div ref={setEnd} className="flex items-center gap-1 not-empty:min-h-7" />
       </div>
       <div className="min-h-0 flex-1 pl-(--cad-rail)">
         <div className="@container relative h-full">
