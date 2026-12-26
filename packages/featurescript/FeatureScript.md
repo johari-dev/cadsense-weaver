@@ -130,8 +130,9 @@ Unless `disableImprinting` is set, the face's outline is part of the sketch, eve
 points. It cuts the sketch's regions, and `qCreatedBy(sketch, EntityType.VERTEX)` finds its corners
 too: a hole feature drills there, as recorded in Onshape. `qBodyType(..., BodyType.POINT)` keeps to
 the drawn points. `qSketchRegion` leaves out the rest of the face, outside the loops the sketch
-itself draws. Whether the holes of the face are regions isn't known, so a pick of every face of such
-a sketch stops.
+itself draws. The holes of the face are regions too, and a sketch on another sketch's region holds
+that region's outline, both as recorded. An edge from there can't be picked: which way it runs isn't
+known.
 
 Std is 3095 (277 files, from the mirror's `be9fafcd067d`), re-vendored with
 `scripts/vendor-std.ts`; it calls no builtins 3083 didn't. Contexts run at std's current version
