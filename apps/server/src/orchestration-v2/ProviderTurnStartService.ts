@@ -93,6 +93,7 @@ import {
   SERVER_FAILURE_INTERRUPT_NOTE,
   restartCancelledBackgroundWorkNote,
 } from "./RestartBackgroundNote.ts";
+import * as TurnNotes from "./TurnNotes.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -401,6 +402,7 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const turnNotes = yield* Effect.serviceOption(TurnNotes.TurnNotes);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1577,6 +1579,10 @@ export const layer: Layer.Layer<
         restartCancelledWork.length === 0
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
+        // Only with words of the user's: a resume or a command has none that a note could go ahead of.
+        ...(userText === "" || slashCommand || Option.isNone(turnNotes)
+          ? []
+          : yield* turnNotes.value.of(run.threadId)),
       ]
         .filter((part) => part !== "")
         .join("\n\n");
