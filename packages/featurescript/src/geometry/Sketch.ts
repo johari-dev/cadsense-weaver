@@ -32,6 +32,8 @@ export interface SketchCircle extends EntityBase {
   readonly kind: "circle";
   readonly center: Vec2;
   readonly radius: number;
+  /** Runs clockwise in Onshape, and so the other way from its edge here. */
+  readonly clockwise?: boolean;
 }
 /** A circular arc that runs counterclockwise from `start` to `end`, as Onshape stores arcs. */
 export interface SketchArc extends EntityBase {
@@ -52,6 +54,8 @@ export interface SketchEllipse extends EntityBase {
   readonly majorAxis: Vec2;
   readonly majorRadius: number;
   readonly minorRadius: number;
+  /** As a circle's. */
+  readonly clockwise?: boolean;
 }
 /**
  * Part of an ellipse, counterclockwise from `startParameter` to `endParameter`. Parameters have
@@ -897,7 +901,8 @@ export function addSketch(
         const { sketch: origin } = named(
           type === "VERTEX" ? `${entity.id}.${end(shape)}` : entity.id,
         );
-        const turned = entity.kind === "arc" && (entity.clockwise || entity.swapped);
+        const turned =
+          ("clockwise" in entity && entity.clockwise) || (entity.kind === "arc" && entity.swapped);
         return { ...drawn, sketch: turned ? { ...origin, clockwise: true } : origin };
       },
     };

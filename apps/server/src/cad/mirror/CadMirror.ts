@@ -177,7 +177,7 @@ export class CadMirror extends Context.Service<
       threadId: ThreadId,
       edit: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    /** Waits for the edits of agents that run now. One often asks for the result in the same moment. */
+    /** Waits until no agent's edit runs any more. One often asks for the result in the same moment. */
     readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
     readonly readHistory: (
       input: CadThreadInput,
@@ -919,11 +919,13 @@ const make = Effect.gen(function* () {
       },
     );
   const settled: CadMirror["Service"]["settled"] = ({ threadId }) =>
-    Effect.suspend(() =>
-      Effect.forEach(running.get(threadId) ?? [], (ended) => Deferred.await(ended), {
-        discard: true,
-      }),
-    );
+    Effect.suspend(
+      () =>
+        Effect.forEach(running.get(threadId) ?? [], (ended) => Deferred.await(ended), {
+          discard: true,
+        }),
+      // One can begin while another is waited for.
+    ).pipe(Effect.repeat({ while: () => running.has(threadId) }), Effect.asVoid);
 
   const updateDraft: CadMirror["Service"]["updateDraft"] = Effect.fn("CadMirror.updateDraft")(
     function* (
@@ -1274,12 +1276,15 @@ const make = Effect.gen(function* () {
     }).pipe((read) => copyLock.withLock(input.threadId, read));
   });
 
-  const whileRestorable: CadMirror["Service"]["whileRestorable"] = (input, save) =>
-    Effect.gen(function* () {
+  const whileRestorable: CadMirror["Service"]["whileRestorable"] = Effect.fn(
+    "CadMirror.whileRestorable",
+  )(function* <A, E, R>(input: CadReadMilestoneInput, save: Effect.Effect<A, E, R>) {
+    return yield* Effect.gen(function* () {
       const found = yield* findMilestone(input);
       const copy = yield* open(input.threadId);
       return copy !== null && Milestones.isOfBase(found, baseOf(copy)) ? yield* save : null;
     }).pipe((run) => copyLock.withLock(input.threadId, run));
+  });
 
   const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
     milestoneDraft(input).pipe(

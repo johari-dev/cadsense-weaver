@@ -1,3 +1,4 @@
+import { turnedOut } from "../builtins/edges.ts";
 import { FsFault } from "../runtime/Errors.ts";
 import { FsTagged, type FsValue } from "../runtime/Value.ts";
 import {
@@ -42,7 +43,7 @@ export interface SketchOrigin {
   readonly sketchId: readonly string[];
   /** The sketch entity id (`"hole0"`), or null for regions. */
   readonly entityId: string | null;
-  /** An arc drawn clockwise, whose curve runs the other way from the edge here. */
+  /** A circle, arc or ellipse drawn clockwise, whose curve runs the other way from the edge here. */
   readonly clockwise?: boolean;
 }
 
@@ -335,9 +336,7 @@ function invalidity(oc: Oc, shape: Shape, bodyType: BodyType): string | null {
   if (bodyType !== "SOLID") return null;
   if (!subShapes(oc, shape, "SHELL").every((shell) => oc.BRep_Tool.IsClosed(shell)))
     return "isn't closed";
-  const props = new oc.GProp_GProps();
-  oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
-  return props.Mass() > 0 ? null : "has no positive volume";
+  return turnedOut(oc, shape).wasInsideOut ? "has no positive volume" : null;
 }
 
 /**
