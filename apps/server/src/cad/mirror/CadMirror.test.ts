@@ -994,7 +994,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         isGone = false;
         const file = yield* world.fs.readFileString(world.workingPath);
         meanwhile(world.fs.writeFileString(world.workingPath, "{ half an edit").pipe(Effect.orDie));
-        expect(yield* Effect.flip(mirror.importPartStudio(now, only))).toEqual(
+        expect(yield* Effect.flip(mirror.importPartStudio(now, { ...only, during }))).toEqual(
           requestError("draft-changed"),
         );
         expect(yield* world.fs.readFileString(world.workingPath)).toBe("{ half an edit");
