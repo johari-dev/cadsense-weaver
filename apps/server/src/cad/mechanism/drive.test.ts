@@ -758,5 +758,116 @@ it.effect("composes absolute stage travel once and checks stroke and force limit
     const loaded = yield* run(1200, 20);
     expect(loaded.ruledOut.length).toBeGreaterThan(0);
     expect(loaded.secondsToSpeed).toBeNull();
+    const shorter = yield* read({
+      revision: pending.revision,
+      proposal: {
+        groups: [
+          bank,
+          { ...slide, limits: { ...slide.limits, max: 102 } },
+          {
+            ...carriage,
+            limits: { ...carriage.limits, max: 120 },
+            drive: { ...carriage.drive, magnitude: 1.2 },
+          },
+        ],
+        omissions: [],
+      },
+    }).pipe(Effect.provide(app));
+    const stroke = (output: string, distance: number) =>
+      check({
+        revision: shorter.revision,
+        mode,
+        output,
+        goal: { source, speed: 100, unit: "mm/s", travel: { distance, unit: "mm", source } },
+      }).pipe(Effect.provide(app));
+    expect
+      .soft((yield* stroke("carriage", 122.4)).ruledOut)
+      .toEqual(["Requested travel exceeds the range of carriage."]);
+    expect((yield* stroke("stage", 102)).ruledOut.join(" ")).toContain("carriage");
+    expect((yield* stroke("stage", 100)).ruledOut).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect("distinguishes exact speed and starting current limits from rounding errors", () =>
+  Effect.gen(function* () {
+    const { start } = yield* setup;
+    const app = yield* start;
+    const pulley = (driver: number, driven: number) => ({
+      ...shaft,
+      drive: { ...shaft.drive, teeth: { driver, driven } },
+    });
+    const end = {
+      ...shaft,
+      pieces: ["b"],
+      key: "end",
+      drive: { ...pulley(18, 24).drive, from: "roller" },
+    };
+    const inspect = (args?: Record<string, unknown>) => read(args).pipe(Effect.provide(app));
+    const pair = yield* inspect({
+      revision: (yield* inspect()).revision,
+      proposal: { groups: [bank, pulley(12, 40), end], omissions: [] },
+    });
+    const speed = (rpm: number) =>
+      check({
+        revision: pair.revision,
+        mode,
+        output: "end",
+        goal: { ...goal, speed: rpm },
+      }).pipe(Effect.provide(app));
+    expect((yield* speed(1350.01)).ruledOut).toHaveLength(1);
+    expect.soft((yield* speed(1350)).ruledOut).toEqual([]);
+    const single = yield* inspect({
+      revision: pair.revision,
+      proposal: { groups: [bank, pulley(12, 14)], omissions: [] },
+    });
+    const current = yield* check({
+      revision: single.revision,
+      mode,
+      output: "roller",
+      goal: {
+        ...goal,
+        efficiency,
+        statorLimit: limit(3),
+        load: { ...load, resistance: (7.09 * 14) / (12 * 364) },
+        inertia: { value: 1, unit: "kg m^2", source },
+      },
+    }).pipe(Effect.provide(app));
+    expect(current.requiredStatorA).toBeCloseTo(3);
+    expect(current.secondsToSpeed).toBeNull();
+    expect(current.ruledOut.join(" ")).toContain("starting margin");
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect("names other driven branches and requires their loads before predicting time", () =>
+  Effect.gen(function* () {
+    const { start } = yield* setup;
+    const app = yield* start;
+    const { revision } = yield* read().pipe(Effect.provide(app));
+    const second = { ...shaft, key: "second", pieces: ["b"] };
+    const study = yield* read({
+      revision,
+      proposal: { groups: [second, bank, shaft], omissions: [] },
+    }).pipe(Effect.provide(app));
+    const run = (extra: Record<string, unknown>) =>
+      check({
+        revision: study.revision,
+        output: "roller",
+        mode,
+        goal: {
+          ...goal,
+          efficiency,
+          statorLimit: limit(184),
+          load: { ...load, resistance: 1 },
+          inertia: { value: 1, unit: "kg m^2", source },
+          ...extra,
+        },
+      }).pipe(Effect.provide(app));
+    const partial = yield* run({});
+    expect(partial.unknowns.join(" ")).toContain("second");
+    expect(partial.secondsToSpeed).toBeNull();
+    expect(partial.requiredStatorA).toBeNull();
+    const complete = yield* run({ includesBranches: true });
+    expect(complete.notes.join(" ")).toContain("second");
+    expect(complete.secondsToSpeed).toBeGreaterThan(0);
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
