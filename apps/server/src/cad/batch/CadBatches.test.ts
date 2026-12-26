@@ -9161,6 +9161,33 @@ scenario(
     }),
 );
 
+scenario(
+  "shape: a merge that nobody could check keeps it over a restart, until main is here",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { batchId } = yield* world.settled;
+      onshape.interfere({
+        on: isMerge,
+        after: Effect.sync(() =>
+          onshape.interfere({ on: () => true, fail: new OnshapeSignedOutError() }),
+        ),
+      });
+      const { through } = yield* follow(world);
+      yield* world.merge;
+      yield* through("merged-unverified");
+      yield* world.restart;
+      assert.strictEqual((yield* world.read)!.state._tag, "merged-unverified");
+      // The panel shows it as soon as the user has it checked.
+      assert.strictEqual(world.shape()?.batchId, batchId);
+      yield* world.merge;
+      yield* world.refreshed;
+      assert.isNull(world.shape());
+    }),
+);
+
 scenario("the assembly is brought up to a merge before the part is read again", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -9188,8 +9215,9 @@ scenario("shape: a merge that main cannot be refreshed from leaves none", (world
         onshape.edit(onshape.mainId, "Fillet to 6 mm", setValue("Fillet", "radius", "6 mm")),
       ),
     });
+    const { through } = yield* follow(world);
     yield* world.merge;
-    yield* world.landed;
+    yield* through("merged");
     assert.isNull(world.shape());
   }),
 );

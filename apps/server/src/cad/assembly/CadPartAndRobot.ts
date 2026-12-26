@@ -153,11 +153,16 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** The last `followMerge` of each thread. */
+  const following = new Map<ThreadId, Fiber.Fiber<void>>();
   /** Reads whichever is older again, until both are the same. The other can be read anew meanwhile. */
   const refresh = Effect.fn("CadPartAndRobot.refresh")(
     function* (threadId: ThreadId): Effect.fn.Return<Lags, CadLocalError> {
       let hasLearned = false;
       for (let round = 0; round < MAX_ROUNDS; round += 1) {
+        // The robot may be on its way already, and would be read twice.
+        const follows = following.get(threadId);
+        if (follows !== undefined) yield* Fiber.await(follows);
         const found = yield* compare(threadId);
         if (found === null) return NOTHING;
         // Without it, a change to any other tab would look like one to this one.
@@ -269,8 +274,6 @@ const make = Effect.gen(function* () {
       );
 
   const syncRobot = andThenRefresh(assemblies.sync);
-  /** The last `followMerge` of each thread. */
-  const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
   )(function* ({ threadId, source, isPartNext = false }) {

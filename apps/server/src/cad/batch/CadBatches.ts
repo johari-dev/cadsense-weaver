@@ -1230,8 +1230,9 @@ const make = Effect.gen(function* () {
         if (known !== undefined) return known;
         const loaded = yield* load(threadId);
         if (loaded !== null) yield* noteNewIds(threadId, loaded);
-        // The server can have ended before what follows a merge, and nobody goes on with that.
-        if (loaded !== null && hasLanded(loaded.batch.state))
+        // The server can have ended before what follows a checked merge, and nobody goes on with that. An unchecked
+        // one can still be checked, and its shape is looked at until then.
+        if (loaded?.batch.state._tag === "merged" || loaded?.batch.state._tag === "merged-broken")
           yield* models
             .dropBatch({ threadId, batchId: loaded.batch.batchId })
             .pipe(logOnly("Could not drop the shape of a CAD batch"));
@@ -3042,7 +3043,9 @@ const make = Effect.gen(function* () {
       const { microversionId } = state;
       const source = { ...plan.source, microversionId };
       // First, because a large part takes long to read, and the robot can show the branch's shape until then.
-      yield* together.followMerge({ threadId, source, isPartNext: true });
+      // With something placed on it, `finishMerge` has set that off.
+      if (plan.placed === undefined)
+        yield* together.followMerge({ threadId, source, isPartNext: true });
       const sync = together
         .syncPart({
           threadId,
