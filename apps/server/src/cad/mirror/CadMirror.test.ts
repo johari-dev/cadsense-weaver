@@ -371,6 +371,7 @@ const makeModels = Effect.gen(function* () {
           localRevision: null,
           milestoneId: null,
         })),
+      keepPreview: () => Effect.die("unused"),
       lookBatch: () => Effect.die("unused"),
       dropBatch: () => Effect.void,
     }),

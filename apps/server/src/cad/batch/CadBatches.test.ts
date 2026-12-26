@@ -745,6 +745,7 @@ const startWorld = Effect.fn("startWorld")(function* (
             localRevision: null,
             milestoneId: null,
           }),
+        keepPreview: ({ batchId }) => Effect.succeed(shape?.batchId === batchId),
         lookBatch: ({ batchId, looks }) =>
           Effect.sync(() => {
             if (shape?.batchId !== batchId) return null;
@@ -5443,6 +5444,122 @@ scenario(
       yield* world.built();
       assert.strictEqual((yield* previewed(world))._tag, "ready");
       assert.strictEqual(onshape.branches().length, 1);
+    }),
+);
+
+scenario(
+  "Preview: Send reuses the checked shared value and shape without writing it twice",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      yield* world.built();
+      const shown = yield* previewed(world);
+      if (shown._tag !== "ready") return assert.fail(shown._tag);
+      const sent = yield* world.sendAll;
+      assert.strictEqual(sent.batchId, shown.batchId);
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      assert.deepEqual(sizesIn(world), newSizes);
+      assert.strictEqual(world.onshape.calls.filter(isCreateBranch).length, 1);
+      assert.strictEqual(world.onshape.calls.filter(isTableWrite).length, 1);
+      assert.strictEqual(world.comparing.asked.length, 1);
+      assert.strictEqual(world.onshape.branches().length, 0);
+    }),
+  plate,
+  withSizes,
+);
+
+for (const moved of ["main", "branch", "draft"] as const) {
+  scenario(`Preview: Send starts over if the ${moved} changed since the check`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      const shown = yield* previewed(world);
+      if (shown._tag !== "ready") return assert.fail(shown._tag);
+      const branch = onshape.branches()[0]!;
+      if (moved === "draft") world.change(setValue("Boss", "depth", "7 mm"));
+      else
+        onshape.edit(
+          moved === "branch" ? branch.id : onshape.mainId,
+          "the fillet",
+          setValue("Fillet", "radius", "2 mm"),
+        );
+      const sent = yield* applyAndSettle(world);
+      assert.notStrictEqual(sent.batchId, shown.batchId);
+      assert.notStrictEqual(sent.branchWorkspaceId, branch.id);
+      assert.strictEqual(sent.state._tag, "ready-to-merge");
+      assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
+      assert.strictEqual(world.shapesSaved.length, 2);
+      // Main now has a different feature list. Comparing its new shape with the old draft would mislead.
+      assert.strictEqual(world.comparing.asked.length, moved === "main" ? 1 : 2);
+      if (moved === "branch") assert.isDefined(onshape.workspace(branch.id));
+    }),
+  );
+}
+
+scenario(
+  "Preview: a Send that needs a decision stays separate from later previews across a restart",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      const shown = yield* previewed(world);
+      if (shown._tag !== "ready") return assert.fail(shown._tag);
+      const sent = yield* applyAndSettle(world);
+      assert.strictEqual(sent.batchId, shown.batchId);
+      yield* world.restart;
+      world.change(setValue("Boss", "depth", "7 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      assert.strictEqual((yield* world.read)?.batchId, shown.batchId);
+      assert.isDefined(world.onshape.workspace(sent.branchWorkspaceId!));
+      assert.strictEqual(world.onshape.branches().length, 2);
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      assert.strictEqual(valueOf(world.onshape.main().studio.features.at(-1), "depth"), "6 mm");
+    }),
+);
+
+scenario("Preview: the branch changes after Send takes it over but before Merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    const shown = yield* previewed(world);
+    if (shown._tag !== "ready") return assert.fail(shown._tag);
+    const { id } = onshape.branches()[0]!;
+    onshape.interfere({
+      on: (call) =>
+        call.path.includes(onshape.mainId) && call.path.endsWith("/currentmicroversion"),
+      after: Effect.sync(() => onshape.editElsewhere(id)),
+    });
+    const sent = yield* world.sendAll;
+    assert.strictEqual(sent.batchId, shown.batchId);
+    assert.deepEqual((yield* world.rested).state, {
+      _tag: "failed",
+      failure: { _tag: "stopped", reason: "branch-changed" },
+    });
+    assert.isFalse(onshape.calls.some(isMerge));
+    assert.isDefined(onshape.workspace(id));
+  }),
+);
+
+scenario(
+  "Preview: a newer draft during the handoff invalidates Send before the batch is published",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      onshape.interfere({
+        on: (call) => call.path.endsWith("/currentmicroversion"),
+        after: Effect.sync(() => world.change(setValue("Boss", "depth", "7 mm"))),
+      });
+      assert.strictEqual(yield* reasonOf(world.sendAll), "draft-changed");
+      assert.isFalse(onshape.calls.some(isMerge));
+      assert.isNull(yield* world.read);
     }),
 );
 
