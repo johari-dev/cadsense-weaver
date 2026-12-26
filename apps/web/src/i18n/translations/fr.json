@@ -4760,7 +4760,7 @@
   "da691bccb23846c9": "Les pièces n'ont pas pu être assemblées sur cet ordinateur.",
   "9b724fe5f9568900": "Impossible d'afficher le modèle.",
   "eabfd405fc468135": "Rien dans cet assemblage n'a de forme à afficher.",
-  "3cbbfd1c64127ac0": "Les dernières modifications des nouvelles pièces seront dessinées une fois le robot chargé.",
+  "c18875ba7b2fedc5": "Les dernières modifications des nouvelles pièces seront dessinées une fois l'assemblage chargé.",
   "8fcbb1a2c62c025d": "L'assemblage est plus ancien que la pièce ouverte.",
   "ab9177ef79d2b27a": "Synchroniser l'assemblage",
   "12c321b8604ad2f6": "D'avant la dernière synchronisation",
@@ -8157,8 +8157,6 @@
   "c97f58c893793b82": "Cet ordinateur n'a pas encore construit le dernier brouillon, donc ceci ne sera pas dans l'aperçu. Patientez un instant ou appuyez sur Entrée pour l'ajouter quand même.",
   "750a20bc517cb9e4": "Cette face n'est pas encore utilisable sur une forme de cet ordinateur. Choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé. Si la face est aussi sur Principal, choisissez Principal, cliquez dessus et reprenez l'outil.",
   "0638c3d9493eae9b": "La configuration définit une partie de cette fonction. Modifiez cela dans Onshape.",
-  "618f41f8fe6b3c37": "Estomper le robot",
-  "67c233e8c51fc24b": "Afficher le robot",
   "f6670a564a193815": "D'Onshape",
   "d90c48ca35069c18": "Les contraintes ne sont pas vérifiées",
   "7a7e8c7de220ab35": [
@@ -8173,6 +8171,8 @@
     ]
   ],
   "d0fb3b94229eff5a": "L’ajustement n’est pas vérifié.",
+  "af31c237c40b0e66": "Estomper l'assemblage",
+  "f457d30d611832f2": "Afficher l'assemblage",
   "4cf98795323ee1a4": "Ce Part Studio est vide. Dites à l'agent quoi créer.",
   "a7dfb4038a3b8049": [
     "Weaver ne peut pas encore construire « ",

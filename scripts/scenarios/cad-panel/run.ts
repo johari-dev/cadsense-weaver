@@ -2402,8 +2402,8 @@ chapter("New parts on the robot", async () => {
     },
   );
   await step("One click asks for the whole robot again", async (page) => {
-    await button("Show the robot").click();
-    await button("Fade the robot").waitFor();
+    await button("Show the assembly").click();
+    await button("Fade the assembly").waitFor();
     await seesLiveModel(page);
   });
   const movedUp = () => panel().getByRole("textbox", { name: "Moved Up, in millimeters" });

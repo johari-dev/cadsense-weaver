@@ -95,7 +95,7 @@ export function RobotVisibility(props: {
   readonly onShow: (shown: boolean) => void;
 }) {
   const gt = useGT();
-  const label = props.shown ? gt`Fade the robot` : gt`Show the robot`;
+  const label = props.shown ? gt`Fade the assembly` : gt`Show the assembly`;
   const Icon = props.shown ? EyeIcon : EyeOffIcon;
   return (
     <SharedTooltipTrigger

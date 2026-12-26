@@ -1290,7 +1290,7 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
       .toHaveAccessibleDescription("2 new parts, only on this computer. Fit isn't checked.");
     const rail = page.getByRole("toolbar", { name: "Model tools" });
     await expect
-      .element(rail.getByRole("button", { name: "Show the robot" }))
+      .element(rail.getByRole("button", { name: "Show the assembly" }))
       .not.toHaveAttribute("data-pressed");
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
     expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
@@ -1316,17 +1316,17 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     await expect.element(button("Open part")).not.toBeInTheDocument();
     await shot("robot-new-picked");
 
-    await button("Show the robot").click();
+    await button("Show the assembly").click();
     expect(app.asked.focus).toBeNull();
     await expect
-      .element(rail.getByRole("button", { name: "Fade the robot" }))
+      .element(rail.getByRole("button", { name: "Fade the assembly" }))
       .toHaveAttribute("data-pressed");
     await shot("robot-new-whole");
   }
   {
     // It stays so for these parts, also when the panel opens again.
     await using app = await openRobot(world, 760, thread, true);
-    await expect.element(button("Fade the robot")).toBeVisible();
+    await expect.element(button("Fade the assembly")).toBeVisible();
     expect(app.asked.focus).toBeNull();
     const { placing } = world;
     await act(() =>
@@ -1336,10 +1336,10 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     expect(app.asked.places).toBeNull();
     // The next ones stand out again.
     await act(() => app.cad.set({ ...withNew(BRACES), placing: { ...placing, revision: 9 } }));
-    await expect.element(button("Show the robot")).toBeVisible();
+    await expect.element(button("Show the assembly")).toBeVisible();
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
-    await button("Show the robot").click();
-    await expect.element(button("Fade the robot")).toBeVisible();
+    await button("Show the assembly").click();
+    await expect.element(button("Fade the assembly")).toBeVisible();
   }
   {
     // Also when the last ones went while nobody looked.
@@ -1348,7 +1348,7 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     await act(() =>
       app.cad.set({ ...withNew(BRACES), placing: { ...world.placing, revision: 8 } }),
     );
-    await expect.element(button("Show the robot")).toBeVisible();
+    await expect.element(button("Show the assembly")).toBeVisible();
   }
 });
 
@@ -1404,7 +1404,7 @@ it("N3 N10 without a shape for any of them the robot does not fade, and the list
   await using app = await openRobot(withNew(BRACES, ["placed-1", "placed-2"]));
   await expect.element(badge(2)).toBeVisible();
   expect(app.asked.focus).toBeNull();
-  await expect.element(button("Show the robot")).not.toBeInTheDocument();
+  await expect.element(button("Show the assembly")).not.toBeInTheDocument();
   await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
   await shot("robot-new-unbuilt");
   await expect.element(card("Tower brace <1>").getByText(/^Not drawn now\./)).toBeVisible();
@@ -1423,7 +1423,7 @@ it("says that the model is behind while the robot from before a sync still shows
   });
   await expect.element(badge(2)).toBeVisible();
   const behind = page.getByText(
-    "The last changes to the new parts are drawn once the robot has loaded.",
+    "The last changes to the new parts are drawn once the assembly has loaded.",
   );
   expect(behind.elements()).toEqual([]);
   await app.click("placed-1");
@@ -2213,8 +2213,8 @@ it.each([360, 540])("keeps the robot controls in reach beside new parts, %i px",
   await panel.screenshot({ path: `__screenshots__/cad-panel/robot-bar-${width}.png` });
   await parts.click();
   await expect.element(search).toBeVisible();
-  await button("Show the robot").click();
-  await expect.element(button("Fade the robot")).toBeVisible();
+  await button("Show the assembly").click();
+  await expect.element(button("Fade the assembly")).toBeVisible();
   await button("Back to Gearbox plate").click();
   await expect.element(button("Back to Practice robot")).toBeVisible();
   expect(app.cad.calls).toEqual([]);
@@ -2239,7 +2239,7 @@ it("keeps the send and the parts list usable in a narrow touch panel", async ({
     button(/Sync$/),
     parts,
     badge(2),
-    button("Show the robot"),
+    button("Show the assembly"),
     send,
     button("Open another CAD in a new thread"),
   ]) {
@@ -2355,7 +2355,7 @@ it("N16 what others changed is orange while the card says so, with the robot fad
   await expect.element(page.getByText(/^Somebody changed Bumper/)).toBeVisible();
   isUnmarked();
   await act(() => app.cad.set({ assembly: world.assembly }));
-  await button("Show the robot").click();
+  await button("Show the assembly").click();
   expect(app.asked.focus?.marked).toEqual(["bumper"]);
   expect(app.asked.focus?.clear).toContain("arm p1");
   // Only parts are sent, so there are no changes to count.
