@@ -62,7 +62,8 @@ export const parseLink = Effect.fn("parseLink")(function* (url: string) {
       address.host.endsWith(".onshape.com") ? "company-address" : "not-a-document",
     );
   const configuration = address.searchParams.get("configuration") ?? "";
-  return { ...ids, hasConfiguration: configuration !== "" && configuration !== "default" };
+  const isOther = configuration !== "" && configuration !== "default";
+  return { ...ids, configuration: isOther ? configuration : null };
 });
 
 export const linkOf = (
@@ -187,7 +188,11 @@ const make = Effect.gen(function* () {
 
     if (versionId !== undefined || microversionId !== undefined) {
       if (main === undefined) return yield* refuse("saved-version");
-      return { _tag: "version", mainUrl: linkOf(documentId, main, elementId), name };
+      const mainUrl = new URL(linkOf(documentId, main, elementId));
+      // Or nobody would be told any more that another one opens.
+      if (link.configuration !== null)
+        mainUrl.searchParams.set("configuration", link.configuration);
+      return { _tag: "version", mainUrl: mainUrl.href, name };
     }
     const workspace = workspaceId ?? main;
     if (workspace === undefined) return yield* refuse("no-tab");
@@ -196,7 +201,7 @@ const make = Effect.gen(function* () {
       url: linkOf(documentId, workspace, tab),
       name,
       isViewOnly,
-      hasConfiguration: link.hasConfiguration,
+      hasConfiguration: link.configuration !== null,
     });
     if (elementId !== undefined) return tabAt(elementId);
 

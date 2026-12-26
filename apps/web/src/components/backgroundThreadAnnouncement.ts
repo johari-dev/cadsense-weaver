@@ -42,7 +42,7 @@ export function resolveBackgroundThreadRequest(
   return { request: null, requestId: null };
 }
 
-/** Suppresses Done announcements for stopped runs, awaited background work, and monitor wakes. */
+/** Suppresses completion announcements for stopped runs, awaited background work, and monitor wakes. */
 export function resolveBackgroundThreadRunStatus(thread: {
   readonly latestRun: { readonly status: OrchestrationV2RunStatus } | null;
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];

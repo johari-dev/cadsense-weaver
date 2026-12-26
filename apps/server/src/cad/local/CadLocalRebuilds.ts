@@ -210,7 +210,7 @@ const withoutShape = ({ comparison }: Base, draftStop: CadLocalStop | null): Cad
     return { featureId: null, reason, message: why };
   }
   const own = /[.!?]$/.test(draftStop.message) ? draftStop.message : `${draftStop.message}.`;
-  return { ...draftStop, message: `${own} ${why}` };
+  return { ...draftStop, message: `${own} ${why}`, noShapeWhy: why };
 };
 
 const decodeResult = Schema.decodeUnknownOption(CadLocalResult);

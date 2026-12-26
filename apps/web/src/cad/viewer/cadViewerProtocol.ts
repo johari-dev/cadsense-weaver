@@ -18,10 +18,16 @@ import type {
   Vec3,
 } from "./cadViewerTypes";
 
+/** Clearance for controls in CSS pixels, only when fitting the model. */
+export type FitMargin = { x: number; y: number } | null;
+
 /** Requests the worker answers, by name. */
 export interface CadViewerCalls {
   load: { input: { modelId: string; bytes: ArrayBuffer }; output: { gpuBytes: number } };
-  show: { input: { modelId: string; camera: CadCamera | "current" | null }; output: null };
+  show: {
+    input: { modelId: string; camera: CadCamera | "current" | null; margin: FitMargin };
+    output: null;
+  };
   pickInside: {
     input: { outline: ReadonlyArray<{ x: number; y: number }> };
     output: ReadonlyArray<CadFound>;
@@ -56,7 +62,7 @@ export type CadViewerMessage =
   | { type: "suspend" }
   | { type: "resume" }
   | { type: "release"; modelId: string }
-  | { type: "view"; view: CadStandardView | "fit"; animate: boolean }
+  | { type: "view"; view: CadStandardView | "fit"; animate: boolean; margin: FitMargin }
   | { type: "lookAcross"; normal: Vec3; animate: boolean }
   | { type: "pickMode"; mode: CadPickMode }
   | { type: "clay"; on: boolean }

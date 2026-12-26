@@ -60,17 +60,20 @@ export const liveThreadShell = (
   };
 };
 
-export const liveThreadsLayer = Layer.effect(
-  ThreadManagement.ThreadManagementService,
-  Effect.map(ThreadManagement.ThreadManagementService, (real) =>
-    ThreadManagement.ThreadManagementService.of({
-      ...real,
-      getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
-    }),
-  ),
-).pipe(
-  Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-live-threads" })),
-);
+/** Every thread is live. `before` runs each time one is looked up. */
+export const liveThreads = (before: Effect.Effect<void>) =>
+  Layer.effect(
+    ThreadManagement.ThreadManagementService,
+    Effect.map(ThreadManagement.ThreadManagementService, (real) =>
+      ThreadManagement.ThreadManagementService.of({
+        ...real,
+        getThreadShell: (threadId) => Effect.as(before, liveThreadShell(threadId)),
+      }),
+    ),
+  ).pipe(
+    Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-live-threads" })),
+  );
+export const liveThreadsLayer = liveThreads(Effect.void);
 
 export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,

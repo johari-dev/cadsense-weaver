@@ -29,8 +29,9 @@ export function ModelAnchor(props: {
 
   const place = useEffectEvent(() => {
     const element = box.current;
-    const area = element?.offsetParent;
-    if (!element || !area || !line.current || !spot.current) return;
+    const bounds = element?.offsetParent;
+    const area = bounds?.parentElement;
+    if (!element || !bounds || !area || !line.current || !spot.current) return;
     const isOnScreen = (spotAt: ReturnType<CadEditViewer["project"]>) =>
       spotAt !== null &&
       spotAt.x >= 0 &&
@@ -50,9 +51,10 @@ export function ModelAnchor(props: {
     const { offsetWidth: width, offsetHeight: height } = element;
     const fits = at.x + OFFSET.x + width + MARGIN <= area.clientWidth;
     const left = fits ? at.x + OFFSET.x : at.x - OFFSET.x - width;
-    const x = Math.max(MARGIN, Math.min(left, area.clientWidth - width - MARGIN));
-    const y = Math.max(MARGIN, Math.min(at.y + OFFSET.y, area.clientHeight - height - MARGIN));
-    element.style.translate = `${Math.round(x)}px ${Math.round(y)}px`;
+    const start = area.clientWidth - bounds.clientWidth;
+    const x = Math.max(start + MARGIN, Math.min(left, area.clientWidth - width - MARGIN));
+    const y = Math.max(MARGIN, Math.min(at.y + OFFSET.y, bounds.clientHeight - height - MARGIN));
+    element.style.translate = `${Math.round(x - start)}px ${Math.round(y)}px`;
     if (!isMarked) return;
     spot.current.setAttribute("cx", String(marked.x));
     spot.current.setAttribute("cy", String(marked.y));
@@ -81,14 +83,16 @@ export function ModelAnchor(props: {
         <line ref={line} className="stroke-foreground/55" strokeWidth={1.5} />
         <circle ref={spot} className="fill-primary stroke-white" r={3.5} strokeWidth={1.5} />
       </svg>
-      <div
-        ref={box}
-        className={cn(
-          "absolute top-0 left-0 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1.5",
-          !props.passive && "pointer-events-auto",
-        )}
-      >
-        {props.children}
+      <div className="absolute inset-0 mb-(--cad-row) ml-(--cad-rail)">
+        <div
+          ref={box}
+          className={cn(
+            "absolute top-0 left-0 flex w-max max-w-[calc(100%-1rem)] flex-col items-start gap-1.5",
+            !props.passive && "pointer-events-auto",
+          )}
+        >
+          {props.children}
+        </div>
       </div>
     </>
   );

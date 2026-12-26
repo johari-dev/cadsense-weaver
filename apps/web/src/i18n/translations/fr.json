@@ -599,7 +599,6 @@
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "a70213a92747bc79": [["count"], " en cours"],
-  "5cd31e4a180d5252": [["count"], " terminé(s)"],
   "b68af0dcf56ec1c2": [["count"], " en échec"],
   "6b5f4968cdc321b8": [["count"], " arrêté(s)"],
   "b0ae5317e8dcfc58": [["count"], " inactif(s)"],
@@ -620,6 +619,9 @@
   ],
   "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
+  "72e8fc8d28dc80c7": [
+    ["count", "plural", { "one": [["count"], " terminé"], "other": [["count"], " terminés"] }]
+  ],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
     [
@@ -1810,6 +1812,7 @@
   "80cd3498537b75c5": "Palette de commandes",
   "302a342c960809a4": "Cette connexion ne peut pas parcourir les dossiers de l’hôte.",
   "feb51d2aa0bc4416": "Nouveau projet",
+  "c1f81875be1b0903": "Nouveau dossier vide",
   "abd95723403df0ca": ["Nouveau fil dans ", ["project"]],
   "7ad1ff3a368cfe88": "Nouveau fil dans...",
   "571ffaa4bc0b1432": "Nouveau fil sans projet",
@@ -2043,17 +2046,6 @@
   "e9787fb7160934a0": "Vous ne pouvez pas revenir en arrière tant que vos modifications sont en route vers Onshape. Une fois fusionnées, vous pourrez toujours voir ce qui a changé depuis.",
   "b359fdc89c768a3a": "Les valeurs des Variable Studios sont les valeurs actuelles, sauf là où cette version les a modifiées.",
   "91121830d4555a3f": "Continuer à partir d'ici",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nouvelle pièce, pas dans Onshape."],
-        "many": [["count"], " nouvelles pièces, pas dans Onshape."],
-        "other": [["count"], " nouvelles pièces, pas dans Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Impossible d'ouvrir le lien.",
   "fca27cf2f3dfaccd": "Impossible d'annuler.",
   "8d870b2068d01d62": "Impossible d'ouvrir la pièce.",
@@ -2074,11 +2066,11 @@
   "373e4ba119612e4e": "Échec de la copie de l’ID du fil",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
   "44d341907571bd4f": "Échec du renommage du fil",
-  "19180f7cff28da58": "Échec de la clôture du fil",
-  "a2443e01cb5501bc": "Échec de la réouverture du fil",
+  "69266e9183f4d2f7": "Impossible de marquer le fil comme fait",
+  "677900cad1e0a864": "Impossible de rouvrir le fil",
   "aaaf9d1c347e7d96": "Échec de l’épinglage du fil",
   "00659cc1f70ba570": "Échec du désépinglage du fil",
-  "4155b76a259950e4": ["Clore (", ["count"], ")"],
+  "f91b71475752b228": ["Marquer comme fait (", ["count"], ")"],
   "bc5ec5a92e253965": "Personnalisé…",
   "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
@@ -2096,7 +2088,6 @@
   "2f1902bea5d4da3c": "Échec de la suppression des fils",
   "d83ad0e030e11756": "Projet créé",
   "34a59f5a86403a52": "Impossible de transformer le fil en projet",
-  "47ceb9578c6420dc": "Échec de la mise à jour de la clôture automatique",
   "d496164500ab1b6d": "Chemin indisponible",
   "aed3c03f29d8a756": "Ce fil n’a pas de chemin d’espace de travail à copier.",
   "4bc62b1c19ddcfc8": ["Archiver le fil « ", ["title"], " » ?"],
@@ -2127,7 +2118,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Afficher moins",
-  "663f4b255cfd45d7": "Clos",
+  "05898f3af596d5b5": "Faits",
   "3fa8f2db539948b2": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
   "08ff4b5e32bc46b8": "Aucun projet correspondant.",
@@ -2175,15 +2166,15 @@
   "4764ea56fa675e1b": "Rechercher dans le fil",
   "b57c98da94af259e": "Désépingler le fil",
   "2d8ddf92810b7fc5": "Épingler le fil",
-  "f3d6329e49155a25": "Rouvrir le fil",
-  "62430a10261a50af": "Clore le fil",
+  "d35dab2fc09121a6": "Rouvrir le fil",
+  "d7aa46775702ba07": "Marquer comme fait",
   "8b6b79702f5776bd": "Renommer le fil",
+  "83a1044494ba4d0c": "Marquer automatiquement comme fait",
   "3c857a9759c68dc6": "Régénération…",
   "a63790d180d14271": "Régénérer le titre",
   "9d28d58651b90271": "Marquer comme non lu",
   "37217296b2d03faf": "Déplacer vers un projet…",
   "be9c6f9e4e9bd781": "Transformer en projet",
-  "662e3aee2fab6995": "Comportement de la clôture automatique",
   "b342eb56e62beedd": "Suivre les paramètres",
   "8f769eaef1b7d7e8": "Jamais",
   "53f81ff92ff07943": "ID du fil",
@@ -2238,13 +2229,13 @@
   "3a703b6967707a9a": "Erreur d’écriture IndexedDB inconnue",
   "95f022c48452dc26": "Erreur de suppression IndexedDB inconnue",
   "209af684ae725118": "Erreur de curseur IndexedDB inconnue",
-  "fc37d0dc21caa8aa": [
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " fil clos"],
-        "other": [["count"], " fils clos"]
+        "one": [["count"], " fil marqué comme fait"],
+        "other": [["count"], " fils marqués comme faits"]
       }
     ]
   ],
@@ -2278,14 +2269,13 @@
       }
     ]
   ],
-  "0571a101175a0207": [
-    "Clôture annulée pour ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " fil"],
-        "other": [["count"], " fils"]
+        "one": [["count"], " fil rouvert"],
+        "other": [["count"], " fils rouverts"]
       }
     ]
   ],
@@ -2355,11 +2345,12 @@
   "98fbae839ccbf26f": ["Impossible d’enregistrer sur ", ["label"], " : ", ["error"]],
   "b17960a16cc445b4": "L’enregistrement a échoué. Essayez de vous reconnecter puis d’enregistrer à nouveau.",
   "5ddd22b70b76ed3e": "Ouvrir dans le panneau latéral",
+  "e30f66e5361ba944": "Impossible de modifier le délai de marquage automatique de ce fil comme fait",
   "73a5d7d37a9886ae": "Actions sur le fil indisponibles",
   "26510fdbb3f18bcb": "Ce fil n’est pas encore chargé.",
   "bc7f37aa902e403d": "Impossible d’archiver tant que le fournisseur est actif.",
-  "00fd39155f15d018": "Le serveur de cet environnement ne permet pas encore de clore les fils. Mettez à jour le serveur pour utiliser Clore.",
-  "c773f8ffc9995bd7": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par fil. Mettez à jour le serveur pour l’utiliser.",
+  "d79e79e0661180fa": "Mettez à jour le serveur de cet environnement pour marquer les fils comme faits.",
+  "c978b28664d0ec94": "Mettez à jour le serveur de cet environnement pour empêcher le marquage automatique de certains fils comme faits.",
   "9ade536105186bfc": "Le serveur de cet environnement ne permet pas encore l’épinglage. Mettez à jour le serveur pour utiliser Épingler.",
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
   "d76787f796274a3c": ["Désépingler le fil « ", ["title"], " » ?"],
@@ -2368,7 +2359,6 @@
   "e7948a6f2bea1555": "Échec de l’annulation de l’archivage",
   "397b79de870fa784": "1 fil épinglé",
   "f61766fb193b1c87": "Échec de l’annulation du désépinglage",
-  "94a54b6af4ff09a7": "Échec de l’annulation de la clôture",
   "d87195520fdeccd9": "Supprimer le fil « ce fil » ?",
   "73ea724d46b688d0": "Barre latérale affichée",
   "1ed74c01ee24f8c4": "Barre latérale masquée",
@@ -3554,7 +3544,7 @@
   "560be3ec0622a04c": "en cours",
   "f854bef94bef8739": "en échec",
   "5eec9a47686ed263": "arrêtée",
-  "db9a5b6f1dab6330": "terminée",
+  "89248dd980ed1179": "terminée",
   "65bbf3b7249632b8": "pas commencée",
   "cf150e6c044e17b2": ["Ouvrir la discussion ", ["title"]],
   "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
@@ -3579,7 +3569,7 @@
   "9d5919ee08628e3e": "En cours",
   "e5a415ec6e6134ad": "En file d’attente",
   "f138564b2bda6c10": "En attente",
-  "3016661cafa0b0f7": "Terminé",
+  "368847897cf93ad9": "Terminé",
   "af202eef507795c9": "Échec",
   "360765e3facc6595": "Arrêté",
   "3b533ffe8f8e843e": "Annulé",
@@ -3621,6 +3611,7 @@
   ],
   "3237699bd13dd4bb": "Arrêter le sous-agent",
   "075398ac562d74b0": "Déconnecter la session de l’agent",
+  "5525775069143368": ["Fait ", ["time"]],
   "97979066245a093e": ["Afficher ", ["count"], " de plus"],
   "98221e86b713e652": "Vérification…",
   "82bae19370780d87": "Vérifier à nouveau",
@@ -4127,10 +4118,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Échec de l’arrêt du travail en arrière-plan.",
   "7675677d0e0f3d4d": "Ce fil n’est plus disponible",
-  "623ede11df14bf5a": ["Clos ", ["time"]],
-  "8a93e58d6891b837": "Clos",
-  "6f1c7414253a4eeb": "Réouverture...",
-  "728c07da35340d07": "Rouvrir",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -4386,12 +4373,12 @@
   "da160fc1ca06fab5": ["Fermer ", ["name"]],
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
   "a30bab612a9993f9": "Pièces",
-  "4dacce77e010579a": "Nouvelles, peut-être dans Onshape",
-  "5f161ebdf6ca68a5": "Nouvelles, pas dans Onshape",
   "252afd47fd479350": "Pièces achetées",
   "b2b5ab84bf342e8b": "non placée",
   "5b9a5d5bab8d0285": "Cet assemblage est vide.",
   "207fdb9952893c4f": "Aucune pièce ne porte ce nom.",
+  "896f557e8904de2c": "Nouvelles, pas dans Onshape.",
+  "8eb9a8b86ee1bb28": "Nouvelle, peut-être dans Onshape.",
   "71e76e863097aec0": "D'un autre document",
   "7d04b60f57cfa3bf": [
     [
@@ -4403,31 +4390,8 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nouvelle pièce, peut-être dans Onshape"],
-        "many": [["count"], " nouvelles pièces, peut-être dans Onshape"],
-        "other": [["count"], " nouvelles pièces, peut-être dans Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nouvelle pièce, pas dans Onshape"],
-        "many": [["count"], " nouvelles pièces, pas dans Onshape"],
-        "other": [["count"], " nouvelles pièces, pas dans Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Nouvelle pièce",
   "484c26a6d6198f32": ["Dans ", ["group"], "."],
-  "f4b71fb27c7353cb": "À vous.",
   "8a87998706dbd7fd": "D'un autre document, à une version fixe. Modifiable uniquement là-bas.",
   "2507cf0af260dd99": ["Ouvrir ", ["name"], " et abandonner vos modifications ?"],
   "0c87aaf6fa40ce5a": "Votre nouvelle pièce n'existe que sur cet ordinateur. Elle sera perdue avec tout son contenu.",
@@ -4476,7 +4440,16 @@
       }
     ]
   ],
-  "de9e8fd6f113d0df": [["count", "plural", { "one": "La retirer", "other": "Les retirer" }]],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "La retirer",
+        "other": "Les retirer"
+      }
+    ]
+  ],
   "83b73bd330491b6b": "Votre pièce est en cours de lecture depuis Onshape.",
   "0092c8fbfa699f4e": "Préparation en cours. Cela peut prendre un moment.",
   "57c8f213ebfbd653": "Direction de la coupe",
@@ -4594,11 +4567,10 @@
   "2e1718311bb9aea9": "Non vérifié par Onshape",
   "0774304ed5b088ed": "Tel que synchronisé",
   "e217dbc4deaaabfe": "Formes",
-  "6b44e6302dbc5271": "D'Onshape",
   "09ac823980548f5e": "Comme avant la dernière synchronisation",
-  "ade87c0b94288d1a": "Les contraintes ne sont pas vérifiées",
   "00468ccfa8a2ee1b": "Charger le reste",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Placée par l'agent.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4614,14 +4586,13 @@
     ["names"],
     " a été déplacée ici après l'envoi. Dans Onshape, elle est toujours là où vous l'avez envoyée. Déplacez-la là-bas."
   ],
+  "b5a72fa2ccb9ba96": [
+    "Ce qui tient ",
+    ["names"],
+    " a été modifié ici après l'envoi. Cette modification n'est pas dans Onshape. Faites-la là-bas."
+  ],
   "7f65a96032220666": "Annuler le placement",
   "58166bcf8fb42af3": "Rétablir le placement",
-  "d7447ac64dd53b0f": "Rien ne vérifie si elles s'ajustent.",
-  "6209e8087d5fbe12": "Estomper le robot",
-  "14698c3ab01e81c9": "Afficher le robot",
-  "852b649af9d06325": "Nouvelle, peut-être dans Onshape.",
-  "7101e928fb8b879a": "Nouvelles, pas dans Onshape.",
-  "5493ac1df23dbf78": "Placée par l'agent.",
   "3f43171afdb752a5": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
   "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
@@ -4808,6 +4779,7 @@
   "14177e7eaeee7838": "Weaver n'a pas pu lire son fichier.",
   "9cc69ca98d524133": "La carte graphique n'a pas assez de mémoire libre pour lui.",
   "343cf84cd607cfe5": "Les graphismes 3D se sont arrêtés plus d'une fois.",
+  "bc0912a081524a59": "Connectez-vous à Onshape pour l'ouvrir",
   "4f612bf1873cfdc6": "Nouvelle tentative…",
   "fe07417ad744e88c": "Accès des agents",
   "bb13948928f4ce11": "Installation…",
@@ -5233,6 +5205,7 @@
   "897019fddeb93b95": "En attente de votre connexion sur la page d'Onshape…",
   "aff9e966901a2426": "La connexion à Onshape nécessite l'application de bureau.",
   "95eff86a64081c08": "La fenêtre Onshape s'est fermée avant votre connexion.",
+  "1b451828116c6007": "Sur la page d'Onshape. Les agents n'ont pas accès à cette fenêtre. Ensuite, tout continue automatiquement.",
   "a7d5c21341bf7841": "Votre session Onshape a pris fin. Reconnectez-vous pour continuer à modifier.",
   "831fdf6dc99fb250": "Facultatif. Connectez-vous pour modifier des Part Studios à côté de votre discussion.",
   "9e1a8b96101361ec": "Cadsense Weaver passe par votre propre session Onshape et ne peut donc ouvrir que ce que vous pouvez ouvrir. Vous vous connectez sur la page d'Onshape, dans un profil de navigateur séparé sur cet ordinateur, et les agents ne peuvent pas ouvrir ce profil. Rien ne change dans Onshape tant que vous n'avez pas cliqué sur Envoyer.",
@@ -5329,6 +5302,23 @@
   "3389f948f6b748a9": [["action"], " : ", ["agent"]],
   "1f0fe4c400e5f57d": ["Activer : ", ["agent"]],
   "d2c60c72dce56502": "Se connecter",
+  "95b321eb9871385f": "Que faut-il ouvrir ?",
+  "8f85870f8dbe4073": "Part Studio",
+  "a27ce201bbf6a585": "Ce lien est celui d'une version enregistrée",
+  "dac39fce71b01560": "Weaver ouvre le document tel qu'il est maintenant, dans son espace de travail principal. Il peut différer de la version.",
+  "4363210cce783d84": "Vous pouvez seulement consulter ce document",
+  "858b6ff89630ba3a": "Ce lien est celui d'une autre configuration",
+  "ca167155d4f4445c": "Il s'ouvre, et vos modifications restent sur cet ordinateur. Pour les envoyer, il vous faut votre propre copie dans Onshape.",
+  "1fc57d447f85f8c8": "Weaver ouvre la configuration par défaut, qui peut avoir d'autres dimensions.",
+  "cc155c454d034daf": [["name"], " ne peut pas ouvrir ce lien"],
+  "28b4a7e518f1bce8": "Demandez au propriétaire de partager le document avec vous, ou utilisez le compte qui y a accès. Il a peut-être aussi été supprimé.",
+  "9277a6f1acdd714c": "Ouvrir l'espace de travail principal",
+  "6c768a4a6f0c94b9": "Ouvrir",
+  "f2f23e07cf6ed0fc": "Changer de compte",
+  "52ad46f5fa6462bf": "Supprimer le lien",
+  "68c36389358f63ef": "Ouvrir un dossier",
+  "9ac021ca4a690868": "Simplement discuter",
+  "7a64f1f0863cdd59": "Pas encore d'agent. Un CAD s'ouvre sans agent.",
   "c3d8d2c3bec5635f": "Configurer",
   "ee4d104c54e60bd3": "Agents",
   "179565d65b7426ab": "Ajouter d’autres agents",
@@ -5612,8 +5602,8 @@
   "de02a440be900529": "Les fils que vous archivez restent ici et peuvent être restaurés à tout moment.",
   "478049513e5dde48": "Archiver un fil",
   "f0e943bdf993c7da": "Depuis son menu dans la barre latérale.",
-  "96e36e0333af5535": "Fils clos",
-  "ce399c8daf2eb57c": "Retiré de Clos.",
+  "7a6241b51f194812": "Fils marqués comme faits",
+  "3fcf439a111b5dc5": "Retiré de Faits.",
   "5792186af998d39a": [
     "Archivé ",
     {
@@ -6066,7 +6056,7 @@
   "b81f5fc9003057ee": "Fil : tour précédent",
   "173fd40dfa216f55": "Fil : tour suivant",
   "30d79ff11cedf981": "Fil : Basculer entre lu et non lu",
-  "f3d8f81de0f3f663": "Fil : clore",
+  "eeab7f6eb538f0b6": "Fil : marquer comme fait",
   "81af34b9e2bb4ed7": "Fil : épingler",
   "8298dd9ebe225f36": "Fil : régénérer le titre",
   "e1fd2948276c18e3": "Fil : annuler",
@@ -6856,7 +6846,7 @@
   "3ac964c639e5b2de": "Format de l’heure",
   "6a994710fa6038b8": "Notifications dans l’app",
   "c1ad7ceaf68ebad5": "Ordre des projets",
-  "2cbe9321e5d8acd4": "Clore automatiquement les fils inactifs",
+  "1b097c415dcc1676": "Marquer les fils inactifs comme faits",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "ce4c1599719b5fd0": "Retour à la ligne",
   "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
@@ -6885,7 +6875,7 @@
   "80689a0dc7d82e6c": "Instructions pour le titre des fils",
   "3536e53c8aeccfaa": "Restaurer les paramètres par défaut ?",
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
-  "6fe6f36c8f891637": "Jours d’inactivité avant la clôture automatique",
+  "eb48cc23b2b5fdb5": "Jours d’inactivité avant le marquage comme fait",
   "6274c9c302ffafc6": "Barre latérale",
   "2d56fec612cd7754": "Réinitialiser l’ordre des projets à la valeur par défaut",
   "3ab816eed991790d": "Confirmations",
@@ -6961,10 +6951,9 @@
   "45d2bd7dfbb9f73a": "Réinitialiser le répertoire de base pour l’ajout de projets à la valeur par défaut",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
-  "c3f360650bc87130": "Clôture automatique",
-  "b15891e39aabdcdc": "Les fils de la barre latérale sans activité pendant cette durée sont clos automatiquement.",
-  "f04a742044ab187f": "Réinitialiser la clôture automatique à la valeur par défaut",
-  "35529621835469c0": "Toute nouvelle activité rouvre automatiquement un fil clos.",
+  "b41a41bbdc9f5fd4": "Déplacer les fils dans Faits après une période d’inactivité.",
+  "8556b5acc765fa6a": "Réinitialiser le délai de marquage comme fait",
+  "30391f4aa9b845ca": "Toute nouvelle activité rouvre automatiquement le fil.",
   "2817cd8f9d90912d": "Génération de texte",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Réinitialiser le modèle de génération de texte à la valeur par défaut",
@@ -7064,7 +7053,7 @@
   "6d49999f19231b80": "Réinitialiser",
   "5a0b65cefe9ba43f": "Disposition · faites glisser les éléments pour les déplacer",
   "7a867ef413c4517b": "Espace",
-  "0f7bd4a3bc5eb8e5": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
+  "4dd0d2067a4b0d5f": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
   "53943fffe1a49f5a": "Déposez un élément ici pour le masquer.",
   "a6fdb122dbfc803d": "espace",
   "fa7abddc6635a0c7": "Aperçu",
@@ -7489,7 +7478,7 @@
   "ade891d044b9530c": "Jusqu’à demain",
   "7737f15cc36390b8": ", a besoin de vous",
   "47b0ec14afc8d78e": ", en échec",
-  "d65c42826207b5ea": ", terminé",
+  "c4a0680c17b8bb3d": ", terminé",
   "ed6d7d499e49f776": ", en cours",
   "689aaab6a2ebc383": ["Nouveau fil (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Recherches récentes",
@@ -7516,7 +7505,10 @@
   "853f8ef3cf7eddc8": "Réponse",
   "4e2cda7e59c8b279": "Limité",
   "f2c2d92538d121a6": "Échec",
-  "3289313a9cc92802": "Terminé",
+  "6161042f53498ea0": "Terminé",
+  "3289313a9cc92802": "Fait",
+  "0757781b553d5bb3": "Réouverture...",
+  "9f25feb90583ab95": "Rouvrir",
   "915c92ecde05b381": "En attente",
   "5d951bbad16901a1": "Épinglés",
   "c44f94c59e5d5430": [
@@ -7538,20 +7530,19 @@
       "v": "v"
     }
   ],
-  "8e800a9dfe7f9487": "Clore",
-  "dd46b84dfd8849bd": "Rouvrir",
+  "c237763b1075b047": "Marquer comme fait",
+  "182049c015041be2": "Rouvrir",
   "f8fec76a8dea38d4": "Brouillon non envoyé",
   "b0b811c800c8af57": "Désépingler le fil",
   "4fca00950ff1db87": "Régénération du titre",
-  "467c8192b9726ba6": "Rouvrir le fil",
-  "9e8470dfcf1004d6": "Clore le fil",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Rouvrir le fil",
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Clos,",
-        "other": [["count"], " clos,"]
+        "=1": "Fait,",
+        "other": ["Faits (", ["count"], "),"]
       }
     ]
   ],
@@ -7691,14 +7682,14 @@
   "0a764ad416af5d9f": "Chemin du dossier copié",
   "8b7fe7c0b46f87af": "Impossible de copier le chemin du dossier",
   "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
-  "f80e32a081fb3147": "Rouvrir",
   "232e5d23fb153493": "Archiver",
   "f9849d33b5718e2e": "Désépingler",
   "3929694003d683ca": "Supprimer…",
   "fcdec2506ba52c87": "Organiser",
   "73d28359cd450c43": "Renommer…",
   "1d0c0c1419decff5": "Épingler",
-  "aefb74928bd5de6a": "Clore",
+  "fbcbdce878f85753": "Rouvrir",
+  "fdf35f8601d2ebe2": "Marquer comme fait",
   "00965e5fc25107db": ["Interrompre (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Monter",
   "020d18c320e5dd3f": "Descendre",
@@ -7821,6 +7812,7 @@
   "d810ec7c6078968a": ["Supprimer ", ["name"]],
   "11f73890c3937756": "Fonctions et variables",
   "ed0e83be5c4c238b": "Afficher",
+  "5ada4dd68270c9ff": "Ajouté",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Cette pièce",
   "e1dba9a36840f16b": "Autre document",
@@ -8051,5 +8043,27 @@
   "0f50ca50581eb3ce": "Sur Principal, ceci ne sera pas dans l'aperçu. Choisissez « Actuel » pour l'ajouter là, ou appuyez sur Entrée pour l'ajouter ici quand même.",
   "c97f58c893793b82": "Cet ordinateur n'a pas encore construit le dernier brouillon, donc ceci ne sera pas dans l'aperçu. Patientez un instant ou appuyez sur Entrée pour l'ajouter quand même.",
   "750a20bc517cb9e4": "Cette face n'est pas encore utilisable sur une forme de cet ordinateur. Choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé. Si la face est aussi sur Principal, choisissez Principal, cliquez dessus et reprenez l'outil.",
-  "0638c3d9493eae9b": "La configuration définit une partie de cette fonction. Modifiez cela dans Onshape."
+  "0638c3d9493eae9b": "La configuration définit une partie de cette fonction. Modifiez cela dans Onshape.",
+  "618f41f8fe6b3c37": "Estomper le robot",
+  "67c233e8c51fc24b": "Afficher le robot",
+  "f6670a564a193815": "D'Onshape",
+  "d90c48ca35069c18": "Les contraintes ne sont pas vérifiées",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nouvelle pièce, uniquement sur cet ordinateur"],
+        "many": [["count"], " nouvelles pièces, uniquement sur cet ordinateur"],
+        "other": [["count"], " nouvelles pièces, uniquement sur cet ordinateur"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "L’ajustement n’est pas vérifié.",
+  "4cf98795323ee1a4": "Ce Part Studio est vide. Dites à l'agent quoi créer.",
+  "a7dfb4038a3b8049": [
+    "Weaver ne peut pas encore construire « ",
+    ["name"],
+    " » sur cet ordinateur."
+  ]
 }

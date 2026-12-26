@@ -29,7 +29,7 @@ const rereadOnNewRevision = {
 };
 
 /**
- * The CAD calls a client makes. Only `readLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
+ * The CAD calls a client makes. Only `readLink`, `openLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
  * `discard`, `openAssembly` and `syncAssembly` reach Onshape.
  */
 export const cadEnvironment = {
@@ -54,6 +54,11 @@ export const cadEnvironment = {
   readLink: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:read-link",
     tag: CAD_WS_METHODS.readLink,
+  }),
+  /** Opens it in a thread that need not exist yet, and gives the project of its document. */
+  openLink: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:open-link",
+    tag: CAD_WS_METHODS.openLink,
   }),
   openAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:open-assembly",

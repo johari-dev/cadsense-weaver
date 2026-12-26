@@ -21,7 +21,10 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.rejected("OrchestratorDispatchError", /is no longer empty/),
 
       Story.when(Thread.settle(t1)),
-      Story.rejected("OrchestratorDispatchError", /is still running\. Stop it before settling/),
+      Story.rejected(
+        "OrchestratorDispatchError",
+        /is still running\. Stop it before marking the thread as done/,
+      ),
       Story.projection(t1, (p) => {
         assert.isNull(p.thread.settledOverride);
         assert.isNull(p.thread.settledAt);
@@ -160,7 +163,10 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
 
       // A stale expectedLatestRunId rejects settling; the latest run id settles and cancels held automatic runs.
       Story.when(Thread.settle(t1, { expectedLatestRunIndex: 0 })),
-      Story.rejected("OrchestratorDispatchError", /received another run before settlement/),
+      Story.rejected(
+        "OrchestratorDispatchError",
+        /received another run before it could be marked as done/,
+      ),
       Story.when(Thread.settle(t1, { expectedLatestRunIndex: 1 })),
       Story.call(Provider.unloadThread, { threadId: t1 }),
       Story.succeed(Provider.unloadThread),

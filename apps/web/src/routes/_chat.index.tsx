@@ -2,11 +2,12 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, Navigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
+import { startSlots } from "../cad/start/startSlots";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
@@ -99,7 +100,9 @@ function IndexDraftLanding() {
     ) : null;
   }
   // A server that is still loading cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  if (!bootstrapped) return null;
+  // Not in place: this page makes room for the first project, and a link that is opening one must not end.
+  return startSlots.isOffered ? <Navigate to="/new" replace /> : <NoProjectsHero />;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {

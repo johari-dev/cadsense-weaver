@@ -1,5 +1,9 @@
 import { type CadLocalError, OrchestratorMcpFailure } from "@t3tools/contracts";
 
+/** For a tool that waited for an edit in vain. */
+export const STILL_EDITING =
+  "An edit of yours is still running, so this may be the draft from before it. Use cad_read again later.";
+
 export const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 

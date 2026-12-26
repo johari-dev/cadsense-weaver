@@ -3580,6 +3580,109 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     yield* mirror.restoreMilestone({ threadId, milestoneId, revision });
   });
 
+  it.effect(
+    "Q13 a step that joins the edit before it is the same version and the same message",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { mirror, request } = world;
+        yield* world.import();
+        const earlier = yield* world.history;
+        request.now = MessageId.make("first");
+        const look = {
+          madeBy: id("One"),
+          nth: 0,
+          name: "Plate",
+          given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
+        } as const;
+        const [drawn, named] = yield* mirror.inSteps(
+          threadId,
+          Effect.gen(function* () {
+            const drawn = yield* addFeature(mirror, "One");
+            // The user's next message is there before the second step.
+            request.now = MessageId.make("second");
+            const { revision } = drawn;
+            const step = { threadId, revision, operations: [], partLooks: [look] };
+            return [drawn, yield* mirror.updateDraft(step, "agent", { joinsLast: true })] as const;
+          }),
+        );
+        expect(named.revision).toBe(drawn.revision + 1);
+        const restarted = yield* world.restart;
+        const history = yield* restarted.readHistory({ threadId });
+        expect(history.slice(1)).toEqual(earlier);
+        expect(history[0]).toMatchObject({
+          revision: named.revision,
+          undoTo: earlier[0]!.revision,
+          redoTo: null,
+        });
+        expect(yield* requestsIn(restarted)).toEqual([["first", 2, true]]);
+        expect((yield* restarted.readDraft({ threadId })).partLooks).toEqual([look]);
+        // Somebody's edit in between keeps its own version, and the step is refused.
+        const late = { threadId, revision: drawn.revision, operations: [], partLooks: [] };
+        expect(
+          yield* Effect.flip(restarted.updateDraft(late, "agent", { joinsLast: true })),
+        ).toEqual(requestError("draft-changed"));
+        yield* goBackTo(restarted, before("first").milestoneId);
+        expect(yield* requestsIn(restarted)).toEqual([["first", 2, false]]);
+        expect((yield* restarted.readDraft({ threadId })).partLooks).toBeUndefined();
+      }),
+  );
+
+  it.effect("Q15 a feature that an edit of the working file takes out takes its name along", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror } = world;
+      yield* world.import();
+      yield* addFeature(mirror, "One");
+      const { revision } = yield* addFeature(mirror, "Two");
+      const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+      const lookOf = (name: string) => ({ madeBy: id(name), nth: 0, name, given });
+      const partLooks = [lookOf("One"), lookOf("Two")];
+      yield* mirror.updateDraft({ threadId, revision, operations: [], partLooks }, "agent");
+      yield* world.editWorking((features) => features.filter(({ name }) => name !== "One"));
+      expect((yield* world.draft).partLooks).toEqual([lookOf("Two")]);
+      // Another feature with that id is another part.
+      yield* addFeature(mirror, "One");
+      expect((yield* world.draft).partLooks).toEqual([lookOf("Two")]);
+    }),
+  );
+
+  it.effect("Q14 a step that is saved late is still for the message of its edit", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, disk } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      const [held, free] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const late = yield* mirror.inSteps(
+        threadId,
+        Effect.gen(function* () {
+          const { revision } = yield* addFeature(mirror, "One");
+          // Something else has the copy when the second step begins, and the tool has answered meanwhile.
+          disk.before = () =>
+            Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(free)));
+          yield* Effect.forkChild(
+            mirror.saveMilestone({ threadId, revision, name: "Now" }, "agent"),
+          );
+          yield* Deferred.await(held);
+          const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+          const look = { madeBy: id("One"), nth: 0, name: "Plate", given };
+          return yield* Effect.forkDetach(
+            mirror.updateDraft({ threadId, revision, operations: [], partLooks: [look] }, "agent", {
+              joinsLast: true,
+            }),
+            { startImmediately: true },
+          );
+        }),
+      );
+      request.now = MessageId.make("second");
+      disk.before = () => Effect.void;
+      yield* Deferred.succeed(free, undefined);
+      yield* Fiber.join(late);
+      expect(yield* requestsIn(yield* world.restart)).toEqual([["first", 2, true]]);
+    }),
+  );
+
   // Failures these guard against: a message that changed nothing gets a line; a number counts another
   // message's work; work that was taken out, or that came back, is told wrong, also after a restart.
   it.effect("Q4 tells what came of each message, and what of it is still in the draft", () =>

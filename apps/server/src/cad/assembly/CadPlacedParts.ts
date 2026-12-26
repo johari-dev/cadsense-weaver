@@ -1,6 +1,7 @@
 import {
   type CadAssembly,
   type CadLocalError,
+  CadMovedTooLate,
   CadPlacedId,
   type CadPlacedOn,
   CadPlacedPart,
@@ -9,6 +10,7 @@ import {
   CadRequestError,
   IsoDateTime,
   NonNegativeInt,
+  type OnshapeMicroversionId,
   type ThreadId,
   type CadThreadInput,
 } from "@t3tools/contracts";
@@ -27,6 +29,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { CanHold } from "../enabled.ts";
+import { holdTargetOf } from "../mates/holdTarget.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import { placeOf } from "./readAssembly.ts";
@@ -58,6 +62,8 @@ export class CadPlacedParts extends Context.Service<
      */
     readonly edit: (
       input: SeenPlacing & {
+        /** The robot that the author saw. Without it nothing can be held to a part of it. */
+        readonly robotAt?: OnshapeMicroversionId;
         readonly edits: ReadonlyArray<CadPlacingEdit>;
       },
       author: CadPlacedPart["placedBy"],
@@ -102,7 +108,7 @@ const decodeNewIds = Schema.decodeUnknownEffect(NewIds);
 const encodeNewIds = Schema.encodeEffect(NewIds);
 const noted = {
   revision: NonNegativeInt,
-  movedTooLate: Schema.optionalKey(Parts),
+  movedTooLate: Schema.optionalKey(Schema.Array(CadMovedTooLate)),
   agentEditedAt: Schema.optionalKey(IsoDateTime),
 };
 const Numbers = Schema.Array(NonNegativeInt);
@@ -133,7 +139,7 @@ interface Saved {
   /** What undo and redo lead to, the next step last. */
   readonly before: ReadonlyArray<typeof Parts.Type>;
   readonly after: ReadonlyArray<typeof Parts.Type>;
-  readonly movedTooLate?: typeof Parts.Type;
+  readonly movedTooLate?: ReadonlyArray<CadMovedTooLate>;
   readonly agentEditedAt?: string;
 }
 const decodeStored = Schema.decodeUnknownEffect(Stored);
@@ -219,6 +225,7 @@ const isSound = (on: CadPlacedOn, { parts, before, after }: Saved) => {
 };
 
 const make = Effect.gen(function* () {
+  const canHold = yield* CanHold;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const assemblies = yield* CadAssemblies.CadAssemblies;
   const fs = yield* FileSystem.FileSystem;
@@ -308,7 +315,7 @@ const make = Effect.gen(function* () {
   );
 
   const edit: CadPlacedParts["Service"]["edit"] = Effect.fn("CadPlacedParts.edit")(function* (
-    { edits, ...seen },
+    { edits, robotAt, ...seen },
     author,
   ) {
     return yield* change(seen, (saved, assembly) =>
@@ -322,8 +329,15 @@ const make = Effect.gen(function* () {
             movedTooLate = movedTooLate.filter((part) => !isNote(part));
             continue;
           }
-          const place = one._tag === "take-back" ? null : rigidPlace(one.place);
-          if (one._tag !== "take-back" && place === null) return yield* refuse("not-placeable");
+          const holdTo =
+            (one._tag === "place" ? one.holdTo : one._tag === "hold" ? one.to : null) ?? null;
+          const hold = holdTo === null ? null : holdTargetOf(assembly, holdTo);
+          if (hold !== null && robotAt !== assembly.ref.microversionId)
+            return yield* refuse("places-changed");
+          if (typeof hold === "string" || (hold !== null && !canHold))
+            return yield* refuse("not-holdable");
+          const place = "place" in one ? rigidPlace(one.place) : null;
+          if ("place" in one && place === null) return yield* refuse("not-placeable");
           if (one._tag === "place") {
             if (!canGoOn(placeOf(assembly), one) || isConfigured(one) || parts.length === MAX_PARTS)
               return yield* refuse("not-placeable");
@@ -331,13 +345,17 @@ const make = Effect.gen(function* () {
             const uuid = yield* random.uuidV4().pipe(Effect.orDie);
             const placedId = CadPlacedId.make(`placed-${uuid}`);
             const { part, name } = one;
-            parts.push({ placedId, part, name, place: place!, placedBy: author });
+            const held = hold && { hold };
+            parts.push({ placedId, part, name, place: place!, ...held, placedBy: author });
             continue;
           }
           const index = parts.findIndex(({ placedId }) => placedId === one.placedId);
           if (index === -1) return yield* refuse("unknown-placed-part");
-          if (place === null) parts.splice(index, 1);
-          else parts[index] = { ...parts[index]!, place };
+          const { hold: _, ...known } = parts[index]!;
+          if (one._tag === "take-back") parts.splice(index, 1);
+          // One that is moved stays with what it is held to.
+          else if (one._tag === "move") parts[index] = { ...parts[index]!, place: place! };
+          else parts[index] = { ...known, ...(hold && { hold }) };
         }
         const isSame = sameJson(parts, saved.parts);
         // Reading a note is no step, so there is nothing to undo about it.
@@ -386,9 +404,12 @@ const make = Effect.gen(function* () {
       const without = (list: Saved["parts"]) =>
         list.filter(({ placedId }) => !asSent.has(placedId));
       const parts = without(saved.parts);
-      const moved = saved.parts.filter((part) => {
+      const moved = saved.parts.flatMap((part): ReadonlyArray<CadMovedTooLate> => {
         const before = asSent.get(part.placedId);
-        return before !== undefined && !sameJson(before.place, part.place);
+        if (before === undefined) return [];
+        const sent = { place: before.place, hold: before.hold ?? null };
+        const isAsSent = sameJson(sent, { place: part.place, hold: part.hold ?? null });
+        return isAsSent ? [] : [{ ...part, sent }];
       });
       /** A step that only differed in those parts is none any more. The last one leads to `parts`. */
       const steps = (lists: Saved["before"]) =>
