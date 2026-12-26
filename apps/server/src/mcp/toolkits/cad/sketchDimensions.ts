@@ -105,7 +105,7 @@ const faceOf = (sketch: OnshapeFeature, earlier: Features): string | null => {
 };
 
 /** Lengths the variables before a feature stand for, in meters. */
-const lengthsBefore = (draft: CadDraft, earlier: Features) => {
+export const lengthsBefore = (draft: CadDraft, earlier: Features) => {
   const lengths = new Map<string, number>();
   const set = (name: Json | undefined, expression: Json | undefined, into = lengths) => {
     if (typeof name !== "string") return;

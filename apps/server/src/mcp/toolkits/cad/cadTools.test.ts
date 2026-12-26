@@ -1423,6 +1423,76 @@ live("V22 holds a new sketch as it is in the end, and lets go when it is drawn d
   }),
 );
 
+live("short steps draw a part that stays changeable, in one step to undo", () =>
+  Effect.gen(function* () {
+    const { call, refusal, mirror, revision, now } = yield* emptyPart();
+    const versions = mirror.readHistory({ threadId: mine });
+    const first = yield* call("cad_edit", {
+      revision,
+      steps: [
+        "#width = 60",
+        "sketch base on Top",
+        "  rect r 0,0 #width x 40",
+        "  circle hole #width - 10,20 d 8",
+        'extrude plate base 6 "Base"',
+        "sketch top on plate.top",
+        "  rect b center #width / 2,20 20 x 20",
+        "extrude boss top 12 add",
+        "fillet round 3 plate.along",
+        'name plate "Base plate" #336699',
+      ].join("\n"),
+    });
+    expect(first.problems).toEqual([]);
+    expect(first.notNamed).toBeUndefined();
+    const checked = yield* call("cad_check");
+    expect(checked.rebuilt[0]).toBe("The whole draft was rebuilt on this computer.");
+    expect(checked.parts).toEqual([
+      expect.stringMatching(/^"Base plate"; part 1 of feature plate; #336699/),
+    ]);
+    // Weaver defined the sketches, so nobody has to be told that they are loose.
+    expect(first.sketches).toBeUndefined();
+    expect((yield* versions).map((one) => one.revision)).toEqual([first.revision, revision]);
+
+    // Both ways go on from there: a size and a new outline in steps, a feature as JSON inside of them.
+    const second = yield* call("cad_edit", {
+      revision: first.revision,
+      steps: [
+        "#width = 80",
+        "set boss depth 5",
+        "change base",
+        "  circle hole 12,20 d 10",
+        `raw ${JSON.stringify({ ...plateSketch, featureId: "extra", name: "Extra" })}`,
+      ].join("\n"),
+    });
+    expect(second.changes.join("\n")).toContain('"#width" lengthValue=80 mm');
+    const { workingFeatures } = yield* now;
+    expect(workingFeatures.map(({ featureId }) => featureId)).toEqual([
+      "var_width",
+      "base",
+      "plate",
+      "top",
+      "boss",
+      "round",
+      "extra",
+    ]);
+    expect((yield* call("cad_check")).rebuilt[0]).toContain("The whole draft was rebuilt");
+    expect((yield* now).partLooks).toMatchObject([{ madeBy: "plate", name: "Base plate" }]);
+
+    // One line that is not understood, and nothing of the call is saved.
+    const nothing = { revision: second.revision, steps: "delete round\nsketch x on plate.side" };
+    expect(yield* refusal("cad_edit", nothing)).toMatch(
+      /^Step 2: there is no face plate\.side.* Nothing was saved\.$/,
+    );
+    const both = {
+      revision: second.revision,
+      steps: "delete round",
+      edits: [{ action: "delete", featureId: "round" }],
+    };
+    expect(yield* refusal("cad_edit", both)).toContain("either steps or edits");
+    expect((yield* now).revision).toBe(second.revision);
+  }),
+);
+
 live("starts a new part where there is none, and never in the place of another", () =>
   Effect.gen(function* () {
     const agent = yield* connect(null);
