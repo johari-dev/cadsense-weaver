@@ -446,6 +446,7 @@ export const start = async (options: {
   let cutNextWrite: (() => void) | undefined;
   let asked = 0;
   let robotDelay = 0;
+  let everyDelay = 0;
   let withholdsShape = false;
   /** What the app read directly, which the document's own log does not have. */
   const reads: Array<string> = [];
@@ -460,6 +461,7 @@ export const start = async (options: {
     api: async (path, request, response) => {
       const headers = { "set-cookie": site.cookiesFor(request) };
       asked += 1;
+      if (everyDelay > 0) await new Promise((resolve) => setTimeout(resolve, everyDelay).unref());
       const body = await bodyOf(request);
       const documentId = /\/(?:d|documents)\/([0-9a-f]{24})/.exec(path)?.[1] ?? DID;
       const itsRobot = robots[documentId];
@@ -720,6 +722,8 @@ export const start = async (options: {
      */
     repeatWrite: (on: Fake.Interference["on"], between = () => {}) =>
       fake.interfere({ on, before: Effect.sync(() => void (cutNextWrite = between)) }),
+    /** How long every answer takes from now on, as with the real one. */
+    slowDown: (milliseconds: number) => void (everyDelay = milliseconds),
     /** From now on new holes start inside the part, and Onshape still says that they are fine. */
     sealHoles: (seals: boolean) => void (sealsHoles = seals),
     /** Whether it drills a hole through the plate that nobody asked for, in every shape from now on. */
