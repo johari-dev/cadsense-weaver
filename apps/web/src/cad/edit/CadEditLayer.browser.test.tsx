@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
 import { drawAround as drawOnScreen } from "../../../test/drawAround";
@@ -1176,6 +1176,28 @@ it("navigates the feature, variable and version controls from the keyboard", asy
   await tab("Versions").click();
   await expect.element(tab("Versions")).toHaveAttribute("aria-pressed", "true");
   await tab("Close").click();
+  await expect.element(list).not.toBeInTheDocument();
+});
+
+it("keeps all three lists and Close in reach on touch screens", async ({ onTestFinished }) => {
+  await using panel = await openVariables();
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  const list = panel.screen.getByRole("region", { name: "Features and variables" });
+  for (const name of ["Versions", "Variables", "Features", "Close"]) {
+    const control = list.getByRole("button", { name, exact: true });
+    await expect.element(control).toBeInViewport({ ratio: 1 });
+    await vi.waitFor(() => {
+      const { width, height } = control.element().getBoundingClientRect();
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    });
+    await control.click();
+    if (name !== "Close") await expect.element(control).toHaveAttribute("aria-pressed", "true");
+  }
   await expect.element(list).not.toBeInTheDocument();
 });
 

@@ -183,7 +183,7 @@ export function CadFeatureCard(props: CardProps) {
               key={id}
               label={m(label)}
               render={
-                <Toggle value={id} aria-label={m(label)} className="w-10 pointer-coarse:size-11">
+                <Toggle value={id} aria-label={m(label)} className="w-10">
                   <Icon aria-hidden />
                 </Toggle>
               }
