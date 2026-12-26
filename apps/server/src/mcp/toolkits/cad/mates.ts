@@ -73,7 +73,7 @@ export const CadMatesToolkit = Toolkit.make(CadReadMatesTool);
 const LINES_PER_PAGE = 60;
 const MAX_NAMED = 5;
 const NOT_READ =
-  "What holds the parts was not read. It comes with the next sync, which only the user can start, in the CAD panel.";
+  "What holds the parts was NOT READ, so never say that the robot has no mates. It comes with the next sync, which only the user can start, in the CAD panel.";
 
 const count = (many: number, what: string, all = `${what}s`) =>
   `${many} ${many === 1 ? what : all}`;
@@ -130,17 +130,26 @@ const summaryOf = ({ mates }: WithMates, holds: Holds) => {
           `Only mates that are off, broken or at rest name ${resting.length}: ${nameAll(resting)}.`,
         ]),
   ].join(" ");
+  const counts = `${count(many("mate"), "mate")}, ${count(many("group"), "group")} and ${count(many("relation"), "relation")}`;
+  const isIncomplete = notKnown.owners.length > 0;
+  const soFar =
+    features.length > 0
+      ? `so far ${counts}${others > 0 ? `, and ${others} that Weaver cannot read` : ""}`
+      : `no mates could be read${notKnown.unread > 0 ? `, though ${notKnown.unread} are listed` : ""}`;
   return [
-    `${count(many("mate"), "mate")}, ${count(many("group"), "group")} and ${count(many("relation"), "relation")}, as Onshape lists them${
-      others > 0 ? `, and ${others} that Weaver cannot read` : ""
-    }. Limits were not read.${
-      notKnown.owners.length > 0 ? " The mate list may be incomplete." : ""
-    }`,
-    `${rigid === 1 ? "1 body" : `${rigid} bodies`} of several parts that are fastened or grouped.${
-      joints.length === 0
-        ? ""
-        : ` Mates let sides ${[...byKind].map(([kind, all]) => `${ALLOWS[kind][1]} (${all.length})`).join(", ")}.`
-    }`,
+    // First of all, because whoever reads "0 mates" stops there and says that there are none.
+    isIncomplete
+      ? `NOT KNOWN COMPLETELY: ${soFar}. There can be more, so never say that the robot has no mates. Limits were not read.`
+      : `${counts}, as Onshape lists them${others > 0 ? `, and ${others} that Weaver cannot read` : ""}. Limits were not read.`,
+    ...(isIncomplete && rigid === 0 && joints.length === 0
+      ? []
+      : [
+          `${rigid === 1 ? "1 body" : `${rigid} bodies`} of several parts that are fastened or grouped.${
+            joints.length === 0
+              ? ""
+              : ` Mates let sides ${[...byKind].map(([kind, all]) => `${ALLOWS[kind][1]} (${all.length})`).join(", ")}.`
+          }`,
+        ]),
     ...(trouble === "" ? [] : [trouble]),
     fixed.length > 0
       ? `${count(fixed.length, "piece")} fixed in place.`
@@ -432,7 +441,10 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
       const end = cursor + LINES_PER_PAGE;
       return {
         summary: summaryOf(robot, holds),
-        lines: lines.slice(cursor, end).map((line) => line()),
+        lines:
+          lines.length === 0 && mates.notKnown.owners.length > 0
+            ? ["Nothing could be read about this. That does not mean that there are no mates."]
+            : lines.slice(cursor, end).map((line) => line()),
         nextCursor: end < lines.length ? end : null,
         notes: [
           ...older,

@@ -465,7 +465,7 @@ live("R7.2 R7.4 lists each part once, with its place, its copies and whose it is
       robot:
         '"Practice robot", 405 parts, as in Onshape at the last sync, 2026-03-17T19:12:28.000Z',
       mates: [
-        "What holds the parts was not read. It comes with the next sync, which only the user can start, in the CAD panel.",
+        "What holds the parts was NOT READ, so never say that the robot has no mates. It comes with the next sync, which only the user can start, in the CAD panel.",
       ],
       parts: [
         `2 x "Arm plate"; in "Arm <1>"; the user's own, Part Studio ${id("4")}; id arm p1, arm p2`,
@@ -1374,8 +1374,9 @@ live("H1 says what it does not know instead of that there is none", () =>
     expect(summary).toContain("Weaver does not know whether anything is fixed in place.");
     expect(summary.join(" ")).not.toContain("No mate or group names");
     expect(notes.join(" ")).toContain("there can be more");
-    expect(summary[0]).toContain("2 that Weaver cannot read");
-    expect(summary[0]).toContain("The mate list may be incomplete");
+    expect(summary[0]).toMatch(
+      /^NOT KNOWN COMPLETELY: no mates could be read, though 2 are listed\. There can be more/,
+    );
     const { lines } = (yield* mates({ only: "unnamed" })).structuredContent;
     expect(lines).toContain('"Nut <1>" (nut): Weaver could not determine what holds it');
     expect(lines.join(" ")).not.toContain("no mate");
@@ -1386,7 +1387,7 @@ live("A10 a robot from an older Weaver has not read them, and that is not none",
   Effect.gen(function* () {
     const { mates } = yield* connect({ status, pieces: held });
     const { summary, lines } = (yield* mates()).structuredContent;
-    expect(summary.join(" ")).toContain("was not read");
+    expect(summary[0]).toMatch(/^What holds the parts was NOT READ, so never say/);
     expect(lines).toEqual([]);
   }),
 );
@@ -1521,5 +1522,30 @@ live("says of a part in a fixed or patterned module what is said of the module",
     ]);
     expect((yield* mates({ only: "broken" })).structuredContent.lines).toContain(copied);
     expect((yield* mates({ only: "joints" })).structuredContent.lines).toEqual([]);
+  }),
+);
+
+live("an answer without a list of mates never looks like a robot without mates", () =>
+  Effect.gen(function* () {
+    const unsaid = matesWith([], { notKnown: { owners: [[]], fixed: [], unread: 0 } });
+    const { mates, read } = yield* connect({ status, pieces: held, mates: unsaid });
+    for (const args of [{}, { of: ["arm p1"] }, { only: "joints" }, { only: "broken" }]) {
+      const { summary, lines } = (yield* mates(args)).structuredContent;
+      expect(summary[0]).toMatch(/^NOT KNOWN COMPLETELY: no mates could be read/);
+      expect(lines.length).toBeGreaterThan(0);
+      // The count of nothing was what agents took for the answer.
+      expect([...summary, ...lines].join(" ")).not.toMatch(/\b0 (mates|bodies|groups)/);
+    }
+    expect((yield* read()).structuredContent.mates[0]).toContain("never say that the robot has no");
+  }),
+);
+
+live("an incomplete list with some mates says so before it counts them", () =>
+  Effect.gen(function* () {
+    const some = { ...heldMates, notKnown: { owners: [["arm"]], fixed: [], unread: 0 } };
+    const { mates } = yield* connect({ status, pieces: held, mates: some });
+    const { summary, lines } = (yield* mates()).structuredContent;
+    expect(summary[0]).toMatch(/^NOT KNOWN COMPLETELY: so far 4 mates, 0 groups and 0 relations\./);
+    expect(lines.join(" ")).toContain('"Pivot" lets turn');
   }),
 );
