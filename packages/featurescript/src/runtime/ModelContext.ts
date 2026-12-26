@@ -1,4 +1,4 @@
-import { emptyGeometry, type GeometryState } from "../geometry/Model.ts";
+import { emptyGeometry, type Entity, type GeometryState } from "../geometry/Model.ts";
 import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
 import type { SketchPlane } from "../geometry/Sketch.ts";
 import type { NamedOperations } from "../geometry/Query.ts";
@@ -19,6 +19,8 @@ export interface ContextState {
   readonly operations: ReadonlyMap<string, OperationRecord>;
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
+  /** The ids of everything that was moved after it was made. */
+  readonly moved: ReadonlySet<string>;
   /** Each solved sketch's plane, and the shapes of what it drew. */
   readonly sketches: readonly { readonly plane: SketchPlane; readonly drawn: ShapeSet<true> }[];
 }
@@ -135,6 +137,10 @@ const lineages = new WeakMap<GeometryState, Lineage>([
 /** How a context reached `state`, or undefined for a state no context holds. */
 export const lineageOf = (state: GeometryState): Lineage | undefined => lineages.get(state);
 
+/** Whether `id` is `prefix` or continues it. */
+const under = (id: readonly string[], prefix: readonly string[]) =>
+  sameId(id.slice(0, prefix.length), prefix);
+
 /**
  * What a FeatureScript `Context` holds: variables, feature status, and (later) geometry.
  * FeatureScript sees it as an opaque builtin value.
@@ -150,6 +156,7 @@ export class ModelContext {
     modifiedBy: new Map(),
     operations: new Map(),
     patternInstances: [],
+    moved: new Set(),
     sketches: [],
   };
   /** The geometry kernel, or null when the runtime was created without one. */
@@ -281,17 +288,44 @@ export class ModelContext {
   }
   /** Whether operation `id` ran inside a feature pattern's instance, which may move what it made. */
   isPatternInstance(id: readonly string[]): boolean {
-    return this.instancesRun.some((instance) => sameId(id.slice(0, instance.length), instance));
+    return this.instancesRun.some((instance) => under(id, instance));
   }
   /** The record of operation `id`, or undefined when it hasn't run. */
   operation(id: readonly string[]): OperationRecord | undefined {
     return this.state.operations.get(keyOf(id));
   }
-  /** Whether bodies were moved outside a pattern, after which what made them isn't where they are. */
-  hasMovedBodies(): boolean {
-    return [...this.state.operations.values()].some(
-      ({ builtin, id }) => builtin === "opTransform" && !this.isPatternInstance(id),
+  /** Notes that `bodies` and all they have are moved, by a pattern's instance too. */
+  noteMoved(bodies: readonly Entity[]) {
+    const ids = new Set(bodies.map(({ id }) => id));
+    this.noteMovedParts(
+      [...this.geometry.entities.values()].filter(({ id, body }) => ids.has(id) || ids.has(body)),
     );
+  }
+  /** Notes that just these entities are moved, like a wall by itself. */
+  noteMovedParts(parts: readonly Entity[]) {
+    this.state = {
+      ...this.state,
+      moved: new Set([...this.state.moved, ...parts.map(({ id }) => id)]),
+    };
+  }
+  /**
+   * Whether an entity, or anything it was made of, was moved since it was made: what made it then
+   * doesn't tell where it is or which way it runs.
+   */
+  wasMoved(id: string): boolean {
+    const { lineage, origins } = this.geometry;
+    const queue = [id];
+    const seen = new Set<string>();
+    for (const next of queue) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      if (this.state.moved.has(next)) return true;
+      queue.push(
+        ...(lineage.get(next) ?? []),
+        ...(origins.get(next) ?? []).flatMap(({ from }) => from),
+      );
+    }
+    return false;
   }
   /** Leaves the instance `id` and any inside it. */
   leavePatternInstance(id: readonly string[]) {
@@ -344,8 +378,6 @@ export class ModelContext {
    * under its id plus its own name: `makeId("Plate") + "opExtrude"` is the operation `Plate` here.
    */
   named(id: readonly string[]): NamedOperations {
-    const under = (one: readonly string[], prefix: readonly string[]) =>
-      sameId(one.slice(0, prefix.length), prefix);
     const shorter = id.slice(0, -1);
     const own = this.operation(shorter)?.builtin === id.at(-1);
     const named = own ? shorter : id;
