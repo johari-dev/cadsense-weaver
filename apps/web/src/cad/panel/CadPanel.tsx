@@ -66,6 +66,7 @@ import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadRobot } from "./CadRobot";
+import { CadOpenAnother, useLinkFocus } from "./CadOpenAnother";
 import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
@@ -524,6 +525,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       >
         <CadModelArea
           comparing={canFlip}
+          another={<CadOpenAnother threadRef={threadRef} />}
           back={
             assembly === null ? null : (
               <CadRobotBar
@@ -651,7 +653,7 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
       );
     case "signed-in":
       return (
-        <ImportForm syncing={props.syncing} actions={actions}>
+        <ImportForm threadRef={props.threadRef} syncing={props.syncing} actions={actions}>
           {newPart}
         </ImportForm>
       );
@@ -659,6 +661,7 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
 }
 
 function ImportForm(props: {
+  readonly threadRef: ScopedThreadRef;
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly children: ReactNode;
@@ -667,6 +670,8 @@ function ImportForm(props: {
   const gt = useGT();
   const [url, setUrl] = useState("");
   const errorId = useId();
+  const field = useRef<HTMLInputElement>(null);
+  useLinkFocus(props.threadRef, field, setUrl);
   const busy = props.syncing || actions.pending !== null;
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
@@ -688,6 +693,7 @@ function ImportForm(props: {
         }}
       >
         <CadLinkField
+          ref={field}
           url={url}
           onChange={setUrl}
           readOnly={busy}
@@ -1406,7 +1412,7 @@ function NothingBuilt(props: {
   ) : (
     <T>
       Nothing built yet. Tell the agent what to make. The model appears here once there is something
-      to see. To open a Part Studio instead, start a new thread.
+      to see.
     </T>
   );
 }
