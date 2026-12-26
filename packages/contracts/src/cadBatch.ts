@@ -358,8 +358,8 @@ const mergedFields = {
    */
   unchecked: Schema.Boolean,
   /**
-   * What someone else saved to main right before the merge and main may not have any more: features and tabs, by
-   * name. Empty when all of it is there. Absent when nobody saved, or it could not be read.
+   * Features and tabs that someone else changed in main right before the merge, which then changed them again, by
+   * name. Absent says nothing: nobody may have saved, or it could not be read, or it is something else that is lost.
    */
   overwritten: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Main does not have all names and colors that were sent, or did not show them. The draft has them still. */

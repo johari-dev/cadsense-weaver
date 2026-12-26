@@ -481,13 +481,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "merged-over-their-edit",
       show: during({ _tag: "merged", ...raced, overwritten: ["Fillet 1", "Practice robot"] }),
       says: "this may have overwritten their changes to: Fillet 1, Practice robot.",
-      next: "Open as it was before",
-    },
-    {
-      name: "merged-beside-their-edit",
-      show: during({ _tag: "merged", ...raced, overwritten: [] }),
-      says: "Nothing of theirs was overwritten, but nobody has checked both together.",
-      next: "Sync",
+      next: "Open in Onshape",
     },
     {
       name: "merged-answer-lost",
@@ -1706,26 +1700,25 @@ it("locks the draft while edits to it would be lost", async () => {
     .toBeVisible();
 });
 
-it("O8 leads to the document as somebody else left it right before the merge", async () => {
+it("O8 says where the document is as somebody else left it right before the merge", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad(during({ _tag: "merged", ...raced }));
   await using _app = await openPanel(WIDE);
-  const before = page.getByRole("link", { name: "Open as it was before" });
-  const { documentId, elementId } = draft.manifest!.source;
+  const where = page.getByText(/open Versions and history in Onshape\. The entry right before/);
+  await expect.element(where).toBeVisible();
+  const { documentId, workspaceId, elementId } = draft.manifest!.source;
   await expect
-    .element(before)
+    .element(page.getByRole("link", { name: "Open in Onshape" }))
     .toHaveAttribute(
       "href",
-      `https://cad.onshape.com/documents/${documentId}/m/${MOVED}/e/${elementId}`,
+      `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
     );
-  // Nothing to get back, or nobody knows from where.
-  for (const state of [{ ...raced, overwritten: [] }, lost, { ...merge, unchecked: true }]) {
+  // Nobody is known to have saved.
+  for (const state of [lost, { ...merge, unchecked: true }, merge]) {
     await act(() => cad.set(during({ _tag: "merged", ...state })));
-    await expect.element(before).not.toBeInTheDocument();
+    await expect.element(where).not.toBeInTheDocument();
   }
-  await act(() => cad.set(during({ _tag: "merged", ...raced, overwritten: ["Fillet 1"] })));
-  await expect.element(before).toBeVisible();
 });
 
 it("asks before a sync drops a version that another save may have replaced", async () => {

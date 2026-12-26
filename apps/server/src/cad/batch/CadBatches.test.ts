@@ -13880,6 +13880,7 @@ const saveBeforeMerge = ({ onshape }: World, change: Change) =>
     on: isMerge,
     before: Effect.sync(() => onshape.edit(onshape.mainId, "just in time", change)),
   });
+/** Absent is what it says when it names nothing. An empty list would read like "nothing is lost". */
 const overwrittenOf = (state: CadBatchState) =>
   "overwritten" in state ? state.overwritten : undefined;
 const isPast = ({ method, path }: OnshapeCall) =>
@@ -13887,9 +13888,9 @@ const isPast = ({ method, path }: OnshapeCall) =>
 for (const [title, mine, theirs, names] of [
   ["O2 the same size", wider, setValue("Fillet", "radius", "6 mm"), ["Fillet 1"]],
   ["O2 a feature that this deletes", remove("Fillet"), wider, ["Fillet 1"]],
-  ["O1 another feature", wider, setValue("Boss", "depth", "9 mm"), []],
-  ["O1 a new feature", wider, addLast(fillet("theirs", "Theirs", "Extrude", "1 mm")), []],
-  ["O1 a feature that they delete", wider, remove("Boss"), []],
+  ["O1 another feature", wider, setValue("Boss", "depth", "9 mm"), undefined],
+  ["O1 a new feature", wider, addLast(fillet("theirs", "Theirs", "Extrude", "1 mm")), undefined],
+  ["O1 a feature that they delete", wider, remove("Boss"), undefined],
 ] as const)
   scenario(`${title}, saved right before the merge, is named only when it is gone`, (world) =>
     Effect.gen(function* () {
@@ -13897,8 +13898,49 @@ for (const [title, mine, theirs, names] of [
       saveBeforeMerge(world, theirs);
       const { state } = yield* applyAndMerge(world);
       assert.isTrue("unchecked" in state && state.unchecked, describeState(state));
-      assert.deepEqual(overwrittenOf(state), [...names]);
+      assert.deepEqual(overwrittenOf(state), names && [...names]);
     }),
+  );
+
+scenario(
+  "O1 O2 what somebody does after the merge changes nothing about what it overwrote",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      const theirs = setValue("Fillet", "radius", "6 mm");
+      saveBeforeMerge(world, theirs);
+      // They notice at once, and put it back before Weaver has read main.
+      onshape.interfere({
+        on: (call) => isListRead(call) && onshape.calls.some(isMerge),
+        before: Effect.sync(() => onshape.edit(onshape.mainId, "again", theirs)),
+      });
+      const { state } = yield* applyAndMerge(world);
+      assert.deepEqual(overwrittenOf(state), ["Fillet 1"], describeState(state));
+    }),
+);
+
+for (const isSaved of [false, true])
+  placing(
+    `O1 a merge that arrives twice ${isSaved ? "after a save" : "alone"} blames nobody for our own`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(addBrace);
+        yield* world.place(placedAt("Tower brace", ofDraft, 0.4));
+        onshape.interfere({
+          on: isMerge,
+          twice: true,
+          ...(isSaved && {
+            before: Effect.sync(() =>
+              onshape.edit(onshape.mainId, "just in time", setValue("Boss", "depth", "9 mm")),
+            ),
+          }),
+        });
+        const { state } = yield* applyAndMerge(world);
+        assert.isTrue("unchecked" in state && state.unchecked, describeState(state));
+        assert.notProperty(state, "overwritten");
+      }),
   );
 
 scenario("O5 a merge into the main that was checked reads nothing about the past", (world) =>

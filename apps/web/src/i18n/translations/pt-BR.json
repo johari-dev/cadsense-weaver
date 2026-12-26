@@ -4312,14 +4312,12 @@
   "d16debbaee65e143": "Algumas alterações podem estar na ramificação temporária.",
   "0fdb0998050ec0c6": "O Weaver não conseguiu confirmar o que aconteceu com a mesclagem, e o Onshape mudou desde então. Algumas dessas alterações podem estar no seu espaço de trabalho principal. Confira no Onshape antes de enviar de novo.",
   "f25315c0fa93b677": "Alguém salvou no Onshape logo antes da mesclagem. Onde os dois lados alteraram a mesma coisa, só uma versão foi mantida. Confira no Onshape.",
-  "0fb1ce688f9852a8": "Alguém salvou no Onshape logo antes da mesclagem. Nada dessa pessoa foi sobrescrito, mas ninguém verificou os dois juntos. Confira no Onshape.",
   "e9fab2b7f815e2c4": [
     "Alguém salvou no Onshape logo antes da mesclagem, e ela pode ter sobrescrito as alterações dessa pessoa em: ",
     { "i": 1, "v": "v" },
     "."
   ],
-  "927cc009944edd70": "O Onshape ainda tem o documento como essa pessoa o deixou. Se faltar algo dela, refaça a partir dali.",
-  "cf2ea06bf1e118d6": "Abrir como estava antes",
+  "502ae449888e4e77": "Para recuperar algo dessa pessoa, abra \"Versões e histórico\" no Onshape. A entrada logo antes da mesclagem tem o documento como ela o deixou.",
   "dc7085f821f6e022": "Seu espaço de trabalho principal pode ter mais ou menos do que foi verificado. Confira no Onshape.",
   "fb1122d05169b5ac": "Exclua a ramificação temporária antes de enviar de novo.",
   "0da81292839ee215": "Sua cópia local é de antes da mesclagem. Sincronize para atualizá-la.",

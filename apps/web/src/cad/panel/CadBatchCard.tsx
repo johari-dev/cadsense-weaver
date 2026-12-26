@@ -47,7 +47,7 @@ import {
 } from "./cadStage";
 import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
-import { OpenOnshapeButton } from "./OpenOnshapeButton";
+import { OpenOnshapeButton, OpenTabInOnshape } from "./OpenOnshapeButton";
 import { OtherAccount, useWrongAccount } from "./OtherAccount";
 import { CAD_SURFACE_CLASS } from "./surface";
 import type { CadActions } from "./useCadActions";
@@ -2144,7 +2144,7 @@ export function CadBatchCard(props: BatchCardProps) {
 function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
   const { state, plan } = batch;
   if (!isMixedMerge(batch)) return null;
-  if (!isSavedMeanwhile(batch) || !("mergedInto" in state) || state.mergedInto === null)
+  if (!isSavedMeanwhile(batch))
     return (
       <p className="text-warning-foreground">
         <T>
@@ -2152,9 +2152,7 @@ function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
         </T>
       </p>
     );
-  const { overwritten, mergedInto } = state;
-  const { documentId, elementId } = plan.source;
-  const names = overwritten?.join(", ");
+  const names = "overwritten" in state ? state.overwritten?.join(", ") : undefined;
   return (
     <>
       <p className="text-warning-foreground">
@@ -2163,11 +2161,6 @@ function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
             Someone saved to Onshape just before the merge. Where you both changed the same thing,
             only one version was kept. Look it over in Onshape.
           </T>
-        ) : names === "" ? (
-          <T>
-            Someone saved to Onshape just before the merge. Nothing of theirs was overwritten, but
-            nobody has checked both together. Look it over in Onshape.
-          </T>
         ) : (
           <T>
             Someone saved to Onshape just before the merge, and this may have overwritten their
@@ -2175,29 +2168,13 @@ function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
           </T>
         )}
       </p>
-      {names === "" ? null : (
-        <div className="flex flex-col items-start gap-2">
-          <p>
-            <T>
-              Onshape still has the document as they left it. If something of theirs is missing,
-              make it again from there.
-            </T>
-          </p>
-          <Button
-            size="xs"
-            variant="outline"
-            render={
-              <a
-                href={`https://cad.onshape.com/documents/${documentId}/m/${mergedInto}/e/${elementId}`}
-                target="_blank"
-                rel="noreferrer"
-              />
-            }
-          >
-            <T>Open as it was before</T>
-          </Button>
-        </div>
-      )}
+      <p>
+        <T>
+          To get something of theirs back, open Versions and history in Onshape. The entry right
+          before the merge has the document as they left it.
+        </T>
+      </p>
+      <OpenTabInOnshape tab={plan.source} />
     </>
   );
 }

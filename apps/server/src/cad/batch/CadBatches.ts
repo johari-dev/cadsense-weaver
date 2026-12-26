@@ -2819,35 +2819,45 @@ const make = Effect.gen(function* () {
 
   /** Whether the draft may be replaced by main, because main holds everything in it. */
   /**
-   * Onshape merges into main as it is by then, and overwrites without a word what somebody saved there after the
-   * last look. Its answer names the main it used, so what they had can still be read. Undefined when it cannot.
+   * Names of what somebody saved to main after the last look and the merge changed again: Onshape merges into main
+   * as it is by then, and overwrites without a word. Compared at three versions that no later edit can change. Never
+   * says that nothing is lost, because names, colors and the order of features are not looked at.
    */
   const findOverwritten = Effect.fn("CadBatches.findOverwritten")(
-    function* (job: Job, main: Features, mergedInto: OnshapeMicroversionId) {
-      const { start, batch } = job.saved;
+    function* (job: Job, main: BatchOnshape.BranchFeatures, mergedInto: OnshapeMicroversionId) {
+      const { start, batch, mergedAs } = job.saved;
       const { checkedAgainst, plan } = batch;
-      if (start === null || checkedAgainst === null) return undefined;
-      const theirs = yield* job.onshape.featuresAt(mergedInto);
-      const features = overwrittenIn(main, { start, theirs }).map(shownName);
-      // A tab that this send did not write to is as they left it.
+      if (start === null || checkedAgainst === null || mergedAs === undefined) return [];
+      const { featuresAt, tabsAt } = job.onshape;
+      const theirs = yield* featuresAt(mergedInto);
+      const after = main.microversionId === mergedAs ? main.features : yield* featuresAt(mergedAs);
+      const features = overwrittenIn(after, { start, theirs }).map(shownName);
+      // The merge leaves a tab as they left it, unless this send wrote to it too.
       const written = new Set<OnshapeElementId>([
         ...changedTables(job.saved).map(({ before }) => before.elementId),
         ...(plan.placed === undefined ? [] : [plan.placed.on.elementId]),
       ]);
       if (written.size === 0) return features;
-      const [before, now] = yield* Effect.all(
-        [job.onshape.tabsAt(checkedAgainst), job.onshape.tabsAt(mergedInto)],
-        { concurrency: 2 },
+      const [checked, saved, merged] = yield* Effect.all(
+        [tabsAt(checkedAgainst), tabsAt(mergedInto), tabsAt(mergedAs)],
+        { concurrency: 3 },
       );
-      const changed = before.filter(
-        ({ id, microversionId }) =>
-          written.has(id) && now.find((tab) => tab.id === id)?.microversionId !== microversionId,
-      );
-      return [...features, ...changed.map(({ name }) => name)];
+      const versionIn = (tabs: typeof checked, tab: OnshapeElementId) =>
+        tabs.find(({ id }) => id === tab)?.microversionId;
+      const tabs = checked.filter(({ id, microversionId }) => {
+        const theirVersion = versionIn(saved, id);
+        return (
+          written.has(id) &&
+          theirVersion !== microversionId &&
+          theirVersion !== versionIn(merged, id)
+        );
+      });
+      return [...features, ...tabs.map(({ name }) => name)];
     },
+    Effect.timeout("30 seconds"),
     Effect.catch((error) =>
       Effect.logWarning("Could not read what a CAD merge has overwritten", { error }).pipe(
-        Effect.as(undefined),
+        Effect.as([]),
       ),
     ),
   );
@@ -2865,11 +2875,10 @@ const make = Effect.gen(function* () {
     const { mergedInto } = result;
     const hasMoved = mergedInto !== null && mergedInto !== job.saved.batch.checkedAgainst;
     const overwritten =
-      result.overwritten ??
-      (hasMoved ? yield* findOverwritten(job, main.features, mergedInto) : undefined);
+      result.overwritten ?? (hasMoved ? yield* findOverwritten(job, main, mergedInto) : []);
     const merged = {
       mergedInto,
-      ...(overwritten && { overwritten }),
+      ...(overwritten.length > 0 && { overwritten }),
       microversionId: main.microversionId,
       unchecked: result.unchecked || main.microversionId !== result.microversionId,
     };
