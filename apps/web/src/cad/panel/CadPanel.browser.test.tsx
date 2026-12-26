@@ -369,7 +369,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         problems: [],
         shape: { _tag: "not-compared", reason: "not-built-here" },
       }),
-      says: "Not compared, because this computer has no reliable shape of this part.",
+      says: "Not compared, because Weaver could not hold Onshape's shape against a reliable one from this computer.",
       next: "Merge 3 changes",
     },
     {
@@ -1306,7 +1306,11 @@ it("marks where Onshape built something else, and asks before that is merged", a
 
   // The next check finds nothing. A question that is still open is about what the user saw.
   await card.getByRole("button", { name: "Merge anyway" }).click();
-  const branch = page.getByRole("button", { name: /^Branch, from Onshape/ });
+  // Also behind the question.
+  const branch = page.getByRole("button", {
+    name: /^Branch, from Onshape/,
+    includeHidden: true,
+  });
   const check = () => branch.element().querySelector(".bg-success");
   expect(check()).toBeNull();
   await act(() => cad.set(ready({ _tag: "same" })));

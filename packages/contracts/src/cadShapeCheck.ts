@@ -28,9 +28,9 @@ export const CadShapeCheck = Schema.Union([
   /** Nobody knows whether they are the same. Never say that they are. */
   Schema.TaggedStruct("not-compared", {
     reason: Schema.Literals([
-      /** This computer did not build all of the draft, or does not build the unedited part as Onshape does. */
+      /** Not all of the draft was built here, the unedited part is not built as Onshape does, or a shape was unreadable. */
       "not-built-here",
-      /** Onshape's shape did not arrive, or not all of its parts did. */
+      /** Onshape's shape did not arrive or could not be stored, or not all of its parts did. */
       "no-shape",
       "out-of-time",
       /** The local copy was synced or replaced since, so the draft that was sent cannot be built any more. */

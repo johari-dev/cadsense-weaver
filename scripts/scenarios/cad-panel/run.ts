@@ -573,7 +573,9 @@ chapter("A new hole", async () => {
     await apply();
     await readyAndChecked(page);
     // This computer cannot build a hole that hangs on a click, so there is no preview to compare with.
-    await sees("Not compared, because this computer has no reliable shape of this part.");
+    await sees(
+      "Not compared, because Weaver could not hold Onshape's shape against a reliable one from this computer.",
+    );
     await sees(WARNING);
     const said = await panel().getByText(WARNING).first().innerText();
     return [said, check("It names the hole", said.includes("Hole 1"), true)];
@@ -656,14 +658,14 @@ chapter("Onshape builds something else", async () => {
     await sees("Onshape built the same shape as this computer did.");
     return [check("It is marked", (await orangeOnModel(page)).count > 20, false)];
   });
-  await step("A user who wants Onshape's shape gets it", async () => {
+  await step("Merge anyway merges the branch that was checked", async () => {
     await button("Discard").click();
     await confirm("Delete branch");
     await draftSize("width", "92 mm");
     onshape.addHole(true);
     await apply();
     await card(ANOTHER_SHAPE).waitFor();
-    // Only the branch had it, so that main is what the other chapters expect.
+    // The stand-in would drill it in main too, where other chapters do not expect it.
     onshape.addHole(false);
     await button("Merge anyway").click();
     await confirm("Merge 1 change");

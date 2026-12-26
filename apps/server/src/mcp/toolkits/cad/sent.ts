@@ -23,11 +23,11 @@ const MATERIAL = {
 
 const NOT_COMPARED = {
   "not-built-here":
-    "this computer could not build all of it, or does not build the original part as Onshape does",
-  "no-shape": "Onshape did not give the shape of every part",
+    "this computer could not build all of it, does not build the original part as Onshape does, or could not read one of the two shapes",
+  "no-shape": "the whole model of the temporary branch is not here",
   "out-of-time": "it took too long",
   "copy-changed": "the local copy was synced or replaced meanwhile",
-  "newer-main": "the part had changed in Onshape since the last sync",
+  "newer-main": "Onshape had a newer version than the draft was made from",
 } satisfies Record<Extract<CadShapeCheck, { _tag: "not-compared" }>["reason"], string>;
 
 /** The last send of this draft, as long as it waits for the user's merge, and whether its shape is the one built here. */

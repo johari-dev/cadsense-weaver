@@ -91,23 +91,18 @@ export function ShapeAgrees({ shape }: { readonly shape: CadShapeCheck | undefin
         case "not-built-here":
           return (
             <T>
-              Not compared, because this computer has no reliable shape of this part. Look at the
-              model before you merge.
+              Not compared, because Weaver could not hold Onshape's shape against a reliable one
+              from this computer. Look at the model before you merge.
             </T>
           );
         case "no-shape":
           return (
             <T>
-              Not compared with the preview, because Onshape did not send the shape of every part.
+              Not compared, because Weaver does not have the whole model of the temporary branch.
             </T>
           );
         case "out-of-time":
-          return (
-            <T>
-              Not compared with the preview, because it took too long. Look at the model before you
-              merge.
-            </T>
-          );
+          return <T>Not compared, because it took too long. Look at the model before you merge.</T>;
         case "copy-changed":
           return (
             <T>
@@ -118,8 +113,8 @@ export function ShapeAgrees({ shape }: { readonly shape: CadShapeCheck | undefin
         case "newer-main":
           return (
             <T>
-              Not compared, because the part had changed in Onshape since the last sync. Look at the
-              model before you merge.
+              Not compared, because Onshape had a newer version than the draft was made from. Look
+              at the model before you merge.
             </T>
           );
       }
