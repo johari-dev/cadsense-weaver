@@ -849,7 +849,13 @@ live("V18 saves nothing when getting ready takes too long, and a read says that 
     });
     yield* call("cad_check");
     copies.beforeReads(Effect.sleep("20 seconds"));
-    stands(Effect.as(Effect.sleep("14 seconds"), null));
+    // The edit asks twice. The read asks after it, and answers while the edit still runs.
+    let asked = 0;
+    stands(
+      Effect.suspend(() => ((asked += 1) > 2 ? Effect.void : Effect.sleep("14 seconds"))).pipe(
+        Effect.as(null),
+      ),
+    );
     const edits = [...adding(...blocks("lid", "Lid", [0.1])), naming("rail", "Side rail")];
     const editing = yield* Effect.forkChild(
       refusal("cad_edit", { revision: first.revision, edits }),
