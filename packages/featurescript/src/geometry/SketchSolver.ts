@@ -1103,26 +1103,35 @@ function distance(
       })),
     );
   }
+  // Onshape measures along the line through a circle's center, to its near or its far side as the
+  // half-space says, and calls it negative where that lands behind. Of 750 such dimensions in
+  // Onshape's own sketches all but the broken ones hold this way.
+  const [halfA, halfB] = constraint.halves ?? [null, null];
+  const [other, rim] = a.kind === "circle" ? [halfB, halfA] : [halfA, halfB];
   const pointCircle = pair(a, b, "point", "circle");
   if (pointCircle) {
     const [{ point }, circle] = pointCircle;
-    const gap = (x: Vars) => norm(sub(point.at(x), circle.center.at(x))) - x[circle.radius]!;
-    // Outside the circle or inside it.
+    const between = (x: Vars) => norm(sub(point.at(x), circle.center.at(x)));
+    const parts = [point, ...circleParts(circle)];
+    // Without a side, outside the circle or inside it.
     return nearest(
-      sides([point, ...circleParts(circle)], (x, s) => gap(x) - s * length, x0, length),
+      rim
+        ? sides(parts, (x, s) => s * between(x) + rim * x[circle.radius]! - length, x0)
+        : sides(parts, (x, s) => between(x) - x[circle.radius]! - s * length, x0, length),
     );
   }
   const lineCircle = pair(a, b, "line", "circle");
   if (lineCircle) {
     const [line, circle] = lineCircle;
     const offset = (x: Vars) => side(circle.center.at(x), line.start.at(x), line.end.at(x));
-    return nearest(
-      sides(
-        [...lineParts(line), ...circleParts(circle)],
-        (x, s) => offset(x) - s * (x[circle.radius]! + length),
-        x0,
-      ),
-    );
+    const parts = [...lineParts(line), ...circleParts(circle)];
+    if (other && rim)
+      return only(residual(parts, (x) => other * offset(x) + rim * x[circle.radius]! - length));
+    if (other || rim)
+      return {
+        unsupported: `Sketch distance ${constraint.id} names a side of only one of its two curves, which is not supported locally yet.`,
+      };
+    return nearest(sides(parts, (x, s) => offset(x) - s * (x[circle.radius]! + length), x0));
   }
   if (a.kind === "circle" && b.kind === "circle")
     return {

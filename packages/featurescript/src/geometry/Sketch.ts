@@ -445,6 +445,8 @@ export type GeometricConstraintType = (typeof GEOMETRIC_CONSTRAINT_TYPES)[number
 export type DimensionType = (typeof DIMENSION_TYPES)[number];
 export type ConstraintType = GeometricConstraintType | DimensionType | "ANGLE";
 
+type Half = 1 | -1;
+
 /** An `skConstraint`, with its references resolved against the sketch's entities. */
 export type SketchConstraint = {
   readonly id: string;
@@ -459,7 +461,15 @@ export type SketchConstraint = {
 } & (
   | { readonly type: GeometricConstraintType }
   /** Meters, finite. */
-  | { readonly type: DimensionType; readonly length: number }
+  | {
+      readonly type: DimensionType;
+      readonly length: number;
+      /**
+       * std's HalfSpace for each of the two, where a DISTANCE has one: 1 is LEFT, -1 RIGHT. For a
+       * circle LEFT is its far side and RIGHT its near one, for a line the side the other is on.
+       */
+      readonly halves?: readonly [Half | null, Half | null];
+    }
   /** Radians, finite. */
   | { readonly type: "ANGLE"; readonly angle: number }
 );
