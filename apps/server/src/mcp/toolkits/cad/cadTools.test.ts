@@ -392,7 +392,7 @@ live("reads and edits a part only as new as the robot, or says that it is older"
     const agent = yield* connect(bracket.features);
     const { revision } = yield* agent.call("cad_read");
     const edits = [{ action: "update", featureId: ids.thickness, changes: { suppressed: true } }];
-    const older = /OLDER THAN THE ROBOT/;
+    const older = /OLDER THAN THE ASSEMBLY/;
     // It could not be brought up to date, so everything says so. Work on it goes on.
     agent.stands(Effect.succeed("has-work"));
     expect((yield* agent.call("cad_read")).warning).toMatch(older);
@@ -442,7 +442,7 @@ live("a check ends within a minute, also when the part and its rebuild both take
       ),
     );
     expect(yield* Clock.currentTimeMillis).toBeLessThan(60_000);
-    expect(notChecked?.[0]).toMatch(/OLDER THAN THE ROBOT/);
+    expect(notChecked?.[0]).toMatch(/OLDER THAN THE ASSEMBLY/);
     expect(rebuilt).toEqual(["Still being rebuilt on this computer. Use cad_check again later."]);
   }),
 );
@@ -2004,7 +2004,7 @@ live("says who can import a part when the thread has none", () =>
     const agent = yield* connect(null);
     for (const tool of ["cad_read", "cad_check"])
       expect(yield* agent.refusal(tool)).toMatch(
-        /Only the user can import one\. Tell them how: .* open CAD .* paste the link .* robot .* Open part/,
+        /Only the user can import one\. Tell them how: .* open CAD .* paste the link .* assembly .* Open part/,
       );
   }),
 );

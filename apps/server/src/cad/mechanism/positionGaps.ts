@@ -19,7 +19,7 @@ export function positionGaps(groups: readonly Group[], locations: readonly Where
   if (groups.some((group) => cited(group).some((id) => !boxes.has(id))))
     return Effect.fail(
       new DriveError({
-        message: "A comparison part is missing from the drawing. Read the robot again.",
+        message: "A comparison part is missing from the drawing. Read the assembly again.",
       }),
     );
 

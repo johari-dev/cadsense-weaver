@@ -76,7 +76,7 @@ const encode = Schema.encodeEffect(Schema.fromJsonString(Saved));
 const storageFailed = () => new CadRequestError({ reason: "storage-failed" });
 const changed = () =>
   new DriveError({
-    message: "The robot or drive study changed. Use cad_read_robot and cad_read_drive again.",
+    message: "The assembly or drive study changed. Use cad_read_robot and cad_read_drive again.",
   });
 
 function hasRanges({ pending, accepted }: typeof Copies.Type) {
@@ -195,7 +195,7 @@ const make = Effect.gen(function* () {
         if (after?.cad !== cad)
           return yield* new DriveError({
             message:
-              "The drive study was saved, but the robot changed or could not be checked. Use cad_read_robot and cad_read_drive again.",
+              "The drive study was saved, but the assembly changed or could not be checked. Use cad_read_robot and cad_read_drive again.",
           });
       }
       const proposal = pending && !pending.affected.size ? pending.proposal : null;
@@ -257,7 +257,7 @@ const make = Effect.gen(function* () {
         );
       if (state === "stale")
         notes.push(
-          "Inspect the groups in review.reinspect on the robot and submit an updated proposal before checking.",
+          "Reinspect the parts of each drive group in review.reinspect, then submit an updated proposal before checking.",
         );
       const end = localCursor + PAGE_SIZE;
       return {

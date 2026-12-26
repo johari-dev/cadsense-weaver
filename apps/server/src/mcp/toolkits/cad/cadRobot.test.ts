@@ -489,7 +489,7 @@ live("R7.2 R7.4 lists each part once, with its place, its copies and whose it is
       robot:
         '"Practice robot", 405 parts, as in Onshape at the last sync, 2026-03-17T19:12:28.000Z',
       mates: [
-        "What holds the parts was NOT READ, so never say that the robot has no mates. It comes with the next sync, which only the user can start, in the CAD panel.",
+        "What holds the parts was NOT READ, so never say that the assembly has no mates. It comes with the next sync, which only the user can start, in the CAD panel.",
       ],
       parts: [
         `2 x "Arm plate"; in "Arm <1>"; the user's own, Part Studio ${id("4")}; id arm p1, arm p2`,
@@ -526,7 +526,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
       },
     });
     const notes = [
-      "The picture is still of the robot from before the last sync.",
+      "The picture is still of the assembly from before the last sync.",
       "The picture is from before everything was loaded, so it can lack parts that are here by now.",
       "1 kind of parts is not loaded yet, and only the user can go on, in the CAD panel.",
       "1 kind of parts could not be loaded.",
@@ -569,7 +569,7 @@ live("R7.5 the picture says that mates and collisions are not checked", () =>
     const { drawn } = yield* look();
     expect(drawn!.modelId).toBe("robot file");
     expect(drawn!.request.caption[0]!.text).toBe(
-      'The robot "Practice robot", 405 parts, as in Onshape at the last sync, 2026-03-17T19:12:28.000Z. Mates and collisions are not checked.',
+      'The assembly "Practice robot", 405 parts, as in Onshape at the last sync, 2026-03-17T19:12:28.000Z. Mates and collisions are not checked.',
     );
   }),
 );
@@ -590,10 +590,10 @@ live("R7.2 takes a name for every copy, a group for all in it, and an id for one
       only: ["arm gear motor", "arm p1"],
       hide: [],
     });
-    expect(structuredContent.notes).toContain('The robot has no part or group "Wheel".');
+    expect(structuredContent.notes).toContain('The assembly has no part or group "Wheel".');
     const nothing = yield* look({ only: ["Wheel"] });
     expect(nothing.isError).toBe(true);
-    expect(nothing.text).toContain('The robot has no part or group "Wheel". Nothing was drawn.');
+    expect(nothing.text).toContain('The assembly has no part or group "Wheel". Nothing was drawn.');
   }),
 );
 
@@ -655,7 +655,7 @@ live("R7.18 no name can pass for another line or field", () =>
     ]);
     // Nor when an agent gives it back.
     const { structuredContent } = yield* look({ hide: ["a\nb"] });
-    expect(structuredContent.notes).toContain('The robot has no part or group "a\\nb".');
+    expect(structuredContent.notes).toContain('The assembly has no part or group "a\\nb".');
   }),
 );
 
@@ -732,7 +732,9 @@ live("T1 T5 T6 places, moves and takes back, and shows each at its newest place"
       '"Tower brace"; id ID; origin at 138, 80, 352 mm, its X points to (0, 1, 0), its Y to (-1, 0, 0), its Z to (0, 0, 1)',
       '"Spare"; id ID; origin at 0, 0, 0 mm',
     ]);
-    expect(first.structuredContent.notes[0]).toContain("2 new parts are on the robot now, not in");
+    expect(first.structuredContent.notes[0]).toContain(
+      "2 new parts are in the assembly now, not in",
+    );
     const list = (yield* read()).structuredContent;
     expect(list.canPlace).toEqual(['"Tower brace"']);
     expect(list.placed.revision).toBe(revision);
@@ -989,7 +991,7 @@ live("says that what comes from the open part is older than the robot, and place
     } = { status, bodies: ["Tower brace"], partLag: "not-read" };
     const { place, read, look } = yield* connect(world);
     const brace = { action: "place", part: "Tower brace", at: [0, 0, 0] };
-    const OLDER = "The part you have open is OLDER THAN THE ROBOT";
+    const OLDER = "The part you have open is OLDER THAN THE ASSEMBLY";
     const refused = yield* place(0, brace);
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain(OLDER);
@@ -1025,8 +1027,8 @@ live("takes nothing from the open part when the robot is synced while that is re
       isSyncedMeanwhile: () => isSyncedMeanwhile,
     });
     const brace = { action: "place", part: "Tower brace", at: [0, 0, 0] };
-    expect((yield* place(0, brace)).text).toContain("The robot was synced just now.");
-    expect((yield* read()).text).toContain("The robot was synced just now.");
+    expect((yield* place(0, brace)).text).toContain("The assembly was synced just now.");
+    expect((yield* read()).text).toContain("The assembly was synced just now.");
     isSyncedMeanwhile = false;
     expect((yield* read()).structuredContent.placed.parts).toEqual([]);
     expect((yield* place(0, brace)).isError).toBe(false);
@@ -1042,7 +1044,7 @@ live("shows the old picture, and says so, while the robot is being read", () =>
     world.lag = "being-read";
     const { isError, structuredContent } = yield* look();
     expect(isError).toBe(false);
-    expect(structuredContent.notes[0]).toContain("The robot is OLDER THAN THE OPEN PART");
+    expect(structuredContent.notes[0]).toContain("The assembly is OLDER THAN THE OPEN PART");
   }),
 );
 
@@ -1056,7 +1058,7 @@ live("shows the old picture, and says so, when that begins only while the agent 
     isBeingRead = true;
     const { isError, structuredContent } = yield* passingTime(look(), "250 millis");
     expect(isError).toBe(false);
-    expect(structuredContent.notes[0]).toContain("The robot is OLDER THAN THE OPEN PART");
+    expect(structuredContent.notes[0]).toContain("The assembly is OLDER THAN THE OPEN PART");
     expect(structuredContent.notes[1]).toContain("could not be drawn anew in time");
     expect(yield* Clock.currentTimeMillis).toBeLessThan(55_000);
   }),
@@ -1082,7 +1084,7 @@ live("says so too when the robot fell behind while the agent waited for somethin
   Effect.gen(function* () {
     let isBehind = false;
     const { read, look } = yield* connect({ status, fellBehind: () => isBehind });
-    const OLDER = "The robot is OLDER THAN THE OPEN PART";
+    const OLDER = "The assembly is OLDER THAN THE OPEN PART";
     expect((yield* read()).text).not.toContain(OLDER);
     isBehind = true;
     expect((yield* read()).structuredContent.notes[0]).toContain(OLDER);
@@ -1267,7 +1269,7 @@ const draftIn = (
     historySince: 1,
   };
 };
-const LINK_NOTE = /empty Part Studio to the robot's document.*click Send.*together.*merges/;
+const LINK_NOTE = /empty Part Studio to the assembly's document.*click Send.*together.*merges/;
 
 for (const [title, draft, note] of [
   ["drawn from nothing", draftIn(null, false), LINK_NOTE],
@@ -1280,7 +1282,7 @@ for (const [title, draft, note] of [
   [
     "of another workspace of the robot's document",
     draftIn(DOCUMENT, true, id("8")),
-    /another workspace of the robot's document.*take them back, then open the part from the robot's/,
+    /another workspace of the assembly's document.*take them back, then open the part from the assembly's/,
   ],
   ["of the robot's document", draftIn(DOCUMENT, true), null],
   ["missing", undefined, /Only the user can send them.*No part has to be open/],
@@ -1594,7 +1596,9 @@ live("an answer without a list of mates never looks like a robot without mates",
       // The count of nothing was what agents took for the answer.
       expect([...summary, ...lines].join(" ")).not.toMatch(/\b0 (mates|bodies|groups)/);
     }
-    expect((yield* read()).structuredContent.mates[0]).toContain("never say that the robot has no");
+    expect((yield* read()).structuredContent.mates[0]).toContain(
+      "never say that the assembly has no",
+    );
   }),
 );
 
@@ -1714,7 +1718,7 @@ live("says why a part cannot hold a new one, and then changes nothing", () =>
     const pieces = [...held, ...more, hidden];
     const { place, read } = yield* connect({ status, pieces, mates, canHold: true });
     for (const [id, why] of [
-      ["wheel", "no part of the robot"],
+      ["wheel", "no part of the assembly"],
       ["arm", "a group of parts"],
       ["arm p1", "inside a group"],
       ["away", "not shown"],

@@ -94,7 +94,7 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
   const { revision, state } = study;
   if (input.revision !== revision || state === "stale" || state === "empty")
     return yield* invalid(
-      "No current drive study at this revision. Use cad_read_drive and inspect the robot again.",
+      "No current drive study at this revision. Use cad_read_drive and inspect the assembly again.",
     );
   const proposal = study.proposal ?? study.confirmed!;
   const byKey = new Map(proposal.groups.map((g) => [g.key, g]));
