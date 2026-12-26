@@ -66,6 +66,11 @@ export class CadPlacedSends extends Context.Service<
     readonly areAsTaken: (
       input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
     ) => Effect.Effect<boolean, CadLocalError>;
+    /** Runs `work` while they stay as in `areAsTaken`, or fails with `places-changed`. */
+    readonly whileAsTaken: <A, E>(
+      input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
+      work: Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E | CadLocalError>;
 
     /**
      * The draft's bodies as they are here, to find the ones that get a name. None when this computer has no
@@ -139,14 +144,14 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = Effect.fn(
-    "CadPlacedSends.areAsTaken",
-  )(function* ({ parts, ...onRobot }) {
-    const now = new Map(
-      (yield* placed.partsOn(onRobot)).map((part) => [part.placedId, part] as const),
-    );
+  const isStill = (parts: ReadonlyArray<CadPlacedPart>) => (list: CadPlacing["parts"]) => {
+    const now = new Map(list.map((part) => [part.placedId, part] as const));
     return parts.every(({ placedId, place }) => sameJson(now.get(placedId)?.place ?? null, place));
-  });
+  };
+  const areAsTaken: CadPlacedSends["Service"]["areAsTaken"] = ({ parts, ...onRobot }) =>
+    Effect.map(placed.partsOn(onRobot), isStill(parts));
+  const whileAsTaken: CadPlacedSends["Service"]["whileAsTaken"] = ({ parts, ...onRobot }, work) =>
+    placed.whileRight({ ...onRobot, isRight: isStill(parts) }, work);
 
   const bodiesOfDraft: CadPlacedSends["Service"]["draftBodies"] = (input) =>
     drawing.bodiesAt(input);
@@ -188,6 +193,7 @@ const make = Effect.gen(function* () {
     studioFor: assemblies.studioFor,
     whileAsSeen: placed.whileAsSeen,
     areAsTaken,
+    whileAsTaken,
     rename: placed.rename,
     draftBodies: bodiesOfDraft,
     bodiesIn,

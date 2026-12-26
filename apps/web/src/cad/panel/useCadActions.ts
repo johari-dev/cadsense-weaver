@@ -29,6 +29,7 @@ export type CadAction =
   | "sync"
   | "apply"
   | "merge"
+  | "stop"
   | "check"
   | "discard";
 
@@ -59,6 +60,9 @@ interface ActionState {
   } | null;
 }
 
+/** Whether a click on Send is the yes to the merge too, or only to a check on a temporary branch. */
+export type SendWay = "merge" | "check";
+
 /**
  * Call these from a click and nowhere else. Each answers with its result, which a
  * lost connection leaves unknown. A failure is forgotten once `situation` is another than at the click. A failed discard stays while there
@@ -85,12 +89,14 @@ export function useCadActions(
   const merge = useAtomCommand(cadEnvironment.merge, quiet);
   const checkMerge = useAtomCommand(cadEnvironment.checkMerge, quiet);
   const discard = useAtomCommand(cadEnvironment.discard, quiet);
+  const stopSend = useAtomCommand(cadEnvironment.stopSend, quiet);
 
-  const inputOf = (revision: number, placing?: SeenPlacing) => ({
+  const inputOf = (way: SendWay, revision: number, placing?: SeenPlacing) => ({
     environmentId,
     input: {
       threadId,
       revision,
+      ...(way === "merge" && { mergesWhenClean: true }),
       ...(placing && { placing: { on: placing.on, revision: placing.revision } }),
     },
   });
@@ -166,10 +172,12 @@ export function useCadActions(
     /** Only for a thread without a part, because it does not ask about losing one. */
     startPart: () => run("start", startPart({ environmentId, input: { threadId } })),
     /** Sends the draft at `revision` to an empty Part Studio, which it then belongs to. `placing` as in `apply`. */
-    sendTo: (url: string, revision: number, placing?: SeenPlacing) => {
+    sendTo: (way: SendWay, url: string, revision: number, placing?: SeenPlacing) => {
       const send = async () => {
         const linked = await setTarget({ environmentId, input: { threadId, revision, url } });
-        return linked._tag === "Failure" ? linked : apply(inputOf(linked.value.revision, placing));
+        return linked._tag === "Failure"
+          ? linked
+          : apply(inputOf(way, linked.value.revision, placing));
       };
       return run("send", send());
     },
@@ -187,13 +195,16 @@ export function useCadActions(
         (result) => discardRevision === undefined && wouldDropWork(result),
       ),
     /** With the new parts on the robot as they were on screen, if any. */
-    apply: (revision: number, placing?: SeenPlacing) =>
-      run("apply", apply(inputOf(revision, placing))),
+    apply: (way: SendWay, revision: number, placing?: SeenPlacing) =>
+      run("apply", apply(inputOf(way, revision, placing))),
+    /** Goes on with a send that was cut off. The yes to a merge from before that does not hold any more. */
+    resume: (revision: number, placing?: SeenPlacing) =>
+      run("apply", apply(inputOf("check", revision, placing))),
     /**
      * Sends the new parts on the robot without an open part of its document. `closes` is the draft of an open
      * part of another one, which the user agreed to close.
      */
-    applyPlaces: ({ on, revision }: SeenPlacing, closes?: number) =>
+    applyPlaces: (way: SendWay, { on, revision }: SeenPlacing, closes?: number) =>
       run(
         "apply",
         apply({
@@ -201,6 +212,7 @@ export function useCadActions(
           input: {
             threadId,
             placing: { on, revision },
+            ...(way === "merge" && { mergesWhenClean: true }),
             ...(closes === undefined ? {} : { closes }),
           },
         }),
@@ -213,6 +225,9 @@ export function useCadActions(
     /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>
       run("check", checkMerge({ environmentId, input: { threadId, batchId } })),
+    /** Before its merge. Refused once that has begun. */
+    stopSend: (batchId: CadBatchId) =>
+      run("stop", stopSend({ environmentId, input: { threadId, batchId } })),
     /** Refused when the batch is no longer the one the user confirmed. */
     discard: ({ batchId, state, checkedBranch, branchWorkspaceId, replacedBranchIds }: CadBatch) =>
       run(

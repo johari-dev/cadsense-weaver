@@ -71,6 +71,11 @@ export class CadPlacedParts extends Context.Service<
       seen: SeenPlacing,
       work: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E | CadLocalError>;
+    /** Runs `work` while nobody can change what is on that assembly, if `isRight` says so of it. */
+    readonly whileRight: <A, E>(
+      input: PlacedOn & { readonly isRight: (parts: CadPlacing["parts"]) => boolean },
+      work: Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E | CadLocalError>;
     /** What is on one of the thread's assemblies, whichever is open now. */
     readonly partsOn: (input: PlacedOn) => Effect.Effect<CadPlacing["parts"], CadLocalError>;
     /**
@@ -287,6 +292,15 @@ const make = Effect.gen(function* () {
   const whileAsSeen: CadPlacedParts["Service"]["whileAsSeen"] = (seen, work) =>
     lock.withLock(seen.threadId, Effect.andThen(loadAsSeen(seen), work));
 
+  const whileRight: CadPlacedParts["Service"]["whileRight"] = ({ isRight, ...input }, work) =>
+    loadOn(input).pipe(
+      Effect.flatMap(({ saved }) =>
+        isRight(saved.parts) ? Effect.void : Effect.fail(refuse("places-changed")),
+      ),
+      Effect.andThen(work),
+      (effect) => lock.withLock(input.threadId, effect),
+    );
+
   const change = Effect.fn("CadPlacedParts.change")(
     function* (
       seen: SeenPlacing,
@@ -460,6 +474,7 @@ const make = Effect.gen(function* () {
     edit,
     step,
     whileAsSeen,
+    whileRight,
     partsOn,
     settle,
     rename,

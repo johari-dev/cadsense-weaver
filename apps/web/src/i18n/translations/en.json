@@ -2481,6 +2481,7 @@
   "cd5ecc149906cb2e": "Ready to merge",
   "f76849bae0544ee1": "Merging into your main workspace",
   "dfad555b47820975": "Merged, not checked yet",
+  "4fb84bbc758546a4": "In Onshape's main",
   "d60b6b409d88cae5": "Merged",
   "51a09c6115f261a1": ["Merged, but ", ["name"], " broke"],
   "e008b7edc93ed7e8": "Merged, but some features broke",
@@ -2515,6 +2516,24 @@
   "77e61803c4ce2d69": "Edits made on the temporary branch in Onshape are deleted with it.",
   "24894c6827082fb9": "Delete branch",
   "2fbd421139ce3c29": "Go back",
+  "39c8520a75f6e780": "Somebody changed this document since your last sync, and nobody could compare the shape. Look at the model. If it is right, send it.",
+  "781afd93a7a6878e": [
+    "Somebody changed ",
+    ["names"],
+    " in this Part Studio since your last sync. The model shows both together. If it is right, send it."
+  ],
+  "998b12ef8f4ac4e3": "This waits for you because somebody was in this document since your last sync and may have named the same part.",
+  "93cd8756106eee02": "This waits for you because an assembly may lose a part.",
+  "9eb2967f4680b7f4": "This waits for you because a feature has a problem.",
+  "ec96c7aa19db0e94": "This waits for you because something else on the robot changed.",
+  "88b830a73c704a40": "This waits for you because a new part may look different in Onshape.",
+  "f184884dca4a9698": "This waits for you because a name or a color found no part.",
+  "8a73d062c30c28bd": "This waits for you because it also changes other tabs, which Weaver does not show.",
+  "5741fa0c068c10ab": "This waits for you because somebody else may have worked on the temporary branch.",
+  "90ace12df0126b96": "This waits for you because nobody knows what became of an earlier merge.",
+  "a44f8200ea6f8dfd": "This waits for you because others keep changing the document while Weaver checks.",
+  "7c19e71f8069f8b2": "This waits for you because the new parts were moved after your click.",
+  "c2df9503b9c24435": "This waits for you because Weaver could not finish it by itself.",
   "165278edef959fdd": "Onshape built another shape than the preview.",
   "48d8e14612b787f8": "Look at the differences with cad_check, find out why, and fix the draft.",
   "7f592dbf86d985e5": [
@@ -2594,6 +2613,7 @@
       }
     ]
   ],
+  "3058fe0a55a8d1c4": "Send and merge",
   "5bb2d5d1f7629d44": [
     "After merging, these features broke in Onshape's main workspace: ",
     ["names"],
@@ -2915,6 +2935,19 @@
   "3e6dabf84db3ba18": "Submit answers",
   "2e34de0062311a6e": "Submit answer",
   "3f3fb47cac945d51": "Stopping",
+  "9054f861ada4acbf": ["Sending, ", ["sent"], " of ", ["total"]],
+  "09a06c1aad2f09ef": "Sending to Onshape",
+  "2a10d75ff2e63d92": "Send to Onshape and merge",
+  "adbcb90b1ff997c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " feature has the same problem as before."],
+        "other": [["count"], " features have the same problems as before."]
+      }
+    ]
+  ],
   "e7bc4bcbd3a22324": "Stop generation",
   "5274e0fdc6fa45c5": "Stopping…",
   "54ecd49e45235577": "Interrupt",
@@ -4131,6 +4164,9 @@
   "6be0ba08a9c11595": "Every change is on the temporary branch, and trying again goes on from there.",
   "b17654c8ef0d2da0": "They cannot be merged from here.",
   "319f3e14499b8c5b": "The temporary branch in Onshape has them until you discard it.",
+  "0be6b2546df12f66": "Stop",
+  "2006b2e85991d03b": "Open in Onshape",
+  "82a976a5a4560d1e": "Onshape rebuilt everything without new errors. Nobody could compare its shape with the one here, so look at it once.",
   "ebdad1f4c4b54fc9": "You can discard these changes when this finishes.",
   "9f22ff07f313d901": "The same things changed in Onshape since you last synced.",
   "f6ec3e9a3cf1a591": "Go back to your draft, take these changes out, then send again.",
@@ -4179,9 +4215,9 @@
   "3e1ecb1efc3eab30": "Where should it go in Onshape?",
   "47b0de79ca805980": "This part is only on this computer.",
   "26911b31e7e63bce": "Where should it go in Onshape?",
-  "1d541a773de75fa1": "Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste it here. Your main workspace does not change until you merge.",
-  "c0ff62decee7c5a2": "To use the part on the robot, add an empty Part Studio to the robot's document in Onshape and paste its link here. Your main workspace does not change until you merge.",
-  "2b549e34842c0f6f": "Add an empty Part Studio to the robot's document in Onshape and paste its link here. Your part and the new parts on the robot go together. Your main workspace does not change until you merge.",
+  "c27edf9262fcbdc1": "Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste it here. If Onshape finds nothing wrong, the part goes into its main workspace.",
+  "d96c8ffbea545f8b": "To use the part on the robot, add an empty Part Studio to the robot's document in Onshape and paste its link here. If Onshape finds nothing wrong, the part goes into its main workspace.",
+  "d7e44a5bc14ffe7c": "Add an empty Part Studio to the robot's document in Onshape and paste its link here. Your part and the new parts on the robot go together. If Onshape finds nothing wrong, they go into its main workspace.",
   "ef346793fac22db1": "Before going back",
   "11c5d341050badf9": "Milestone name",
   "3accdf33d2f98e59": "Name this milestone",
@@ -4207,6 +4243,7 @@
   "2028f15e75068ed8": "Could not send.",
   "1649c97966fd5933": "Could not sync.",
   "ce0f9fc4dc271bdf": "Could not merge.",
+  "df81d501e6bbaeb4": "Could not stop.",
   "a5ead274d8d5e7cd": "Could not check the merge.",
   "1b943196d2ee29f8": "Could not delete the temporary branch.",
   "d78d65583d67ebf9": "This link does not open an Onshape Part Studio or assembly.",
@@ -4224,6 +4261,16 @@
   "eac3fdbd54f6745c": "Weaver is reading it from Onshape.",
   "1123f9a860b453e3": "Paste the link of a Part Studio or an assembly. Changes to a part stay here until you send them.",
   "4c889dc7c72a6eb9": "Onshape link",
+  "50db873df071e7a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Also sends ", ["count"], " new part on the robot."],
+        "other": ["Also sends ", ["count"], " new parts on the robot."]
+      }
+    ]
+  ],
   "cda3af470671b6cc": [
     [
       "count",
@@ -4278,13 +4325,13 @@
   "460f7efebeba46e8": "Some edits to the working files could not be read, so they are not in the draft. Fix them before you send.",
   "f528505b2ec9ed59": "You are signed out of Onshape.",
   "653405e4ed498d9f": "Send",
+  "b3b14823e76c27c2": "Check on a branch first",
   "8c1629ae36ada2af": "The model shows a milestone. Choose Now to send your draft.",
   "6257e1619f2da931": "The connection was lost, so Weaver does not know yet whether this was sent. If the sending does not appear here, send it again.",
   "10d206989e48a115": "This part is older than the robot. Sync to bring it up to date.",
   "85ba4f77abf56770": "This part is older than the robot. Finish this send, then sync.",
   "a4e9d446f2be169e": "Click one or two faces or edges. Curves are approximate.",
   "5e4bd493da5d7ffe": "The model does not show your changes yet.",
-  "d758ecc183cbac82": "This sends the part only. To include the new parts on the robot, send from the robot view.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Loading the model",
   "59943ef3d2b22064": "Loading the model. This is your last view of it.",
@@ -4359,11 +4406,11 @@
   "1f40c29145ca5402": "Opening",
   "5e40b66f7fcd5a6d": "Open part",
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
+  "efc2a6d700f1e004": ["Sync ", ["name"]],
   "b44688e6a17c9737": "To keep it on the robot, open it from the robot's own workspace and place it again.",
   "d1935a6dc01cf516": "To keep it on the robot, paste its link under “Add a bought part”.",
-  "f5249b8515931c8c": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
-  "87b633905aebaa42": "Your part's last changes are still open. Finish them beside the part first.",
-  "d51bd7d003017ff4": "Finish the last send first, then send these.",
+  "546fd5e2ecb98932": "This can go after the send above.",
+  "31657036f3235480": "Finish the last send first, then send this.",
   "3f316aebdcbb27c2": [
     [
       "count",
@@ -4405,6 +4452,7 @@
   "b819d267c8cdffcc": "Close section",
   "925dceca29b713ad": "Parts look hollow until the next change from Onshape.",
   "aabd3c397265cc8b": "Send to Onshape",
+  "86729bc15c0095cc": "More ways to send",
   "869ab53d4a74c824": "Choose an empty Part Studio first.",
   "03ac87dc8fd83f1c": [
     "Onshape has less material around ",
@@ -7900,6 +7948,7 @@
   "e5f25997aa2f70c4": "What you or an agent changed in it and did not merge is lost, and so is its history. To keep that, cancel and send it beside the part first.",
   "ad606abaa225a0f1": "Its undo and redo steps are lost.",
   "1d1423f4354e1006": "Close and send",
+  "c210878da8127b31": "If Onshape finds nothing wrong, the new parts go into your main workspace.",
   "2732556a7815630e": "Drop changes and send",
   "77f25281e8e28c98": "The robot is older than the open part. Sync to bring it up to date.",
   "a4245f5eb5270bca": "A cut through the part",

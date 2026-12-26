@@ -2658,6 +2658,7 @@
   "cd5ecc149906cb2e": "Gotowe do scalenia",
   "f76849bae0544ee1": "Scalanie z głównym obszarem roboczym",
   "dfad555b47820975": "Scalono, jeszcze nie sprawdzono",
+  "4fb84bbc758546a4": "W głównym obszarze Onshape",
   "d60b6b409d88cae5": "Scalono",
   "51a09c6115f261a1": ["Scalono, ale ", ["name"], " przestało działać"],
   "e008b7edc93ed7e8": "Scalono, ale niektóre operacje przestały działać",
@@ -2694,6 +2695,24 @@
   "77e61803c4ce2d69": "Zmiany wprowadzone na tymczasowej gałęzi w Onshape zostaną usunięte razem z nią.",
   "24894c6827082fb9": "Usuń gałąź",
   "2fbd421139ce3c29": "Wróć",
+  "39c8520a75f6e780": "Ktoś zmienił ten dokument od twojej ostatniej synchronizacji i nie udało się porównać kształtu. Obejrzyj model. Jeśli jest dobry, wyślij go.",
+  "781afd93a7a6878e": [
+    "Ktoś zmienił ",
+    ["names"],
+    " w tym Part Studio od twojej ostatniej synchronizacji. Model pokazuje obie zmiany razem. Jeśli jest dobry, wyślij go."
+  ],
+  "998b12ef8f4ac4e3": "To czeka na ciebie, bo ktoś był w tym dokumencie od twojej ostatniej synchronizacji i mógł nazwać tę samą część.",
+  "93cd8756106eee02": "To czeka na ciebie, bo złożenie może stracić część.",
+  "9eb2967f4680b7f4": "To czeka na ciebie, bo jedna z operacji ma problem.",
+  "ec96c7aa19db0e94": "To czeka na ciebie, bo na robocie zmieniło się coś jeszcze.",
+  "88b830a73c704a40": "To czeka na ciebie, bo nowa część może wyglądać inaczej w Onshape.",
+  "f184884dca4a9698": "To czeka na ciebie, bo nazwa lub kolor nie znalazły żadnej części.",
+  "8a73d062c30c28bd": "To czeka na ciebie, bo zmienia też inne karty, których Weaver nie pokazuje.",
+  "5741fa0c068c10ab": "To czeka na ciebie, bo ktoś inny mógł pracować na tymczasowej gałęzi.",
+  "90ace12df0126b96": "To czeka na ciebie, bo nie wiadomo, co stało się z wcześniejszym scaleniem.",
+  "a44f8200ea6f8dfd": "To czeka na ciebie, bo inni ciągle zmieniają dokument, gdy Weaver sprawdza.",
+  "7c19e71f8069f8b2": "To czeka na ciebie, bo nowe części zostały przesunięte po twoim kliknięciu.",
+  "c2df9503b9c24435": "To czeka na ciebie, bo Weaver nie mógł dokończyć tego samodzielnie.",
   "165278edef959fdd": "Onshape zbudował inny kształt niż podgląd.",
   "48d8e14612b787f8": "Obejrzyj różnice za pomocą cad_check, znajdź przyczynę i popraw wersję roboczą.",
   "7f592dbf86d985e5": [
@@ -2793,6 +2812,7 @@
       }
     ]
   ],
+  "3058fe0a55a8d1c4": "Wyślij i scal",
   "5bb2d5d1f7629d44": [
     "Po scaleniu te operacje przestały działać w głównym obszarze roboczym Onshape: ",
     ["names"],
@@ -3119,6 +3139,21 @@
   "3e6dabf84db3ba18": "Prześlij odpowiedzi",
   "2e34de0062311a6e": "Prześlij odpowiedź",
   "3f3fb47cac945d51": "Zatrzymywanie",
+  "9054f861ada4acbf": ["Wysyłanie, ", ["sent"], " z ", ["total"]],
+  "09a06c1aad2f09ef": "Wysyłanie do Onshape",
+  "2a10d75ff2e63d92": "Wyślij do Onshape i scal",
+  "adbcb90b1ff997c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " operacja ma ten sam problem co wcześniej."],
+        "few": [["count"], " operacje mają te same problemy co wcześniej."],
+        "many": [["count"], " operacji ma te same problemy co wcześniej."],
+        "other": [["count"], " operacji ma te same problemy co wcześniej."]
+      }
+    ]
+  ],
   "e7bc4bcbd3a22324": "Zatrzymaj generowanie",
   "5274e0fdc6fa45c5": "Zatrzymywanie…",
   "54ecd49e45235577": "Przerwij",
@@ -4430,6 +4465,9 @@
   "6be0ba08a9c11595": "Wszystkie zmiany są na tymczasowej gałęzi, a ponowna próba zacznie od tego miejsca.",
   "b17654c8ef0d2da0": "Nie można ich scalić stąd.",
   "319f3e14499b8c5b": "Tymczasowa gałąź w Onshape zachowa je, dopóki jej nie odrzucisz.",
+  "0be6b2546df12f66": "Zatrzymaj",
+  "2006b2e85991d03b": "Otwórz w Onshape",
+  "82a976a5a4560d1e": "Onshape przebudował wszystko bez nowych błędów. Nie udało się porównać jego kształtu z tym tutaj, więc obejrzyj go.",
   "ebdad1f4c4b54fc9": "Te zmiany można odrzucić po zakończeniu.",
   "9f22ff07f313d901": "Od ostatniej synchronizacji te same rzeczy zmieniły się w Onshape.",
   "f6ec3e9a3cf1a591": "Wróć do wersji roboczej, usuń z niej te zmiany i wyślij ponownie.",
@@ -4478,9 +4516,9 @@
   "3e1ecb1efc3eab30": "Gdzie ma trafić w Onshape?",
   "47b0de79ca805980": "Ta część jest tylko na tym komputerze.",
   "26911b31e7e63bce": "Gdzie ma trafić w Onshape?",
-  "1d541a773de75fa1": "Utwórz nowy dokument w Onshape. Skopiuj link do pustego Part Studio w tym dokumencie i wklej go tutaj. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
-  "c0ff62decee7c5a2": "Aby użyć części w robocie, dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
-  "2b549e34842c0f6f": "Dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Twoja część i nowe części na robocie zostaną wysłane razem. Główny obszar roboczy nie zmieni się, dopóki nie scalisz zmian.",
+  "c27edf9262fcbdc1": "Utwórz nowy dokument w Onshape. Skopiuj link do pustego Part Studio w tym dokumencie i wklej go tutaj. Jeśli Onshape nie znajdzie problemów, część trafi do jego głównego obszaru roboczego.",
+  "d96c8ffbea545f8b": "Aby użyć części w robocie, dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Jeśli Onshape nie znajdzie problemów, część trafi do jego głównego obszaru roboczego.",
+  "d7e44a5bc14ffe7c": "Dodaj puste Part Studio do dokumentu robota w Onshape i wklej tutaj link do niego. Twoja część i nowe części na robocie zostaną wysłane razem. Jeśli Onshape nie znajdzie problemów, trafią do jego głównego obszaru roboczego.",
   "ef346793fac22db1": "Przed powrotem",
   "11c5d341050badf9": "Nazwa kamienia milowego",
   "3accdf33d2f98e59": "Nazwij ten kamień milowy",
@@ -4506,6 +4544,7 @@
   "2028f15e75068ed8": "Nie udało się wysłać.",
   "1649c97966fd5933": "Nie udało się zsynchronizować.",
   "ce0f9fc4dc271bdf": "Nie udało się scalić.",
+  "df81d501e6bbaeb4": "Nie udało się zatrzymać.",
   "a5ead274d8d5e7cd": "Nie udało się sprawdzić scalenia.",
   "1b943196d2ee29f8": "Nie udało się usunąć tymczasowej gałęzi.",
   "d78d65583d67ebf9": "Ten link nie otwiera ani Part Studio, ani złożenia Onshape.",
@@ -4523,6 +4562,18 @@
   "eac3fdbd54f6745c": "Weaver odczytuje je z Onshape.",
   "1123f9a860b453e3": "Wklej link do Part Studio lub złożenia. Zmiany w części pozostają tutaj, dopóki ich nie wyślesz.",
   "4c889dc7c72a6eb9": "Link Onshape",
+  "50db873df071e7a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wysyła też ", ["count"], " nową część na robocie."],
+        "few": ["Wysyła też ", ["count"], " nowe części na robocie."],
+        "many": ["Wysyła też ", ["count"], " nowych części na robocie."],
+        "other": ["Wysyła też ", ["count"], " nowej części na robocie."]
+      }
+    ]
+  ],
   "cda3af470671b6cc": [
     [
       "count",
@@ -4575,13 +4626,13 @@
   "460f7efebeba46e8": "Nie udało się odczytać niektórych zmian w plikach roboczych, więc nie ma ich w wersji roboczej. Popraw je przed wysłaniem.",
   "f528505b2ec9ed59": "Nie jesteś zalogowany(-a) do Onshape.",
   "653405e4ed498d9f": "Wyślij",
+  "b3b14823e76c27c2": "Najpierw sprawdź na gałęzi",
   "8c1629ae36ada2af": "Model pokazuje kamień milowy. Wybierz „Teraz”, aby wysłać szkic.",
   "6257e1619f2da931": "Połączenie zostało przerwane, więc Weaver jeszcze nie wie, czy to wysłano. Jeśli wysyłanie nie pojawi się tutaj, wyślij ponownie.",
   "10d206989e48a115": "Ta część jest starsza niż robot. Zsynchronizuj, aby ją zaktualizować.",
   "85ba4f77abf56770": "Ta część jest starsza niż robot. Dokończ to wysyłanie, a potem zsynchronizuj.",
   "a4e9d446f2be169e": "Kliknij jedną lub dwie ściany albo krawędzie. Krzywe są przybliżone.",
   "5e4bd493da5d7ffe": "Model nie pokazuje jeszcze Twoich zmian.",
-  "d758ecc183cbac82": "Zostanie wysłana tylko ta część. Aby uwzględnić nowe części robota, wyślij zmiany z widoku robota.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Ładowanie modelu",
   "59943ef3d2b22064": "Ładowanie modelu. To jego ostatni widok.",
@@ -4662,11 +4713,11 @@
   "1f40c29145ca5402": "Otwieranie",
   "5e40b66f7fcd5a6d": "Otwórz część",
   "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
+  "efc2a6d700f1e004": ["Synchronizuj ", ["name"]],
   "b44688e6a17c9737": "Aby została na robocie, otwórz ją z obszaru roboczego robota i umieść ponownie.",
   "d1935a6dc01cf516": "Aby została na robocie, wklej jej link w polu „Dodaj kupioną część”.",
-  "f5249b8515931c8c": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
-  "87b633905aebaa42": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
-  "d51bd7d003017ff4": "Najpierw dokończ ostatnie wysłanie, a potem wyślij te części.",
+  "546fd5e2ecb98932": "To można wysłać po wysłaniu powyżej.",
+  "31657036f3235480": "Najpierw dokończ ostatnie wysłanie, a potem wyślij to.",
   "3f316aebdcbb27c2": [
     [
       "count",
@@ -4722,6 +4773,7 @@
   "b819d267c8cdffcc": "Zamknij przekrój",
   "925dceca29b713ad": "Części wyglądają na puste do następnej zmiany z Onshape.",
   "aabd3c397265cc8b": "Wyślij do Onshape",
+  "86729bc15c0095cc": "Więcej sposobów wysyłania",
   "869ab53d4a74c824": "Najpierw wybierz puste Part Studio.",
   "03ac87dc8fd83f1c": ["Onshape ma mniej materiału wokół ", ["at"], ", w obszarze ", ["size"], "."],
   "f6c197f7f1b25bdc": [
@@ -8430,6 +8482,7 @@
   "e5f25997aa2f70c4": "To, co Ty lub agent w nim zmieniliście i nie scaliliście, przepadnie razem z historią. Aby to zachować, anuluj i najpierw wyślij to przy części.",
   "ad606abaa225a0f1": "Jej kroki cofania i ponawiania przepadną.",
   "1d1423f4354e1006": "Zamknij i wyślij",
+  "c210878da8127b31": "Jeśli Onshape nie znajdzie problemów, nowe części trafią do głównego obszaru roboczego.",
   "2732556a7815630e": "Odrzuć zmiany i wyślij",
   "77f25281e8e28c98": "Robot jest starszy niż otwarta część. Zsynchronizuj, aby go zaktualizować.",
   "a4245f5eb5270bca": "Przekrój przez część",

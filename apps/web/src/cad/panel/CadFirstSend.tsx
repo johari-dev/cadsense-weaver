@@ -14,7 +14,7 @@ import type { InUse } from "./followAgent";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { cadPanelSlots } from "./slots";
-import { useCadActions } from "./useCadActions";
+import { type SendWay, useCadActions } from "./useCadActions";
 
 /** The new parts on the open robot, which go with the part that is sent. */
 interface PlacesToSend {
@@ -110,14 +110,14 @@ export function CadFirstSend(props: {
     );
   }
 
-  const send = async () => {
+  const send = async (way: SendWay) => {
     if (draft === null) return;
     setUnsure(false);
     const hasPlaces = places !== null && places.count > 0;
     const placing = hasPlaces ? await places.asSeen() : null;
     if (hasPlaces && placing === null) return;
     // The place can be saved and the sending refused. Then the form stays, and says why.
-    const result = await actions.sendTo(url.trim(), draft.revision, placing ?? undefined);
+    const result = await actions.sendTo(way, url.trim(), draft.revision, placing ?? undefined);
     if (result._tag === "Success") onClose();
     else setUnsure(isAtomCommandOutcomeUnknown(result));
   };
@@ -137,18 +137,19 @@ export function CadFirstSend(props: {
           {places === null ? (
             <T>
               Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste
-              it here. Your main workspace does not change until you merge.
+              it here. If Onshape finds nothing wrong, the part goes into its main workspace.
             </T>
           ) : places.count === 0 ? (
             <T>
               To use the part on the robot, add an empty Part Studio to the robot's document in
-              Onshape and paste its link here. Your main workspace does not change until you merge.
+              Onshape and paste its link here. If Onshape finds nothing wrong, the part goes into
+              its main workspace.
             </T>
           ) : (
             <T>
               Add an empty Part Studio to the robot's document in Onshape and paste its link here.
-              Your part and the new parts on the robot go together. Your main workspace does not
-              change until you merge.
+              Your part and the new parts on the robot go together. If Onshape finds nothing wrong,
+              they go into its main workspace.
             </T>
           )}
         </p>
@@ -165,7 +166,7 @@ export function CadFirstSend(props: {
           className="flex gap-1.5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (canSend) void send();
+            if (canSend) void send("merge");
           }}
         >
           <CadLinkField
@@ -176,7 +177,12 @@ export function CadFirstSend(props: {
             label={gt`Onshape Part Studio link`}
             placeholder={gt`Paste an Onshape Part Studio link`}
           />
-          <CadSendButton type="submit" disabled={!canSend} onPointerDown={places?.onPress} />
+          <CadSendButton
+            type="submit"
+            disabled={!canSend}
+            onPointerDown={places?.onPress}
+            onCheckFirst={() => void send("check")}
+          />
         </form>
       )}
       {showsMilestone ? (

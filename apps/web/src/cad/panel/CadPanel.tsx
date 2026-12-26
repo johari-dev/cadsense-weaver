@@ -9,6 +9,7 @@ import {
   type CadMilestone,
   type CadMilestoneId,
   type CadModelSource,
+  type CadPlacing,
   type CadRequestState,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -88,7 +89,7 @@ import {
   type CadShapeFacts,
 } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import { type CadActions, useCadActions } from "./useCadActions";
+import { type CadActions, type SendWay, useCadActions } from "./useCadActions";
 
 interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
@@ -497,7 +498,9 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
             onMerging={setMerging}
-            newOnRobot={assembly !== null && canSendWith(copy, assembly) ? newOnRobot : 0}
+            newOnRobot={
+              assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
+            }
             robot={pieces?.assembly ?? null}
             link={link}
             leavesCopies={leavesCopies}
@@ -750,8 +753,8 @@ function OpenedPartStudio(props: {
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly onMerging: (isMerging: boolean) => void;
-  /** New parts on the thread's robot, which are not sent from here. */
-  readonly newOnRobot: number;
+  /** The new parts on the robot, to send with this part. Null without any that can go together with it. */
+  readonly newOnRobot: CadPlacing | null;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
   /** While the user is choosing a place, nothing may go to the one saved before. */
@@ -1108,7 +1111,7 @@ function OpenedPartStudio(props: {
               onAskForLink={() => props.link.ask()}
               unreadableEdits={unreadableEdits}
               actions={actions}
-              newOnRobot={props.newOnRobot}
+              placing={props.newOnRobot}
               ownParts={props.lastRebuild?.ownParts}
               onRename={async (part, name) => {
                 const partLooks = renamed(draft, part, name);
@@ -1173,15 +1176,17 @@ function DraftControls(props: {
   readonly onAskForLink: () => void;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
-  readonly newOnRobot: number;
+  /** The new parts on the robot, which go together with the changes. Null without any that can. */
+  readonly placing: CadPlacing | null;
   readonly ownParts: OwnParts | undefined;
   readonly onRename: RenamePart;
   readonly onLostName: (problem: string) => void;
 }) {
-  const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
+  const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, placing } = props;
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const partsNote = useId();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const focusList = useRef(false);
   const count = changeCount(draft);
@@ -1197,11 +1202,38 @@ function DraftControls(props: {
       onAsk={props.onAskBeforeSync}
     />
   );
+  const parts = placing?.parts.length ?? 0;
+  const sendBy = (way: SendWay) =>
+    void actions.apply(way, draft.revision, placing === null ? undefined : placing);
+  const send =
+    !canSend || !props.canApply || count + parts === 0 ? null : (
+      <CadSendButton
+        aria-describedby={parts === 0 ? undefined : partsNote}
+        disabled={syncing || unreadableEdits || actions.pending !== null}
+        onClick={() => sendBy("merge")}
+        onCheckFirst={() => sendBy("check")}
+      />
+    );
+  const partsToo =
+    send === null || parts === 0 ? null : (
+      <p id={partsNote} className={CAD_NOTE_CLASS}>
+        {gt`${plural(
+          { count: parts },
+          {
+            one: part`Also sends ${{ count: parts }} new part on the robot.`,
+            other: part`Also sends ${{ count: parts }} new parts on the robot.`,
+          },
+        )}`}
+      </p>
+    );
   const controls = (
     <InModelHeader at="end">
       <div className={cn("flex items-center gap-1", props.hidden && "invisible")}>
         {count === 0 ? (
-          sync
+          <>
+            {sync}
+            {send}
+          </>
         ) : (
           <>
             <HeaderButton
@@ -1221,29 +1253,23 @@ function DraftControls(props: {
               <span>{count}</span>
               <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
             </HeaderButton>
-            {!canSend || !props.canApply ? null : (
-              <CadSendButton
-                disabled={syncing || unreadableEdits || actions.pending !== null}
-                onClick={() => void actions.apply(draft.revision)}
-              />
-            )}
+            {send}
           </>
         )}
       </div>
     </InModelHeader>
   );
-  if (count === 0) return sync === null ? null : controls;
+  if (count === 0)
+    return sync === null ? null : (
+      <>
+        {controls}
+        {partsToo}
+      </>
+    );
   return (
     <>
       {controls}
-      {newOnRobot === 0 ? null : (
-        <p className={CAD_NOTE_CLASS}>
-          <T>
-            This sends the part only. To include the new parts on the robot, send from the robot
-            view.
-          </T>
-        </p>
-      )}
+      {partsToo}
       {open ? (
         <div
           id={listId}

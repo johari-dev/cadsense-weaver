@@ -408,7 +408,7 @@ it.each([
   await expect.element(plateDepth).toHaveValue("0.25 in");
   await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
   await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-size-${label}.png` });
-  await button("Send to Onshape").click();
+  await button("Send to Onshape and merge").click();
   await expect
     .poll(() => app.cad.calls)
     .toMatchObject([{ method: "apply", input: { revision: revision + 1 } }]);
@@ -457,7 +457,7 @@ it.each([
     const card = page.getByRole("region", { name: "Features and variables" });
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-card-${label}.png` });
     app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
-    await button("Send to Onshape").click(REACH);
+    await button("Send to Onshape and merge").click(REACH);
     const failed = page.getByText(/^Could not send\./);
     await vi.waitFor(() => expect(isOnTop(failed)).toBe(true));
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-card-failed-${label}.png` });

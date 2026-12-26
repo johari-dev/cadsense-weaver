@@ -228,6 +228,7 @@ const connect = Effect.fn("connect")(function* (
             apply: () => Effect.die("Looking applies nothing."),
             merge: () => Effect.die("Looking merges nothing."),
             checkMerge: () => Effect.die("Looking asks Onshape nothing."),
+            stopSend: () => Effect.die("Looking asks Onshape nothing."),
             discard: () => Effect.die("Looking discards nothing."),
           }),
           Layer.succeed(CadPictures.CadPictures)({
