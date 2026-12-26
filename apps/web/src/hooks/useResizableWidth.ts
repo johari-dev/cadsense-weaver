@@ -6,7 +6,9 @@ import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
 // Null while no width is saved, so an unsaved width survives a responsive default changing.
-const StoredWidthSchema = Schema.NullOr(Schema.Finite);
+const StoredWidthSchema = Schema.NullOr(
+  Schema.Union([Schema.Finite, Schema.Struct({ width: Schema.Finite })]),
+);
 
 /** The host must size itself from this custom property. */
 export const RESIZABLE_WIDTH_PROPERTY = "--resizable-width";
@@ -14,6 +16,8 @@ export const RESIZABLE_WIDTH_PROPERTY = "--resizable-width";
 export interface UseResizableWidthOptions {
   readonly storageKey: string;
   readonly defaultWidth: number;
+  /** An unmarked width to treat as the old default. */
+  readonly legacyDefaultWidth?: number;
   readonly minWidth: number;
   readonly maxWidth: number;
   readonly edge: "left" | "right";
@@ -21,6 +25,7 @@ export interface UseResizableWidthOptions {
 
 export interface ResizableWidthHandlers {
   readonly ref: (node: HTMLElement | null) => (() => void) | undefined;
+  readonly onDoubleClick?: () => void;
   readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -32,6 +37,7 @@ export interface ResizableWidthHandlers {
 export function useResizableWidth(options: UseResizableWidthOptions): {
   readonly width: number;
   readonly setWidth: (width: number) => void;
+  readonly resetWidth: () => void;
   readonly handlers: ResizableWidthHandlers;
 } {
   const { storageKey, defaultWidth, minWidth, maxWidth, edge } = options;
@@ -43,17 +49,26 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
 
   // Panels that share a key follow each other's drags, in this tab and in others.
   const [storedWidth] = useLocalStorage(storageKey, null, StoredWidthSchema);
-  const clampedWidth = clamp(storedWidth ?? defaultWidth);
+  const chosenWidth =
+    typeof storedWidth === "number"
+      ? storedWidth === options.legacyDefaultWidth
+        ? null
+        : storedWidth
+      : storedWidth?.width;
+  const clampedWidth = clamp(chosenWidth ?? defaultWidth);
   const restoreWidth = useStableCallback((host: HTMLElement | null) => {
     host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${clampedWidth}px`);
   });
   const currentStorageKey = useStableCallback(() => storageKey);
 
-  const commitWidth = (nextStorageKey: string, nextWidth: number) =>
+  const commitWidth = (nextStorageKey: string, nextWidth: number | null) => {
+    // Distinguish a new drag to the old default from the old default itself.
+    const value = nextWidth === options.legacyDefaultWidth ? { width: nextWidth } : nextWidth;
     // A width storage rejects still applies for this session.
-    writeLocalStorageValue(nextStorageKey, nextWidth, null, StoredWidthSchema, {
+    writeLocalStorageValue(nextStorageKey, value, null, StoredWidthSchema, {
       keepRejected: true,
     });
+  };
 
   const drag = useResizeDrag<HTMLElement>((event) => {
     const host = event.currentTarget.parentElement;
@@ -91,6 +106,7 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   return {
     width: clampedWidth,
     setWidth: (value) => commitWidth(storageKey, clamp(value)),
+    resetWidth: () => commitWidth(storageKey, null),
     handlers: {
       ref: drag.ref,
       onPointerDown: drag.onPointerDown,
