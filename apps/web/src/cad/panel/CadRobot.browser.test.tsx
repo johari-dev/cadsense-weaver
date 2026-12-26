@@ -1362,10 +1362,11 @@ it.each([
   app.cad.holdDrafts(arrives.promise);
   await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
   await button(says).click();
-  await expect.element(dialog).toBeVisible();
   expect(app.cad.draft()?.revision).toBe(492);
   arrives.resolve();
-  await expect.element(dialog.getByText(/newer/i).first()).toBeVisible();
+  await expect
+    .element(dialog.getByText(/^The draft changed after this check\. Merging leaves/))
+    .toBeVisible();
   expect(sent(app, "merge")).toEqual([]);
 });
 
@@ -1381,17 +1382,22 @@ it("E9 keeps the sizes locked while a merge is asked for, whichever view is open
   await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
   const radius = page.getByRole("textbox", { name: /^Bore lead-in/ });
   await expect.element(radius).toBeVisible();
-  app.cad.loseAnswers(true);
+  const answer = Promise.withResolvers<void>();
+  app.cad.holdMerges(answer.promise);
   await button("Merge 3 changes").click();
   await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
   await expect.element(radius).not.toBeInTheDocument();
   // The batch does not say so yet.
   await act(() => app.cad.set({ batch }));
   await button("Back to Bracket").click();
-  await button(/^6 features/).click();
-  await button(/^Bore lead-in/).click();
-  await expect.element(page.getByText("0.020 in").first()).toBeVisible();
+  await button("6 features").click();
+  const row = sizesCard.getByRole("button", { name: /^Bore lead-in/ });
+  await row.click();
+  await expect.element(sizesCard.getByText("0.020 in").first()).toBeVisible();
   await expect.element(radius).not.toBeInTheDocument();
+  app.cad.refuse(new CadRequestError({ reason: "batch-changed" }));
+  answer.resolve();
+  await expect.element(radius).toBeVisible();
 });
 
 it("E5 says when the draft of a part cannot be read, and reads it on a click", async () => {
@@ -1399,9 +1405,11 @@ it("E5 says when the draft of a part cannot be read, and reads it on a click", a
   await app.click("arm p1");
   await vi.waitFor(() => expect(imports(app)).toHaveLength(1));
   {
-    using _broken = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.die(new Error("disk")));
+    using _broken = answerRpc(CAD_WS_METHODS.readDraft, () =>
+      Effect.fail(new CadRequestError({ reason: "storage-failed" })),
+    );
     await act(() => app.cad.set({ draft: partOf("4", 498, []) }));
-    await expect.element(page.getByRole("alert")).toMatchTextContent(/Something went wrong/);
+    await expect.element(page.getByRole("alert").getByText(/on this computer/)).toBeVisible();
   }
   await button("Try again").click();
   await expect.element(sizesCard).toBeVisible();

@@ -386,6 +386,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let placingAnswers = Promise.resolve();
   let draftAnswers = Promise.resolve();
   let importAnswers = Promise.resolve();
+  let mergeAnswers = Promise.resolve();
   const importsLeft: Array<string> = [];
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
@@ -795,7 +796,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       ),
     ),
     answerRpc(CAD_WS_METHODS.merge, (input: CadMergeInput) =>
-      work({ method: "merge", input }, currentBatch),
+      Effect.andThen(
+        Effect.promise(() => mergeAnswers),
+        work({ method: "merge", input }, currentBatch),
+      ),
     ),
     answerRpc(CAD_WS_METHODS.checkMerge, (input: CadBatchInput) =>
       work({ method: "checkMerge", input }, currentBatch),
@@ -846,6 +850,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     placingEdits: () => placingEdits,
     /** Edits of the placed parts get their answers only once `until` is over. */
     /** The draft is on its way for so long, while the rest is there. */
+    /** Merges are on their way for so long. */
+    holdMerges: (until: Promise<void>) => {
+      mergeAnswers = until;
+    },
     /** Parts are on their way for so long. */
     holdImports: (until: Promise<void>) => {
       importAnswers = until;
