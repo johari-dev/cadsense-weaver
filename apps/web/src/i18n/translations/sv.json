@@ -2943,6 +2943,7 @@
       }
     ]
   ],
+  "7510dc5e4c8ddc99": "Skickas när CAD:en är öppen",
   "1f7eedafdb6423d7": "Skickar meddelande",
   "25c5ce0cd564a6eb": [["option"], " på"],
   "e124560813bfaf77": [["option"], " av"],
@@ -4823,6 +4824,7 @@
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "7706c6c8066799f4": "Den här delen finns bara på den här datorn. Den finns inte i Onshape än.",
   "71044d3530edb4e1": "Den här delen hör redan till en Part Studio i Onshape.",
+  "0a887117e35c2fd9": "Den här chatten har redan en CAD, som är kvar. Länken öppnades inte.",
   "618565bc477744cc": "Utkastet har ändringar som skulle gå förlorade.",
   "e8abd55ae337cb96": "Utkastet ändrades alldeles nyss. Granska ändringarna och försök igen.",
   "197c19b16bd8486d": "Den här ändringen gäller en funktion som inte längre finns i utkastet.",
@@ -7820,6 +7822,12 @@
   "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd",
   "1774ab1bf4f8947d": "Delad panelbredd",
   "9d55c447b94c16b5": "Modellverktyg",
+  "127a1409cd27494f": "Länken öppnas bredvid den här chatten",
+  "0668e57f3fdc0c10": "En Onshape-länk",
+  "9f99b24cca0f3059": "Dölj detta. Länken är kvar.",
+  "4a48bee4cdb7a769": "Behåll som text",
+  "2d0a65a3a914e82f": "Öppna bredvid den här chatten",
+  "2c9b54aa2eb84af9": "Öppna i ett nytt projekt",
   "962ebe2c3cf5aa8c": ["Skapad av ", ["name"], ", som utkastet tar bort"],
   "7ac83c5d3de4625e": [["names"], " och ", ["count"], " till"],
   "54cc409f4767ddae": ["Ta bort ", ["name"], "?"],

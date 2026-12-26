@@ -14,6 +14,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -40,6 +41,7 @@ import { useQuietThreadShellSelector } from "../../state/entities";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { endLink, type OpeningLink, stopLink, takeLink, useOpeningLink } from "../chatLinks";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
@@ -660,7 +662,43 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
   };
   const gt = useGT();
   const messages = useMessages();
-  const newPart = <NewPart actions={actions} syncing={props.syncing} onStart={stopGoingOn} />;
+  const fromChat = useOpeningLink(props.threadRef);
+  /** Pasted into the chat, and not begun with yet. */
+  const waiting = fromChat?.stop === null ? fromChat : null;
+  const isBusy = props.syncing || actions.pending !== null;
+  // Into the field, so that whatever is said about it is said of what stands there.
+  if (waiting !== null && !isBusy && url !== waiting.url) setUrl(waiting.url);
+  const isDue = session.data?._tag === "signed-in" && !isBusy && url === waiting?.url;
+  // Goes on when this form is gone, because an assembly that loads is on screen already.
+  const openFromChat = async (link: OpeningLink) => {
+    if (!takeLink(props.threadRef, link, actions.stopOpening)) return;
+    const result = await actions.open(link.url, true);
+    const isStopped = isAtomCommandInterrupted(result);
+    endLink(
+      props.threadRef,
+      link,
+      result._tag === "Success" ? "open" : isStopped ? "stopped" : "failed",
+    );
+  };
+  const onFromChat = useEffectEvent((link: OpeningLink, opens: boolean) => {
+    // It is the last thing the user has asked for.
+    stopGoingOn();
+    if (opens) void openFromChat(link);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the link comes from the message box, outside this tree, and goes on once somebody has signed in
+  useEffect(() => {
+    if (waiting !== null) onFromChat(waiting, isDue);
+  }, [isDue, waiting]);
+  const newPart = (
+    <NewPart
+      actions={actions}
+      syncing={props.syncing}
+      onStart={() => {
+        stopGoingOn();
+        stopLink(props.threadRef);
+      }}
+    />
+  );
   if (session.data === null) {
     return session.error === null ? (
       <Centered title={gt`Loading`} />
@@ -679,8 +717,14 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
     case "signed-out":
       return (
         <Centered
-          title={gt`Sign in to open a Part Studio`}
-          text={gt`You sign in on Onshape's own page, in a separate browser profile that agents cannot open.`}
+          title={
+            waiting === null ? gt`Sign in to open a Part Studio` : gt`Sign in to Onshape to open it`
+          }
+          text={
+            waiting === null
+              ? gt`You sign in on Onshape's own page, in a separate browser profile that agents cannot open.`
+              : gt`On Onshape's own page. Agents cannot get into that window. Then it goes on by itself.`
+          }
         >
           <SignInButton />
           {newPart}
@@ -760,7 +804,15 @@ function ImportForm(props: {
       </form>
       <ActionFailure id={errorId} actions={actions} onSwitchAccount={props.onSwitchAccount} />
       {actions.pending === "import" ? (
-        <Button size="xs" variant="outline" onClick={actions.stopOpening}>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => {
+            // Also when it has just come: nothing that waits for it may go on after this.
+            stopLink(props.threadRef);
+            actions.stopOpening();
+          }}
+        >
           <T>Cancel</T>
         </Button>
       ) : null}

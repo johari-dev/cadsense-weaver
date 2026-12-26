@@ -17,6 +17,7 @@ import { isPreviewFocused } from "../../lib/previewFocus";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { resolveCompatibleRuntimeMode } from "./runtimeModeConfig";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { useChatLink } from "~/cad/useChatLink";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
@@ -425,6 +426,8 @@ export interface ChatComposerProps {
   sendDisabledReason: string | null;
   canSteer: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
+  /** What an Onshape link in the message can do in this chat. */
+  opensLinksIn: "empty" | "started" | null;
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
@@ -2623,7 +2626,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
-  const bannerItems = [...props.bannerItems, ...replyBannerItems];
+  const chatLink = useChatLink({
+    chat: props.opensLinksIn,
+    threadRef: routeThreadRef,
+    prompt,
+  });
+  const bannerItems = [
+    ...props.bannerItems,
+    ...replyBannerItems,
+    ...(chatLink.banner === null ? [] : [chatLink.banner]),
+  ];
   const shelfItems = hasBlockingComposerTopDrawer
     ? bannerItems.filter(
         (item) =>
@@ -3140,7 +3152,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         void addComposerAttachments(imagesBesideText);
       }
     }
-    return handledKeys ? { handled: true } : { handled: false, paste };
+    if (handledKeys) return { handled: true };
+    if (!bypassAutoAttachment) chatLink.onPaste(plainText);
+    return { handled: false, paste };
   };
   const routeComposerPasteStable = useStableCallback(routeComposerPaste);
 

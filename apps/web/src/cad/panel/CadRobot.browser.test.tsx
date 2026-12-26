@@ -746,14 +746,20 @@ it("R5.8 one field opens the link of an assembly or of a Part Studio", async () 
   const input = { threadId: thread.id };
   await vi.waitFor(() =>
     expect(app.cad.calls).toEqual([
-      { method: "openAssembly", input: { ...input, url: "https://cad.onshape.com/robot" } },
+      {
+        method: "openAssembly",
+        input: { ...input, url: "https://cad.onshape.com/robot", onlyIfEmpty: true },
+      },
     ]),
   );
   await link.fill("https://cad.onshape.com/part");
   await button("Open").click();
   await vi.waitFor(() =>
     expect(app.cad.calls.slice(1)).toEqual([
-      { method: "import", input: { ...input, url: "https://cad.onshape.com/part" } },
+      {
+        method: "import",
+        input: { ...input, url: "https://cad.onshape.com/part", onlyIfEmpty: true },
+      },
     ]),
   );
   app.cad.refuse(new CadRequestError({ reason: "not-a-part-studio" }));

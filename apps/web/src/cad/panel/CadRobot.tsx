@@ -20,6 +20,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
+import { stopLink } from "../chatLinks";
 import { usePanelKeys } from "../panelKeys";
 import {
   CAMERA_MOVED_BY_USER,
@@ -804,7 +805,11 @@ function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions
         size="xs"
         variant="outline"
         disabled={actions.pending !== null}
-        onClick={() => void actions.cancelAssembly(status)}
+        onClick={() => {
+          // Also when it has just come: no message that waits for it may go after this.
+          stopLink(actions.threadRef);
+          void actions.cancelAssembly(status);
+        }}
       >
         <T>Cancel</T>
       </Button>
