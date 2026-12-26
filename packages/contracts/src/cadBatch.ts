@@ -449,7 +449,10 @@ export const CadAskReason = Schema.Literals([
   "look",
   /** Other tabs change too, which Weaver does not show. */
   "other-tabs",
-  /** Others changed this Part Studio since the last sync, and nobody has seen both together. `names` are theirs. */
+  /**
+   * Others changed this Part Studio since the last sync, and nobody has seen both together. `names` are theirs.
+   * Only when there is no other reason.
+   */
   "others-changed",
   /** Others were in the document, and can have named the same part. */
   "same-look",

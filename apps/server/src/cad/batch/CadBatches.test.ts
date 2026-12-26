@@ -12943,6 +12943,89 @@ const onFace = [
     quantity("size", "5 mm"),
   ]),
 ];
+/** A teammate picks an edge for the sketch, in the same tab as Weaver's own writes. */
+const pickEdge = ({ onshape }: World) =>
+  Effect.sync(() =>
+    onshape
+      .branches()
+      .forEach(({ id }) =>
+        onshape.edit(
+          id,
+          "picks an edge",
+          changeFeature("On a face", '"deterministicIds":[]', '"deterministicIds":["JX"]'),
+        ),
+      ),
+  );
+
+scenario(
+  "one click: S2 a gap in the history proves nothing",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change((features) => addBrace(wider(features)));
+      // Between the two writes, and the history leaves just that out.
+      let writes = 0;
+      onshape.interfere({
+        on: (call) => (isUpdate(call) || isAdd(call)) && (writes += 1) === 2,
+        before: pickEdge(world),
+      });
+      onshape.interfere({
+        on: isHistoryRead,
+        answer: () => {
+          const [last, _theirs, ...others] = onshape.branches()[0]!.history;
+          return { status: 200, body: [last, ...others] };
+        },
+      });
+      yield* world.sendAll;
+      const { state } = yield* world.rested;
+      assert.strictEqual(writes, 2);
+      assert.notStrictEqual(state._tag, "merged");
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+  onFace,
+);
+
+scenario(
+  "one click: S2 a doubt about the branch is said, not what others did in main",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      onshape.edit(
+        onshape.mainId,
+        "adds one",
+        addLast(fillet("theirs", "Theirs", "Extrude", "1 mm")),
+      );
+      onshape.interfere({ on: isUpdate, before: pickEdge(world) });
+      yield* world.sendAll;
+      const batch = yield* world.rested;
+      assert.isFalse(onshape.calls.some(isMerge));
+      if (batch.state._tag === "ready-to-merge") assert.strictEqual(batch.asks?.reason, "branch");
+    }),
+  onFace,
+);
+
+scenario("one click: a reason is gone with the next check", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    onshape.edit(
+      onshape.mainId,
+      "adds one",
+      addLast(fillet("theirs", "Theirs", "Extrude", "1 mm")),
+    );
+    yield* world.sendAll;
+    yield* waits(world, "ready-to-merge", "others-changed");
+    onshape.interfere({ on: isMerge, fail: new OnshapeSignedOutError() });
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "failed");
+    yield* world.apply;
+    const batch = yield* world.settled;
+    assert.strictEqual(batch.state._tag, "ready-to-merge", describeState(batch.state));
+    assert.notProperty(batch, "asks");
+  }),
+);
+
 scenario(
   "one click: S2 a teammate's write in the same tab of the branch is not taken for Weaver's",
   (world) =>
@@ -13038,33 +13121,43 @@ scenario(
     }),
 );
 
-scenario("one click: S8 a branch that others may have used outlives a merge by itself", (world) =>
-  Effect.gen(function* () {
-    const { onshape } = world;
-    world.change(wider);
-    world.look(lookOf("Extrude/1+0", { name: "Front plate" }));
-    // Somebody is in another tab before our write, and the history shows only the last entry once.
-    onshape.interfere({
-      on: isUpdate,
-      before: Effect.sync(() => onshape.editElsewhere(onshape.branches()[0]!.id)),
-    });
-    onshape.interfere({
-      on: isHistoryRead,
-      answer: () => ({ status: 200, body: onshape.branches()[0]!.history.slice(0, 1) }),
-    });
-    onshape.interfere({ on: isSetLook, lose: "request" });
-    yield* world.sendAll;
-    yield* waits(world, "interrupted");
-    const [first] = onshape.branches();
-    yield* world.sendAll;
-    assert.strictEqual((yield* world.rested).state._tag, "merged");
-    yield* world.refreshed;
-    assert.deepEqual(
-      onshape.branches().map(({ id }) => id),
-      [first!.id],
-    );
-  }),
-);
+for (const isCareful of [false, true])
+  scenario(
+    `one click: S8 a branch that others may have used outlives ${isCareful ? "a merge by hand" : "a merge by itself"}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(wider);
+        world.look(lookOf("Extrude/1+0", { name: "Front plate" }));
+        // Somebody is in another tab before our write, and the history shows only the last entry once.
+        onshape.interfere({
+          on: isUpdate,
+          before: Effect.sync(() => onshape.editElsewhere(onshape.branches()[0]!.id)),
+        });
+        onshape.interfere({
+          on: isHistoryRead,
+          answer: () => ({ status: 200, body: onshape.branches()[0]!.history.slice(0, 1) }),
+        });
+        onshape.interfere({ on: isSetLook, lose: "request" });
+        yield* world.sendAll;
+        yield* waits(world, "interrupted");
+        const [first] = onshape.branches();
+        if (isCareful) {
+          yield* world.apply;
+          yield* world.settled;
+          yield* world.merge;
+          assert.strictEqual((yield* world.landed).state._tag, "merged");
+        } else {
+          yield* world.sendAll;
+          assert.strictEqual((yield* world.rested).state._tag, "merged");
+        }
+        yield* world.refreshed;
+        assert.deepEqual(
+          onshape.branches().map(({ id }) => id),
+          [first!.id],
+        );
+      }),
+  );
 
 scenario("one click: S5 a part named here waits when somebody was in main since", (world) =>
   Effect.gen(function* () {

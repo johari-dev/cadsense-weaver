@@ -136,6 +136,10 @@ it("stops at a branch or a main that others may have been in", () => {
   expect(whyAsk(plan, unsure, around)).toBeNull();
   expect(whyAsk(plan, unsure, newer)).toBe("others-changed");
   expect(whyAsk(plan, clean, { ...newer, namesOldPart: true })).toBe("same-look");
+  // What others changed is answered with one click, so nothing else may hide behind it.
+  expect(whyAsk(plan, unsure, { ...newer, isBranchOwn: false })).toBe("branch");
+  expect(whyAsk(plan, unsure, { ...newer, namesOldPart: true })).toBe("same-look");
+  expect(whyAsk(plan, { ...unsure, holds: [] } as Checked, newer)).toBe("unknown");
   expect(whyAsk(plan, clean, { ...around, namesOldPart: true })).toBeNull();
 });
 

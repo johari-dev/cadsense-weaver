@@ -426,6 +426,15 @@ const isAllProven = ({ ownVersions = [], provenWrites = 0 }: SavedBatch) =>
 const withProof = (before: SavedBatch, after: SavedBatch): SavedBatch =>
   isAllProven(before) ? { ...after, provenWrites: after.ownVersions?.length ?? 0 } : after;
 
+/** Whether these entries of a history, the newest first, follow each other from `since` on without a gap. */
+const isChain = (
+  entries: ReadonlyArray<{
+    readonly microversionId: OnshapeMicroversionId;
+    readonly before: OnshapeMicroversionId | null;
+  }>,
+  since: OnshapeMicroversionId | null,
+) => entries.every(({ before }, at) => before === (entries[at + 1]?.microversionId ?? since));
+
 /**
  * After a look at the history. An entry that is not ours can still be a side of our own write, so the batch goes on.
  * Then nothing is proven though, and never again on this branch, because the next look begins after it.
@@ -734,10 +743,11 @@ const KEEPS_YES: ReadonlySet<CadBatchState["_tag"]> = new Set([
   "merged",
   "merged-broken",
 ]);
-const withState = (saved: SavedBatch, state: CadBatchState): SavedBatch => ({
-  ...(KEEPS_YES.has(state._tag) ? saved : withoutYes(saved)),
-  batch: { ...saved.batch, state },
-});
+const withState = (saved: SavedBatch, state: CadBatchState): SavedBatch => {
+  // The reason is of one check, and the next one can find something else.
+  const { asks: _, ...rest } = KEEPS_YES.has(state._tag) ? saved : withoutYes(saved);
+  return { ...rest, batch: { ...saved.batch, state } };
+};
 
 const idsOf = (features: ReadonlyArray<Pick<OnshapeFeature, "featureId">>) =>
   features.map(({ featureId }) => featureId);
@@ -1478,7 +1488,11 @@ const make = Effect.gen(function* () {
           version: history[0].microversionId,
           writes: own.length,
           isExact:
-            entries.every(isOwn) && entries.length === own.length - (historyRead?.writes ?? 0),
+            isChain(entries, since) &&
+            sameJson(
+              entries.map(({ microversionId }) => microversionId).toReversed(),
+              own.slice(historyRead?.writes ?? 0),
+            ),
         }
       : null;
   });
@@ -2100,11 +2114,13 @@ const make = Effect.gen(function* () {
       const own = history.slice(0, group.length);
       if (own.length < group.length || own.at(-1)?.before !== after)
         return yield* stopped("branch-changed");
+      const isWhole = isChain(own, after);
       after = history[0].microversionId;
       const named = own
         .toReversed()
         .reduce((saved, one) => wrote(saved, one.microversionId), job.saved);
-      yield* job.set({ ...withProof(job.saved, lookedAt(named, after)), firstSeen: after });
+      const next = lookedAt(named, after);
+      yield* job.set({ ...(isWhole ? withProof(job.saved, next) : next), firstSeen: after });
     }
     yield* job.setState({ _tag: "checking" });
     const named = yield* job.onshape.parts(after, source.elementId).pipe(rejected("check"));
@@ -2656,8 +2672,8 @@ const make = Effect.gen(function* () {
   ) {
     for (const { workspaceId, microversionId, isProven } of branchesOf(job.saved)) {
       if (onlyUnchanged) {
-        // After a merge that nobody looked at, others can have worked there, and nobody would know.
-        if (job.saved.agreed && isProven === false) continue;
+        // Others can have worked there, and the user has only agreed to the branch that was merged.
+        if (isProven === false) continue;
         const now = yield* job.onshape.microversion(workspaceId).pipe(
           Effect.catchIf(
             (error) => BatchOnshape.isRejected(error) && error.status === 404,
@@ -3469,7 +3485,7 @@ const make = Effect.gen(function* () {
       // The lost merge may have landed only just now.
       if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
       yield* dropShape(job);
-      const { agreed, asks: _, ...again } = startedOver(job.saved);
+      const { agreed, ...again } = startedOver(job.saved);
       return yield* startApply(job, {
         ...again,
         ...(agreed && { agreed: { ...agreed, rebuilds: agreed.rebuilds + 1 } }),
@@ -3517,27 +3533,30 @@ const make = Effect.gen(function* () {
           agreed.isResynced === true || batch.checkedAgainst !== plan.source.microversionId,
         namesOldPart: (plan.partLooks ?? []).some(({ madeBy }) => fromOnshape.has(madeBy)),
       });
+      const isInDoubt = mayBeInMain === true || mergeSentAt !== null;
       const reason =
-        found ??
-        (mayBeInMain === true || mergeSentAt !== null
-          ? "earlier-merge"
-          : agreed.rebuilds > 1
-            ? "main-keeps-moving"
-            : yield* mergeNow({ ...input, checkedBranch: checked.microversionId }).pipe(
-                Effect.as("unknown" as const),
-                Effect.tapError((error) =>
-                  Effect.logWarning("A CAD batch waits, because its merge could not begin", {
-                    error,
-                  }),
-                ),
-                Effect.catch((error) =>
-                  Effect.succeed(
-                    error._tag === "CadRequestError" && error.reason === "places-changed"
-                      ? error.reason
-                      : ("unknown" as const),
+        // The mildest one, which the user answers with one more click, so it has to be the only one.
+        found !== null && !(found === "others-changed" && isInDoubt)
+          ? found
+          : isInDoubt
+            ? "earlier-merge"
+            : agreed.rebuilds > 1
+              ? "main-keeps-moving"
+              : yield* mergeNow({ ...input, checkedBranch: checked.microversionId }).pipe(
+                  Effect.as("unknown" as const),
+                  Effect.tapError((error) =>
+                    Effect.logWarning("A CAD batch waits, because its merge could not begin", {
+                      error,
+                    }),
                   ),
-                ),
-              ));
+                  Effect.catch((error) =>
+                    Effect.succeed(
+                      error._tag === "CadRequestError" && error.reason === "places-changed"
+                        ? error.reason
+                        : ("unknown" as const),
+                    ),
+                  ),
+                );
       const job = yield* jobOf(input);
       // Else it goes on, or the user has taken back the yes meanwhile and needs no reason.
       if (job.saved.agreed === undefined || job.saved.batch.state._tag !== "ready-to-merge") return;

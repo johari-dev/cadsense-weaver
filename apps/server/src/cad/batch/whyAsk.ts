@@ -52,12 +52,14 @@ export const whyAsk = (
   const namesParts = (plan.partLooks?.length ?? 0) > 0;
   if (looks === undefined ? namesParts : !namesParts || !areLooksClean(looks)) return "look";
   if (alsoChanges !== undefined) return "other-tabs";
-  if (shape?._tag === "not-compared" && isMainNewer) return "others-changed";
-  if (shape?._tag === "not-compared" && !PASSED_OVER.has(shape.reason)) return "unknown";
+  if (shape?._tag === "not-compared" && !isMainNewer && !PASSED_OVER.has(shape.reason))
+    return "unknown";
   if (shape === undefined && changesPart) return "unknown";
-  if (isMainNewer && namesOldPart) return "same-look";
   if (!isBranchOwn) return "branch";
-  return hasNoMore(rest) ? null : "unknown";
+  if (isMainNewer && namesOldPart) return "same-look";
+  if (!hasNoMore(rest)) return "unknown";
+  // Last, because one more click is enough for it. So it must be the only one.
+  return shape?._tag === "not-compared" && isMainNewer ? "others-changed" : null;
 };
 
 const whyAskOfPlaced = (
