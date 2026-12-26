@@ -1059,6 +1059,197 @@ scenario("H the robot follows a merge that newer work kept out of the part", (wo
   }),
 );
 
+scenario(
+  "H the robot is here before a merge has been read into the part, and each is read once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const { revision, manifest } = yield* world.draft;
+      const { microversionId: _old, ...studio } = manifest!.source;
+      const source = { ...studio, microversionId: OnshapeMicroversionId.make(onshape.now) };
+      // The part's list is slow, as after a change to a large part.
+      const released = yield* Deferred.make<void>();
+      const isPartsList = (path: string) =>
+        path.startsWith("/partstudios/") && path.includes(PLATE) && path.endsWith("/features");
+      onshape.before = (path) => (isPartsList(path) ? Deferred.await(released) : Effect.void);
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      const syncing = yield* Effect.forkChild(
+        together.syncPart({ threadId, discardRevision: revision }),
+      );
+      yield* together.robotStatus({ threadId }).pipe(
+        Stream.filter((now) => (now?.ref.microversionId as string) === onshape.now),
+        Stream.runHead,
+        passTime,
+      );
+      assert.strictEqual((yield* world.draft).revision, revision, "the part still waits");
+      yield* Deferred.succeed(released, undefined);
+      yield* passTime(Fiber.join(syncing));
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      assert.isNull(yield* world.robotLag);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => isPartsList(path)),
+        1,
+      );
+    }),
+);
+
+scenario(
+  "H the part is through before the robot after a merge, and the robot is still read once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const { revision, manifest } = yield* world.draft;
+      const { microversionId: _old, ...studio } = manifest!.source;
+      const source = { ...studio, microversionId: OnshapeMicroversionId.make(onshape.now) };
+      const released = yield* Deferred.make<void>();
+      onshape.before = (path) =>
+        path.startsWith("/assemblies/") ? Deferred.await(released) : Effect.void;
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      yield* passTime(together.syncPart({ threadId, discardRevision: revision }));
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      // Long enough for whoever finds the robot older to ask for it.
+      yield* passTime(Effect.repeat(world.status, { times: 5 }));
+      yield* Deferred.succeed(released, undefined);
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+    }),
+);
+
+/** Holds the robot's next answers, each until it is let go. They are of the document as it was when it was asked. */
+const holdRobots = Effect.fnUntraced(function* ({ onshape }: World, count: number) {
+  const gates = yield* Effect.all(Array.from({ length: count }, () => Deferred.make<void>()));
+  let at = 0;
+  onshape.after = (path) => {
+    if (!path.startsWith("/assemblies/")) return Effect.void;
+    const gate = gates[at++];
+    return gate === undefined ? Effect.void : Deferred.await(gate);
+  };
+  return gates;
+});
+const mergedAs = Effect.fnUntraced(function* (world: World) {
+  const { revision, manifest } = yield* world.draft;
+  const { microversionId: _old, ...studio } = manifest!.source;
+  const microversionId = OnshapeMicroversionId.make(world.onshape.now);
+  return { revision, source: { ...studio, microversionId } };
+});
+
+scenario(
+  "H two merges, one right after the other, are each followed by one read of the robot",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const [first, second] = yield* holdRobots(world, 2);
+      const one = yield* mergedAs(world);
+      yield* together.followMerge({ threadId, source: one.source, isPartNext: true });
+      yield* passTime(together.syncPart({ threadId, discardRevision: one.revision }));
+      onshape.save(PLATE);
+      const two = yield* mergedAs(world);
+      yield* together.followMerge({ threadId, source: two.source, isPartNext: true });
+      yield* passTime(together.syncPart({ threadId, discardRevision: two.revision }));
+      yield* Deferred.succeed(first!, undefined);
+      yield* passTime(Effect.repeat(world.status, { times: 5 }));
+      yield* Deferred.succeed(second!, undefined);
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        2,
+      );
+    }),
+);
+
+scenario(
+  "H a merge that is told of twice, because the part has newer work, is followed once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      onshape.calls.length = 0;
+      const [first] = yield* holdRobots(world, 1);
+      const { source } = yield* mergedAs(world);
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      yield* together.followMerge({ threadId, source });
+      yield* passTime(Effect.repeat(world.status, { times: 5 }));
+      yield* Deferred.succeed(first!, undefined);
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+    }),
+);
+
+scenario(
+  "H a part without newer work follows a merge that its sync refused, and so does the robot",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const { revision, source } = yield* mergedAs(world);
+      onshape.calls.length = 0;
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      // It was opened again meanwhile, so this is another revision than the one that was sent.
+      const refused = together.syncPart({ threadId, discardRevision: revision - 1 });
+      assert.strictEqual((yield* Effect.flip(refused))._tag, "CadRequestError");
+      yield* together.followMerge({ threadId, source });
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+    }),
+);
+
+scenario("H a click on Sync that already read the merge is not followed by another read", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    onshape.calls.length = 0;
+    const [first] = yield* holdRobots(world, 1);
+    const { source } = yield* mergedAs(world);
+    const clicked = yield* Effect.forkChild(together.syncRobot({ threadId }));
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    yield* TestClock.adjust("1 second");
+    yield* together.followMerge({ threadId, source, isPartNext: true });
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    yield* Deferred.succeed(first!, undefined);
+    yield* passTime(Fiber.join(clicked));
+    yield* together.settled({ threadId }).pipe(passTime);
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+      1,
+    );
+  }),
+);
+
 scenario("H nothing is read when the part has not changed, or is not on the robot", (world) =>
   Effect.gen(function* () {
     const { onshape, together } = world;

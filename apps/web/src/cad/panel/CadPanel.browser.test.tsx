@@ -1558,6 +1558,43 @@ it("shows which version of the model it is, and compares them", async () => {
   await expect.element(page.getByText("Onshape · Temporary branch")).not.toBeInTheDocument();
 });
 
+it("keeps the branch's shape after the merge until main's is here", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "ready-to-merge", problems: [] }));
+  await using _app = await openPanel(WIDE);
+  const branch = page.getByRole("img", { name: "Plate from the branch" });
+  await expect.element(branch).toBeVisible();
+  const unread = { _tag: "merged-unverified", ...merge } as const;
+  const good = { _tag: "merged", ...merge } as const;
+  for (const step of [
+    during({ _tag: "merging" }),
+    during(unread, { finishing: "checking", hasBranchShape: true }),
+    during(good, { finishing: "updating", hasBranchShape: true }),
+  ]) {
+    await act(() => cad.set(step));
+    await expect.element(branch).toBeVisible();
+    // It is not what this computer has of main yet, and says so.
+    await expect.element(page.getByText("Onshape · Temporary branch")).toBeVisible();
+  }
+  // Main's is here, while the assembly is still being read again.
+  await act(() => cad.set({ draft: synced }));
+  await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
+  await expect.element(page.getByText("Onshape · Temporary branch")).not.toBeInTheDocument();
+
+  // Nobody brings it any more, the server has let go of it, or main broke and is not what the branch had.
+  const broken = { _tag: "merged-broken", ...merge, problems: [problem({})] } as const;
+  for (const step of [
+    during(good, { hasBranchShape: true }),
+    during(good, { finishing: "updating" }),
+    during(broken, { finishing: "updating", hasBranchShape: true }),
+  ]) {
+    await act(() => cad.set(step));
+    await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
+    await expect.element(page.getByText("Onshape · Temporary branch")).not.toBeInTheDocument();
+  }
+});
+
 it("asks before a sync drops changes, and names the draft it asked about", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
