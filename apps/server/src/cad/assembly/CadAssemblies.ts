@@ -51,8 +51,8 @@ import { readGeometry } from "../readGeometry.ts";
 import { standsAlone } from "../variableUsers.ts";
 import { keyOf, placeOf, readAssembly, readTabs, type TabVersions } from "./readAssembly.ts";
 
-/** More would only wait for each other, and leave the user's own calls waiting too. */
-const SOURCES_AT_ONCE = 3;
+/** With recorded answer times, more bring nothing: by then it is the largest one that everybody waits for. */
+const SOURCES_AT_ONCE = 4;
 /** Longer than any shape has taken. One that never comes must not keep the others from the screen for ever. */
 const SHAPE_WAIT = "3 minutes";
 /** For the features of one tab, which take a moment. Without them its shape is read again. */
@@ -232,18 +232,13 @@ class LoadStopped extends Schema.TaggedError<LoadStopped>()("LoadStopped", {
 }) {}
 
 /**
- * The user's own first, because those are what they work on. Then those with few copies: a robot has one
- * frame and hundreds of bolts, and the frame is what makes it look like one.
+ * Those with the most different parts first. They take Onshape longest, and nothing is shown before the last
+ * one is here, so a long one must not begin when all others are done.
  */
-const orderOf = ({ ref, sources, pieces }: CadAssembly) => {
-  const uses = sources.map(() => 0);
-  for (const { shape } of pieces) if (shape) uses[shape.source]! += 1;
-  const isOwn = ({ documentId, versionId }: CadShapeSource) =>
-    documentId === ref.documentId && versionId === null;
-  return sources
-    .map((source, index) => ({ index, rank: isOwn(source) ? 0 : 1, uses: uses[index]! }))
-    .toSorted((a, b) => a.rank - b.rank || a.uses - b.uses)
-    .map(({ index }) => index);
+const orderOf = ({ sources, pieces }: CadAssembly) => {
+  const parts = sources.map(() => new Set<string>());
+  for (const { shape } of pieces) if (shape) parts[shape.source]!.add(shape.partId);
+  return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);
 };
 
 const isMissingShapes = ({ shapes }: Saved) => shapes.some(({ state }) => state === "waiting");

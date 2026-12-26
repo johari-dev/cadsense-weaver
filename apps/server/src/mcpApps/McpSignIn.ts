@@ -1,15 +1,10 @@
 import {
   type McpGatewayServerInput,
-  type McpGatewaySignOutInput,
   type McpGatewayServers,
   type McpGatewayServersInput,
   type McpServerIcons as McpServerIconsResult,
   type McpGatewaySignInCompleteInput,
   type McpGatewaySignInStartResult,
-  type McpServerConfig,
-  type McpServerTransport,
-  type McpServerName,
-  type ServerSettings as ServerSettingsValue,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
   ProviderMcpSignInError,
@@ -20,7 +15,6 @@ import {
   type ProviderMcpSignInStartResult,
   type ProjectId,
   type ServerSettingsError,
-  type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -42,7 +36,6 @@ import {
 import { gatewayCandidate, gatewayStillAllows } from "../mcp/mcpGatewayPolicy.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { parseCredentialDestination } from "../mcp/mcpUpstreamDestination.ts";
@@ -80,21 +73,6 @@ export class McpSignIn extends Context.Service<
     readonly gatewaySignInComplete: (
       input: McpGatewaySignInCompleteInput,
     ) => Effect.Effect<ProviderMcpSignInCompleteResult, ProviderMcpSignInError>;
-    /** Forgets T3's sign-in; agents routed to the server are asked to sign in again. */
-    readonly gatewaySignOut: (
-      input: McpGatewaySignOutInput,
-    ) => Effect.Effect<void, ProviderMcpSignInError>;
-    /**
-     * Saves one of the environment's servers for an agent, `null` removing it. A grant left at an
-     * address it newly takes goes first, so a failure stops the save; a removed or changed
-     * address is signed out after it, and a server that signs in with OAuth asks the agent's
-     * thread for a sign-in. A save settings refuse, such as under a policy lock, changes nothing.
-     */
-    readonly saveServer: (input: {
-      readonly threadId: ThreadId | undefined;
-      readonly name: McpServerName;
-      readonly config: McpServerConfig | null;
-    }) => Effect.Effect<ServerSettingsValue, ServerSettingsError | ProviderMcpSignInError>;
   }
 >()("t3/mcpApps/McpSignIn") {}
 
@@ -140,7 +118,6 @@ const make = Effect.gen(function* () {
     );
   });
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const signedIn = Effect.fn("McpSignIn.signedIn")(
     function* (server: string, target: ProviderMcpSignInStartInput | McpGatewayServerInput) {
@@ -679,198 +656,6 @@ const make = Effect.gen(function* () {
     return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
   });
 
-  /** Grants are shared by server name and expanded address, even across checkouts. */
-  const otherConfigUses = Effect.fn("McpSignIn.otherConfigUses")(function* (
-    current: ServerSettingsValue,
-    name: string,
-    transport: McpServerTransport,
-    excludedProject: McpGatewaySignOutInput["removingFrom"] = null,
-  ) {
-    const others = Object.entries(current.projectSettingsOverrides).flatMap(([id, overrides]) => {
-      const own = overrides.mcpServers?.[name]?.transport;
-      return id !== excludedProject && own?.type === "http" ? [{ name, transport: own }] : [];
-    });
-    const environment = current.mcpServers[name]?.transport;
-    if (excludedProject !== null && environment?.type === "http") {
-      others.push({ name, transport: environment });
-    }
-    if (others.length === 0 || transport.type !== "http") return false;
-    const [target, ...theirs] = yield* expanded([{ name, transport }, ...others]);
-    const url = target?.transport.type === "http" ? target.transport.url : undefined;
-    // Only one that can use the grant: the same client and registration mode, not just the address.
-    for (const server of theirs) {
-      if (server.transport.type !== "http" || server.transport.url !== url) continue;
-      if (Option.isSome(oauth) && (yield* oauth.value.holdsToken(server))) return true;
-    }
-    return false;
-  });
-
-  // Labs off doesn't block it: every sign-in needs a way out.
-  const gatewaySignOut = Effect.fn("McpSignIn.gatewaySignOut")(function* (
-    input: McpGatewaySignOutInput,
-  ) {
-    if (Option.isNone(settings) || Option.isNone(oauth)) {
-      return yield* fail(input.server, "This environment's sign-ins aren't available.");
-    }
-    const current = yield* settings.value.getSettings.pipe(
-      Effect.mapError(() => fail(input.server, "Couldn't read this environment's settings.")),
-    );
-    const { server: name, removingFrom } = input;
-    const projectId = removingFrom === undefined ? input.projectId : removingFrom;
-    const transport =
-      projectId == null
-        ? current.mcpServers[name]?.transport
-        : current.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport;
-    if (!transport) return yield* fail(name, `${name} isn't configured here.`);
-    if (
-      removingFrom !== undefined &&
-      (yield* otherConfigUses(current, name, transport, removingFrom))
-    )
-      return;
-    const [server] = yield* expanded([{ name, transport }]);
-    if (!server) return yield* fail(name, `Couldn't resolve ${name}.`);
-    yield* oauth.value
-      .signOut(server)
-      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
-    if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.server);
-  });
-
-  /** Whether two configs of a server reach the same address once `${NAME}` references expand. */
-  const sameAddress = Effect.fn("McpSignIn.sameAddress")(function* (
-    name: string,
-    left: McpServerTransport,
-    right: McpServerTransport,
-  ) {
-    if (left.type !== "http" || right.type !== "http") return false;
-    if (left.url === right.url) return true;
-    const [a, b] = yield* expanded([
-      { name, transport: left },
-      { name, transport: right },
-    ]);
-    return (
-      a?.transport.type === "http" &&
-      b?.transport.type === "http" &&
-      a.transport.url === b.transport.url
-    );
-  });
-
-  /**
-   * The underlying failure, kept in diagnostics: the error agents get is a wire error, which
-   * carries only its sanitized detail.
-   */
-  const signOutFailed = (
-    server: string,
-    stage: "before-save" | "after-save",
-    cause: McpClientOAuth.McpClientOAuthError,
-  ) => Effect.logWarning("mcp-sign-in.sign-out-failed", { server, stage, cause });
-
-  const beforeServerSaved = Effect.fn("McpSignIn.beforeServerSaved")(function* (input: {
-    readonly current: ServerSettingsValue;
-    readonly name: string;
-    readonly previous: McpServerConfig | undefined;
-    readonly next: McpServerConfig | null;
-  }) {
-    const before = input.previous?.transport;
-    const after = input.next?.transport;
-    if (Option.isNone(oauth) || after?.type !== "http") return;
-    if (before !== undefined && (yield* sameAddress(input.name, before, after))) return;
-    // A project's own server there shares the grant, which is then in use, not left over.
-    if (yield* otherConfigUses(input.current, input.name, after)) return;
-    const [added] = yield* expanded([{ name: input.name, transport: after }]);
-    if (added === undefined || !(yield* oauth.value.holdsToken(added))) return;
-    yield* oauth.value.signOut(added).pipe(
-      Effect.tapError((error) => signOutFailed(input.name, "before-save", error)),
-      Effect.mapError((error) =>
-        fail(input.name, `Couldn't clear an old sign-in for this address: ${error.detail}`),
-      ),
-    );
-  });
-
-  const serverSaved = Effect.fn("McpSignIn.serverSaved")(function* (input: {
-    readonly current: ServerSettingsValue;
-    readonly threadId: ThreadId | undefined;
-    readonly name: string;
-    readonly previous: McpServerConfig | undefined;
-    readonly next: McpServerConfig | null;
-  }) {
-    if (Option.isNone(oauth)) return;
-    const before = input.previous?.transport;
-    const after = input.next?.transport;
-    if (
-      before?.type === "http" &&
-      (after === undefined || !(yield* sameAddress(input.name, before, after)))
-    ) {
-      const [previous] = yield* expanded([{ name: input.name, transport: before }]);
-      // A project's own server at the old address still uses the grant.
-      if (previous !== undefined && !(yield* otherConfigUses(input.current, input.name, before))) {
-        yield* oauth.value.signOut(previous).pipe(
-          Effect.tapError((error) => signOutFailed(input.name, "after-save", error)),
-          Effect.mapError((error) =>
-            fail(
-              input.name,
-              `Saved, but Cadsense Weaver couldn't sign out of the old address: ${error.detail}`,
-            ),
-          ),
-        );
-      }
-      if (Option.isSome(gateway)) yield* gateway.value.serverChanged(input.name);
-    }
-    if (input.threadId === undefined || after?.type !== "http" || Option.isNone(settings)) return;
-    // The server this thread reaches under that name, a project's own one included: only the one
-    // just saved is announced.
-    const read = yield* Effect.all([
-      settings.value.getSettings,
-      projections.getThreadShell(input.threadId),
-    ]).pipe(Effect.option);
-    if (Option.isNone(read)) return;
-    const [current, thread] = read.value;
-    const candidate = gatewayCandidate(current, thread, input.name);
-    if (candidate?.transport.type !== "http" || candidate.transport.url !== after.url) return;
-    const [server] = yield* expanded([candidate]);
-    if (
-      server?.transport.type !== "http" ||
-      parseCredentialDestination(server.transport.url) === undefined ||
-      (yield* oauth.value.holdsToken(server))
-    ) {
-      return;
-    }
-    const status = yield* oauth.value
-      .status(server)
-      .pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.map(Option.getOrUndefined));
-    if (status === "signedOut") yield* notices.announce(input.threadId, input.name, true);
-  });
-
-  const saveServer = Effect.fn("McpSignIn.saveServer")(function* (input: {
-    readonly threadId: ThreadId | undefined;
-    readonly name: McpServerName;
-    readonly config: McpServerConfig | null;
-  }) {
-    if (Option.isNone(settings)) {
-      return yield* fail(input.name, "This environment's settings aren't available.");
-    }
-    const current = yield* settings.value.getSettings;
-    const previous = Object.hasOwn(current.mcpServers, input.name)
-      ? current.mcpServers[input.name]
-      : undefined;
-    yield* beforeServerSaved({ current, name: input.name, previous, next: input.config });
-    // Once the save commits, its cleanup must run: cancelled in between, an old address's grant
-    // would outlive the server it belonged to.
-    return yield* Effect.gen(function* () {
-      const saved = yield* settings.value.updateSettings({
-        mcpServers: { [input.name]: input.config },
-      });
-      yield* serverSaved({
-        current,
-        threadId: input.threadId,
-        name: input.name,
-        previous,
-        next: input.config,
-      });
-      return saved;
-    }).pipe(Effect.uninterruptible);
-  });
-
   return McpSignIn.of({
     start,
     complete,
@@ -878,8 +663,6 @@ const make = Effect.gen(function* () {
     serverIcons,
     gatewaySignInStart,
     gatewaySignInComplete,
-    gatewaySignOut,
-    saveServer,
   });
 });
 

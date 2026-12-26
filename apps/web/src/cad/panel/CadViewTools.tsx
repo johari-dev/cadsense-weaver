@@ -9,12 +9,20 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../components/ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+} from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { ModelAnchor } from "../edit/ModelAnchor";
 import { useClayView } from "../clayView";
+import { usePanelKeys } from "../panelKeys";
 import type { CadMeasurement, CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { CAD_SURFACE_CLASS } from "./surface";
 
@@ -41,6 +49,7 @@ export function CadViewTools(props: {
   const m = useMessages();
   const disabled = viewer === null;
   const [clay, setClay] = useClayView();
+  usePanelKeys({ fit: viewer && (() => viewer.setView("fit")) });
   return (
     <>
       <SharedTooltipTrigger
@@ -111,6 +120,7 @@ export function CadViewTools(props: {
           <MenuItem onClick={() => viewer?.setView("fit")}>
             <MaximizeIcon aria-hidden />
             <T>Fit to panel</T>
+            <MenuShortcut>F</MenuShortcut>
           </MenuItem>
           <MenuSeparator />
           {VIEWS.map(([view, label]) => (

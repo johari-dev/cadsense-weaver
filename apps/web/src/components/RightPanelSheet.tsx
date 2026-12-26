@@ -1,6 +1,7 @@
 import { T } from "gt-react";
 import { type ReactNode } from "react";
 
+import { escapesInPanel } from "../cad/panelKeys";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 
 export function RightPanelSheet(props: {
@@ -14,8 +15,12 @@ export function RightPanelSheet(props: {
       open={props.open}
       onOpenChange={(open, eventDetails) => {
         if (open) return;
-        // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
-        if (eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
+        // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes, and does not
+        // ask whether something in the panel took the key.
+        if (
+          eventDetails.reason === "escape-key" &&
+          (eventDetails.event.repeat || escapesInPanel(eventDetails.event))
+        ) {
           return eventDetails.cancel();
         }
         props.onClose();
