@@ -1795,6 +1795,8 @@
   "1559aff73eae2b24": "Nie udało się wczytać zapisanych ustawień przeglądarki.",
   "34c59c18996e6305": "Zintegrowana przeglądarka jest niedostępna w tym środowisku uruchomieniowym.",
   "1045cbe6ba1ca0f2": "Otwieranie linków jest niedostępne.",
+  "3b5a674d249468b7": "Pokazano stan sprzed tego",
+  "fa595ac672a91d24": "Pokaż stan sprzed tego",
   "b90d44e32dabca12": [
     [
       "count",
@@ -1809,8 +1811,6 @@
   ],
   "3ed65f8364905f82": "Teraz nie ma tego w modelu",
   "badb843fbdb6feec": "Zmieniono model",
-  "9e9e1b1069264af4": "Pokazano stan sprzed tego",
-  "1c8799fe40eac97a": "Pokaż stan sprzed tego",
   "4abd05ee656548e0": "Pokaż, co było",
   "34cb3a8a7b97f460": "Panel CAD przestał działać",
   "71c09eeb13367433": "Szkic jest bezpieczny, a czat działa jak dotąd.",

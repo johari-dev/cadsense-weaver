@@ -1691,6 +1691,8 @@
   "1559aff73eae2b24": "No se pudieron cargar los ajustes guardados del navegador.",
   "34c59c18996e6305": "El navegador integrado no está disponible en este entorno de ejecución.",
   "1045cbe6ba1ca0f2": "No se pueden abrir enlaces.",
+  "3b5a674d249468b7": "Se muestra el estado anterior",
+  "fa595ac672a91d24": "Mostrar el estado anterior",
   "b90d44e32dabca12": [
     [
       "count",
@@ -1703,8 +1705,6 @@
   ],
   "3ed65f8364905f82": "Ahora no está en el modelo",
   "badb843fbdb6feec": "Cambió el modelo",
-  "9e9e1b1069264af4": "Se muestra el estado anterior",
-  "1c8799fe40eac97a": "Mostrar el estado anterior",
   "4abd05ee656548e0": "Mostrar lo que había",
   "34cb3a8a7b97f460": "El panel de CAD dejó de funcionar",
   "71c09eeb13367433": "Tu borrador está a salvo y el chat sigue como antes.",

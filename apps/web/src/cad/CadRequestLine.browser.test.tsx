@@ -1,15 +1,18 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  type CadContextRecord,
   CadMilestoneId,
+  ComposerContextId,
   CadRequestError,
   type CadRequestState,
   MessageId,
   OnshapeElementId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { expect, it, onTestFinished } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -45,7 +48,31 @@ const Model = ({ source, facts, children }: CadModelSlotProps) => (
   </>
 );
 
-const thread = threadWithHistory("thread-asked", 3);
+const history = threadWithHistory("thread-asked", 3);
+const selection = {
+  version: 1,
+  kind: "cad",
+  contextId: ComposerContextId.make("cad_area"),
+  label: "Circled area",
+  source: null,
+  faceIds: [],
+  edgeIds: [],
+  localShape: { draftRevision: 2, isOlder: false, missing: 0 },
+  features: [],
+  leftOut: 2,
+} satisfies CadContextRecord;
+const thread: typeof history = {
+  ...history,
+  items: history.items.map((item) =>
+    item.type === "user_message" && item.ordinal === 2
+      ? {
+          ...item,
+          text: `Check the rib here ${formatComposerContextReference(selection)}`,
+          context: { version: 1 as const, records: [selection] },
+        }
+      : item,
+  ),
+};
 const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 const other = threadWithHistory("thread-plain", 1);
 
@@ -108,10 +135,24 @@ const shapeOf = (id: string) => page.getByText(`Shape of ${id}`);
 
 it("shows the part from before a message, and goes back there on request", async () => {
   await using app = await openApp();
-  await expect.element(page.getByText("3 changes to the model")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
   // The one in between changed nothing.
   await expect.poll(() => show.elements().length).toBe(2);
 
+  const chip = page.getByRole("img", { name: /CAD selection, Circled area/ });
+  await expect.element(chip).toMatchTextContent(/Circled area.*Local only.*2 more left out/);
+  const count = page.getByRole("img", { name: "3 changes to the model" });
+  await expect.element(count.getByText("3", { exact: true })).toBeVisible();
+  // The timeline scrolls to the last reply on open. Otherwise the count can move off the pointer.
+  const timeline = count.element().closest<HTMLElement>(".messages-timeline-scroll")!;
+  await expect
+    .poll(() => timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop)
+    .toBeLessThanOrEqual(1);
+  await page.screenshot({ path: "__screenshots__/cad-panel/request-lines.png" });
+  await count.hover();
+  await expect.element(count).toHaveAccessibleDescription("3 changes to the model");
+  await show.last().hover();
+  await expect.element(show.last()).toHaveAccessibleDescription("Show before this");
   await show.last().click();
   await expect.element(shapeOf("request-2")).toBeInTheDocument();
   await expect.element(showing).toHaveAttribute("aria-pressed", "true");
@@ -141,12 +182,27 @@ it("shows the part from before a message, and goes back there on request", async
     .toBeVisible();
 });
 
+it("names the model count and the history button without hovering on touch", async () => {
+  await using _app = await openApp(false);
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  await expect.element(page.getByText("3 changes to the model", { exact: true })).toBeVisible();
+  await expect.element(show.last().getByText("Show before this")).toBeVisible();
+  expect(show.last().element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await show.last().click();
+  await expect.element(shapeOf("request-2")).toBeInTheDocument();
+});
+
 it("says only what is known of work that is not in the draft, and nothing of another part", async () => {
   await using app = await openApp();
   await expect.poll(() => show.elements().length).toBe(2);
   // Merged and synced since: the draft started over, and the work is in it all the same.
   await act(() => app.cad.set({ requests: [stateOf(0), stateOf(2, { isInDraft: false })] }));
-  await expect.element(page.getByText("3 changes to the model")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
   await expect.element(page.getByText("Not in the model now")).not.toBeInTheDocument();
 
   // From before a sync, and nobody has kept the shape before it. Then there is nothing to offer.
@@ -154,7 +210,7 @@ it("says only what is known of work that is not in the draft, and nothing of ano
     app.cad.set({ requests: [stateOf(0), stateOf(2, { isInDraft: false, hasNoShape: true })] }),
   );
   await expect.poll(() => show.elements().length).toBe(1);
-  await expect.element(page.getByText("3 changes to the model")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
 
   const theirs = stateOf(2);
   const { source } = theirs.before;
