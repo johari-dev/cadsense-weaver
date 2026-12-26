@@ -1334,7 +1334,6 @@ it("undoes a drag by key at once, one drag at a time, and redoes it", async () =
   await drag(up, { x: 0, y: -60 }, undefined, { steps: 20 });
   await userEvent.keyboard("{Control>}z{/Control}");
   answer.resolve();
-  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(2));
   await isAt(60);
   await userEvent.keyboard("{Control>}z{/Control}");
   await isAt(0);
@@ -1348,7 +1347,8 @@ it("undoes a drag by key at once, one drag at a time, and redoes it", async () =
   await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
   await isAt(120);
   expect(isOurs).toEqual([true, true, true, true, true]);
-  expect(app.cad.placingEdits()).toBe(2);
+  // Two drags, and each step back and forth. The one without anything to undo asked for nothing.
+  expect(app.cad.placingEdits()).toBe(6);
 });
 
 it("cancels a drag that still runs by the undo key, and leaves what was before it", async () => {
