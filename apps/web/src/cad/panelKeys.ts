@@ -89,17 +89,17 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
 
 /** Says what the keys of the panel do for as long as the caller is on screen. */
 export function usePanelKeys(own: PanelKeys) {
-  const keys = use(PanelKeysContext);
+  const keysRef = use(PanelKeysContext);
   const undo = useEffectEvent(own.undo);
   const redo = useEffectEvent(own.redo);
   const escape = useEffectEvent(() => own.escape?.() ?? false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the listener is outside of what React renders
   useEffect(() => {
-    if (keys === null) return;
+    if (keysRef === null) return;
     const mine = { undo: () => undo(), redo: () => redo(), escape: () => escape() };
-    keys.current = mine;
+    keysRef.current = mine;
     return () => {
-      if (keys.current === mine) keys.current = null;
+      if (keysRef.current === mine) keysRef.current = null;
     };
-  }, [keys]);
+  }, [keysRef]);
 }
