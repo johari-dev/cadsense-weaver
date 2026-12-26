@@ -8232,5 +8232,8 @@
   "ef44faa0cefa5a2c": "Das Panel wird aktualisiert",
   "abe6076992deafa5": "Diese Form liegt auf einem temporären Branch, deshalb lässt sich ihr nichts hinzufügen. Wähle zuerst eine andere Form.",
   "a75ef400a26e60d9": "Es gibt noch keine Form, auf die sich das anwenden lässt.",
-  "52319068da5b6268": "Solange gesendet wird, lässt sich nichts hinzufügen."
+  "52319068da5b6268": "Solange gesendet wird, lässt sich nichts hinzufügen.",
+  "5ce624b5f7b1f649": "Keine Vorschau der Änderungen für dieses Teil",
+  "c35722467ff7a304": "Du siehst das Teil deshalb ohne deine Änderungen.",
+  "5a1fe631be0350ce": "Deine Änderungen bleiben erhalten. Beim Senden werden sie in Onshape geprüft."
 }

@@ -8259,5 +8259,8 @@
   "ef44faa0cefa5a2c": "Mise à jour du panneau",
   "abe6076992deafa5": "Cette forme se trouve sur une branche temporaire, on ne peut donc rien y ajouter. Choisissez d'abord une autre forme.",
   "a75ef400a26e60d9": "Il n'y a pas encore de forme sur laquelle l'utiliser.",
-  "52319068da5b6268": "Rien ne peut être ajouté avant la fin de cet envoi."
+  "52319068da5b6268": "Rien ne peut être ajouté avant la fin de cet envoi.",
+  "5ce624b5f7b1f649": "Pas d’aperçu des modifications pour cette pièce",
+  "c35722467ff7a304": "Vous voyez donc la pièce sans vos modifications.",
+  "5a1fe631be0350ce": "Vos modifications sont conservées. Les envoyer les vérifie dans Onshape."
 }

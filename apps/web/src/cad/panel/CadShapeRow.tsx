@@ -78,6 +78,8 @@ export function CadShapeRow(props: {
   readonly milestonesProblem: ReactNode;
   /** The user has pressed Merge, and the batch does not say so yet. */
   readonly isMerging: boolean;
+  /** The changes went to Onshape, or are on the way, and are not merged and read into the part yet. */
+  readonly isSent: boolean;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
   readonly seen: Seen;
@@ -219,10 +221,13 @@ export function CadShapeRow(props: {
   // A merge that is under way says nothing about whether the two agree.
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
-  const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null;
+  const isWithoutPreview = rebuild.result?.originalStop !== undefined;
+  const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
-  const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
+  // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
+  const isOnshapesTurn = isWithoutPreview && (props.isSent || hasBranch);
+  const shownNews = !isDraftShown || isOnshapesTurn || (isOpen && !folded) ? null : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
@@ -570,6 +575,25 @@ function useLocalNews(
   const gt = useGT();
   const messages = useMessages();
   if (copy.operationCount === 0) return null;
+  // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
+  const originalStop = result?.originalStop;
+  if (originalStop !== undefined) {
+    return {
+      title: gt`No preview of changes for this part`,
+      text: [
+        originalStop.unbuildable === undefined
+          ? (originalStop.noShapeWhy ?? originalStop.message)
+          : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
+        shown === "synced" && seen?.shape === "synced" && seen.isCurrent
+          ? gt`So you see the part without your changes.`
+          : null,
+        gt`Your changes are kept. Sending them checks them in Onshape.`,
+      ]
+        .filter((each) => each !== null)
+        .join(" "),
+      isProblem: false,
+    };
+  }
   if (result === null || (result.modelId === null && result.draftRevision !== copy.draftRevision)) {
     return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
   }

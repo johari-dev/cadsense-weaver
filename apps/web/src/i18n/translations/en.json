@@ -8115,5 +8115,8 @@
   "ef44faa0cefa5a2c": "Updating the panel",
   "abe6076992deafa5": "This shape is on a temporary branch, so nothing can be added to it. Choose another shape first.",
   "a75ef400a26e60d9": "There is no shape to use this on yet.",
-  "52319068da5b6268": "Nothing can be added until this send is over."
+  "52319068da5b6268": "Nothing can be added until this send is over.",
+  "5ce624b5f7b1f649": "No preview of changes for this part",
+  "c35722467ff7a304": "So you see the part without your changes.",
+  "5a1fe631be0350ce": "Your changes are kept. Sending them checks them in Onshape."
 }
