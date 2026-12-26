@@ -482,21 +482,29 @@ const outlineAs = (id: string, drawn: Drawn): Outline => {
 };
 /** The same outline for made-up lengths that it can surely be drawn with, to see what a step would write for it. */
 const withAnyLengths = (drawn: Drawn): Drawn => {
-  let next = 1_000;
+  // No number that somebody draws with.
+  let next = 123_456.789_123;
   const any = (one: Formula): Formula => (one.isPlain ? one : { ...one, mm: (next *= 1.37) });
+  /** A size is only ever itself, while plain places tell which of them are level. */
+  const anySize = (one: Formula): Formula => ({ ...any(one), ...(one.isPlain && { mm: 1 }) });
   const anyAt = ({ x, y }: Spot): Spot => ({ x: any(x), y: any(y) });
   switch (drawn.kind) {
     case "circle":
-      return { ...drawn, spots: drawn.spots.map(anyAt), diameters: drawn.diameters.map(any) };
+      return { ...drawn, spots: drawn.spots.map(anyAt), diameters: drawn.diameters.map(anySize) };
     case "rect":
       return {
         ...drawn,
         at: anyAt(drawn.at),
-        width: any(drawn.width),
-        height: any(drawn.height),
+        width: anySize(drawn.width),
+        height: anySize(drawn.height),
       };
     case "slot":
-      return { ...drawn, from: anyAt(drawn.from), to: anyAt(drawn.to), width: any(drawn.width) };
+      return {
+        ...drawn,
+        from: anyAt(drawn.from),
+        to: anyAt(drawn.to),
+        width: anySize(drawn.width),
+      };
     case "poly":
       return { ...drawn, spots: drawn.spots.map(anyAt) };
   }
@@ -621,9 +629,12 @@ const readOutline = (
   const drawn = read();
   if (drawn === null) return null;
   // Whatever the lengths are now, also if nothing can be drawn with them.
-  const outline = outlineAs(id, withAnyLengths(drawn));
+  const outline = Result.try(() => outlineAs(id, withAnyLengths(drawn)));
+  // Two plain places have become one, which no step draws.
+  if (Result.isFailure(outline)) return null;
   const curves = (all: ReadonlyArray<JsonObject>) => all.map(curveOf).join();
-  return curves(outline.entities) === curves(entities) && isSaidBy(constraintsOf(id, outline), own)
+  return curves(outline.success.entities) === curves(entities) &&
+    isSaidBy(constraintsOf(id, outline.success), own)
     ? drawn
     : null;
 };
@@ -1025,8 +1036,9 @@ export const readSteps = (
     const earliest = Math.max(0, ...used.map((at) => at + 1));
     const others = all.findIndex(({ featureType }) => featureType !== "assignVariable");
     // It can have been deleted, and what used it is still there.
+    const uses = new RegExp(`"expression":"[^"]*#${name}\\b`);
     const user = all.findIndex((one) =>
-      new RegExp(`#${name}\\b`).test(JSON.stringify([one.parameters, one.constraints])),
+      uses.test(JSON.stringify([one.parameters, one.constraints])),
     );
     const latest = user === -1 ? all.length : user;
     if (latest < earliest)

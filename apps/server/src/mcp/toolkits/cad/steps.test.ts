@@ -575,6 +575,21 @@ describe("the shape that comes out", async () => {
     expect(solid(after("#w = 5", broken))).toEqual(solid(after(steps(5))));
   });
 
+  it("lets a size of 0 be mended, and does not hold up anything else for it", () => {
+    const steps = "sketch s on Top\n  circle c 10,5 d 4\n  slot g 0,30 20,30 w 4\nextrude p s 5";
+    const flat = inPanel(after(steps), "c.diameter", "length", "0 mm");
+    expect(solid(after("set s c.diameter 4", flat))).toEqual(solid(after(steps)));
+    expect(edits("#k = 2", flat, new Map())).toHaveLength(1);
+    const together = inPanel(after(steps), "g.x", "length", "0 mm");
+    expect(edits("#k = 2", together, new Map())).toHaveLength(1);
+  });
+
+  it.each([1370, 2740, 169_135.8])("can end a slot at %d", (end) => {
+    const steps = `#w = 10\nsketch s on Top\n  slot g #w,0 ${end},0 w 2\nextrude p s 5`;
+    expect(edits(steps, [], new Map())).toHaveLength(3);
+    expect(edits("#w = 12", after(steps), new Map())).toHaveLength(1);
+  });
+
   it("still knows a pattern in which somebody changed one circle", () => {
     const steps = "#k = 10\nsketch s on Top\n  circle c #k,0 d 4 x4 around 0,0\nextrude p s 5";
     const changed = inPanel(after(steps), "c.diameter2", "length", "6 mm");
@@ -591,6 +606,15 @@ describe("the shape that comes out", async () => {
     expect(refusal(`${steps}\n#q = 1\ndelete var_w\n#w = #q`, [], new Map())).toContain(
       "#w uses something that comes after var_h, which uses #w",
     );
+    // Words are no formulas.
+    const [a, q] = after("#a = 2\n#q = 10");
+    const text = {
+      btType: "BTMParameterString-149",
+      parameterId: "description",
+      value: "Offset for #w",
+    };
+    const described = decode({ ...a, parameters: [...list(a!.parameters), text] });
+    expect(edits("#w = #q / 2", [described, q!], new Map())).toHaveLength(1);
   });
 
   it("looks at what an outline is also while it has no size", () => {
