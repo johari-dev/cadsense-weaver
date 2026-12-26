@@ -1,4 +1,9 @@
-import { CadMilestoneName, NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  CadMilestoneName,
+  NonNegativeInt,
+  OrchestratorMcpFailure,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
