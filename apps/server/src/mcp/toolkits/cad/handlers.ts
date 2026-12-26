@@ -5,12 +5,15 @@ import {
   type CadOperation,
   type CadVariableChange,
   OnshapeFeature,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type { Toolkit } from "effect/ai";
 
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
@@ -256,7 +259,10 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
   return wanted.length === 0 ? undefined : [...values.values()];
 });
 
-export const layer = McpToolAccess.toLayer(CadToolkit, {
+/** `told` has what cad_edit just listed as changed, so that the check after it need not repeat it. */
+const handlersWith = (
+  told: Map<ThreadId, ReadonlyArray<string>>,
+): McpToolAccess.Handlers<Toolkit.Tools<typeof CadToolkit>> => ({
   cad_start: McpToolAccess.actsAsCaller(() =>
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
@@ -441,10 +447,12 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
                 : "the draft changed again right after"
             }. Use cad_read, then cad_check.`,
           };
+        const changes = bounded([...lookLines(after, named.bodies), ...changeLines(after)]);
+        told.set(thread, changes);
         const loose = looseSketches(operations, after.workingFeatures);
         return {
           revision: named.revision,
-          changes: bounded([...lookLines(after, named.bodies), ...changeLines(after)]),
+          changes,
           problems: boundedProblems(checkDraft(after).problems),
           ...(notNamed.length > 0 && {
             notNamed,
@@ -485,33 +493,37 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           Effect.orElseSucceed(() => []),
         );
       const { parts, lost } = partLines(draft, bodies);
+      const notChecked = [
+        ...(early === null ? [] : [early]),
+        ...(lag === null ? [] : [lag.words]),
+        ...(problems.length > MAX_LINES
+          ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]
+          : []),
+        ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
+        ...(withoutRules.length === 0
+          ? []
+          : [
+              `Required inputs of ${bounded(withoutRules.map(nameOf)).join(", ")}: no rules for this feature type. Make sure featureType is spelled as Onshape does.`,
+            ]),
+        ...(untraceable.length === 0
+          ? []
+          : [
+              `Some picks in these do not say which feature they are of, so they could not be checked: ${bounded(untraceable.map(nameOf)).join(", ")}.`,
+            ]),
+      ];
+      const changes = bounded([...lookLines(draft, bodies), ...changeLines(draft)]);
+      const isTold = changes.length > 0 && Equal.equals(told.get(yield* threadId), changes);
+      // Once, because later the agent may have lost the list.
+      told.delete(yield* threadId);
       return {
         ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,
-        changes: bounded([...lookLines(draft, bodies), ...changeLines(draft)]),
+        changes: isTold ? ["As cad_edit just listed them."] : changes,
         problems: boundedProblems(problems),
         rebuilt: bounded(rebuilt),
         // Without any, nobody knows where the names go.
         parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
-        notChecked: [
-          ...(early === null ? [] : [early]),
-          ...(lag === null ? [] : [lag.words]),
-          "Whether Onshape rebuilds the part the same way. That is only known after the user sends it, with Send to Onshape in the CAD panel.",
-          ...(problems.length > MAX_LINES
-            ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]
-            : []),
-          ...(draft.workingFilesProblem === null ? [] : [draft.workingFilesProblem]),
-          ...(withoutRules.length === 0
-            ? []
-            : [
-                `Required inputs of ${bounded(withoutRules.map(nameOf)).join(", ")}: no rules for this feature type. Make sure featureType is spelled as Onshape does.`,
-              ]),
-          ...(untraceable.length === 0
-            ? []
-            : [
-                `Some picks in these do not say which feature they are of, so they could not be checked: ${bounded(untraceable.map(nameOf)).join(", ")}.`,
-              ]),
-        ],
+        ...(notChecked.length > 0 && { notChecked }),
       };
     }),
   ),
@@ -531,3 +543,8 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     }),
   ),
 });
+
+export const layer = McpToolAccess.toLayer(
+  CadToolkit,
+  Effect.sync(() => handlersWith(new Map())),
+);

@@ -38,14 +38,14 @@ const Lines = Schema.Array(Schema.String);
 
 export const CadViewTool = Tool.make("cad_view", {
   description:
-    "See the model with your draft edits, at any time, also in the middle of an edit. Edits that Onshape has not built are rebuilt on this computer for the picture. If that ends early, you see how far it got, or the last shape Onshape built. The picture and the text always say which shape it is and what is missing from it. Look before placing something on a side or a face, and after an edit that changes the shape. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
+    "See the model with your draft edits, at any time. What Onshape has not built is rebuilt on this computer, as far as that gets. The picture and the text say which shape it is and what is missing from it. Look before placing something on a side or a face, and after an edit that changes the shape. Parts and features go by id or part name. Drawn in perspective, so take exact positions from numbers. Drawn for you alone: the user's view does not change.",
   parameters: Schema.Struct({
     views: Schema.optional(
       Schema.Array(CadPictureView)
         .check(Schema.isMinLength(1), Schema.isMaxLength(CAD_PICTURE_MAX_VIEWS))
         .annotate({
           description:
-            "Up to 4, in one picture. Default: isometric, the opposite corner from below, top, front. For your own angle pass a camera, starting from one in `cameras`.",
+            "Up to 4, in one picture. Default: isometric, the opposite corner from below, top, front. For your own angle pass a camera. `cameras` then says each one's target and distance.",
         }),
     ),
     fit: Schema.optional(Names.annotate({ description: "Zoom in on these parts or features." })),
@@ -85,7 +85,8 @@ export const CadViewTool = Tool.make("cad_view", {
     notes: Lines,
     size: Schema.String,
     parts: Lines,
-    cameras: Schema.Array(CadPictureCamera),
+    /** Only when one was passed, to go on from. */
+    cameras: Schema.optional(Schema.Array(CadPictureCamera)),
     screenshot: Schema.Struct({
       mimeType: Schema.Literal("image/jpeg"),
       data: Schema.String,
@@ -462,7 +463,8 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           ],
           size: `${size} mm along X, Y, Z`,
           parts: firstOf(picture.parts.map(({ partId, name }) => `${partId} "${clip(name, 80)}"`)),
-          cameras: picture.cameras,
+          ...(views !== DEFAULT_VIEWS &&
+            views.some((view) => typeof view !== "string") && { cameras: picture.cameras }),
           screenshot: {
             mimeType: "image/jpeg" as const,
             data: picture.jpeg,

@@ -106,7 +106,8 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
     robot: Schema.String,
     notes: Lines,
     size: Schema.String,
-    cameras: Schema.Array(CadPictureCamera),
+    /** Only when one was passed, to go on from. */
+    cameras: Schema.optional(Schema.Array(CadPictureCamera)),
     screenshot: Schema.Struct({
       mimeType: Schema.Literal("image/jpeg"),
       data: Schema.String,
@@ -636,7 +637,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
               : []),
           ],
           size: `${picture.size.join(" x ")} mm along X, Y, Z`,
-          cameras: picture.cameras,
+          ...(views.some((view) => typeof view !== "string") && { cameras: picture.cameras }),
           screenshot: {
             mimeType: "image/jpeg" as const,
             data: picture.jpeg,
