@@ -397,25 +397,27 @@ function OpenedRobot(props: {
   /** The new parts for which the next click says what holds them, by their ids. Letting go of them ends it. */
   const [holding, setHolding] = useState<{
     readonly of: string;
-    /** The version of the assembly that the user chooses from. */
-    readonly at: string;
+    /** What the user chooses from: the version of the assembly, and whether the model shows it yet. */
+    readonly from: string;
     readonly notChosen: NotChosen | null;
   } | null>(null);
   const holdingOf = pickedNew.map(({ placedId }) => placedId).join(" ");
   const isHolding = newParts.canHold && holdingOf !== "" && holding?.of === holdingOf;
   // Or it would go on by itself once they are picked again.
   if (holding !== null && !isHolding) setHolding(null);
+  const isDrawnNow = isDrawnAsListed && isConfirmed;
+  const choosesFrom = `${assembly.ref.microversionId} ${isDrawnNow}`;
   const choose = (notChosen: NotChosen | null) =>
-    setHolding({ of: holdingOf, at: assembly.ref.microversionId, notChosen });
+    setHolding({ of: holdingOf, from: choosesFrom, notChosen });
   const holderOf = ([id, ...others]: ReadonlyArray<string>, from: "model" | "list") => {
     // The row of the picked part itself gives none, because it lets go of it at any other time.
     if (id === undefined || newParts.parts.some(({ placedId }) => placedId === id))
       return "a-new-part";
     if (others.length > 0) return "a-group";
     // The one that is drawn can be another than the one that has this id by now.
-    if (from === "model" && !(isDrawnAsListed && isConfirmed)) return "not-as-drawn";
-    // A sync can come between the look and the click.
-    if (holding?.at !== assembly.ref.microversionId) return "changed-meanwhile";
+    if (from === "model" && !isDrawnNow) return "not-as-drawn";
+    // A sync, or the model it brings, can come between the look and the click.
+    if (holding?.from !== choosesFrom) return "changed-meanwhile";
     return holdTargetOf(assembly, id);
   };
   /** Whether a click on these parts was the answer to that, so that it picks nothing. */

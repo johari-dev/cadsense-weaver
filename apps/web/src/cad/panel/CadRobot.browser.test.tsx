@@ -4282,6 +4282,29 @@ it("asks again when a sync came between the look and the click", async () => {
   await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
 });
 
+it("asks again when the model of the last sync came between the look and the click", async () => {
+  const world = holdable();
+  await using app = await openRobot(world);
+  await app.click("placed-1");
+  const synced = withOtherBumper(world.assembly);
+  await act(() => app.cad.set({ assembly: synced }));
+  await expect.element(page.getByText("From before the last sync")).toBeVisible();
+  await button("Hold").click();
+  const { revision } = synced.status;
+  const drawn = { ...synced.status.robot!, modelId: `robot ${revision}`, revision };
+  await act(() =>
+    app.cad.set({ assembly: { ...synced, status: { ...synced.status, robot: drawn } } }),
+  );
+  await expect.element(page.getByText("From before the last sync")).not.toBeInTheDocument();
+  await app.click("bumper");
+  await expect
+    .element(page.getByText("The assembly has just changed. Choose again."))
+    .toBeVisible();
+  expect(heldTo(app)).toEqual([null, null]);
+  await app.click("bumper");
+  await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
+});
+
 it("stops choosing with the part let go, and does not go on when it is picked again", async () => {
   await using app = await openRobot(holdable());
   await app.click("placed-1");
