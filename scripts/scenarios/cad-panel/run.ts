@@ -585,7 +585,9 @@ chapter("A part before the first message", async () => {
     await until("the thread of the message", async () => !(await isDraft(page)));
     await untilWidth(page, 92);
     await agentSaid(page, "I set #width to 92 mm");
-    await lineUnder(page, "Set #width to 92 mm").getByText("1 change to the model").waitFor();
+    await lineUnder(page, "Set #width to 92 mm")
+      .getByRole("img", { name: "1 change to the model", exact: true })
+      .waitFor();
     await row().waitFor({ state: "detached" });
     return [check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1)];
   });
@@ -1939,7 +1941,9 @@ chapter("A helper works on after its agent", async () => {
     });
     const before = await sizeInDraft(page, "#width");
     await untilWidth(page, 94);
-    await lineUnder(page, wish).getByText("1 change to the model").waitFor();
+    await lineUnder(page, wish)
+      .getByRole("img", { name: "1 change to the model", exact: true })
+      .waitFor();
     await button("Show before this", lineUnder(page, wish)).waitFor();
     return [check("It was the helper", before === 94, false)];
   });
