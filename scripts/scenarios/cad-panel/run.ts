@@ -2172,7 +2172,8 @@ chapter("New parts on the robot", async () => {
         return Option.getOrThrow(placing)!.parts.map(({ place }) => place);
       };
       const before = await places();
-      const offer = page.getByText("Ctrl+Z to undo");
+      // It is there once more for screen readers.
+      const offer = page.getByText("Ctrl+Z to undo").first();
       await until("the other thread to be settled", async () => {
         if (await offer.isVisible()) return true;
         // Refused for as long as its agent still works, so it is asked again.
