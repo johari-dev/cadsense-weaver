@@ -446,8 +446,9 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
 - `opLoft` takes one vertex connection. `opFitSpline` spaces points centripetally, per
   `std/fitSpline.fs`.
 - `opOffsetWire` makes thin walls of lines and arcs as recorded: the first thickness to the right of
-  the first picked line, outward around a loop, corners run on to a point, ends cut square. Arcs at a
-  corner, walls that run over themselves or another, and too thick ones stop.
+  the first picked line, outward around a loop, corners run on to a point, ends cut square. It stops
+  at arcs at a corner or drawn clockwise, walls that touch themselves or another, too thick ones, and
+  an open wall that starts with an edge the sketch didn't draw (which side is the right isn't known).
 - Still stopping in this area: `opOffsetCurveOnFace`, `opCreateCurvesOnFace`,
   `opMoveCurveBoundary`, `opBoundarySurface`, `opConstrainedSurface`, `opWrap`, `opCreateIsocline`,
   `opSplitByIsocline`; periodic targets, derivatives and `interpolateIndices` in

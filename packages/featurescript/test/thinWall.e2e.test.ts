@@ -9,11 +9,12 @@ import { solidVolumes } from "./partStudio.ts";
  * Thin walls beyond the ones Onshape answered (answers.e2e.test.ts has those): what follows from them,
  * and what must stop.
  *
- * Ways this goes wrong: a thickness goes to the other side; a wall that runs over itself, or whose
+ * Ways this goes wrong: a thickness goes to the other side; a wall that runs over or into itself, or whose
  * corners don't fit, passes with a wrong shape; lines that only nearly meet are joined; a line picked
  * twice counts twice.
  */
 const runtime = await FeatureScriptRuntime.withGeometry();
+let counter = 0;
 type Point = [number, number];
 const sketch = (entities: NonNullable<FeatureJson["entities"]>) =>
   feature(
@@ -87,6 +88,16 @@ describe("thin walls", () => {
     expect(wall(straight, [edge("a")], both(2, 1, true)).y).toEqual([-1, 2]);
     expect(wall([line("a", [30, 0], [0, 0])], [edge("a")], both(2, 0)).y).toEqual([0, 2]);
     expect(wall(straight, [edge("a")], middle(4))).toEqual({ why: "", areas: [120], y: [-2, 2] });
+    // The same wall from whichever line it starts.
+    const steps = [
+      line("a", [0, 0], [10, 0]),
+      line("b", [10, 0], [10, 10]),
+      line("c", [10, 10], [20, 10]),
+    ];
+    for (const order of ["abc", "cba", "bac", "bca"]) {
+      const { why, areas } = wall(steps, [...order].map(edge), both(2, 0));
+      expect([why, areas.length, areas[0]?.toFixed(6)], order).toEqual(["", 1, "60.000000"]);
+    }
     // An outer corner runs on to a point: 32 x 2 and 20 x 2.
     expect(wall(angle, [edge("a"), edge("b")], both(2, 0)).areas[0]).toBeCloseTo(104, 6);
     expect(wall(angle, [edge("a"), edge("b")], both(0, 2)).areas[0]).toBeCloseTo(96, 6);
@@ -182,19 +193,67 @@ describe("thin walls", () => {
       line("c", [40, 20], [20, 20]),
       line("d", [20, 20], [20, 1]),
     ];
-    stops(hook, ["a", "b", "c", "d"].map(edge), both(1, 1), /runs over itself/);
+    stops(hook, ["a", "b", "c", "d"].map(edge), both(1, 1), /runs over or into itself/);
     // Two walls that touch, and one that goes around another.
     stops(
       [...straight, line("b", [0, 3], [30, 3])],
       [edge("a"), edge("b")],
       both(2, 2),
-      /runs over itself or another/,
+      /runs over or into itself or another/,
     );
+    // The very same place twice, a single corner, and a sliver between a ring and its curve's chord.
+    for (const [pair, one, two] of [
+      [[line("a", [0, 0], [30, 0]), line("b", [30, -2], [0, -2])], 2, 0],
+      [[line("a", [0, 0], [30, 0]), line("b", [30, 2], [60, 2])], 1, 1],
+      [[circle("a", [0, 0], 100), line("b", [99.8, 5], [99.8, 5.1])], 0.005, 0.005],
+    ] as const)
+      stops(pair, [edge("a"), edge("b")], both(one, two), /itself or another/);
     stops(
       [circle("c", [0, 0], 20), circle("d", [0, 0], 10)],
       [edge("c"), edge("d")],
       both(1, 1),
       /another/,
     );
+  });
+
+  it("stops at lines in several planes, and at an arc drawn clockwise through three points", () => {
+    const made = (body: string) => {
+      const module = runtime.load(
+        `test/thinWall${counter++}.fs`,
+        `FeatureScript 3095;
+import(path : "onshape/std/geometry.fs", version : "3095.0");
+annotation { "Feature Type Name" : "Test" }
+export const test = defineFeature(function(context is Context, id is Id, definition is map)
+    precondition {}
+    {
+        const at = function(x, y, z) { return vector(x, y, z) * millimeter; };
+        const drawn = function(name, origin, draw)
+            {
+                const s = newSketchOnPlane(context, id + name, { "sketchPlane" : plane(origin, vector(0, 0, 1)) });
+                draw(s);
+                skSolve(s);
+                return qCreatedBy(id + name, EntityType.EDGE);
+            };
+        const wall = function(edges)
+            {
+                opOffsetWire(context, id + "wall", { "edges" : edges, "normal" : vector(0, 0, 1), "offset1" : 2 * millimeter, "offset2" : 0 * millimeter, "flip" : false, "makeRegions" : true });
+            };
+        ${body}
+    });
+`,
+      );
+      const [only] = runtime.runFeatures([{ module, feature: "test" }]).features;
+      return only!.fault?.message ?? only!.statusEnum ?? "";
+    };
+    const lineAt = (name: string, z: number) =>
+      `drawn("${name}", at(0, 0, ${z}), function(s) { skLineSegment(s, "l", { "start" : vector(0, ${z}) * millimeter, "end" : vector(30, ${z}) * millimeter }); })`;
+    expect(made(`wall(${lineAt("one", 0)});`)).toBe("");
+    expect(made(`wall(qUnion([${lineAt("one", 0)}, ${lineAt("two", 5)}]));`)).toMatch(
+      /several planes/,
+    );
+    const arcBy = (y: number) =>
+      `wall(drawn("arc", at(0, 0, 0), function(s) { skArc(s, "a", { "start" : vector(10, 0) * millimeter, "mid" : vector(0, ${y}) * millimeter, "end" : vector(-10, 0) * millimeter }); }));`;
+    expect(made(arcBy(10))).toBe("");
+    expect(made(arcBy(-10))).toMatch(/clockwise arc/);
   });
 });

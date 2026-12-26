@@ -184,7 +184,7 @@ function arcThrough(call: BuiltinCall, start: Vec2, mid: Vec2, end: Vec2) {
   const radius = Math.hypot(ax - center[0], ay - center[1]);
   return turn > 0
     ? { kind: "arc" as const, center, radius, start, end }
-    : { kind: "arc" as const, center, radius, start: end, end: start };
+    : { kind: "arc" as const, center, radius, start: end, end: start, swapped: true };
 }
 
 /**
