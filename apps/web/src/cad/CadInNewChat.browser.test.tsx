@@ -245,7 +245,6 @@ it("A2 A3 A4 A5 opens another CAD in a chat of its own, and leaves this one as i
   await app.openPart();
   await expect.element(panel).toBeVisible();
   const { getState } = useComposerDraftStore;
-  await act(() => getState().setPrompt(app.draftId, "Make it lighter"));
 
   await another.click();
   await expect.poll(app.isOpen).toBe(false);
@@ -260,7 +259,29 @@ it("A2 A3 A4 A5 opens another CAD in a chat of its own, and leaves this one as i
   await expect.poll(app.isOpen).toBe(true);
   await expect.element(panel).toBeVisible();
   expect(app.session()?.threadId).toBe(app.threadId);
+  // Nor is its message lost.
+  await act(() => getState().setPrompt(app.draftId, "Make it lighter"));
+  await another.click();
+  await expect.element(link).toHaveFocus();
   expect(getState().getComposerDraft(app.draftId)?.prompt).toBe("Make it lighter");
+});
+
+it("A4 takes over a link that was pasted before the panel was there", async () => {
+  await using app = await openEmptyChat("draft-slow");
+  await app.openPart();
+  await act(() => app.cad.set({ onlyIn: app.threadId }));
+  await expect.element(panel).toBeVisible();
+  await act(() => app.cad.set({ isSilent: true }));
+  await another.click();
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer).toHaveFocus();
+  const url = "https://cad.onshape.com/documents/1/w/2/e/3";
+  await userEvent.keyboard(url);
+  await expect.element(composer).toHaveTextContent(url);
+  await act(() => app.cad.set({ isSilent: false }));
+  await expect.element(link).toHaveValue(url);
+  await expect.element(link).toHaveFocus();
+  await expect.element(composer).toHaveTextContent("");
 });
 
 it("A1 A3 offers it in a chat with messages too, also for a part that is still empty", async () => {

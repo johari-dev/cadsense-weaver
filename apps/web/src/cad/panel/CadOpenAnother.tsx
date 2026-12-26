@@ -6,17 +6,17 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { PackagePlusIcon } from "lucide-react";
-import { type RefObject, useEffect } from "react";
+import { type RefObject, useEffect, useEffectEvent } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { readThreadShell } from "../../state/entities";
+import { readThreadProjection, readThreadShell } from "../../state/entities";
 import { HeaderButton } from "../CadToolRail";
 
-/** The new chats whose field for the link has not been on screen yet. */
-const waiting = new Set<string>();
+/** The chat that was opened last to paste a link, until its field is on screen. */
+let waiting: string | null = null;
 
 /**
  * The way to another CAD while one is open. A chat has one, so it opens a new chat in the same project,
@@ -30,13 +30,15 @@ export function CadOpenAnother({ threadRef }: { readonly threadRef: ScopedThread
   const open = async () => {
     const chat =
       readThreadShell(threadRef) ??
-      useComposerDraftStore.getState().getDraftSessionByRef(threadRef);
-    if (chat === null) return;
-    const { environmentId, projectId } = chat;
-    const opened = await openNewThread(scopeProjectRef(environmentId, projectId));
+      useComposerDraftStore.getState().getDraftSessionByRef(threadRef) ??
+      // One that was opened by its address can be on screen before the list has it.
+      readThreadProjection(threadRef)?.thread;
+    if (!chat) return;
+    const { environmentId } = threadRef;
+    const opened = await openNewThread(scopeProjectRef(environmentId, chat.projectId));
     if (opened === null) return;
     const next = scopeThreadRef(environmentId, opened.threadId);
-    waiting.add(scopedThreadKey(next));
+    waiting = scopedThreadKey(next);
     useRightPanelStore.getState().open(next, "cad");
   };
   return (
@@ -48,14 +50,25 @@ export function CadOpenAnother({ threadRef }: { readonly threadRef: ScopedThread
   );
 }
 
-/** Puts the cursor into the field for the link, once, in a chat that was opened to paste one. */
+/**
+ * Puts the cursor into the field for the link, once, in a chat that was opened to paste one. A link that
+ * was pasted before the field was there went into the message, and comes along.
+ */
 export function useLinkFocus(
   threadRef: ScopedThreadRef,
   field: RefObject<HTMLInputElement | null>,
+  onLink: (url: string) => void,
 ) {
-  const key = scopedThreadKey(threadRef);
+  const takeOver = useEffectEvent(() => {
+    if (waiting !== scopedThreadKey(threadRef)) return;
+    waiting = null;
+    field.current?.focus({ preventScroll: true });
+    const { getComposerDraft, setPrompt } = useComposerDraftStore.getState();
+    const message = getComposerDraft(threadRef)?.prompt.trim() ?? "";
+    if (!/^https:\/\/\S*onshape\.com\/\S+$/i.test(message)) return;
+    setPrompt(threadRef, "");
+    onLink(message);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the click was in another chat, and whoever made it pastes next
-  useEffect(() => {
-    if (waiting.delete(key)) field.current?.focus({ preventScroll: true });
-  }, [key, field]);
+  useEffect(takeOver, []);
 }

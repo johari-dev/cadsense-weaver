@@ -243,6 +243,8 @@ export const milestoneOf = (
 export interface CadWorld {
   /** The only thread that has the part and the robot. Null when every one has them. */
   readonly onlyIn: ThreadId | null;
+  /** Nobody hears of parts and robots, as on a slow connection. */
+  readonly isSilent: boolean;
   readonly session: OnshapeSession;
   readonly draft: CadDraft | null;
   /** When an agent last changed the draft. */
@@ -342,6 +344,7 @@ const statusOf = ({
 
 const EMPTY: CadWorld = {
   onlyIn: null,
+  isSilent: false,
   session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
   draft: null,
   draftEditedAt: null,
@@ -376,7 +379,11 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
-    SubscriptionRef.changes(world).pipe(Stream.map(select), Stream.changes);
+    SubscriptionRef.changes(world).pipe(
+      Stream.filter(({ isSilent }) => !isSilent),
+      Stream.map(select),
+      Stream.changes,
+    );
   const work = <A>(call: OnshapeWork, answer: Effect.Effect<A>) =>
     Effect.suspend((): Effect.Effect<A, CadError | CadLocalError> => {
       calls.push(call);

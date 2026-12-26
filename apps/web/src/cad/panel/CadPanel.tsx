@@ -670,7 +670,7 @@ function ImportForm(props: {
   const [url, setUrl] = useState("");
   const errorId = useId();
   const field = useRef<HTMLInputElement>(null);
-  useLinkFocus(props.threadRef, field);
+  useLinkFocus(props.threadRef, field, setUrl);
   const busy = props.syncing || actions.pending !== null;
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
