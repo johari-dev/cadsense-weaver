@@ -569,7 +569,7 @@ it("says why a link does not open, and keeps it to try again", async () => {
   await using app = await openRobot({});
   const link = page.getByRole("textbox", { name: "Onshape link" });
   for (const [path, reason] of [
-    ["private", "Your Onshape account can't open this document."],
+    ["private", "Your Onshape account can't open this link."],
     ["v/4/robot", "This link is of a saved version."],
     ["whole", "This link is of a whole document."],
   ] as const) {
@@ -581,6 +581,14 @@ it("says why a link does not open, and keeps it to try again", async () => {
   }
   // Nothing was opened in place of what they lead to.
   expect(app.cad.calls).toEqual([]);
+  // The browser would not send this one as an address.
+  await link.fill("cad.onshape.com/robot");
+  await button("Open").click();
+  await vi.waitFor(() =>
+    expect(app.cad.calls).toMatchObject([
+      { method: "openAssembly", input: { url: "cad.onshape.com/robot" } },
+    ]),
+  );
 });
 
 it("measures faces and edges, and leaves the viewer as a Part Studio needs it", async () => {

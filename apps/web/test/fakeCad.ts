@@ -470,7 +470,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         if (url.includes("/v/"))
           return Effect.succeed({
             _tag: "version",
-            url: url.replace("/v/", "/w/"),
+            mainUrl: url.replace("/v/", "/w/"),
             name: about.name,
           });
         return url.endsWith("/whole")

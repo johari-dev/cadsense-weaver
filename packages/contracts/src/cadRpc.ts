@@ -134,13 +134,13 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
       case "company-address":
         return "Only links that begin with cad.onshape.com can be opened yet.";
       case "no-access":
-        return "The signed-in Onshape account cannot open this document.";
+        return "The signed-in Onshape account cannot open this link, or what it leads to was deleted.";
       case "saved-version":
         return "This link is of a saved version. Open the document in Onshape and copy the link from there.";
       case "no-tab":
         return "This link is of a whole document. Open the tab in Onshape and copy the link from there.";
       case "no-cad":
-        return "This document has no assembly and no Part Studio.";
+        return "This link leads to no assembly and no Part Studio.";
       case "not-a-part-studio":
         return "This link does not open an Onshape Part Studio.";
       case "not-an-assembly":
@@ -274,7 +274,7 @@ export type CadReadLinkInput = typeof CadReadLinkInput.Type;
 
 /** A name in Onshape, on one line and short enough to be a project's. Null when nobody knows it. */
 const LinkName = Schema.NullOr(Schema.String);
-/** What a link leads to. Every `url` in it is one that opens the tab as it is now. */
+/** What a link leads to. Each `url` opens the tab as it is now. */
 export const CadLink = Schema.Union([
   Schema.TaggedStruct("tab", {
     url: Schema.String,
@@ -297,8 +297,11 @@ export const CadLink = Schema.Union([
       }),
     ),
   }),
-  /** The link is of a saved state, which cannot be opened. `url` is the same place as it is now. */
-  Schema.TaggedStruct("version", { url: Schema.String, name: LinkName }),
+  /**
+   * The link is of a saved state, which cannot be opened. `mainUrl` is the same tab in the document's main
+   * workspace as it is now. That can lack the tab, when the version was saved on a branch.
+   */
+  Schema.TaggedStruct("version", { mainUrl: Schema.String, name: LinkName }),
 ]);
 export type CadLink = typeof CadLink.Type;
 

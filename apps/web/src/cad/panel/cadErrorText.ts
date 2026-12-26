@@ -15,7 +15,9 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
   switch (reason) {
     case "not-a-document":
       return resolve(
-        msg("This is not an Onshape link. Copy the address of a Part Studio or an assembly."),
+        msg(
+          "This is not the link of an Onshape document. Copy the address of a Part Studio or an assembly.",
+        ),
       );
     case "company-address":
       return resolve(
@@ -26,7 +28,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "no-access":
       return resolve(
         msg(
-          "Your Onshape account can't open this document. Ask its owner to share it with you, or sign in with the account that has it.",
+          "Your Onshape account can't open this link. Ask the owner to share the document with you, or sign in with the account that has it. It may also have been deleted.",
         ),
       );
     case "saved-version":
@@ -42,7 +44,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
         ),
       );
     case "no-cad":
-      return resolve(msg("This document has no Part Studio and no assembly."));
+      return resolve(msg("This link leads to no Part Studio and no assembly."));
     case "not-a-part-studio":
       return resolve(msg("This link does not open an Onshape Part Studio."));
     case "not-an-assembly":

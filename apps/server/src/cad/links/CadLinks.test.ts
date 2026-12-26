@@ -53,6 +53,8 @@ const makeWorld = () => {
     status: 200,
     tabs: TABS as ReadonlyArray<object>,
     session: { _tag: "signed-in", accountId, name: "Someone" } as object,
+    /** Who is signed in once the first answer is here. */
+    meanwhile: null as object | null,
     asked: [] as Array<string>,
   };
   const bridge = OnshapeBridge.OnshapeBridge.of({
@@ -60,6 +62,7 @@ const makeWorld = () => {
       Effect.suspend(() => {
         onshape.asked.push(call.path);
         assert.strictEqual(call.accountId, accountId);
+        onshape.session = onshape.meanwhile ?? onshape.session;
         const about = call.path === `/documents/${DOCUMENT}` ? onshape.about : null;
         if (about !== null && "_tag" in about) return Effect.fail(about);
         const body = call.path.endsWith("/elements") ? onshape.tabs : { microversion: STATE };
@@ -102,6 +105,8 @@ it.effect("knows the tab in every way a link can be copied, with one question", 
       `  ${linkTo(ROBOT)}\n`,
       linkTo(ROBOT).replace("https://", ""),
       linkTo(ROBOT).replace("https://", "http://"),
+      linkTo(ROBOT).replace("https://", "https:/"),
+      linkTo(ROBOT).replace("https://", "https://someone@"),
       `${linkTo(ROBOT)}?renderMode=0&uiState=${id("e")}#here`,
       `${linkTo(ROBOT)}?configuration=default`,
     ]) {
@@ -131,6 +136,8 @@ it.effect("asks Onshape nothing about what is no document", () =>
       `${SITE}/short/w/${MAIN}/e/${ROBOT}`,
       `${linkTo(ROBOT)}/more`,
       `ftp://cad.onshape.com/documents/${DOCUMENT}`,
+      `mailto:a@cad.onshape.com/documents/${DOCUMENT}`,
+      `https://cad.onshape.com:8443/documents/${DOCUMENT}`,
     ])
       assert.strictEqual(yield* refusal(url), "not-a-document", url);
     for (const url of [
@@ -176,29 +183,51 @@ it.effect("lets a link through that Onshape does not describe, and only then", (
 
 it.effect("says that this account has no access, once two answers say so", () =>
   Effect.gen(function* () {
-    const { onshape, refusal } = makeWorld();
+    const { onshape, read, refusal } = makeWorld();
     onshape.about = { status: 404, body: {} };
     onshape.status = 403;
     for (const url of [linkTo(ROBOT), linkTo(ROBOT, `v/${VERSION}`), `${SITE}/${DOCUMENT}`])
       assert.strictEqual(yield* refusal(url), "no-access", url);
-    onshape.status = 500;
-    assert.strictEqual(yield* refusal(linkTo(ROBOT)), "OnshapeUnavailableError");
+    assert.strictEqual(yield* refusal(`${SITE}/${DOCUMENT}/w/${MAIN}`), "no-access");
+    // Anything else is no such answer, and opening the tab asks for nothing of this.
+    for (const status of [400, 408, 500]) {
+      onshape.status = status;
+      assert.deepStrictEqual(yield* read(linkTo(ROBOT)), { ...ROBOT_TAB, name: null });
+      assert.strictEqual(yield* refusal(`${SITE}/${DOCUMENT}`), "no-tab");
+    }
   }),
 );
 
-it.effect("leads from a saved version to the same tab as it is now", () =>
+it.effect("does not take the answer for somebody who signed out meanwhile for no answer", () =>
+  Effect.gen(function* () {
+    const { onshape, refusal } = makeWorld();
+    // As the desktop app says it, which knows only that the answer is not for this account.
+    onshape.about = new OnshapeUnavailableError({ maybeSent: true });
+    const before = onshape.session;
+    for (const [after, expected] of [
+      [{ _tag: "signed-out" }, "OnshapeSignedOutError"],
+      [{ ...before, accountId: id("b") }, "OnshapeWrongAccountError"],
+    ] as const) {
+      onshape.session = before;
+      onshape.meanwhile = after;
+      assert.strictEqual(yield* refusal(linkTo(ROBOT)), expected);
+    }
+  }),
+);
+
+it.effect("leads from a saved version to the same tab in main", () =>
   Effect.gen(function* () {
     const { onshape, read, refusal } = makeWorld();
     const name = "Practice robot";
     for (const at of [`v/${VERSION}`, `m/${STATE}`])
       assert.deepStrictEqual(yield* read(linkTo(ROBOT, at)), {
         _tag: "version",
-        url: linkTo(ROBOT),
+        mainUrl: linkTo(ROBOT),
         name,
       });
     assert.deepStrictEqual(yield* read(`${SITE}/${DOCUMENT}/v/${VERSION}`), {
       _tag: "version",
-      url: `${SITE}/${DOCUMENT}/w/${MAIN}`,
+      mainUrl: `${SITE}/${DOCUMENT}/w/${MAIN}`,
       name,
     });
     // Without the main workspace nobody knows where "now" is.

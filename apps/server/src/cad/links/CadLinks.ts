@@ -10,6 +10,7 @@ import {
   type OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  OnshapeWrongAccountError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -49,7 +50,9 @@ const decodeLinkIds = Schema.decodeUnknownOption(
 /** Where an address leads, also without its `https://`. */
 const parseLink = Effect.fn("parseLink")(function* (url: string) {
   const text = url.trim();
-  const address = URL.parse(/^\w+:\/\//.test(text) ? text : `https://${text}`);
+  // As some browsers copy it.
+  const isBare = /^[\w.-]+\.onshape\.com(?:\/|$)/i.test(text);
+  const address = URL.parse(isBare ? `https://${text}` : text);
   const isWeb = address?.protocol === "https:" || address?.protocol === "http:";
   if (!isWeb) return yield* refuse("not-a-document");
   const ids = Option.getOrNull(decodeLinkIds(LINK_PATH.exec(address.pathname)?.groups));
@@ -123,55 +126,65 @@ const make = Effect.gen(function* () {
 
   const ask = (accountId: OnshapeUserId, path: string) =>
     bridge.call({ route: "read", method: "GET", path, accountId });
-  const isRefused = (status: number) => status >= 400 && status < 500;
-  /** Reads what every document has that this account can open, so a refusal means that it cannot. */
+  /** Of a document or workspace that is private, or gone. Onshape does not say which. */
+  const isDenied = (status: number) => status === 403 || status === 404;
   const get = Effect.fnUntraced(function* (accountId: OnshapeUserId, path: string) {
     const { status, body } = yield* ask(accountId, path);
     if (status === 200) return body;
-    if (isRefused(status)) return yield* refuse("no-access");
+    if (isDenied(status)) return yield* refuse("no-access");
     return yield* new OnshapeUnavailableError({ maybeSent: true });
   });
   const notUnderstood = (cause: Schema.SchemaError) =>
     Effect.logError("Onshape described a document in a way we do not understand.", { cause }).pipe(
       Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
     );
-
-  /** `isRefused` when it may be that this account cannot open the document. */
-  const readAbout = (accountId: OnshapeUserId, documentId: OnshapeDocumentId) =>
-    ask(accountId, `/documents/${documentId}`).pipe(
-      Effect.map(({ status, body }) => ({
-        ...(status === 200 ? describe(body) : UNKNOWN),
-        isRefused: isRefused(status),
-      })),
-      // The others are about the user or a limit, and would stop what comes next too.
+  /**
+   * For what the link can do without: no answer is one too. What is about the user or a limit still fails, as
+   * it would stop what comes next, and so does an answer that is missing because somebody else signed in.
+   */
+  const askAside = Effect.fnUntraced(function* (accountId: OnshapeUserId, path: string) {
+    const nothing = { status: 0, body: undefined };
+    return yield* ask(accountId, path).pipe(
       Effect.catchTags({
-        OnshapeUnavailableError: () => Effect.succeed({ ...UNKNOWN, isRefused: false }),
-        OnshapeTooLargeError: () => Effect.succeed({ ...UNKNOWN, isRefused: false }),
-        OnshapeVersionMismatchError: () => Effect.succeed({ ...UNKNOWN, isRefused: false }),
+        OnshapeUnavailableError: Effect.fnUntraced(function* () {
+          const actual = yield* OnshapeBridge.signedInAccount(bridge);
+          if (actual !== accountId)
+            return yield* new OnshapeWrongAccountError({ expected: accountId, actual });
+          return nothing;
+        }),
+        OnshapeTooLargeError: () => Effect.succeed(nothing),
+        OnshapeVersionMismatchError: () => Effect.succeed(nothing),
       }),
     );
+  });
 
   const read: CadLinks["Service"]["read"] = Effect.fn("CadLinks.read")(function* ({ url }) {
     const link = yield* parseLink(url);
     const { documentId, workspaceId, versionId, microversionId, elementId } = link;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const { name, main, isViewOnly, ...about } = yield* readAbout(accountId, documentId);
+    const about = yield* askAside(accountId, `/documents/${documentId}`);
+    const { name, main, isViewOnly } = about.status === 200 ? describe(about.body) : UNKNOWN;
     const document = `/documents/d/${documentId}`;
-    if (about.isRefused) {
-      const known =
-        workspaceId !== undefined
-          ? `w/${workspaceId}/currentmicroversion`
-          : versionId !== undefined
-            ? `v/${versionId}/elements`
-            : microversionId !== undefined
-              ? `m/${microversionId}/elements`
-              : "versions";
-      yield* get(accountId, `${document}/${known}`);
+    /** What else tells whether this account can open it. Null where that is read anyway. */
+    const second =
+      versionId !== undefined
+        ? `v/${versionId}/elements`
+        : microversionId !== undefined
+          ? `m/${microversionId}/elements`
+          : workspaceId === undefined
+            ? "versions"
+            : elementId === undefined
+              ? null
+              : `w/${workspaceId}/currentmicroversion`;
+    // One refusal is not enough, because nobody has seen yet to whom Onshape describes a document.
+    if (isDenied(about.status) && second !== null) {
+      const { status } = yield* askAside(accountId, `${document}/${second}`);
+      if (isDenied(status)) return yield* refuse("no-access");
     }
 
     if (versionId !== undefined || microversionId !== undefined) {
       if (main === undefined) return yield* refuse("saved-version");
-      return { _tag: "version", url: linkOf(documentId, main, elementId), name };
+      return { _tag: "version", mainUrl: linkOf(documentId, main, elementId), name };
     }
     const workspace = workspaceId ?? main;
     if (workspace === undefined) return yield* refuse("no-tab");
