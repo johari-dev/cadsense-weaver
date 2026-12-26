@@ -27,7 +27,10 @@ export type AlreadyAdded = (
 /** The same three-way comparison as Send. An answer only decides the fields both sides touched. */
 export const rebaseExternal = Effect.fnUntraced(function* (
   base: Base,
-  main: Base & { readonly source: CadPartStudioRef; readonly alreadyAdded: AlreadyAdded | undefined },
+  main: Base & {
+    readonly source: CadPartStudioRef;
+    readonly alreadyAdded: AlreadyAdded | undefined;
+  },
   edits: Edits,
   microversionId: OnshapeMicroversionId,
   use: "main" | "local" | undefined,

@@ -419,6 +419,33 @@ live("S10 an older drawing never ends after a newer one", (world) =>
   }),
 );
 
+// Rewriting undo revisions must not make a locally added body vanish from the drawing or Send.
+live("sync keeping an unsent bracket redraws it on the robot and can still send it", (world) =>
+  Effect.gen(function* () {
+    const sizes = bracket.slice(0, 2);
+    yield* world.syncFeatures(threadId, sizes);
+    yield* world.editAsUser(
+      threadId,
+      bracket.slice(2).map((feature, i) => ({
+        _tag: "add-feature",
+        feature,
+        afterFeatureId: bracket[i + 1]!.featureId,
+      })),
+    );
+    const placedId = yield* world.place("Brace", brace);
+    const list = yield* world.placed.read({ threadId });
+    const changed = thickness("20 mm");
+    if (changed._tag !== "update-feature") throw new Error("Expected a thickness change");
+    yield* world.syncFeatures(threadId, [sizes[0], changed.feature], "keep");
+    const drawing = yield* world.start;
+    yield* Effect.forkScoped(Stream.runDrain(drawing.follow({ threadId })));
+    yield* world.robotWhen(has(placedId));
+    expect((yield* world.sizeOf(placedId))[0]).toBe(35); // The boss ends at #thk + 15 mm.
+    const sent = yield* world.takeNow(yield* world.startSends, list);
+    expect(sent.parts[0]?.part).toEqual(list.parts[0]?.part);
+  }),
+);
+
 live("B8 a part of the draft follows its feature to the id that a merge gave it", (world) =>
   Effect.gen(function* () {
     const { placed } = world;

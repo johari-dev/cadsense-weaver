@@ -482,9 +482,19 @@ const startWorld = Effect.fn("startWorld")(function* (
           source: draft.manifest.source,
           alreadyAdded,
         };
-        const moved = yield* rebaseExternal(draft, main, draft, target.main().microversion, undefined);
+        const moved = yield* rebaseExternal(
+          draft,
+          main,
+          draft,
+          target.main().microversion,
+          undefined,
+        );
         importMain(before.revision + 1);
-        draft = { ...draft, ...moved, placementSince: before.placementSince ?? before.historySince };
+        draft = {
+          ...draft,
+          ...moved,
+          placementSince: before.placementSince ?? before.historySince,
+        };
         return;
       }
       if (discardRevision === undefined) return yield* syncKeepingEdits;
@@ -542,7 +552,11 @@ const startWorld = Effect.fn("startWorld")(function* (
             const inDraft = parts.flatMap((one) => {
               const { part } = one;
               if (part._tag === "known") return [one];
-              const now = asInDraft(part, { since: draft.placementSince ?? historySince, fromOnshape }, placing.newIds);
+              const now = asInDraft(
+                part,
+                { since: draft.placementSince ?? historySince, fromOnshape },
+                placing.newIds,
+              );
               const isMade = (here ?? own).some((body) => sameJson(body.part, now));
               return now && isMade ? [{ ...one, part: now }] : [];
             });
@@ -862,7 +876,9 @@ const startWorld = Effect.fn("startWorld")(function* (
     landed,
     rested,
     draft: () => draft,
-    syncKeeping: Effect.suspend(() => batches().sync({ threadId, keep: { revision: draft.revision } })),
+    syncKeeping: Effect.suspend(() =>
+      batches().sync({ threadId, keep: { revision: draft.revision } }),
+    ),
     merges,
     placing,
     comparing,
@@ -11751,17 +11767,21 @@ placing(
     }),
 );
 
-placing("sync keeping a placed addition still sends it and records its original identity", (world) =>
-  Effect.gen(function* () {
-    world.change(addBrace);
-    yield* world.place(placedAt("Left", ofDraft, 0.2));
-    const since = world.draft().historySince;
-    world.onshape.edit(world.onshape.mainId, "changes depth", setValue("Boss", "depth", "9 mm"));
-    yield* world.syncKeeping;
-    yield* applyAndMerge(world);
-    assert.deepEqual(world.robotInMain(), [...untouched, `${braceIn(world)} at 200`]);
-    assert.isTrue(world.placing.newIds.some((one) => one.from === extrudeOf && one.since === since));
-  }),
+placing(
+  "sync keeping a placed addition still sends it and records its original identity",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addBrace);
+      yield* world.place(placedAt("Left", ofDraft, 0.2));
+      const since = world.draft().historySince;
+      world.onshape.edit(world.onshape.mainId, "changes depth", setValue("Boss", "depth", "9 mm"));
+      yield* world.syncKeeping;
+      yield* applyAndMerge(world);
+      assert.deepEqual(world.robotInMain(), [...untouched, `${braceIn(world)} at 200`]);
+      assert.isTrue(
+        world.placing.newIds.some((one) => one.from === extrudeOf && one.since === since),
+      );
+    }),
 );
 
 placing(

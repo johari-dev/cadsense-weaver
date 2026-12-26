@@ -720,7 +720,12 @@ const make = Effect.gen(function* () {
         holdsWork(copy) &&
         copy.manifest?.apiVersion === manifest.apiVersion
       ) {
-        const main = { baseFeatures, variableStudios, source: manifest.source, alreadyAdded: input.alreadyAdded };
+        const main = {
+          baseFeatures,
+          variableStudios,
+          source: manifest.source,
+          alreadyAdded: input.alreadyAdded,
+        };
         const moved = yield* rebaseExternal(
           copy,
           main,
@@ -734,18 +739,27 @@ const make = Effect.gen(function* () {
           unseen: joinReferences([copy.manifest?.unseenReferences, referencesWithoutIds(known)]),
           // Only run this after checking the revision again, inside the copy lock.
           history: () =>
-            copies.rebaseHistory(threadId, copy, { baseFeatures, ...moved }, input.keep?.restartHistoryAt !== undefined, (edits) =>
-              // Only an explicit undo or redo will put an older value back on top of main.
-              rebaseExternal(
-                copy,
-                main,
-                edits,
-                microversionId,
-                "local",
-                input.keep?.resolution?.use === "main" ? copy.variableChanges : [],
-              ).pipe(Effect.mapError((error) => error.reason === "draft-has-edits"
-                ? new CadRequestError({reason: error.reason, syncHistoryAt: microversionId})
-                : error)),
+            copies.rebaseHistory(
+              threadId,
+              copy,
+              { baseFeatures, ...moved },
+              input.keep?.restartHistoryAt !== undefined,
+              (edits) =>
+                // Only an explicit undo or redo will put an older value back on top of main.
+                rebaseExternal(
+                  copy,
+                  main,
+                  edits,
+                  microversionId,
+                  "local",
+                  input.keep?.resolution?.use === "main" ? copy.variableChanges : [],
+                ).pipe(
+                  Effect.mapError((error) =>
+                    error.reason === "draft-has-edits"
+                      ? new CadRequestError({ reason: error.reason, syncHistoryAt: microversionId })
+                      : error,
+                  ),
+                ),
             ),
         };
       }
@@ -939,8 +953,10 @@ const make = Effect.gen(function* () {
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
     const { threadId, discardRevision, leavesWork, keep } = input;
     if (keep && (discardRevision !== undefined || leavesWork)) return yield* refuse("invalid-edit");
-    const expectedMicroversionId = keep?.resolution?.microversionId ?? keep?.restartHistoryAt ?? input.expectedMicroversionId;
-    if (keep?.restartHistoryAt !== undefined) yield* requireMain(keep.restartHistoryAt, expectedMicroversionId);
+    const expectedMicroversionId =
+      keep?.resolution?.microversionId ?? keep?.restartHistoryAt ?? input.expectedMicroversionId;
+    if (keep?.restartHistoryAt !== undefined)
+      yield* requireMain(keep.restartHistoryAt, expectedMicroversionId);
     yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       if (leavesWork && !isOf(opened, leavesWork)) return;

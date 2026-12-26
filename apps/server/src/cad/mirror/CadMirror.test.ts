@@ -1620,10 +1620,16 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(draft.baseFeatures).toEqual(main);
         // A fresh history must not orphan a placement of an unsent feature.
         const placed = { _tag: "draft", since: 1, madeBy: id("extra"), nth: 0 } as const;
-        expect(asInDraft(placed, {
-          since: draft.placementSince ?? draft.historySince,
-          fromOnshape: new Set(main.map((one) => one.featureId)),
-        }, [])).toEqual(placed);
+        expect(
+          asInDraft(
+            placed,
+            {
+              since: draft.placementSince ?? draft.historySince,
+              fromOnshape: new Set(main.map((one) => one.featureId)),
+            },
+            [],
+          ),
+        ).toEqual(placed);
         expect(draft.workingFeatures).toEqual([
           variable,
           sketch,
@@ -1775,20 +1781,28 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.editTable(SIZES.slice(2));
         const restartHistoryAt = world.onshape.microversion;
         expect(yield* Effect.flip(world.mirror.sync({ threadId, keep: undone }))).toMatchObject({
-          reason: "draft-has-edits", syncHistoryAt: restartHistoryAt,
+          reason: "draft-has-edits",
+          syncHistoryAt: restartHistoryAt,
         });
         expect((yield* world.history)[0]?.redoTo).toBe(changed.revision);
         // Dropping incompatible history must neither drop live edits nor apply consent to another main.
         const live = yield* world.update(undone.revision, update(renamed(extrude, "still mine")));
         expect(yield* Effect.flip(world.mirror.sync({ threadId, keep: live }))).toMatchObject({
-          reason: "draft-has-edits", syncHistoryAt: restartHistoryAt,
+          reason: "draft-has-edits",
+          syncHistoryAt: restartHistoryAt,
         });
         world.onshape.edit([...base, added("new")]);
-        expect(yield* Effect.flip(world.mirror.sync({
-          threadId, keep: { ...live, restartHistoryAt },
-        }))).toEqual(requestError("main-keeps-changing"));
+        expect(
+          yield* Effect.flip(
+            world.mirror.sync({
+              threadId,
+              keep: { ...live, restartHistoryAt },
+            }),
+          ),
+        ).toEqual(requestError("main-keeps-changing"));
         yield* world.mirror.sync({
-          threadId, keep: { ...live, restartHistoryAt: world.onshape.microversion },
+          threadId,
+          keep: { ...live, restartHistoryAt: world.onshape.microversion },
         });
         const result = yield* world.draft;
         expect(result.workingFeatures[2]?.name).toBe("still mine");

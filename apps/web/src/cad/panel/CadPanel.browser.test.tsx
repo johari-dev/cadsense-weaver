@@ -1630,7 +1630,13 @@ it("syncs with edits in one click and asks only about conflicting values", async
             local: { value: "BLIND" },
             main: { value: "THROUGH_ALL" },
           },
-          { _tag: "same-field", featureId: OnshapeFeatureId.make("bore"), name: "Bore", field: "suppressed", main: true },
+          {
+            _tag: "same-field",
+            featureId: OnshapeFeatureId.make("bore"),
+            name: "Bore",
+            field: "suppressed",
+            main: true,
+          },
           { _tag: "variable-value", table: "Sizes", name: "width", local: "12 mm", main: "14 mm" },
         ],
       },
@@ -1658,10 +1664,16 @@ it("syncs with edits in one click and asks only about conflicting values", async
   await expect.element(dialog).toMatchTextContent(/Drop your earlier versions and sync/);
   cad.refuse(null);
   await button("Start over and sync").click();
-  await vi.waitFor(() => expect(cad.calls.at(-1)?.input).toEqual({
-    threadId: thread.id,
-    keep: { revision: 2, resolution: { microversionId: MOVED, use: "local" }, restartHistoryAt: MOVED },
-  }));
+  await vi.waitFor(() =>
+    expect(cad.calls.at(-1)?.input).toEqual({
+      threadId: thread.id,
+      keep: {
+        revision: 2,
+        resolution: { microversionId: MOVED, use: "local" },
+        restartHistoryAt: MOVED,
+      },
+    }),
+  );
 });
 
 it("does not offer merged changes again before the local copy has caught up", async () => {

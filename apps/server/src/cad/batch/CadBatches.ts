@@ -4371,17 +4371,25 @@ const make = Effect.gen(function* () {
       return yield* together.syncPart({
         ...input,
         alreadyAdded: (source, baseFeatures, operations, main) =>
-          earlierFeatureIds.length > 0 && isSamePart(previous.batch.plan.source, source) &&
-          addedBefore({
-            earlierFeatureIds, baseFeatures, ...(previous.madeFor && { madeFor: previous.madeFor }),
-          }, operations, main).length > 0,
+          earlierFeatureIds.length > 0 &&
+          isSamePart(previous.batch.plan.source, source) &&
+          addedBefore(
+            {
+              earlierFeatureIds,
+              baseFeatures,
+              ...(previous.madeFor && { madeFor: previous.madeFor }),
+            },
+            operations,
+            main,
+          ).length > 0,
       });
     },
-    (effect, input) => actions.withLock(input.threadId, effect),
+    (effect, input) =>
+      input.keep ? actions.withLock(input.threadId, effect) : together.syncPart(input),
   );
 
   return CadBatches.of({
-    sync: (input) => input.keep ? sync(input) : together.syncPart(input),
+    sync,
     setTarget,
     apply,
     merge,

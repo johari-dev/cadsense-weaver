@@ -60,14 +60,19 @@ export function CadSyncButton(props: {
   const time = synced.status === "relative" ? synced.label : null;
 
   const ask = (error?: CadRequestError, resolution?: Keep["resolution"]): void => {
-    const { syncConflict, syncHistoryAt } = error ?? {};
+    const syncConflict = error?.syncConflict;
+    const syncHistoryAt = error?.syncHistoryAt;
     props.onAsk({
       revision: draft.revision,
       count,
       isHistory: syncHistoryAt !== undefined || (error !== undefined && count === 0),
-      ...(syncHistoryAt && { restart: {
-        revision: draft.revision, restartHistoryAt: syncHistoryAt, ...(resolution && { resolution }),
-      } }),
+      ...(syncHistoryAt && {
+        restart: {
+          revision: draft.revision,
+          restartHistoryAt: syncHistoryAt,
+          ...(resolution && { resolution }),
+        },
+      }),
       ...(syncConflict && { conflict: { ...syncConflict, onIncompatible: ask } }),
       merged,
       unreadableEdits: props.unreadableEdits,
@@ -154,14 +159,17 @@ export function CadSyncQuestion(props: {
     const { microversionId, conflicts, onIncompatible } = asked.conflict;
     const resolve = async (use: "main" | "local") => {
       const resolution = { microversionId, use };
-      const error = syncRefusal(await props.actions.sync({
-        keep: { revision: asked.revision, resolution },
-      }));
+      const error = syncRefusal(
+        await props.actions.sync({
+          keep: { revision: asked.revision, resolution },
+        }),
+      );
       if (error) onIncompatible(error, resolution);
     };
     const canKeep = !conflicts.some((one) => one._tag === "variable-value" && one.main === null);
     const show = (value: unknown) =>
-      conflictValue(value) ?? (value === undefined ? gt`Not set` : value === null ? gt`Deleted` : gt`Edited`);
+      conflictValue(value) ??
+      (value === undefined ? gt`Not set` : value === null ? gt`Deleted` : gt`Edited`);
     return (
       <CadConfirm
         open={props.open}
@@ -262,7 +270,11 @@ export function CadSyncQuestion(props: {
             : gt`Drop changes and sync`
       }
       variant="destructive"
-      onConfirm={() => void props.actions.sync(asked.restart ? { keep: asked.restart } : { discardRevision: asked.revision })}
+      onConfirm={() =>
+        void props.actions.sync(
+          asked.restart ? { keep: asked.restart } : { discardRevision: asked.revision },
+        )
+      }
     />
   );
 }

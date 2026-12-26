@@ -689,8 +689,11 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         : place !== null && history !== "continue" && sameJson(place, placeOf(previous.manifest))
           ? landedAt(previous, place)
           : previous.requests;
-    const placementSince = history === "start over" ? undefined :
-      previous?.placementSince ?? (history === "continue" ? undefined : previous?.history.at(-1)?.revision);
+    const placementSince =
+      history === "start over"
+        ? undefined
+        : (previous?.placementSince ??
+          (history === "continue" ? undefined : previous?.history.at(-1)?.revision));
     const copy: StoredCopy = {
       ...(placementSince !== undefined && { placementSince }),
       manifest: next.manifest,
