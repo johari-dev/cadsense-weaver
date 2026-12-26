@@ -503,8 +503,9 @@ chapter("A window of its own", async () => {
   /** Through the palette, because the thread's own menu is the system's and cannot be driven. */
   const choose = async (page: Page, what: string) => {
     await page.keyboard.press("ControlOrMeta+k");
-    await page.keyboard.type("pop out");
-    await page.getByRole("option", { name: what }).first().click();
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("pop out");
+    await palette.getByRole("option", { name: what }).first().click();
   };
   await step("Windows for threads are turned on", async (page) => {
     await choose(page, "Thread pop-out windows");
