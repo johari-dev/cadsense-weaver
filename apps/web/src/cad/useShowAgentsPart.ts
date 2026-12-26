@@ -1,4 +1,5 @@
-import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { resolveAppMcpToolId } from "@t3tools/shared/appMcpToolPresentation";
 import { useEffect } from "react";
 
@@ -11,7 +12,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 const CHANGES_PART: ReadonlySet<string | null> = new Set(["cad_start", "cad_edit"]);
 
 /** Whether the agent has begun or changed a part since the user's last message. */
-const hasChangedPart = ({ runs, visibleTurnItems }: OrchestrationV2ThreadProjection) => {
+const hasChangedPart = ({ runs, visibleTurnItems }: ThreadStructure) => {
   const latest = runs.at(-1)?.id;
   // From the end, because a long chat has thousands of them.
   for (let at = visibleTurnItems.length - 1; at >= 0; at -= 1) {
@@ -34,7 +35,7 @@ const hasChangedPart = ({ runs, visibleTurnItems }: OrchestrationV2ThreadProject
 export function useShowAgentsPart(options: {
   /** Null for a chat that has no panel beside it. */
   readonly threadRef: ScopedThreadRef | null;
-  readonly projection: OrchestrationV2ThreadProjection | null;
+  readonly projection: ThreadStructure | null;
 }) {
   const { threadRef, projection } = options;
   const view = useOwnerWindow();

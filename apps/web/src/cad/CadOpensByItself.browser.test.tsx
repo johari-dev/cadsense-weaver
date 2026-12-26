@@ -18,6 +18,7 @@ import {
   ENVIRONMENT_ID,
   type FakeThread,
   installFakeEnvironment,
+  streamReply,
   threadWithHistory,
   toolItem,
 } from "../../test/fakeEnvironment";
@@ -35,8 +36,7 @@ const Model = ({ facts, children }: CadModelSlotProps) => children("live", null,
 const EDIT = "mcp__t3-code__cad_edit";
 const panel = page.getByRole("region", { name: /^CAD/ });
 const composer = page.getByTestId("composer-editor");
-/** Long enough for the panel to come up if it wanted to. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+let replies = 0;
 
 async function openChat(thread: FakeThread, options: { readonly width?: number } = {}) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -66,6 +66,13 @@ async function openChat(thread: FakeThread, options: { readonly width?: number }
     ref,
     uses: (...tool: [name: string, options?: Parameters<typeof toolItem>[2]]) =>
       act(() => agentUses(thread, ...tool)),
+    /** The agent goes on with a reply. Once that is on screen, the app has dealt with all before it. */
+    goesOn: async () => {
+      replies += 1;
+      const text = `Reply number ${replies}.`;
+      await act(() => streamReply(thread.id, text));
+      await expect.element(page.getByText(text)).toBeVisible();
+    },
     kinds: () => state().surfaces.map(({ kind }) => kind),
     active: () => state().surfaces.find(({ id }) => id === state().activeSurfaceId)?.kind,
     isOpen: () => state().isOpen,
@@ -84,12 +91,12 @@ it("O1 O2 O6 shows the part when the agent makes one, and not again after the us
   await act(() => app.panels.close(app.ref));
   await expect.element(panel).not.toBeInTheDocument();
   await app.uses(EDIT);
-  await settle();
+  await app.goesOn();
   expect(app.isOpen()).toBe(false);
   // Nor when its tab was closed, and the chat has no panel left to remember.
   await act(() => app.panels.closeSurface(app.ref, "cad"));
   await app.uses(EDIT);
-  await settle();
+  await app.goesOn();
   expect(app.kinds()).toEqual([]);
 });
 
@@ -98,7 +105,7 @@ it("O2 leaves it closed for whoever had opened it before", async () => {
   await act(() => app.panels.open(app.ref, "cad"));
   await act(() => app.panels.closeSurface(app.ref, "cad"));
   await app.uses(EDIT);
-  await settle();
+  await app.goesOn();
   expect(app.isOpen()).toBe(false);
 });
 
@@ -107,10 +114,10 @@ it("O5 waits while the user types, until the text is gone or they leave it", asy
   await composer.click();
   await userEvent.keyboard("Make it");
   await app.uses(EDIT);
-  await settle();
+  await app.goesOn();
   expect(app.isOpen()).toBe(false);
   await userEvent.keyboard(" 5 mm wider");
-  await settle();
+  await app.goesOn();
   expect(app.isOpen()).toBe(false);
   await userEvent.keyboard("{Control>}a{/Control}{Backspace}");
   await expect.element(panel).toBeVisible();
@@ -119,7 +126,7 @@ it("O5 waits while the user types, until the text is gone or they leave it", asy
   await composer.click();
   await userEvent.keyboard("Make it");
   await other.uses(EDIT);
-  await settle();
+  await other.goesOn();
   expect(other.isOpen()).toBe(false);
   await page.getByText("thread-leaves: question 0").first().click();
   await expect.element(panel).toBeVisible();
@@ -131,7 +138,7 @@ it("O10 O11 stays closed for tools that change no part, and for edits that faile
   await app.uses("mcp__t3-code__cad_check");
   await app.uses("mcp__someone__cad_edit");
   await app.uses(EDIT, { status: "failed" });
-  await settle();
+  await app.goesOn();
   expect(app.isOpen()).toBe(false);
 });
 
@@ -154,7 +161,7 @@ it("O6 O7 comes in front of another tab, but behind the one the user is in", asy
 it("O8 does not cover the chat of a narrow window", async () => {
   await using app = await openChat(threadWithHistory("thread-narrow", 1), { width: 900 });
   await app.uses(EDIT);
-  await settle();
+  await app.goesOn();
   expect(app.isOpen()).toBe(false);
 });
 
@@ -173,6 +180,6 @@ it("O3 O4 shows what the agent made while the user was away, but nothing from be
   const old = threadWithHistory("thread-old", 2);
   const before = [...old.items.slice(0, 2), toolItem(old, EDIT, { run: 0 }), ...old.items.slice(2)];
   await using app = await openChat({ ...old, items: before });
-  await settle();
+  await app.goesOn();
   expect(app.isOpen()).toBe(false);
 });
