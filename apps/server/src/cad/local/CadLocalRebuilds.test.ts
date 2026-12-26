@@ -438,6 +438,8 @@ it.live("S2 S3 a stop names its feature, and every change that is not in the sha
         "added Someone's feature",
         `deleted ${bracket.at(-1)!.name}`,
       ]);
+      // N3: whoever sees the shape later hears all of this too.
+      assert.deepEqual(world.saidOfDraft.get(mine), result);
     }),
   ),
 );

@@ -161,6 +161,8 @@ const makeOnshape = () => {
       readonly type: string;
       readonly uses: "table" | number | null;
     }>,
+    /** The rollback bar stands after the first feature. */
+    isRolledBack: false,
     /** Which faces the FeatureScript call says each feature made. */
     faces: {} as Record<string, ReadonlyArray<string>>,
     edit(next: ReadonlyArray<OnshapeFeature>) {
@@ -178,7 +180,11 @@ const makeOnshape = () => {
     const features = onshape.history.get(pinned ?? onshape.microversion);
     if (path.endsWith("/currentmicroversion")) return { microversion: onshape.microversion };
     if (path.endsWith("/features")) {
-      const list = { ...recordedFeatures, features };
+      const list = {
+        ...recordedFeatures,
+        features,
+        ...(onshape.isRolledBack && { rollbackIndex: 1 }),
+      };
       return onshape.losesIds ? withoutIds(list) : list;
     }
     const ownRows = { variableStudioReference: null, variables: onshape.table };
@@ -3719,6 +3725,13 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         draftRevision: second,
         unchanged: null,
       });
+      // Onshape's shape of a part that is rolled back lacks features, and nothing says which.
+      world.onshape.isRolledBack = true;
+      world.onshape.edit(base);
+      yield* world.sync((yield* mirror.readDraft({ threadId })).revision);
+      request.now = MessageId.make("third");
+      yield* addFeature(mirror, "Four");
+      expect(yield* Queue.take(notes)).toMatchObject({ unchanged: null });
     }),
   );
 

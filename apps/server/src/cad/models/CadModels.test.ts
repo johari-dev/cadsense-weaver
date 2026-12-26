@@ -1040,6 +1040,27 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("N8 a noted shape outlasts looks at a version that is built badly or not at all", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("looks back");
+      const { modelId } = yield* saveRecorded("looks back");
+      yield* note("kept-1", 1, base);
+      // Cut short, so it is shown and does not stay.
+      const cutShort = yield* saveKept(1, 5, false);
+      expect((yield* read("looks back", cutShort.source)).byteLength).toBe(5);
+      expect([...(yield* models.keptMilestones(threadId))]).toEqual(["kept-1"]);
+      const milestoneId = CadMilestoneId.make("kept-1");
+      yield* models.dropLocal(threadId, { _tag: "milestone", milestoneId });
+      expect((yield* models.shapesOf(threadId, base)).milestoneId).toBeNull();
+      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0, isSamePart: true });
+      expect(yield* noted("kept-1")).toEqual({ modelId, result: { onshape: modelId } });
+      // One that was built well takes its place.
+      const better = yield* saveKept(1);
+      expect(yield* better.again()).not.toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("N4 notes Onshape's shape only of what an unchanged draft is of", () =>
     Effect.gen(function* () {
       const { modelId } = yield* saveRecorded("looks back");
@@ -1066,6 +1087,7 @@ it.layer(layerTest)("CadModels", (it) => {
       const seen = yield* saveKept(1);
       yield* saveDraft(1, true);
       yield* note("small", 1);
+      expect((yield* models.shapesOf(thread("looks back"), base)).milestoneId).toBe("kept-1");
       expect(yield* seen.again()).toEqual({ modelId: seen.source.modelId, result: { at: 1 } });
       yield* saveDraft(2, true, 101 * megabytes);
       yield* note("too large", 2);

@@ -339,6 +339,7 @@ const fittingBeside = (keep: Kept[number] | null, others: Kept): Kept => {
 /**
  * Somebody looks at this milestone from now on. Its own shape stays however large it is, beside the newest
  * others that fit. Without `modelId` it has none to look at, and without `keep` it is gone after the next.
+ * One that was noted stays also then: it is for the time after a sync, whatever this computer builds until then.
  */
 const lookedAt = (
   { milestones = [], ...models }: ThreadModels,
@@ -349,10 +350,12 @@ const lookedAt = (
   keep: Kept[number] | null,
 ): ThreadModels => {
   const others = milestones.filter((one) => one.milestoneId !== milestoneId);
+  const noted = milestones.find((one) => one.milestoneId === milestoneId && one.madeOf === NOTED);
+  const stays = keep ?? noted ?? null;
   return {
     ...models,
     milestone: modelId === null ? null : { modelId, milestoneId },
-    milestones: [...fittingBeside(keep, others), ...(keep === null ? [] : [keep])],
+    milestones: [...fittingBeside(stays, others), ...(stays === null ? [] : [stays])],
   };
 };
 

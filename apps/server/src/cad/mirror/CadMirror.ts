@@ -28,6 +28,7 @@ import {
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
   type OnshapeElementId,
+  type OnshapeFeatureStatus,
   type OnshapeMicroversionId,
   type OnshapeUserId,
   type MessageId,
@@ -1140,6 +1141,9 @@ const make = Effect.gen(function* () {
     return { ...described.milestone, canRestore: true } satisfies CadMilestone;
   });
 
+  /** Once all of a part is built, nothing else can be behind an unknown one. */
+  const hasFailed = (status: OnshapeFeatureStatus | undefined) =>
+    status === "ERROR" || status === "UNKNOWN";
   /** Has the shape stay that the draft has now, for when a sync has made this state one to look at only. */
   const noteShape = (threadId: ThreadId, copy: Kept, milestoneId: CadMilestoneId) => {
     const { manifest, revision } = copy;
@@ -1149,7 +1153,8 @@ const make = Effect.gen(function* () {
       milestoneId,
       draftRevision: revision,
       unchanged:
-        manifest === null || count > 0
+        // Below a rollback bar nothing is built, and the shape does not say so.
+        !manifest?.isRolledToEnd || count > 0
           ? null
           : {
               base: manifest.source,
@@ -1158,7 +1163,7 @@ const make = Effect.gen(function* () {
                   draftRevision: revision,
                   features: copy.workingFeatures.map(({ featureId }) => ({
                     featureId,
-                    status: manifest.featureStatuses[featureId] === "ERROR" ? "ERROR" : "OK",
+                    status: hasFailed(manifest.featureStatuses[featureId]) ? "ERROR" : "OK",
                     message: null,
                     parameterId: null,
                   })),
@@ -1187,7 +1192,7 @@ const make = Effect.gen(function* () {
         yield* kept.remove(folder, id);
         yield* kept.add(folder, yield* describe(copy, id, null, "agent"), REQUEST_LIMIT);
         // On its own, because the edit must not wait for it. The draft's next shape takes longer.
-        yield* Effect.forkIn(noteShape(threadId, copy, id), scope);
+        yield* Effect.suspend(() => noteShape(threadId, copy, id)).pipe(Effect.forkIn(scope));
       }
       const revision = known?.before ?? copy.revision;
       const before = yield* kept.read(folder, id);
