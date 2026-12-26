@@ -624,33 +624,40 @@ export function measureSolid(
   }
 }
 
-/** Curves and surfaces up to this many spans are measured well enough by the kernel to tell a sign. */
+/** Splines up to this many spans are measured well enough by the kernel to tell a sign. */
 const FEW_SPANS = 8;
+const SKIPPED_ON = new Set<SurfaceKind>(["Plane", "SurfaceOfExtrusion", "SurfaceOfRevolution"]);
 
 /**
  * About how much a shell encloses, below zero when it's inside out; null if that can't be found. As
- * quick as the kernel is, and no more accurate, but for shapes with long splines: there it can even
- * have the wrong sign.
+ * quick as the kernel is, and no more accurate, but for shapes with long splines for edges: there it
+ * can even have the wrong sign.
  */
 export function signedVolume(oc: Oc, shape: Shape): number | null {
-  const smooth = oc.GeomAbs_Shape.GeomAbs_CN;
-  const isShort = (face: Shape) => {
-    const topo = oc.TopoDS.Face(face);
-    const surface = new oc.BRepAdaptor_Surface(topo, true);
-    // Between a spline surface's own knots the kernel does stop.
-    const isLong =
-      ["SurfaceOfExtrusion", "SurfaceOfRevolution"].includes(surfaceKind(surface)) &&
-      Math.max(surface.NbUIntervals(smooth), surface.NbVIntervals(smooth)) > FEW_SPANS;
-    surface.delete();
-    if (isLong) return false;
-    return subShapes(oc, face, "EDGE").every((edge) => {
-      const curve = new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), topo);
-      const isFew = curveKind(curve) !== "BSplineCurve" || curve.NbIntervals(smooth) <= FEW_SPANS;
-      curve.delete();
-      return isFew;
-    });
+  const isLong = (edge: Shape) => {
+    const topo = oc.TopoDS.Edge(edge);
+    if (oc.BRep_Tool.Degenerated(topo)) return false;
+    const curve = new oc.BRepAdaptor_Curve(topo);
+    const spans =
+      curveKind(curve) === "BSplineCurve" ? curve.NbIntervals(oc.GeomAbs_Shape.GeomAbs_CN) : 1;
+    curve.delete();
+    return spans > FEW_SPANS;
   };
-  if (!subShapes(oc, shape, "FACE").every(isShort)) return integrated(oc, shape, 3)?.size ?? null;
+  const faces = subShapes(oc, shape, "FACE").map((face) => {
+    const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
+    const kind = surfaceKind(surface);
+    surface.delete();
+    return { face, kind };
+  });
+  // Between a spline surface's own knots the kernel does stop, and other round and flat parts have
+  // no long outline.
+  const hasLong =
+    faces.some(({ kind }) => !FIXED_ORDER_SURFACES.has(kind)) &&
+    faces.some(
+      ({ face, kind }) =>
+        SKIPPED_ON.has(kind) && subShapes(oc, face, "EDGE").some((edge) => isLong(edge)),
+    );
+  if (hasLong) return integrated(oc, shape, 3)?.size ?? null;
   const props = new oc.GProp_GProps();
   oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
   const volume = props.Mass();
