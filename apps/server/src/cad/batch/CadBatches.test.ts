@@ -9153,7 +9153,7 @@ scenario(
       yield* world.apply;
       const { batchId, checkedBranch } = yield* world.settled;
       let during: unknown = "not looked";
-      world.beforeSyncReads(() => void (during = world.shape()));
+      world.beforeSync(() => void (during = world.shape()));
       yield* world.merge;
       yield* world.refreshed;
       assert.deepEqual(during, { batchId, microversionId: checkedBranch! });
