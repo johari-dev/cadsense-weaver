@@ -347,6 +347,11 @@ const SavedBatch = Schema.Struct({
       fingerprint: Schema.optionalKey(Schema.String),
       /** The model of the Part Studio as it was seen on the branch. Good to look at, and no proof of what main has. */
       modelId: Schema.optionalKey(Schema.String),
+      /**
+       * Went on to an agreed merge without its shape, because nothing was going to be compared with it. Should the
+       * merge not begin after all, the check goes over it again and brings the shape for the user.
+       */
+      isUnseen: Schema.optionalKey(Schema.Literal(true)),
       shape: Schema.optionalKey(CadShapeCheck),
       looks: Schema.optionalKey(CadLooksCheck),
     }),
@@ -520,6 +525,8 @@ const decodeSaved = Schema.decodeEffect(SavedBatchJson);
 const encodeSaved = Schema.encodeEffect(SavedBatchJson);
 
 /** Ends the work with a failed batch. */
+type PartsList = Effect.Success<ReturnType<typeof listParts>>;
+
 class BatchStopped extends Schema.TaggedError<BatchStopped>()("BatchStopped", {
   failure: CadBatchFailure,
 }) {}
@@ -1279,7 +1286,7 @@ const make = Effect.gen(function* () {
           return cutOff(saved, "merging", now);
         // It ended right before the merge. Nobody can know what has happened since, so the user looks again.
         case "ready-to-merge":
-          return withoutYes(saved);
+          return saved.checked?.isUnseen ? cutOff(saved, "applying", now) : withoutYes(saved);
         default:
           return saved;
       }
@@ -1825,37 +1832,25 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const readsOn = ({ saved: { batch, accountId } }: Job, workspaceId: OnshapeWorkspaceId) => {
-    const { documentId, elementId } = batch.plan.source;
-    return PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
-  };
-  /** `parts` is its list of them, so that whoever needs it too does not ask a second time. */
-  const readShape = (
-    job: Job,
-    workspaceId: OnshapeWorkspaceId,
-    microversionId: OnshapeMicroversionId,
-    parts: ReturnType<typeof listParts>,
-  ) =>
-    readsOn(job, workspaceId)
-      .geometry(microversionId, parts)
-      .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
-
   /**
    * Lets the user see what Onshape rebuilt before they merge. Worth having, not worth failing for: the
    * check has passed, and the panel says when there is no model. Gives the model, null without one, and
-   * the ids of all parts that Onshape lists. `reading` is what `readShape` gives for the same version.
+   * the ids of all parts that Onshape lists. `listed` are its parts, when they were read already.
    */
   const saveShape = (
     job: Job,
     workspaceId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
     features: Features,
-    reading: ReturnType<typeof readShape>,
+    listed: PartsList | null,
   ) => {
-    const { batch, places } = job.saved;
-    const reads = readsOn(job, workspaceId);
+    const { batch, accountId, places } = job.saved;
+    const { documentId, elementId } = batch.plan.source;
+    const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
     return Effect.gen(function* () {
-      const [spent, { shape, identities }] = yield* reading;
+      const [spent, { shape, identities }] = yield* reads
+        .geometry(microversionId, listed === null ? undefined : Effect.succeed(listed))
+        .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
       if (shape === null) {
         yield* models.dropBatch({ threadId: job.threadId, batchId: batch.batchId });
@@ -1900,11 +1895,20 @@ const make = Effect.gen(function* () {
   };
 
   /** Which parts the Part Studio has at a version, null when Onshape does not say. */
-  const identitiesIn = <E extends { readonly _tag: string }>(
-    parts: Effect.Effect<Effect.Success<ReturnType<typeof listParts>>, E>,
-  ) =>
-    parts.pipe(
-      Effect.map(({ identities }) => identities),
+  const readParts = (
+    { saved: { batch, accountId } }: Job,
+    microversionId: OnshapeMicroversionId,
+  ): Effect.Effect<PartsList | null> =>
+    listParts({
+      bridge,
+      accountId,
+      source: {
+        ...batch.plan.source,
+        microversionId,
+        versionId: null,
+        configuration: "default",
+      },
+    }).pipe(
       Effect.timeout("10 seconds"),
       Effect.catch((error) =>
         Effect.logWarning("Onshape did not list the parts of a version.", { error }).pipe(
@@ -1914,11 +1918,10 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * What `compareShape` says whatever Onshape has built, null when that depends on it. Null as well when parts are
-   * placed or named, which needs the shape for more than the comparison.
+   * What `compareShape` is going to say whatever Onshape has built, null when that depends on it. Null as well when
+   * parts are placed or named, which needs the shape for more than the comparison.
    */
-  const whyIncomparable = ({ threadId, saved }: Job) => {
-    const { batch, workingFeatures } = saved;
+  const whyIncomparable = ({ threadId, saved: { batch } }: Job) => {
     const { source, operations, variableChanges = [], partLooks = [], placed } = batch.plan;
     const isOnlyThePart =
       operations.length + variableChanges.length > 0 &&
@@ -1926,12 +1929,7 @@ const make = Effect.gen(function* () {
       placed === undefined;
     // On a newer main the comparison has more to say, and the user is asked anyway.
     return isOnlyThePart && batch.checkedAgainst === source.microversionId
-      ? rebuilds.whyNotCompared({
-          threadId,
-          base: source,
-          draft: { workingFeatures, operations, variableChanges },
-          isOnNewerMain: false,
-        })
+      ? rebuilds.whyNotCompared({ threadId, base: source })
       : Effect.succeed(null);
   };
 
@@ -2644,27 +2642,8 @@ const make = Effect.gen(function* () {
   ) {
     yield* job.setState({ _tag: "checking" });
     const microversionId = alreadyRead?.microversionId ?? (yield* seeBranch(job, branchId));
-    const scope = yield* Effect.scope;
-    const partsAt = (version: OnshapeMicroversionId) =>
-      listParts({
-        bridge,
-        accountId: job.saved.accountId,
-        source: {
-          ...job.saved.batch.plan.source,
-          microversionId: version,
-          versionId: null,
-          configuration: "default",
-        },
-      });
-    /** Asked for once, by whoever needs it first, and not given up when that one is. */
-    const askingParts = yield* Effect.cached(Effect.forkIn(partsAt(microversionId), scope));
-    const branchList = Effect.flatMap(askingParts, Fiber.join);
-    // Beside the features, because each of these can take as long. Nobody looks at them before the features are judged.
-    const askedShape = yield* Effect.forkScoped(
-      readShape(job, branchId, microversionId, branchList),
-    );
-    const askedUsers = yield* Effect.forkScoped(findUsers(job, branchId, microversionId));
-    const askedComparable = yield* Effect.forkScoped(whyIncomparable(job));
+    // Beside the features, which can take a minute. Nobody looks at it before they are judged.
+    const askedUsers = yield* Effect.forkChild(findUsers(job, branchId, microversionId));
     const now = alreadyRead?.now ?? (yield* readBranchFeatures(job, branchId));
 
     const { saved } = job;
@@ -2711,52 +2690,47 @@ const make = Effect.gen(function* () {
         checkedAgainst: saved.batch.checkedAgainst,
       });
     // The shape is for the comparison and for the user's eyes. When neither is going to happen, the merge does not
-    // wait for it: that takes as long as all the rest in a large part. With a part gone, there is something to see.
-    // Once the shape is here there is nothing left to save, and an ordinary comparison says the same or more.
-    const incomparable = yield* Effect.raceFirst(
-      Fiber.join(askedComparable),
-      Fiber.await(askedShape).pipe(Effect.as(null)),
-    );
-    let mainParts: Effect.Success<ReturnType<typeof identitiesIn>> = null;
+    // wait for it: that can take as long as all the rest. With a part gone, there is something to see.
+    const incomparable = yield* whyIncomparable(job);
+    const { checkedAgainst } = saved.batch;
+    /** What was read for that, so that nothing is asked for twice when the shape is needed after all. */
+    let lists: { readonly onBranch: PartsList | null; readonly inMain: PartsList | null } | null =
+      null;
     let alreadyLooked: CadAssemblyCheck | null = null;
-    if (incomparable !== null) {
+    if (incomparable !== null && checkedAgainst !== null) {
       const problems = warnings.map((problem) => withPlace(problem, incomparable));
       const found = { problems, shape: incomparable, ...(alsoChanges && { alsoChanges }) };
       const goesOn = ({ saved }: Job) =>
         saved.agreed !== undefined &&
         !isTakenBack(saved) &&
         whyAskAfter(saved, saved.agreed, { _tag: "ready-to-merge", ...found }) === null;
-      const { checkedAgainst } = saved.batch;
-      if (goesOn(job) && checkedAgainst !== null) {
+      if (goesOn(job)) {
         const [onBranch, inMain] = yield* Effect.all(
-          [identitiesIn(branchList), identitiesIn(partsAt(checkedAgainst))],
+          [readParts(job, microversionId), readParts(job, checkedAgainst)],
           { concurrency: 2 },
         );
-        mainParts = inMain;
+        lists = { onBranch, inMain };
+        const [branchParts, mainParts] = [onBranch?.identities, inMain?.identities];
         const hasAllParts =
-          onBranch !== null &&
-          inMain !== null &&
-          [...inMain.values()].every(
-            ({ partId, bodyType }) => onBranch.get(partId)?.bodyType === bodyType,
+          branchParts != null &&
+          mainParts != null &&
+          [...mainParts.values()].every(
+            ({ partId, bodyType }) => branchParts.get(partId)?.bodyType === bodyType,
           );
         if (hasAllParts)
-          alreadyLooked = yield* lookForLostParts(microversionId, {
-            branchParts: onBranch,
-            mainParts: inMain,
-          });
+          alreadyLooked = yield* lookForLostParts(microversionId, { branchParts, mainParts });
         if (alreadyLooked?.lostParts.length === 0 && alreadyLooked.isComplete && goesOn(job)) {
-          yield* Fiber.interrupt(askedShape);
           // An earlier branch's can still be there.
           yield* dropModel(job);
           return yield* job.set({
             ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
-            checked: { microversionId, features: now.features, ...found },
+            checked: { microversionId, features: now.features, ...found, isUnseen: true },
           });
         }
       }
     }
     const readingShape = yield* Effect.forkChild(
-      saveShape(job, branchId, microversionId, now.features, Fiber.join(askedShape)),
+      saveShape(job, branchId, microversionId, now.features, lists?.onBranch ?? null),
     );
     const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
@@ -2785,8 +2759,7 @@ const make = Effect.gen(function* () {
         : (alreadyLooked ??
           (yield* lookForLostParts(checkedVersion, {
             branchParts: hasSameParts ? (model?.identities ?? null) : null,
-            // Not asked for a second time.
-            ...(mainParts !== null && { mainParts }),
+            ...(lists && { mainParts: lists.inMain?.identities ?? null }),
           })));
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
@@ -2810,7 +2783,7 @@ const make = Effect.gen(function* () {
         ...(shownModel !== null && { modelId: shownModel }),
       },
     });
-  }, Effect.scoped);
+  });
 
   /** What the branch started from. A new batch on an unchanged main knows that from its draft. */
   const findStart = Effect.fn("CadBatches.findStart")(function* (
@@ -3649,6 +3622,11 @@ const make = Effect.gen(function* () {
             mergeAsAgreed({ threadId: job.threadId, batchId: job.saved.batch.batchId }),
           ),
         ),
+        Effect.andThen(
+          Effect.suspend(() =>
+            showUnseen({ threadId: job.threadId, batchId: job.saved.batch.batchId }),
+          ),
+        ),
       ),
     );
   });
@@ -4306,6 +4284,20 @@ const make = Effect.gen(function* () {
       Effect.onError(effect, () => Effect.flatMap(Effect.orDie(open(threadId)), takeBackYes)),
     (effect, { threadId }) => actions.withLock(threadId, effect),
     logOnly("Did not go on with a CAD batch by itself"),
+  );
+
+  /** The user has stopped it right before the merge, or it could not begin. Now they decide, so they need the shape. */
+  const showUnseen: (input: CadBatchInput) => Effect.Effect<void> = Effect.fn(
+    "CadBatches.showUnseen",
+  )(
+    function* (input: CadBatchInput) {
+      const job = yield* jobOf(input);
+      const { batch, checked } = job.saved;
+      if (batch.state._tag === "ready-to-merge" && checked?.isUnseen)
+        yield* startApply(job, withoutYes(job.saved));
+    },
+    (effect, { threadId }) => actions.withLock(threadId, effect),
+    logOnly("Could not bring the shape of a CAD batch that waits for the user"),
   );
 
   const stopSend = Effect.fn("CadBatches.stopSend")(function* (input: CadBatchInput) {

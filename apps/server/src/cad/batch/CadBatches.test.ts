@@ -13128,6 +13128,12 @@ scenario(
       assert.deepEqual(agreed, { isShapeUnsure: true });
       assert.isNull(world.shape());
       assert.deepEqual(world.comparing.asked, []);
+      const { onshape } = world;
+      assert.isFalse(
+        onshape.calls.some(
+          (call) => isFaces(call) && !call.path.includes(onshape.main().microversion),
+        ),
+      );
     }),
 );
 
@@ -13223,6 +13229,50 @@ scenario(
     }),
 );
 
+scenario("one click: Q12 Stop right before the merge brings the shape after all", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.comparing.before = NOT_HERE;
+    beforeMerge(
+      world,
+      world.stopSend.pipe(
+        Effect.exit,
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.asVoid,
+      ),
+    );
+    yield* world.sendAll;
+    // It is ready without the shape for a moment, and then once more with it.
+    yield* world.latest.pipe(
+      Stream.filter((batch) => batch?.state._tag === "ready-to-merge" && world.shape() !== null),
+      Stream.runHead,
+    );
+    const { state } = yield* waits(world, "ready-to-merge");
+    assert.deepInclude(state, { shape: NOT_HERE });
+    assert.isNotNull(world.shape());
+  }),
+);
+
+scenario(
+  "one click: Q13 a server that ends right before the merge looks again, with the shape",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      const reached = yield* Deferred.make<void>();
+      beforeMerge(world, Effect.andThen(Deferred.succeed(reached, undefined), Effect.never));
+      yield* world.sendAll;
+      yield* Deferred.await(reached);
+      yield* world.restart;
+      assert.strictEqual((yield* world.read)!.state._tag, "interrupted");
+      yield* world.apply;
+      yield* waits(world, "ready-to-merge");
+      assert.isNotNull(world.shape());
+      assert.isFalse(onshape.calls.some(isMerge));
+    }),
+);
+
 scenario(
   "one click: Q10 each list of parts is asked for once, however the check goes on",
   (world) =>
@@ -13277,26 +13327,18 @@ scenario(
 );
 
 scenario(
-  "Q6 the shape and who uses the table are asked for while Onshape still builds the features",
+  "Q6 who uses the table is asked for while Onshape still builds the features",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
       world.changeVariable();
       const asked = yield* Deferred.make<void>();
-      const waitsFor = new Set(["shape", "uses"]);
-      const seen = (what: string) =>
-        Effect.suspend(() =>
-          waitsFor.delete(what) && waitsFor.size === 0
-            ? Deferred.succeed(asked, undefined)
-            : Effect.void,
-        );
-      onshape.interfere({ on: isFaces, before: seen("shape") });
       onshape.interfere({
         on: ({ path }) => path.includes(SIDE) && path.endsWith("/variables"),
-        before: seen("uses"),
+        before: Effect.asVoid(Deferred.succeed(asked, undefined)),
       });
-      // The branch's own features come only once both were asked for.
+      // The branch's own features come only once that was asked for.
       onshape.interfere({
         on: ({ path }) => !path.includes(SIDE) && path.endsWith("/features"),
         before: Deferred.await(asked),

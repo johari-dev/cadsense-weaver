@@ -1736,8 +1736,8 @@ const sendNow = Effect.fn("sendNow")(function* (
       onshape: { modelId: "onshape", partIds },
     });
   /** What is known before there is a shape of Onshape. */
-  const before = (isOnNewerMain = false) =>
-    world.rebuilds.whyNotCompared({ ...sent, isOnNewerMain });
+  const before = () =>
+    world.rebuilds.whyNotCompared({ threadId: mine, base: draft.manifest!.source });
   return { answer, compare, before, file };
 });
 const readIds = (model: string | undefined) => {
@@ -1813,6 +1813,8 @@ it.live("S2 nothing is called the same that was not compared", () =>
       // The unedited part is not built as Onshape has it.
       yield* world.rebuild(other);
       yield* world.onshapeHas(other);
+      assert.isNull(yield* before(), "nobody has built it yet, and this builds nothing");
+      yield* world.rebuild();
       assert.deepEqual(yield* before(), why("not-built-here"), "whatever the shape is");
       assert.deepEqual(yield* compare(), why("not-built-here"));
     }),
