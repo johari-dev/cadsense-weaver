@@ -95,15 +95,19 @@ export function PartDetail(props: { readonly label: string; readonly children: R
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger
-        type="button"
         closeOnClick={false}
         aria-label={props.label}
         onClick={() => setOpen(true)}
-        className="flex min-h-6 min-w-6 max-w-full cursor-help items-center justify-center gap-1 rounded text-start font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+        render={
+          <button
+            type="button"
+            className="flex min-h-6 min-w-6 max-w-full cursor-help items-center justify-center gap-1 rounded text-start font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          />
+        }
       >
         {props.children}
       </TooltipTrigger>
-      <TooltipPopup>{props.label}</TooltipPopup>
+      <TooltipPopup role="tooltip">{props.label}</TooltipPopup>
     </Tooltip>
   );
 }

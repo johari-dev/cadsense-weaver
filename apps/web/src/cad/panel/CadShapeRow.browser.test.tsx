@@ -2015,6 +2015,16 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   const changes = page.getByRole("list", { name: "Changes" });
   await expect.element(changes.getByText("Plate of theirs")).toBeVisible();
   await expect.element(button("Rename Plate of theirs")).not.toBeInTheDocument();
+  const additions = changes.getByRole("img", { name: "New part" });
+  await vi.waitFor(() => expect(additions.elements()).toHaveLength(2));
+  await expect
+    .element(
+      changes
+        .getByRole("listitem")
+        .filter({ hasText: "Plate of theirs" })
+        .getByRole("img", { name: "New part" }),
+    )
+    .not.toBeInTheDocument();
   const field = changes.getByRole("textbox", { name: "Name of the part" });
 
   // Escape, an empty name and the same name save nothing.
@@ -2043,6 +2053,7 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-part.png" });
   await changes.getByText("Plate of theirs").click();
   await expect.element(button("Rename Spacer")).toBeVisible();
+  await vi.waitFor(() => expect(additions.elements()).toHaveLength(2));
   await expect.element(button("8 changes")).toBeVisible();
   const spacer = { ...lookAt("spacer"), name: "Spacer" };
   const both = [plate, { ...gusset, name: "Tower gusset" }, spacer];

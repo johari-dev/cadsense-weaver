@@ -4,6 +4,7 @@ import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
 
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 
 import { textDirection } from "../../textDirection";
@@ -279,16 +280,24 @@ export function CadChangeList(props: {
       {partRows(props.looks, onRename && props.ownParts).map(({ key, look, part }) => {
         const { madeBy, name, color, isGone } = look ?? {};
         const shown = name ?? (look === null ? part?.label : makers.get(madeBy!)) ?? madeBy ?? "";
-        const Icon = look === null ? PlusIcon : TagIcon;
         return (
           <li key={`part ${key}`} className={ROW_CLASS}>
-            <Icon
-              aria-hidden
-              className={cn(
-                "size-3.5 shrink-0",
-                look === null ? CAD_ADDED_CLASS : "text-info-foreground",
-              )}
-            />
+            {part === undefined ? (
+              <TagIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
+            ) : (
+              <SharedTooltipTrigger
+                label={gt`New part`}
+                render={
+                  <span
+                    role="img"
+                    aria-label={gt`New part`}
+                    className={cn("shrink-0", CAD_ADDED_CLASS)}
+                  >
+                    <PlusIcon aria-hidden className="size-3.5" />
+                  </span>
+                }
+              />
+            )}
             {part === undefined || onRename === undefined ? (
               <span className="min-w-0 truncate" dir={textDirection(shown)}>
                 {shown}
