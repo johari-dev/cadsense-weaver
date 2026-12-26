@@ -63,8 +63,18 @@ const decodePlace = Schema.decodeUnknownOption(
   Schema.Array(Schema.Finite).check(Schema.isMinLength(16), Schema.isMaxLength(16)),
 );
 const decodeTabs = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      name: Schema.String,
+      /** Of the tab alone. The one of the document changes with every change to any tab. */
+      microversionId: Schema.optionalKey(Schema.Unknown),
+    }),
+  ),
 );
+const decodeVersion = Schema.decodeUnknownOption(OnshapeMicroversionId);
+/** The version of each tab of the assembly's own document, by its id. Empty when Onshape does not list them. */
+export type TabVersions = ReadonlyMap<string, OnshapeMicroversionId>;
 
 const sourceOf = (reference: typeof Reference.Type): CadShapeSource => ({
   documentId: reference.documentId,
@@ -217,10 +227,13 @@ export const readPieces = Effect.fn("readPieces")(function* (
   };
 });
 
-/** An assembly as it is in a workspace now, with its name. */
+/** An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. */
 export const readAssembly = Effect.fn("readAssembly")(function* (
   input: AssemblyRead,
-): Effect.fn.Return<CadAssembly, OnshapeError | CadRequestError> {
+): Effect.fn.Return<
+  { readonly assembly: CadAssembly; readonly tabVersions: TabVersions },
+  OnshapeError | CadRequestError
+> {
   const { tab } = input;
   const { microversionId, ...found } = yield* readPieces(input);
   const tabs = yield* get(
@@ -228,15 +241,24 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
     `/documents/d/${tab.documentId}/m/${microversionId}/elements`,
   ).pipe(
     Effect.flatMap(decodeTabs),
-    // Only for its name, which is not worth losing the robot for.
+    // Only for its name and to read less, which is not worth losing the robot for.
     Effect.catch((error) =>
-      Effect.logWarning("Onshape did not name the assembly.", { error }).pipe(Effect.as([])),
+      Effect.logWarning("Onshape did not list the tabs of an assembly.", { error }).pipe(
+        Effect.as([]),
+      ),
     ),
   );
   return {
-    formatVersion: 1,
-    name: tabs.find(({ id }) => id === tab.elementId)?.name ?? "Assembly",
-    ref: { ...tab, microversionId },
-    ...found,
+    assembly: {
+      formatVersion: 1,
+      name: tabs.find(({ id }) => id === tab.elementId)?.name ?? "Assembly",
+      ref: { ...tab, microversionId },
+      ...found,
+    },
+    tabVersions: new Map(
+      tabs.flatMap(({ id, microversionId: own }) =>
+        Option.toArray(decodeVersion(own)).map((version) => [id, version] as const),
+      ),
+    ),
   };
 });
