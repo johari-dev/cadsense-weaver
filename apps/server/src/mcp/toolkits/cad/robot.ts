@@ -20,12 +20,14 @@ import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
+import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { partLagOnRobot } from "./partLag.ts";
 import { asPlaceable, revisionOf, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
@@ -62,6 +64,7 @@ const CadReadRobotTool = Tool.make("cad_read_robot", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     CadAssemblies.CadAssemblies,
+    CadPartAndRobot.CadPartAndRobot,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
@@ -105,6 +108,7 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     CadAssemblies.CadAssemblies,
+    CadPartAndRobot.CadPartAndRobot,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
@@ -142,11 +146,14 @@ interface Robot {
   readonly placing: CadPlacing;
   /** Nobody waited for the draft's rebuild, so its placed parts are drawn as they were, or not at all. */
   readonly isRebuilding: boolean;
+  /** Why what comes from the open part is older than the robot, null when it is not. */
+  readonly partIsOlder: string | null;
 }
 
 /**
  * The thread's robot as of one moment. Reads nothing from Onshape. `bodies` is asked for once there is a robot,
- * and is none when the draft's rebuild takes too long to wait for.
+ * and is none when the draft's rebuild takes too long to wait for. `usesPart` when it gives more of the open part
+ * than its copies on the robot.
  */
 const readRobot = Effect.fn("readRobot")(
   function* <A>(
@@ -154,6 +161,7 @@ const readRobot = Effect.fn("readRobot")(
       drawing: CadPlacedDrawing.CadPlacedDrawing["Service"],
       threadId: ThreadId,
     ) => Effect.Effect<Option.Option<A>, OrchestratorMcpFailure>,
+    usesPart: boolean,
   ) {
     const { thread } = yield* McpInvocationContext.McpInvocationContext;
     const assemblies = yield* CadAssemblies.CadAssemblies;
@@ -162,6 +170,10 @@ const readRobot = Effect.fn("readRobot")(
     const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
     // Without a robot there is nothing to wait for.
     yield* assemblies.read({ threadId });
+    const { parts } = yield* placed.read({ threadId });
+    // First, because what the part makes is worked out from what this can bring.
+    const lag =
+      usesPart || parts.some(({ part }) => part._tag === "draft") ? yield* partLagOnRobot : null;
     const made = yield* bodies(drawing, threadId);
     const isRebuilding = Option.isNone(made);
     const placing = yield* placed.read({ threadId });
@@ -178,7 +190,8 @@ const readRobot = Effect.fn("readRobot")(
     // A sync can come in between, and states are for the pieces of their own revision.
     if (Option.isNone(status) || status.value.revision !== revision)
       return yield* invalid("The robot was synced just now. Try again.");
-    const robot: Robot = { assembly, status: status.value, placing, isRebuilding };
+    const partIsOlder = lag?.words ?? null;
+    const robot: Robot = { assembly, status: status.value, placing, isRebuilding, partIsOlder };
     return { ...robot, made: Option.getOrNull(made) };
   },
   Effect.catchTags({
@@ -298,7 +311,7 @@ const titleOf = ({ assembly, status }: Robot) =>
 
 /** What keeps the picture from being the robot as it is, for the text and for the picture itself. */
 const warningsOf = (robot: Robot) => {
-  const { status, placing, isRebuilding } = robot;
+  const { status, placing, isRebuilding, partIsOlder } = robot;
   const drawn = new Set(status.robot?.placed.map(({ placedId }) => placedId));
   const shapeless = placing.parts.filter(({ placedId }) => !drawn.has(placedId));
   const missing = leftOut(robot).join(", ");
@@ -306,6 +319,7 @@ const warningsOf = (robot: Robot) => {
   const waiting = status.shapes.filter((state) => state === "waiting").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
   return [
+    ...(partIsOlder === null ? [] : [partIsOlder]),
     ...(isBefore ? ["The picture is still of the robot from before the last sync."] : []),
     ...(status.robot?.isWhole === false
       ? [
@@ -413,12 +427,14 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
   McpToolAccess.toLayer(CadRobotToolkit, {
     cad_read_robot: McpToolAccess.reads(({ search = "", cursor = 0, ids = [] }) =>
       Effect.gen(function* () {
-        const robot = yield* readRobot((drawing, threadId) =>
-          options.canPlace
-            ? drawing
-                .bodies({ threadId })
-                .pipe(Effect.mapError(toFailure), Effect.timeoutOption("20 seconds"))
-            : Effect.succeedSome([]),
+        const robot = yield* readRobot(
+          (drawing, threadId) =>
+            options.canPlace
+              ? drawing
+                  .bodies({ threadId })
+                  .pipe(Effect.mapError(toFailure), Effect.timeoutOption("20 seconds"))
+              : Effect.succeedSome([]),
+          options.canPlace,
         );
         const { placing, isRebuilding } = robot;
         const { thread } = yield* McpInvocationContext.McpInvocationContext;
@@ -511,7 +527,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
       Effect.gen(function* () {
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
-        const robot = yield* readRobot(() => Effect.succeedSome(null));
+        const robot = yield* readRobot(() => Effect.succeedSome(null), false);
         const { status, placing } = robot;
         const warnings = warningsOf(robot);
         if (status.robot === null)

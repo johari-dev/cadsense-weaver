@@ -4493,6 +4493,7 @@
   "6257e1619f2da931": "Die Verbindung ist abgebrochen, deshalb weiß Weaver noch nicht, ob das gesendet wurde. Wenn das Senden hier nicht erscheint, sende es noch einmal.",
   "6b83b3663573e05f": "Einige Änderungen an den Arbeitsdateien konnten nicht gelesen werden und sind daher nicht im Entwurf. Korrigiere sie vor dem Anwenden.",
   "10d206989e48a115": "Dieses Teil ist älter als der Roboter. Synchronisiere, um es zu aktualisieren.",
+  "85ba4f77abf56770": "Dieses Teil ist älter als der Roboter. Schließe diese Sendung ab und synchronisiere dann.",
   "a4e9d446f2be169e": "Klicke auf eine oder zwei Flächen oder Kanten. Kurven sind Näherungswerte.",
   "5e4bd493da5d7ffe": "Das Modell zeigt deine Änderungen noch nicht.",
   "e321d312eb7386a8": "Anwenden",

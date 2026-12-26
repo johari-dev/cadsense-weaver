@@ -193,6 +193,11 @@ interface AssemblyRead {
   readonly tab: Omit<CadPartStudioRef, "microversionId">;
   readonly accountId: OnshapeUserId;
 }
+const notUnderstood = (cause: Schema.SchemaError) =>
+  Effect.logError("Onshape described an assembly in a way we do not understand.", {
+    cause,
+  }).pipe(Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))));
+
 const get = Effect.fnUntraced(function* ({ bridge, accountId }: AssemblyRead, path: string) {
   const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
   if (status === 200) return body;
@@ -213,10 +218,6 @@ export const readPieces = Effect.fn("readPieces")(function* (
   OnshapeError | CadRequestError
 > {
   const { documentId, workspaceId, elementId } = input.tab;
-  const notUnderstood = (cause: Schema.SchemaError) =>
-    Effect.logError("Onshape described an assembly in a way we do not understand.", {
-      cause,
-    }).pipe(Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))));
   const definition = yield* get(
     input,
     `/assemblies/d/${documentId}/w/${workspaceId}/e/${elementId}`,
@@ -225,6 +226,23 @@ export const readPieces = Effect.fn("readPieces")(function* (
     microversionId: definition.rootAssembly.documentMicroversion,
     ...piecesOf(definition),
   };
+});
+
+/** The tabs of its document at one version of it, with the version of each tab alone. */
+export const readTabs = Effect.fn("readTabs")(function* (
+  input: AssemblyRead,
+  microversionId: OnshapeMicroversionId,
+) {
+  const tabs = yield* get(
+    input,
+    `/documents/d/${input.tab.documentId}/m/${microversionId}/elements`,
+  ).pipe(Effect.flatMap(decodeTabs), Effect.catchTags({ SchemaError: notUnderstood }));
+  const versions: TabVersions = new Map(
+    tabs.flatMap(({ id, microversionId: own }) =>
+      Option.toArray(decodeVersion(own)).map((version) => [id, version] as const),
+    ),
+  );
+  return { tabs, versions };
 });
 
 /** An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. */
@@ -236,15 +254,11 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
 > {
   const { tab } = input;
   const { microversionId, ...found } = yield* readPieces(input);
-  const tabs = yield* get(
-    input,
-    `/documents/d/${tab.documentId}/m/${microversionId}/elements`,
-  ).pipe(
-    Effect.flatMap(decodeTabs),
+  const { tabs, versions } = yield* readTabs(input, microversionId).pipe(
     // Only for its name and to read less, which is not worth losing the robot for.
     Effect.catch((error) =>
       Effect.logWarning("Onshape did not list the tabs of an assembly.", { error }).pipe(
-        Effect.as([]),
+        Effect.as({ tabs: [], versions: new Map() }),
       ),
     ),
   );
@@ -255,10 +269,6 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       ref: { ...tab, microversionId },
       ...found,
     },
-    tabVersions: new Map(
-      tabs.flatMap(({ id, microversionId: own }) =>
-        Option.toArray(decodeVersion(own)).map((version) => [id, version] as const),
-      ),
-    ),
+    tabVersions: versions,
   };
 });

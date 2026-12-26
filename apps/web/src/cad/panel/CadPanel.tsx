@@ -910,7 +910,11 @@ function OpenedPartStudio(props: {
       />
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
-          <T>This part is older than the robot. Sync to bring it up to date.</T>
+          {batch === null || isOther ? (
+            <T>This part is older than the robot. Sync to bring it up to date.</T>
+          ) : (
+            <T>This part is older than the robot. Finish this send, then sync.</T>
+          )}
         </p>
       ) : null}
       {toolbar && measuring && viewer !== null ? (

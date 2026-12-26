@@ -31,6 +31,7 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
+import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
@@ -158,6 +159,8 @@ const connect = Effect.fn("connect")(function* (
     readonly draft?: CadDraft;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
+    /** Why the open part is older than the robot. */
+    readonly partLag?: CadPartAndRobot.PartLag;
   } | null,
   threadId = mine,
 ) {
@@ -253,6 +256,7 @@ const connect = Effect.fn("connect")(function* (
             // R7.6
             open: () => Effect.die("An agent opens nothing."),
             readFrom: () => Effect.die("unused"),
+            learnTabVersions: () => Effect.die("unused"),
             sync: () => Effect.die("An agent syncs nothing."),
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
@@ -296,6 +300,12 @@ const connect = Effect.fn("connect")(function* (
               world?.draft
                 ? Effect.succeed(world.draft)
                 : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
+          }),
+          Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
+            openRobot: () => Effect.die("An agent opens nothing."),
+            syncRobot: () => Effect.die("An agent syncs nothing."),
+            partLag: () => Effect.succeed(world?.partLag ?? null),
+            partStatus: () => Stream.die("unused"),
           }),
           Layer.succeed(CadBoughtParts.CadBoughtParts)({
             // L9
@@ -863,6 +873,40 @@ live("does not wait for ever for a part that is still being rebuilt", () =>
     expect(named.text).toContain("Your part is still being rebuilt");
     // Nobody has to wait for a copy of what is on the robot.
     expect((yield* place(revision, { action: "place", part: "arm p1", at })).isError).toBe(false);
+  }),
+);
+
+live("says that what comes from the open part is older than the robot, and places none of it", () =>
+  Effect.gen(function* () {
+    const world: {
+      status: CadAssemblyStatus;
+      bodies: ReadonlyArray<string>;
+      partLag?: CadPartAndRobot.PartLag;
+    } = { status, bodies: ["Tower brace"], partLag: "not-read" };
+    const { place, read, look } = yield* connect(world);
+    const brace = { action: "place", part: "Tower brace", at: [0, 0, 0] };
+    const OLDER = "The part you have open is OLDER THAN THE ROBOT";
+    const refused = yield* place(0, brace);
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(OLDER);
+    expect(refused.text).toContain("Nothing was changed.");
+    const { notes, placed } = (yield* read()).structuredContent;
+    expect(notes[0]).toContain(OLDER);
+    expect(placed.parts).toEqual([]);
+    // The robot's own parts are as new as the robot.
+    const copy = yield* place(0, { ...brace, part: "arm p1" });
+    expect(copy.isError).toBe(false);
+    expect(copy.text).not.toContain(OLDER);
+    expect((yield* look()).text).not.toContain(OLDER);
+    // With work in it the user goes on from the old state, and the agent does too.
+    world.partLag = "has-work";
+    const own = yield* place(1, brace);
+    expect(own.isError).toBe(false);
+    expect(own.structuredContent.notes[0]).toContain(OLDER);
+    const { structuredContent, drawn } = yield* look();
+    expect(structuredContent.notes[0]).toContain(OLDER);
+    expect(drawn!.request.caption[1]).toMatchObject({ warning: true });
+    expect(drawn!.request.caption[1]!.text).toContain(OLDER);
   }),
 );
 

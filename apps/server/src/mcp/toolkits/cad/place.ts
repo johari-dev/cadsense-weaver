@@ -16,6 +16,7 @@ import { Tool, Toolkit } from "effect/ai";
 
 import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
+import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
@@ -23,6 +24,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { partLagOnRobot } from "./partLag.ts";
 
 const Millimeters = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
 const Where = {
@@ -68,6 +70,7 @@ const CadPlaceTool = Tool.make("cad_place", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     CadAssemblies.CadAssemblies,
+    CadPartAndRobot.CadPartAndRobot,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
@@ -218,12 +221,16 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       const isPiece = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
       const isLoaded = new Set(loaded.map(({ label }) => label));
       // Only for a name that can be one of the draft's, because the draft is rebuilt for it.
-      const bodies = edits.some(
+      const usesPart = edits.some(
         (edit) => edit.action === "place" && !isPiece.has(edit.part) && !isLoaded.has(edit.part),
-      )
+      );
+      const lag = usesPart ? yield* partLagOnRobot : null;
+      if (lag?.canEdit === false) return yield* invalid(`${lag.words} Nothing was changed.`);
+      const bodies = usesPart
         ? yield* drawing.bodies({ threadId }).pipe(
             Effect.timeoutOrElse({
-              duration: "50 seconds",
+              // The tool ends at about a minute, and the part can have been read before this.
+              duration: "40 seconds",
               orElse: () =>
                 Effect.fail(
                   invalid(
@@ -283,6 +290,7 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
             (part) => `${quotedName(part.name)}; id ${part.placedId}; ${wordsOfPlace(part.place)}`,
           ),
         notes: [
+          ...(lag === null ? [] : [lag.words]),
           `${after.parts.length} new part${after.parts.length === 1 ? " is" : "s are"} on the robot now, not in Onshape. Look with cad_view_robot.`,
           ...(yield* sendingNote(threadId, after)),
         ],

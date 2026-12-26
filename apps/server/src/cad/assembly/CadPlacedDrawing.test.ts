@@ -39,6 +39,7 @@ import { readModelHeader } from "../models/readModelHeader.ts";
 import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessellation.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
+import * as CadPartAndRobot from "./CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "./CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./CadPlacedParts.ts";
 import * as CadPlacedSends from "./CadPlacedSends.ts";
@@ -161,7 +162,11 @@ const makeWorld = Effect.gen(function* () {
   yield* robotWhen(() => true);
   /** What hands placed parts to a send. It has the real list, which reads the robot itself. */
   const startSendsWith = (over: CadAssemblies.CadAssemblies["Service"]) =>
-    Layer.build(CadPlacedSends.layer.pipe(Layer.provide(CadPlacedDrawing.layer))).pipe(
+    Layer.build(
+      CadPlacedSends.layer.pipe(
+        Layer.provide(Layer.merge(CadPlacedDrawing.layer, CadPartAndRobot.layer)),
+      ),
+    ).pipe(
       Effect.map(Context.get(CadPlacedSends.CadPlacedSends)),
       Effect.provideService(CadAssemblies.CadAssemblies, over),
       Effect.provideService(CadLocalRebuilds.CadLocalRebuilds, {

@@ -28,6 +28,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadRequests from "../mirror/CadRequests.ts";
 import * as CadModels from "../models/CadModels.ts";
@@ -35,6 +36,10 @@ import { syntheticGlb, syntheticTessellation } from "../models/syntheticTessella
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
 import * as CadPartAndRobot from "./CadPartAndRobot.ts";
+import * as CadPlacedDrawing from "./CadPlacedDrawing.ts";
+import * as CadPlacedParts from "./CadPlacedParts.ts";
+import * as CadPlacedSends from "./CadPlacedSends.ts";
+import { placeOf } from "./readAssembly.ts";
 
 // Everything but Onshape is real. The letters are of the list of failures, at the first scenario for each.
 
@@ -205,8 +210,12 @@ const passTime = <A, E>(work: Effect.Effect<A, E>) =>
 const makeWorld = Effect.gen(function* () {
   const { onshape, bridge } = makeOnshape();
   const context = yield* Layer.build(
-    CadPartAndRobot.layer.pipe(
+    CadPlacedSends.layer.pipe(
+      Layer.provide(CadPlacedDrawing.layer),
+      Layer.provide(CadPlacedParts.layer),
+      Layer.provideMerge(CadPartAndRobot.layer),
       Layer.provideMerge(CadAssemblies.layer),
+      Layer.provide(CadLocalRebuilds.layer),
       Layer.provideMerge(
         CadMirror.layer.pipe(
           Layer.provide(CadRequests.layer.pipe(Layer.provide(ProjectionStore.layer))),
@@ -242,6 +251,15 @@ const makeWorld = Effect.gen(function* () {
     onshape,
     mirror,
     together,
+    /** As a send does it once its new parts are in Onshape. */
+    refreshForSend: assemblies.read({ threadId }).pipe(
+      Effect.flatMap(({ assembly }) =>
+        Context.get(context, CadPlacedSends.CadPlacedSends).refresh({
+          threadId,
+          on: placeOf(assembly),
+        }),
+      ),
+    ),
     draft,
     status,
     fs: Context.get(context, FileSystem.FileSystem),
@@ -355,6 +373,49 @@ scenario("A robot that is synced again while the part is being read is followed 
     yield* Deferred.succeed(released, undefined);
     assert.isNull(yield* Fiber.join(waiting));
     assert.deepEqual(yield* world.heel, { variable: "77 mm", feature: "77" });
+  }),
+);
+
+scenario("A so it does when a send reads the robot again", (world) =>
+  Effect.gen(function* () {
+    yield* shortenInOnshape(world);
+    const { revision } = yield* world.draft;
+    yield* world.refreshForSend;
+    yield* world.isNewerThan(revision);
+    assert.deepEqual(yield* world.heel, NEW);
+  }),
+);
+
+scenario("A robot that is synced just before the part's reading ends is looked at again", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    // For a change to another tab, a part like this is read too, and nobody is told when that fails.
+    onshape.more = { featureType: "importDerived" };
+    yield* world.open(PLATE);
+    yield* world.openRobot;
+    assert.isNull(yield* together.partLag({ threadId }));
+    onshape.save(ARM);
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    let isFirst = true;
+    onshape.before = (path) =>
+      isFirst && path.endsWith("/variables")
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    onshape.fails = (path) => {
+      if (!isFirst || !path.endsWith("/variables")) return null;
+      isFirst = false;
+      return new OnshapeUnavailableError({ maybeSent: false });
+    };
+    yield* together.syncRobot({ threadId });
+    yield* Deferred.await(reached);
+    onshape.heels[PLATE] = 88;
+    onshape.save(PLATE);
+    yield* together.syncRobot({ threadId });
+    const waiting = yield* Effect.forkChild(together.partLag({ threadId }));
+    yield* Effect.yieldNow;
+    yield* Deferred.succeed(released, undefined);
+    assert.isNull(yield* Fiber.join(waiting));
+    assert.deepEqual(yield* world.heel, NEW);
   }),
 );
 
@@ -560,6 +621,34 @@ scenario(
       onshape.save(PLATE);
       assert.strictEqual(yield* world.syncRobot, "has-work");
     }),
+);
+
+scenario("E a robot that was saved without them asks for them once", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.open(PLATE);
+    yield* world.openRobot;
+    yield* world.edit(95);
+    const before = yield* world.draft;
+    // Nothing of the part changed. Onshape does not list the tabs for the sync, and then it does.
+    onshape.save(ARM);
+    let lists = 0;
+    onshape.fails = (path) =>
+      path.endsWith("/elements") && (lists += 1) === 1
+        ? new OnshapeUnavailableError({ maybeSent: false })
+        : null;
+    assert.isNull(yield* world.syncRobot);
+    assert.strictEqual(lists, 2);
+    assert.notProperty(yield* world.status, "isOlderThanRobot");
+    assert.isNull(yield* world.together.partLag({ threadId }));
+    assert.strictEqual(lists, 2);
+    assert.deepEqual(yield* world.draft, before);
+    // Its own change is one all the same.
+    onshape.save(PLATE);
+    lists = 0;
+    assert.strictEqual(yield* world.syncRobot, "has-work");
+    assert.strictEqual((yield* world.status)?.isOlderThanRobot, true);
+  }),
 );
 
 scenario("E a part with something from another tab is read again at the same version", (world) =>

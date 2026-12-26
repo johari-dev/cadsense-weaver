@@ -4455,6 +4455,7 @@
   "6257e1619f2da931": "Se perdió la conexión, así que Weaver aún no sabe si esto se envió. Si el envío no aparece aquí, envíalo de nuevo.",
   "6b83b3663573e05f": "No se pudieron leer algunas ediciones de los archivos de trabajo, así que no están en el borrador. Corrígelas antes de aplicar.",
   "10d206989e48a115": "Esta pieza es más antigua que el robot. Sincroniza para actualizarla.",
+  "85ba4f77abf56770": "Esta pieza es más antigua que el robot. Termina este envío y luego sincroniza.",
   "a4e9d446f2be169e": "Haz clic en una o dos caras o aristas. Las curvas son aproximadas.",
   "5e4bd493da5d7ffe": "El modelo aún no muestra tus cambios.",
   "e321d312eb7386a8": "Aplicar",

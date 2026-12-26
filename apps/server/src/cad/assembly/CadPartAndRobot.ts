@@ -79,9 +79,12 @@ const make = Effect.gen(function* () {
     // same time is asked for again, which costs a single call when it is not older.
     if (!isOnIt || microversionId === robot.ref.microversionId || mainAt > robot.syncedAt)
       return null;
-    const isSure = tabVersion === undefined || tabVersion !== robot.tabs.get(studio.elementId);
+    const onRobot = robot.tabs.get(studio.elementId) ?? null;
+    // Without one of the two it can be older, and then it says so rather than not.
+    const isSure = tabVersion === undefined || onRobot === null || tabVersion !== onRobot;
     if (!isSure && standsAlone(draft.baseFeatures)) return null;
-    return { studio, isSure, knowsVersion: tabVersion !== undefined };
+    const unknown = { part: tabVersion === undefined, robot: onRobot === null };
+    return { studio, isSure, unknown };
   });
 
   /** Reads the open part until it is as new as the robot, which can be synced again meanwhile. */
@@ -92,15 +95,17 @@ const make = Effect.gen(function* () {
         const found = yield* findOlder(threadId);
         if (found === null) return null;
         // Without it, a change to any other tab would look like one to this one.
-        if (!found.knowsVersion && !hasLearned) {
+        const { unknown } = found;
+        if ((unknown.part || unknown.robot) && !hasLearned) {
           hasLearned = true;
-          yield* mirror
-            .learnTabVersion({ threadId })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Could not find out the version of a CAD part's tab.", { error }),
-              ),
-            );
+          yield* Effect.all([
+            unknown.part ? mirror.learnTabVersion({ threadId }) : Effect.void,
+            unknown.robot ? assemblies.learnTabVersions({ threadId }) : Effect.void,
+          ]).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not find out the version of a CAD part's tab.", { error }),
+            ),
+          );
           continue;
         }
         const lag = yield* mirror.sync({ threadId, leavesWork: found.studio }).pipe(
@@ -126,6 +131,8 @@ const make = Effect.gen(function* () {
   );
   /** What is being read now, for everybody who waits for it. */
   const running = new Map<ThreadId, Fiber.Fiber<PartLag | null>>();
+  /** The robot was synced while one was running, which can have looked at the robot from before. */
+  const again = new Set<ThreadId>();
   /** Says so when one is through, because what it found out can change what the status says. */
   const through = yield* PubSub.unbounded<ThreadId>();
   /** It failed after those who waited were told that it goes on. Whoever asks next hears that first. */
@@ -135,12 +142,12 @@ const make = Effect.gen(function* () {
     const known = running.get(threadId);
     if (known !== undefined) return known;
     const fiber = yield* refresh(threadId).pipe(
-      Effect.ensuring(
-        Effect.suspend(() => {
-          running.delete(threadId);
-          return PubSub.publish(through, threadId);
-        }),
-      ),
+      Effect.repeat({
+        // In one step, so that whoever still finds it running can ask it to look again.
+        while: () => again.delete(threadId) || !running.delete(threadId),
+      }),
+      Effect.onError(() => Effect.sync(() => running.delete(threadId))),
+      Effect.ensuring(PubSub.publish(through, threadId)),
       Effect.forkIn(scope),
     );
     // Unless it is through already.
@@ -174,6 +181,7 @@ const make = Effect.gen(function* () {
       read(input).pipe(
         Effect.tap(() => {
           unheard.delete(input.threadId);
+          if (running.has(input.threadId)) again.add(input.threadId);
           return start(input.threadId);
         }),
       );
@@ -185,10 +193,10 @@ const make = Effect.gen(function* () {
       // The part can be shown without knowing anything about the robot.
       Stream.catchCause(() => Stream.make(null)),
     );
-    const again = Stream.fromPubSub(through).pipe(Stream.filter((of) => of === threadId));
+    const ended = Stream.fromPubSub(through).pipe(Stream.filter((of) => of === threadId));
     return Stream.zipLatest(
       mirror.status({ threadId }),
-      Stream.merge(robots.pipe(Stream.as(undefined)), again.pipe(Stream.as(undefined))),
+      Stream.merge(robots.pipe(Stream.as(undefined)), ended.pipe(Stream.as(undefined))),
     ).pipe(
       Stream.mapEffect(([status]) =>
         Effect.map(isOlder(threadId), (older): CadLocalCopyStatus =>

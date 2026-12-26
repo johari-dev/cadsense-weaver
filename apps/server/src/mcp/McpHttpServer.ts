@@ -785,6 +785,7 @@ const registerCadViewRobot = Effect.fn("McpHttpServer.registerCadViewRobot")(fun
     | CadPlacedDrawing.CadPlacedDrawing
     | CadPlacedParts.CadPlacedParts
     | CadBoughtParts.CadBoughtParts
+    | CadPartAndRobot.CadPartAndRobot
     | CadPictures.CadPictures
   >();
   const built = yield* decodeAsAdvertised(CadRobot.CadViewRobotToolkit);

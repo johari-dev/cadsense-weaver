@@ -47,7 +47,7 @@ import { cadModelPath } from "../models/modelPath.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { readGeometry } from "../readGeometry.ts";
 import { standsAlone } from "../variableUsers.ts";
-import { keyOf, placeOf, readAssembly, type TabVersions } from "./readAssembly.ts";
+import { keyOf, placeOf, readAssembly, readTabs, type TabVersions } from "./readAssembly.ts";
 
 /** More would only wait for each other, and leave the user's own calls waiting too. */
 const SOURCES_AT_ONCE = 3;
@@ -91,6 +91,8 @@ export class CadAssemblies extends Context.Service<
       } | null,
       CadLocalError
     >;
+    /** Asks for the versions of the `tabs` of `readFrom` as of the last sync, for a robot saved without them. */
+    readonly learnTabVersions: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     /**
      * Draws these pieces too, until they are replaced or the server restarts. `read` never has them, and
      * `CadAssemblyStatus.robot` says which are in its file. One that only moves makes no new file. Fails
@@ -651,6 +653,19 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const learnTabVersions: CadAssemblies["Service"]["learnTabVersions"] = Effect.fn(
+    "CadAssemblies.learnTabVersions",
+  )(function* ({ threadId }) {
+    const opened = yield* find(threadId);
+    if (opened.saved === null) return;
+    const { ref } = opened.saved.assembly;
+    const accountId = yield* OnshapeBridge.signedInAccount(bridge);
+    const { versions } = yield* readTabs({ bridge, tab: ref, accountId }, ref.microversionId);
+    // Another state of it, or another robot, can be here by now. The next change to it is saved with them.
+    if (sameJson(opened.saved.assembly.ref, ref))
+      opened.saved = { ...opened.saved, tabVersions: Object.fromEntries(versions) };
+  });
+
   const drawWith: CadAssemblies["Service"]["drawWith"] = Effect.fn("CadAssemblies.drawWith")(
     function* ({ threadId, on, extra }) {
       const opened = yield* find(threadId);
@@ -756,6 +771,7 @@ const make = Effect.gen(function* () {
     sync,
     read,
     readFrom,
+    learnTabVersions,
     drawWith,
     shapeOf,
     loadShape,
