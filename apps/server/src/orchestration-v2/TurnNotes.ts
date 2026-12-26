@@ -26,9 +26,8 @@ export class TurnNotes extends Context.Service<
 export const layer = Layer.sync(TurnNotes, () => {
   const notes: Array<TurnNote> = [];
   return TurnNotes.of({
-    signUp: Effect.fn("TurnNotes.signUp")(function* (note) {
-      notes.push(note);
-    }),
+    // oxlint-disable-next-line effecttsgo/effect-fn-opportunity -- it only adds to a list
+    signUp: (note) => Effect.sync(() => void notes.push(note)),
     of: Effect.fn("TurnNotes.of")(function* (threadId) {
       const all = yield* Effect.forEach(
         notes,

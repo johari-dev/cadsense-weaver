@@ -698,12 +698,17 @@ export const sketchAsSteps = (sketch: JsonObject, lengths: ReadonlyMap<string, n
     switch (drawn?.kind) {
       case undefined:
         return [];
-      case "circle":
+      case "circle": {
+        const [first, ...others] = drawn.spots;
+        const [diameter, ...more] = drawn.diameters.map(said);
+        // Somebody changed one of them, which no single line says.
+        if (!first || more.some((one) => one !== diameter)) return [];
         return [
-          drawn.spots.length === 1
-            ? `circle ${id} ${at(drawn.spots[0]!)} d ${said(drawn.diameter)}`
-            : `${drawn.spots.length} circles ${id} d ${said(drawn.diameter)}, the first at ${at(drawn.spots[0]!)}`,
+          others.length === 0
+            ? `circle ${id} ${at(first)} d ${diameter}`
+            : `${drawn.spots.length} circles ${id} d ${diameter}, the first at ${at(first)}`,
         ];
+      }
       case "rect":
         return [
           `rect ${id} ${drawn.isCentered ? "center " : ""}${at(drawn.at)} ${said(drawn.width)} x ${said(drawn.height)}`,
