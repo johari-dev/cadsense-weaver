@@ -17,6 +17,7 @@ import { Button } from "../../components/ui/button";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
@@ -44,6 +45,7 @@ import {
   PartsCount,
   RobotVisibility,
 } from "./CadNewParts";
+import { MatesMark } from "./CadMates";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
@@ -191,8 +193,9 @@ function OpenedRobot(props: {
     Schema.Boolean,
     { keepRejected: true },
   );
-  /** The ids of the parts that are lit up. */
+  /** Lit up for as long as the user points at something about them. Nothing is picked by it. */
   const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
+  /** The ids of the parts that are lit up. */
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
   /** Else parts on screen can turn out to have another size, so nothing may go by them. */
@@ -233,6 +236,13 @@ function OpenedRobot(props: {
     setPickedBoughtId(id);
   });
   const root = useRef<HTMLDivElement>(null);
+  /** Tells the list how tall the notes are, which it would cover. */
+  const tellNotes = useStableCallback((notes: HTMLDivElement | null) => {
+    if (notes === null) return;
+    return observeResize(notes, () =>
+      root.current?.style.setProperty("--cad-notes", `${notes.offsetHeight}px`),
+    );
+  });
   const pickPlaced = useStableCallback((id: string, of: string, at: Vec3) => {
     if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
@@ -483,6 +493,14 @@ function OpenedRobot(props: {
   const isBehind =
     newParts.isKnown && (isGoneDrawn || (isOlder && drawnNew.length < newParts.parts.length));
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
+  const showParts = (ids: ReadonlyArray<string>) => {
+    setPickedBoughtId(null);
+    // Nothing is lit up while measuring.
+    setMeasuring(false);
+    setSelected(ids);
+    setListOpen(true);
+    setClicked({ ids });
+  };
   if (isOpening)
     return (
       <div ref={root} className="absolute inset-0">
@@ -495,14 +513,7 @@ function OpenedRobot(props: {
       <Notices
         status={status}
         withoutShape={isListCurrent ? shapelessParts(assembly, status) : []}
-        onShowParts={(ids) => {
-          setPickedBoughtId(null);
-          // Nothing is lit up while measuring.
-          setMeasuring(false);
-          setSelected(ids);
-          setListOpen(true);
-          setClicked({ ids });
-        }}
+        onShowParts={showParts}
         isDone={isDone}
         failure={props.failure}
         actions={actions}
@@ -525,6 +536,7 @@ function OpenedRobot(props: {
           isSignedIn={session?._tag !== "signed-out"}
           onOpen={(url, name) => void opening.open(url, name)}
           onShowPart={onShowPart}
+          onPoint={setPointed}
         />
       )}
       {pickedNew.length === 0 ? null : (
@@ -634,7 +646,11 @@ function OpenedRobot(props: {
             ? "picked"
             : undefined) satisfies InUse
       }
-      className="pointer-events-none absolute inset-0"
+      className={cn(
+        "pointer-events-none absolute inset-0",
+        // The directions of a cut stand on the notes, and need this much.
+        cutting && "[--cad-compass:84px]",
+      )}
     >
       {opening.question}
       {drive && driveOpen && !paused && !cutting && !measuring ? (
@@ -699,6 +715,7 @@ function OpenedRobot(props: {
                 },
               }}
             />
+            {isListCurrent ? <MatesMark assembly={assembly} onShow={showParts} /> : null}
           </div>
           <span
             aria-live="polite"
@@ -726,7 +743,10 @@ function OpenedRobot(props: {
           />
         </div>
       </div>
-      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
+      <div
+        ref={tellNotes}
+        className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto"
+      >
         {notes}
       </div>
       {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (

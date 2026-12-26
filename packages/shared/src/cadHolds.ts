@@ -1,5 +1,5 @@
 import type { CadAssembly, CadAssemblyPiece, CadMateFeature, CadMates } from "@t3tools/contracts";
-import { pieceId } from "@t3tools/shared/cadAssembly";
+import { pieceId } from "./cadAssembly.ts";
 
 type Path = ReadonlyArray<string>;
 export type Mate = Extract<CadMateFeature, { readonly _tag: "mate" }>;
@@ -41,7 +41,7 @@ export interface Joint {
 export type Grounding = "fixed" | "leads-to-fixed" | "unconfirmed" | "none-found";
 
 export interface Holds {
-  /** Those that are on, not broken, and not to a piece that is switched off. */
+  /** Those that are on, not broken, and not to a piece that is switched off or gone. */
   readonly active: ReadonlyArray<CadMateFeature>;
   readonly bodies: ReadonlyArray<Body>;
   readonly joints: ReadonlyArray<Joint>;
@@ -89,13 +89,14 @@ export const holdsOf = ({
   mates,
 }: Pick<CadAssembly, "pieces"> & { readonly mates: CadMates }): Holds => {
   const parts: Array<CadAssemblyPiece> = [];
-  const isSuppressed = new Set<string>();
+  /** Switched off, or its part is gone. Neither can hold anything. */
+  const isAway = new Set<string>();
   /** The parts in each group, however deep. */
   const partsIn = new Map<string, Array<string>>();
   for (const piece of pieces) {
     const ids = around(piece.path);
     const id = ids.pop()!;
-    if (piece.state === "suppressed") isSuppressed.add(id);
+    if (piece.state === "suppressed" || piece.state === "lost") isAway.add(id);
     else if (piece.kind === "part") {
       parts.push(piece);
       for (const group of ids) {
@@ -105,12 +106,14 @@ export const holdsOf = ({
       }
     }
   }
-  const isOffAt = (path: Path) => around(path).some((id) => isSuppressed.has(id));
-  /** Onshape lets a mate rest while one of its pieces is switched off, or a group around it. */
+  const isOffAt = (path: Path) => around(path).some((id) => isAway.has(id));
+  /** Onshape lets a mate rest while one of its pieces is away, or a group around it. A group goes on without it. */
   const isActive = (feature: CadMateFeature) =>
     !feature.isOff &&
     feature.state !== "broken" &&
-    !(feature._tag === "mate" && namedBy(feature).some(isOffAt));
+    !(feature._tag === "mate" && namedBy(feature).some(isOffAt)) &&
+    // One that is left alone in its group is held to nothing.
+    !(feature._tag === "group" && feature.members.filter((path) => !isOffAt(path)).length < 2);
   const active = mates.features.filter(isActive);
   /** What each of them connects, whichever way. */
   const links = active.flatMap((feature) => {
@@ -193,7 +196,7 @@ export const holdsOf = ({
   for (const piece of pieces) {
     const ids = around(piece.path);
     const id = pieceId(piece.path);
-    if (ids.some((one) => isSuppressed.has(one) || isNamed.has(one) || isFixed.has(one))) continue;
+    if (ids.some((one) => isAway.has(one) || isNamed.has(one) || isFixed.has(one))) continue;
     // Said of the group already.
     if (ids.some((one) => isListed.has(one))) continue;
     if (piece.kind === "group" && isHeldInside.has(id)) continue;

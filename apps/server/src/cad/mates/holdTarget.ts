@@ -1,7 +1,7 @@
 import type { CadAssembly, CadHold } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 
-import { holdsOf, namedBy } from "./holds.ts";
+import { holdsOf, namedBy } from "@t3tools/shared/cadHolds";
 
 /**
  * Why a new part cannot be held to a piece. Each of them could tie together or move what the user did not mean, or

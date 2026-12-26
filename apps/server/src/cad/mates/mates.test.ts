@@ -9,13 +9,13 @@ import {
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
+import { holdsOf, mateId } from "@t3tools/shared/cadHolds";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { readAssembly } from "../assembly/readAssembly.ts";
 import recorded from "./fixtures/broken-mate.json" with { type: "json" };
-import { holdsOf, mateId } from "./holds.ts";
 
 // Most answers are in the shape of Onshape's public API description, and of published samples where that says
 // nothing. Real Onshape leaves out the state of every mate, as in the recorded one.
@@ -588,4 +588,34 @@ it.effect("says of the mates on real Onshape which one is broken", () =>
     const resting = yield* statesWith(Effect.succeed({ ...list, featureStates: inactive }));
     assert.include(resting, "Group 1: ok, off");
   }),
+);
+
+it.effect(
+  "a group goes on without a member that is gone, and one that is left alone is held to nothing",
+  () =>
+    Effect.gen(function* () {
+      const inGroup = (...members: ReadonlyArray<string>) => ({
+        id: "Together",
+        featureType: "mateGroup",
+        suppressed: false,
+        status: "OK",
+        featureData: {
+          name: "Together",
+          occurrences: members.map((one) => ({ occurrence: [one] })),
+        },
+      });
+      const { instances, occurrences } = loose("Frame", "Plate", "Gone");
+      // Seen on real Onshape: a copy whose part is gone stays, with an empty id.
+      const gone = instances.map((one) => (one.id === "Gone" ? { ...one, partId: "" } : one));
+      const pair = yield* read({
+        instances: gone,
+        occurrences,
+        features: [inGroup("Frame", "Gone")],
+      });
+      assert.deepEqual(pair.holds.active, []);
+      assert.deepEqual(pair.resting, ["Frame"]);
+      const three = inGroup("Frame", "Plate", "Gone");
+      const rest = yield* read({ instances: gone, occurrences, features: [three] });
+      assert.deepEqual(rest.bodies, [["Frame", "Plate"]]);
+    }),
 );

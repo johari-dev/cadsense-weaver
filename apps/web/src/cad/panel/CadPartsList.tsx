@@ -147,12 +147,13 @@ export function CadPartsList(props: {
       ? partIds.some((id) => lit.has(id))
       : partIds.length <= lit.size && partIds.every((id) => lit.has(id)));
   return (
+    // It ends above whatever is at the bottom of the model, however tall that is.
     <section
       data-parts-list
       aria-label={gt`Parts`}
       data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
       className={cn(
-        "pointer-events-auto flex min-h-0 max-h-[calc(100%-5.75rem)] w-64 max-w-full flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-8.25rem)]",
+        "pointer-events-auto flex min-h-0 max-h-[max(0px,min(100%-5.75rem,100%-var(--cad-notes,0px)-var(--cad-compass,0px)-0.5rem))] w-64 max-w-full flex-col overflow-y-auto overscroll-contain rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[max(0px,min(100%-8.25rem,100%-var(--cad-notes,0px)-var(--cad-compass,0px)-0.5rem))]",
         props.className,
       )}
     >
