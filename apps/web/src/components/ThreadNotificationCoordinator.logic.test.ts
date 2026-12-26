@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createThreadNotificationGate,
-  isSnoozedForNotification,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -26,8 +25,7 @@ const woke = (at: number): ThreadNotificationObservation => ({
   ...completed(at),
   backgroundWake: true,
 });
-const visible = { archived: false, quiet: false, snoozed: false };
-const snoozed = { ...visible, snoozed: true };
+const visible = { archived: false, quiet: false };
 
 function fakeTimers(): Disposable {
   vi.useFakeTimers();
@@ -46,16 +44,6 @@ function harness() {
 }
 
 describe("createThreadNotificationGate", () => {
-  it("skips a completion seen while snoozed, but still notifies attention", () => {
-    const { notify, observe } = harness();
-    observe(working);
-    observe(completed(1), snoozed);
-    observe({ ...completed(1) });
-    expect(notify).not.toHaveBeenCalled();
-    observe({ ...working, attention: "run-2:approval" }, snoozed);
-    expect(notify.mock.calls).toEqual([["thread", "input"]]);
-  });
-
   it("notifies a completion immediately and only once", () => {
     const { notify, observe } = harness();
     observe(working);
@@ -145,24 +133,5 @@ describe("createThreadNotificationGate", () => {
       ["thread", "completion"],
       ["thread", "completion"],
     ]);
-  });
-});
-
-describe("isSnoozedForNotification", () => {
-  const snoozedAt = Date.parse("2026-01-01T11:00:00.000Z");
-  const wakeAt = Date.parse("2026-01-01T12:00:00.000Z");
-  const thread = {
-    snoozedAt: new Date(snoozedAt).toISOString(),
-    snoozedUntil: new Date(wakeAt).toISOString(),
-    hasPendingApprovals: false,
-    hasPendingUserInput: false,
-  };
-  const later = wakeAt + 60_000;
-
-  it.each([
-    ["during the snooze, processed after the wake", thread, wakeAt - 1, later, true],
-    ["before the snooze, processed after the wake", thread, snoozedAt - 1, later, false],
-  ])("a completion %s is suppressed: %s", (_name, shell, completedAt, now, expected) => {
-    expect(isSnoozedForNotification(shell, completedAt, now)).toBe(expected);
   });
 });

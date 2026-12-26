@@ -38,6 +38,8 @@ function latestMillis(values: ReadonlyArray<number | null>): number | null {
 function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidate): number {
   return (
     latestMillis([
+      // Upgraded threads get the same inactivity window as a recent message.
+      toMillis(thread.lastSnoozeWakeAt),
       toMillis(thread.latestUserMessageAt),
       toMillis(thread.latestRunRequestedAt),
       toMillis(thread.latestRunStartedAt),
@@ -76,20 +78,13 @@ export function isAutoSettlementCandidate(
   nowMs: number,
 ): boolean {
   if (thread.archivedAt !== null || thread.settledOverride === "settled") return false;
-  if (
-    thread.settledOverride === "active" &&
-    (thread.snoozedAt == null || !isSnoozed(thread, nowMs))
-  ) {
-    return false;
-  }
+  if (thread.settledOverride === "active") return false;
   if (thread.pinnedAt != null || thread.autoSettleDisabledAt != null) return false;
   if (thread.pendingRuntimeRequest !== null) return false;
   if (thread.activityRunStatus != null) return false;
   if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
-
-export const isSnoozed = ProjectionStore.isSnoozed;
 
 /** When the thread settles by inactivity, or null while it stays open. */
 export function resolveAutoSettlementAt(input: {
@@ -99,14 +94,8 @@ export function resolveAutoSettlementAt(input: {
 }): DateTime.Utc | null {
   const { thread } = input;
   if (input.autoSettleAfterDays === null) return null;
-  if (!isAutoSettlementCandidate(thread, input.nowMs) || isSnoozed(thread, input.nowMs))
-    return null;
-  const activityAtMs = threadActivityAtMs(thread);
-  const snoozedUntilMs = toMillis(thread.snoozedUntil);
-  const timerWakeAtMs =
-    snoozedUntilMs !== null && snoozedUntilMs <= input.nowMs ? snoozedUntilMs : null;
-  const inactivityAtMs =
-    latestMillis([activityAtMs, toMillis(thread.lastSnoozeWakeAt), timerWakeAtMs]) ?? activityAtMs;
+  if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
+  const inactivityAtMs = threadActivityAtMs(thread);
   return inactivityAtMs < input.nowMs - input.autoSettleAfterDays * DAY_MS
     ? DateTime.makeUnsafe(inactivityAtMs)
     : null;

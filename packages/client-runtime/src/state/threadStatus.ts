@@ -106,7 +106,6 @@ export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): Th
 export function shouldRecedeThreadListRow(input: {
   readonly status: ThreadListStatus;
   readonly isUnread: boolean;
-  readonly isWoke: boolean;
   readonly isActive: boolean;
   readonly isSelected: boolean;
 }): boolean {
@@ -117,7 +116,7 @@ export function shouldRecedeThreadListRow(input: {
     return true;
   }
   if (input.status === "ready" || input.status === "approval") {
-    return !input.isUnread && !input.isWoke;
+    return !input.isUnread;
   }
   return false;
 }
