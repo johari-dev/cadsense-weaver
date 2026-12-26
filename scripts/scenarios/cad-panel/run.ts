@@ -478,7 +478,7 @@ chapter("The ordinary way", async () => {
 
 chapter("A part before the first message", async () => {
   const row = () => running.page.getByTestId("sidebar-draft-row");
-  let threads = 0;
+  const isDraft = (page: Page) => page.evaluate(() => location.hash.startsWith("#/draft/"));
   await step("A new chat offers CAD, and opens a part", async (page) => {
     onshape.fake.clearInterference();
     onshape.sitDown("ada");
@@ -487,7 +487,6 @@ chapter("A part before the first message", async () => {
     await openThread("Beside the empty chat");
     await page.evaluate(() => void (location.hash = "#/"));
     await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
-    threads = await page.locator('[data-sidebar-row^="thread:"]').count();
     await openCadPanel();
     check("Nothing is open, so the list says nothing", await row().count(), 0);
     await panel().getByLabel("Onshape link").fill(Onshape.PART_STUDIO_LINK);
@@ -495,13 +494,7 @@ chapter("A part before the first message", async () => {
     await button("14 features").waitFor();
     await seesLiveModel(page);
     await row().getByText("Bracket").first().waitFor();
-    return [
-      check(
-        "Threads in the list",
-        await page.locator('[data-sidebar-row^="thread:"]').count(),
-        threads,
-      ),
-    ];
+    return [check("It is no thread yet", await isDraft(page), true)];
   });
   await step("Another chat, and back: the part is still there", async (page) => {
     await showThread("Beside the empty chat");
@@ -519,11 +512,7 @@ chapter("A part before the first message", async () => {
     await row().waitFor({ state: "detached" });
     return [
       check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1),
-      check(
-        "Threads in the list",
-        await page.locator('[data-sidebar-row^="thread:"]').count(),
-        threads + 1,
-      ),
+      check("It is a thread now", await isDraft(page), false),
     ];
   });
 });
