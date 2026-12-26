@@ -25,7 +25,7 @@ import type { InUse } from "./followAgent";
 import { useMessageAfter } from "./lookBack";
 import { CadChangeList } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
-import { cadFailureText } from "./cadErrorText";
+import { cadFailureText, stopText } from "./cadErrorText";
 import { CadHoldToSee } from "./CadHoldToSee";
 import { locksDraft } from "./cadStage";
 
@@ -242,15 +242,15 @@ export function CompareMilestone(props: {
     }
     if (visible) {
       // Not that the model shows it, which takes another moment. The label over the model says when.
-      return [gt`Its shape is built.`, result.stop?.message]
-        .filter((each) => each !== undefined)
+      return [gt`Its shape is built.`, result.stop && stopText(result.stop, messages)]
+        .filter((each) => each !== null)
         .join(" ");
     }
     if (result.modelId !== null)
       return isFromChat
         ? gt`The model shows another shape. Press the button under your message again to see its own.`
         : gt`The model shows another shape. Press the milestone to see its own.`;
-    const why = result.stop?.message ?? gt`It has no solid part.`;
+    const why = result.stop === null ? gt`It has no solid part.` : stopText(result.stop, messages);
     return `${gt`The model does not show this milestone.`} ${why}`;
   };
   const goBack = async (revision: number) => {
