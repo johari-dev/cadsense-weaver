@@ -1455,10 +1455,10 @@ chapter("Design options", async () => {
   await step("Compare two widths with the arrows, then hold B for the draft", async (page) => {
     const first = button("Preview A · 90 mm");
     await first.click();
-    await panel().getByText("90 mm, on this computer").waitFor();
+    await panel().getByText("90 mm · Local only").waitFor();
     const a = await widthOnScreen(page);
     await first.press("ArrowRight");
-    await panel().getByText("100 mm, on this computer").waitFor();
+    await panel().getByText("100 mm · Local only").waitFor();
     const b = await widthOnScreen(page);
     await page.keyboard.down("b");
     await until(
@@ -1466,7 +1466,7 @@ chapter("Design options", async () => {
       async () => Math.abs((await widthOnScreen(page)) - width) < 1,
     );
     await page.keyboard.up("b");
-    await panel().getByText("100 mm, on this computer").waitFor();
+    await panel().getByText("100 mm · Local only").waitFor();
     return [
       check("Same camera, increasing width", width < a && a < b, true),
       check("Still the original", await sizeInDraft(page, "#width"), 80),
@@ -1483,7 +1483,7 @@ chapter("Design options", async () => {
     await sendMessage("Refine B");
     await agentSaid(page, "D is ready");
     await button("Preview D · 105 mm").click();
-    await panel().getByText("105 mm, on this computer").waitFor();
+    await panel().getByText("105 mm · Local only").waitFor();
     return [check("B is still the draft", await sizeInDraft(page, "#width"), 100)];
   });
   await step("Use C in the chat while looking at D", async (page) => {
