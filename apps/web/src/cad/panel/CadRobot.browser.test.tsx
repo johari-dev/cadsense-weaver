@@ -1634,7 +1634,9 @@ it("keeps the undo key from the thread list in its fields and menus, where it mo
   await list.getByRole("searchbox", { name: "Search 12 parts" }).click();
   await userEvent.keyboard("{Control>}z{/Control}");
   await button("Views").click();
-  await expect.element(page.getByRole("menu")).toBeVisible();
+  // It can be on screen a moment before it has the keyboard.
+  const menu = page.getByRole("menu");
+  await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("{ArrowDown}{Control>}z{/Control}");
   expect(isOurs).toEqual([true, true]);
   expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
