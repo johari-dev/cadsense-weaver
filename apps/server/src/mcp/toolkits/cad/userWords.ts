@@ -1,11 +1,13 @@
 import type { OrchestrationV2TurnItem, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  replaceComposerContextReferences,
+  stripAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { isSlashCommandMessage } from "../../../orchestration-v2/ContextHandoffDelivery.ts";
 import { turnItemsSinceContextBoundary } from "../../../orchestration-v2/contextBoundary.ts";
 import type { ProjectionRecords } from "../../../orchestration-v2/ProjectionStore.ts";
 import { cancelledBeforeStart } from "../../../orchestration-v2/RestartBackgroundNote.ts";
@@ -21,6 +23,8 @@ const MAX_TEXT = 16_000;
 const MAX_FIRST = 8_000;
 /** Less than this of a message says too little. */
 const MIN_PIECE = 200;
+/** A command with nothing else, such as /compact, says nothing of the design. */
+const COMMAND = /^\s*\/[^\s/]+\s*$/;
 /** For the number and the space around a message. */
 const AROUND = 10;
 /** Of an answer that the user quoted, enough to know which one they meant. */
@@ -33,15 +37,18 @@ const MAX_QUOTE = 160;
 const inert = (text: string) =>
   text
     .replace(/(?<![\p{L}\p{N}_/:.])\/(?=[\p{L}\p{N}_])/gu, "$&\u2060")
-    .replace(/(?<![\p{L}\p{N}_])[@\p{Sc}](?=[\p{L}\p{N}_])/gu, "$&\u2060");
+    .replace(/(?<![\p{L}\p{N}_])[@\p{Sc}](?=[\p{L}\p{N}_"'])/gu, "$&\u2060");
 
 /** What the user typed. A pick or a file is only its name, and of an answer they quoted just the beginning. */
 const typed = (text: string) => {
-  const quoted = collectAssistantCitations(text).reduceRight((words, { citation, start, end }) => {
-    const line = citation.text.replaceAll(/\s+/g, " ").trim();
-    const quote = `(on your words "${line.slice(0, MAX_QUOTE).toWellFormed()}${line.length > MAX_QUOTE ? "…" : ""}")`;
-    return `${words.slice(0, start)}${[quote, citation.comment].filter(Boolean).join(" ")}${words.slice(end)}`;
-  }, text);
+  const quoted = collectAssistantCitations(stripAttachmentOnlyBootstrapPrompt(text)).reduceRight(
+    (words, { citation, start, end }) => {
+      const line = citation.text.replaceAll(/\s+/g, " ").trim();
+      const quote = `(on your words "${line.slice(0, MAX_QUOTE).toWellFormed()}${line.length > MAX_QUOTE ? "…" : ""}")`;
+      return `${words.slice(0, start)}${[quote, citation.comment].filter(Boolean).join(" ")}${words.slice(end)}`;
+    },
+    stripAttachmentOnlyBootstrapPrompt(text),
+  );
   return replaceComposerContextReferences(quoted, ({ label }) => label).trim();
 };
 
@@ -123,15 +130,16 @@ export const wordsBefore = (
         // One that the user stopped before the agent had it, or that still waits.
         item.status !== "cancelled" &&
         item.status !== "pending" &&
-        !isSlashCommandMessage({ role: "user", text: item.text }) &&
+        !COMMAND.test(item.text) &&
         item.ordinal < ordinal &&
         // Shortened before the turn began, so its own message comes after.
         (providerTurnId !== null || item.runId !== runId),
     )
     .toSorted((a, b) => a.ordinal - b.ordinal)
-    .flatMap(({ text, attachments }) => {
+    .flatMap(({ text, attachments, messageId }) => {
+      const asked = messageId.startsWith("async-answer:") ? "(your question, and the answer) " : "";
       const files = attachments.length === 0 ? "" : ` (with ${attachments.length} attached)`;
-      const all = `${inert(typed(text))}${files}`.trim();
+      const all = `${asked}${inert(typed(text))}${files}`.trim();
       return all === "" ? [] : [all];
     });
   return texts.length === 0
@@ -154,7 +162,7 @@ export class UserWords extends Context.Service<
   UserWords,
   {
     /** For the message that starts this run. Given again until a turn that began with them was completed. */
-    readonly ahead: (turn: TurnNotes.StartingTurn) => Effect.Effect<string | null>;
+    readonly ahead: (turn: TurnNotes.StartingTurn) => Effect.Effect<TurnNotes.Note | null>;
     /** For the next answer in a turn that runs, when the context was shortened in it or its message lacked them. */
     readonly within: (threadId: ThreadId) => Effect.Effect<string | null>;
   }
@@ -207,6 +215,17 @@ const make = Effect.gen(function* () {
           );
         },
         runId,
+      ).pipe(
+        Effect.map((text) =>
+          text === null
+            ? null
+            : {
+                text,
+                unsent: Effect.sync(() => {
+                  if (brought.get(threadId)?.runId === runId) brought.delete(threadId);
+                }),
+              },
+        ),
       ),
     ),
     within: Effect.fn("UserWords.within")((threadId) =>

@@ -48,7 +48,9 @@ export const layer = Layer.effectDiscard(
             thread.worktreePath ??
             Option.getOrUndefined(yield* projects.getById(thread.projectId))?.workspaceRoot;
           if (folder === undefined || !(yield* fs.exists(path.join(folder, OLD_FILE)))) return null;
-          return `[${OLD_FILE} in the working folder says what the user wanted of earlier designs. Read it before you change this one, if you have not. Add nothing to it.]`;
+          return {
+            text: `[${OLD_FILE} in the working folder says what the user wanted of earlier designs. Read it before you change this one, if you have not. Add nothing to it.]`,
+          };
         },
         Effect.orElseSucceed(() => null),
       ),
@@ -64,6 +66,7 @@ export const layer = Layer.effectDiscard(
           Effect.flatMap((isSmall) =>
             isSmall ? Effect.map(mirror.readDraft({ threadId }), draftBrief) : Effect.succeed(null),
           ),
+          Effect.map((text) => (text === null ? null : { text })),
           Effect.orElseSucceed(() => null),
           Effect.ensuring(Effect.sync(() => reading.delete(threadId))),
         );

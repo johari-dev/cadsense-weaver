@@ -233,7 +233,12 @@ const runTurn = async (threadId, turnId, input) => {
       const shortened = { type: "contextCompaction", id: NodeCrypto.randomUUID() };
       item("started", shortened);
       item("completed", shortened);
-      const { userSaid } = await use("cad_read", {});
+      // The app may still be storing that.
+      let userSaid;
+      for (let tries = 0; tries < 20 && !userSaid; tries++) {
+        if (tries > 0) await sleep(250);
+        ({ userSaid } = await use("cad_read", {}));
+      }
       await say(userSaid ? `Weaver reminded me: ${userSaid}` : "Weaver reminded me of nothing.");
     } else if (told) {
       await say(told.length === 2 ? `The app told me: ${told[0]}` : "The app told me nothing.");

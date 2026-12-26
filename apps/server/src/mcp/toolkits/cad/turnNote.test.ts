@@ -76,15 +76,15 @@ it.effect("starts a message with the part as it is then, and only in its own thr
         ),
       );
       const [first] = yield* notes.of(turn(mine));
-      expect(first).toContain("revision 1, 2 features");
-      expect(first).toContain("rail extrude");
+      expect(first?.text).toContain("revision 1, 2 features");
+      expect(first?.text).toContain("rail extrude");
       expect(yield* notes.of(turn(other))).toEqual([]);
       expect(reads).toBe(1);
 
       yield* copies.editAsUser(mine, [
         { _tag: "delete-feature", featureId: OnshapeFeatureId.make("rail") },
       ]);
-      expect((yield* notes.of(turn(mine)))[0]).toMatch(/revision 2, 1 feature\./);
+      expect((yield* notes.of(turn(mine)))[0]?.text).toMatch(/revision 2, 1 feature\./);
 
       // Two messages while the disk hangs: neither waits long, and only the first one goes to the disk.
       const before = looks;
@@ -114,6 +114,7 @@ it.effect("brings what the user wrote before until the agent has it, and then no
         runId: "first",
         ordinal: 1,
         status: "completed",
+        messageId: "said",
         createdBy: "user",
         attachments: [],
         text: "Keep the strip empty",
@@ -153,7 +154,7 @@ it.effect("brings what the user wrote before until the agent has it, and then no
       const starts = Effect.fnUntraced(function* (run: string, threadId = mine) {
         const all = yield* notes.of(turn(threadId, run));
         runs.set(run, "running");
-        return all.map((text) => /Keep the strip empty|CAD-REQ|revision/.exec(text)?.[0]);
+        return all.map(({ text }) => /Keep the strip empty|CAD-REQ|revision/.exec(text)?.[0]);
       });
       const isInAnswer = Effect.map(words.within(mine), (text) => text?.includes(WORDS) === true);
 
@@ -173,8 +174,16 @@ it.effect("brings what the user wrote before until the agent has it, and then no
       expect(yield* starts("d")).toEqual(["revision"]);
       expect(yield* isInAnswer).toBe(false);
 
+      // The provider's session was gone, and the same run starts in a new one without notes.
+      shorten(3, "c");
+      const lost = yield* notes.of(turn(mine, "lost"));
+      runs.set("lost", "running");
+      yield* Effect.forEach(lost, ({ unsent }) => unsent ?? Effect.void);
+      expect(yield* isInAnswer).toBe(true);
+      runs.set("lost", "completed");
+
       // Within a turn, also when a later message was queued and then taken into it.
-      shorten(3, "d");
+      shorten(4, "d");
       runs.set("e", "cancelled");
       expect(yield* isInAnswer).toBe(true);
       expect(yield* isInAnswer).toBe(false);

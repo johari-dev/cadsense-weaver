@@ -448,6 +448,7 @@ live("gives the user's earlier words once, after the context was shortened withi
           runId: "run",
           ordinal: 1,
           status: "completed",
+          messageId: "said",
           createdBy: "user",
           attachments: [],
           text: "Keep 1/2 in clear at the edge",
@@ -474,7 +475,10 @@ live("gives the user's earlier words once, after the context was shortened withi
     expect((yield* agent.call("cad_check")).userSaid).toContain("Keep 1/2 in clear");
     // Not as it should be stored.
     agent.store({});
-    expect((yield* agent.call("cad_read")).revision).toBe(edited.revision);
+    const again = [{ action: "update", featureId: ids.thickness, changes: { suppressed: false } }];
+    const saved = yield* agent.call("cad_edit", { revision: edited.revision, edits: again });
+    expect(saved.changes).toBeDefined();
+    expect((yield* agent.call("cad_read")).revision).toBe(saved.revision);
   }),
 );
 

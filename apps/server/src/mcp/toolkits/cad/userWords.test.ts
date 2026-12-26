@@ -3,6 +3,7 @@ import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   formatComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -24,6 +25,7 @@ const says = (ordinal: number, text: string, more: object = {}) =>
     runId: `run-${ordinal}`,
     ordinal: ordinal * 1_000_000,
     createdBy: "user",
+    messageId: `message-${ordinal}`,
     attachments: [],
     text,
     ...more,
@@ -107,13 +109,15 @@ it("keeps sizes, addresses and paths as they are, and holds no command", () => {
   const plain =
     "Bore 1/2 in, 3/8 deep, see https://example.com/a/b, me@example.com and parts/plate.json";
   expect(told(chat([says(1, plain), shortens(1)]))).toContain(plain);
-  const commands = told(
-    chat([says(1, "/x first\nthen /deploy, @owner, $ship and (€run)"), shortens(1)]),
+  const [slash] = messages(chat([says(1, "/plate.step needs 12 mm clearance"), shortens(1)]));
+  expect(slash).toBe("(1) /plate.step needs 12 mm clearance");
+  const inside = told(
+    chat([says(1, '/x, then /deploy, @owner, @"My Part.step", $ship and (€run)'), shortens(1)]),
   );
-  expect(commands).toBeNull();
-  const inside = told(chat([says(1, "then /deploy, @owner, $ship and (€run)"), shortens(1)]));
-  expect(inside).not.toMatch(/[/@\p{Sc}][a-z]/u);
-  expect(inside?.replaceAll("\u2060", "")).toContain("then /deploy, @owner, $ship and (€run)");
+  expect(inside).not.toMatch(/[/@\p{Sc}]["a-z]/u);
+  expect(inside?.replaceAll("\u2060", "")).toContain(
+    '/x, then /deploy, @owner, @"My Part.step", $ship and (€run)',
+  );
 });
 
 it("has only what the user typed, and says which answer they mean", () => {
@@ -142,6 +146,16 @@ it("has only what the user typed, and says which answer they mean", () => {
     /^\(1\) \(on your words "The wall is 4 mm\. [^"]{100,150}…"\) Make that 6 mm and move .*Face of Rib.* up$/,
   );
   expect(said).not.toContain("t3-");
+  // The agent's own question, and what the app writes for a message that is only a picture.
+  const records = chat([
+    says(1, "Remove the clearance?\nNo", { messageId: "async-answer:1" }),
+    says(2, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, { attachments: [{}] }),
+    shortens(2),
+  ]);
+  expect(messages(records)).toEqual([
+    "(1) (your question, and the answer) Remove the clearance?\nNo",
+    "(2) (with 1 attached)",
+  ]);
 });
 
 it("keeps the first and the newest messages of a long chat, and says what is missing", () => {
