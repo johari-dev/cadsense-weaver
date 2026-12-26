@@ -353,7 +353,9 @@ function OpenedRobot(props: {
   const lit = measuring ? [] : selected.filter((id) => known.has(id));
   const highlighted = measuring || !pointed.length ? lit : [...new Set([...lit, ...pointed])];
   const [driveLayer, setDriveLayer] = useState<HTMLDivElement | null>(null);
-  const [choice, setChoice] = useState<{ assembly: string; output: string } | null>(null);
+  const [choice, setChoice] = useState<{ assembly: string; output: string; check: string } | null>(
+    null,
+  );
   const [driveOpen, setDriveOpen] = useState(false);
   const moving = move !== null && move.place !== onlyOne?.place;
   const { drive, paused } = useDrivePanel(
@@ -712,8 +714,15 @@ function OpenedRobot(props: {
               key={viewed}
               panel={drive}
               paused={paused}
-              chosen={choice?.assembly === viewed ? choice.output : undefined}
-              onChoose={(output) => setChoice({ assembly: viewed, output })}
+              chosen={
+                choice?.assembly === viewed &&
+                (!drive.check || choice.check === JSON.stringify(drive.check))
+                  ? choice.output
+                  : undefined
+              }
+              onChoose={(output) =>
+                setChoice({ assembly: viewed, output, check: JSON.stringify(drive.check) })
+              }
               layer={driveLayer}
               viewer={viewer}
               open={driveOpen}

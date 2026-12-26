@@ -350,10 +350,37 @@ function DrivePath({
                   <T>Unloaded speed unknown</T>
                 </p>
               )}
+              {goal.load || goal.efficiency || goal.statorLimit ? (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+                  {goal.load ? (
+                    <span className="inline-flex items-center gap-1">
+                      {format.format(goal.load.resistance)} {goal.load.unit}
+                      <Basis source={goal.load.source} />
+                    </span>
+                  ) : null}
+                  {goal.efficiency ? (
+                    <span className="inline-flex items-center gap-1">
+                      η {format.format(goal.efficiency.value)}
+                      <Basis source={goal.efficiency.source} />
+                    </span>
+                  ) : null}
+                  {goal.statorLimit ? (
+                    <span className="inline-flex items-center gap-1">
+                      {format.format(goal.statorLimit.amps)} A
+                      <Basis source={goal.statorLimit.source} />
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
               {path.result.ruledOut.length ? (
-                <p className="text-warning-foreground">
-                  <T>Out of reach</T>
-                </p>
+                <details>
+                  <summary className="cursor-pointer text-warning-foreground">
+                    <T>Out of reach</T>
+                  </summary>
+                  {path.result.ruledOut.map((reason) => (
+                    <p key={reason}>{reason}</p>
+                  ))}
+                </details>
               ) : (
                 <p className="text-muted-foreground">
                   <T>Speed under load is unverified.</T>

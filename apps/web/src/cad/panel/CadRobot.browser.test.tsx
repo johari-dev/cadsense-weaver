@@ -3693,3 +3693,51 @@ it("keeps the frame still during a drag and displays small reductions accurately
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1100, 0, 60]));
   await expect.element(ratio).toBeVisible();
 });
+
+it("follows a fresh check on another output and shows what rules out the goal", async () => {
+  const proposal = driveStudy.proposal!;
+  const study = {
+    ...driveStudy,
+    proposal: {
+      ...proposal,
+      groups: [
+        { key: "spare", kind: "shaft" as const, pieces: ["arm p1"], source: sourceOfDrive },
+        ...proposal.groups,
+      ],
+    },
+  };
+  await using app = await openRobot({ ...withNew([]), drive: { study, check: null } });
+  await button("Drive check").click();
+  const drive = page.getByRole("region", { name: "Drive" });
+  const output = drive.getByRole("combobox");
+  await output.selectOptions("spare");
+  await expect.element(output).toHaveValue("spare");
+  await act(() =>
+    app.cad.set({
+      drive: {
+        study,
+        check: {
+          revision: study.revision,
+          output: "roller",
+          mode: { value: "standard", source: sourceOfDrive },
+          goal: {
+            speed: 5000,
+            unit: "rpm",
+            source: sourceOfDrive,
+            includesBranches: true,
+            efficiency: { value: 0.9, source: sourceOfDrive },
+            load: {
+              unit: "N m",
+              resistance: 12,
+              source: { kind: "assumption", detail: "Heavy load" },
+            },
+          },
+        },
+      },
+    }),
+  );
+  await expect.element(output).toHaveValue("roller");
+  await expect.element(drive.getByRole("img", { name: /Assumption.*Heavy load/ })).toBeVisible();
+  await drive.getByText("Out of reach").click();
+  await vi.waitFor(() => expect(drive.element().textContent).toContain("nominal stall effort"));
+});
