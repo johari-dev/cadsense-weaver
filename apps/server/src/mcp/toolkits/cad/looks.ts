@@ -214,10 +214,11 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   const mirror = yield* CadMirror.CadMirror;
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
   const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-  const none = (why: string, bodies: Bodies = []) => ({
+  const none = (why: string) => ({
     revision,
     refused: meant.map(({ wanted }): Refused => ({ wanted, why })),
-    bodies,
+    /** Null when the shape is not known. */
+    bodies: null,
     looks: null,
     isUnsure: false,
   });
@@ -273,15 +274,15 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
 });
 
 /**
- * One line for each name and color that is new in the draft. When the shape is known, without those that reach
- * none of its parts.
+ * One line for each name and color that is new in the draft, without those that reach none of these bodies. Null
+ * when nobody knows the shape.
  */
 export const lookLines = (
   { workingFeatures, partLooks = [] }: CadDraft,
-  bodies: Bodies = [],
+  bodies: Bodies | null,
 ): ReadonlyArray<string> => {
   const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
-  const reached = partLooks.filter((one) => bodies.length === 0 || bodyFor(one, bodies) !== null);
+  const reached = partLooks.filter((one) => bodies === null || bodyFor(one, bodies) !== null);
   return reached.map(
     ({ madeBy, nth, ...one }) =>
       `Part ${nth + 1} of ${quotedName(names.get(madeBy) ?? madeBy)} (${madeBy}): ${look(one)}`,

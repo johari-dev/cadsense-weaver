@@ -141,8 +141,10 @@ const connect = Effect.fn("connect")(function* (
   let beforeCaller: Effect.Effect<void> = Effect.void;
   /** There is one more body, and nobody knows which feature made it. */
   let hasStray = false;
+  let beforeBodies: Effect.Effect<void> = Effect.void;
   const bodiesNow = ({ threadId }: { readonly threadId: ThreadId }) =>
-    mirror.readDraft({ threadId }).pipe(
+    Effect.suspend(() => beforeBodies).pipe(
+      Effect.andThen(mirror.readDraft({ threadId })),
       Effect.map(({ workingFeatures, historySince }) => {
         const order = workingFeatures.map(({ featureId }) => featureId);
         const bodies = shape === null ? [] : draftBodies(shape, order, historySince);
@@ -273,6 +275,8 @@ const connect = Effect.fn("connect")(function* (
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
     addStray: () => void (hasStray = true),
+    /** Runs each time somebody asks which bodies there are. */
+    beforeBodies: (next: Effect.Effect<void>) => void (beforeBodies = next),
     slowCaller: () => void (beforeCaller = TestClock.withLive(Effect.sleep("250 millis"))),
     /** The user sends something, or it gets further. */
     send: (next: CadBatch) => void (batch = next),
@@ -817,7 +821,7 @@ live("V16 answers in time when the draft cannot be read, before and after the ed
     const [saved, after] = yield* editing(revision, "rail");
     expect(after).toBeLessThan(56_000);
     // Nobody else has edited it.
-    expect(JSON.stringify(saved)).toContain("reading the draft takes very long now");
+    expect(JSON.stringify(saved)).toContain("the draft could not be read again");
     const [refused, before] = yield* editing(revision + 1, "lid");
     expect(before).toBeLessThan(56_000);
     expect(JSON.stringify(refused)).toContain("Nothing was saved. Try again.");
@@ -832,7 +836,7 @@ live("V18 saves nothing when getting ready takes too long, and a read says that 
       edits: adding(...blocks("rail", "Rail", [0])),
     });
     yield* call("cad_check");
-    copies.beforeReads(Effect.sleep("9 seconds"));
+    copies.beforeReads(Effect.sleep("20 seconds"));
     stands(Effect.as(Effect.sleep("14 seconds"), null));
     const edits = [...adding(...blocks("lid", "Lid", [0.1])), naming("rail", "Side rail")];
     const editing = yield* Effect.forkChild(
@@ -841,13 +845,31 @@ live("V18 saves nothing when getting ready takes too long, and a read says that 
     const reading = yield* Effect.forkChild(call("cad_read"));
     const [why, took] = yield* timed(Fiber.join(editing));
     // The test kit looks at both drafts once more after a call.
-    expect(took).toBeLessThan(56_000 + 18_000);
+    expect(took).toBeLessThan(56_000 + 40_000);
     expect(why).toContain("Nothing was saved. Try again.");
     const [read] = yield* timed(Fiber.join(reading));
     expect(read.revision).toBe(first.revision);
     expect(read.warning).toContain("An edit of yours is still running");
     copies.beforeReads(Effect.void);
     expect((yield* now).workingFeatures).toHaveLength(2);
+  }),
+);
+
+live("V20 saves the features also when looking for a named part takes too long", () =>
+  Effect.gen(function* () {
+    const { call, beforeBodies, stands, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    yield* call("cad_check");
+    beforeBodies(Effect.sleep("18 seconds"));
+    stands(Effect.as(Effect.sleep("14 seconds"), null));
+    const edits = [...adding(...blocks("lid", "Lid", [0.1])), naming("rail", "Side rail")];
+    const [saved, took] = yield* timed(call("cad_edit", { revision: first.revision, edits }));
+    expect(took).toBeLessThan(50_000);
+    expect(saved.notNamed).toEqual([expect.stringContaining('feature rail: "Side rail"')]);
+    expect((yield* now).workingFeatures).toHaveLength(4);
   }),
 );
 
@@ -869,6 +891,19 @@ live("V19 never says of one name that it is set and that it is not", () =>
     expect(two.notNamed).toEqual([expect.stringContaining('"Old", #ff0000')]);
     expect(two.changes.join("\n")).not.toContain('"Old"');
     expect(two.parts).toHaveLength(2);
+    const checked = yield* call("cad_check");
+    expect(checked.changes.join("\n")).not.toContain('"Old"');
+    expect(checked.parts[0]).toContain('"Old", #ff0000 goes to none');
+    // A shape without any part is known as well.
+    const none = yield* call("cad_edit", {
+      revision: two.revision,
+      edits: [
+        { action: "update", featureId: "rail", changes: { suppressed: true } },
+        { ...name, number: 1 },
+      ],
+    });
+    expect(none.notNamed).toEqual([expect.stringContaining('"Old", #ff0000')]);
+    expect(none.changes.join("\n")).not.toContain('"Old"');
   }),
 );
 

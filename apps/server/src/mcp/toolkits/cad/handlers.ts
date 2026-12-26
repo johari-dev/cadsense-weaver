@@ -39,6 +39,11 @@ const REBUILT_BY_MS = 50_000;
  * failed edit, and would be sent again.
  */
 const NAMED_BY_MS = 30_000;
+/**
+ * Until then a name waits for the parts that were there before the edit. After it, the robot is looked at once
+ * more, which can take 15 seconds.
+ */
+const BODIES_BY_MS = 26_000;
 /** An edit that is not ready to be saved by then is not saved. */
 const PREPARED_BY_MS = 44_000;
 /** By then it has an answer, also when the disk has none. */
@@ -357,16 +362,14 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
             draft,
             operations,
             edits,
-            // Without them no part can be named, which the answer says.
-            Effect.map(
-              inTime(
-                drawing
-                  .bodiesAt({ threadId: thread, draftRevision: draft.revision })
-                  .pipe(Effect.orElseSucceed(() => [])),
-                20_000,
-              ),
-              (found) => found ?? [],
-            ),
+            // Without them no part can be named, which the answer says. Only the names wait for them, so they
+            // leave the features their time.
+            Effect.gen(function* () {
+              const looking = drawing
+                .bodiesAt({ threadId: thread, draftRevision: draft.revision })
+                .pipe(Effect.orElseSucceed(() => []));
+              return (yield* inTime(looking, yield* left(BODIES_BY_MS))) ?? [];
+            }),
           );
           const [first] = refused;
           const isOnlyNames = edits.every(({ action }) => action === "set_part");
@@ -407,7 +410,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         // The edit is saved, so nothing after this may look like a failed edit.
         const named =
           looks !== null || meant.length === 0
-            ? { ...drawn, refused: [], bodies: [], isUnsure: false }
+            ? { ...drawn, refused: [], bodies: null, isUnsure: false }
             : yield* nameAfter(thread, drawn.revision, operations, meant, {
                 forShape: yield* left(NAMED_BY_MS),
                 forAll: yield* left(ANSWERED_BY_MS),
@@ -432,7 +435,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
             ...(notNamed.length > 0 && { notNamed }),
             warning: `Saved, but not checked: ${
               after === null
-                ? "reading the draft takes very long now"
+                ? "the draft could not be read again"
                 : "the draft changed again right after"
             }. Use cad_read, then cad_check.`,
           };
@@ -443,7 +446,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           ...(notNamed.length > 0 && {
             notNamed,
             // Those of the shape after the edit, if it is known.
-            parts: bounded(partLines(after, named.bodies).parts),
+            parts: bounded(partLines(after, named.bodies ?? []).parts),
           }),
           ...(late !== null && { warning: late.words }),
         };
@@ -481,7 +484,10 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       return {
         ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,
-        changes: bounded([...lookLines(draft), ...changeLines(draft)]),
+        changes: bounded([
+          ...lookLines(draft, bodies.length === 0 ? null : bodies),
+          ...changeLines(draft),
+        ]),
         problems: boundedProblems(problems),
         rebuilt: bounded(rebuilt),
         // Without any, nobody knows where the names go.
