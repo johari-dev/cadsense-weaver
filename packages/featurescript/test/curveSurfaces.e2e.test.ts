@@ -129,6 +129,68 @@ export const it = function(context is Context)
     );
   });
 
+  it("go once they're thickened, by themselves or by all their faces", () => {
+    const { parameters, ...rest } = thicken;
+    const used = (pick: string) => [
+      straight,
+      surface([edge("a")]),
+      {
+        ...rest,
+        parameters: parameters.map((one) =>
+          one.parameterId === "entities"
+            ? written("entities", pick)
+            : one.parameterId === "keepTools"
+              ? flag("keepTools", false)
+              : one,
+        ),
+      },
+    ];
+    for (const type of ["BODY", "FACE"]) {
+      const features = used(`qCreatedBy(makeId("Wall"), EntityType.${type})`);
+      expect(boxes(features, "SHEET")).toEqual({ why: "", boxes: [] });
+      expect(boxes(features, "SOLID").boxes).toHaveLength(1);
+    }
+  });
+
+  it("close up into solids with their ends, or stop where an end doesn't fit", () => {
+    const tube = (id: string, x: number, radius: number, cover: number) => [
+      sketch(`${id}_path`, TOP, [circle("c", [x, 0], radius)]),
+      {
+        ...surface([`sketchEntityQuery(makeId("${id}_path"), EntityType.EDGE, "c")`]),
+        featureId: id,
+        name: id,
+      },
+      feature(`${id}_top`, "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        written("entities", TOP),
+        amount("offset", "10 mm"),
+      ]),
+      sketch(`${id}_low`, TOP, [circle("d", [x, 0], cover)]),
+      sketch(`${id}_high`, `qCreatedBy(makeId("${id}_top"), EntityType.FACE)`, [
+        circle("d", [x, 0], cover),
+      ]),
+    ];
+    const enclosed = (cover: number) => [
+      ...tube("A", 0, 5, 5),
+      ...tube("B", 40, 6, cover),
+      feature("Solid", "enclose", [
+        written(
+          "entities",
+          ...["A", "B"].flatMap((id) => [
+            `qCreatedBy(makeId("${id}"), EntityType.BODY)`,
+            `qSketchRegion(makeId("${id}_low"))`,
+            `qSketchRegion(makeId("${id}_high"))`,
+          ]),
+        ),
+        flag("keepTools", false),
+      ]),
+    ];
+    expect(boxes(enclosed(6), "SOLID").boxes).toHaveLength(2);
+    const loose = boxes(enclosed(10), "SHEET");
+    expect(loose.why).toMatch(/not supported locally/);
+    expect(loose.boxes).toHaveLength(2);
+  });
+
   it("aren't rounded, but stay where that stops", () => {
     const corner = path(line("a", [0, 0], [30, 0]), line("b", [30, 0], [30, 20]));
     const side = surface(["a", "b"].map(edge));
@@ -170,6 +232,23 @@ export const it = function(context is Context)
     const every = 'qBodyType(qCreatedBy(makeId("Path"), EntityType.EDGE), BodyType.WIRE)';
     stops([mixed, surface([every])], which);
     expect(boxes([mixed, surface(["a", "b"].map(edge))], "SHEET").why).toBe("");
+    // Two sketches, one seen from below: which way they go hangs on the first.
+    const under = [
+      feature("Under", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        written("entities", TOP),
+        amount("offset", "0 mm"),
+        flag("flipNormal", true),
+      ]),
+      sketch("Other", 'qCreatedBy(makeId("Under"), EntityType.FACE)', [
+        line("u", [0, 50], [30, 50]),
+      ]),
+    ];
+    const anywhere =
+      "qBodyType(qSketchFilter(qGeometry(qEverything(EntityType.EDGE), GeometryType.LINE), SketchObject.YES), BodyType.WIRE)";
+    stops([straight, ...under, surface([anywhere])], /face opposite ways/);
+    const backward = path(line("a", [10, 0], [20, 0]), line("b", [0, 0], [10, 0]));
+    expect(boxes([backward, surface([every])], "SHEET").why).toBe("");
     const onward = path(line("a", [0, 0], [10, 0]), line("b", [10, 0], [20, 0]));
     expect(boxes([onward, surface([every])], "SHEET").why).toBe("");
     const fork = path(

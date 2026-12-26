@@ -51,6 +51,7 @@ import { cutEach, type CutParts } from "./cuts.ts";
 import { tidied } from "./faceEdit.ts";
 import {
   idOf,
+  isFacingKnown,
   isOrdered,
   kernel,
   magnitude,
@@ -393,7 +394,7 @@ function extrudeCurves(
   const entityOf = new Map(segments.map((segment, i) => [segment, picked[i]!]));
   const ordered = isOrdered(call, model, oc, definition.getField("entities"));
   const surfaces = chainsOf(call, segments, "surface").map((chain) => {
-    const { first, picked: sources, segments: drawn, closed } = chain;
+    const { first, picked: sources, segments: drawn, closed, mixed } = chain;
     const isCircle = isWhole(first);
     // Around a loop, "to the right" is outward counterclockwise. Where the two rules disagree, only a
     // circle's answer is recorded.
@@ -401,7 +402,7 @@ function extrudeCurves(
     const firsts = ordered ? [first] : sources;
     const inward =
       firsts.some(({ arc }) => arc?.turn === -1) || (closed && !isCounterclockwise(drawn));
-    if (!isCircle && (inward || firsts.some((one) => !drawn.includes(one))))
+    if (!isCircle && (inward || (mixed && !ordered)))
       return call.unsupported(
         "Which way Onshape has this surface face isn't known. Pick its curves one by one, starting with a line drawn in the sketch, or extrude the other way.",
       );
@@ -467,6 +468,10 @@ export const GEOMETRY_BUILTINS = {
     const { model, oc } = kernel(call, ctx);
     const definition = map(call, value, "definition");
     const entities = resolve(call, model, oc, definition.getField("entities"));
+    if (!isFacingKnown(call, model, oc, definition.getField("entities")))
+      return call.unsupported(
+        "This pick finds things that face opposite ways, and which one Onshape extrudes by isn't known. Pick them one by one, the one that says the way first.",
+      );
     const curves = entities.filter((entity) => entity.type === "EDGE");
     if (curves.length && curves.length < entities.length)
       return call.unsupported("Extruding curves together with faces is not supported locally yet.");

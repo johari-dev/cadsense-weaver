@@ -1718,23 +1718,26 @@ export const OPERATION_BUILTINS = {
       model.geometry,
       solids.map((shape) => ({ shape, bodyType: "SOLID" as const, createdBy: idOf(id) })),
     ).state;
-    // keepTools false deletes sheet bodies selected whole; sketches, construction planes and
-    // solids always stay.
-    if (untag(definition.getField("keepTools")) === false)
+    // keepTools false deletes sheet bodies selected whole, by themselves or by all their faces;
+    // sketches, construction planes and solids always stay.
+    if (untag(definition.getField("keepTools")) === false) {
+      const all = [...model.geometry.entities.values()].filter(({ type }) => type === "FACE");
+      const isWhole = (body: Entity) =>
+        selected.includes(body) ||
+        all.every((face) => face.body !== body.id || selected.includes(face));
       state = removeBodies(
         state,
-        selected
+        [...byBody(model, faces).keys()]
           .filter(
-            (entity) =>
-              entity.type === "BODY" &&
-              entity.bodyType === "SHEET" &&
-              !entity.construction &&
-              ![...model.geometry.entities.values()].some(
-                (face) => face.body === entity.id && face.sketch !== null,
-              ),
+            (body) =>
+              body.bodyType === "SHEET" &&
+              !body.construction &&
+              isWhole(body) &&
+              !all.some((face) => face.body === body.id && face.sketch !== null),
           )
-          .map((body) => body.id),
+          .map(({ id }) => id),
       );
+    }
     model.geometry = state;
     return undefined;
   },

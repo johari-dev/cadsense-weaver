@@ -675,7 +675,10 @@ export const SURFACE_BUILTINS = {
     sewing.Perform(new oc.Message_ProgressRange());
     const shells = subShapes(oc, sewing.SewedShape(), "SHELL");
     const closed = shells.filter((shell) => oc.BRep_Tool.IsClosed(shell));
-    if (closed.length === 0 || closed.length !== shells.length)
+    const sewn = closed.flatMap((shell) => subShapes(oc, shell, "FACE"));
+    // A face that meets no other isn't in any shell.
+    const loose = subShapes(oc, sewing.SewedShape(), "FACE").length > sewn.length;
+    if (closed.length === 0 || closed.length !== shells.length || loose)
       return call.unsupported(
         "opEnclose of sheets that cross or overlap (rather than meet edge to edge) is not supported locally yet.",
       );
