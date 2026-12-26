@@ -1736,7 +1736,7 @@ it.each([380, 760])(
     await act(() => app.cad.set({ batch: applying }));
     await expect.element(page.getByRole("alert")).toMatchTextContent(/^W+ was not saved\./);
     // A click tells that nothing covers it.
-    await page.getByText("Create a temporary branch").click();
+    await page.getByText(/Create a temporary branch/).click();
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/rename-lost-long-${width}.png` });
     await button("Got it").click();
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
