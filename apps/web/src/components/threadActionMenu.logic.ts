@@ -245,11 +245,11 @@ export function buildSidebarThreadMenuItems(
           state.isSettled
             ? {
                 id: "unsettle" as const,
-                label: resolve(msg({ context: "verb, un-settle the thread" })`Un-settle`),
+                label: resolve(msg({ context: "verb, reopen the thread" })`Reopen`),
               }
             : {
                 id: "settle" as const,
-                label: resolve(msg({ context: "verb, settle the thread" })`Settle`),
+                label: resolve(msg({ context: "verb, mark the thread as done" })`Mark as done`),
               },
         ]
       : []),
@@ -380,10 +380,10 @@ export function buildThreadActionMenuItems(
           state.isSettled
             ? {
                 id: "unsettle" as const,
-                label: resolve(msg("Un-settle thread")),
+                label: resolve(msg("Reopen thread")),
                 icon: "circle-check",
               }
-            : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
+            : { id: "settle" as const, label: resolve(msg("Mark as done")), icon: "circle-check" },
         ]
       : []),
     {
@@ -432,7 +432,7 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "auto-settle" as const,
-            label: resolve(msg("Auto-settle behavior")),
+            label: resolve(msg("Mark as done automatically")),
             icon: "timer",
             children: [
               {

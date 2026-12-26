@@ -229,6 +229,7 @@ const connect = Effect.fn("connect")(function* (
             (placed) => ({
               inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [], isWhole: true }),
               bodiesAt: () => Effect.die("unused"),
+              bodiesIn: () => Effect.die("unused"),
               bodies: () =>
                 world?.isRebuilding?.()
                   ? Effect.never
@@ -348,6 +349,8 @@ const connect = Effect.fn("connect")(function* (
             setTarget: () => Effect.die("An agent sends nothing."),
             startPart: () => Effect.die("unused"),
             updateDraft: () => Effect.die("unused"),
+            inSteps: () => Effect.die("unused"),
+            settled: () => Effect.die("unused"),
             readHistory: () => Effect.die("unused"),
             readDraftVersion: () => Effect.die("unused"),
             saveMilestone: () => Effect.die("unused"),
