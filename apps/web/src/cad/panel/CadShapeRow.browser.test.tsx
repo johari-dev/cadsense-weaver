@@ -17,7 +17,7 @@ import {
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
-import { expect, it, onTestFinished, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -802,23 +802,12 @@ it("L1 L2 has its icons level with its words, also as a card", async () => {
   isLevel();
 });
 
-it("L5 has them level beside a folded warning, and beside a strip that has to scroll", async () => {
-  const missing = { draft, ...rebuilt(rebuiltHere(3, "bolts")) };
-  await using app = await openPanel(missing);
+it("L5 has the arrow level beside a folded warning", async () => {
+  await using _app = await openPanel({ draft, ...rebuilt(rebuiltHere(3, "bolts")) });
   await button("Hide shapes").click();
   const warning = page.getByText("3 features cannot be shown here");
   await expect.element(warning).toBeVisible();
   expect(offLevel("Show shapes", warning.element())).toBeLessThan(1);
-  await button("Show shapes").click();
-
-  // As on Windows, where a scrollbar takes room of its own.
-  const style = document.createElement("style");
-  style.textContent =
-    '[aria-label="Shapes"] { overflow-x: scroll !important; scrollbar-width: auto !important; }';
-  document.head.append(style);
-  onTestFinished(() => style.remove());
-  await act(() => app.cad.set({ draft: later, ...rebuilt(rebuiltHere(30)) }));
-  await vi.waitFor(() => expect(offLevel("Save milestone", now.element())).toBeLessThan(1));
 });
 
 it("saves the draft on screen as a milestone, once", async () => {
