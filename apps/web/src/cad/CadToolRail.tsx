@@ -39,8 +39,8 @@ export function HeaderButton(props: {
       render={
         <Button
           variant="ghost"
-          size={props.children == null ? "icon-xs" : "xs"}
-          className="gap-1 px-1 text-foreground tabular-nums pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          size={props.children == null ? "icon-xs" : "compact"}
+          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           aria-label={props.label}
           aria-expanded={props.expanded}
           aria-controls={props.controls}
@@ -68,7 +68,7 @@ export function CadModelArea({
   const [end, setEnd] = useState<HTMLDivElement | null>(null);
   return (
     <div className="@container flex h-full min-h-0 flex-1 flex-col overflow-hidden [--cad-rail:3rem] pointer-coarse:[--cad-rail:3.5rem]">
-      <div className="hidden min-h-11 shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-2 py-1 has-[>div:not(:empty)]:flex">
+      <div className="hidden min-h-11 tabular-nums shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-2 py-1 has-[>div:not(:empty)]:flex">
         <div ref={setStart} className="flex items-center gap-0.5">
           {back}
         </div>

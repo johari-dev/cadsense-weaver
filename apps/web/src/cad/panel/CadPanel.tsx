@@ -1217,7 +1217,7 @@ function DraftControls(props: {
       </div>
     </InModelHeader>
   );
-  if (count === 0) return controls;
+  if (count === 0) return sync === null ? null : controls;
   return (
     <>
       {controls}
