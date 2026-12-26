@@ -14,7 +14,7 @@ export const toFailure = (error: CadLocalError) => {
   switch (error.reason) {
     case "no-local-copy":
       return invalid(
-        "No draft selected. For an assembly use cad_read with part or variable, or cad_read_robot to find it. Do that yourself. Use cad_start only for a new part.",
+        "No draft selected. For an assembly use cad_read with part or variable, or cad_read_robot to find it. If the user wants a new part, start it with cad_start.",
       );
     case "draft-changed":
       return invalid(
