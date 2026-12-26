@@ -4448,7 +4448,7 @@
       "i": 1,
       "v": "v"
     },
-    " jest już w Onshape dokładnie w tym miejscu. Mogło tam trafić przy wcześniejszym wysłaniu. Wróć do wersji roboczej i zsynchronizuj złożenie."
+    " jest już w Onshape dokładnie w tym miejscu. Ta część mogła tam trafić przy wcześniejszym wysłaniu. Wróć do wersji roboczej i zsynchronizuj złożenie."
   ],
   "f43cfd8e7f72f110": [
     "Onshape nie odpowiedział, gdy Weaver umieszczał ",
@@ -4778,25 +4778,25 @@
           ["count"],
           " nowa część jest kopią ",
           ["name"],
-          ", który nie jest w obszarze roboczym złożenia w Onshape. Cofnij ją przed wysłaniem."
+          ", a tej części nie ma w obszarze roboczym złożenia w Onshape. Cofnij ją przed wysłaniem."
         ],
         "few": [
           ["count"],
           " nowe części są kopiami ",
           ["name"],
-          ", który nie jest w obszarze roboczym złożenia w Onshape. Cofnij je przed wysłaniem."
+          ", a tej części nie ma w obszarze roboczym złożenia w Onshape. Cofnij je przed wysłaniem."
         ],
         "many": [
           ["count"],
           " nowych części jest kopiami ",
           ["name"],
-          ", który nie jest w obszarze roboczym złożenia w Onshape. Cofnij je przed wysłaniem."
+          ", a tej części nie ma w obszarze roboczym złożenia w Onshape. Cofnij je przed wysłaniem."
         ],
         "other": [
           ["count"],
           " nowej części jest kopiami ",
           ["name"],
-          ", który nie jest w obszarze roboczym złożenia w Onshape. Cofnij je przed wysłaniem."
+          ", a tej części nie ma w obszarze roboczym złożenia w Onshape. Cofnij je przed wysłaniem."
         ]
       }
     ]
@@ -8529,7 +8529,7 @@
   "faeb56cffe3d7887": [
     "Nowe części trafiają do Onshape przez Part Studio w obszarze roboczym złożenia. ",
     ["name"],
-    " jest gdzie indziej, więc zostanie zamknięty."
+    " jest gdzie indziej, więc ta część zostanie zamknięta."
   ],
   "e5f25997aa2f70c4": "To, co Ty lub agent w nim zmieniliście i nie scaliliście, przepadnie razem z historią. Aby to zachować, anuluj i najpierw wyślij to przy części.",
   "ad606abaa225a0f1": "Jej kroki cofania i ponawiania przepadną.",

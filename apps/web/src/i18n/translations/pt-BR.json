@@ -4237,7 +4237,7 @@
       "i": 1,
       "v": "v"
     },
-    " é presa foi substituída ou removida no Onshape. Volte ao rascunho, sincronize a montagem e prenda-a a outra peça ou deixe-a solta."
+    " é presa foi substituída ou removida no Onshape. Volte ao rascunho, sincronize a montagem e prenda a peça nova a outra peça ou deixe-a solta."
   ],
   "48690f9a3cc87e66": "Corrija estes primeiro. O que quebrou por causa deles talvez volte a funcionar.",
   "d31e8bf6d3330003": [
@@ -4814,7 +4814,7 @@
   "4a508aee7d0f917f": "Este link não leva a nenhuma peça sólida.",
   "a72aa7bf25ceea93": "O Onshape lista esta peça, mas não forneceu nenhuma forma para ela. Tentar mais tarde pode ajudar.",
   "37dd9dea6e1d89c8": "Já há peças demais carregadas. Remova algumas primeiro.",
-  "6533ee5924a22614": "A montagem está em outro documento do Onshape, diferente do da sua peça. O Weaver só pode enviar os dois juntos quando estão no mesmo.",
+  "6533ee5924a22614": "A montagem está em outro documento do Onshape, diferente do da sua peça. O Weaver só pode enviar as duas juntas quando estão no mesmo documento.",
   "26b505531753470b": "Abra primeiro um Part Studio nesta thread.",
   "7706c6c8066799f4": "Esta peça está apenas neste computador. Ela ainda não está no Onshape.",
   "71044d3530edb4e1": "Esta peça já pertence a um Part Studio no Onshape.",

@@ -2444,7 +2444,7 @@ it("names what a merge would do besides, and what looks different in Onshape", a
   await expect.element(page.getByText(/^The new parts changed after this check\./)).toBeVisible();
 });
 
-it("P1 P2 beside the part, sends the new parts in the assembly too, and says so", async () => {
+it("P1 P2 beside the part, sends the new parts on the robot too, and says so", async () => {
   const world = sendable(BRACES);
   await using app = await openRobot(world);
   await button(/^Back to /).click();
@@ -2656,7 +2656,7 @@ const SPARES = [1, 2].map((nth): CadPlacedPart => {
 });
 const send = button(/^Send to Onshape/);
 
-it("W1 W10 W11 sends new parts with no part open, and says what is missing in the assembly's document", async () => {
+it("W1 W10 W11 sends new parts with no part open, and says what is missing in the robot's document", async () => {
   const world = withNew(SPARES);
   await using app = await openRobot(world);
   await expect.element(badge(2)).toHaveTextContent("+2");
@@ -2902,7 +2902,7 @@ it("F1 F2 F3 sends a part drawn from nothing with its copies, once it has a plac
     .element(page.getByRole("img", { name: "3 changes, 2 new parts" }))
     .toHaveTextContent("3");
   await expect.element(badge(2)).toBeVisible();
-  await expect.element(page.getByText(/not in the assembly's document/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/not in the assembly's workspace/)).not.toBeInTheDocument();
   await openLinkForm();
   await expect.element(linkField).toHaveFocus();
   await expect
@@ -2963,7 +2963,7 @@ it("F6 F9 leads to another link when the place is taken, or is of another docume
   await expect
     .element(button(/^Send to Onshape/))
     .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
-  await expect.element(page.getByText(/not in the assembly's document/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/not in the assembly's workspace/)).not.toBeInTheDocument();
 });
 
 it("F12 leaves the list of parts closed for as long as the user does", async () => {

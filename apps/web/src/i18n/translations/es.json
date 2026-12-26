@@ -4799,7 +4799,7 @@
   "4a508aee7d0f917f": "Este enlace no lleva a ninguna pieza sólida.",
   "a72aa7bf25ceea93": "Onshape incluye esta pieza en la lista, pero no dio ninguna forma para ella. Puede ayudar intentarlo más tarde.",
   "37dd9dea6e1d89c8": "Ya hay demasiadas piezas cargadas. Quita algunas primero.",
-  "6533ee5924a22614": "El ensamblaje está en otro documento de Onshape que tu pieza. Weaver solo puede enviar ambos juntos si están en el mismo.",
+  "6533ee5924a22614": "El ensamblaje y tu pieza están en documentos de Onshape distintos. Weaver solo puede enviar ambos juntos si están en el mismo.",
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
   "7706c6c8066799f4": "Esta pieza solo está en este equipo. Aún no está en Onshape.",
   "71044d3530edb4e1": "Esta pieza ya pertenece a un Part Studio de Onshape.",
