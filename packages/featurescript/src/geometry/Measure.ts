@@ -1,5 +1,5 @@
 import type { Vec3 } from "./Sketch.ts";
-import { subShapes, surfaceKind, xyz, type Oc, type Shape } from "./occt.ts";
+import { subShapes, surfaceKind, type Oc, type Shape } from "./occt.ts";
 
 /**
  * Volumes and areas with their centers and moments, for shapes OpenCascade's own integrals get wrong.
@@ -237,17 +237,8 @@ function overFace(
   };
   try {
     let found = once(1);
-    // Across other faces, more points have to change nothing. For a volume, 8 are already exact on the
-    // polynomials of a cubic spline.
-    const isExact =
-      straight ||
-      round ||
-      (weigh === inVolume &&
-        kind === "BSplineSurface" &&
-        surface.UDegree() <= 3 &&
-        !surface.IsURational() &&
-        !surface.IsVRational());
-    for (let cuts = 2; !isExact; cuts *= 2) {
+    // Across other faces, more points have to change nothing.
+    for (let cuts = 2; !straight && !round; cuts *= 2) {
       const finer = once(cuts);
       const off = Math.max(...finer.map((n, i) => Math.abs(n - found[i]!)));
       found = finer;

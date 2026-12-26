@@ -637,13 +637,18 @@ export function signedVolume(oc: Oc, shape: Shape): number | null {
   const isShort = (face: Shape) => {
     const topo = oc.TopoDS.Face(face);
     const surface = new oc.BRepAdaptor_Surface(topo, true);
-    if (!FIXED_ORDER_SURFACES.has(surfaceKind(surface)))
-      if (Math.max(surface.NbUIntervals(smooth), surface.NbVIntervals(smooth)) > FEW_SPANS)
-        return false;
-    return subShapes(oc, face, "EDGE").every(
-      (edge) =>
-        new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), topo).NbIntervals(smooth) <= FEW_SPANS,
-    );
+    // Between a spline surface's own knots the kernel does stop.
+    const isLong =
+      ["SurfaceOfExtrusion", "SurfaceOfRevolution"].includes(surfaceKind(surface)) &&
+      Math.max(surface.NbUIntervals(smooth), surface.NbVIntervals(smooth)) > FEW_SPANS;
+    surface.delete();
+    if (isLong) return false;
+    return subShapes(oc, face, "EDGE").every((edge) => {
+      const curve = new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), topo);
+      const isFew = curveKind(curve) !== "BSplineCurve" || curve.NbIntervals(smooth) <= FEW_SPANS;
+      curve.delete();
+      return isFew;
+    });
   };
   if (!subShapes(oc, shape, "FACE").every(isShort)) return integrated(oc, shape, 3)?.size ?? null;
   const props = new oc.GProp_GProps();
