@@ -787,6 +787,9 @@ it("fits the model by F, and leaves the letter to text, to menus and to the chat
   await button("Views").click();
   const fit = page.getByRole("menuitem", { name: /^Fit to panel/ });
   await expect.element(fit).toMatchTextContent(/F$/);
+  // It can be on screen a moment before it has the keyboard.
+  const menu = page.getByRole("menu");
+  await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
   await userEvent.keyboard("f");
   await expect.element(fit).toHaveFocus();
   await userEvent.keyboard("{Escape}");
