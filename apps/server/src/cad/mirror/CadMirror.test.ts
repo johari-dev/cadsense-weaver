@@ -1092,6 +1092,39 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(models.saves.map(({ microversionId }) => microversionId)).toEqual([version(2)]);
       }).pipe(Effect.scoped),
     );
+    it.effect("leaves a shape alone that a sync of the same version has brought meanwhile", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, models } = world;
+        const [reached, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        onshape.before = (path) =>
+          path.endsWith("/gltf")
+            ? Effect.flatMap(Deferred.succeed(reached, undefined), (isFirst) =>
+                isFirst ? Deferred.await(answer) : Effect.void,
+              )
+            : Effect.void;
+        yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
+        yield* Deferred.await(reached);
+        yield* world.sync();
+        // The first one is not waited for any more, though Onshape still owes its answer.
+        expect(yield* statusUntil(world, false)).toMatchObject({ faceMakersKnown: true });
+        expect(models.saves).toHaveLength(1);
+        yield* Deferred.succeed(answer, undefined);
+        yield* Effect.sleep("100 millis");
+        expect(models.saves).toHaveLength(1);
+        expect(models.drops).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+    it.effect("knows of a part that draws nothing that nothing is missing", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.refuses = new Set(["FINE"]);
+        world.onshape.hasParts = false;
+        yield* world.mirror.importPartStudio({ threadId, url: URL }, forSend);
+        const copy = yield* statusUntil(world, false);
+        expect(copy).toMatchObject({ faceMakersKnown: true, partsWithoutShape: 0 });
+      }).pipe(Effect.scoped),
+    );
     it.effect("asks again with the next sync for a shape that never followed", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

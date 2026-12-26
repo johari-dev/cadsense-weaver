@@ -10725,6 +10725,28 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
   }),
 );
 
+placing("W13 a copy goes in while the shape is read, and the check ends only with both", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    const [placed, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    onshape.interfere({ on: ({ path }) => path.endsWith("/gltf"), before: Deferred.await(answer) });
+    // The last thing that is read once the copy is there.
+    onshape.interfere({
+      on: (call) => isReadOnBranch(world)(call) && onshape.calls.some(isInsert),
+      after: Effect.asVoid(Deferred.succeed(placed, undefined)),
+    });
+    yield* world.apply;
+    yield* Deferred.await(placed);
+    for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+    assert.strictEqual((yield* world.read)!.state._tag, "checking");
+    assert.isNull(world.shape());
+    yield* Deferred.succeed(answer, undefined);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.isNotNull(world.shape());
+  }),
+);
+
 placing("W12 what somebody does on the branch while it is read stops the insert", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
