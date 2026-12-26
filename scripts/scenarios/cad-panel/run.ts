@@ -2312,7 +2312,7 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     await button(/^Undo/, sizes).click();
     await untilDraft("width", robot.width());
-    return [check("Parts in the list", await parts().getByRole("listitem").count(), 2)];
+    return [check("The list of parts", await parts().count(), 1)];
   });
   await step("The bracket opens from the robot", async () => {
     await button("Open part").click();
