@@ -174,7 +174,10 @@ async function openPanel(
           );
     }),
   );
-  localStorage.setItem(`t3code:preview-panel-width:${scopedThreadKey(ref)}`, String(width));
+  localStorage.setItem(
+    `t3code:preview-panel-width:${scopedThreadKey(ref)}`,
+    JSON.stringify({ width }),
+  );
   localStorage.setItem("t3code:theme-appearance-mode", theme);
   localStorage.removeItem("t3code:cad-shapes-folded");
   localStorage.removeItem(`t3code:cad-incomplete-milestones:${scopedThreadKey(ref)}`);

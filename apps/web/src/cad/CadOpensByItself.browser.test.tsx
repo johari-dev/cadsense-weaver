@@ -237,3 +237,69 @@ it("O4 waits for the user to come back from the settings, in that chat alone", a
   const other = scopeThreadRef(ENVIRONMENT_ID, threadWithHistory("thread-other", 1).id);
   expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(other)]).toBeUndefined();
 });
+
+it("splits the row with CAD until a drag and returns to half on double click", async () => {
+  const thread = threadWithHistory("thread-split", 1);
+  const key = `t3code:preview-panel-width:${scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id))}`;
+  localStorage.setItem(key, "540");
+  await using app = await openChat(thread, { width: 1440 });
+  app.defer(() => localStorage.removeItem(key));
+  await app.edits();
+  await expect.element(panel).toBeVisible();
+  const host = () => document.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]')!;
+  const width = () => host().getBoundingClientRect().width;
+  const chat = () =>
+    document.querySelector<HTMLElement>("[data-chat-column]")!.getBoundingClientRect();
+  const equal = () => expect.poll(() => Math.abs(chat().width - width())).toBeLessThanOrEqual(1);
+  await equal();
+  await act(() => app.panels.open(app.ref, "files"));
+  await expect.poll(width).toBe(540);
+  await act(() => app.panels.open(app.ref, "cad"));
+  await equal();
+  const toggle = page.getByRole("button", { name: "Toggle main sidebar" });
+  await toggle.click();
+  await expect.poll(width).toBe(720);
+  await toggle.click();
+  await expect.poll(() => chat().left).toBeGreaterThan(200);
+  await page.viewport(1920, 900);
+  await expect.poll(width).toBeGreaterThan(760);
+  await equal();
+
+  // Even a deliberate drag to the old default now counts as a choice.
+  const edge = () =>
+    page.elementLocator(host().querySelector<HTMLElement>(':scope > [role="separator"]')!);
+  await userEvent.dragAndDrop(edge(), page.elementLocator(document.body), {
+    force: true,
+    targetPosition: { x: window.innerWidth - 540 + 2, y: 300 },
+  });
+  await expect.poll(width).toBe(540);
+  await page.viewport(1280, 900);
+  await expect.poll(width).toBe(540);
+  await edge().dblClick();
+  await equal();
+  await page.viewport(1440, 900);
+  await expect.poll(width).toBeGreaterThan(560);
+  await equal();
+});
+
+it("uses a sheet when a wide sidebar leaves less than two working columns", async () => {
+  localStorage.setItem("chat_thread_sidebar_width", "400");
+  await using app = await openChat(threadWithHistory("thread-wide-sidebar", 1), { width: 1040 });
+  app.defer(() => localStorage.removeItem("chat_thread_sidebar_width"));
+  await app.edits();
+  await app.goesOn();
+  expect(app.isOpen()).toBe(false);
+  await act(() => app.panels.open(app.ref, "cad"));
+  await expect.element(panel).toBeVisible();
+  await expect
+    .poll(() =>
+      panel.element().closest("[data-preview-panel-mode]")?.getAttribute("data-preview-panel-mode"),
+    )
+    .toBe("sheet");
+  await page.viewport(1120, 900);
+  await expect
+    .poll(
+      () => document.querySelector<HTMLElement>('[data-preview-panel-mode="inline"]')?.offsetWidth,
+    )
+    .toBe(360);
+});
