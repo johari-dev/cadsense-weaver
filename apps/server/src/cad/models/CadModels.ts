@@ -439,7 +439,6 @@ const make = Effect.gen(function* () {
   const toldAt = new Map<string, number>();
   /** Where to download a model file, and how large it is. */
   const locate = Effect.fn("CadModels.locate")(function* (modelId: string) {
-    // Before looking for it, so that a cleanup under way leaves it from here on.
     toldAt.set(modelPath(modelId), yield* Clock.currentTimeMillis);
     const { size } = yield* fs.stat(modelPath(modelId));
     const relativeUrl = yield* issueCadModelUrl(modelId).pipe(
@@ -536,12 +535,12 @@ const make = Effect.gen(function* () {
           ...models,
           milestones: milestones.filter(({ modelId }) => modelPath(modelId) !== filePath),
         }));
-      // Someone who had read the record before that.
-      if (!isOld && isDownloading(filePath)) continue;
       yield* fs.remove(filePath);
       total -= bytes;
     }
   }).pipe(
+    // Node goes on removing a file for someone who has left, and by then another one could have saved it.
+    Effect.uninterruptible,
     files.withPermit,
     Effect.catchCause((cause) => Effect.logWarning("CAD model cleanup failed.", { cause })),
     Effect.withSpan("CadModels.cleanUp"),
@@ -847,13 +846,7 @@ const make = Effect.gen(function* () {
               );
         // Built again since, it can hold more or less than whoever asks was told.
         if (kept?.modelId !== modelId) return yield* new CadRequestError({ reason: "no-model" });
-        return yield* describe({ modelId, source }).pipe(
-          Effect.catchIf(
-            (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
-            // It made room since the record was read.
-            () => Effect.fail(new CadRequestError({ reason: "no-model" })),
-          ),
-        );
+        return yield* describe({ modelId, source });
       }
       const model =
         source._tag === "synced" ? synced : batch?.batchId === source.batchId ? batch : null;
@@ -861,6 +854,8 @@ const make = Effect.gen(function* () {
       const { modelId, microversionId } = model;
       return yield* describe({ modelId, microversionId, source });
     },
+    // A cleanup may remove what the record named a moment ago.
+    files.withPermit,
     Effect.catchIf(
       (error) => error._tag !== "CadRequestError",
       (cause) =>
