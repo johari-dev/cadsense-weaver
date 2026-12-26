@@ -778,6 +778,7 @@ export const CURVE_BUILTINS = {
       history,
       createdBy: idOf(id),
     }).state;
+    model.noteMadeOf([wire.id], [edge]);
     return undefined;
   },
 } satisfies Partial<Record<StdBuiltinName, BuiltinImpl>>;

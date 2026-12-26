@@ -104,6 +104,12 @@ const plane = (type: string, pick: string) =>
     amount("offset", "6 mm"),
     flag("oppositeDirection", false),
   ]);
+const bow = {
+  ...circle("bow", [0, 100], 10),
+  btType: "BTMSketchCurveSegment-155",
+  startParam: 0,
+  endParam: Math.PI,
+};
 /** A square block that a quarter turn about the wedge's upright edge brings back to its place. */
 const square = [
   sketch("Box_sketch", [
@@ -266,6 +272,36 @@ describe("a feature that goes by a part's edge", () => {
         written("path", at(made("Wedge", "EDGE"), 0, 0, 3)),
       ]),
     ],
+    "a quarter turn that leaves a cylinder as it was, but not its axes": [
+      sketch("Pin_sketch", [circle("c", [0, 0], 4)]),
+      extrude("Pin"),
+      turned("Turn", "Pin", at(made("Wedge", "EDGE"), 0, 0, 3), "90 deg"),
+    ],
+    "a sketch on a connector, which faces one way or the other": [
+      connector("MID_POINT", at(made("Wedge", "EDGE"), 0, 0, 3)),
+      { ...sketch("On", [point("p", 0, 0)]), parameters: [written("sketchPlane", mate)] },
+    ],
+    "a point along a copy of an arc drawn clockwise": [
+      sketch("Bow", [
+        { ...bow, geometry: { ...bow.geometry, clockwise: true } },
+        line("l", [0, 0], [30, 0]),
+      ]),
+      feature("Second", "linearPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", 'qOwnerBody(sketchEntityQuery(makeId("Bow"), EntityType.EDGE, "bow"))'),
+        written("directionOne", 'sketchEntityQuery(makeId("Bow"), EntityType.EDGE, "l")'),
+        amount("distance", "80 mm"),
+        amount("instanceCount", "2"),
+      ]),
+      {
+        ...pointAt("0.25"),
+        parameters: [
+          choice("pointType", "PointType", "EDGE_POINT"),
+          written("entities", made("Second", "EDGE")),
+          amount("parameter", "0.25"),
+        ],
+      },
+    ],
     "a remembered corner": [
       feature("Corner", "queryVariable", [
         text("name", "corner"),
@@ -316,15 +352,7 @@ describe("a feature that goes by a part's edge", () => {
       ]),
     ],
     "a lifted end of an arc": [
-      sketch("Arc_sketch", [
-        {
-          ...circle("bow", [0, 100], 10),
-          btType: "BTMSketchCurveSegment-155",
-          startParam: 0,
-          endParam: Math.PI,
-        },
-        line("chord", [-10, 100], [10, 100]),
-      ]),
+      sketch("Arc_sketch", [bow, line("chord", [-10, 100], [10, 100])]),
       extrude("Arc"),
       feature("Edit", "editCurve", [
         written("wire", at(made("Arc", "EDGE"), 0, 110, 6)),
@@ -393,6 +421,28 @@ describe("a feature that goes by a part's edge", () => {
       // A plain array and a vector with the same numbers.
       byType: `const start = evVertexPoint(context, { "vertex" : qEdgeVertex(${edge}, true) });
         setVariable(context, "value", start[0] > 30 * millimeter ? vector(1, 2, 3) : [1, 2, 3]);`,
+      // Six ways at once, one of which decides together with all others.
+      bySix: `var count = 0;
+        for (var edge in [${[
+          [0, 0, 3],
+          [0, 40, 3],
+          [60, 0, 3],
+          [30, 20, 6],
+          [30, 0, 0],
+          [0, 20, 0],
+        ]
+          .map(([x, y, z]) => at(made("Wedge", "EDGE"), x!, y!, z!))
+          .join(", ")}])
+          { const way = evAxis(context, { "axis" : edge }).direction; if (way[0] + 2 * way[1] + 4 * way[2] > 0) count += 1; }
+        opPoint(context, id + "Point", { "point" : vector(count == 3 ? 1 : 0, 0, 0) * millimeter });`,
+      // What it notes is kept, until something goes by it.
+      byNote: `const start = evVertexPoint(context, { "vertex" : qEdgeVertex(${edge}, true) });
+        setAttribute(context, { "entities" : ${made("Wedge", "BODY")}, "name" : "side", "attribute" : { "east" : start[0] > 30 * millimeter } });
+        if (size(getAttributes(context, { "entities" : ${made("Wedge", "BODY")}, "name" : "side", "attributePattern" : { "east" : true } })) > 0)
+          opPoint(context, id + "Point", { "point" : vector(0, 0, 0) * millimeter });`,
+      byEdit: `opFitSpline(context, id + "wire", { "points" : [vector(0, 0, 0) * millimeter, vector(10, 0, 0) * millimeter] });
+        opEditCurve(context, id + "edit", { "wire" : qCreatedBy(id + "wire", EntityType.BODY), "edge" : ${edge} });
+        opPoint(context, id + "Point", { "point" : evEdgeTangentLine(context, { "edge" : qCreatedBy(id + "wire", EntityType.EDGE), "parameter" : 0 }).origin });`,
       byMiddle: `const middle = evEdgeTangentLine(context, { "edge" : ${edge}, "parameter" : 0.5 });
         opPoint(context, id + "Point", { "point" : middle.origin });`,
     };

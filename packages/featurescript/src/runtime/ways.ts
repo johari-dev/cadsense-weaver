@@ -10,6 +10,8 @@ import { equals, FsMap, FsTagged, untag, type FsValue } from "./Value.ts";
  * those edges taken the other way round. Only when it comes out the same is it Onshape's.
  */
 
+/** As many sets as are tried at most. */
+const MOST = 64;
 /**
  * The sets of what was `asked` to turn round. Std's own code reads each edge for itself, so up to eight
  * are tried so that whatever hangs on any three of them shows, and more so that whatever hangs on two
@@ -19,12 +21,12 @@ import { equals, FsMap, FsTagged, untag, type FsValue } from "./Value.ts";
 export function turnings(asked: ReadonlyMap<string, boolean>): ReadonlySet<string>[] | null {
   const ids = [...asked.keys()];
   const picked = ids.filter((id) => asked.get(id));
-  const read = ids.filter((id) => !asked.get(id));
-  if (picked.length > 4) return null;
-  const sets = combinations(picked).flatMap((some) =>
-    samples(read).map((others) => new Set([...others, ...some])),
-  );
-  return sets.length > 64 ? null : sets.filter(({ size }) => size > 0);
+  if (2 ** picked.length > MOST) return null;
+  const others = samples(ids.filter((id) => !asked.get(id)));
+  if (2 ** picked.length * others.length > MOST) return null;
+  return combinations(picked)
+    .flatMap((some) => others.map((more) => new Set([...more, ...some])))
+    .filter(({ size }) => size > 0);
 }
 /** Every set of `ids`, the whole first. */
 const combinations = (ids: readonly string[]): string[][] =>
@@ -94,15 +96,22 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
       (axis) => props.RadiusOfGyration(new oc.gp_Ax1(center, new oc.gp_Dir(...axis))) || 0,
     ),
   ];
-  if (type !== "FACE" || bodyType === "SOLID") return numbers;
-  // A surface or plane has a side of its own, and a plane its x.
+  if (type !== "FACE") return numbers;
+  // What reads a round or flat face's coordinate system goes by where OpenCascade put it.
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
-  if (surfaceKind(surface) === "Plane")
-    return [
-      ...numbers,
-      ...flatNormal(oc, shape)!,
-      ...(entity.construction ? xyz(surface.Plane().Position().XDirection()) : []),
-    ];
+  const kind = surfaceKind(surface);
+  const position =
+    kind === "Plane"
+      ? surface.Plane().Position()
+      : kind === "Cylinder"
+        ? surface.Cylinder().Position()
+        : kind === "Cone"
+          ? surface.Cone().Position()
+          : null;
+  if (position) numbers.push(...xyz(position.Location()), ...xyz(position.XDirection()));
+  if (bodyType === "SOLID") return numbers;
+  // A surface or plane has a side of its own.
+  if (kind === "Plane") return [...numbers, ...flatNormal(oc, shape)!];
   const signed = new oc.GProp_GProps();
   oc.BRepGProp.VolumeProperties(shape, signed, false, false, false);
   return [...numbers, Math.cbrt(signed.Mass())];
@@ -133,6 +142,13 @@ export function sameResult(
 ): Same | null {
   if (!sameValue(one.variables(), other.variables())) return null;
   if (!sameValue(one.queryVariables(), other.queryVariables())) return null;
+  // A sketch may look the same and face the other way, which a hole at its points goes by.
+  const planes = [one, other].map(({ sketches }) =>
+    sketches
+      .slice(before.sketches.length)
+      .flatMap(({ plane }) => [...plane.origin, ...plane.normal, ...plane.x]),
+  );
+  if (!sameValue(planes[0], planes[1])) return null;
   const operations = [...one.operations].flatMap(([key, { definition }]) =>
     before.operations.has(key) || sameValue(definition, other.operations.get(key)?.definition)
       ? []
@@ -144,6 +160,7 @@ export function sameResult(
     JSON.stringify([
       known.has(id) ? id : null,
       [type, bodyType, construction, entity.createdBy, entity.alsoCreatedBy, entity.cap],
+      entity.sketch,
       model.geometry.origins.get(id) ?? null,
     ]);
   const changes = (model: ModelContext) => {

@@ -87,11 +87,18 @@ const matchesPattern = (value: FsValue, pattern: FsValue): boolean => {
 /** Legacy unnamed attributes are told apart by type tag. */
 
 /** The attributes on `entities` that `definition` selects (by name, pattern, or legacy type). */
-function selectAttributes(entities: readonly Entity[], definition: FsMap): EntityAttribute[] {
+function selectAttributes(
+  call: BuiltinCall,
+  entities: readonly Entity[],
+  definition: FsMap,
+): EntityAttribute[] {
   const name = untag(definition.getField("name"));
   const pattern = definition.getField("attributePattern");
   return entities.flatMap((entity) =>
     entity.attributes.filter((attribute) => {
+      // Whether it fits a pattern hangs on its value.
+      if (pattern !== undefined && attribute.name === (typeof name === "string" ? name : null))
+        readAttribute(call, attribute);
       if (typeof name === "string")
         return attribute.name === name && matchesPattern(attribute.value, pattern);
       if (pattern !== undefined)
@@ -639,9 +646,11 @@ export const GEOMETRY_BUILTINS = {
     const { model, oc } = kernel(call, ctx);
     const definition = map(call, value, "definition");
     return uniqueValues(
-      selectAttributes(resolve(call, model, oc, definition.getField("entities")), definition).map(
-        (attribute) => readAttribute(call, attribute),
-      ),
+      selectAttributes(
+        call,
+        resolve(call, model, oc, definition.getField("entities")),
+        definition,
+      ).map((attribute) => readAttribute(call, attribute)),
     );
   },
   getAttribute: ([ctx, value], call) => {
@@ -666,7 +675,7 @@ export const GEOMETRY_BUILTINS = {
     const definition = map(call, value, "definition");
     const entities = resolve(call, model, oc, definition.getField("entities"));
     for (const entity of entities) {
-      const remove = new Set(selectAttributes([entity], definition));
+      const remove = new Set(selectAttributes(call, [entity], definition));
       model.geometry = updateEntities(model.geometry, [entity.id], (kept) => ({
         ...kept,
         attributes: kept.attributes.filter((attribute) => !remove.has(attribute)),

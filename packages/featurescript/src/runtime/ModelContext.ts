@@ -312,6 +312,10 @@ export class ModelContext {
   get operations(): ReadonlyMap<string, OperationRecord> {
     return this.state.operations;
   }
+  /** Every solved sketch, in the order they were drawn. */
+  get sketches(): ContextState["sketches"] {
+    return this.state.sketches;
+  }
   /** Whether an operation got something that hangs on the way of an edge, like a full turn's axis. */
   isUnsureOperation(id: readonly string[]): boolean {
     return this.state.unsureOperations.has(keyOf(id));
@@ -374,8 +378,8 @@ export class ModelContext {
       ? edge.shape.Reversed()
       : edge.shape;
   }
-  knowsWay({ id, bodyType, sketch }: Entity): boolean {
-    if (bodyType !== "WIRE" || sketch?.clockwise) return false;
+  knowsWay({ id, bodyType }: Entity): boolean {
+    if (bodyType !== "WIRE") return false;
     // A copy runs like what it's a copy of.
     const from = new Set([id]);
     for (const one of from)

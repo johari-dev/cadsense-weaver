@@ -137,6 +137,8 @@ export interface FeatureStep {
    * Without one the step runs as `Feature1`, `Feature2`, ...
    */
   readonly id?: string;
+  /** It runs std's own feature, whose code reads each edge for itself (see `turnings`). */
+  readonly isStd?: boolean;
 }
 
 const modelOf = (context: FsValue) => (untag(context) as FsBuiltin<ModelContext>).native;
@@ -308,7 +310,7 @@ export class FeatureScriptRuntime {
       );
     try {
       run(context);
-      if (start && model.waysAsked.size) this.checkWays(context, start, id, run);
+      if (start && model.waysAsked.size) this.checkWays(context, start, id, run, step.isStd);
     } catch (error) {
       if (error instanceof FsFault)
         fault = { reason: error.reason, message: error.message, stack: error.fsStack };
@@ -369,6 +371,7 @@ export class FeatureScriptRuntime {
     start: FsValue,
     id: FsValue,
     run: (context: FsValue) => FsValue,
+    isStd = false,
   ) {
     const model = modelOf(context);
     const [consoleEnd, noticesEnd] = [
@@ -380,7 +383,12 @@ export class FeatureScriptRuntime {
     };
     const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
     // Taken the other way round, it may ask about others, which then have to be tried as well.
-    const asked = new Map(model.waysAsked);
+    const asked = new Map<string, boolean>();
+    const note = (one: ModelContext) => {
+      for (const [id, inPick] of one.waysAsked)
+        asked.set(id, inPick || !isStd || asked.get(id) === true);
+    };
+    note(model);
     /** What it comes to with some of them turned round; null when that's something else. */
     const comesTo = (turned: ReadonlySet<string>) => {
       const again = forked(start);
@@ -388,8 +396,7 @@ export class FeatureScriptRuntime {
       other.turned = turned;
       try {
         run(again);
-        for (const [one, inPick] of other.waysAsked)
-          asked.set(one, inPick || asked.get(one) === true);
+        note(other);
         return outcome(other) === outcome(model)
           ? sameResult(model.oc!, modelOf(start), model, other)
           : null;
