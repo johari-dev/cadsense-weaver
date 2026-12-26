@@ -2531,6 +2531,19 @@ describe("sketch entities", () => {
       const r = run(sketch([`${builtin}(sketch, "s", {});`]));
       expect(r.fault, builtin).toMatch(new RegExp(builtin));
     }
+    // A closed Bézier curve only meets itself where it ends.
+    const drop = `skBezier(sketch, "s", { "points" : [${mm(0, 0)}, ${mm(30, 0)}, ${mm(0, 30)}, ${mm(0, 0)}] });`;
+    // By Green's theorem, (3/20) (30 * 30).
+    expect(areaOf([drop]).number("area")).toBeCloseTo(135, 6);
+    // Its ends have names once it's placed, also when its guess came first.
+    const named = run(
+      sketch([
+        `skPoint(sketch, "s.start", { "position" : ${mm(7, 9)} });`,
+        'skSetInitialGuess(sketch, { "s" : [0, 0, 2, 3, 0, 0, 0.02, 0.02, 0.04, 0, 0, 0, 0, 1, 1, 1, 0, 1] });',
+        'skSplineSegment(sketch, "s", {});',
+      ]),
+    );
+    expect(named.fault).toMatch(/Two things in a sketch have the name/);
     // These are placed by an initial guess, and are nothing without one.
     for (const builtin of ["skSpline", "skSplineSegment"]) {
       const spline = `${builtin}(sketch, "s", {});`;
