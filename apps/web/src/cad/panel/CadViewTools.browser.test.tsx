@@ -789,7 +789,7 @@ it.each([
     min,
     max,
     middle,
-    now: app.shown.viewer!.project([0, 0, 0.015]),
+    now: app.shown.viewer?.project([0, 0, 0.015]),
   });
   for (const [axis, value] of [0, 0, 15].entries())
     expect(Math.abs(spot[axis]! - value), drawn).toBeLessThan(1);
