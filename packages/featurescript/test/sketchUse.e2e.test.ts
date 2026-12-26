@@ -137,6 +137,25 @@ describe("curves taken over from outside", () => {
     expect(solidVolumes(run)).toEqual([expect.closeTo(360, 3)]);
   });
 
+  it("ties the ends of what it takes over to the edge's", () => {
+    const end = (part: string, x: number): Constraint => ({
+      entityId: `taken.${part}.project`,
+      constraintType: "PROJECTED",
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "localFirst", value: `taken.${part}` },
+        written(
+          "externalVertex",
+          `qClosestTo(qBodyType(qCreatedBy(makeId("Given"), EntityType.VERTEX), BodyType.WIRE), vector(${x}, 0, 0) * millimeter)`,
+        ),
+      ],
+    });
+    const taken = [cubic("taken", poles), base];
+    const right = built(cubic("given", poles), taken, [end("start", 0), end("end", 30)]);
+    expect(right.run.complete, right.why).toBe(true);
+    const swapped = built(cubic("given", poles), taken, [end("start", 30), end("end", 0)]);
+    expect(swapped.why).toMatch(/would have to move/);
+  });
+
   it("stops where the edge has moved, however little", () => {
     const shifted = poles.map(([x, y]): Spot => [x, y + 0.001]);
     const bent = poles.map(([x, y], i): Spot => [x, i === 3 ? y - 0.001 : y]);
