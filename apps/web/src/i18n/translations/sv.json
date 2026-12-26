@@ -4746,6 +4746,8 @@
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
+  "88803b0646be74d5": "Onshape svarade med ett fel. Det beror inte på din anslutning, och ditt utkast förblir som det är. Försök igen om några minuter.",
+  "74cd82dcdb33621f": "Onshape skickade något som Weaver inte kan läsa ännu. Det beror inte på din anslutning, och ditt utkast förblir som det är.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "94fcfe065fec8fe7": "Inläsningen avbröts flera gånger.",
   "77ef5f81e93b858b": "3D-grafik (WebGL 2) fungerade inte på den här enheten.",

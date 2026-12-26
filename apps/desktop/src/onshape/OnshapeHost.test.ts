@@ -335,7 +335,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         forbidden: { status: 403, body: { message: "No access" } },
         missing: { status: 404 },
         badRequestPage: { status: 400 },
-        serverError: maybeSent,
+        serverError: { ...maybeSent, answer: "failed" },
         otherVersion: { ...versionError, actual: "v18" },
         noVersion: { ...versionError, actual: "unknown" },
         brokenJson: maybeSent,
@@ -441,8 +441,11 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
 
     it("says whether a write may have landed when the user cannot be confirmed", () => {
       expect(withoutKeyring.applyTurns.unconfirmed).toEqual({
-        before: notSent,
-        after: maybeSent,
+        before: { ...notSent, answer: "failed" },
+        after: { ...maybeSent, answer: "failed" },
+        unreadable: { ...notSent, answer: "unreadable" },
+        refused: { ...notSent, answer: "failed" },
+        tooLargeAfter: { ...maybeSent, answer: "unreadable" },
         landed: ["after"],
       });
     });
@@ -474,7 +477,10 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
 
     it("tells an oversized answer to a write from one to a read", () => {
       expect(withoutKeyring.applyTurns.tooLarge).toMatchObject({
-        write: { type: "error", error: { _tag: "OnshapeUnavailableError", maybeSent: true } },
+        write: {
+          type: "error",
+          error: { _tag: "OnshapeUnavailableError", maybeSent: true, answer: "unreadable" },
+        },
         read: { type: "error", error: { _tag: "OnshapeTooLargeError" } },
       });
     });

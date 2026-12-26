@@ -4752,6 +4752,8 @@
   "09095266e0bbf81e": "Onshape ha cambiado y esta aplicación aún no es compatible. Actualiza la aplicación.",
   "57888a4f9d4a1c33": "Este Part Studio es demasiado grande para que Weaver lo cargue.",
   "1af1121a289137bd": "Weaver no pudo conectar con Onshape. Comprueba tu conexión.",
+  "88803b0646be74d5": "Onshape respondió con un error. No es tu conexión, y tu borrador queda como está. Inténtalo de nuevo en unos minutos.",
+  "74cd82dcdb33621f": "Onshape envió algo que Weaver todavía no puede leer. No es tu conexión, y tu borrador queda como está.",
   "0f6d03b1323bca27": "Algo salió mal. Inténtalo de nuevo.",
   "94fcfe065fec8fe7": "La carga se interrumpió varias veces.",
   "77ef5f81e93b858b": "Los gráficos 3D (WebGL 2) no funcionaron en este dispositivo.",
