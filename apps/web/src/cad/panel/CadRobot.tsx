@@ -205,6 +205,8 @@ function OpenedRobot(props: {
   const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
+  const [clicks, setClicks] = useState(0);
+  const [isMerging, setMerging] = useState(false);
   /** Else parts on screen can turn out to have another size, so nothing may go by them. */
   const isConfirmed = status.robot?.isUnconfirmed !== true;
   const [wantsToMeasure, setMeasuring] = useState(false);
@@ -410,9 +412,16 @@ function OpenedRobot(props: {
     newParts.isKnown &&
     // Copies of the open part, which are drawn from its draft.
     !newParts.parts.some(({ part }) => part._tag === "draft");
+  /** The click that brought this part here. Without another one it is not brought back, or two windows would go on for ever. */
+  const click = studio && `${clicks} ${linkOf(studio)}`;
+  const [servedClick, setServedClick] = useState<string | null>(null);
+  if (isPickedOpen && servedClick !== click) setServedClick(click);
+  const isReplaced = click !== null && !isPickedOpen && servedClick === click;
   const loading = useLoadPicked(props.threadRef, {
-    url: studio !== null && !isPickedOpen && canLoad ? linkOf(studio) : null,
-    over: copy?.draftRevision ?? null,
+    url: studio !== null && !isPickedOpen && !isReplaced && canLoad ? linkOf(studio) : null,
+    openUrl: copy?.onshape ? linkOf(copy.onshape.source) : null,
+    draft: copy?.draftRevision ?? null,
+    placing: newParts.placing,
     onStart: props.onStay,
   });
   /** The part whose sizes the user has closed, which come back with the next one. */
@@ -424,12 +433,14 @@ function OpenedRobot(props: {
   usePanelKeys({
     // With a part's sizes open, they are of that part.
     undo: () => {
-      if (!isPickedOpen) void newParts.step("undo");
+      if (!showsSizes) void newParts.step("undo");
     },
     redo: () => {
-      if (!isPickedOpen) void newParts.step("redo");
+      if (!showsSizes) void newParts.step("redo");
     },
     escape: () => {
+      // An open row of the sizes closes first, and then the part is let go of.
+      if (sizesHost?.querySelector('[data-feature][aria-expanded="true"]')) return false;
       if (hasPick) letGo();
       // Without a robot it only waits to go on.
       else if (measuring && viewer !== null) setMeasuring(false);
@@ -449,6 +460,7 @@ function OpenedRobot(props: {
   useEffect(() => {
     if (viewer === null) return;
     const stop = viewer.onSelect((pick) => {
+      setClicks((count) => count + 1);
       setPickedBoughtId(null);
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
@@ -567,6 +579,7 @@ function OpenedRobot(props: {
           actions={actions}
           isSignedIn={session?._tag !== "signed-out"}
           loading={loading}
+          isReplaced={isReplaced}
           // Of another part, which has to go first.
           waitsFor={!isPickedOpen && holdsOpenPart ? copy : null}
           onOpen={(url, name) => void opening.open(url, name)}
@@ -701,6 +714,7 @@ function OpenedRobot(props: {
           robot={assembly}
           batch={batch}
           openEdits={props.openEdits}
+          isMerging={isMerging}
           card={{ isOpen: showsSizes, onOpen: openSizes, host: sizesHost }}
         />
       ) : null}
@@ -730,6 +744,7 @@ function OpenedRobot(props: {
               setClicked(null);
             }}
             onSelect={(ids) => {
+              setClicks((count) => count + 1);
               setPickedBoughtId(null);
               setSelected(ids);
               setClicked(null);
@@ -775,6 +790,7 @@ function OpenedRobot(props: {
             needsLink={needsLink}
             link={props.link}
             openEdits={props.openEdits}
+            onMerging={setMerging}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
           <div ref={setSizesHost} className="contents" />

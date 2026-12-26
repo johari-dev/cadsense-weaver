@@ -1086,6 +1086,7 @@ function OpenedPartStudio(props: {
         }
         onDismiss={() => setDismissed(dismissalOf(batch))}
         onAskBeforeSync={askBeforeSync}
+        openEdits={openEdits}
       />
     );
 

@@ -8,6 +8,7 @@ import {
   type CadBatch,
   type CadLocalCopyStatus,
   type CadPartStudioRef,
+  type CadPlacing,
   CadRequestError,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -39,18 +40,22 @@ const isRefusedFor = (error: unknown, reason: CadRequestError["reason"]) =>
 
 /**
  * Reads the part that the user has clicked in the assembly, while they go on looking around. It takes the place of
- * the open part only at `over`, the revision they have seen, and never drops work.
+ * the open part only as they have seen it, and never drops work.
  */
 export function useLoadPicked(
   threadRef: ScopedThreadRef,
   options: {
     /** Null when nothing is to be read. */
     readonly url: string | null;
-    readonly over: number | null;
+    /** The part that is open, null for none. */
+    readonly openUrl: string | null;
+    readonly draft: number | null;
+    /** Null until it is known. */
+    readonly placing: Pick<CadPlacing, "on" | "revision"> | null;
     readonly onStart: () => void;
   },
 ) {
-  const { url, over } = options;
+  const { url, draft, placing } = options;
   const { environmentId, threadId } = threadRef;
   const importPart = useAtomCommand(cadEnvironment.importPartStudio, { reportFailure: false });
   const [state, setState] = useState<{
@@ -60,14 +65,16 @@ export function useLoadPicked(
     readonly isHeldBack?: true;
   } | null>(null);
   const [tries, setTries] = useState(0);
-  const read = useEffectEvent(async (url: string, isWanted: () => boolean) => {
+  const read = useEffectEvent(async (url: string, { signal }: AbortController) => {
+    if (placing === null) return;
     options.onStart();
     setState({ url });
-    const result = await importPart({
-      environmentId,
-      input: { threadId, url, onlyOver: over },
-    });
-    if (!isWanted()) return;
+    const onlyOver = { draft, placing: { on: placing.on, revision: placing.revision } };
+    const result = await importPart(
+      { environmentId, input: { threadId, url, onlyOver } },
+      { signal },
+    );
+    if (signal.aborted) return;
     if (
       result._tag !== "Failure" ||
       isAtomCommandInterrupted(result) ||
@@ -75,23 +82,25 @@ export function useLoadPicked(
     )
       return setState(null);
     const error = squashAtomCommandFailure(result);
-    if (isRefusedFor(error, "draft-has-edits")) setState({ url, isHeldBack: true });
-    // With another revision by now, it is asked for again.
-    else setState(isRefusedFor(error, "draft-changed") ? null : { url, error });
+    if (isRefusedFor(error, "draft-has-edits")) return setState({ url, isHeldBack: true });
+    // Something else is there by now. It is asked for again once that is here.
+    const isLate = isRefusedFor(error, "draft-changed") || isRefusedFor(error, "places-changed");
+    setState(isLate ? null : { url, error });
   });
+  const isHere = useEffectEvent((url: string) => options.openUrl === url);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a part that stays picked is read from the server, which no click by itself can say
   useEffect(() => {
     if (url === null) return;
-    let isWanted = true;
-    // Never cut off: what it has read so far would be lost, and the server puts nothing in the place of anything newer.
-    const wait = setTimeout(() => void read(url, () => isWanted), STAYS_PICKED);
+    const request = new AbortController();
+    const wait = setTimeout(() => void read(url, request), STAYS_PICKED);
     return () => {
-      isWanted = false;
       clearTimeout(wait);
       setState(null);
+      // Nobody wants it any more, so it must not take the place of anything. Once it is here, the rest of it may come.
+      if (!isHere(url)) request.abort();
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a refusal says that the open part is another revision by now, so it is asked again once that is here, or when the user wants to
-  }, [url, over, tries]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a refusal says that something else is there by now, so it is asked again once that is here, or when the user wants to
+  }, [url, draft, placing?.revision, tries]);
   const now = state?.url === url ? state : null;
   return {
     isReading: now !== null && !("error" in now) && !now.isHeldBack,
@@ -109,6 +118,8 @@ export function PartSizes(props: {
   readonly robot: CadAssembly;
   readonly batch: CadBatch | null;
   readonly openEdits: OpenEdits;
+  /** The changes are on their way into main, which the batch says only later. */
+  readonly isMerging: boolean;
   readonly card: CadEditCard;
 }) {
   const { copy, batch, openEdits } = props;
@@ -137,7 +148,7 @@ export function PartSizes(props: {
         const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
         return result._tag === "Success" ? result.value : null;
       }}
-      readOnly={own !== null && locksDraft(own, draft)}
+      readOnly={own !== null && (props.isMerging || locksDraft(own, draft))}
       toolbar={false}
       card={props.card}
       viewTools={null}

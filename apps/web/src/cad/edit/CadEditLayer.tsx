@@ -767,14 +767,17 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const undo = () => goTo(([latest]) => latest?.undoTo ?? null);
   const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
 
+  /** With its card closed, the assembly has the keys. */
+  const hasKeys = props.card?.isOpen !== false;
   usePanelKeys({
     undo: () => {
-      if (!readOnly) undo();
+      if (hasKeys && !readOnly) undo();
     },
     redo: () => {
-      if (!readOnly) redo();
+      if (hasKeys && !readOnly) redo();
     },
     escape: () => {
+      if (!hasKeys) return false;
       if (tool !== null || circling !== null) {
         closeTool();
         setCircling(null);

@@ -45,6 +45,7 @@ import {
   problemCauses,
   problemName,
 } from "./cadStage";
+import { type OpenEdits, OpenEditNote } from "./openEdits";
 import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton, OpenTabInOnshape } from "./OpenOnshapeButton";
@@ -61,6 +62,8 @@ interface BatchCardProps {
   readonly actions: CadActions;
   readonly onDismiss: () => void;
   readonly onAskBeforeSync: (question: SyncQuestion) => void;
+  /** What is typed in the part beside this card. */
+  readonly openEdits?: OpenEdits;
   /** Discards the batch as the user confirmed it, and then asks where else the part should go if wanted. */
   readonly onDiscard: (asked: CadBatch, asksForLink: boolean) => Promise<void>;
   /** There are edits to the working files that are not in the draft. */
@@ -1190,15 +1193,30 @@ function MergeButton(
         size="xs"
         variant={isAnotherShape ? "outline" : "default"}
         disabled={!props.canMerge || actions.pending !== null}
-        onClick={() => {
-          if (isAnswered) return void actions.merge(batch);
-          setAsked(batch);
-          setOpen(true);
+        onClick={(event) => {
+          const ask = () => {
+            setAsked(batch);
+            setOpen(true);
+          };
+          if (!isAnswered) return ask();
+          if (draft === null || props.openEdits === undefined) return void actions.merge(batch);
+          // A size can still be on its way from the field that this click has left. It is not in what was checked, so
+          // the user hears of it before the merge.
+          void props.openEdits
+            .settle(draft.revision, event.currentTarget.ownerDocument)
+            .then((revision) => {
+              if (revision === null) return;
+              if (revision === draft.revision) void actions.merge(batch);
+              else ask();
+            });
         }}
       >
         <GitMergeIcon aria-hidden />
         {isAnotherShape ? gt`Merge anyway` : label}
       </Button>
+      {isAnswered && props.openEdits?.isStopped ? (
+        <OpenEditNote className="text-warning-foreground" />
+      ) : null}
       <CadConfirm
         open={open}
         onOpenChange={setOpen}

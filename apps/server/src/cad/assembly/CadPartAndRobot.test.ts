@@ -6,7 +6,10 @@ import {
   OnshapeBlockedError,
   type OnshapeCall,
   type OnshapeError,
+  CadRequestError,
+  OnshapeDocumentId,
   OnshapeElementId,
+  OnshapeWorkspaceId,
   OnshapeFeature,
   OnshapeMicroversionId,
   OnshapeUnavailableError,
@@ -1126,12 +1129,20 @@ scenario(
     }),
 );
 
+const SEEN = {
+  on: {
+    documentId: OnshapeDocumentId.make(DOCUMENT),
+    workspaceId: OnshapeWorkspaceId.make(WORKSPACE),
+    elementId: OnshapeElementId.make(ROBOT),
+  },
+  revision: 0,
+};
 // The other E's are of the panel. E2: a part that was only clicked takes the place of one with work, or of another one.
 scenario("E2 a part that was only clicked takes no place that nobody has seen", (world) =>
   Effect.gen(function* () {
     const { onshape, together } = world;
-    const click = (tab: string, onlyOver: number | null) =>
-      together.openPart({ threadId, url: linkTo(tab), onlyOver });
+    const click = (tab: string, draft: number | null) =>
+      together.openPart({ threadId, url: linkTo(tab), onlyOver: { draft, placing: SEEN } });
     const isOpen = Effect.map(world.draft, ({ manifest }) => manifest?.source.elementId as string);
     // The sizes do not wait for the shape.
     const released = yield* Deferred.make<void>();
@@ -1162,7 +1173,14 @@ scenario("E2 a part without work makes room for the next one that is clicked", (
   Effect.gen(function* () {
     yield* world.open(PLATE);
     const { revision } = yield* world.draft;
-    const next = { threadId, url: linkTo(ARM), onlyOver: revision };
+    const onlyOver = { draft: revision, placing: SEEN };
+    const next = { threadId, url: linkTo(ARM), onlyOver };
+    // What is placed changes while it is read, such as a copy of the open part that comes back.
+    const refused = yield* Effect.flip(
+      world.together.openPart(next, () => new CadRequestError({ reason: "places-changed" })),
+    );
+    assert.deepInclude(refused, { reason: "places-changed" });
+    assert.strictEqual((yield* world.draft).manifest?.source.elementId as string, PLATE);
     yield* world.together.openPart(next);
     assert.strictEqual((yield* world.draft).manifest?.source.elementId as string, ARM);
   }),

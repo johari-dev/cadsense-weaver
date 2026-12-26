@@ -1125,7 +1125,11 @@ const BOLT_LINK = PLATE_LINK.replace(id("4"), id("5"));
 const sizesCard = page.getByRole("region", { name: "Features and variables" });
 const imports = (app: Awaited<ReturnType<typeof openRobot>>) =>
   sent(app, "import").map(({ input }) => input);
-const readOver = (url: string, onlyOver: number | null) => ({ threadId: thread.id, url, onlyOver });
+const readOver = (url: string, draft: number | null) => {
+  const { documentId, workspaceId, elementId } = assemblyOf([]).ref;
+  const placing = { on: { documentId, workspaceId, elementId }, revision: 7 };
+  return { threadId: thread.id, url, onlyOver: { draft, placing } };
+};
 
 it("E1 E4 E7 E11 a click on a part brings its sizes, to change beside the assembly", async () => {
   await using app = await openRobot(withNew([]));
@@ -1234,20 +1238,96 @@ it("E8 sends a size that was still being typed", async () => {
   expect(JSON.stringify(app.cad.draft()?.workingFeatures)).toContain("0.04 in");
 });
 
+it("E2 E3 does not take a part back from another window, but does on a click", async () => {
+  await using app = await openRobot({ ...withNew([]), draft: partOf("4", 461, []) });
+  await app.click("arm p1");
+  await expect.element(sizesCard).toBeVisible();
+  // Somebody has clicked another part in another window.
+  await act(() => app.cad.set({ draft: partOf("5", 462, []) }));
+  await expect.element(page.getByText(/^Another part was opened in its place\./)).toBeVisible();
+  await act(() => app.cad.set({ draft: partOf("5", 463, []) }));
+  expect(imports(app)).toEqual([]);
+  await app.click("arm p1");
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(PLATE_LINK, 463)]));
+});
+
+it("E3 gives up a read that nobody wants any more, and not one that has arrived", async () => {
+  await using app = await openRobot({ ...withNew([]), draft: partOf("7", 471, []) });
+  const answer = Promise.withResolvers<void>();
+  app.cad.holdImports(answer.promise);
+  await app.click("arm p1");
+  await expect.element(page.getByText("Reading its sizes")).toBeVisible();
+  await vi.waitFor(() => expect(imports(app)).toHaveLength(1));
+  await button("Back to Bracket").click();
+  await vi.waitFor(() => expect(app.cad.importsLeft).toEqual([PLATE_LINK]));
+  await button("Back to Practice robot").click();
+  await app.click("arm b1");
+  await vi.waitFor(() => expect(imports(app)).toHaveLength(2));
+  // Its features are here before the answer.
+  await act(() => app.cad.set({ draft: partOf("5", 472, []) }));
+  await expect.element(sizesCard).toBeVisible();
+  answer.resolve();
+  expect(app.cad.importsLeft).toEqual([PLATE_LINK]);
+});
+
+it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", async () => {
+  const world = { ...withNew(BRACES), draft: partOf("4", 481) };
+  await using app = await openRobot({ ...world, placing: { ...world.placing, canUndo: true } });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  const radius = sizesCard.getByRole("textbox", { name: /^Bore lead-in/ });
+  await userEvent.fill(radius, "0.05 in");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(482));
+  await sizesCard.getByRole("button", { name: "Variables" }).click();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(483));
+  expect(app.cad.placingEdits()).toBe(0);
+  // First the row that is open, then the part.
+  await sizesCard.getByRole("button", { name: "Features" }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(radius).not.toBeInTheDocument();
+  await expect.element(sizesCard).toBeVisible();
+  await sizesCard.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("region", { name: /^CAD/ }).element().focus();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(1));
+  expect(app.cad.draft()?.revision).toBe(483);
+});
+
+it("E8 asks before it merges without a size that was still being typed", async () => {
+  const draft = partOf("4", 491);
+  const { source } = draft.manifest!;
+  const batch = batchOf(
+    { _tag: "ready-to-merge", warnings: [], lostParts: [] } as never,
+    {
+      plan: { source, draftRevision: 491, operations: CHANGES },
+      asks: { reason: "others-changed" },
+    } as never,
+  );
+  await using app = await openRobot({ ...withNew([]), draft, batch });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
+  await button("Send and merge").click();
+  await expect.element(dialog).toBeVisible();
+  expect(app.cad.draft()?.revision).toBe(492);
+  expect(sent(app, "merge")).toEqual([]);
+});
+
 it("E1 changes a value that other parts use too, and says so", async () => {
   const elementId = OnshapeElementId.make(id("b"));
   const sizes = {
     elementId,
     name: "Sizes",
     variables: [{ name: "span", type: "LENGTH", expression: "80 mm", value: "0.08 meter" }],
-    usedBy: ["Side plate"],
   };
   const table = { variableStudioReference: { referenceElementId: elementId }, ...sizes };
   const draft = { ...partOf("4", 451, []), variableStudios: [sizes], variableTables: [table] };
   await using app = await openRobot({ ...withNew([]), draft });
   await app.click("arm p1");
   await sizesCard.getByRole("button", { name: "Variables" }).click();
-  await expect.element(sizesCard.getByText("Also available in Side plate")).toBeVisible();
+  await expect.element(sizesCard.getByText("Other Part Studios may use it too.")).toBeVisible();
   await userEvent.fill(sizesCard.getByLabelText("#span Value"), "100 mm");
   await userEvent.keyboard("{Enter}");
   const change = { elementId, name: "span", expression: "100 mm" };

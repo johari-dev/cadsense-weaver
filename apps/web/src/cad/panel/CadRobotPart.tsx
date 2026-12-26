@@ -136,6 +136,8 @@ export function PickedPartCard(props: {
   /** Signed out, only the part that is open already can be shown. */
   readonly isSignedIn: boolean;
   readonly loading: ReturnType<typeof useLoadPicked>;
+  /** Its sizes were here, and another part has taken their place since. */
+  readonly isReplaced: boolean;
   /** The open part, when this one's sizes cannot come before that one is sent. */
   readonly waitsFor: OpenCopy | null;
   readonly onOpen: (url: string, name: string) => void;
@@ -193,6 +195,10 @@ export function PickedPartCard(props: {
         ) : loading.isHeldBack ? (
           <p className="text-muted-foreground wrap-anywhere">
             {gt`${{ name: copy?.onshape?.name ?? gt`New part` }} still has steps to undo. Open this part to change it.`}
+          </p>
+        ) : props.isReplaced && waitsFor === null ? (
+          <p className="text-muted-foreground wrap-anywhere">
+            <T>Another part was opened in its place. Click this one again to change it.</T>
           </p>
         ) : waitsFor !== null && studio !== null ? (
           <p className="text-muted-foreground wrap-anywhere">

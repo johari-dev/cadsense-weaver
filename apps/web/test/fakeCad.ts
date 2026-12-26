@@ -385,6 +385,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let placingEdits = 0;
   let placingAnswers = Promise.resolve();
   let draftAnswers = Promise.resolve();
+  let importAnswers = Promise.resolve();
+  const importsLeft: Array<string> = [];
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
@@ -753,7 +755,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         }),
     ),
     answerRpc(CAD_WS_METHODS.importPartStudio, (input: CadImportInput) =>
-      work({ method: "import", input }, Effect.void),
+      work(
+        { method: "import", input },
+        Effect.promise(() => importAnswers),
+      ).pipe(Effect.onInterrupt(() => Effect.sync(() => void importsLeft.push(input.url)))),
     ),
     answerRpc(CAD_WS_METHODS.startPart, (input: CadStartPartInput) =>
       work({ method: "startPart", input }, Effect.void),
@@ -841,6 +846,12 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     placingEdits: () => placingEdits,
     /** Edits of the placed parts get their answers only once `until` is over. */
     /** The draft is on its way for so long, while the rest is there. */
+    /** Parts are on their way for so long. */
+    holdImports: (until: Promise<void>) => {
+      importAnswers = until;
+    },
+    /** The links of those that nobody waited for any more. */
+    importsLeft,
     holdDrafts: (until: Promise<void>) => {
       draftAnswers = until;
     },
