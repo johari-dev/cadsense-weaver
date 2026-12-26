@@ -119,29 +119,42 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
   });
 
   let isClay = false;
-  let sizes: { readonly view: Window; readonly observer: ResizeObserver } | null = null;
+  let sizes: {
+    readonly view: Window;
+    readonly observer: ResizeObserver;
+    /** The last report, in device pixels. Null while the first is on its way. */
+    told: { readonly width: number; readonly height: number } | null;
+  } | null = null;
+  /** Whether the canvas has the size that was reported last. A report comes only in the next frame. */
+  const isAsTold = ({ view, told }: NonNullable<typeof sizes>) => {
+    if (told === null) return true;
+    const { width, height } = canvas.getBoundingClientRect();
+    const off = (now: number, last: number) => Math.abs(now * view.devicePixelRatio - last);
+    return off(width, told.width) < 1 && off(height, told.height) < 1;
+  };
   /**
    * Follows the canvas to the window it is in now, a thread pop-out's or the main one, because an
-   * observer reports only while its own window draws.
+   * observer reports only while its own window draws, and to the panel of another size.
    */
   const watchSize = () => {
     const view = canvas.ownerDocument.defaultView ?? window;
-    if (sizes?.view === view) return;
-    // The size in the last window does not count, so nothing is drawn or fitted for it.
+    if (sizes?.view === view && isAsTold(sizes)) return;
+    // The size it had there does not count, so nothing is drawn, fitted or judged for it.
     if (sizes) send({ type: "resize", width: 0, height: 0, ratio: 1 });
     sizes?.observer.disconnect();
     // The shared observer misses a move to a display with another pixel ratio.
     const observer = new view.ResizeObserver(([entry]) => {
       const ratio = view.devicePixelRatio;
       const pixels = entry!.devicePixelContentBoxSize?.[0];
-      send({
-        type: "resize",
+      const told = {
         width: pixels?.inlineSize ?? Math.round(entry!.contentRect.width * ratio),
         height: pixels?.blockSize ?? Math.round(entry!.contentRect.height * ratio),
-        ratio,
-      });
+      };
+      watched.told = told;
+      send({ type: "resize", ...told, ratio });
     });
-    sizes = { view, observer };
+    const watched: NonNullable<typeof sizes> = { view, observer, told: null };
+    sizes = watched;
     try {
       observer.observe(canvas, { box: "device-pixel-content-box" });
     } catch {
@@ -211,9 +224,7 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     show: async (modelId, camera, wasInView = false) => {
       watchSize();
       const margin = fitMargin?.(canvas) ?? null;
-      const ratio = canvas.ownerDocument.defaultView?.devicePixelRatio ?? 1;
-      const size = { width: canvas.clientWidth * ratio, height: canvas.clientHeight * ratio };
-      await call("show", { modelId, camera, wasInView, size, animate: animates(), margin });
+      await call("show", { modelId, camera, wasInView, animate: animates(), margin });
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,

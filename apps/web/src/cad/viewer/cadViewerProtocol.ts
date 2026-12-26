@@ -30,8 +30,6 @@ export interface CadViewerCalls {
       modelId: string;
       camera: CadCamera | CadKeptCamera | null;
       wasInView: boolean;
-      /** What the page gives the canvas now, in device pixels. `resize` says so only a frame later. */
-      size: { readonly width: number; readonly height: number };
       animate: boolean;
       margin: FitMargin;
     };

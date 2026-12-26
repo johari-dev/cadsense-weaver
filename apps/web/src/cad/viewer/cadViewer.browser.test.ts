@@ -2990,9 +2990,20 @@ it.each(["a part that has grown", "somebody"])(
   },
 );
 
-it.each(["brought", "fitted"])(
-  "W18 W19 judges a view that was %s by the panel it is shown in, however late the viewer hears of its size",
-  async (how) => {
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+it.each([
+  ["a view that was left there", 200, pair(0.025), pair(0.024), FRONT_CAMERA, false],
+  [
+    "a part that has changed and is all in view there",
+    800,
+    pair(0.025),
+    pair(0.05),
+    FRONT_CAMERA,
+    true,
+  ],
+] as const)(
+  "W18 W20 leaves %s as it is in the panel of another thread, however late its size is known",
+  async (_, width, before, brought, camera, wasInView) => {
     let news: Array<() => void> | null = null;
     const Shipped = ResizeObserver;
     using _observer = stubGlobal(
@@ -3006,23 +3017,36 @@ it.each(["brought", "fitted"])(
         }
       },
     );
-    using opened = await openCubes(pair(0.025));
+    using opened = await openCubes(before);
     const { viewer, host } = opened;
-    await viewer.load("other", cubes(pair(0.024)));
-    // From a thread with a wide panel to one with a narrow panel. It is drawn once before the size is known.
+    await viewer.load("other", cubes(brought));
     news = [];
-    host.style.width = "200px";
-    await viewer.show("other", how === "brought" ? FRONT_CAMERA : null);
-    const before = await restingCamera(viewer);
+    host.style.width = `${width}px`;
+    const shown = viewer.show("other", camera, wasInView);
     await until(() => expect(news).not.toHaveLength(0));
-    for (const report of news) report();
+    // Time enough for the worker to draw it at the last size. That it does not has no event to wait for.
+    // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
+    for (let frames = 0; frames < 10; frames += 1) await nextFrame();
+    const late = news;
     news = null;
+    for (const report of late) report();
+    await shown;
     viewer.followSize();
-    const after = await restingCamera(viewer);
-    if (how === "brought") expect(after).toEqual(FRONT_CAMERA);
-    else expect(after.distance).toBeGreaterThan(before.distance);
+    expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
   },
 );
+
+it("W21 shows a part although the canvas got its last size back before anybody was told", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer, host } = opened;
+  await viewer.load("other", cubes(pair(0.024)));
+  host.style.width = "200px";
+  const shown = viewer.show("other", FRONT_CAMERA);
+  host.style.width = "400px";
+  await shown;
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  expect(isWithin(viewer, 400, pair(0.024))).toBe(true);
+});
 
 it("W13 leaves a zoom alone that came after the new size", async () => {
   using opened = await openCubes(pair(0.01));
