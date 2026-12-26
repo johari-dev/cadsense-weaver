@@ -11960,6 +11960,7 @@ scenario(
       world.change(addMany);
       yield* world.apply;
       yield* world.settled;
+      const first = onshape.branches()[0]!.id;
       const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
       delete saved.historyRead;
       NodeFS.writeFileSync(world.file, JSON.stringify(saved));
@@ -11970,6 +11971,14 @@ scenario(
       assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
       yield* world.merge;
       assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      // Somebody's work may be on the first one, so it stays until the user says so.
+      assert.deepEqual(
+        onshape.branches().map(({ id }) => id),
+        [first],
+      );
+      yield* world.discard;
+      assert.lengthOf(onshape.branches(), 0);
     }),
 );
 

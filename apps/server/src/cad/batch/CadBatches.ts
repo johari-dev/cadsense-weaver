@@ -507,8 +507,9 @@ const hasAllLooks = ({ looks }: NonNullable<SavedBatch["checked"]>) =>
 const startedOver = (saved: SavedBatch): SavedBatch => {
   const { batch, versionAfter, retiredBranches, tables, places, looks, checked } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
-  // When Onshape did not name it, one that cannot match, because something was written since.
-  const microversionId = versionAfter ?? checkedAgainst;
+  // When Onshape did not name it, one that cannot match, because something was written since. The same when
+  // nobody could look for work by others up to it: only the user may delete that.
+  const microversionId = isLookOverdue(saved) ? checkedAgainst : (versionAfter ?? checkedAgainst);
   const {
     versionAfter: _version,
     ownVersions: _own,
