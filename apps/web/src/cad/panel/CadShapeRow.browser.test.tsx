@@ -315,7 +315,7 @@ it.each([
     await expect.poll(app.model, SLOW).toBe("batch");
     await expect.element(label).toHaveTextContent("Onshape · Temporary branch");
     // Onshape built all of it, so what this computer cannot show is no news here.
-    await expect.element(page.getByText(/^This computer cannot build/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^Weaver cannot build/)).not.toBeInTheDocument();
     await expectPicture(main, "synced");
     await expectPicture(now, "local");
     await expectPicture(branch, "batch");
@@ -389,6 +389,19 @@ const NEWS: ReadonlyArray<{
     name: "older-without-shape",
     result: rebuiltHere(2, null, { modelId: null }),
     says: "Building the shape with your changes",
+    labelled: "Onshape MainWithout your changes",
+    hasNow: false,
+  },
+  {
+    name: "no-way-to-build-nor-trusted",
+    result: rebuiltHere(3, "bolts", {
+      modelId: null,
+      stop: {
+        ...rebuiltHere(3, "bolts").stop!,
+        noShapeWhy: "This computer does not rebuild the original part as Onshape does.",
+      },
+    }),
+    says: "Weaver cannot build “Bolt holes” on this computer yet. This computer does not rebuild the original part as Onshape does. So you see",
     labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
