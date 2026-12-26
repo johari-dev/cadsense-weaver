@@ -1152,6 +1152,8 @@ it.live("shows a milestone from before a sync as it was, and builds nothing for 
       const [seen, unseen] = [yield* world.keep("Seen"), yield* world.keep("Not seen")];
       const built = yield* world.rebuildMilestone(seen);
       assert.isNotNull(built.modelId);
+      // N3: the draft's own can stand for this state later too, with all that was said of it.
+      assert.deepEqual(yield* world.rebuild(), world.saidOfDraft.get(mine));
       // Its draft is of another base from now on. The store keeps the shapes, as after a sync.
       yield* world.importInto(mine, 1);
       const saves = world.milestoneSaves.length;
@@ -1211,10 +1213,7 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       yield* world.until(mine, ({ rebuilding }) => rebuilding !== null);
       yield* Fiber.interrupt(looking);
       assert.isFalse(world.savedMilestones.has(mine));
-      const built = yield* Fiber.join(draft);
-      assert.isNotNull(built.modelId);
-      // N3: the shape can stand for this state later, with all that was said of it.
-      assert.deepEqual(world.saidOfDraft.get(mine), built);
+      assert.isNotNull((yield* Fiber.join(draft)).modelId);
       // Asked again, it still says what stops it.
       const again = yield* world.rebuildMilestone(milestone);
       assert.deepInclude(again.stop, { featureId: stuck.featureId, reason: "out-of-time" });

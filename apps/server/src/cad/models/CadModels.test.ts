@@ -1011,7 +1011,10 @@ it.layer(layerTest)("CadModels", (it) => {
     const describe = (modelId: string) => ({ onshape: modelId });
     const unchanged = unchangedOf && { base: unchangedOf, describe };
     yield* models.noteDraftShape({ threadId, milestoneId, draftRevision, unchanged });
-    return models.keptMilestone(threadId, milestoneId, null);
+  });
+  const noted = Effect.fn("test.noted")(function* (name: string) {
+    const models = yield* CadModels.CadModels;
+    return yield* models.keptMilestone(thread("looks back"), CadMilestoneId.make(name), null);
   });
 
   it.effect("N2 N3 N7 N8 notes the draft's shape before it has another", () =>
@@ -1020,16 +1023,18 @@ it.layer(layerTest)("CadModels", (it) => {
       const threadId = thread("looks back");
       yield* note("no record", 1);
       const modelId = yield* saveDraft(3, true);
-      expect(yield* yield* note("already on", 4)).toBeNull();
-      const noted = yield* note("noted", 3);
+      yield* note("already on", 4);
+      expect(yield* noted("already on")).toBeNull();
+      yield* note("noted", 3);
       yield* saveDraft(4, false);
       // Older Weavers kept no word of what is left out, and it cannot be told from the shape.
-      expect(yield* yield* note("nothing said of it", 4)).toBeNull();
+      yield* note("nothing said of it", 4);
+      expect(yield* noted("nothing said of it")).toBeNull();
       // It says of itself what it is made of only for a version from before a sync.
       const milestoneId = CadMilestoneId.make("noted");
       expect(yield* models.keptMilestone(threadId, milestoneId, "parts of now")).toBeNull();
       yield* saveRecorded("looks back", { isSamePart: true });
-      expect(yield* noted).toEqual({ modelId, result: { draft: 3 } });
+      expect(yield* noted("noted")).toEqual({ modelId, result: { draft: 3 } });
       const source = { _tag: "milestone", milestoneId, modelId } as const;
       expect((yield* read("looks back", source)).byteLength).toBe(5);
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
@@ -1039,35 +1044,38 @@ it.layer(layerTest)("CadModels", (it) => {
     Effect.gen(function* () {
       const { modelId } = yield* saveRecorded("looks back");
       const elsewhere = { ...base, elementId: OnshapeElementId.make("e".repeat(24)) };
-      expect(yield* yield* note("changed", 1)).toBeNull();
-      expect(yield* yield* note("another base", 1, elsewhere)).toBeNull();
-      const noted = yield* note("unchanged", 1, base);
+      yield* note("changed", 1);
+      expect(yield* noted("changed")).toBeNull();
+      yield* note("another base", 1, elsewhere);
+      expect(yield* noted("another base")).toBeNull();
+      yield* note("unchanged", 1, base);
       yield* (yield* CadModels.CadModels).dropSynced({
         threadId: thread("looks back"),
         base: { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) },
         partsWithoutShape: 0,
         isSamePart: true,
       });
-      expect(yield* noted).toEqual({ modelId, result: { onshape: modelId } });
+      expect(yield* noted("unchanged")).toEqual({ modelId, result: { onshape: modelId } });
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );
 
   it.effect("N5 N6 a noted shape stays within the limits, and off the screen", () =>
     Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
       const megabytes = 1024 ** 2;
       const seen = yield* saveKept(1);
       yield* saveDraft(1, true);
       yield* note("small", 1);
       expect(yield* seen.again()).toEqual({ modelId: seen.source.modelId, result: { at: 1 } });
       yield* saveDraft(2, true, 101 * megabytes);
-      expect(yield* yield* note("too large", 2)).toBeNull();
+      yield* note("too large", 2);
+      expect(yield* noted("too large")).toBeNull();
       expect(yield* seen.again()).not.toBeNull();
       yield* saveDraft(3, true, 60 * megabytes);
-      const older = yield* note("older", 3);
+      yield* note("older", 3);
       yield* saveDraft(4, true, 50 * megabytes);
-      const newer = yield* note("newer", 4);
-      expect(yield* older).toBeNull();
-      expect(yield* newer).not.toBeNull();
+      yield* note("newer", 4);
+      expect([...(yield* models.keptMilestones(thread("looks back")))]).toEqual(["newer"]);
       // Whoever still looks at the one that lost its place goes on seeing it.
       expect((yield* read("looks back", seen.source)).source).toEqual(seen.source);
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
