@@ -157,7 +157,7 @@ export function freeEnds(curve: FreeCurve): readonly [FreeEnd, FreeEnd] | null {
       case "fitSpline":
         return [curve.startDerivative, curve.endDerivative];
       case "spline":
-        return [splineAt(curve, curve.from).along, splineAt(curve, curve.to).along];
+        return [splineEnd(curve, "from").along, splineEnd(curve, "to").along];
     }
   };
   const [first, last] = along();
@@ -195,11 +195,15 @@ export function ellipsePoint(
   ];
 }
 
-/** The point of a spline at parameter `t`, and which way it runs there, by de Boor's algorithm. */
-export function splineAt({ degree, poles, knots }: SketchSpline, t: number) {
-  // The span `t` is in: the last one that starts before it, or the first.
+/**
+ * The point where a spline starts or ends, and which way it runs there, by de Boor's algorithm. At a
+ * corner that's the way it runs on its own side: after its start, before its end.
+ */
+function splineEnd({ degree, poles, knots, from, to }: SketchSpline, end: "from" | "to") {
+  const t = end === "from" ? from : to;
   let span = degree;
-  while (span < poles.length - 1 && knots[span + 1]! < t) span++;
+  const isPast = (knot: number) => (end === "from" ? knot <= t : knot < t);
+  while (span < poles.length - 1 && isPast(knots[span + 1]!)) span++;
   let points = poles.slice(span - degree, span + 1);
   let along: Vec2 = [0, 0];
   for (let level = 1; level <= degree; level++) {
@@ -233,7 +237,7 @@ function curveEnds(entity: SketchEntity): readonly [Vec2, Vec2] | null {
       return isClosed(entity) ? null : [entity.points[0]!, entity.points.at(-1)!];
     case "spline": {
       if (entity.poles.length === 0) return null;
-      const [start, end] = [entity.from, entity.to].map((t) => splineAt(entity, t).point);
+      const [start, end] = (["from", "to"] as const).map((end) => splineEnd(entity, end).point);
       return !start || !end || same(start, end) ? null : [start, end];
     }
     default:
@@ -349,15 +353,15 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
     return `${entity.id} is a spline with weights, which is not supported locally yet.`;
   if (!(degree >= 1 && count > degree) || guess.length !== rangeAt + (closes === 1 ? 0 : 2))
     return `The initial guess for ${entity.id} isn't written the way splines are known to be.`;
+  const pole = (i: number): Vec2 => [guess[4 + 2 * i]!, guess[5 + 2 * i]!];
   const knots = guess.slice(knotsAt, rangeAt);
   const [first, last] = [knots[degree]!, knots[count]!];
   const [from = first, to = last] = guess.slice(rangeAt);
-  // Knots a hair apart are neither one nor two to the kernel, and one as often as this parts the curve.
-  const apart = (last - first) * 1e-9;
-  const rises = knots.every((knot, i) => {
-    const step = i === 0 ? 0 : knot - knots[i - 1]!;
-    return step === 0 || step > apart;
-  });
+  // The kernel takes parameters a hair apart for one, which can be millimeters along the curve.
+  const apart = (last - first) * 1e-7;
+  const isClear = (step: number) => step === 0 || step > apart;
+  const rises = knots.every((knot, i) => i === 0 || isClear(knot - knots[i - 1]!));
+  const isTrimmed = isClear(from - first) && isClear(last - to);
   const whole = !knots.some(
     (knot, i) => i > 0 && knot > first && knot < last && knot === knots[i + degree],
   );
@@ -365,12 +369,11 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
   const clamped =
     knots.slice(1, degree).every((knot) => knot === first) &&
     knots.slice(count + 1, -1).every((knot) => knot === last);
-  if (!rises || !whole || !clamped || !(from >= first && from < to && to <= last))
+  if (closes === 1 && !(count > 2 && same(pole(0), pole(count - 1))))
+    return `${entity.id} is a closed spline whose ends aren't in one place.`;
+  if (!rises || !isTrimmed || !whole || !clamped || !(from >= first && from < to && to <= last))
     return `The knots of ${entity.id} aren't written the way a spline's are known to be.`;
-  const poles = Array.from({ length: count }, (_, i): Vec2 => [
-    guess[4 + 2 * i]!,
-    guess[5 + 2 * i]!,
-  ]);
+  const poles = Array.from({ length: count }, (_, i) => pole(i));
   return { ...entity, degree, poles, knots, from, to };
 }
 
@@ -606,16 +609,13 @@ function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
 function fitSplineEdge(oc: Oc, plane: SketchPlane, spline: SketchFitSpline): Shape {
   const closed = isClosed(spline);
   const through = closed ? spline.points.slice(0, -1) : spline.points;
-  const derivatives = new Map<number, Vec3>();
-  if (!closed && spline.startDerivative)
-    derivatives.set(0, toWorldDirection(plane, spline.startDerivative));
-  if (!closed && spline.endDerivative)
-    derivatives.set(through.length - 1, toWorldDirection(plane, spline.endDerivative));
+  const { startDerivative, endDerivative } = spline;
   const curve = fitSplineCurve(oc, {
     points: through.map((p) => toWorld(plane, p)),
     closed,
     parameters: spline.parameters ?? undefined,
-    derivatives,
+    ...(!closed && startDerivative && { start: toWorldDirection(plane, startDerivative) }),
+    ...(!closed && endDerivative && { end: toWorldDirection(plane, endDerivative) }),
   });
   if (!curve) throw new Error(`Couldn't fit the sketch spline ${spline.id}.`);
   return new oc.BRepBuilderAPI_MakeEdge(curve).Edge();

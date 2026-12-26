@@ -14,8 +14,9 @@ export interface FitSpline {
   readonly closed: boolean;
   /** One per point, and where it's back at the start when closed. Centripetal unless given. */
   readonly parameters?: readonly number[] | undefined;
-  /** By the point's index, with respect to the parameter. */
-  readonly derivatives?: ReadonlyMap<number, Vec3> | undefined;
+  /** Its derivative at an end, with respect to the parameter. A closed one has none given. */
+  readonly start?: Vec3 | undefined;
+  readonly end?: Vec3 | undefined;
 }
 
 const minus = (a: Vec3, b: Vec3) => a.map((n, i) => n - b[i]!);
@@ -109,26 +110,19 @@ function endDerivatives(
 
 /** The spline as a curve of the kernel, or null where that can't make it. */
 export function fitSplineCurve(oc: Oc, spline: FitSpline) {
-  const { points, closed, derivatives = new Map<number, Vec3>() } = spline;
-  const parameters = spline.parameters ?? centripetal(points, closed);
-  const last = points.length - 1;
-  const known = new Map(derivatives);
-  // With a derivative at an inner point too, how the ends run without one of theirs isn't known.
-  const only = (...indices: number[]) => [...known.keys()].every((i) => indices.includes(i));
-  if (closed ? only() : only(0, last)) {
-    const [start, end] = endDerivatives(points, parameters, closed, known.get(0), known.get(last));
-    known.set(0, start);
-    if (!closed) known.set(last, end);
-  }
+  const { points, closed, parameters = centripetal(points, closed) } = spline;
+  const [start, end] = endDerivatives(points, parameters, closed, spline.start, spline.end);
   const array = new oc.NCollection_Array1_gp_Pnt(1, points.length);
   points.forEach((point, i) => array.SetValue(i + 1, new oc.gp_Pnt(...point)));
   const spaced = new oc.NCollection_Array1_double(1, parameters.length);
   parameters.forEach((t, i) => spaced.SetValue(i + 1, t));
   const tangents = new oc.NCollection_Array1_gp_Vec(1, points.length);
   const flags = new oc.NCollection_Array1_bool(1, points.length);
+  const last = points.length - 1;
   for (const i of points.keys()) {
-    tangents.SetValue(i + 1, new oc.gp_Vec(...(known.get(i) ?? [0, 0, 0])));
-    flags.SetValue(i + 1, known.has(i));
+    const known = i === 0 ? start : i === last && !closed ? end : null;
+    tangents.SetValue(i + 1, new oc.gp_Vec(...(known ?? [0, 0, 0])));
+    flags.SetValue(i + 1, known !== null);
   }
   const interpolate = new oc.GeomAPI_Interpolate(
     new oc.NCollection_HArray1_gp_Pnt(array),

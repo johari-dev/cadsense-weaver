@@ -753,8 +753,8 @@ function compile(
 }
 
 /**
- * TANGENT for a curve that stays as drawn, where one of its ends lies on the other: there they run
- * the same way. Null where neither end does, or which way the curve runs there isn't given.
+ * TANGENT for a curve that stays as drawn, where one of its ends lies on the other: there it stays,
+ * and they run the same way. Null where neither end does, or which way the curve runs there isn't given.
  */
 function tangentAtEnd(curve: CurveGeometry, other: Geometry, x0: Vars): Compiled | null {
   const touches = (at: Vec2) => {
@@ -783,6 +783,9 @@ function tangentAtEnd(curve: CurveGeometry, other: Geometry, x0: Vars): Compiled
         fixed: [],
         residuals: [
           residual([point, ...lineParts(other)], (x) =>
+            side(point.at(x), other.start.at(x), other.end.at(x)),
+          ),
+          residual([point, ...lineParts(other)], (x) =>
             cross(along, sub(other.end.at(x), other.start.at(x))),
           ),
         ],
@@ -791,6 +794,10 @@ function tangentAtEnd(curve: CurveGeometry, other: Geometry, x0: Vars): Compiled
       return {
         fixed: [],
         residuals: [
+          residual(
+            [point, ...circleParts(other)],
+            (x) => norm(sub(point.at(x), other.center.at(x))) - x[other.radius]!,
+          ),
           residual([point, other.center], (x) => dot(along, sub(point.at(x), other.center.at(x)))),
         ],
       };
@@ -801,7 +808,10 @@ function tangentAtEnd(curve: CurveGeometry, other: Geometry, x0: Vars): Compiled
       const size = near.along ? norm(near.along) : 0;
       if (!near.along || size < ZERO_LENGTH) return null;
       const off = (cross(along, near.along) / size) * MEETING;
-      return { fixed: [], residuals: [residual([point, near.point], () => off)] };
+      return {
+        fixed: [],
+        residuals: [...coincide(point, near.point), residual([point, near.point], () => off)],
+      };
     }
     default:
       return null;

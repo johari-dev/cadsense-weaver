@@ -88,6 +88,11 @@ const sketchEntity =
       construction: untag(definition.getField("construction")) === true,
       ...(shapes !== undefined && { shapes: String(shapes) }),
     };
+    // Onshape refuses such a sketch. Here, what refers to the id would find one or the other.
+    if (target.entities.some((other) => other.id === entity.id))
+      return call.unsupported(
+        `Two elements of a sketch have the id ${entity.id}. Give one another.`,
+      );
     target.entities.push(entity);
     const named = (part: string) => `${entity.id}.${part}`;
     switch (entity.kind) {
@@ -561,7 +566,11 @@ export const SKETCH_BUILTINS = {
   skFitSpline: sketchEntity(fitSplineOf),
   // Placed by an initial guess alone: a spline by its control points, such as one that follows
   // other geometry.
-  skSpline: sketchEntity(() => UNPLACED_SPLINE),
+  skSpline: sketchEntity((call, value) =>
+    value.getField("guess") === undefined
+      ? UNPLACED_SPLINE
+      : call.unsupported("skSpline with a guess of its own is not supported locally yet."),
+  ),
   skSplineSegment: sketchEntity(() => UNPLACED_SPLINE),
   /** Onshape's own numbers for entities, by id; read when the sketch solves (see `withGuess`). */
   skSetInitialGuess: ([sketch, guess], call) => {

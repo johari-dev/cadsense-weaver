@@ -451,7 +451,7 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   holes sweep along closed paths. Sweeps that would fold, stall or run into themselves stop. A
   300-turn spring's volume matches area times path length to 2e-8.
 - `opLoft` takes one vertex connection. `opFitSpline` makes the same spline as a
-  sketch.
+  sketch, and stops at derivatives at inner points.
 - `opOffsetWire` makes thin walls of lines and arcs as recorded: the first thickness to the right of
   the first picked line, outward around a loop, corners run on to a point, ends cut square. It stops
   at arcs at a corner or drawn clockwise, walls that touch themselves or another, too thick ones, and

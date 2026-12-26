@@ -10,7 +10,6 @@ import {
   picks,
   regionsOf,
   TOP,
-  written,
 } from "./featureJson.ts";
 import { ordered } from "../src/geometry/Model.ts";
 import { FeatureScriptRuntime, type PartStudioRun } from "../src/Runtime.ts";
@@ -25,8 +24,10 @@ import { FeatureScriptRuntime, type PartStudioRun } from "../src/Runtime.ts";
  * or taken for unit vectors; a closed spline has a corner where it starts; knots are read for another
  * degree, or a trimmed spline is drawn whole; the points and handles the sketcher draws along are
  * missing, or a constraint on one is reported as Onshape failing; a size that changed moves what
- * joins the spline and leaves the spline where it was; a direction that contradicts its handle, or
- * isn't there, is made up; weights or directions at inner points are dropped.
+ * joins the spline and leaves the spline where it was, or parts what it's tangent to; a direction that contradicts its handle, or
+ * isn't there, is made up; weights or directions at inner points are dropped; a spline said to be
+ * closed that isn't, or the reverse, is closed by whatever draws it; a trim is rounded away; a part
+ * starts the way the piece cut off ended; two things have one name, and a size holds for the other.
  */
 
 /** The solids' volumes, in mm3, by the kernel's adaptive measure: the plain one is 0.7% off here. */
@@ -339,10 +340,38 @@ describe("what's tied to a spline", () => {
     expect(why([wave(), base, askew], joined)).toMatch(/would have to move/);
     // A circle through the origin whose radius there is square to that.
     const round = circle("round", [-5, 2], Math.hypot(5, 2));
-    expect(area([wave(), base, round], [...TIES, tangent("round")]).length).toBeGreaterThan(0);
+    const rounded = [...TIES, tangent("round")];
+    expect(rebuilt([wave(), base, round], rounded).complete).toBe(true);
+    const small = holds("small", "RADIUS", local("localFirst", "round"), amount("length", "1 mm"));
+    expect(why([wave(), base, round], [...rounded, small])).toMatch(/would have to move/);
+    // The spline may stay for good: then the line comes to it, and stays there.
+    const fixed = holds("still", "FIX", local("localFirst", "wave"));
+    expect(area([wave(), base, askew], [...joined, fixed])).toEqual([expect.closeTo(WAVE_AREA, 5)]);
     expect(why([wave(), base, line("off", [0, -5], [40, -5])], [tangent("off")])).toMatch(
       /TANGENT on wave \(a fit spline\) is not supported/,
     );
+  });
+
+  it("takes the way a trimmed spline runs on its own side of a corner", () => {
+    const corner: Point[] = [
+      [0, 0],
+      [10, 0],
+      [20, 0],
+      [20, 10],
+      [10, 20],
+    ];
+    const up = segment(poles(corner, 2, [0, 0, 0, 0.5, 0.5, 1, 1, 1]), { startParam: 0.5 });
+    const smooth = holds(
+      "smooth",
+      "TANGENT",
+      local("localFirst", "wave"),
+      local("localSecond", "before"),
+    );
+    const back = line("back", [10, 20], [20, 0]);
+    const level = line("before", [0, 0], [20, 0]);
+    expect(why([up, back, level], [smooth])).toMatch(/would have to move/);
+    const upright = line("before", [20, -10], [20, 0]);
+    expect(area([up, back, upright], [smooth])).toEqual([expect.closeTo(100 / 3, 6)]);
   });
 
   it("finds the points and handles the sketcher draws along", () => {
@@ -352,16 +381,16 @@ describe("what's tied to a spline", () => {
       flag(".3.hasInternalHandle", false),
     ];
     const built = runtime.partStudio().rebuild({
-      features: [
-        sketch([wave({}, { parameters: shown }), base], TIES),
-        feature("Point", "cPoint", [
-          written(
-            "sketchPoint",
-            'sketchEntityQuery(makeId("Drawn"), EntityType.VERTEX, "wave.1.internal")',
-          ),
-        ]),
-      ],
+      features: [sketch([wave({}, { parameters: shown }), base], TIES)],
     });
+    const inner = [...built.geometry!.entities.values()].find(
+      ({ type, sketch: of }) =>
+        type === "VERTEX" && JSON.stringify(of)?.includes("wave.1.internal"),
+    );
+    expect(built.pick(inner!.id)).toHaveProperty(
+      "query",
+      expect.stringContaining("wave.1.internal"),
+    );
     const drawn = [...built.geometry!.entities.values()].filter(
       ({ sketch: of, type }) => of !== undefined && type === "BODY",
     );
@@ -374,6 +403,32 @@ describe("what's tied to a spline", () => {
 });
 
 describe("splines that stop", () => {
+  it("doesn't take one element of a sketch for another of the same name", () => {
+    const again: Entity = {
+      btType: "BTMSketchPoint-158",
+      entityId: "wave.1.internal",
+      isConstruction: false,
+      x: 0.012,
+      y: 0.009,
+    };
+    expect(why([wave(), base, again])).toMatch(/Two elements of a sketch have the id wave\.1\.int/);
+  });
+
+  it("keeps a trim, or stops where the kernel would round it away", () => {
+    const steep: Point[] = [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+    ];
+    const cut = (knot: number, start: number) => [
+      segment(poles(steep, 1, [0, 0, knot, 1, 1]), { startParam: start }),
+      line("back", [10, 10], [4, 0]),
+    ];
+    // From (4, 0) round the corner to (10, 10).
+    expect(area(cut(0.5, 0.2))).toEqual([expect.closeTo(30, 5)]);
+    expect(why(cut(2e-9, 8e-10))).toMatch(/aren't written the way/);
+    expect(why(cut(0.5, 2e-9))).toMatch(/aren't written the way/);
+  });
   it.each([
     [
       "given a direction at a point between its ends",
@@ -386,6 +441,11 @@ describe("splines that stop", () => {
       wave({}, { parameters: [{ ...amount("splinePointParamCount", ""), value: 4 }] }),
       true,
     ],
+    [
+      "parameters of their own",
+      wave({}, { parameters: [amount("splinePointParamCount", "4")] }),
+      true,
+    ],
     ["doesn't say how it runs at its start", wave({ startDerivativeX: 0, startDerivativeY: 0 })],
     ["doesn't say how it runs at its end", wave({ endDerivativeX: 0, endDerivativeY: 0 })],
     ["endHandle isn't where its endDerivative puts it", wave({ endHandleX: 0.0387 })],
@@ -393,6 +453,28 @@ describe("splines that stop", () => {
     ["A closed sketch spline with ends", wave({ isPeriodic: true })],
     ["half a point", wave({ interpolationPoints: [0, 0, 0.012, 0.009, 0.031] })],
     ["without interpolationPoints", wave({ interpolationPoints: undefined })],
+    [
+      "splinePointParamCount written this way",
+      wave({}, { parameters: [{ ...amount("splinePointParamCount", "0"), value: 4 }] }),
+    ],
+    ["parameters written this way", wave({}, { parameters: [null] as never })],
+    ["parameters written this way", wave({}, { parameters: {} as never })],
+    [
+      "ends where it starts",
+      wave({ interpolationPoints: meters([...WAVE.slice(0, 3), WAVE[0]!]) }),
+    ],
+    [
+      "ends aren't in one place",
+      segment(poles(HILLS, 3, HILLS_KNOTS, { isPeriodic: true }), { btType: "BTMSketchCurve-4" }),
+    ],
+    [
+      "open sketch spline without ends",
+      segment(poles(HILLS, 3, HILLS_KNOTS), { btType: "BTMSketchCurve-4" }),
+    ],
+    [
+      "leave it no length",
+      segment(poles(HILLS.slice(0, 3), 2, [0, 0, 0, 0, 0, 0], { isBezier: true }), { endParam: 0 }),
+    ],
     ["other knots than", segment(poles(HILLS, 3, HILLS_KNOTS.slice(1)))],
     ["aren't written the way", segment(poles(HILLS, 3, [0, 0, 0.1, 0.2, 0.3, 0.55, 1, 1, 1, 1]))],
   ])("says so: %s", (words, entity, isFinal = false) => {

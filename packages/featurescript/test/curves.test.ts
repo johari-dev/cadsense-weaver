@@ -317,9 +317,9 @@ describe("opSplineThroughEdges at rest", () => {
 });
 
 describe("opFitSpline zero derivatives", () => {
-  it("raises std's zero-magnitude errors for zero end derivatives, and refuses a zero inner one", () => {
-    // std/fitSpline.fs raises these itself before calling opFitSpline; routingCurve.fs drops zero
-    // inner derivatives. Passed straight to the builtin they must fault, not crash the kernel.
+  it("raises std's zero-magnitude errors for zero end derivatives, and stops at an inner one", () => {
+    // std/fitSpline.fs raises these itself before calling opFitSpline. Passed straight to the builtin
+    // they must fail, not crash the kernel. Onshape adds a knot for an inner derivative.
     const points =
       '"points" : [vector(0, 0, 0) * millimeter, vector(10, 0, 0) * millimeter, vector(20, 5, 0) * millimeter]';
     const fitSpline = (fields: string) =>
@@ -341,13 +341,11 @@ describe("opFitSpline zero derivatives", () => {
       "FIT_SPLINE_ZERO_END_MAGNITUDE",
       null,
     ]);
-    const inner = fitSpline('"derivatives" : { 1 : vector(0, 0, 0) * millimeter }');
+    const inner = fitSpline('"derivatives" : { 1 : vector(10, 2, 0) * millimeter }');
     expect(inner.status).toBe("ERROR");
-    expect(inner.why).toMatch(/opFitSpline derivatives\[1\] is zero/);
+    expect(inner.fault?.message).toMatch(/derivatives at inner points is not supported/);
     // The kernel is still usable: the same fit with real derivatives builds its edge.
-    const fine = fitSpline(
-      '"startDerivative" : vector(10, 0, 0) * millimeter, "derivatives" : { 1 : vector(10, 2, 0) * millimeter }',
-    );
+    const fine = fitSpline('"startDerivative" : vector(10, 0, 0) * millimeter, "derivatives" : {}');
     expect(fine.status, fine.why).toBe("OK");
     expect(fine.number("edges")).toBe(1);
   });

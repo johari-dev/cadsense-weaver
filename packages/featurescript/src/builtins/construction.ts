@@ -114,36 +114,23 @@ export const CONSTRUCTION_BUILTINS = {
     if (parameters && parameters.length !== points.length + (closed ? 1 : 0))
       return call.fail("opFitSpline needs one parameter per point.");
 
-    // Derivatives by point index: the ends, and `derivatives` for points in between. OpenCascade
-    // throws on a zero one. std's Fit spline raises these errors itself for zero ends (with
-    // tolerantEquals, to 1e-8 m) and Routing curve drops zero inner ones; there's no enum for those.
-    const derivatives = new Map<number, Vec3>();
-    const isZero = (v: Vec3) => Math.hypot(...v) <= 1e-8;
-    const start = field("startDerivative");
-    if (start !== undefined) {
-      const derivative = vector(call, start, 3, "startDerivative");
-      if (isZero(derivative)) return regenError(call, "FIT_SPLINE_ZERO_START_MAGNITUDE");
-      derivatives.set(0, derivative);
-    }
-    const end = field("endDerivative");
-    if (end !== undefined && !closed) {
-      const derivative = vector(call, end, 3, "endDerivative");
-      if (isZero(derivative)) return regenError(call, "FIT_SPLINE_ZERO_END_MAGNITUDE");
-      derivatives.set(points.length - 1, derivative);
-    }
     const inner = field("derivatives");
-    if (inner !== undefined)
-      for (const [key, value] of map(call, inner, "derivatives").entries()) {
-        const index = number(call, key, "derivatives key");
-        if (!Number.isInteger(index) || index < 1 || index > points.length - 2)
-          return call.fail(`opFitSpline derivatives key ${index} is not an inner point.`);
-        const derivative = vector(call, value, 3, `derivatives[${index}]`);
-        if (isZero(derivative)) return call.fail(`opFitSpline derivatives[${index}] is zero.`);
-        derivatives.set(index, derivative);
-      }
+    // Onshape makes room for each with one more knot, which isn't built here yet.
+    if (inner !== undefined && map(call, inner, "derivatives").size > 0)
+      return call.unsupported(
+        "opFitSpline with derivatives at inner points is not supported locally yet.",
+      );
+    // std's Fit spline raises these errors itself for zero ends (with tolerantEquals, to 1e-8 m).
+    const derivative = (name: "startDerivative" | "endDerivative", error: string) => {
+      if (field(name) === undefined || closed) return undefined;
+      const given = vector(call, field(name), 3, name);
+      return Math.hypot(...given) <= 1e-8 ? regenError(call, error) : given;
+    };
+    const start = derivative("startDerivative", "FIT_SPLINE_ZERO_START_MAGNITUDE");
+    const end = derivative("endDerivative", "FIT_SPLINE_ZERO_END_MAGNITUDE");
     let curve: ReturnType<typeof fitSplineCurve> = null;
     try {
-      curve = fitSplineCurve(oc, { points, closed, parameters, derivatives });
+      curve = fitSplineCurve(oc, { points, closed, parameters, start, end });
     } catch {
       // The kernel throws where it can't.
     }
