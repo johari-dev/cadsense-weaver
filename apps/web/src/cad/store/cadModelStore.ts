@@ -8,6 +8,7 @@ import { CadServerLostError } from "./downloadModel";
 import { createGpuModels, type ModelFile } from "./gpuModels";
 import { observeResize } from "../../lib/observeResize";
 import type { CadPictureSource, CadShownSource } from "../panel/slots";
+import { looksSame } from "../viewer/cadCamera";
 import {
   type CadCamera,
   type CadViewer,
@@ -362,12 +363,21 @@ export function createCadModelStore(input: CadModelStoreInput) {
       const canHandOver = live !== null && models.has(live.modelId);
       // The panel frames a robot itself, which arrives in pieces.
       const handOver = request.isHeld || source._tag === "assembly" ? "current" : "in-view";
-      const from = canHandOver ? handOver : (still?.camera ?? view ?? last?.camera ?? null);
+      const lookedFrom = canHandOver ? null : (still?.camera ?? view ?? last?.camera ?? null);
+      const from = canHandOver ? handOver : lookedFrom;
       forgetDrawn();
       // A cut belongs to the panel or thread that was here before, and the same model would keep it.
       // Not when that left, or the model would show whole until the page has painted without it.
       if (live === null) viewer.setSection(null);
-      await viewer.show(file.modelId, from);
+      // A robot is framed by its panel, and the same model was left the way it is.
+      const hasChanged = !hasStill && source._tag !== "assembly";
+      const wasInView =
+        hasChanged &&
+        last !== null &&
+        last.isWhole &&
+        lookedFrom !== null &&
+        looksSame(lookedFrom, last.camera);
+      await viewer.show(file.modelId, from, wasInView);
       if (signal.aborted) {
         // Another one was asked for meanwhile, but this one is on the canvas by now.
         if (live?.viewer !== viewer) return;
