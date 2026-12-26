@@ -11,7 +11,7 @@ import {
   type Oc,
   type Shape,
 } from "../geometry/occt.ts";
-import { distance } from "../geometry/Query.ts";
+import { distance, seamCuts } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import { reversedInFace } from "./edges.ts";
 import { normalNear, seatSeams } from "./faceEdit.ts";
@@ -297,7 +297,18 @@ function roundBetweenBosses(
       },
     },
   });
-  return isWhole(oc, shape, corners.length, whole) ? whole : inexact();
+  // Where a seam couldn't move, a rim would come in pieces that Onshape doesn't have.
+  const cutsOf = (solid: Shape) => {
+    const cuts = seamCuts(oc, { shape: solid, bodyType: "SOLID" });
+    return subShapes(oc, solid, "VERTEX")
+      .filter((vertex) => cuts.has(vertex))
+      .map((vertex) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex))));
+  };
+  const before = cutsOf(shape);
+  const isNew = (cut: Vec3) => !before.some((old) => size(minus(old, cut)) < TOUCHING);
+  return isWhole(oc, shape, corners.length, whole) && !cutsOf(whole.shape).some(isNew)
+    ? whole
+    : inexact();
 }
 /** The faces of `solid` that run along unit `along`. */
 function sidesOf(oc: Oc, solid: Shape, along: Vec3): Shape[] {

@@ -226,6 +226,20 @@ describe("ribbed plates", () => {
     expect([apart.why, together.why]).toEqual(["", ""]);
     expect(together.volumes[0]).toBeCloseTo(apart.volumes[0]!, 6);
     expect(edgeLength(together.run, joint)).toBeCloseTo(edgeLength(apart.run, joint), 6);
+    // A lower boss taken away instead: its rim would come in two pieces, so this one stops.
+    const taken = [
+      ...boss("Block", -8, "6 mm"),
+      ...boss("Other", 8, "4 mm"),
+      feature("Join", "booleanBodies", [
+        choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+        written("tools", 'qCreatedBy(makeId("Other"), EntityType.BODY)'),
+        written("targets", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+        flag("keepTools", false),
+      ]),
+    ];
+    const both = `qUnion([${at(0, 6, 2)}, ${at(0, -6, 2)}])`;
+    expect(rebuild(taken).why).toBe("");
+    expect(rebuild([...taken, rounded("1 mm", both)]).why).not.toBe("");
     // A thin ring behind the corner: the bore is 1 mm from the wall.
     const bored = [
       ...joined("6 mm"),
