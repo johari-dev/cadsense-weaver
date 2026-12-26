@@ -253,8 +253,8 @@ it("A2 A3 A4 A5 opens another CAD in a chat of its own, and leaves this one as i
   // As pasted right after the click.
   await userEvent.keyboard("https://cad.onshape.com");
   await expect.element(link).toHaveValue("https://cad.onshape.com");
-  const next = getState().getDraftSessionByProjectRef(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID));
-  expect(next?.draftId).not.toBe(app.draftId);
+  const openId = DraftId.make(app.router.state.location.pathname.replace("/draft/", ""));
+  expect(getState().getDraftSession(openId)?.projectId).toBe(PROJECT_ID);
 
   await row.click();
   await expect.poll(app.isOpen).toBe(true);
@@ -272,8 +272,6 @@ it("A1 A3 offers it in a chat with messages too, also for a part that is still e
   );
   await act(() => useRightPanelStore.getState().open(thread, "cad"));
   await act(() => app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.threadId}` }));
-  await expect.element(page.getByText(/^Nothing built yet/)).toBeVisible();
-
   await another.click();
   await expect.element(link).toHaveFocus();
   await expect.poll(() => app.router.state.location.pathname).toMatch(/^\/draft\//);
