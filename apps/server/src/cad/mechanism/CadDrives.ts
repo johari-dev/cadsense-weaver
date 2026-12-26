@@ -324,13 +324,13 @@ const make = Effect.gen(function* () {
           if (study.state === "empty") return null;
           const check = checks.get(threadId);
           return { study, check: check?.revision === study.revision ? check : null };
-        }).pipe(Effect.catchTag("DriveError", () => Effect.succeed(null)));
+        }).pipe(Effect.catchTags({ DriveError: () => Effect.succeed(null) }));
         return Stream.make(threadId).pipe(
           Stream.concat(Stream.fromSubscription(announced)),
           Stream.filter((changed) => changed === threadId),
           Stream.buffer({ capacity: 1, strategy: "sliding" }),
           Stream.mapEffect(() => readPanel),
-          Stream.changesWith(sameJson),
+          Stream.changesWith<CadDrive.Panel | null>(sameJson),
         );
       }),
     );
