@@ -185,9 +185,9 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type, withM
       transform,
       shape,
     });
-    // Only as deep as Onshape gives places for, so this ends even if a group were inside itself.
     if (instance.type === "Assembly" && !instance.suppressed)
       owners.push({ path, definition: canOpen ? inside : null });
+    // Only as deep as Onshape gives places for, so this ends even if a group were inside itself.
     if (!canOpen || instance.suppressed) return;
     for (const one of inside.instances) add(one, path, isHidden || isAboveHidden);
   };
