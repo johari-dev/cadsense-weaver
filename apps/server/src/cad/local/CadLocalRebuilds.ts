@@ -69,7 +69,8 @@ export class CadLocalRebuilds extends Context.Service<
       (
         candidate: CadDraft,
       ) => Effect.Effect<
-        { readonly problem: string } | { readonly volumeMm3: number | null; readonly shape: string },
+        | { readonly problem: string }
+        | { readonly volumeMm3: number | null; readonly shape: string },
         CadLocalError
       >,
       CadLocalError
