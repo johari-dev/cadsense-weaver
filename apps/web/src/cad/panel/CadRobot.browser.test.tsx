@@ -3846,7 +3846,13 @@ it("edits a belt without accepting the path, then asks about the whole current s
 
 it("can link a picked motor without guessing a ratio or a direction", async () => {
   const { drive: _drive, ...roller } = driveStudy.proposal!.groups[1]!;
-  const study = { ...driveStudy, proposal: { groups: [roller], omissions: [] } };
+  const existing: CadDrive.Group = {
+    key: "motor-1",
+    kind: "fixed",
+    pieces: ["arm p1"],
+    source: sourceOfDrive,
+  };
+  const study = { ...driveStudy, proposal: { groups: [existing, roller], omissions: [] } };
   await using app = await openRobot({ ...withNew([]), drive: { study, check: null } });
   await button("Drive check").click();
   await button("Pick motor").click();
@@ -3855,7 +3861,9 @@ it("can link a picked motor without guessing a ratio or a direction", async () =
   await vi.waitFor(() => expect(app.cad.reviews).toHaveLength(1));
   const { change } = app.cad.reviews[0]!;
   if (change.action !== "propose") throw new Error("Expected a motor proposal");
+  expect(change.proposal.groups).toContainEqual(existing);
   const input = change.proposal.groups.find((group) => group.kind === "motor")!;
+  expect(input.key).toBe("motor-2");
   expect(input.pieces).toEqual(["arm gear motor"]);
   const link = change.proposal.groups.find((group) => group.key === "roller")!.drive!;
   expect(link).toMatchObject({ kind: "other", from: input.key, unit: "rev/rev" });

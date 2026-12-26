@@ -140,8 +140,9 @@ export function MotorLink({
   const canLink = picked !== null && (bank ? bank.kind === "motor" : groups.length < 40);
   const link = () => {
     if (!canLink || !picked) return;
+    const keys = new Set(groups.map((group) => group.key));
     let n = 1;
-    while (groups.some((g) => g.key === `motor-${n}`)) n++;
+    while (keys.has(`motor-${n}`)) n++;
     const source = {
       kind: "assumption",
       detail: gt`You linked this motor. The transmission is unknown.`,
