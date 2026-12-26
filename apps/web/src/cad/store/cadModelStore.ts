@@ -194,7 +194,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
   /**
    * Reports the small picture of a model now and after each capture, until the returned function is
    * called. Null unless the server has said that the picture is of this very model. A milestone never
-   * changes, and the server keeps the shape of one at most, so its picture needs no such answer.
+   * changes, and the server does not keep every shape, so its picture needs no such answer.
    * Never asks the viewer for anything. The receiver closes the picture.
    */
   const watchTile = (

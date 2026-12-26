@@ -30,6 +30,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -49,10 +50,12 @@ import { withPartLooks } from "./partLooks.ts";
 import { cadModelPath } from "./modelPath.ts";
 import type { ModelDetails } from "./writeModelFile.ts";
 
-/** Past this, models no thread uses go at once. Models in use always stay. */
+/** Past this, models no thread uses go at once, and then spare ones. Models in use always stay. */
 const SIZE_LIMIT_BYTES = 2 * 1024 ** 3;
 /** A client may still be downloading the model that a sync just replaced. */
 const UNUSED_KEEP_MS = 24 * 60 * 60_000;
+/** Nor does a file go, however full the disk is, this soon after somebody was told where to download it. */
+const DOWNLOAD_MS = 10 * 60_000;
 
 /** Folders of builds in progress. */
 const BUILD_PREFIX = "build-";
@@ -124,10 +127,30 @@ export class CadModels extends Context.Service<
       readonly modelPath: string;
       readonly base: CadModelBase | null;
       readonly comparedWith: string | null;
+      /**
+       * For a milestone: what to say of the shape when it is needed again, and a name for all that it was
+       * made of. It then stays for `keptMilestone` beside those of other milestones, up to a limit.
+       */
+      readonly keep?: { readonly madeOf: string; readonly result: unknown };
     }) => Effect.Effect<boolean, CadLocalError>;
+    /**
+     * The shape of a milestone made of just this, if it is still here, as the thread's model of a
+     * milestone from now on. `result` is as it was given, maybe by another version of Weaver.
+     */
+    readonly keptMilestone: (
+      threadId: ThreadId,
+      milestoneId: CadMilestoneId,
+      madeOf: string,
+    ) => Effect.Effect<
+      { readonly modelId: string; readonly result: unknown } | null,
+      CadLocalError
+    >;
+    /** The draft's shape, or that of this milestone, which is looked at from now on without one. */
     readonly dropLocal: (
       threadId: ThreadId,
-      kind: LocalSource["_tag"],
+      of:
+        | { readonly _tag: "local" }
+        | { readonly _tag: "milestone"; readonly milestoneId: CadMilestoneId },
     ) => Effect.Effect<void, CadLocalError>;
     /**
      * The file of Onshape's own shape of `base`, null when Onshape has nothing to draw, and the
@@ -232,6 +255,21 @@ const ThreadModels = Schema.Struct({
   milestone: Schema.optionalKey(
     Schema.NullOr(Schema.Struct({ modelId: savedModel.modelId, milestoneId: CadMilestoneId })),
   ),
+  /**
+   * Shapes of milestones that need no rebuild, the one used last at the end. Beside `milestone`, which an
+   * older Weaver on the same data still has to read. It must read the whole record, or no cleanup runs.
+   */
+  milestones: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        modelId: savedModel.modelId,
+        milestoneId: CadMilestoneId,
+        madeOf: Schema.String,
+        byteLength: NonNegativeInt,
+        result: Schema.Unknown,
+      }),
+    ),
+  ),
   /** `modelId` is of the last one put together, and `shapes` are all it needs or will need. */
   assembly: Schema.optionalKey(
     Schema.NullOr(
@@ -245,15 +283,56 @@ const ThreadModels = Schema.Struct({
   pinned: Schema.optionalKey(Schema.Array(savedModel.modelId)),
 });
 type ThreadModels = typeof ThreadModels.Type;
+/** Of the milestones' shapes that one thread keeps. */
+const MAX_KEPT = 20;
+const MAX_KEPT_BYTES = 100 * 1024 ** 2;
+type Kept = NonNullable<ThreadModels["milestones"]>;
+/**
+ * Somebody looks at this milestone from now on. Its own shape stays however large it is, beside the newest
+ * others that fit. Without `modelId` it has none to look at, and without `keep` it is gone after the next.
+ */
+const lookedAt = (
+  { milestones = [], ...models }: ThreadModels,
+  {
+    modelId,
+    milestoneId,
+  }: { readonly modelId: string | null; readonly milestoneId: CadMilestoneId },
+  keep: Kept[number] | null,
+): ThreadModels => {
+  const others = milestones.filter((one) => one.milestoneId !== milestoneId);
+  let bytes = keep?.byteLength ?? 0;
+  let count = keep === null ? 0 : 1;
+  const from = others.findLastIndex((one) => {
+    bytes += one.byteLength;
+    count += 1;
+    return count > MAX_KEPT || bytes > MAX_KEPT_BYTES;
+  });
+  return {
+    ...models,
+    milestone: modelId === null ? null : { modelId, milestoneId },
+    milestones: [...others.slice(from + 1), ...(keep === null ? [] : [keep])],
+  };
+};
+
 /** Every model the thread needs. */
-const modelsOf = ({ synced, batch, local, milestone, assembly, pinned }: ThreadModels) => [
-  ...[synced, batch, local, milestone].flatMap((model) => model?.modelId ?? []),
+const modelsOf = ({
+  synced,
+  batch,
+  local,
+  milestone,
+  milestones = [],
+  assembly,
+  pinned,
+}: ThreadModels) => [
+  ...[synced, batch, local, milestone, ...milestones].flatMap((model) => model?.modelId ?? []),
   ...(assembly?.modelId ? [assembly.modelId] : []),
   ...(assembly?.shapes ?? []),
   ...(pinned ?? []),
 ];
+/** All but the shapes of milestones that nobody looks at now. */
+const usedBy = (models: ThreadModels) => modelsOf({ ...models, milestones: [] });
 /** Both were compared with the synced model, and go with it. */
-const NOTHING_LOCAL = { local: null, milestone: null };
+const NOTHING_LOCAL = { local: null, milestone: null, milestones: [] };
 const isOfBase = ({ syncedBase }: ThreadModels, base: CadModelBase | null) =>
   syncedBase?.elementId === base?.elementId && syncedBase?.microversionId === base?.microversionId;
 const matchOf = (models: ThreadModels, base: CadModelBase | null): SyncedMatch => {
@@ -282,6 +361,7 @@ const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const environment = yield* HostProcess.Environment;
   const node = yield* HostProcess.ExecutablePath;
+  const scope = yield* Effect.scope;
   // A cleanup must not run between writing a model and recording who uses it.
   const files = yield* Semaphore.make(1);
   // One at a time: each may need hundreds of megabytes.
@@ -347,15 +427,23 @@ const make = Effect.gen(function* () {
         filePath: recordPath,
         contents: yield* encodeThreadModels(after),
       });
-      const stillUsed = new Set(modelsOf(after));
-      yield* startUnusedAge(modelsOf(before).filter((modelId) => !stillUsed.has(modelId)));
+      const [needed, used] = [new Set(modelsOf(after)), new Set(usedBy(after))];
+      yield* startUnusedAge([
+        ...modelsOf(before).filter((modelId) => !needed.has(modelId)),
+        ...usedBy(before).filter((modelId) => needed.has(modelId) && !used.has(modelId)),
+      ]);
     },
+    // Its record and since when its files are unused belong together.
+    Effect.uninterruptible,
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
 
+  /** When somebody was last told where to download each file. */
+  const toldAt = new Map<string, number>();
   /** Where to download a model file, and how large it is. */
   const locate = Effect.fn("CadModels.locate")(function* (modelId: string) {
+    toldAt.set(modelPath(modelId), yield* Clock.currentTimeMillis);
     const { size } = yield* fs.stat(modelPath(modelId));
     const relativeUrl = yield* issueCadModelUrl(modelId).pipe(
       Effect.provideService(AssetSigner.AssetSigner, signer),
@@ -382,6 +470,8 @@ const make = Effect.gen(function* () {
       `).map((row) => row.threadId),
     );
     const used = new Set<string>();
+    /** Shapes of milestones that nobody looks at now. They can be built again, so they make room. */
+    const spare = new Map<string, ReadonlyArray<ThreadId>>();
     const records = (yield* fs.exists(threadsDir)) ? yield* fs.readDirectory(threadsDir) : [];
     for (const name of records) {
       if (!name.endsWith(".json")) continue;
@@ -391,10 +481,21 @@ const make = Effect.gen(function* () {
       if (deletedThreads.has(models.threadId)) {
         yield* fs.remove(filePath);
         yield* startUnusedAge(modelsOf(models));
-      } else for (const modelId of modelsOf(models)) used.add(modelPath(modelId));
+      } else {
+        for (const modelId of usedBy(models)) used.add(modelPath(modelId));
+        for (const { modelId } of models.milestones ?? []) {
+          const filePath = modelPath(modelId);
+          spare.set(filePath, [...(spare.get(filePath) ?? []), models.threadId]);
+        }
+      }
     }
 
-    const unused: Array<{ filePath: string; bytes: number; since: number }> = [];
+    const unused: Array<{
+      filePath: string;
+      bytes: number;
+      since: number;
+      spareFor: ReadonlyArray<ThreadId>;
+    }> = [];
     let total = 0;
     for (const { name, type } of yield* fs.readDirectoryEntries(modelsDir)) {
       const filePath = path.join(modelsDir, name);
@@ -408,13 +509,36 @@ const make = Effect.gen(function* () {
         continue;
       }
       total += Number(info.size);
-      if (!used.has(filePath)) unused.push({ filePath, bytes: Number(info.size), since });
+      if (!used.has(filePath))
+        unused.push({
+          filePath,
+          bytes: Number(info.size),
+          since,
+          spareFor: spare.get(filePath) ?? [],
+        });
     }
-    for (const { filePath, bytes, since } of unused.toSorted((a, b) => a.since - b.since)) {
-      if (total <= SIZE_LIMIT_BYTES && now - since < UNUSED_KEEP_MS) break;
+    const isDownloading = (filePath: string) => {
+      const told = toldAt.get(filePath);
+      return told !== undefined && now - told < DOWNLOAD_MS;
+    };
+    for (const filePath of toldAt.keys()) if (!isDownloading(filePath)) toldAt.delete(filePath);
+    const inOrder = unused.toSorted(
+      (a, b) => Number(a.spareFor.length > 0) - Number(b.spareFor.length > 0) || a.since - b.since,
+    );
+    for (const { filePath, bytes, since, spareFor } of inOrder) {
+      const isSpare = spareFor.length > 0;
+      const isOld = !isSpare && now - since >= UNUSED_KEEP_MS;
+      if (total <= SIZE_LIMIT_BYTES && !isOld) break;
+      if (!isOld && isDownloading(filePath)) continue;
       // Asked right before, because a build can begin at any time.
       if ([...building].some((shapes) => shapes.some((id) => id && modelPath(id) === filePath)))
         continue;
+      // Before the file, or a panel that asks for it would hear of a broken disk and not of a lost shape.
+      for (const threadId of spareFor)
+        yield* update(threadId, ({ milestones = [], ...models }) => ({
+          ...models,
+          milestones: milestones.filter(({ modelId }) => modelPath(modelId) !== filePath),
+        }));
       yield* fs.remove(filePath);
       total -= bytes;
     }
@@ -422,6 +546,10 @@ const make = Effect.gen(function* () {
     files.withPermit,
     Effect.catchCause((cause) => Effect.logWarning("CAD model cleanup failed.", { cause })),
     Effect.withSpan("CadModels.cleanUp"),
+    // Of its own, so that whoever began it can leave at once and it still ends with the permit. Node goes on
+    // removing a file for someone who has left, and by then another one could have saved it again.
+    Effect.forkIn(scope),
+    Effect.flatMap(Fiber.join),
   );
 
   type SaveInput = Parameters<CadModels["Service"]["save"]>[0];
@@ -586,6 +714,7 @@ const make = Effect.gen(function* () {
         models.synced === null &&
         !models.local &&
         !models.milestone &&
+        !models.milestones?.length &&
         matchOf(models, base) === "same"
           ? models
           : {
@@ -651,6 +780,7 @@ const make = Effect.gen(function* () {
     modelPath: output,
     base,
     comparedWith,
+    keep,
   }) {
     const isSaved = yield* Effect.gen(function* () {
       if ((yield* readShapes(threadId, base)).onshapePath !== comparedWith) return false;
@@ -658,24 +788,49 @@ const make = Effect.gen(function* () {
       yield* fs.makeDirectory(modelsDir, { recursive: true });
       const { modelId } = source;
       yield* publish(output, modelPath(modelId));
-      yield* update(threadId, (models) =>
-        source._tag === "local"
-          ? { ...models, local: { modelId, draftRevision: source.draftRevision } }
-          : { ...models, milestone: { modelId, milestoneId: source.milestoneId } },
-      );
+      const byteLength = Number((yield* fs.stat(modelPath(modelId))).size);
+      yield* update(threadId, (models) => {
+        if (source._tag === "local")
+          return { ...models, local: { modelId, draftRevision: source.draftRevision } };
+        const { milestoneId } = source;
+        return lookedAt(
+          models,
+          source,
+          keep ? { modelId, milestoneId, byteLength, ...keep } : null,
+        );
+      });
       return true;
     }).pipe(files.withPermit);
     yield* cleanUp;
     return isSaved;
   }, Effect.catch(localFailed));
 
-  const dropLocal = Effect.fn("CadModels.dropLocal")(function* (
-    threadId: ThreadId,
-    kind: LocalSource["_tag"],
+  const keptMilestone: CadModels["Service"]["keptMilestone"] = Effect.fn("CadModels.keptMilestone")(
+    function* (threadId, milestoneId, madeOf) {
+      return yield* Effect.gen(function* () {
+        const recordPath = yield* threadPath(threadId);
+        if (!(yield* fs.exists(recordPath))) return null;
+        const { milestones = [] } = yield* readThreadModels(recordPath);
+        const found = milestones.find((one) => one.milestoneId === milestoneId);
+        if (found?.madeOf !== madeOf || !(yield* fs.exists(modelPath(found.modelId)))) return null;
+        const { modelId, result } = found;
+        yield* update(threadId, (models) => lookedAt(models, found, found));
+        return { modelId, result };
+      }).pipe(files.withPermit);
+    },
+    Effect.catch(localFailed),
+  );
+
+  const dropLocal: CadModels["Service"]["dropLocal"] = Effect.fn("CadModels.dropLocal")(function* (
+    threadId,
+    of,
   ) {
-    yield* update(threadId, (models) => (models[kind] ? { ...models, [kind]: null } : models)).pipe(
-      files.withPermit,
-    );
+    yield* update(threadId, (models) => {
+      if (of._tag === "local") return models.local ? { ...models, local: null } : models;
+      return models.milestone || models.milestones?.length
+        ? lookedAt(models, { ...of, modelId: null }, null)
+        : models;
+    }).pipe(files.withPermit);
   }, Effect.catch(localFailed));
 
   const read: CadModels["Service"]["read"] = Effect.fn("CadModels.read")(
@@ -689,7 +844,12 @@ const make = Effect.gen(function* () {
         return yield* new CadRequestError({ reason: "no-model" });
       if (source._tag === "local" || source._tag === "milestone") {
         const { modelId } = source;
-        const kept = source._tag === "local" ? local : milestone;
+        const kept =
+          source._tag === "local"
+            ? local
+            : [milestone, ...(models.milestones ?? [])].find(
+                (one) => one?.milestoneId === source.milestoneId && one.modelId === modelId,
+              );
         // Built again since, it can hold more or less than whoever asks was told.
         if (kept?.modelId !== modelId) return yield* new CadRequestError({ reason: "no-model" });
         return yield* describe({ modelId, source });
@@ -700,6 +860,8 @@ const make = Effect.gen(function* () {
       const { modelId, microversionId } = model;
       return yield* describe({ modelId, microversionId, source });
     },
+    // A cleanup may remove what the record named a moment ago.
+    files.withPermit,
     Effect.catchIf(
       (error) => error._tag !== "CadRequestError",
       (cause) =>
@@ -840,7 +1002,17 @@ const make = Effect.gen(function* () {
 
   return Context.make(
     CadModels,
-    CadModels.of({ read, save, lookBatch, saveLocal, dropLocal, shapesOf, dropSynced, dropBatch }),
+    CadModels.of({
+      read,
+      save,
+      lookBatch,
+      saveLocal,
+      dropLocal,
+      keptMilestone,
+      shapesOf,
+      dropSynced,
+      dropBatch,
+    }),
   ).pipe(
     Context.add(
       CadShapes,
