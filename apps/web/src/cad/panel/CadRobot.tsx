@@ -430,6 +430,7 @@ function OpenedRobot(props: {
   if (closedFor !== null && closedFor !== studio?.elementId) setClosedFor(null);
   const showsSizes = isPickedOpen && closedFor === null;
   const [sizesHost, setSizesHost] = useState<HTMLElement | null>(null);
+  const [wordsPlace, setWordsPlace] = useState<HTMLElement | null>(null);
   const openSizes = (isOpen: boolean) => setClosedFor(isOpen ? null : (studio?.elementId ?? null));
   usePanelKeys({
     // With a part's sizes open, they are of that part.
@@ -570,6 +571,7 @@ function OpenedRobot(props: {
           <T>Click one or two faces or edges. Curves are approximate.</T>
         </p>
       ) : null}
+      <div ref={setWordsPlace} className="contents" />
       {picked === null ? null : (
         <PickedPartCard
           threadRef={props.threadRef}
@@ -717,6 +719,7 @@ function OpenedRobot(props: {
           openEdits={props.openEdits}
           isMerging={isMerging}
           card={{ isOpen: showsSizes, onOpen: openSizes, host: sizesHost }}
+          wordsPlace={wordsPlace}
         />
       ) : null}
       <div className="absolute inset-x-2.5 ml-(--cad-rail) top-2.5 bottom-2.5 flex items-start justify-between gap-1.5 @max-2xl:flex-col-reverse @max-2xl:justify-end">

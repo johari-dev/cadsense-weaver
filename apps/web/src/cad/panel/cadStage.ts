@@ -119,8 +119,10 @@ export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
     case "merged":
     case "merged-broken":
       return isCopyBehind(batch, draft);
-    case "conflicted":
+    // Once it is agreed to, the merge follows at once.
     case "ready-to-merge":
+      return batch.agreed !== undefined;
+    case "conflicted":
     case "failed":
     case "discarded":
       return false;

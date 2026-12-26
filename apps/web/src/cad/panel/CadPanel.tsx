@@ -925,9 +925,8 @@ function OpenedPartStudio(props: {
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
-  // A batch of another part stays out of the way of this one.
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = (batch === null || isOther) && !isLoading(phase);
+  const toolbar = !isLoading(phase);
   const { EditLayer } = cadPanelSlots;
   // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
   const needsSignIn = signedOut && (props.syncedAt !== null || batch !== null);
@@ -976,7 +975,7 @@ function OpenedPartStudio(props: {
   };
   // A milestone has no editing layer to ask it.
   usePanelKeys({ escape: () => !hasEditLayer && closeTool() });
-  const notesWithEdits = toolbar && hasEditLayer;
+  const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
   const notes = (
     <>
       <ModelNote
@@ -1148,7 +1147,7 @@ function OpenedPartStudio(props: {
           readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
           viewTools={viewTools}
-          notes={notesWithEdits ? notes : null}
+          wordsPlace={wordsPlace}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
           onEscape={closeTool}
@@ -1236,15 +1235,20 @@ function OpenedPartStudio(props: {
       {toolbar && (props.milestone !== null || props.isFlipped) ? (
         <CadToolRail>{viewTools}</CadToolRail>
       ) : null}
-      <div className="absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:contents">
-        <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:mb-(--cad-row) @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
-          {notesWithEdits ? null : notes}
+      {/* One column, so that the words and the card never cover each other. With room, the card goes to its top. */}
+      <div className="absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:top-2.5 @2xl:max-h-none @2xl:flex-col-reverse @2xl:justify-between">
+        <div className="z-20 flex max-w-full shrink-0 flex-col items-center gap-1.5">
+          {notes}
+          <div
+            ref={setWordsPlace}
+            className="flex max-w-full flex-col items-center gap-1.5 empty:hidden"
+          />
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
         {card === null || isOther ? null : (
-          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem-var(--cad-row))] @2xl:w-auto">
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:w-auto @2xl:self-end">
             {lost}
             <div ref={review} className="flex min-h-0 w-full">
               {card}
@@ -1552,7 +1556,12 @@ function VersionSwitch(props: {
   const gt = useGT();
   const shown = props.source._tag;
   return (
-    <div className={cn(CAD_NOTE_CLASS, "flex flex-wrap items-center justify-center gap-2 py-1.5")}>
+    <div
+      className={cn(
+        CAD_NOTE_CLASS,
+        "pointer-events-auto flex flex-wrap items-center justify-center gap-2 py-1.5",
+      )}
+    >
       <ToggleGroup
         aria-label={gt`Model to show`}
         value={[shown]}

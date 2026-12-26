@@ -121,6 +121,8 @@ export function PartSizes(props: {
   /** The changes are on their way into main, which the batch says only later. */
   readonly isMerging: boolean;
   readonly card: CadEditCard;
+  /** Where it says things, below the assembly. */
+  readonly wordsPlace: HTMLElement | null;
 }) {
   const { copy, batch, openEdits } = props;
   const { environmentId, threadId } = props.threadRef;
@@ -152,7 +154,7 @@ export function PartSizes(props: {
       toolbar={false}
       card={props.card}
       viewTools={null}
-      notes={null}
+      wordsPlace={props.wordsPlace}
       measuring={false}
       onStopMeasuring={() => {}}
       onHoldModel={() => {}}
