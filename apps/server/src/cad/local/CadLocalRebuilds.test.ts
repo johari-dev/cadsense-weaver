@@ -212,6 +212,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               savedMilestones.set(threadId, found.shape);
               return { modelId: found.shape.modelId, result: found.result };
             }).pipe(Effect.tap((found) => (found === null ? Effect.void : afterKept))),
+          keptChanges: Stream.empty,
           keptMilestones: () => Effect.sync(() => new Set(kept.keys())),
           dropLocal: (threadId, of) =>
             Effect.sync(() => {
@@ -1124,8 +1125,6 @@ it.live("S2 S12 a milestone of an older base shows no shape, also when it gets o
           return world.importInto(mine, 1).pipe(Effect.orDie);
         }),
       );
-      // It was compared with what is no longer there, so the store does not take it.
-      world.afterSave(Effect.sync(world.dropMilestones));
       const result = yield* world.rebuildMilestone(milestone);
       assert.deepEqual(saves, ["save"]);
       assert.deepInclude(result.stop, { featureId: null, reason: "not-compared" });

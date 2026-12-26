@@ -376,6 +376,10 @@ const make = Effect.gen(function* () {
   const readingText = new Map<ThreadId, Fiber.Fiber<void>>();
 
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
+  // A shape can also go to make room, for a milestone or for another thread's.
+  yield* Stream.runForEach(models.keptChanges, announce).pipe(
+    Effect.forkIn(scope, { startImmediately: true }),
+  );
 
   const open = (threadId: ThreadId) =>
     copies
@@ -643,6 +647,7 @@ const make = Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, variableChanges, partLooks, unseen, history } =
         yield* nextDraft(latest);
+      const isSamePart = isOf(latest, studio);
       if (shape !== null) {
         yield* models.save({
           threadId,
@@ -650,9 +655,15 @@ const make = Effect.gen(function* () {
           microversionId,
           ...shape,
           faceFeatureIds: faceFeatureIds ?? new Map(),
+          isSamePart,
         });
       } else if (!keepsShape) {
-        yield* models.dropSynced({ threadId, base: manifest.source, partsWithoutShape });
+        yield* models.dropSynced({
+          threadId,
+          base: manifest.source,
+          partsWithoutShape,
+          isSamePart,
+        });
       }
       const revision = yield* copies.save(
         threadId,
@@ -714,7 +725,12 @@ const make = Effect.gen(function* () {
         if (author !== "user" || (agrees === undefined && holdsWork(copy)))
           return yield* refuse("draft-has-edits");
       }
-      yield* models.dropSynced({ threadId, base: null, partsWithoutShape: 0 });
+      yield* models.dropSynced({
+        threadId,
+        base: null,
+        partsWithoutShape: 0,
+        isSamePart: false,
+      });
       return yield* copies.save(
         threadId,
         copy,

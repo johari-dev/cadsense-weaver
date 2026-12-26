@@ -25,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter } from "effect/http";
@@ -402,7 +403,9 @@ type SaveInput = Parameters<CadModels.CadModels["Service"]["save"]>[0];
 const save = Effect.fn("test.save")(function* (
   name: string,
   { facesGlb, edgesJson }: Pick<SaveInput, "facesGlb" | "edgesJson">,
-  more?: Partial<Pick<SaveInput, "source" | "partColors" | "solidParts" | "faceFeatureIds">>,
+  more?: Partial<
+    Pick<SaveInput, "source" | "partColors" | "solidParts" | "faceFeatureIds" | "isSamePart">
+  >,
 ) {
   const models = yield* CadModels.CadModels;
   const saved = yield* models.save({
@@ -577,7 +580,7 @@ it.layer(layerTest)("CadModels", (it) => {
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const threadId = thread("missing");
       const drop = (partsWithoutShape: number | null) =>
-        models.dropSynced({ threadId, base, partsWithoutShape });
+        models.dropSynced({ threadId, base, partsWithoutShape, isSamePart: true });
       yield* drop(35);
       const missing = { onshapePath: null, synced: "other", storedAt: null };
       expect(yield* models.shapesOf(threadId, base)).toMatchObject({
@@ -791,10 +794,20 @@ it.layer(layerTest)("CadModels", (it) => {
       const models = yield* CadModels.CadModels;
       yield* saveRecorded("drop synced");
       const branch = yield* saveRecorded("drop synced", { source: batch("one") });
-      yield* models.dropSynced({ threadId: thread("drop synced"), base, partsWithoutShape: 0 });
+      yield* models.dropSynced({
+        threadId: thread("drop synced"),
+        base,
+        partsWithoutShape: 0,
+        isSamePart: true,
+      });
       expect(yield* reasonOf(read("drop synced"))).toBe("no-model");
       expect((yield* read("drop synced", batch("one"))).modelId).toBe(branch.modelId);
-      yield* models.dropSynced({ threadId: thread("never had one"), base, partsWithoutShape: 0 });
+      yield* models.dropSynced({
+        threadId: thread("never had one"),
+        base,
+        partsWithoutShape: 0,
+        isSamePart: true,
+      });
     }),
   );
 
@@ -820,7 +833,7 @@ it.layer(layerTest)("CadModels", (it) => {
           expect(shapes).toMatchObject({ synced: "other", onshapePath: null });
         }
         // A part that was to be started here, and the copy is still the one before.
-        yield* models.dropSynced({ threadId, base: null, partsWithoutShape: 0 });
+        yield* models.dropSynced({ threadId, base: null, partsWithoutShape: 0, isSamePart: true });
         expect(yield* matchOf(null)).toBe("same");
         expect(yield* matchOf(base)).toBe("other");
       }),
@@ -898,7 +911,7 @@ it.layer(layerTest)("CadModels", (it) => {
 
       expect(yield* saveLocal((yield* models.shapesOf(threadId, base)).onshapePath)).toBe(true);
       expect((yield* models.shapesOf(threadId, base)).localRevision).toBe(3);
-      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0 });
+      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0, isSamePart: true });
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
       expect(yield* models.shapesOf(threadId, base)).toEqual({
         onshapePath: null,
@@ -954,7 +967,7 @@ it.layer(layerTest)("CadModels", (it) => {
 
       // Nobody looks at any of them now, and one of the new base that is made of other parts is built.
       const ids = [first, third].map(({ source }) => source.milestoneId);
-      yield* saveRecorded("looks back");
+      yield* saveRecorded("looks back", { isSamePart: true });
       expect(yield* lookedAt).toBeNull();
       expect(yield* first.again("parts of the new base")).toBeNull();
       expect(new Set(yield* models.keptMilestones(threadId))).toEqual(new Set(ids));
@@ -963,12 +976,11 @@ it.layer(layerTest)("CadModels", (it) => {
         result: { at: 1 },
       });
       expect((yield* read("looks back", first.source)).source).toEqual(first.source);
-      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0 });
+      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0, isSamePart: true });
       expect(yield* third.again(null)).not.toBeNull();
 
-      // Those of another part go.
-      const elsewhere = { ...base, elementId: OnshapeElementId.make("e".repeat(24)) };
-      yield* models.dropSynced({ threadId, base: elsewhere, partsWithoutShape: 0 });
+      // Those of another part go, also when it is a copy whose tab has the same id.
+      yield* models.dropSynced({ threadId, base, partsWithoutShape: 0, isSamePart: false });
       expect(yield* models.keptMilestones(threadId)).toEqual(new Set());
       expect(yield* first.again(null)).toBeNull();
       expect(yield* reasonOf(read("looks back", third.source))).toBe("no-model");
@@ -999,6 +1011,49 @@ it.layer(layerTest)("CadModels", (it) => {
       expect(yield* third.again()).toBeNull();
       expect((yield* read("looks back", large.source)).byteLength).toBe(101 * megabytes);
       expect(yield* large.again()).not.toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("K6 a sync leaves none that is too large to stay", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const large = yield* saveKept(1, 101 * 1024 ** 2);
+      yield* models.dropSynced({
+        threadId: thread("looks back"),
+        base,
+        partsWithoutShape: 0,
+        isSamePart: true,
+      });
+      expect(yield* large.again(null)).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("tells when a shape comes or goes, also one that makes room for another thread", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("looks back");
+      const heard: Array<ThreadId> = [];
+      yield* Stream.runForEach(models.keptChanges, (one) =>
+        Effect.sync(() => void heard.push(one)),
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      const since = Effect.andThen(
+        Effect.yieldNow,
+        Effect.sync(() => heard.splice(0)),
+      );
+      const first = yield* saveKept(1);
+      const second = yield* saveKept(2);
+      expect(yield* since).toEqual([threadId, threadId]);
+      // Looked at again, it is there as before.
+      yield* first.again();
+      expect(yield* since).toEqual([]);
+      yield* fs.truncate(second.filePath, 2 * 1024 ** 3);
+      yield* saveShape("robot", "RAIL");
+      expect(yield* since).toEqual([threadId]);
+      expect(yield* models.keptMilestones(threadId)).toEqual(new Set([first.source.milestoneId]));
+      // One that somebody else deleted.
+      yield* fs.remove(first.filePath);
+      expect(yield* models.keptMilestones(threadId)).toEqual(new Set());
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );
 
