@@ -332,17 +332,20 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   all round when closed (`FitSpline.ts`). `skSolve` solves `skConstraint`'s
   constraints and dimensions (coincident, horizontal, vertical, parallel, perpendicular, tangent,
   equal, concentric, midpoint, mirror, fix, normal, distance, angle, length, radius, diameter, major
-  and minor diameter), moving the drawing as little as they allow, so geometry that already
+  and minor diameter, circular and linear patterns, offsets of two curves at once), moving the drawing
+  as little as they allow, so geometry that already
   satisfies them stays put. FIX removes its unknowns; each Gauss-Newton step leaves out equations
   nearly dependent on the others, so redundant constraints change nothing; status OK means every
   equation holds. Where the drawing sits exactly between two solutions (a side, a tangency, an
   angle's sense) the run stops, since Onshape's choice isn't known. Conflicting or unconverged
-  sketches fail with `SKETCH_SOLVE_FAILED`, bad references and pairs with std's input errors. Arcs
+  sketches fail with `SKETCH_SOLVE_FAILED`, a big one that would take too long to search stops, bad references and pairs with std's input errors. Arcs
   run counterclockwise as in Onshape, so a clockwise-drawn arc's `start` is its drawn end. Each
   curve is its own wire body, and each point and circle, arc or ellipse center a point body, all
   created by `sketchId + "wireOp"`; regions are one sheet body created by the sketch.
   `sketchEntityQuery` finds a curve's body and edge by its id, and its ends as
   `"<id>.start"`/`"<id>.end"`. `evOwnerSketchPlane` returns the sketch's plane.
+  A DISTANCE to a circle runs through its center to the side its `halfSpace` names (LEFT the far one,
+  RIGHT the near one), one between circles the same at both, and stops where only one of the two is named; a `driven` dimension sets nothing.
   `skSetInitialGuess` places points, lines, ellipses and elliptical arcs. Regions come from
   splitting a large plane face by every sketch edge and dropping the faces that touch its boundary.
 - Evaluators: `evAxis`, `evLine`, `evBox3d`, `evVolume`, `evArea`, `evLength`, `evDistance`,
@@ -481,11 +484,11 @@ variable/partial/conic/asymmetric fillets, chamfers other than equal offsets and
 distance and angle, healing or offsetting
 faces of sheets, `opBodyDraft`, `opFaceBlend`, `opBooleanedPattern`, `opDerip`, offset and other
 curve and surface definitions, `evFaceCurvatureDerivatives`, the curve and surface cases listed
-above, sketch constraints of other types (patterns, silhouette, rho, curvature, freeze), sketch
+above, sketch constraints of other types (silhouette, rho, curvature, freeze), sketch
 references to outside geometry the sketch sees as anything but a point, line or circle, quadrants and
 offsets of curves other than lines and circles, constraints that would move Bezier
 curves, conics or splines (points and tangents at their ends may hold as drawn), ellipse constraints beyond centers, diameters, axis direction and
-points on them, distances between circles, and `skInterpolatedSpline`, `skInterpolatedSplineSegment`, `skText`, `skImage`.
+points on them, distances between circles that name no sides, patterns of other curves, and `skInterpolatedSpline`, `skInterpolatedSplineSegment`, `skText`, `skImage`.
 
 To confirm against Onshape:
 

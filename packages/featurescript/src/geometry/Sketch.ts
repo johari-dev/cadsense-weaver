@@ -441,9 +441,24 @@ export const DIMENSION_TYPES = [
   "MAJOR_DIAMETER",
   "MINOR_DIAMETER",
 ] as const;
+/** Constraint types that hold copies of the same things to one another. */
+export const PATTERN_TYPES = ["CIRCULAR_PATTERN", "LINEAR_PATTERN"] as const;
 export type GeometricConstraintType = (typeof GEOMETRIC_CONSTRAINT_TYPES)[number];
 export type DimensionType = (typeof DIMENSION_TYPES)[number];
-export type ConstraintType = GeometricConstraintType | DimensionType | "ANGLE";
+export type ConstraintType =
+  | GeometricConstraintType
+  | DimensionType
+  | "ANGLE"
+  | "MIDDLE"
+  | "OFFSETS"
+  | (typeof PATTERN_TYPES)[number];
+
+/** A copy in a sketch pattern: what it's of, and how many steps from it, one way and the other. */
+export interface SketchCopy {
+  readonly of: SketchRef;
+  readonly is: SketchRef;
+  readonly steps: readonly [number, number];
+}
 
 type Half = 1 | -1;
 
@@ -472,6 +487,30 @@ export type SketchConstraint = {
     }
   /** Radians, finite. */
   | { readonly type: "ANGLE"; readonly angle: number }
+  /** std's MIDPOINT of two points, as a rectangle drawn from its center has: `first` between them. */
+  | { readonly type: "MIDDLE"; readonly ends: readonly [SketchRef, SketchRef] }
+  /** std's OFFSET of two curves at once, each from its own original, by one distance. */
+  | {
+      readonly type: "OFFSETS";
+      readonly pairs: readonly (readonly [SketchRef, SketchRef])[];
+    }
+  /**
+   * Copies turned about `pivot`, a point or a circle's center: by a share of a whole turn for each of
+   * `count`, or when `open` by an angle of their own, one for all.
+   */
+  | {
+      readonly type: "CIRCULAR_PATTERN";
+      readonly pivot: SketchRef;
+      readonly count: number;
+      readonly open: boolean;
+      readonly copies: readonly SketchCopy[];
+    }
+  /** Copies moved along one or two lines, by the line's own length a step. */
+  | {
+      readonly type: "LINEAR_PATTERN";
+      readonly ways: readonly [SketchRef | null, SketchRef | null];
+      readonly copies: readonly SketchCopy[];
+    }
 );
 
 /** How near a vertex of a sketch's regions is to a cut of its outline to be it, in meters. */

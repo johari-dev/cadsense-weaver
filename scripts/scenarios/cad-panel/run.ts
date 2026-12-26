@@ -1938,7 +1938,11 @@ chapter("A part from nothing", async () => {
 
 chapter("A helper works on after its agent", async () => {
   const wish = "Let a helper set #width to 94 mm";
-  await step("Open the bracket", () => openBracket("A helper"));
+  let was = 0;
+  await step("Open the bracket", async (page) => {
+    await openBracket("A helper");
+    was = await widthOnScreen(page);
+  });
   await step("The change counts for the message that the helper was started for", async (page) => {
     await sendMessage(wish);
     // The agent's own work is over, its helper is not, and nothing has changed yet.
@@ -1956,6 +1960,41 @@ chapter("A helper works on after its agent", async () => {
       .waitFor();
     await button("Show before this", lineUnder(page, wish)).waitFor();
     return [check("It was the helper", before === 94, false)];
+  });
+  await step("Merged and synced, the shape from before it is still there", async (page) => {
+    const inMain = onshape.mainSize("width");
+    const showBefore = () => button("Show before this", lineUnder(page, wish)).click();
+    const compared = panel().getByRole("region", { name: /^Before .* compared with now$/ });
+    await showBefore();
+    await panel()
+      .getByRole("img", { name: /Local only\. Not checked by Onshape$/ })
+      .waitFor();
+    // The label can be a frame ahead of the shape.
+    const isAsBefore = async () => Math.abs((await widthOnScreen(page)) - was) <= 1;
+    await until("the shape from before the message", isAsBefore);
+    await button("Close", compared).click();
+    await sendDraft();
+    await button("Merge 1 change").click();
+    await confirm("Merge 1 change");
+    await card("Merged").waitFor();
+    await button("Done").click();
+    await button(/Sync/).click();
+    await untilDraft("width", 94);
+    await seesLiveModel(page);
+
+    await showBefore();
+    const old = panel().getByRole("img", { name: /From before the last sync, to look at only$/ });
+    await old.waitFor();
+    await until("the shape from before the merge", isAsBefore);
+    const sends = await button("Send to Onshape").count();
+    await page.keyboard.down("b");
+    await sees("Onshape Main");
+    await until("the wider one of now", async () => (await widthOnScreen(page)) > was + 1);
+    await page.keyboard.up("b");
+    await old.waitFor();
+    // As the other chapters expect it.
+    onshape.editMain("width", `${inMain} mm`);
+    return [check("Nothing to send from it", sends, 0)];
   });
 });
 
