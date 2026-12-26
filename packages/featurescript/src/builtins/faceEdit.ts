@@ -783,6 +783,25 @@ export function fillAndCut(
   return { shape, history };
 }
 
+/** What `history` says of `shapes` now, whatever becomes of the operation it asks. */
+function settled(oc: Oc, history: History, shapes: readonly Shape[]): History {
+  const known = new ShapeSet<{ deleted: boolean; modified: Shape[]; generated: Shape[] }>(oc);
+  for (const shape of shapes)
+    for (const kind of ["FACE", "EDGE", "VERTEX"] as const)
+      for (const part of subShapes(oc, shape, kind))
+        if (!known.has(part))
+          known.set(part, {
+            deleted: history.deleted(part),
+            modified: history.modified(part),
+            generated: history.generated(part),
+          });
+  return {
+    deleted: (shape) => known.get(shape)?.deleted ?? false,
+    modified: (shape) => known.get(shape)?.modified ?? [],
+    generated: (shape) => known.get(shape)?.generated ?? [],
+  };
+}
+
 /**
  * What a built boolean made, tidied the way Parasolid tidies: faces left split on one surface and
  * edges split on one curve are merged, except where the operation's `inputs` were already split
@@ -810,6 +829,8 @@ export function tidied(
   ].filter((shape) => present.has(shape));
   const valid = (shape: Shape) => new oc.BRepCheck_Analyzer(shape, true, false).IsValid();
   let done: { shape: Shape; history: History } | null;
+  // OpenCascade tells of its simplified result from then on, but merging again starts from the raw one.
+  const before = kept.length ? rawHistory : settled(oc, rawHistory, inputs);
   if (kept.length === 0) {
     algorithm.SimplifyResult(true, true, 1e-9);
     done = { shape: algorithm.Shape(), history: historyOf(oc, algorithm) };
@@ -820,7 +841,7 @@ export function tidied(
   const broken = done !== null && !valid(done.shape);
   if (done && valid(raw) && (broken || (!kept.length && redundancies(oc, done.shape).length))) {
     const merged = mergeAcrossStarts(oc, raw, kept);
-    if (merged) done = { shape: merged.shape, history: chainHistory(rawHistory, merged.history) };
+    if (merged) done = { shape: merged.shape, history: chainHistory(before, merged.history) };
     else if (broken) done = null;
   }
   const seated = done && seatSeams(oc, done.shape, inputs);
