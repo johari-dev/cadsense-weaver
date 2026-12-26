@@ -1876,17 +1876,19 @@ chapter("A part from nothing", async () => {
   });
 });
 
-// Last, because it leaves two more features in main than the other chapters expect.
 chapter("A helper works on after its agent", async () => {
   const wish = "Let a helper set #width to 94 mm";
   await step("Open the bracket", () => openBracket("A helper"));
   await step("The change counts for the message that the helper was started for", async (page) => {
     await sendMessage(wish);
-    // The agent's own work is over, and nothing has changed yet.
-    await page
-      .getByText(/^Worked for/)
-      .first()
-      .waitFor();
+    // The agent's own work is over, its helper is not, and nothing has changed yet.
+    const threadId = await currentThread(page);
+    await until("the helper alone at work", async () => {
+      const { runs, subagents } = await ask(page, (client) =>
+        client["orchestration.getThreadProjection"]({ threadId }),
+      );
+      return runs.at(-1)?.status === "completed" && subagents.at(-1)?.status === "running";
+    });
     const before = await sizeInDraft(page, "#width");
     await untilWidth(page, 94);
     await lineUnder(page, wish).getByText("1 change to the model").waitFor();
@@ -1895,6 +1897,7 @@ chapter("A helper works on after its agent", async () => {
   });
 });
 
+// Last, because it leaves two more features in main than the other chapters expect.
 chapter("An agent's hole", async () => {
   await step("Open the bracket", () => openBracket("An agent's hole"));
   await step("A hole dimensioned from the bore passes the check", async (page) => {
