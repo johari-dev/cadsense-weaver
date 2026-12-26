@@ -444,6 +444,8 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         before: { ...notSent, answer: "failed" },
         after: { ...maybeSent, answer: "failed" },
         unreadable: { ...notSent, answer: "unreadable" },
+        refused: { ...notSent, answer: "failed" },
+        tooLargeAfter: { ...maybeSent, answer: "unreadable" },
         landed: ["after"],
       });
     });

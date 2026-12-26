@@ -340,7 +340,7 @@ const make = Effect.gen(function* () {
       const user = decodeUser(text);
       if (Option.isSome(user)) return user.value;
       return yield* unavailable(true, "Onshape's answer about the sign-in is not one we know.", {
-        answer: "unreadable",
+        answer: status < 300 ? "unreadable" : "failed",
       });
     },
     Effect.catchTags({ OnshapeSignedOutError: () => Effect.undefined }),

@@ -119,6 +119,21 @@ const make = Effect.gen(function* () {
     return profile.read(current.session, call);
   };
 
+  /** What was wrong with the answer that ended in this error, or undefined when there was none. */
+  const answerIn = (error: OnshapeError): OnshapeUnavailableError["answer"] => {
+    switch (error._tag) {
+      case "OnshapeUnavailableError":
+        return error.answer;
+      case "OnshapeVersionMismatchError":
+      case "OnshapeTooLargeError":
+        return "unreadable";
+      case "OnshapeBlockedError":
+      case "OnshapeSignedOutError":
+      case "OnshapeWrongAccountError":
+        return "failed";
+    }
+  };
+
   /** Asking who is signed in may have been sent. The call itself was not. */
   const couldNotAsk = {
     OnshapeUnavailableError: ({ answer }: OnshapeUnavailableError) =>
@@ -187,8 +202,7 @@ const make = Effect.gen(function* () {
       );
       const stillSignedIn = yield* isStillSignedIn.pipe(
         Effect.catch((error) => {
-          // Any other error is one that Onshape answered with.
-          const answer = error._tag === "OnshapeUnavailableError" ? error.answer : "failed";
+          const answer = answerIn(error);
           const reason = "Onshape did not say who is signed in after this call.";
           return unavailable(true, reason, answer && { answer });
         }),
