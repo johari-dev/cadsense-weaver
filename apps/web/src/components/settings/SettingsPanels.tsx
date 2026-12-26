@@ -175,7 +175,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Project order`]
       : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
-      ? [gt`Auto-settle inactive threads`]
+      ? [gt`Mark inactive threads as done`]
       : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
@@ -395,7 +395,7 @@ function AutoSettleDaysInput({
           setField(cancelAutoSettleDaysField(field));
         }
       }}
-      aria-label={gt`Days of inactivity before auto-settle`}
+      aria-label={gt`Days of inactivity before marking as done`}
     />
   );
 }
@@ -1558,17 +1558,17 @@ export function ThreadsSettingsPanel() {
       </SettingsSection>
 
       {hasServerTargets ? (
-        <SettingsSection id="auto-settle" title={gt`Auto-settle`}>
+        <SettingsSection id="auto-settle" title={gt`Mark as done automatically`}>
           <SettingsRow
             serverScoped
             settingKeys={["sidebarAutoSettleAfterDays"]}
             {...setting("auto-settle-inactive-threads")}
-            description={gt`Sidebar threads with no activity for this long settle automatically.`}
+            description={gt`Move threads to Done after a period of inactivity.`}
             resetAction={
               settings.sidebarAutoSettleAfterDays !==
               DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset auto-settle to default`}
+                  ariaLabel={gt`Reset when threads are marked as done`}
                   onClick={() =>
                     updateSettings({
                       sidebarAutoSettleAfterDays:
@@ -1587,7 +1587,7 @@ export function ThreadsSettingsPanel() {
                     sidebarAutoSettleAfterDays: checked ? AUTO_SETTLE_DEFAULT_DAYS : null,
                   })
                 }
-                aria-label={gt`Auto-settle inactive threads`}
+                aria-label={gt`Mark inactive threads as done`}
               />
             }
           />
@@ -1596,7 +1596,7 @@ export function ThreadsSettingsPanel() {
               serverScoped
               settingKeys={["sidebarAutoSettleAfterDays"]}
               title={setting("days-before-auto-settle").title}
-              description={gt`Any new activity un-settles a thread automatically.`}
+              description={gt`New activity reopens the thread automatically.`}
               control={
                 <AutoSettleDaysInput
                   value={settings.sidebarAutoSettleAfterDays}

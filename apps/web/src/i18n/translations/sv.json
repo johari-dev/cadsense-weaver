@@ -589,7 +589,6 @@
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "a70213a92747bc79": [["count"], " arbetar"],
-  "5cd31e4a180d5252": [["count"], " klara"],
   "b68af0dcf56ec1c2": [["count"], " misslyckades"],
   "6b5f4968cdc321b8": [["count"], " stoppade"],
   "b0ae5317e8dcfc58": [["count"], " inaktiva"],
@@ -610,6 +609,9 @@
   ],
   "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
+  "72e8fc8d28dc80c7": [
+    ["count", "plural", { "one": [["count"], " slutförd"], "other": [["count"], " slutförda"] }]
+  ],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
     [
@@ -2054,11 +2056,11 @@
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
   "98fc8937fe327596": "Trådens titel får inte vara tom",
   "44d341907571bd4f": "Det gick inte att byta namn på tråden",
-  "19180f7cff28da58": "Det gick inte att markera tråden som klar",
-  "a2443e01cb5501bc": "Det gick inte att markera tråden som ej klar",
+  "69266e9183f4d2f7": "Det gick inte att markera tråden som klar",
+  "677900cad1e0a864": "Det gick inte att öppna tråden igen",
   "aaaf9d1c347e7d96": "Det gick inte att fästa tråden",
   "00659cc1f70ba570": "Det gick inte att lossa tråden",
-  "4155b76a259950e4": ["Markera som klar (", ["count"], ")"],
+  "f91b71475752b228": ["Markera som klar (", ["count"], ")"],
   "bc5ec5a92e253965": "Anpassat…",
   "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
@@ -2076,7 +2078,6 @@
   "2f1902bea5d4da3c": "Det gick inte att ta bort trådarna",
   "d83ad0e030e11756": "Projektet skapades",
   "34a59f5a86403a52": "Kunde inte göra om tråden till ett projekt",
-  "47ceb9578c6420dc": "Det gick inte att uppdatera automatisk markering som klar",
   "d496164500ab1b6d": "Sökvägen är inte tillgänglig",
   "aed3c03f29d8a756": "Den här tråden har ingen sökväg till arbetsytan att kopiera.",
   "4bc62b1c19ddcfc8": ["Arkivera tråden ”", ["title"], "”?"],
@@ -2107,7 +2108,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Visa mindre",
-  "663f4b255cfd45d7": "Klara",
+  "05898f3af596d5b5": "Klara",
   "3fa8f2db539948b2": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
@@ -2155,15 +2156,15 @@
   "4764ea56fa675e1b": "Sök i tråden",
   "b57c98da94af259e": "Lossa tråd",
   "2d8ddf92810b7fc5": "Fäst tråd",
-  "f3d6329e49155a25": "Markera tråden som ej klar",
-  "62430a10261a50af": "Markera tråden som klar",
+  "d35dab2fc09121a6": "Öppna tråden igen",
+  "d7aa46775702ba07": "Markera som klar",
   "8b6b79702f5776bd": "Byt namn på tråd",
+  "83a1044494ba4d0c": "Markera som klar automatiskt",
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
   "9d28d58651b90271": "Markera som oläst",
   "37217296b2d03faf": "Flytta till projekt…",
   "be9c6f9e4e9bd781": "Gör om till projekt",
-  "662e3aee2fab6995": "Beteende för automatisk markering som klar",
   "b342eb56e62beedd": "Följ inställningarna",
   "8f769eaef1b7d7e8": "Aldrig",
   "53f81ff92ff07943": "Tråd-ID",
@@ -2218,14 +2219,13 @@
   "3a703b6967707a9a": "Okänt skrivfel i IndexedDB",
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
-  "fc37d0dc21caa8aa": [
-    "Markerade ",
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " tråd som klar"],
-        "other": [["count"], " trådar som klara"]
+        "one": ["Markerade ", ["count"], " tråd som klar"],
+        "other": ["Markerade ", ["count"], " trådar som klara"]
       }
     ]
   ],
@@ -2262,14 +2262,13 @@
       }
     ]
   ],
-  "0571a101175a0207": [
-    "Ångrade markering som klar för ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
+        "one": ["Öppnade ", ["count"], " tråd igen"],
+        "other": ["Öppnade ", ["count"], " trådar igen"]
       }
     ]
   ],
@@ -2339,11 +2338,12 @@
   "98fbae839ccbf26f": ["Kunde inte spara på ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Det gick inte att spara. Försök att återansluta och spara igen.",
   "5ddd22b70b76ed3e": "Öppna i sidopanelen",
+  "e30f66e5361ba944": "Det gick inte att ändra när tråden markeras som klar",
   "73a5d7d37a9886ae": "Trådåtgärder är inte tillgängliga",
   "26510fdbb3f18bcb": "Den här tråden har inte lästs in än.",
   "bc7f37aa902e403d": "Kan inte arkivera medan leverantören är aktiv.",
-  "00fd39155f15d018": "Den här miljöns server stöder inte markering som klar än. Uppdatera servern för att använda Markera som klar.",
-  "c773f8ffc9995bd7": "Den här miljöns server stöder inte att stänga av automatisk markering som klar per tråd än. Uppdatera servern för att använda det.",
+  "d79e79e0661180fa": "Uppdatera miljöns server för att markera trådar som klara.",
+  "c978b28664d0ec94": "Uppdatera miljöns server för att hindra att enskilda trådar markeras som klara automatiskt.",
   "9ade536105186bfc": "Den här miljöns server stöder inte fästning än. Uppdatera servern för att använda Fäst.",
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
@@ -2352,7 +2352,6 @@
   "e7948a6f2bea1555": "Det gick inte att ångra arkiveringen",
   "397b79de870fa784": "Fäste 1 tråd",
   "f61766fb193b1c87": "Det gick inte att ångra lossningen",
-  "94a54b6af4ff09a7": "Det gick inte att ångra markeringen som klar",
   "d87195520fdeccd9": "Ta bort tråden ”den här tråden”?",
   "73ea724d46b688d0": "Sidofältet visas",
   "1ed74c01ee24f8c4": "Sidofältet är dolt",
@@ -3529,7 +3528,7 @@
   "560be3ec0622a04c": "körs",
   "f854bef94bef8739": "misslyckad",
   "5eec9a47686ed263": "stoppad",
-  "db9a5b6f1dab6330": "klar",
+  "89248dd980ed1179": "slutförd",
   "65bbf3b7249632b8": "inte startad",
   "cf150e6c044e17b2": ["Öppna chatten ", ["title"]],
   "008cfd4cecc13fd4": ["Stoppa arbetsflödet ", ["label"]],
@@ -3554,7 +3553,7 @@
   "9d5919ee08628e3e": "Körs",
   "e5a415ec6e6134ad": "I kö",
   "f138564b2bda6c10": "Väntar",
-  "3016661cafa0b0f7": "Klar",
+  "368847897cf93ad9": "Slutförd",
   "af202eef507795c9": "Misslyckad",
   "360765e3facc6595": "Stoppad",
   "3b533ffe8f8e843e": "Återställd",
@@ -3596,6 +3595,7 @@
   ],
   "3237699bd13dd4bb": "Stoppa subagent",
   "075398ac562d74b0": "Koppla från agentsession",
+  "5525775069143368": ["Klar ", ["time"]],
   "97979066245a093e": ["Visa ", ["count"], " till"],
   "98221e86b713e652": "Kontrollerar…",
   "82bae19370780d87": "Kontrollera igen",
@@ -4090,10 +4090,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Det gick inte att stoppa bakgrundsarbetet.",
   "7675677d0e0f3d4d": "Den här tråden är inte längre tillgänglig",
-  "623ede11df14bf5a": ["Klar ", ["time"]],
-  "8a93e58d6891b837": "Klar",
-  "6f1c7414253a4eeb": "Markerar som ej klar...",
-  "728c07da35340d07": "Markera som ej klar",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
   "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -5557,8 +5553,8 @@
   "de02a440be900529": "Trådar du arkiverar finns kvar här och kan återställas när som helst.",
   "478049513e5dde48": "Arkivera en tråd",
   "f0e943bdf993c7da": "Från dess meny i sidofältet.",
-  "96e36e0333af5535": "Klara trådar",
-  "ce399c8daf2eb57c": "Rensad från Klara.",
+  "7a6241b51f194812": "Trådar markerade som klara",
+  "3fcf439a111b5dc5": "Rensad från Klara.",
   "5792186af998d39a": [
     "Arkiverad ",
     {
@@ -6009,7 +6005,7 @@
   "b81f5fc9003057ee": "Tråd: föregående omgång",
   "173fd40dfa216f55": "Tråd: nästa omgång",
   "30d79ff11cedf981": "Tråd: Växla mellan läst och oläst",
-  "f3d8f81de0f3f663": "Tråd: markera som klar",
+  "eeab7f6eb538f0b6": "Tråd: markera som klar",
   "81af34b9e2bb4ed7": "Tråd: fäst",
   "8298dd9ebe225f36": "Tråd: generera om titel",
   "e1fd2948276c18e3": "Tråd: ångra",
@@ -6779,7 +6775,7 @@
   "3ac964c639e5b2de": "Tidsformat",
   "6a994710fa6038b8": "Aviseringar i appen",
   "c1ad7ceaf68ebad5": "Projektordning",
-  "2cbe9321e5d8acd4": "Markera inaktiva trådar som klara automatiskt",
+  "1b097c415dcc1676": "Markera inaktiva trådar som klara",
   "0b9bf3c26e587da8": "Återuppta efter användningsgränser",
   "ce4c1599719b5fd0": "Radbrytning",
   "5b0e2687bc15a535": "Sidofältets trådrader",
@@ -6808,7 +6804,7 @@
   "80689a0dc7d82e6c": "Instruktioner för trådtitlar",
   "3536e53c8aeccfaa": "Återställa standardinställningarna?",
   "921adb918d97c345": ["Följande återställs: ", ["settings"], "."],
-  "6fe6f36c8f891637": "Dagar av inaktivitet innan automatisk markering som klar",
+  "eb48cc23b2b5fdb5": "Antal inaktiva dagar innan tråden markeras som klar",
   "6274c9c302ffafc6": "Sidofält",
   "2d56fec612cd7754": "Återställ projektordning till standard",
   "3ab816eed991790d": "Bekräftelser",
@@ -6884,10 +6880,9 @@
   "45d2bd7dfbb9f73a": "Återställ baskatalog för nya projekt till standard",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
-  "c3f360650bc87130": "Markera som klar automatiskt",
-  "b15891e39aabdcdc": "Trådar i sidofältet utan aktivitet så här länge markeras automatiskt som klara.",
-  "f04a742044ab187f": "Återställ markera som klar automatiskt till standard",
-  "35529621835469c0": "All ny aktivitet markerar automatiskt en tråd som ej klar.",
+  "b41a41bbdc9f5fd4": "Flytta trådar till Klara efter en tids inaktivitet.",
+  "8556b5acc765fa6a": "Återställ när trådar markeras som klara",
+  "30391f4aa9b845ca": "Ny aktivitet öppnar tråden igen automatiskt.",
   "2817cd8f9d90912d": "Textgenerering",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Återställ modell för textgenerering till standard",
@@ -6987,7 +6982,7 @@
   "6d49999f19231b80": "Återställ",
   "5a0b65cefe9ba43f": "Layout · dra objekt för att flytta dem",
   "7a867ef413c4517b": "Mellanrum",
-  "0f7bd4a3bc5eb8e5": "En tråds status, till exempel Arbetar eller Klar, visas i stället för tiden. Om tiden är dold stannar statusen i slutet av översta raden.",
+  "4dd0d2067a4b0d5f": "En tråds status, till exempel Arbetar eller Slutförd, visas i stället för tiden. Om tiden är dold stannar statusen i slutet av översta raden.",
   "53943fffe1a49f5a": "Släpp ett objekt här för att dölja det.",
   "a6fdb122dbfc803d": "mellanrum",
   "fa7abddc6635a0c7": "Förhandsvisning",
@@ -7409,7 +7404,7 @@
   "ade891d044b9530c": "Till i morgon",
   "7737f15cc36390b8": ", behöver dig",
   "47b0ec14afc8d78e": ", misslyckades",
-  "d65c42826207b5ea": ", klar",
+  "c4a0680c17b8bb3d": ", slutförd",
   "ed6d7d499e49f776": ", arbetar",
   "689aaab6a2ebc383": ["Ny tråd (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Senaste sökningar",
@@ -7436,7 +7431,10 @@
   "853f8ef3cf7eddc8": "Indata",
   "4e2cda7e59c8b279": "Begränsad",
   "f2c2d92538d121a6": "Misslyckades",
+  "6161042f53498ea0": "Slutförd",
   "3289313a9cc92802": "Klar",
+  "0757781b553d5bb3": "Öppnar igen...",
+  "9f25feb90583ab95": "Öppna igen",
   "915c92ecde05b381": "Väntar",
   "5d951bbad16901a1": "Fäst",
   "c44f94c59e5d5430": [
@@ -7458,20 +7456,19 @@
       "v": "v"
     }
   ],
-  "8e800a9dfe7f9487": "Markera som klar",
-  "dd46b84dfd8849bd": "Markera som ej klar",
+  "c237763b1075b047": "Markera som klar",
+  "182049c015041be2": "Öppna igen",
   "f8fec76a8dea38d4": "Ej skickat utkast",
   "b0b811c800c8af57": "Lossa tråd",
   "4fca00950ff1db87": "Genererar om titeln",
-  "467c8192b9726ba6": "Markera tråden som ej klar",
-  "9e8470dfcf1004d6": "Markera tråden som klar",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Öppna tråden igen",
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
         "=1": "Klar,",
-        "other": ["Klara ", ["count"], ","]
+        "other": ["Klara (", ["count"], "),"]
       }
     ]
   ],
@@ -7611,14 +7608,14 @@
   "0a764ad416af5d9f": "Mappsökväg kopierad",
   "8b7fe7c0b46f87af": "Kunde inte kopiera mappsökväg",
   "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
-  "f80e32a081fb3147": "Markera som ej klar",
   "232e5d23fb153493": "Arkivera",
   "f9849d33b5718e2e": "Lossa",
   "3929694003d683ca": "Ta bort…",
   "fcdec2506ba52c87": "Organisera",
   "73d28359cd450c43": "Byt namn…",
   "1d0c0c1419decff5": "Fäst",
-  "aefb74928bd5de6a": "Markera som klar",
+  "fbcbdce878f85753": "Öppna igen",
+  "fdf35f8601d2ebe2": "Markera som klar",
   "00965e5fc25107db": ["Avbryt (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Flytta upp",
   "020d18c320e5dd3f": "Flytta ned",
