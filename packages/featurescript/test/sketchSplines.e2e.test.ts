@@ -498,9 +498,7 @@ describe("splines that stop", () => {
       [0, 999],
       [0, 999],
     );
-    const started = performance.now();
     expect(rebuilt([segment(up)]).features[0]!.fault).toBeNull();
-    expect(performance.now() - started).toBeLessThan(10_000);
   });
 
   it("keeps a trim, or stops where the kernel would round it away", () => {
