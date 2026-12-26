@@ -34,9 +34,6 @@ const plain = circle("ring", [0, 0], 5);
 
 describe("sketch elements that can't be drawn here", () => {
   it.each([
-    ["a spline through points", curve("BTCurveGeometryInterpolatedSpline-116")],
-    ["a spline", curve("BTCurveGeometrySpline-118")],
-    ["a Bézier curve", curve("BTCurveGeometryControlPointSpline-2197")],
     ["a conic", curve("BTCurveGeometryConic-2284")],
     ["part of an ellipse", curve("BTCurveGeometryEllipse-1189")],
     [
@@ -84,6 +81,11 @@ describe("sketch elements that can't be drawn here", () => {
         { ...plain, btType: "BTMSketchCurv-4", entityId: "odd", geometry: ellipse },
         /element of type "BTMSketchCurv-4"/,
         { ...plain, entityId: "odd", geometry: ellipse },
+      ],
+      [
+        { ...line("odd", [10, 0], [20, 0]), btType: "BTCurveGeometryConic-2284" },
+        /element of type "BTCurveGeometryConic-2284"/,
+        line("odd", [10, 0], [20, 0]),
       ],
       [other("BTMtoString-158"), /element of type "BTMtoString-158"/, { ...point, x: 0, y: 0.01 }],
       [

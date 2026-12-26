@@ -20,6 +20,7 @@ import {
   OnshapeFeatureId,
   type ProjectId,
   ThreadId,
+  type DesktopBridge,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
@@ -588,6 +589,18 @@ chapter("A part before the first message", async () => {
     await row().waitFor({ state: "detached" });
     return [check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1)];
   });
+  await step("Another CAD opens in a new thread, and this one keeps its part", async (page) => {
+    await button("Open another CAD in a new thread").click();
+    const link = panel().getByLabel("Onshape link");
+    await until("the cursor in the link field", () =>
+      link.evaluate((field) => field === document.activeElement),
+    );
+    const isNew = await isDraft(page);
+    await page.goBack();
+    await button("14 features").waitFor();
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+    return [check("The field was in a new thread", isNew, true)];
+  });
 });
 
 chapter("Two threads", async () => {
@@ -899,6 +912,51 @@ chapter("Signed out midway", async () => {
       .first()
       .click();
     await card("Ready to merge").waitFor();
+  });
+  await step("Discard", async () => {
+    await button("Discard").click();
+    await confirm("Delete branch");
+    await button("Send to Onshape").waitFor();
+    return [check("Branches", onshape.fake.branches().length, 0)];
+  });
+});
+
+chapter("Another Onshape account", async () => {
+  await step("Open the bracket", () => openBracket("Another account"));
+  await step("Bob signs in, and may not send what Ada opened", async (page) => {
+    await draftSize("width", "90 mm");
+    await page.evaluate(() =>
+      (window as Window & { desktopBridge?: DesktopBridge }).desktopBridge?.signOutOfOnshape(),
+    );
+    onshape.sitDown("bob");
+    const asks = panel().getByRole("button", { name: "Sign in to Onshape" });
+    await asks.first().click();
+    await asks.first().waitFor({ state: "detached" });
+    await sendDraft();
+    await sees("This Part Studio was opened with another Onshape account.");
+    await sees("Signed in as bob");
+    return [
+      check("Branches", onshape.fake.branches().length, 0),
+      check("Tries that can only fail", await button("Try again").count(), 0),
+    ];
+  });
+  await step("Switch account leads back to Ada, and sending goes on", async (page) => {
+    onshape.sitDown("ada");
+    await button("Switch account").first().click();
+    // While nobody is signed in, trying again would be refused too.
+    await until("Ada to be signed in", async () => {
+      const session = await ask(page, (client) =>
+        client["cad.subscribeSession"]({}).pipe(Stream.runHead),
+      );
+      const user = Option.getOrThrow(session);
+      return user._tag === "signed-in" && user.name === "ada";
+    });
+    check("Nothing was sent by itself", onshape.fake.branches().length, 0);
+    await button(/^(Send to Onshape|Try again)$/)
+      .first()
+      .click();
+    await card("Ready to merge").waitFor();
+    return [check("Branches", onshape.fake.branches().length, 1)];
   });
   await step("Discard", async () => {
     await button("Discard").click();

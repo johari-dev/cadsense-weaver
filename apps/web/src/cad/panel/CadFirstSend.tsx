@@ -12,6 +12,7 @@ import { cadFailureText } from "./cadErrorText";
 import { CadLinkField } from "./CadLinkField";
 import type { InUse } from "./followAgent";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
+import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { cadPanelSlots } from "./slots";
 import { useCadActions } from "./useCadActions";
@@ -200,6 +201,7 @@ export function CadFirstSend(props: {
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
         <OpenOnshapeButton error={failed?.error} />
+        <OtherAccount actions={actions} error={failed?.error} />
         {signIn === null || session?._tag !== "signed-in" || failed !== null ? null : (
           <Button size="xs" variant="outline" onClick={signIn}>
             <T>Open Onshape</T>
