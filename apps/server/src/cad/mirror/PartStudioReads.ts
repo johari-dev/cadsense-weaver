@@ -23,7 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type * as OnshapeBridge from "../OnshapeBridge.ts";
+import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { hasAllExpressions } from "../batch/tables.ts";
 import { readBytes, readGeometry } from "../readGeometry.ts";
 
@@ -154,7 +154,7 @@ export const make = (
     // Missing, private and malformed ids all mean the link does not lead to a Part Studio we can open.
     if (response.status >= 400 && response.status < 500)
       return yield* new CadRequestError({ reason: "not-a-part-studio" });
-    return yield* new OnshapeUnavailableError({ maybeSent: true });
+    return yield* OnshapeBridge.unusableAnswer(response.status);
   });
   type Query = Readonly<Record<string, string>>;
   type Accept = "model/gltf-binary" | "application/json";
@@ -169,7 +169,9 @@ export const make = (
   const get = (path: string, query?: Query) => answered(getCall(path, query));
   const unexpected = (cause: Schema.SchemaError) =>
     Effect.logError("Onshape sent a response we do not understand.", { cause }).pipe(
-      Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
+      Effect.andThen(
+        Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
+      ),
     );
 
   const microversion = get(`/documents/${workspace}/currentmicroversion`).pipe(
@@ -185,8 +187,7 @@ export const make = (
       }),
     );
     // Only a tab that is gone says something about the table. Any other refusal may pass.
-    if (status !== 200 && status !== 404)
-      return yield* new OnshapeUnavailableError({ maybeSent: true });
+    if (status !== 200 && status !== 404) return yield* OnshapeBridge.unusableAnswer(status);
     const tables = status === 200 ? decodeOwnTable(body) : Option.none();
     if (Option.isSome(tables)) return { elementId, variables: tables.value[0].variables };
     yield* Effect.logWarning("A Variable Studio cannot be changed from here.", { status });
@@ -286,7 +287,7 @@ export const make = (
       /** Null when Onshape does not say. */
       tabVersion: Option.getOrNull(decodeTabVersion(element.microversionId)),
       nameOf: (id: OnshapeElementId) =>
-        textOf(elements.find((candidate) => candidate.id === id)?.name) ?? "Variable Studio",
+        textOf(elements.find((candidate) => candidate.id === id)?.name),
     };
   });
 

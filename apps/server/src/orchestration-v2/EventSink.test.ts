@@ -124,8 +124,6 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
       deletedAt: null,
       settledOverride: null,
       settledAt: null,
-      snoozedUntil: null,
-      snoozedAt: null,
       lastVisitedAt: null,
     };
     yield* sink.write({
@@ -251,8 +249,6 @@ it.effect("keeps usage reported after a turn settled over the run's older snapsh
             deletedAt: null,
             settledOverride: null,
             settledAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
             lastVisitedAt: null,
           },
         },
@@ -501,8 +497,6 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
       deletedAt: null,
       settledOverride: null,
       settledAt: null,
-      snoozedUntil: null,
-      snoozedAt: null,
       lastVisitedAt: null,
     };
     yield* sink.write({

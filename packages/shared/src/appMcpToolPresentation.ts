@@ -148,6 +148,7 @@ const APP_MCP_TOOL_DEFINITIONS = {
   cad_read_robot: tool(["Read", "Reading", "Read", "the robot"], "cad"),
   cad_view_robot: tool(["Look at", "Looking at", "Looked at", "the robot"], "cad"),
   cad_check_drive: tool(["Check", "Checking", "Checked", "a drive path"], "cad"),
+  cad_read_mates: tool(["Read", "Reading", "Read", "the mates"], "cad"),
   cad_read_drive: tool(["Read", "Reading", "Read", "the drive study"], "cad"),
   cad_propose_drive: tool(["Propose", "Proposing", "Proposed", "a drive study"], "cad"),
   cad_place: tool(["Place", "Placing", "Placed", "parts on the robot"], "cad"),

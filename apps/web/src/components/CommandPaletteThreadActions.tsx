@@ -3,7 +3,6 @@ import {
   ArchiveIcon,
   CheckIcon,
   CircleCheckIcon,
-  ClockIcon,
   CopyIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -32,7 +31,6 @@ import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadAction
 const ICONS: Record<string, LucideIcon> = {
   archive: ArchiveIcon,
   "circle-check": CircleCheckIcon,
-  clock: ClockIcon,
   copy: CopyIcon,
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,
@@ -59,7 +57,7 @@ const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> =
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
 };
 
-/** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
+/** The open thread's menu actions (settle, pin, archive...) as palette rows. */
 export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;

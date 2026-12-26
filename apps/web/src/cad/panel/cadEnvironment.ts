@@ -29,7 +29,7 @@ const rereadOnNewRevision = {
 };
 
 /**
- * The CAD calls a client makes. Only `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
+ * The CAD calls a client makes. Only `readLink`, `openLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
  * `discard`, `openAssembly` and `syncAssembly` reach Onshape.
  */
 export const cadEnvironment = {
@@ -50,6 +50,16 @@ export const cadEnvironment = {
         (result) => AsyncResult.getOrElse(result, () => null)?.revision ?? null,
       ),
   }),
+  /** What a pasted link leads to. Changes nothing. */
+  readLink: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:read-link",
+    tag: CAD_WS_METHODS.readLink,
+  }),
+  /** Opens it in a thread that need not exist yet, and gives the project of its document. */
+  openLink: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:open-link",
+    tag: CAD_WS_METHODS.openLink,
+  }),
   openAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:open-assembly",
     tag: CAD_WS_METHODS.openAssembly,
@@ -57,6 +67,10 @@ export const cadEnvironment = {
   syncAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:sync-assembly",
     tag: CAD_WS_METHODS.syncAssembly,
+  }),
+  cancelAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:cancel-assembly",
+    tag: CAD_WS_METHODS.cancelAssembly,
   }),
   /** Only for whoever shows the robot: the server draws the placed parts for as long as somebody listens. */
   placing: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {

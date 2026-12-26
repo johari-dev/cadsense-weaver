@@ -282,7 +282,14 @@ it.each([
 
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
-    await expect.element(label).toHaveTextContent("Local onlyNot checked by Onshape");
+    await expect.element(label).toHaveTextContent("Local only");
+    await expect
+      .element(label.getByRole("img", { name: "Local only. Not checked by Onshape" }))
+      .toBeVisible();
+    const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
+    expect(row.element().getBoundingClientRect().bottom).toBeLessThan(
+      canvas.getBoundingClientRect().bottom,
+    );
     const features = button("5 features");
     const changes = button("3 changes");
     await expect.element(features).toHaveTextContent("5");
@@ -304,8 +311,10 @@ it.each([
 
     await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
     await expect.element(label).toMatchTextContent(/3 features not shown/);
+    await expect.element(app.panel).toMatchTextContent(/Weaver cannot build “Bolt holes” on this/);
+    await expect.element(app.panel).not.toMatchTextContent(/ParameterReference/);
     await expect
-      .element(page.getByText(/^This computer cannot build a tapped hole yet\./))
+      .element(page.getByText(/^Weaver cannot build “Bolt holes” on this computer yet\./))
       .toMatchTextContent(/not shown: Hole 4\. Onshape may still build what is missing here\.$/);
     await shoot("stopped");
 
@@ -313,7 +322,7 @@ it.each([
     await expect.poll(app.model, SLOW).toBe("batch");
     await expect.element(label).toHaveTextContent("Onshape · Temporary branch");
     // Onshape built all of it, so what this computer cannot show is no news here.
-    await expect.element(page.getByText(/^This computer cannot build/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^Weaver cannot build/)).not.toBeInTheDocument();
     await expectPicture(main, "synced");
     await expectPicture(now, "local");
     await expectPicture(branch, "batch");
@@ -387,6 +396,19 @@ const NEWS: ReadonlyArray<{
     name: "older-without-shape",
     result: rebuiltHere(2, null, { modelId: null }),
     says: "Building the shape with your changes",
+    labelled: "Onshape MainWithout your changes",
+    hasNow: false,
+  },
+  {
+    name: "no-way-to-build-nor-trusted",
+    result: rebuiltHere(3, "bolts", {
+      modelId: null,
+      stop: {
+        ...rebuiltHere(3, "bolts").stop!,
+        noShapeWhy: "This computer does not rebuild the original part as Onshape does.",
+      },
+    }),
+    says: "Weaver cannot build “Bolt holes” on this computer yet. This computer does not rebuild the original part as Onshape does. So you see the part as it is in Onshape, without your changes. Onshape may still build what is missing here.",
     labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
@@ -1009,7 +1031,9 @@ it.each([
     await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
     const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
     await expect.element(shown).toHaveTextContent("Gears · Local only3 features not shown");
-    await expect.element(comparison).toMatchTextContent(/cannot build a tapped hole yet/);
+    await expect
+      .element(comparison)
+      .toMatchTextContent(/Weaver cannot build “Bolt holes” on this computer yet/);
     await expect.element(gears).toHaveAttribute("aria-pressed", "true");
     await expect.element(now).toHaveAttribute("aria-pressed", "false");
     // Looking is all there is to do on it: no editing, and no Send that seems to include it.
@@ -1399,8 +1423,14 @@ it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (w
   });
   await app.panel.screenshot({ path: `__screenshots__/cad-panel/milestone-section-${width}.png` });
   // There is no editing layer here, which listens for Escape elsewhere.
-  if (width === 380) await userEvent.keyboard("{Escape}");
-  else await section.click();
+  if (width === 380) {
+    const measure = toolbar.getByRole("button", { name: "Measure" });
+    await measure.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(measure).toHaveAttribute("aria-pressed", "false");
+    await expect.element(bar).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  } else await section.click();
   await expect.element(bar).not.toBeInTheDocument();
 });
 
@@ -1631,7 +1661,10 @@ it("P1 asks for an open milestone again after a sync at the same version", async
       milestoneShapes: { "milestone-2": shapeOf(2) },
     }),
   );
-  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
+  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local only");
+  await expect
+    .element(shown.getByRole("img", { name: "Gears · Local only. Not checked by Onshape" }))
+    .toBeVisible();
   await expect.poll(app.model, SLOW).toBe("milestone");
   expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-2"]);
 
@@ -1675,7 +1708,11 @@ it("P2 P3 says what is on screen for as long as it is, and not what comes next",
 
 it("keeps the shape and the request about it when the last change is taken back", async () => {
   const before = { ...draft, revision: 61 };
-  await using app = await openPanel({ draft: before, ...rebuilt(rebuiltHere(61)) });
+  // A thread of its own, as the app keeps how the user last looked at the part of a thread.
+  await using app = await openPanel(
+    { draft: before, ...rebuilt(rebuiltHere(61)) },
+    { on: threadWithHistory("thread-circled", 1) },
+  );
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
   await button("Circle an area to ask about").click();
@@ -1683,10 +1720,12 @@ it("keeps the shape and the request about it when the last change is taken back"
     .element()
     .querySelector("canvas")!
     .getBoundingClientRect();
-  const middle = { x: x + width / 2, y: y + height * 0.4 };
-  await drawAround(middle, { x: middle.x + 40, y: middle.y + 40 });
+  // On the side. The circled face turns blue, and the shape is told by its color on top.
+  const side = { x: x + width * 0.28, y: y + height * 0.52 };
+  await drawAround(side, { x: side.x + 40, y: side.y + 40 });
   const request = page.getByRole("textbox", { name: "Request" });
   await expect.element(request).toHaveFocus();
+  await expect.element(page.getByText("Faces: 1, edges: 0")).toBeVisible();
   await userEvent.keyboard("Too bulky");
   await act(() => app.cad.set({ draft: draftOf([], 62), ...rebuilt(rebuiltHere(62)) }));
   // Time for the panel to go to another shape, if it were to.
@@ -1864,7 +1903,10 @@ it("P11 does not call an older shape as last synced, whatever is chosen next", a
   });
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
-  await expect.element(label).toHaveTextContent("Onshape MainAs last synced");
+  await expect.element(label).toHaveTextContent("Onshape Main");
+  await expect
+    .element(label.getByRole("img", { name: "Onshape Main. As last synced" }))
+    .toBeVisible();
   let answer = () => {};
   app.waiting.of = ["synced", "milestone"];
   app.waiting.for = new Promise((resolve) => (answer = resolve));
@@ -1888,7 +1930,10 @@ it("never puts a milestone's shape beside what is known of another rebuild of it
   const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
-  await expect.element(shown).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
+  await expect.element(shown).toHaveTextContent("Gears · Local only");
+  await expect
+    .element(shown.getByRole("img", { name: "Gears · Local only. Not checked by Onshape" }))
+    .toBeVisible();
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   // Another window has it built again, and this time that ends early.
@@ -2003,6 +2048,16 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   const changes = page.getByRole("list", { name: "Changes" });
   await expect.element(changes.getByText("Plate of theirs")).toBeVisible();
   await expect.element(button("Rename Plate of theirs")).not.toBeInTheDocument();
+  const additions = changes.getByRole("img", { name: "New part" });
+  await vi.waitFor(() => expect(additions.elements()).toHaveLength(2));
+  await expect
+    .element(
+      changes
+        .getByRole("listitem")
+        .filter({ hasText: "Plate of theirs" })
+        .getByRole("img", { name: "New part" }),
+    )
+    .not.toBeInTheDocument();
   const field = changes.getByRole("textbox", { name: "Name of the part" });
 
   // Escape, an empty name and the same name save nothing.
@@ -2031,6 +2086,7 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-part.png" });
   await changes.getByText("Plate of theirs").click();
   await expect.element(button("Rename Spacer")).toBeVisible();
+  await vi.waitFor(() => expect(additions.elements()).toHaveLength(2));
   await expect.element(button("8 changes")).toBeVisible();
   const spacer = { ...lookAt("spacer"), name: "Spacer" };
   const both = [plate, { ...gusset, name: "Tower gusset" }, spacer];

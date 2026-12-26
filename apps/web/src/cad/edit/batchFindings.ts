@@ -36,24 +36,44 @@ export const featuresOnModel = (
     ? applyOperations(baseFeatures, rebuiltBy.plan.operations)
     : baseFeatures;
 
-/** What the last Apply found wrong, by the draft's own feature id. Null when Onshape gave no reason. */
-export const problemsByFeature = (
+/** What Onshape said of a feature that it could not build: at the check of a send, or before that at the sync. */
+type FailedFeature =
+  | { readonly at: "check"; /** Null when Onshape gave none. */ readonly reason: string | null }
+  | { readonly at: "sync" };
+
+/** The features that Onshape could not build as far as anybody knows, by the draft's own ids. */
+export const failedFeatures = (
   batch: CadBatch | null,
-  draft: Pick<CadDraft, "revision">,
-): ReadonlyMap<string, string | null> => {
+  { manifest, operations, revision }: Pick<CadDraft, "manifest" | "operations" | "revision">,
+): ReadonlyMap<string, FailedFeature> => {
+  const failed = new Map<string, FailedFeature>();
+  for (const [featureId, status] of Object.entries(manifest?.featureStatuses ?? {}))
+    if (status === "ERROR") failed.set(featureId, { at: "sync" });
+  // Of one that was changed since, nobody knows.
+  for (const operation of operations)
+    if (operation._tag === "update-feature") failed.delete(operation.feature.featureId);
   // After another edit nobody knows whether the problem is still there.
-  if (batch === null || batch.plan.draftRevision !== draft.revision) return new Map();
+  if (batch === null || batch.plan.draftRevision !== revision) return failed;
   const { state } = batch;
   const problems =
-    state._tag === "failed" && state.failure._tag === "rebuild-failed"
-      ? state.failure.problems
-      : [];
+    state._tag === "ready-to-merge"
+      ? state.problems
+      : state._tag === "failed" && state.failure._tag === "rebuild-failed"
+        ? state.failure.problems
+        : null;
+  if (problems === null) return failed;
   const placeholders = placeholdersOf(batch);
-  return new Map(
-    problems
-      .filter(({ status, brokenBefore }) => status === "ERROR" && !brokenBefore)
-      .map(({ featureId, reason }) => [placeholders.get(featureId) ?? featureId, reason]),
-  );
+  const idOf = ({ featureId }: (typeof problems)[number]) =>
+    placeholders.get(featureId) ?? featureId;
+  // Only this looked at every feature. A send can also fail before that.
+  if (state._tag === "ready-to-merge") {
+    const named = new Set<string>(problems.map(idOf));
+    for (const featureId of failed.keys()) if (!named.has(featureId)) failed.delete(featureId);
+  }
+  for (const problem of problems)
+    if (problem.status === "ERROR")
+      failed.set(idOf(problem), { at: "check", reason: problem.reason });
+  return failed;
 };
 
 type HoleSpot = Pick<CadEditPick, "point"> & {

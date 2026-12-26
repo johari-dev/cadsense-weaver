@@ -47,7 +47,7 @@ const PHASE_STATUS_LABEL = {
   running: msg({ context: "workflow phase status" })`running`,
   failed: msg({ context: "workflow phase status" })`failed`,
   stopped: msg({ context: "workflow phase status" })`stopped`,
-  done: msg({ context: "workflow phase status" })`done`,
+  done: msg({ context: "workflow phase status" })`completed`,
   "not started": msg({ context: "workflow phase status" })`not started`,
 } satisfies Record<ReturnType<typeof phaseStatusLabel>, string | Msg>;
 

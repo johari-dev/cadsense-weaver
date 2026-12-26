@@ -16,7 +16,6 @@ import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
-import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { resolveThreadListStatus } from "./threadStatus.ts";
 import {
   childThreadInputsTitle,
@@ -429,48 +428,21 @@ describe("v2 thread shell lists", () => {
     // No question to answer, so the list says it needs you rather than asking for input.
     expect(resolveThreadListStatus(login)).toBe("action");
 
-    // A snoozed wait stays snoozed after an unrelated run ends; only a fresh mark wakes it,
-    // even behind an older open question.
-    const now = "2026-12-07T12:00:00.000Z";
-    const snoozed = (marks: ReadonlyArray<string>, questionAt?: string) => ({
-      ...presentThreadShell(environmentId, {
-        ...v2ThreadShell,
-        status: "completed",
-        latestRunId: RunId.make("build-run"),
-        latestRunCompletedAt: DateTime.makeUnsafe("2026-12-07T11:30:00.000Z"),
-        updatedAt: DateTime.makeUnsafe(now),
-        pendingRuntimeRequest:
-          questionAt === undefined
-            ? null
-            : {
-                kind: "user_input" as const,
-                id: RuntimeRequestId.make("question"),
-                blocking: false,
-                createdAt: DateTime.makeUnsafe(questionAt),
-              },
-        pendingBackgroundTasks: marks.map((needsUserActionAt, index) => ({
-          taskId: `login-${index}`,
-          kind: "command" as const,
-          awaited: true as const,
-          needsUserAction: true as const,
-          needsUserActionAt,
-        })),
-      }),
-      snoozedAt: "2026-12-07T11:00:00.000Z",
-      snoozedUntil: "2026-12-07T13:00:00.000Z",
-    });
     // An open question still reads as input while the wait runs.
-    expect(
-      resolveThreadListStatus(snoozed(["2026-12-07T10:00:00.000Z"], "2026-12-07T10:30:00.000Z")),
-    ).toBe("input");
-    expect(canSnooze(snoozed(["2026-12-07T10:00:00.000Z"]), { now })).toBe(true);
-    expect(effectiveSnoozed(snoozed(["2026-12-07T10:00:00.000Z"]), { now })).toBe(true);
-    expect(
-      effectiveSnoozed(snoozed(["2026-12-07T10:00:00.000Z", "2026-12-07T11:45:00.000Z"]), { now }),
-    ).toBe(false);
-    expect(
-      effectiveSnoozed(snoozed(["2026-12-07T11:45:00.000Z"], "2026-12-07T10:00:00.000Z"), { now }),
-    ).toBe(false);
+    const question = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      status: "completed",
+      pendingRuntimeRequest: {
+        kind: "user_input",
+        id: RuntimeRequestId.make("question"),
+        blocking: false,
+        createdAt: v2Now,
+      },
+      pendingBackgroundTasks: [
+        { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+      ],
+    });
+    expect(resolveThreadListStatus(question)).toBe("input");
   });
 
   it("shows a parent as waiting on the user while a hidden child waits on the user to act", () => {

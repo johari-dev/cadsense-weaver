@@ -17,6 +17,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { add } from "../viewer/cadCamera";
 import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
+import { panelStepOf } from "../panelKeys";
 import { type Direction, DIRECTIONS, millimetersIn, type MovePart } from "./movePart";
 
 const EACH = [0, 1, 2] as const;
@@ -223,6 +224,13 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     move.drop(at, now.start, now.by);
   };
   const nudge = (at: Direction) => (event: KeyboardEvent<HTMLDivElement>) => {
+    if (drag.current !== null) {
+      // It is not over yet, so an undo is of this drag. Tab must not take the focus from the arrow.
+      event.preventDefault();
+      const isUndo = panelStepOf(event.nativeEvent) === "undo" && !event.repeat;
+      if (isUndo || event.key === "Escape") cancel();
+      return;
+    }
     const steps = {
       ArrowRight: 1,
       ArrowUp: 1,
@@ -330,6 +338,8 @@ export function MoveRow(props: { readonly move: MovePart; readonly onDone: () =>
       <span className="flex items-center gap-1">
         <input
           id={id}
+          // Then the undo key is for the move, and not for the text.
+          data-saved={typed === null ? "" : undefined}
           inputMode="decimal"
           value={typed?.text ?? format.format(move.by(move.direction) * 1_000)}
           aria-invalid={typed !== null && value === null}

@@ -28,11 +28,7 @@ import {
 } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
-import {
-  effectiveSnoozed,
-  hasUnseenRunFailure,
-  type ThreadSnoozeShell,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { hasUnseenRunFailure } from "@t3tools/client-runtime/state/thread-settled";
 import {
   getThreadSortTimestamp,
   pinOrderKeyBetween,
@@ -43,7 +39,6 @@ import type { SidebarThreadSummary, Thread } from "../types";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-runtime/clock";
-import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
@@ -59,16 +54,12 @@ import {
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;
   readonly currentThreadKey: string | null;
-  readonly action: "settle" | "snooze";
-  readonly now: string;
-  readonly thread: (ThreadSnoozeShell & Pick<SidebarThreadSummary, "settledOverride">) | null;
+  readonly thread: Pick<SidebarThreadSummary, "settledOverride"> | null;
 }): boolean {
   return (
     input.threadKey === input.currentThreadKey &&
     input.thread !== null &&
-    (input.action === "settle"
-      ? input.thread.settledOverride === "settled"
-      : effectiveSnoozed(input.thread, { now: input.now }))
+    input.thread.settledOverride === "settled"
   );
 }
 
@@ -108,37 +99,6 @@ export function setFileDragActive(setActive: (active: boolean) => void, active: 
   }
   if (fileDragClears.size === 0) window.addEventListener("dragend", clearFileDrags, { once: true });
   fileDragClears.add(setActive);
-}
-
-/**
- * A clock that advances exactly when a snooze wake time passes, so a woken
- * thread leaves the shelf on time without a per-second clock.
- */
-export function useSnoozeWakeClock(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null | undefined }>,
-): number {
-  const [clockMs, setClockMs] = React.useState(() => Date.now());
-  const wakeTimes: number[] = [];
-  let nextWakeAt: number | null = null;
-  for (const thread of threads) {
-    const wakeAt = thread.snoozedUntil == null ? Number.NaN : Date.parse(thread.snoozedUntil);
-    if (!(wakeAt > clockMs)) continue;
-    wakeTimes.push(wakeAt);
-    if (nextWakeAt === null || wakeAt < nextWakeAt) nextWakeAt = wakeAt;
-  }
-  const woke = useDeadlinePassed(nextWakeAt);
-  // Advancing to the latest wake that has passed skips every wake that elapsed
-  // meanwhile, e.g. across a laptop sleep. Stepping one wake at a time would
-  // re-render once per elapsed wake and hit React's limit.
-  if (woke && nextWakeAt !== null) {
-    let nextClockMs = nextWakeAt;
-    for (const wakeAt of wakeTimes) {
-      if (wakeAt > nextClockMs && deadlineStore(wakeAt).getSnapshot()) nextClockMs = wakeAt;
-    }
-    setClockMs(nextClockMs);
-    return nextClockMs;
-  }
-  return clockMs;
 }
 
 export type SidebarSection = ThreadListSection;
@@ -695,16 +655,14 @@ export function getFallbackThreadIdAfterDelete<
     "id" | "projectId" | "createdAt" | "updatedAt" | "settledOverride" | "lineage"
   > &
     ThreadSortInput &
-    ThreadSnoozeShell &
     Pick<Thread, "environmentId">,
 >(input: {
   threads: readonly T[];
   deletedThreadId: T["id"];
   sortOrder: SidebarThreadSortOrder;
-  now: string;
   deletedThreadIds?: ReadonlySet<T["id"]>;
 }): T["id"] | null {
-  const { deletedThreadId, deletedThreadIds, sortOrder, now, threads } = input;
+  const { deletedThreadId, deletedThreadIds, sortOrder, threads } = input;
   const deletedThread = threads.find((thread) => thread.id === deletedThreadId);
   if (!deletedThread) {
     return null;
@@ -718,7 +676,6 @@ export function getFallbackThreadIdAfterDelete<
           thread.id !== deletedThreadId &&
           !deletedThreadIds?.has(thread.id) &&
           thread.settledOverride !== "settled" &&
-          !effectiveSnoozed(thread, { now }) &&
           !isShownUnderParent(thread.lineage),
       ),
       sortOrder,

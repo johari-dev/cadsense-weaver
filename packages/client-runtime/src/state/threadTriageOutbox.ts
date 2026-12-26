@@ -53,28 +53,29 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
     ...[
       thread.settledAt,
       thread.unsettledAt,
-      thread.snoozedUntil,
-      thread.snoozedAt,
+      // Keep the two reserved timestamp positions in saved offline snapshots.
+      null,
+      null,
       thread.pinnedAt,
     ].map((time) => (time == null ? null : DateTime.toEpochMillis(time))),
     ...(withOrder ? [[thread.pinOrderKey ?? null, thread.activeOrderKey ?? null]] : []),
   ]);
 }
 
+// Older clients included two timer timestamps. Ignore only those slots, preserving
+// every other conflict check, including ordering when the client recorded it.
+const decodeSeen = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
+function matchesSeen(thread: OrchestrationV2ThreadShell, seen: string) {
+  const snapshot = decodeSeen(seen);
+  if (Option.isNone(snapshot)) return false;
+  const fields = snapshot.value;
+  return (
+    JSON.stringify(fields.toSpliced(7, 2, null, null)) === seenState(thread, fields.length === 11)
+  );
+}
+
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
-
-/** The queued action as seen before the server took it; the thread itself when it cannot apply. */
-const applyQueuedTriage = (
-  thread: OrchestrationV2ThreadShell,
-  action: PendingThreadTriage["action"],
-  queuedAt: DateTime.Utc,
-) =>
-  (action.type === "settle" ? ThreadShellUpdates.settle : ThreadShellUpdates.snooze(action))(
-    thread,
-    queuedAt,
-    false,
-  );
 
 /** The snapshot with the environment's queued changes; the snapshot itself when there are none. */
 export function applyQueuedTriages(
@@ -87,7 +88,9 @@ export function applyQueuedTriages(
     ...snapshot,
     threads: snapshot.threads.map((thread) => {
       const entry = byThread.get(thread.id);
-      return entry === undefined ? thread : applyQueuedTriage(thread, entry.action, entry.queuedAt);
+      return entry === undefined
+        ? thread
+        : ThreadShellUpdates.settle(thread, entry.queuedAt, false);
     }),
   };
 }
@@ -95,7 +98,7 @@ export function applyQueuedTriages(
 export const CANCELLED_ON_DEVICE = { sequence: 0, cancelledOnDevice: true } as const;
 
 /**
- * Settle and snooze for an environment that is not connected: the change is stored on the
+ * Settling a thread in an environment that is not connected: the change is stored on the
  * device, shown at once, and sent when the environment's shell is synchronized again.
  */
 export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(function* <
@@ -194,9 +197,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           const thread = find(family?.value ?? current);
           if (
             thread !== undefined &&
-            // A change stored before order keys were compared has none, so it matches without them.
-            (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
-            applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
+            matchesSeen(thread, entry.seen) &&
+            ThreadShellUpdates.settle(thread, yield* DateTime.now, false) !== thread
           ) {
             const sent = yield* Effect.exit(input.send(entry));
             if (Exit.isFailure(sent) && isTransient(sent.cause)) return "skip" as const;
@@ -286,20 +288,17 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     const stored = yield* update((current) => {
       const sameThread = (entry: PendingThreadTriage) =>
         entry.environmentId === environmentId && entry.threadId === thread.id;
-      // One change per thread. A snooze cannot replace a settle, which online it keeps.
-      return action.type === "snooze" && current.find(sameThread)?.action.type === "settle"
-        ? current
-        : [
-            ...current.filter((entry) => !sameThread(entry)),
-            {
-              environmentId,
-              threadId: thread.id,
-              commandId,
-              action,
-              queuedAt,
-              seen: seenState(thread),
-            },
-          ];
+      return [
+        ...current.filter((entry) => !sameThread(entry)),
+        {
+          environmentId,
+          threadId: thread.id,
+          commandId,
+          action,
+          queuedAt,
+          seen: seenState(thread),
+        },
+      ];
     });
     return stored.some((entry) => entry.commandId === commandId) ? commandId : undefined;
   });
@@ -325,7 +324,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             if (
               snapshot === null ||
               row === undefined ||
-              applyQueuedTriage(row, action, queuedAt) === row
+              ThreadShellUpdates.settle(row, queuedAt, false) === row
             ) {
               return yield* unavailable;
             }

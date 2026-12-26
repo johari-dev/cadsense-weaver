@@ -31,6 +31,8 @@ const linkTo = (documentId: string, tab: string = EID) =>
   `https://cad.onshape.com/documents/${documentId}/w/${WID}/e/${tab}`;
 export const PART_STUDIO_LINK = linkTo(DID);
 const EMPTY = { first: "1".repeat(24), second: "2".repeat(24) } as const;
+/** Of a document that this account cannot open. */
+export const PRIVATE_LINK = linkTo("9".repeat(24));
 export const EMPTY_LINKS = { first: linkTo(EMPTY.first), second: linkTo(EMPTY.second) } as const;
 const SHARED = "3".repeat(24);
 export const SHARED_LINK = linkTo(SHARED);
@@ -468,12 +470,22 @@ export const start = async (options: {
           const delay = robotDelay + robot.delayOf(path);
           await new Promise((resolve) => setTimeout(resolve, delay).unref());
           reads.push(path.split("/").at(-1)!);
-          if ("json" in found) return site.json(response, found.status ?? 200, found.json, headers);
+          if ("json" in found) {
+            const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1];
+            const at = workspaceId && path.endsWith("/features") && documents[documentId]?.fake;
+            const version = at && at.workspace(OnshapeWorkspaceId.make(workspaceId))?.microversion;
+            // As for the bracket's own tab, a list from a workspace says which version it is of.
+            const json = version ? { ...found.json, sourceMicroversion: version } : found.json;
+            return site.json(response, found.status ?? 200, json, headers);
+          }
           const type = { "content-type": "model/gltf-binary", "x-api-version": "v17" };
           response.writeHead(200, { ...type, ...headers });
           return void response.end(found.glb);
         }
       }
+      // Private or deleted: Onshape does not say which.
+      if (documents[documentId] === undefined)
+        return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
       const { name, fake } = documents[documentId]!;
       const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
       const features = pinned === undefined ? undefined : states.get(`${documentId} ${pinned}`);
@@ -486,6 +498,16 @@ export const start = async (options: {
           return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
         const placed = workspace.robots[ROBOT_TAB.id] ?? [];
         return answer(itsRobot.definition(workspace.microversion, placed));
+      }
+      if (request.method === "GET" && path === `/documents/${documentId}`) {
+        // As Onshape's API description has it. Nobody has recorded one yet.
+        return answer({
+          jsonType: "document",
+          id: documentId,
+          name: itsRobot === undefined ? name : ROBOT_TAB.name,
+          defaultWorkspace: { id: WID, name: "Main" },
+          permission: "OWNER",
+        });
       }
       if (pinned !== undefined && features === undefined) {
         return site.json(response, 404, { message: "Not found.", status: 404 }, headers);

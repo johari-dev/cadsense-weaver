@@ -18,7 +18,6 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 
-import { bumpMcpGatewayRevision } from "../../src/state/mcpGatewayRevision.ts";
 import { runAtomCommand } from "../../src/state/runtime.ts";
 import * as EnvironmentServers from "../../src/state/environmentServers.ts";
 import { createServerEnvironmentAtoms } from "../../src/state/server.ts";
@@ -53,14 +52,12 @@ type ServerAtomOptions = Omit<
 type ServerQueryKey =
   | "liveHostResources"
   | "toolsList"
-  | "mcpGatewayServers"
-  | "mcpServerIcons"
   | "resourceTelemetryHistory"
   | "processResourceHistory"
   | "welcome"
   | "legacyThreadMigration";
 
-type ServerCommandKey = "refreshProviders" | "mcpGatewaySignInComplete";
+type ServerCommandKey = "refreshProviders";
 
 type ServerQueryInput<K extends ServerQueryKey> = Parameters<ServerAtoms[K]>[0]["input"];
 type ServerQueryValue<K extends ServerQueryKey> =
@@ -463,12 +460,6 @@ export const Server = {
         >[1],
         { environmentId: host.environmentId, input },
       );
-    });
-  },
-
-  bumpMcpGatewayRevision(host: HostRef): StoryStep {
-    return doStep(`bump MCP gateway revision on ${host.environmentId}`, (state) => {
-      bumpMcpGatewayRevision(booted(state).registry, host.environmentId);
     });
   },
 

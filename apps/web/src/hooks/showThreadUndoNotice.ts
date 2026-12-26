@@ -20,7 +20,7 @@ type UndoResult =
   | { readonly _tag: "Refused"; readonly message: string };
 
 type UndoOptions = {
-  action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
+  action: "Settled" | "Unpinned" | "Archived" | "Discarded";
   undo: () => Promise<UndoResult>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
@@ -37,21 +37,13 @@ export const useThreadUndoNotice = create<{ notice: UndoNotice | null }>(() => (
 
 const SUMMARY = {
   Settled: ({ count }: { count: number }) =>
-    msg`Settled ${plural(
+    msg`Marked ${plural(
       { count },
       {
         one: part`${{ count }} thread`,
         other: part`${{ count }} threads`,
       },
-    )}`,
-  Snoozed: ({ count }: { count: number }) =>
-    msg`Snoozed ${plural(
-      { count },
-      {
-        one: part`${{ count }} thread`,
-        other: part`${{ count }} threads`,
-      },
-    )}`,
+    )} as done`,
   Unpinned: ({ count }: { count: number }) =>
     msg`Unpinned ${plural(
       { count },
@@ -80,15 +72,7 @@ const SUMMARY = {
 
 const UNDONE = {
   Settled: ({ count }: { count: number }) =>
-    msg`Undid settle of ${plural(
-      { count },
-      {
-        one: part`${{ count }} thread`,
-        other: part`${{ count }} threads`,
-      },
-    )}`,
-  Snoozed: ({ count }: { count: number }) =>
-    msg`Undid snooze of ${plural(
+    msg`Reopened ${plural(
       { count },
       {
         one: part`${{ count }} thread`,

@@ -51,10 +51,20 @@ const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeEvent = Schema.decodeUnknownOption(DesktopOnshapeEvent);
 
 /** The contract's error has no room for the reason, so that goes to the log. */
-const unavailable = (maybeSent: boolean, reason: string) =>
+const unavailable = (
+  error: Pick<OnshapeUnavailableError, "maybeSent" | "answer">,
+  reason: string,
+) =>
   Effect.logWarning("Onshape call failed.", { reason }).pipe(
-    Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent }))),
+    Effect.andThen(Effect.fail(new OnshapeUnavailableError(error))),
   );
+
+/** For an answer without what was asked for: a refusal, or a success that this app does not know. */
+export const unusableAnswer = (status: number) =>
+  new OnshapeUnavailableError({
+    maybeSent: true,
+    answer: status >= 200 && status < 300 ? "unreadable" : "failed",
+  });
 
 type ResponseEvent = Extract<DesktopOnshapeEvent, { readonly type: "response" }>;
 
@@ -118,13 +128,14 @@ const makeFromInput = Effect.fn("OnshapeBridge.makeFromInput")(function* (
   );
 
   const call = Effect.fn("OnshapeBridge.call")(function* (request: OnshapeCall) {
-    if (!connected) return yield* unavailable(false, "The desktop app disconnected.");
+    if (!connected)
+      return yield* unavailable({ maybeSent: false }, "The desktop app disconnected.");
     const id = nextId++;
     const unparsed =
       request.route === "read" && request.method === "GET" && request.accept !== undefined;
     const maxBytes = unparsed ? MAX_UNPARSED_BYTES : MAX_PARSED_BYTES;
     const line = yield* encodeCommand({ id, call: request, maxBytes }).pipe(
-      Effect.catch(() => unavailable(false, "The call is not valid.")),
+      Effect.catch(() => unavailable({ maybeSent: false }, "The call is not valid.")),
     );
     const pieces: Array<Uint8Array> = [];
     const answered = yield* Deferred.make<ResponseEvent, OnshapeError>();
@@ -137,7 +148,7 @@ const makeFromInput = Effect.fn("OnshapeBridge.makeFromInput")(function* (
         Effect.tapError(() => disconnect),
         writing.withPermits(1),
         // The desktop app acts only on whole lines.
-        Effect.catch(() => unavailable(false, "The call was not sent.")),
+        Effect.catch(() => unavailable({ maybeSent: false }, "The call was not sent.")),
       );
       return yield* Deferred.await(answered);
     }).pipe(Effect.ensuring(Effect.sync(() => waiting.delete(id))));
@@ -146,7 +157,9 @@ const makeFromInput = Effect.fn("OnshapeBridge.makeFromInput")(function* (
     const body = yield* decodeJson(Buffer.concat(pieces).toString()).pipe(
       // A refusal without its whole message is still an answer.
       Effect.catch(() =>
-        status >= 400 ? Effect.undefined : unavailable(true, "Onshape's answer is not JSON."),
+        status >= 400
+          ? Effect.undefined
+          : unavailable({ maybeSent: true, answer: "unreadable" }, "Onshape's answer is not JSON."),
       ),
     );
     return { status, headers, ...(body === undefined ? {} : { body }) };

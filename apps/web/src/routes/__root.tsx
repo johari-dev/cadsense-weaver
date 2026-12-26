@@ -19,7 +19,6 @@ import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
-import { CustomSnoozeDialogHost } from "../components/LazyRootDialogs";
 import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { DevReplayHost } from "../components/DevReplayHost";
@@ -128,7 +127,6 @@ function RootRouteBranch() {
       <ReopenClosedViewShortcut />
       {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
       <ConfirmDialogHost />
-      <CustomSnoozeDialogHost />
       <ThreadWorkspaceDialogHost />
       {import.meta.env.DEV ? <DevReplayHost /> : null}
     </>

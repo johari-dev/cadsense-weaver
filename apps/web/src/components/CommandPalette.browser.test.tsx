@@ -114,13 +114,6 @@ describe("CommandPalette open intents", () => {
           latestUserMessageAt: "2026-03-05T00:00:00.000Z",
           settledOverride: "settled",
         }),
-        makeThreadFixture({
-          id: ThreadId.make("snoozed"),
-          environmentId,
-          projectId,
-          latestUserMessageAt: "2026-03-06T00:00:00.000Z",
-          snoozedUntil: "2999-01-01T00:00:00.000Z",
-        }),
       ],
     });
     await using screen = await render(<CommandPalette>{null}</CommandPalette>);

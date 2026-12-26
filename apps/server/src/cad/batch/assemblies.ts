@@ -2,7 +2,6 @@ import {
   type CadAssemblyCheck,
   type CadPartStudioRef,
   type OnshapeMicroversionId,
-  OnshapeUnavailableError,
   type OnshapeUserId,
   type OnshapeWorkspaceId,
 } from "@t3tools/contracts";
@@ -10,7 +9,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import type { OnshapeBridge } from "../OnshapeBridge.ts";
+import { type OnshapeBridge, unusableAnswer } from "../OnshapeBridge.ts";
 import { partIdentities } from "../readGeometry.ts";
 
 const decodeTabs = Schema.decodeUnknownEffect(
@@ -71,7 +70,7 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
   const { documentId, elementId, workspaceId: mainId } = input.source;
   const get = Effect.fnUntraced(function* (path: string) {
     const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
-    return status === 200 ? body : yield* new OnshapeUnavailableError({ maybeSent: true });
+    return status === 200 ? body : yield* unusableAnswer(status);
   });
   /** This Part Studio's copies in one assembly, by their id. */
   const copiesIn = Effect.fnUntraced(function* (workspaceId: OnshapeWorkspaceId, tab: string) {

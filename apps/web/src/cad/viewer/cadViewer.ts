@@ -1,5 +1,10 @@
 import { add, projectPoint } from "./cadCamera";
-import type { CadViewerCalls, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
+import type {
+  CadViewerCalls,
+  CadViewerMessage,
+  CadViewerReply,
+  FitMargin,
+} from "./cadViewerProtocol";
 import {
   CAMERA_MOVED_BY_USER,
   CadViewerError,
@@ -32,7 +37,7 @@ type ListenerArguments<Name extends "onHover" | "onSelect" | "onMeasure"> = Para
  * Starts the worker that draws, and forwards input to it. Drag with the left or right button to
  * orbit, with the middle button or while holding Ctrl or Shift to pan, and scroll to zoom.
  */
-export function createCadViewer(): CadViewer {
+export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMargin): CadViewer {
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "display:block;width:100%;height:100%;touch-action:none";
   const worker = new Worker(new URL("./cadViewer.worker.ts", import.meta.url), {
@@ -157,6 +162,9 @@ export function createCadViewer(): CadViewer {
       send({ type: "click", at: [event.offsetX, event.offsetY] });
     press = null;
   };
+  // Chromium redirects touches near buttons to them unless the canvas itself is a click
+  // target. Picking still happens on pointerup, where we can tell a tap from a drag.
+  canvas.addEventListener("click", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
     // A second finger. The same pointer again means its release never arrived.
     if (press && press.id !== event.pointerId) return;
@@ -202,7 +210,7 @@ export function createCadViewer(): CadViewer {
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera) => {
       watchSize();
-      await call("show", { modelId, camera });
+      await call("show", { modelId, camera, margin: fitMargin?.(canvas) ?? null });
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,
@@ -222,7 +230,8 @@ export function createCadViewer(): CadViewer {
       worker.terminate();
       canvas.remove();
     },
-    setView: (view) => send({ type: "view", view, animate: animates() }),
+    setView: (view) =>
+      send({ type: "view", view, animate: animates(), margin: fitMargin?.(canvas) ?? null }),
     lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     setClay: (on) => {

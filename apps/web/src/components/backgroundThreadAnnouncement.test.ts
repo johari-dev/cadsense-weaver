@@ -23,7 +23,6 @@ function thread(
     runId: firstRun,
     runStatus: "running",
     activeRunId: null,
-    snoozed: false,
     ...state,
   };
 }
@@ -63,7 +62,7 @@ describe("nextBackgroundThreadAnnouncement", () => {
     ).toEqual([
       "Needs approval: Fix login redirect",
       "Needs your input: Fix login redirect",
-      "Done: Fix login redirect",
+      "Completed: Fix login redirect",
       "Failed: Fix login redirect",
       "Stopped: Fix login redirect",
     ]);
@@ -80,7 +79,7 @@ describe("nextBackgroundThreadAnnouncement", () => {
         { threads: [login({ runId: secondRun, runStatus: "completed" })] },
         { threads: [login({ runId: RunId.make("run-3"), runStatus: "rolled_back" })] },
       ]),
-    ).toEqual(["Done: Fix login redirect", "Done: Fix login redirect"]);
+    ).toEqual(["Completed: Fix login redirect", "Completed: Fix login redirect"]);
   });
 
   it("stays quiet for threads it sees for the first time, like on launch or reconnect", () => {

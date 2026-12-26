@@ -29,7 +29,7 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
     const staticCases = [
       { method: WS_METHODS.serverRefreshProviders, scope: AuthOrchestrationReadScope },
       { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
-      { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
+      { method: WS_METHODS.mcpGatewayRemoveServer, scope: AuthProvidersManageScope },
       { method: WS_METHODS.previewClose, scope: AuthPreviewOperateScope },
     ] as const;
     const secretScopes = [AuthSettingsWriteScope, AuthProvidersManageScope] as const;

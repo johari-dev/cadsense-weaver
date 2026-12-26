@@ -45,7 +45,7 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
-    'Ask the user for a password, token or code in a private card. Never ask for one in chat. Returns a one-use `secretRef`, or with `delivery: "file"` a file to read only inside a command, e.g. `"$(cat <file>)"`. Never print the value.',
+    'Ask the user for a password, token or code in a private card. Never ask for one in chat. Returns a file to read only inside a command, e.g. `"$(cat <file>)"`. Never print the value.',
   parameters: OrchestratorMcpRequestSecretInput,
   success: OrchestratorMcpRequestSecretResult,
   failure: OrchestratorMcpFailure,

@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import * as McpSavedServers from "../mcp/McpSavedServers.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -177,6 +178,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const savedMcpServers = yield* Effect.serviceOption(McpSavedServers.McpSavedServers);
   const fileSystem = yield* FileSystem.FileSystem;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
@@ -636,8 +638,16 @@ export const make = Effect.gen(function* () {
   });
 
   // Best-effort cleanup releases disabled instances kept alive by overrides; crashes have no replay to revisit deletion.
+  // Its own MCP servers go first, with their sign-ins. When one can't, the entry stays for the sweep
+  // at the next start.
   const clearProjectSettingsOverrides = (projectId: ProjectId) =>
-    serverSettings.updateSettings({ projectSettingsOverrides: { [projectId]: null } }).pipe(
+    Option.match(savedMcpServers, {
+      onNone: () => Effect.void,
+      onSome: (servers) => servers.removeProject(projectId),
+    }).pipe(
+      Effect.andThen(
+        serverSettings.updateSettings({ projectSettingsOverrides: { [projectId]: null } }),
+      ),
       Effect.asVoid,
       Effect.catchCause((cause) =>
         Effect.logWarning(

@@ -18,16 +18,8 @@ const SHORT_SUMMARY = {
     msg`${plural(
       { count },
       {
-        "=1": "Settled,",
-        other: part`Settled ${{ count }},`,
-      },
-    )}`,
-  Snoozed: ({ count }: { count: number }) =>
-    msg`${plural(
-      { count },
-      {
-        "=1": "Snoozed,",
-        other: part`Snoozed ${{ count }},`,
+        "=1": "Done,",
+        other: part`Done (${{ count }}),`,
       },
     )}`,
   Unpinned: ({ count }: { count: number }) =>

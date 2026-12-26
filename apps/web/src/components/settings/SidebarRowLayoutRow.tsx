@@ -410,8 +410,8 @@ function SidebarRowLayoutEditor({
         </section>
         <p className="-mt-3 text-muted-foreground text-xs">
           <T>
-            A thread's status, such as Working or Done, shows in place of its time. With the time
-            hidden, the status stays at the end of the top line.
+            A thread's status, such as Working or Completed, shows in place of its time. With the
+            time hidden, the status stays at the end of the top line.
           </T>
         </p>
         <RowHeightChoice layout={layout} />
@@ -686,7 +686,6 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [seed, setSeed] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Starts at the sidebar's own width, so the preview wraps and truncates where the sidebar does.
@@ -727,7 +726,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
           style={{ width }}
         >
           {/* Rows hover like the sidebar's, but a click only selects one: caught here before
-              any row control (Settle, Snooze) can act on a sample thread. */}
+              any row control can act on a sample thread. */}
           <ul
             role="presentation"
             className="flex flex-col p-1"
@@ -756,19 +755,15 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 layout={layout}
                 variantAction="settle"
                 settlementSupported
-                snoozeSupported
                 pinningSupported
                 isPinned={sample.pinned}
                 sweepAction={null}
-                snoozedUntil={null}
-                wokeAt={sample.wokeAt}
                 isActive={sample.thread.id === selectedId}
                 isRouteThread={false}
                 jumpLabel={null}
                 project={sample.project}
                 projectDisplayName={sample.project.title}
                 providerEntryByInstanceId={entries}
-                timestampFormat={timestampFormat}
                 onThreadClick={noop}
                 onThreadActivate={noop}
                 onStartRename={noop}
@@ -781,10 +776,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 onSettle={noop}
                 onActionSweepStart={noop}
                 onUnsettle={noop}
-                onSnooze={noop}
-                onUnsnooze={noop}
                 onUnpin={noop}
-                onAcknowledgeWoke={noop}
               />
             ))}
           </ul>

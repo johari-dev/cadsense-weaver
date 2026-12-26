@@ -135,7 +135,6 @@ import {
   type WorkGroupViewState,
   type TimelineRow,
 } from "./timelineRowContext";
-import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
   WorkGroupSection,
@@ -378,13 +377,11 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
   return (
-    <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline
-        {...props}
-        {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-      />
-    </McpServerIconsProvider>
+    <ConversationTimeline
+      {...props}
+      {...find}
+      liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+    />
   );
 }
 
@@ -961,6 +958,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onSizeChanged: handleAnchorSizeChanged,
       }
     : undefined;
+  // A first send is already anchored at the top. Asking LegendList to scroll to
+  // the end hides both the message and its work status until measurement finishes.
+  const firstSend = anchoredEndSpace?.anchorIndex === 0 && timelineEndsWithUncommittedMessage(rows);
   const maintainVisibleContentPosition = {
     data: true,
     size: true,
@@ -1866,7 +1866,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               getItemType={getItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
-              initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
+              showImmediately={firstSend}
+              initialScrollAtEnd={
+                !firstSend && !findActive && citationRequest === null && !opensAwayFromEnd
+              }
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
               {...(alwaysRender ? { alwaysRender } : {})}
@@ -1898,6 +1901,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 topFadeEnabled && "topbar-scroll-fade",
                 // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
                 restoringThreadPosition &&
+                  anchoredEndSpace?.anchorIndex !== 0 &&
                   anchorLastUserMessage &&
                   restoreRowIndex >= 0 &&
                   alignedThreadKey !== listIdentityKey &&

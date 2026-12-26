@@ -193,12 +193,14 @@ const make = Effect.gen(function* () {
     if (status === 200) return body;
     // Missing, private and of another kind all mean that the link does not lead to parts.
     if (status >= 400 && status < 500) return yield* refuse("not-a-part-studio");
-    return yield* new OnshapeUnavailableError({ maybeSent: true });
+    return yield* OnshapeBridge.unusableAnswer(status);
   });
 
   const notUnderstood = (cause: Schema.SchemaError) =>
     Effect.logError("Onshape described a document in a way we do not understand.", { cause }).pipe(
-      Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))),
+      Effect.andThen(
+        Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
+      ),
     );
 
   const load: CadBoughtParts["Service"]["load"] = Effect.fn("CadBoughtParts.load")(function* ({

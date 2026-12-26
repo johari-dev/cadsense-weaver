@@ -26,7 +26,8 @@ export interface RebuildOptions {
 }
 
 /** A feature the rebuild got to, and how it went. */
-export type RebuiltFeature = Pick<ReplayFeature, "featureId" | "name" | "featureType"> & FeatureRun;
+export type RebuiltFeature = Pick<ReplayFeature, "featureId" | "name" | "featureType" | "isFinal"> &
+  FeatureRun;
 
 export interface Rebuild {
   /**
@@ -125,8 +126,8 @@ export class PartStudio {
     const model = (untag(context) as FsBuiltin<ModelContext>).native;
     return {
       features: kept.map(({ run }, index) => {
-        const { featureId, name, featureType } = features[index]!;
-        return { featureId, name, featureType, ...run };
+        const { featureId, name, featureType, isFinal } = features[index]!;
+        return { featureId, name, featureType, isFinal, ...run };
       }),
       complete: !ended,
       reused,

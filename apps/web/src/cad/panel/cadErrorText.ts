@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { CadError, type CadRequestError } from "@t3tools/contracts";
+import { CadError, type CadLocalStop, type CadRequestError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, part, plural } from "gt-react";
 
@@ -13,10 +13,48 @@ const isServerLost = Schema.is(CadServerLostError);
 
 function requestErrorText(reason: CadRequestError["reason"], resolve: MessageResolver): string {
   switch (reason) {
+    case "not-a-document":
+      return resolve(
+        msg(
+          "This is not the link of an Onshape document. Copy the address of a Part Studio or an assembly.",
+        ),
+      );
+    case "company-address":
+      return resolve(
+        msg(
+          "Weaver can only open links that begin with cad.onshape.com, not a company's own address.",
+        ),
+      );
+    case "no-access":
+      return resolve(
+        msg(
+          "Your Onshape account can't open this link. Ask the owner to share the document with you, or sign in with the account that has it. It may also have been deleted.",
+        ),
+      );
+    case "saved-version":
+      return resolve(
+        msg(
+          "This link is of a saved version. In Onshape, go back to the workspace and copy that link.",
+        ),
+      );
+    case "no-tab":
+      return resolve(
+        msg(
+          "This link is of a whole document. In Onshape, open the Part Studio or assembly you want and copy that link.",
+        ),
+      );
+    case "no-cad":
+      return resolve(msg("This link leads to no Part Studio and no assembly."));
     case "not-a-part-studio":
       return resolve(msg("This link does not open an Onshape Part Studio."));
     case "not-an-assembly":
       return resolve(msg("This link does not open an Onshape assembly."));
+    case "no-part-studio":
+      return resolve(
+        msg(
+          "The robot's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
+        ),
+      );
     case "no-assembly":
       return resolve(msg("Open an assembly in this thread first."));
     case "places-changed":
@@ -24,6 +62,8 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "unknown-placed-part":
       return resolve(msg("This new part is gone. It was taken back, or it is in Onshape by now."));
     case "not-placeable":
+    // Only agents can hold a part to another one until the panel can.
+    case "not-holdable":
       return resolve(msg("This part cannot be placed there."));
     case "placed-part-gone":
       return resolve(
@@ -105,6 +145,10 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("The Part Studio kept changing while Weaver read it. Try again."));
     case "storage-failed":
       return resolve(msg("Weaver could not read or save the local copy on this computer."));
+    case "project-failed":
+      return resolve(
+        msg("The link opens, but Weaver could not make a project for it on this computer."),
+      );
     case "no-model":
       return resolve(msg("This model is not ready to view."));
     case "nothing-to-apply":
@@ -185,7 +229,22 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
     case "OnshapeTooLargeError":
       return resolve(msg("This Part Studio is too large for Weaver to load."));
     case "OnshapeUnavailableError":
-      return resolve(msg("Weaver could not reach Onshape. Check your connection."));
+      if (error.answer === undefined)
+        return resolve(msg("Weaver could not reach Onshape. Check your connection."));
+      switch (error.answer) {
+        case "failed":
+          return resolve(
+            msg(
+              "Onshape answered with an error. This is not your connection, and your draft stays as it is. Try again in a few minutes.",
+            ),
+          );
+        case "unreadable":
+          return resolve(
+            msg(
+              "Onshape sent something that Weaver cannot read yet. This is not your connection, and your draft stays as it is.",
+            ),
+          );
+      }
   }
 }
 
@@ -197,6 +256,27 @@ export const needsOnshapeOpened = (error: unknown): boolean =>
   isCadError(error) &&
   error._tag === "OnshapeBlockedError" &&
   (error.reason === "blocked" || error.retryAfterSeconds === undefined);
+
+/**
+ * Whether another Onshape account could end this error than the one that is signed in now, `accountId`. For a
+ * document that this one may not open, nobody knows which.
+ */
+export const needsOtherAccount = (error: unknown, accountId: string): boolean =>
+  isCadError(error) &&
+  (error._tag === "OnshapeWrongAccountError"
+    ? error.expected !== accountId
+    : error._tag === "CadRequestError" && error.reason === "no-access");
+
+/**
+ * Why this computer stopped building a shape, for people. What the engine says about a feature that it
+ * has no way to build is for programmers and agents, so here is its name instead.
+ */
+export function stopText(stop: CadLocalStop, resolve: MessageResolver): string {
+  const { message, unbuildable: name, noShapeWhy } = stop;
+  if (name === undefined) return message;
+  const plain = resolve(msg`Weaver cannot build “${{ name }}” on this computer yet.`);
+  return noShapeWhy === undefined ? plain : `${plain} ${noShapeWhy}`;
+}
 
 /** Any failure of a CAD call, in the user's language. */
 export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>

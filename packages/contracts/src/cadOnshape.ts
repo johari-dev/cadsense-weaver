@@ -126,10 +126,21 @@ export class OnshapeUnavailableError extends Schema.TaggedError<OnshapeUnavailab
   {
     /** False only when Onshape cannot have received the call. Otherwise a write may have landed: check before retrying it. */
     maybeSent: Schema.Boolean,
+    /**
+     * What was wrong with Onshape's answer: an error of its own, or something this app cannot read. Absent
+     * when none came, which is the only time that the connection can be to blame.
+     */
+    answer: Schema.optionalKey(Schema.Literals(["failed", "unreadable"])),
   },
 ) {
   override get message() {
-    return "Onshape could not be reached.";
+    if (this.answer === undefined) return "Onshape could not be reached.";
+    switch (this.answer) {
+      case "failed":
+        return "Onshape answered with an error. It is not the connection. Trying again in a few minutes can help.";
+      case "unreadable":
+        return "Onshape sent something that Weaver cannot read yet. It is not the connection, and trying again will not help.";
+    }
   }
 }
 

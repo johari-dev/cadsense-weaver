@@ -674,7 +674,6 @@
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "a70213a92747bc79": [["count"], " pracuje"],
-  "5cd31e4a180d5252": [["count"], " gotowe"],
   "b68af0dcf56ec1c2": [["count"], " nieudanych"],
   "6b5f4968cdc321b8": [["count"], " zatrzymanych"],
   "b0ae5317e8dcfc58": [["count"], " bezczynnych"],
@@ -698,6 +697,7 @@
   ],
   "cb0cedce492117a7": "Z pamięci podręcznej",
   "37c2334897cd002b": ["Faza ", ["number"]],
+  "72e8fc8d28dc80c7": ["ukończono: ", ["count"]],
   "9549028c19657d3b": "Przepływ pracy",
   "8d8b53f61fcb4f53": [
     [
@@ -826,66 +826,7 @@
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
   "cbc3a1f744f559c2": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cadsense Weaver can't turn these off, so check the request and approve it if it's what you expect.",
-  "1c7d050a23500052": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Za ", ["count"], " dni"],
-        "many": ["Za ", ["count"], " dni"],
-        "one": ["Za ", ["count"], " dzień"],
-        "other": ["Za ", ["count"], " dni"]
-      }
-    ]
-  ],
-  "f228c092eb51cc3b": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Za ", ["count"], " godziny"],
-        "many": ["Za ", ["count"], " godzin"],
-        "one": ["Za ", ["count"], " godzinę"],
-        "other": ["Za ", ["count"], " godzin"]
-      }
-    ]
-  ],
-  "7df4770ed2f899a2": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Za ", ["count"], " minuty"],
-        "many": ["Za ", ["count"], " minut"],
-        "one": ["Za ", ["count"], " minutę"],
-        "other": ["Za ", ["count"], " minut"]
-      }
-    ]
-  ],
-  "6a19ec67db3fa549": "Niedziela",
-  "469ccff3173ec636": "Poniedziałek",
-  "f3076e7057c87fa6": "Wtorek",
-  "b02b6e9e7a51aa97": "Środa",
-  "0dada1421f88967c": "Czwartek",
-  "4c20bbeb65e064d1": "Piątek",
-  "32a5200d4ae4d47d": "Sobota",
-  "8721fa7a02392088": "Przyszła niedziela",
-  "7baec0e91cb4ca72": "Przyszły poniedziałek",
-  "11effed73c753917": "Przyszły wtorek",
-  "d0a666fc240c218c": "Przyszła środa",
-  "385c8e2059f2f19d": "Przyszły czwartek",
-  "74e399545dcd6c39": "Przyszły piątek",
-  "32f47785ff4bbcbc": "Przyszła sobota",
-  "8cd74f9ea1fb9909": "Dziś rano",
-  "07bd953b903252a7": "Dziś po południu",
-  "b5943dd2cffc2eaa": "Dziś wieczorem",
-  "e1196451c6b504c9": "Jutro",
-  "504971142f6036b6": "W przyszłym tygodniu",
-  "cba52a6b34d8905d": "Bezterminowo",
-  "2f6c81d757321d23": "teraz",
-  "8d962e28492f3fd6": [["minutes"], "m"],
   "410d2dafa1c24692": [["hours"], "h"],
-  "82e06f1c9780e8ed": [["days"], "d"],
   "758efd84eae21704": [
     [
       "kind",
@@ -1984,6 +1925,7 @@
   "80cd3498537b75c5": "Paleta poleceń",
   "302a342c960809a4": "To połączenie nie może przeglądać folderów hosta.",
   "feb51d2aa0bc4416": "Nowy projekt",
+  "c1f81875be1b0903": "Nowy pusty folder",
   "abd95723403df0ca": ["Nowy wątek w ", ["project"]],
   "7ad1ff3a368cfe88": "Nowy wątek w...",
   "571ffaa4bc0b1432": "Nowy wątek bez projektu",
@@ -2066,28 +2008,6 @@
   "32fc3d65c651252d": "Potwierdź działanie",
   "ba27d9c3929e12cb": "To działanie wymaga Twojego potwierdzenia.",
   "e74139c17fab1fa1": "Potwierdź",
-  "e1406cb6c1428090": "Wybierz prawidłową datę i godzinę w przyszłości.",
-  "578d93cf12c118e9": "Podaj dodatni czas trwania.",
-  "a7e9f255bcf28417": "Typ harmonogramu",
-  "24e2372c24823798": "Wybierz datę uśpienia",
-  "720d140facdddcfa": "Skróć czas",
-  "69477dd7cbc6c8ee": "Wydłuż czas",
-  "ab1925265e8f195c": "Minuty",
-  "1f3c5326013a2ef9": "Godziny",
-  "fa0ad46087381b40": "Dni",
-  "f6d726d56ccfbc87": "Niestandardowe uśpienie",
-  "0b2f3c24621a97aa": "Wybierz, kiedy uśpione wątki wrócą do Twojej skrzynki odbiorczej.",
-  "698572b38331f588": "Data i godzina",
-  "eb146ff3df3d7caf": "Czas trwania",
-  "81af3d2f7e49ea5b": "Data",
-  "4e847f9c1811718f": "Godzina",
-  "8d363ef3b1559819": "Uśpij na",
-  "3ec2048efef51b7b": "Jednostka",
-  "a7476472bdebf44b": "Minuty",
-  "14cd6f85bcc8f391": "Godziny",
-  "909d75a87db4ea85": "Dni",
-  "a91dd8bf0432d8e7": "Edytuj opcje uśpienia",
-  "8637f52504a3e1d3": "Uśpij",
   "696e95c6606be836": "Replay wymaga serwera deweloperskiego z projektem i dostawcą Replay (dev).",
   "76f973099c6a6d74": ["Nieznany scenariusz replay \"", ["model"], "\"."],
   "414d7c745e8f1b98": "Replay nie powiodło się",
@@ -2108,7 +2028,6 @@
   "f82a455291991916": "Nie udało się otworzyć pliku",
   "77b5f98f1f9a4ca7": "Dalej",
   "a9c009ddc444e832": "Zamknij",
-  "83be7aade7ff6360": "Zalogowano",
   "ec21b232e0eacd4a": "Zaloguj się",
   "ba27e7c4e7a7e907": "Nie udało się otworzyć pliku skrótów klawiszowych",
   "36c667ef3056f8c7": "Nieznany błąd podczas otwierania pliku.",
@@ -2254,19 +2173,8 @@
   "e9787fb7160934a0": "Nie możesz wrócić, dopóki zmiany są w drodze do Onshape. Po scaleniu nadal będzie widać, co się od tego czasu zmieniło.",
   "b359fdc89c768a3a": "Wartości z Variable Studio są aktualne, z wyjątkiem tych, które zmieniła ta wersja.",
   "91121830d4555a3f": "Kontynuuj stąd",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część, nie ma jej w Onshape."],
-        "few": [["count"], " nowe części, nie ma ich w Onshape."],
-        "many": [["count"], " nowych części, nie ma ich w Onshape."],
-        "other": [["count"], " nowej części, nie ma jej w Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Nie udało się otworzyć linku.",
+  "fca27cf2f3dfaccd": "Nie udało się anulować.",
   "8d870b2068d01d62": "Nie udało się otworzyć części.",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
   "791034d8f578b489": "Skopiuj polecenie aktualizacji",
@@ -2279,38 +2187,20 @@
   "290697130e4e1406": "Ponowne łączenie",
   "63017a5a1c6eb4e8": "Offline",
   "6268469827bc3657": "Plan gotowy",
-  "1afc6188772d29dd": "Nie udało się uśpić wątku",
-  "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
   "b80b9f86f2172c46": "Wszystkie projekty",
   "373e4ba119612e4e": "Nie udało się skopiować identyfikatora wątku",
   "98fc8937fe327596": "Tytuł wątku nie może być pusty",
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
-  "19180f7cff28da58": "Nie udało się dokończyć wątku",
-  "a2443e01cb5501bc": "Nie udało się cofnąć dokończenia wątku",
-  "99b72aeecee88e20": "Nie udało się wybudzić wątku",
+  "69266e9183f4d2f7": "Nie udało się oznaczyć wątku jako gotowego",
+  "677900cad1e0a864": "Nie udało się ponownie otworzyć wątku",
   "aaaf9d1c347e7d96": "Nie udało się przypiąć wątku",
   "00659cc1f70ba570": "Nie udało się odpiąć wątku",
-  "28aac5ae57d05f80": "Nie udało się uśpić wątku",
-  "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
-  "09c559484f1464e3": ["Uśpij (", ["count"], ")"],
+  "f91b71475752b228": ["Oznacz jako gotowe (", ["count"], ")"],
   "bc5ec5a92e253965": "Niestandardowe…",
   "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Nie udało się uśpić ", ["count"], " wątków"],
-        "many": ["Nie udało się uśpić ", ["count"], " wątków"],
-        "one": ["Nie udało się uśpić ", ["count"], " wątku"],
-        "other": ["Nie udało się uśpić ", ["count"], " wątków"]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Nie udało się uśpić wątków",
   "67b15904fced4288": [
     [
       "count",
@@ -2327,7 +2217,6 @@
   "2f1902bea5d4da3c": "Nie udało się usunąć wątków",
   "d83ad0e030e11756": "Projekt utworzony",
   "34a59f5a86403a52": "Nie udało się przekształcić wątku w projekt",
-  "47ceb9578c6420dc": "Nie udało się zaktualizować automatycznego dokańczania",
   "d496164500ab1b6d": "Ścieżka niedostępna",
   "aed3c03f29d8a756": "Ten wątek nie ma ścieżki obszaru roboczego do skopiowania.",
   "4bc62b1c19ddcfc8": ["Zarchiwizować wątek \\\"", ["title"], "\\\"?"],
@@ -2360,8 +2249,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Pokaż mniej",
-  "738ac7479292dfc6": "Uśpione",
-  "663f4b255cfd45d7": "Dokończone",
+  "05898f3af596d5b5": "Gotowe",
   "3fa8f2db539948b2": "Wczytywanie",
   "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
   "08ff4b5e32bc46b8": "Brak pasujących projektów.",
@@ -2409,17 +2297,15 @@
   "4764ea56fa675e1b": "Znajdź w wątku",
   "b57c98da94af259e": "Odepnij wątek",
   "2d8ddf92810b7fc5": "Przypnij wątek",
-  "f3d6329e49155a25": "Cofnij dokończenie wątku",
-  "62430a10261a50af": "Dokończ wątek",
-  "b4ed06cfd051c3f4": "Wybudź wątek",
-  "05c1a270adf3cba8": "Uśpij",
+  "d35dab2fc09121a6": "Otwórz wątek ponownie",
+  "d7aa46775702ba07": "Oznacz jako gotowe",
   "8b6b79702f5776bd": "Zmień nazwę wątku",
+  "83a1044494ba4d0c": "Automatycznie oznaczaj jako gotowe",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
   "37217296b2d03faf": "Przenieś do projektu…",
   "be9c6f9e4e9bd781": "Przekształć w projekt",
-  "662e3aee2fab6995": "Zachowanie automatycznego dokańczania",
   "b342eb56e62beedd": "Zgodnie z ustawieniami",
   "8f769eaef1b7d7e8": "Nigdy",
   "53f81ff92ff07943": "Identyfikator wątku",
@@ -2483,29 +2369,15 @@
   "3a703b6967707a9a": "Nieznany błąd zapisu IndexedDB",
   "95f022c48452dc26": "Nieznany błąd usuwania IndexedDB",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
-  "fc37d0dc21caa8aa": [
-    "Dokończono ",
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "few": [["count"], " wątki"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątek"],
-        "other": [["count"], " wątków"]
-      }
-    ]
-  ],
-  "7863022caf672849": [
-    "Uśpiono ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wątki"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątek"],
-        "other": [["count"], " wątków"]
+        "one": ["Oznaczono ", ["count"], " wątek jako gotowy"],
+        "few": ["Oznaczono ", ["count"], " wątki jako gotowe"],
+        "many": ["Oznaczono ", ["count"], " wątków jako gotowe"],
+        "other": ["Oznaczono ", ["count"], " wątków jako gotowe"]
       }
     ]
   ],
@@ -2548,29 +2420,15 @@
       }
     ]
   ],
-  "0571a101175a0207": [
-    "Cofnięto dokończenie ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "few": [["count"], " wątków"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątku"],
-        "other": [["count"], " wątków"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Cofnięto uśpienie ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wątków"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątku"],
-        "other": [["count"], " wątków"]
+        "one": ["Ponownie otwarto ", ["count"], " wątek"],
+        "few": ["Ponownie otwarto ", ["count"], " wątki"],
+        "many": ["Ponownie otwarto ", ["count"], " wątków"],
+        "other": ["Ponownie otwarto ", ["count"], " wątków"]
       }
     ]
   ],
@@ -2646,13 +2504,12 @@
   "98fbae839ccbf26f": ["Nie udało się zapisać na ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Zapis nie powiódł się. Spróbuj ponownie połączyć się i zapisać.",
   "5ddd22b70b76ed3e": "Otwórz w panelu bocznym",
+  "e30f66e5361ba944": "Nie udało się zmienić ustawień automatycznego oznaczania wątku jako gotowego",
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
   "26510fdbb3f18bcb": "Ten wątek nie został jeszcze wczytany.",
   "bc7f37aa902e403d": "Nie można archiwizować, gdy dostawca jest aktywny.",
-  "00fd39155f15d018": "Serwer tego środowiska nie obsługuje jeszcze dokańczania. Zaktualizuj serwer, aby użyć Dokończ.",
-  "2fe165f267edbf80": "Serwer tego środowiska nie obsługuje jeszcze usypiania. Zaktualizuj serwer, aby używać funkcji Uśpij.",
-  "57496b93966ad0f7": "Ten wątek czeka na Ciebie. Odpowiedz na oczekujące żądanie przed jego uśpieniem.",
-  "c773f8ffc9995bd7": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego dokańczania per wątek. Zaktualizuj serwer, aby z tego korzystać.",
+  "d79e79e0661180fa": "Zaktualizuj serwer tego środowiska, aby oznaczać wątki jako gotowe.",
+  "c978b28664d0ec94": "Zaktualizuj serwer tego środowiska, aby wyłączyć automatyczne oznaczanie wybranych wątków jako gotowe.",
   "9ade536105186bfc": "Serwer tego środowiska nie obsługuje jeszcze przypinania. Zaktualizuj serwer, aby użyć Przypnij.",
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
   "d76787f796274a3c": ["Odepnąć wątek \\\"", ["title"], "\\\"?"],
@@ -2661,7 +2518,6 @@
   "e7948a6f2bea1555": "Nie udało się cofnąć archiwizacji",
   "397b79de870fa784": "Przypięto 1 wątek",
   "f61766fb193b1c87": "Nie udało się cofnąć odpięcia",
-  "94a54b6af4ff09a7": "Nie udało się cofnąć dokończenia",
   "d87195520fdeccd9": "Usunąć wątek \\\"ten wątek\\\"?",
   "73ea724d46b688d0": "Pasek boczny pokazany",
   "1ed74c01ee24f8c4": "Pasek boczny ukryty",
@@ -3515,23 +3371,10 @@
     },
     " "
   ],
-  "0d162264fb191026": ["Turn off ", ["server"], " for agents in Cadsense Weaver"],
-  "247271111f0b1553": ["Zaloguj się do ", ["server"]],
-  "44217ed844aab32e": ["Nie pytaj ponownie o logowanie do ", ["server"]],
-  "7833bb766b06f6d4": "Nie pytaj ponownie",
-  "34866ffe6c166212": "Wyłącz",
-  "f43fa890850a3e27": "Wyłączony",
   "6e033e6754f40bdd": "Włącz",
-  "93a12550394c62bc": "Servers from your agents' own configs. Adding one copies it to Cadsense Weaver without changing their files.",
-  "03266c0790a8be16": ["Zalogowano do ", ["server"]],
-  "174e208ada06962d": [["server"], " needs a sign-in in Cadsense Weaver"],
-  "40444c5493b45927": "Agent potrzebuje tego logowania, aby korzystać z serwera. Dokończysz je w przeglądarce.",
-  "8aecbd38f1facf71": "Zatwierdź dostęp w przeglądarce. Następnie otworzy się strona, która może się nie wczytać: skopiuj adres tej strony i wklej go tutaj.",
-  "2281dc87b05d4a4c": "Rozpoczynanie logowania…",
-  "f91296e641fed934": "Otwórz stronę logowania",
+  "6b3e7f5da55c96f6": "Jego zapisane sekrety zostaną usunięte. Usunięte zostanie też jego logowanie, chyba że inny zapisany serwer ma tę samą nazwę.",
+  "3d81d4bc4b0ce810": "Jego zapisane sekrety zostaną usunięte.",
   "2d951e0612bc14d6": "Kopiuj link",
-  "880d3e6e7ff86899": "Adres strony, którą otworzyła przeglądarka",
-  "e52585cdfcf317cf": "Dokończ logowanie",
   "64e950d19d0040cd": "Nie udało się wyrenderować diagramu.",
   "d10c9348f818220f": "Nie udało się wczytać modułu renderowania diagramów.",
   "a257fdaf5b8d5def": "Rozwiń diagram",
@@ -3903,7 +3746,7 @@
   "560be3ec0622a04c": "w toku",
   "f854bef94bef8739": "zakończone niepowodzeniem",
   "5eec9a47686ed263": "zatrzymane",
-  "db9a5b6f1dab6330": "gotowe",
+  "89248dd980ed1179": "ukończono",
   "65bbf3b7249632b8": "nierozpoczęte",
   "cf150e6c044e17b2": ["Otwórz czat ", ["title"]],
   "008cfd4cecc13fd4": ["Zatrzymaj przepływ pracy ", ["label"]],
@@ -3930,7 +3773,7 @@
   "9d5919ee08628e3e": "W toku",
   "e5a415ec6e6134ad": "W kolejce",
   "f138564b2bda6c10": "Oczekiwanie",
-  "3016661cafa0b0f7": "Gotowe",
+  "368847897cf93ad9": "Ukończone",
   "af202eef507795c9": "Niepowodzenie",
   "360765e3facc6595": "Zatrzymano",
   "3b533ffe8f8e843e": "Cofnięto",
@@ -3972,6 +3815,7 @@
   ],
   "3237699bd13dd4bb": "Zatrzymaj subagenta",
   "075398ac562d74b0": "Rozłącz sesję agenta",
+  "5525775069143368": ["Gotowe ", ["time"]],
   "97979066245a093e": ["Pokaż ", ["count"], " więcej"],
   "98221e86b713e652": "Sprawdzanie…",
   "82bae19370780d87": "Sprawdź ponownie",
@@ -4180,13 +4024,10 @@
   "80dfbd830cae1af9": "Czas resetu niedostępny; ponów ręcznie",
   "79a3055f03746fc2": "Osiągnięto limit użycia ChatGPT",
   "17c5901350cb0438": "Osiągnąłeś limit obszaru roboczego na używanie planu ChatGPT w innych aplikacjach.",
-  "c91d9833437dbf90": "Czas resetu minął. Ponów wątek ręcznie.",
   "47e24e1cc965deb3": "Nie udało się zmienić automatycznego wznawiania",
   "a1e2aa31871695e4": "Anuluj automatyczne wznawianie",
   "35caf7a3c7b51ac3": "Wznów teraz",
   "a6fa2e924e9b2ab2": "Wznów przy resecie",
-  "f10b3c4292c41962": "Obudź teraz",
-  "ed41217140d59b44": "Uśpij do resetu",
   "114274f13a0c0d40": "Ten kontekst nie jest już dostępny.",
   "d709f5b9ca38b7d9": "Wysyłanie…",
   "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
@@ -4514,14 +4355,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Nie udało się zatrzymać pracy w tle.",
   "7675677d0e0f3d4d": "Ten wątek nie jest już dostępny",
-  "28b9ab2fb372233a": ["Uśpione, pozostało ", ["remaining"]],
-  "5d941e754e3b1b2f": "Uśpione",
-  "4a837115df4980bb": "Wybudzanie...",
-  "623ede11df14bf5a": ["Dokończone ", ["time"]],
-  "8a93e58d6891b837": "Dokończone",
-  "6f1c7414253a4eeb": "Cofanie dokończenia...",
-  "728c07da35340d07": "Cofnij dokończenie",
-  "a94e98bb5f6ae323": "Wybudzono z uśpienia",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
   "fdf333d770d205eb": "Nie udało się sforkować tej odpowiedzi.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -4681,6 +4514,8 @@
   "ef8472a623f60578": "Szkic uległ zmianie. Cofnij zmiany lub poproś o nowe warianty.",
   "d38394fff405a2ff": "W szkicu",
   "43132321b52c7bb0": "Tworzenie podglądu",
+  "51d94ca8b76deed0": "Twoje konto Onshape zmieniło się podczas otwierania linku. Spróbuj ponownie.",
+  "447b4ebad66d5b86": "Otwórz inny CAD w nowym wątku",
   "b2f7eb99ddad8e4d": "Nie udało się otworzyć panelu CAD",
   "5c4bd2589fc2c36b": ["Przed „", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4735,6 +4570,12 @@
   "264352f51fb4d67e": "Nowa część",
   "fc83edcfba938326": "Zaczyna się pusta na tym komputerze. Link nie jest potrzebny.",
   "ffe3e64f5d8f1328": "Zaloguj się do Onshape",
+  "4d417eff1e10df10": "To nie jest link do dokumentu Onshape. Skopiuj adres Part Studio lub złożenia.",
+  "5284ae2ceb7faaea": "Weaver otwiera tylko linki zaczynające się od cad.onshape.com, a nie własny adres firmy.",
+  "ce013f6bb16f18e2": "Twoje konto Onshape nie może otworzyć tego linku. Poproś właściciela o udostępnienie dokumentu albo zaloguj się na konto, które ma dostęp. Mógł też zostać usunięty.",
+  "5741b7cea79e93e1": "To link do zapisanej wersji. W Onshape wróć do obszaru roboczego i skopiuj tamten link.",
+  "20c9c1b53f5236ef": "To link do całego dokumentu. W Onshape otwórz wybrane Part Studio lub złożenie i skopiuj tamten link.",
+  "f94efcb4be31dbb7": "Ten link nie prowadzi do żadnego Part Studio ani złożenia.",
   "115c69de3202f664": "Otwórz",
   "8d1896d6fbb7bedf": "Te zmiany dotyczą innego Part Studio, a nie otwartej części.",
   "460f7efebeba46e8": "Nie udało się odczytać niektórych zmian w plikach roboczych, więc nie ma ich w wersji roboczej. Popraw je przed wysłaniem.",
@@ -4753,9 +4594,9 @@
   "44439abcdf189f06": "Nie udało się wyświetlić modelu.",
   "0d18e22feaee1378": "Wersja robocza jest bezpieczna.",
   "313b9aa9cfe041c0": "Nie ma modelu Twoich zmian do pokazania. Wynik sprawdzenia nadal jest ważny.",
-  "d31ce7ab812b2cf8": "Nic jeszcze nie zbudowano. Powiedz agentowi, co ma zrobić. Model pojawi się tutaj, gdy będzie co pokazać. Aby zamiast tego otworzyć Part Studio, rozpocznij nowy wątek.",
   "fe5edd4e8448009a": "Nie ma jeszcze modelu do wyświetlenia.",
   "e92b456ab6eb61bd": "Agent pracuje. Model pojawi się tutaj, gdy będzie co pokazać.",
+  "92c2f146fb2ec4cc": "Nic jeszcze nie zbudowano. Powiedz agentowi, co ma zrobić. Model pojawi się tutaj, gdy będzie co pokazać.",
   "670722dfb01d3282": "Ze zmianami",
   "2641e96ead74fb75": "Zsynchronizowany",
   "6bdd62873b488333": "Nie udało się wczytać kształtu. Zsynchronizuj, aby spróbować ponownie.",
@@ -4781,12 +4622,12 @@
   "da160fc1ca06fab5": ["Zwiń ", ["name"]],
   "b7fc3c8b11777d62": ["Rozwiń ", ["name"]],
   "a30bab612a9993f9": "Części",
-  "4dacce77e010579a": "Nowe, może już w Onshape",
-  "5f161ebdf6ca68a5": "Nowe, nie ma ich w Onshape",
   "252afd47fd479350": "Kupione części",
   "b2b5ab84bf342e8b": "nieumieszczona",
   "5b9a5d5bab8d0285": "To złożenie jest puste.",
   "207fdb9952893c4f": "Żadna część nie ma takiej nazwy.",
+  "896f557e8904de2c": "Nowe, nie ma ich w Onshape.",
+  "8eb9a8b86ee1bb28": "Nowa, może już w Onshape.",
   "71e76e863097aec0": "Z innego dokumentu",
   "7d04b60f57cfa3bf": [
     [
@@ -4800,33 +4641,8 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część, może już w Onshape"],
-        "few": [["count"], " nowe części, może już w Onshape"],
-        "many": [["count"], " nowych części, może już w Onshape"],
-        "other": [["count"], " nowej części, może już w Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część, nie ma jej w Onshape"],
-        "few": [["count"], " nowe części, nie ma ich w Onshape"],
-        "many": [["count"], " nowych części, nie ma ich w Onshape"],
-        "other": [["count"], " nowej części, nie ma jej w Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Nowa część",
   "484c26a6d6198f32": ["W: ", ["group"], "."],
-  "f4b71fb27c7353cb": "Twoja część.",
   "8a87998706dbd7fd": "Z innego dokumentu, w stałej wersji. Można to zmienić tylko tam.",
   "2507cf0af260dd99": ["Otworzyć ", ["name"], " i odrzucić zmiany?"],
   "0c87aaf6fa40ce5a": "Nowa część jest tylko na tym komputerze. Przepadnie wraz z całą zawartością.",
@@ -4851,6 +4667,58 @@
   ],
   "1f40c29145ca5402": "Otwieranie",
   "5e40b66f7fcd5a6d": "Otwórz część",
+  "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
+  "b44688e6a17c9737": "Aby została na robocie, otwórz ją z obszaru roboczego robota i umieść ponownie.",
+  "d1935a6dc01cf516": "Aby została na robocie, wklej jej link w polu „Dodaj kupioną część”.",
+  "f5249b8515931c8c": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
+  "87b633905aebaa42": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
+  "d51bd7d003017ff4": "Najpierw dokończ ostatnie wysłanie, a potem wyślij te części.",
+  "3f316aebdcbb27c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " nowa część jest kopią ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij ją przed wysłaniem."
+        ],
+        "few": [
+          ["count"],
+          " nowe części są kopiami ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
+        ],
+        "many": [
+          ["count"],
+          " nowych części jest kopiami ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
+        ],
+        "other": [
+          ["count"],
+          " nowej części jest kopiami ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Cofnij ją",
+        "few": "Cofnij je",
+        "many": "Cofnij je",
+        "other": "Cofnij je"
+      }
+    ]
+  ],
+  "83b73bd330491b6b": "Twoja część jest właśnie odczytywana z Onshape.",
+  "0092c8fbfa699f4e": "Przygotowywanie. To może chwilę potrwać.",
   "57c8f213ebfbd653": "Kierunek przekroju",
   "2026ae903a221b82": ["Przetnij prostopadle do ", ["name"]],
   "8b680354c3f74429": "Położenie przekroju",
@@ -4963,11 +4831,10 @@
   "0774304ed5b088ed": "Stan z ostatniej synchronizacji",
   "7e1628e78b2e4870": "Warianty",
   "e217dbc4deaaabfe": "Kształty",
-  "6b44e6302dbc5271": "Z Onshape",
   "09ac823980548f5e": "Jak przed ostatnią synchronizacją",
-  "ade87c0b94288d1a": "Wiązania nie są sprawdzane",
   "00468ccfa8a2ee1b": "Wczytaj resztę",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Umieszczona przez agenta.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4985,18 +4852,19 @@
     ["names"],
     " przesunięto tutaj po wysłaniu. W Onshape nadal jest tam, dokąd ją wysłano. Przesuń ją w Onshape."
   ],
+  "b5a72fa2ccb9ba96": [
+    "To, co trzyma ",
+    ["names"],
+    ", zmieniono tutaj po wysłaniu. Tej zmiany nie ma w Onshape. Wprowadź ją tam."
+  ],
   "7f65a96032220666": "Cofnij umieszczenie",
   "58166bcf8fb42af3": "Ponów umieszczenie",
-  "d7447ac64dd53b0f": "Nic nie sprawdza, czy pasują.",
-  "6209e8087d5fbe12": "Przygaś robota",
-  "14698c3ab01e81c9": "Pokaż robota",
-  "852b649af9d06325": "Nowa, może już w Onshape.",
-  "7101e928fb8b879a": "Nowe, nie ma ich w Onshape.",
-  "5493ac1df23dbf78": "Umieszczona przez agenta.",
   "3f43171afdb752a5": "Teraz nie jest rysowana. Jest jeszcze budowana albo Twoja część już jej nie tworzy.",
   "a28dff6e4d10f8e1": "Rozumiem",
   "368eb73a01ecd1b4": "Synchronizuj",
   "f2ae40a0adc330c1": ["Zsynchronizowano ", ["time"], ". Synchronizuj"],
+  "6fa2967345a7e558": ["Otwieranie: ", ["name"]],
+  "2c8d0f5b208b8112": "Pojawi się w całości, gdy będą tu wszystkie części.",
   "6c7a041009211754": "Wczytywanie części",
   "3a0664a2c7e03e17": [
     [
@@ -5112,6 +4980,7 @@
   "050e6e1391f4d88e": "Przytrzymaj, aby zobaczyć wcześniej",
   "62fdf315821def87": "Ten link nie otwiera Part Studio w Onshape.",
   "245673e9d8a871e6": "Ten link nie otwiera złożenia Onshape.",
+  "ceee2e05c4968b46": "Dokument robota nie ma żadnego Part Studio, a części trafiają do Onshape przez jedno z nich. Dodaj w Onshape puste i kliknij Wyślij jeszcze raz.",
   "ccd611791205bfdd": "Najpierw otwórz złożenie w tym wątku.",
   "733d77ccfaca7178": "Nowe części właśnie się zmieniły. Obejrzyj je i spróbuj ponownie.",
   "f64da5e66dac8533": "Tej nowej części już nie ma. Została cofnięta albo jest już w Onshape.",
@@ -5139,6 +5008,7 @@
   "a8bd69dacb882f2d": "Od czasu tego kamienia milowego Part Studio zostało zsynchronizowane lub otwarte ponownie. Powrót do niego cofnąłby zmiany wprowadzone w Onshape.",
   "e4d15e29411c364f": "Part Studio ciągle się zmieniało, gdy Weaver je odczytywał. Spróbuj ponownie.",
   "706830d48c877577": "Weaver nie mógł odczytać lub zapisać kopii lokalnej na tym komputerze.",
+  "ad452e089dc7e786": "Link się otwiera, ale Weaver nie mógł utworzyć dla niego projektu na tym komputerze.",
   "7117c16984e3a231": "Tego modelu nie można jeszcze wyświetlić.",
   "d78813d99c6b66df": "Wersja robocza nie zawiera zmian do wysłania.",
   "4bee60bf4b78588a": "Najpierw scal lub odrzuć zmiany, które już wysłano.",
@@ -5177,12 +5047,15 @@
   "09095266e0bbf81e": "Onshape się zmienił, a ta aplikacja jeszcze go nie obsługuje. Zaktualizuj aplikację.",
   "57888a4f9d4a1c33": "To Part Studio jest zbyt duże, aby Weaver mógł je wczytać.",
   "1af1121a289137bd": "Weaver nie mógł połączyć się z Onshape. Sprawdź połączenie.",
+  "88803b0646be74d5": "Onshape odpowiedział błędem. To nie wina Twojego połączenia, a szkic pozostaje bez zmian. Spróbuj ponownie za kilka minut.",
+  "74cd82dcdb33621f": "Onshape wysłał coś, czego Weaver jeszcze nie potrafi odczytać. To nie wina Twojego połączenia, a szkic pozostaje bez zmian.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
   "94fcfe065fec8fe7": "Wczytywanie kilka razy się przerwało.",
   "77ef5f81e93b858b": "Grafika 3D (WebGL 2) nie zadziałała na tym urządzeniu.",
   "14177e7eaeee7838": "Weaver nie mógł odczytać jego pliku.",
   "9cc69ca98d524133": "Karta graficzna nie ma na niego dość wolnej pamięci.",
   "343cf84cd607cfe5": "Grafika 3D zatrzymała się więcej niż raz.",
+  "bc0912a081524a59": "Zaloguj się do Onshape, aby go otworzyć",
   "4f612bf1873cfdc6": "Ponawianie…",
   "fe07417ad744e88c": "Dostęp agenta",
   "bb13948928f4ce11": "Instalowanie…",
@@ -5640,6 +5513,7 @@
   "897019fddeb93b95": "Oczekiwanie na zalogowanie na stronie Onshape…",
   "aff9e966901a2426": "Logowanie do Onshape wymaga aplikacji desktopowej.",
   "95eff86a64081c08": "Okno Onshape zostało zamknięte przed zalogowaniem.",
+  "1b451828116c6007": "Na stronie samego Onshape. Agenci nie mają dostępu do tego okna. Potem wszystko pójdzie dalej samo.",
   "a7d5c21341bf7841": "Twoja sesja Onshape wygasła. Zaloguj się ponownie, aby dalej edytować.",
   "831fdf6dc99fb250": "Opcjonalne. Zaloguj się, aby edytować Part Studio obok czatu.",
   "9e1a8b96101361ec": "Cadsense Weaver działa przez Twoją własną sesję Onshape, więc może otworzyć tylko to, co Ty. Logujesz się na stronie Onshape w osobnym profilu przeglądarki na tym komputerze, a agenci nie mogą otworzyć tego profilu. W Onshape nic się nie zmieni, dopóki nie klikniesz Wyślij.",
@@ -5738,6 +5612,23 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Włącz: ", ["agent"]],
   "d2c60c72dce56502": "Zaloguj się",
+  "95b321eb9871385f": "Co otworzyć?",
+  "8f85870f8dbe4073": "Part Studio",
+  "a27ce201bbf6a585": "To link do zapisanej wersji",
+  "dac39fce71b01560": "Weaver otwiera dokument w obecnym stanie, w głównym obszarze roboczym. Może się on różnić od tej wersji.",
+  "4363210cce783d84": "Możesz tylko wyświetlać ten dokument",
+  "858b6ff89630ba3a": "To link do innej konfiguracji",
+  "ca167155d4f4445c": "Można go otworzyć, a Twoje zmiany zostaną na tym komputerze. Aby je wysłać, potrzebujesz własnej kopii w Onshape.",
+  "1fc57d447f85f8c8": "Weaver otwiera konfigurację domyślną, która może mieć inne wymiary.",
+  "cc155c454d034daf": [["name"], " nie może otworzyć tego linku"],
+  "28b4a7e518f1bce8": "Poproś właściciela o udostępnienie dokumentu albo użyj konta, które ma dostęp. Mógł też zostać usunięty.",
+  "9277a6f1acdd714c": "Otwórz główny obszar roboczy",
+  "6c768a4a6f0c94b9": "Otwórz",
+  "f2f23e07cf6ed0fc": "Zmień konto",
+  "52ad46f5fa6462bf": "Usuń link",
+  "68c36389358f63ef": "Otwórz folder",
+  "9ac021ca4a690868": "Tylko czat",
+  "7a64f1f0863cdd59": "Nie ma jeszcze agenta. CAD otworzy się i bez niego.",
   "c3d8d2c3bec5635f": "Skonfiguruj",
   "ee4d104c54e60bd3": "Agenci",
   "179565d65b7426ab": "Dodaj więcej agentów",
@@ -6026,8 +5917,8 @@
   "de02a440be900529": "Zarchiwizowane wątki pozostają tutaj i można je przywrócić w dowolnym momencie.",
   "478049513e5dde48": "Zarchiwizuj wątek",
   "f0e943bdf993c7da": "Z jego menu na pasku bocznym.",
-  "96e36e0333af5535": "Dokończone wątki",
-  "ce399c8daf2eb57c": "Usunięte z Dokończonych.",
+  "7a6241b51f194812": "Wątki oznaczone jako gotowe",
+  "3fcf439a111b5dc5": "Usunięto z sekcji Gotowe.",
   "5792186af998d39a": [
     "Zarchiwizowano ",
     {
@@ -6480,7 +6371,7 @@
   "b81f5fc9003057ee": "Wątek: Poprzednia tura",
   "173fd40dfa216f55": "Wątek: Następna tura",
   "30d79ff11cedf981": "Wątek: Przełącz stan przeczytania",
-  "f3d8f81de0f3f663": "Wątek: Dokończ",
+  "eeab7f6eb538f0b6": "Wątek: Oznacz jako gotowe",
   "81af34b9e2bb4ed7": "Wątek: Przypnij",
   "8298dd9ebe225f36": "Wątek: Wygeneruj ponownie tytuł",
   "e1fd2948276c18e3": "Wątek: Cofnij",
@@ -6543,62 +6434,8 @@
   "bb45f1f3e73b1a88": "Mieszane",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
-  "889c35cc22f62748": "Brama MCP",
-  "46d479d1b152442f": ["Zapisano ", ["server"]],
-  "d4a54e392cc7b9aa": ["Dodano ", ["server"]],
-  "f59c4eab59b5c8dd": "Dodaj serwer MCP",
-  "d3262164682ff1f5": ["Edytuj ", ["server"]],
-  "ca95ac299bb7a18e": ["Add ", ["server"], " to Cadsense Weaver"],
-  "cb6f5f1a2e8ee3be": "How Cadsense Weaver reaches it",
-  "b9c4c7d3dfe7987e": "Rejestracja klienta",
-  "e97d4e7821636f8b": "Zapisano. Wpisz, aby zastąpić.",
-  "29dd981bf838aad1": "Tylko jeśli klient go ma",
-  "34e16e472e713f75": ["Cadsense Weaver doesn't keep these settings: ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Nazwa nagłówka",
-  "1894118c5ac15892": "Nazwa zmiennej",
   "3bcdb4aa83c99ebf": "Wartość",
-  "427ae6ae4b00ea39": ["Wartość nagłówka ", ["name"]],
-  "9d81377ebcc1ad8c": ["Wartość ", ["name"]],
-  "305dbd9eab931373": "Usuń nagłówek",
-  "a8f1086a51ee475d": "Usuń zmienną",
-  "2226d7644ef2d889": "Every agent gets it from Cadsense Weaver. The agent's own config stays as it is.",
-  "36e2a0868d28e243": "Every agent gets it.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Argumenty, jeden na wiersz",
-  "6447d18e36447191": "Nagłówki",
-  "9cdd790f59a62a8e": "Zmienne środowiskowe",
-  "c9ecf66bcd100d79": "Dodaj nagłówek",
   "68a76cecbc1e0b6d": "Dodaj zmienną",
-  "2e116dcb2cc9efed": [
-    "Write ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    " to read a value from environment variables instead of saving it here."
-  ],
-  "8bc4b2121710b2ea": "Rejestracja klienta",
-  "5f35cdb6701a255d": "Automatyczna",
-  "503855211a14e0ae": "Ręczna",
-  "c944bf7222363c74": "Use a client you registered with the server, for servers such as Google's that don't let Cadsense Weaver register one.",
-  "116c3a9f4e107384": "Cadsense Weaver registers a client itself when the server signs in with OAuth and allows it.",
-  "43c1f0f9ff920a00": "ID klienta",
-  "c684ff9c409fc8c0": "Sekret klienta",
-  "2645be659a9140fb": "Wystawca, jeśli inny niż serwer",
-  "7cdd2d273988c65d": "Endpoint tokenów, jeśli nie pod adresem wystawcy",
-  "ef9d2fa913e924e7": "Ten serwer MCP już nie istnieje.",
-  "27b44316eab62b46": "Dodaj serwer",
-  "6983a0a4e3ff0f2d": "Cadsense Weaver already has a server with this name.",
-  "d5ae1220fef464ca": "Użyj małych liter, cyfr, - i _, zaczynając od litery.",
-  "b8f689eb90bde889": "Wpisz polecenie, które uruchamia serwer.",
-  "5997d8db800cf069": "Wpisz URL serwera.",
-  "eed34bc76fe74838": "Wpisz URL http:// lub https://.",
-  "7c9b0b2119661b39": "Wpisz zarejestrowane ID klienta.",
-  "c2ac0eee8da337ef": "Nadaj nazwę bez spacji.",
-  "25a4a012dd886310": "Ta nazwa jest już używana powyżej.",
-  "00d8e3b4b0df9b81": "Wpisz wartość lub ją usuń.",
-  "5528dc2da8d80128": "Sekret",
   "db97727a2e498c18": [
     "We do not recommend managing multiple ",
     {
@@ -7176,21 +7013,20 @@
   ],
   "e3f32bcf2e8f7f4e": "Bajty logiczne według operacji",
   "2bbe05564ca88fca": "Native counters identify which process is reading or writing. These application-level counters identify known app operations so process spikes can be correlated with specific persistence and logging paths.",
+  "0023a9c2d00793d6": [
+    ["agent"],
+    " wymaga zalogowania. Usuń go tutaj i dodaj we własnych ustawieniach agenta ",
+    ["agent"],
+    "."
+  ],
+  "11e61f654b2a27aa": ["Nie uruchomił się w ", ["agent"], "."],
+  "064058d2c9a63be6": "Zapisane serwery MCP",
+  "27e946661a3fa9a4": "Włączony",
+  "f1c4783a0181bbc0": ["Przechowuje sekret: ", ["names"]],
+  "686771154cd8d490": "Z własnych ustawień agenta, wyłączony w Cadsense Weaver",
   "73bdcde8e15c5551": "Niedostępny wybór",
   "8b479a8cc85ec5d8": "Szukaj w wątkach",
   "d8506254b2ca66a2": "Sekret",
-  "637537952d2b1f0a": [
-    [
-      "count",
-      "plural",
-      {
-        "few": "minuty",
-        "many": "minut",
-        "one": "minutę",
-        "other": "minut"
-      }
-    ]
-  ],
   "defe064067aaf23a": "Zapisany sekret, wprowadź nową wartość, aby go zastąpić",
   "baae238d32303934": "Nie ustawiono",
   "7b421fa00833aeca": "Podaj nazwę.",
@@ -7330,10 +7166,8 @@
   "3ac964c639e5b2de": "Format czasu",
   "6a994710fa6038b8": "Powiadomienia w aplikacji",
   "c1ad7ceaf68ebad5": "Kolejność projektów",
-  "2cbe9321e5d8acd4": "Automatyczne dokańczanie nieaktywnych wątków",
+  "1b097c415dcc1676": "Oznaczaj nieaktywne wątki jako gotowe",
   "0b9bf3c26e587da8": "Wznawianie po limitach użycia",
-  "f969738f6417c716": "Uśpij do resetu limitów",
-  "d5110e041bd41b25": "Opcje uśpienia",
   "ce4c1599719b5fd0": "Zawijanie wierszy",
   "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
   "ba67250f7e0465a6": "Open subagents proactively",
@@ -7361,7 +7195,7 @@
   "80689a0dc7d82e6c": "Instrukcje tytułów wątków",
   "3536e53c8aeccfaa": "Przywrócić ustawienia domyślne?",
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
-  "6fe6f36c8f891637": "Dni bezczynności przed automatycznym dokończeniem",
+  "eb48cc23b2b5fdb5": "Liczba dni bez aktywności przed oznaczeniem jako gotowe",
   "6274c9c302ffafc6": "Pasek boczny",
   "2d56fec612cd7754": "Zresetuj kolejność projektów do domyślnej",
   "3ab816eed991790d": "Potwierdzenia",
@@ -7436,13 +7270,10 @@
   "684552d8719c3a60": "Zostaw puste, aby użyć \"~/\" przy otwarciu okna dodawania projektu.",
   "45d2bd7dfbb9f73a": "Zresetuj katalog bazowy dodawania projektów do domyślnego",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
-  "487cb8e319034ca3": "Uśpij",
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki po zresetowaniu ich limitów użycia. Automatyczne wznawianie możesz anulować w każdym wątku.",
-  "a2311e0445c5d648": "Usypiaj wątki do zresetowania ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
-  "c3f360650bc87130": "Automatyczne dokańczanie",
-  "b15891e39aabdcdc": "Wątki na pasku bocznym bez aktywności przez ten czas są dokańczane automatycznie.",
-  "f04a742044ab187f": "Zresetuj automatyczne dokańczanie do domyślnego",
-  "35529621835469c0": "Każda nowa aktywność automatycznie przywraca wątek.",
+  "b41a41bbdc9f5fd4": "Przenoś wątki do sekcji Gotowe po okresie bez aktywności.",
+  "8556b5acc765fa6a": "Przywróć domyślny czas oznaczania jako gotowe",
+  "30391f4aa9b845ca": "Nowa aktywność automatycznie otwiera wątek ponownie.",
   "2817cd8f9d90912d": "Generowanie tekstu",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Zresetuj model generowania tekstu do domyślnego",
@@ -7543,24 +7374,12 @@
   "6d49999f19231b80": "Resetuj",
   "5a0b65cefe9ba43f": "Układ · przeciągnij elementy, aby je przenieść",
   "7a867ef413c4517b": "Odstęp",
-  "0f7bd4a3bc5eb8e5": "Status wątku, np. Pracuje lub Gotowe, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
+  "4dd0d2067a4b0d5f": "Status wątku, np. Pracuje lub Ukończone, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
   "53943fffe1a49f5a": "Upuść tu element, aby go ukryć.",
   "a6fdb122dbfc803d": "odstęp",
   "fa7abddc6635a0c7": "Podgląd",
   "25432b92f63341de": "Losuj",
   "819b8358f449c6c2": "Wysokość wiersza",
-  "1da20f6040c60f86": [
-    [
-      "count",
-      "plural",
-      {
-        "few": "godziny",
-        "many": "godzin",
-        "one": "godzinę",
-        "other": "godzin"
-      }
-    ]
-  ],
   "10a85bb6ce4c7947": [
     [
       "count",
@@ -7572,45 +7391,6 @@
         "other": "dni"
       }
     ]
-  ],
-  "4982cc81f15d2b83": [
-    [
-      "count",
-      "plural",
-      {
-        "few": "dni",
-        "many": "dni",
-        "one": "dzień",
-        "other": "dni"
-      }
-    ]
-  ],
-  "14c0cbf099871015": "Za",
-  "449d7c48b8113f6a": "Dzisiaj",
-  "e5ff1b8fe8ba62ee": "Opcje w każdym menu uśpienia, od najbliższych. Dni tygodnia oznaczają najbliższy po dzisiaj.",
-  "afdaed9cb0f89a4b": "Zresetuj opcje uśpienia do domyślnych",
-  "66a753ad66627601": "Minione na dzisiaj",
-  "39ec5f23729e7744": "Duplikat opcji powyżej",
-  "63bd95277a1e654f": "Ta sama godzina co opcja powyżej",
-  "82d83c6a4bb63a77": ["Opcja uśpienia ", ["number"]],
-  "278d44d3935722d1": ["Usuń opcję uśpienia ", ["number"]],
-  "2ac620aaa9462e5e": "Menu oferuje tylko Niestandardowe…",
-  "ae45aa87831dc0de": ["Menu teraz: ", ["options"]],
-  "ddeef0c04500cfb2": "Kiedy",
-  "826fef78c75deb51": "o",
-  "f2fa64d0e10aef83": "Godzina",
-  "1da5390b7fc0b145": "Zmniejsz",
-  "a9d12fc831bed0a8": "Ilość",
-  "fb81ab8ccef840ae": "Zwiększ",
-  "dfaf91038762f8cb": "Jednostka",
-  "61c679fe5bf0e3ee": "Dodaj opcję",
-  "deba65f5e2f62288": [
-    "Do ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " opcji"
   ],
   "70a1cf200c5e035f": "Brak uwierzytelnienia",
   "95e2dbc011342486": ["Zmniejsz ", ["label"]],
@@ -7791,84 +7571,25 @@
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
   "66029954dc3532cb": "Serwery MCP",
-  "bf9f9b222ea7ed46": "You do not have permission to change settings.",
-  "832f9ca6a9404cd0": "These servers apply to all projects. Select All projects to change them.",
-  "1ed037385c0ab77b": "Serwery tego projektu",
-  "fd173c391bab727c": "Sign-ins",
-  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "f6d44a8276ec5b0e": ["Ostatnim razem nie uruchomiły się: ", ["names"]],
+  "69d4a32df90b6452": ["Ostatnim razem wymagały zalogowania: ", ["names"]],
+  "280f2049d464fa8f": [
+    "Pochodzą z własnych ustawień agenta ",
+    ["agent"],
+    ", więc napraw je lub usuń tam. Narzędzia Cadsense Weaver działają bez nich."
+  ],
+  "d98c996595d703b7": "Dodane w starszej wersji. Agenci używają ich, dopóki ich nie usuniesz. Nowe dodawaj we własnych ustawieniach agenta.",
   "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
-  "c02abe5c5d9dd26b": "Agents reach HTTP MCP servers through Cadsense Weaver, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
-  "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
-  "7f29049c25857579": ["Wylogowano z ", ["server"]],
   "50c4ca8304c74866": ["Nie udało się usunąć ", ["server"]],
-  "e63d54d19bfab6c5": ["Usunięto ", ["server"]],
   "eed08b094a4a45b1": ["Remove ", ["server"], " from Cadsense Weaver"],
   "3945df5ce3096fc9": ["Wyloguj z ", ["server"]],
-  "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
   "e173db335036a4d7": ["Turn ", ["server"], " back on for agents in Cadsense Weaver"],
   "68175de4e6df4d1d": ["Usunąć ", ["server"], "?"],
-  "88159ef0732ea254": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " serwer MCP wymaga uwagi"],
-        "other": ["Serwery MCP wymagające uwagi (", ["count"], ")"],
-        "few": [["count"], " serwery MCP wymagają uwagi"],
-        "many": [["count"], " serwerów MCP wymaga uwagi"]
-      }
-    ]
+  "a2d51084d800dbf6": [
+    "Agenci w tym projekcie otrzymają wtedy serwer dla wszystkich projektów: ",
+    ["address"]
   ],
-  "7acaee18e3a7470e": ["Wymagane logowanie w ", ["provider"]],
-  "30a9a76e5bc07697": ["Nie udało się uruchomić w ", ["provider"]],
-  "ed16b7112186fcee": "Znalezione u Twoich agentów",
-  "ac0e43322ffe0fa7": "Pokaż serwery z",
-  "016a98136f181e3e": "Already in Cadsense Weaver.",
-  "df5c807e528ab795": "Uses SSE, which Cadsense Weaver doesn't support.",
-  "62f675cebd956a18": "Wyłączony",
-  "ac63edd4c337ade8": "Turned off in settings. Cadsense Weaver still holds its sign-in.",
-  "0462bb0803bc46c8": "Lokalny",
-  "df1024ed9076eefb": "Runs on this machine. Cadsense Weaver still holds its sign-in.",
-  "4fb23f60717d69d3": "Zwykłe HTTP",
-  "a8d382924c32c59f": "Plain HTTP to another machine; Cadsense Weaver won't send it a sign-in. Cadsense Weaver still holds its sign-in.",
-  "eb18941d08cbd941": "Nieosiągalny",
-  "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
-  "6e26e63dc5feafca": "Używa nagłówków",
-  "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
-  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
-  "599789f783e8fee1": "Bez logowania",
-  "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
-  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
-  "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
-  "28a15c6c51067f3f": "Plain HTTP to another machine; Cadsense Weaver won't send it a sign-in.",
-  "87f474254f5564fe": "Wyłączony w ustawieniach.",
-  "d7bf7c4fdd617190": "Sprawdzanie serwerów MCP…",
-  "0b5843cf39b250c2": "Nie udało się sprawdzić serwerów MCP",
-  "91024f68f8908901": "Brak serwerów MCP",
-  "cdbde8a55afbeccc": "Dodaj tutaj albo spośród serwerów Twoich agentów poniżej.",
-  "b23637a6f3b224c3": "No MCP servers configured.",
-  "d2186474e9a34805": "Serwer",
-  "e0f1789c4964d62c": "Adres lub polecenie",
-  "27e7ad8e58037a82": "Brama MCP jest wyłączona, więc nie możesz się tu zalogować.",
-  "19eb5d33bba23381": "Brama MCP jest wyłączona, więc agenci nie korzystają z tych logowań.",
-  "714569a9a89f0c1f": "The MCP gateway is off. Turn it on to use sign-ins here.",
-  "1513719fec2eab1c": "Zalogowane",
-  "09699211838572a5": "Wymagają logowania",
-  "4cfc9c05b5b568d7": "Inne serwery",
-  "4d964b4268e79ca6": "Agents in Cadsense Weaver will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
-  "bb8f7fa07872d958": "Cadsense Weaver signs out unless another configuration uses this sign-in.",
-  "42406d0592ee5ab4": "Agents stop getting it from Cadsense Weaver.",
-  "ce3e67b64d87bb9c": "Wylogowywanie…",
-  "7d15dc75ec276b91": "Odczytywanie konfiguracji agentów…",
-  "14f96c8b70800339": "Nie udało się odczytać konfiguracji agentów",
-  "afa0931235ed3081": "Nie znaleziono serwerów MCP",
-  "949f08d9aff2ddd9": "None of Claude, Codex, Grok Build or Antigravity names one in its config.",
-  "3a47c1420ef44a91": "Wszyscy agenci",
-  "e9f4c03a60bb16e0": "Źródło",
-  "1c5d25b5c3efcf91": "Transport SSE",
-  "239314091a303167": "Added",
-  "3b7f35692d960ae2": "Nieobsługiwany",
-  "773ccf965339a425": "Add",
+  "66be36ddb1335581": "Agenci przestaną go otrzymywać od Cadsense Weaver.",
   "885c3f0f158e54e3": "Systemowy monospace",
   "fcb3d30a4941a9ff": "Zresetuj czcionkę interfejsu do domyślnej",
   "f34f9a08fba94182": "Everything outside code blocks.",
@@ -7956,7 +7677,6 @@
   "236a3358c0e50ed0": "Ogólne",
   "009cca2f3dd7fb4d": "Czat",
   "6cc80e231e32f6d3": "Skróty klawiszowe",
-  "6d094f19f872ffda": "Narzędzia",
   "cb42df13dee0dc91": "Sekrety",
   "009d54a3c33f470b": "Storage",
   "b9048fe222bb7936": "O aplikacji",
@@ -7988,15 +7708,12 @@
   "e404c53a38537561": "long lines code blocks file previews",
   "4af24674bbec752d": "right side panel browser resize size every all threads",
   "097214df6550b5b2": "sortuj projekty panel boczny ręcznie utworzone ostatnie",
-  "f1057208d1899124": "uśpij gotowe ustawienia czasy później dziś wieczorem jutro w przyszłym tygodniu przypomnij",
-  "79cc709a153be9b7": "użycie limit limit zapytań reset obudź odzyskaj kontynuuj",
   "97159b8f9c3349a4": "użycie limit limit zapytań reset odzyskaj kontynuuj",
   "c55651d29a848ecd": "sidebar project folders threads multiline details",
   "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
   "c5fe746ec731243f": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator mowa ogłaszaj czytaj na głos wiadomości aktywność kroki",
   "6a6e92b79568d715": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator tytuł okna tytuł karty alt tab pasek zadań status wątku kolejność praca zatwierdzenie",
   "0b1746d76383f8d9": "compact compaction context window summarize pause codex claude opencode",
-  "77edc49aa64d5c12": "mcp server gateway sign in oauth token claude codex connector proxy",
   "7db64ecab3d3087b": "cad logowanie wylogowanie konto part studio połączenie",
   "d2f2aa0fd4e21fc9": "tab complete autouzupełnianie uzupełnianie przewiduj następny prompt wiadomość claude codex tekst widmo",
   "c6fcc247fc1ddb08": "Przywróć domyślne ustawienie sugerowania następnego promptu",
@@ -8035,8 +7752,6 @@
   "6e15bff7b6296497": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles",
   "ba742ef27be1950e": "Interwał sprawdzania stanu",
   "17705d2a5c2f4986": "odśwież dostępność wersje stan uwierzytelniania modele sondy w tle sekundy wyłączone",
-  "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
-  "4df2c6808c4dd13b": "import mcp servers claude codex grok antigravity config",
   "9218dce2812c9f0d": "zezwól wyłącz włącz otwórz steruj podgląd narzędzia sesje nadpisanie projektu",
   "57f4ae0cbcf14d19": "Profile przeglądarki",
   "dde823a184dc8596": "Domyślny profil przeglądarki",
@@ -8164,7 +7879,7 @@
   "ade891d044b9530c": "Do jutra",
   "7737f15cc36390b8": ", potrzebuje Ciebie",
   "47b0ec14afc8d78e": ", niepowodzenie",
-  "d65c42826207b5ea": ", gotowe",
+  "c4a0680c17b8bb3d": ", ukończone",
   "ed6d7d499e49f776": ", pracuje",
   "689aaab6a2ebc383": ["Nowy wątek (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Ostatnie wyszukiwania",
@@ -8183,7 +7898,6 @@
     ", gdy ta maszyna jest przeciążona. Zatrzymanie go pomoże pozostałym."
   ],
   "5b43574dce682f85": "Wystąpił błąd",
-  "f923e3ed6cf7fd31": "Uśpij wątek",
   "9440a93941cd8f94": "Konfigurowanie",
   "9d97a7f9e1151ede": "Cel",
   "a64bf8a49e0b84ca": "Pracuje",
@@ -8192,8 +7906,10 @@
   "853f8ef3cf7eddc8": "Wejście",
   "4e2cda7e59c8b279": "Ograniczone",
   "f2c2d92538d121a6": "Niepowodzenie",
-  "615d2fdc0a93bb24": "Obudzony",
+  "6161042f53498ea0": "Ukończone",
   "3289313a9cc92802": "Gotowe",
+  "0757781b553d5bb3": "Ponowne otwieranie...",
+  "9f25feb90583ab95": "Otwórz ponownie",
   "915c92ecde05b381": "Oczekujące",
   "5d951bbad16901a1": "Przypięty",
   "c44f94c59e5d5430": [
@@ -8208,7 +7924,6 @@
       }
     ]
   ],
-  "2e39e8c8279662d7": "Obudź wątek teraz",
   "a8f30f631e2b010e": "Oczekiwanie na synchronizację ze swoim środowiskiem",
   "374dac09151d4578": "Oczekujące",
   "f3e8ac2b1320c301": [
@@ -8218,37 +7933,19 @@
       "v": "v"
     }
   ],
-  "4b53176b7af3d87a": "Uśpij wątek",
-  "8e800a9dfe7f9487": "Dokończ",
-  "dd46b84dfd8849bd": "Cofnij dokończenie",
-  "5c3e33c17a1c7cf2": "Obudź",
+  "c237763b1075b047": "Oznacz jako gotowe",
+  "182049c015041be2": "Otwórz ponownie",
   "f8fec76a8dea38d4": "Niewysłany szkic",
   "b0b811c800c8af57": "Odepnij wątek",
-  "4851fe12e61ec84b": "Ukryj powiadomienie o obudzeniu",
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
-  "467c8192b9726ba6": "Cofnij dokończenie wątku",
-  "9e8470dfcf1004d6": "Dokończ wątek",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Otwórz wątek ponownie",
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Dokończone,",
-        "few": ["Dokończone ", ["count"], ","],
-        "many": ["Dokończone ", ["count"], ","],
-        "other": ["Dokończone ", ["count"], ","]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Uśpione,",
-        "few": ["Uśpione ", ["count"], ","],
-        "many": ["Uśpione ", ["count"], ","],
-        "other": ["Uśpione ", ["count"], ","]
+        "=1": "Gotowe,",
+        "other": ["Gotowe (", ["count"], "),"]
       }
     ]
   ],
@@ -8396,15 +8093,14 @@
   "0a764ad416af5d9f": "Skopiowano ścieżkę folderu",
   "8b7fe7c0b46f87af": "Nie udało się skopiować ścieżki folderu",
   "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
-  "f80e32a081fb3147": "Cofnij dokończenie",
-  "7e902de2e09b5afc": "Wybudź",
   "232e5d23fb153493": "Archiwizuj",
   "f9849d33b5718e2e": "Odepnij",
   "3929694003d683ca": "Usuń…",
   "fcdec2506ba52c87": "Uporządkuj",
   "73d28359cd450c43": "Zmień nazwę…",
   "1d0c0c1419decff5": "Przypnij",
-  "aefb74928bd5de6a": "Dokończ",
+  "fbcbdce878f85753": "Otwórz ponownie",
+  "fdf35f8601d2ebe2": "Oznacz jako gotowe",
   "00965e5fc25107db": ["Przerwij (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Przenieś wyżej",
   "020d18c320e5dd3f": "Przenieś niżej",
@@ -8529,6 +8225,7 @@
   "d810ec7c6078968a": ["Usuń ", ["name"]],
   "11f73890c3937756": "Operacje i zmienne",
   "ed0e83be5c4c238b": "Pokaż",
+  "5ada4dd68270c9ff": "Dodano",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Ta część",
   "e1dba9a36840f16b": "Inny dokument",
@@ -8583,7 +8280,6 @@
   "18e91138b699f2ed": "Obejmuje też krawędzie, które płynnie przechodzą dalej.",
   "0d2faca1d2d0e558": "Weaver nie mógł sprawdzić, gdzie powstały nowe otwory. Obejrzyj je przed scaleniem.",
   "80c51a82cc0c3cd2": ["Nie tam, gdzie kliknięto: ", ["names"], ". Sprawdź przed scaleniem."],
-  "83ab6c409a223b17": "Ta operacja nie przebudowała się w Onshape.",
   "84acaf67487f85b1": "Dodaj otwór",
   "5818dfe43f6f728b": "Wyciągnij ścianę",
   "6f49840f35868465": "Dodaj zaokrąglenie",
@@ -8619,6 +8315,8 @@
   "6062abc8cfbbfce1": "Sprawdzanie obszaru",
   "31b63608686316e5": "Nie udało się odczytać tego obszaru. Narysuj go ponownie.",
   "238f1adf78fffe0b": "Nic tu nie ma. Narysuj obrys wokół części modelu.",
+  "92f64116eb7db158": "Ta operacja nie przebudowała się w Onshape.",
+  "e1e810be13f8cd1a": "Podczas ostatniej synchronizacji ta operacja nie powiodła się w Onshape i nie było jej w kształcie.",
   "16b8ae2d3cbb107d": "To narzędzie wymaga kształtu z Onshape. Będzie można go użyć, gdy ta część zostanie tam scalona.",
   "a00fc679fdb5331f": "To narzędzie wymaga kształtu z Onshape. Aby go użyć, wybierz „Główny” w rzędzie kształtów.",
   "2119d95acf97a4ee": "Jeśli w polu czatu jest pytanie, najpierw na nie odpowiedz. W przeciwnym razie spróbuj ponownie.",
@@ -8733,10 +8431,16 @@
       }
     ]
   ],
-  "845bf824a0703849": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
-  "392e065b22df15f5": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
-  "6f8245f58e16d864": "Aby je wysłać, otwórz jedną ze swoich części tego robota.",
-  "e255c55b01306c8d": "Twoja otwarta część nie jest w dokumencie robota, więc nie można ich z nią wysłać.",
+  "e1652986a0219f38": ["Zamknąć ", ["name"], " i wysłać?"],
+  "2cc2e88369555bdf": [
+    "Nowe części trafiają do Onshape przez Part Studio w obszarze roboczym robota. ",
+    ["name"],
+    " jest gdzie indziej, więc zostanie zamknięty."
+  ],
+  "e5f25997aa2f70c4": "To, co Ty lub agent w nim zmieniliście i nie scaliliście, przepadnie razem z historią. Aby to zachować, anuluj i najpierw wyślij to przy części.",
+  "ad606abaa225a0f1": "Jej kroki cofania i ponawiania przepadną.",
+  "1d1423f4354e1006": "Zamknij i wyślij",
+  "2732556a7815630e": "Odrzuć zmiany i wyślij",
   "77f25281e8e28c98": "Robot jest starszy niż otwarta część. Zsynchronizuj, aby go zaktualizować.",
   "a4245f5eb5270bca": "Przekrój przez część",
   "13637234b136936e": "Wersja robocza zmieniła się od tego czasu. Zamknij to i wybierz ścianę ponownie na nowym kształcie.",
@@ -8747,5 +8451,25 @@
   "21ce29ba6958c96a": "Ten kształt nie ma jeszcze ściany, której to narzędzie może użyć. Działa tu tylko początek lub koniec wyciągnięcia, od którego zaczęła się część.",
   "0f50ca50581eb3ce": "Na „Głównym” tego nie będzie w podglądzie. Wybierz „Teraz”, aby dodać to tam, lub naciśnij Enter, aby mimo to dodać tutaj.",
   "c97f58c893793b82": "Ten komputer nie zbudował jeszcze najnowszej wersji roboczej, więc tego nie będzie w podglądzie. Poczekaj chwilę lub naciśnij Enter, aby mimo to dodać.",
-  "750a20bc517cb9e4": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część. Jeśli ściana jest też na „Głównym”, wybierz „Główny”, kliknij ją tam i ponownie wybierz narzędzie."
+  "750a20bc517cb9e4": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część. Jeśli ściana jest też na „Głównym”, wybierz „Główny”, kliknij ją tam i ponownie wybierz narzędzie.",
+  "0638c3d9493eae9b": "Konfiguracja określa część tej operacji. Zmień to w Onshape.",
+  "618f41f8fe6b3c37": "Przygaś robota",
+  "67c233e8c51fc24b": "Pokaż robota",
+  "f6670a564a193815": "Z Onshape",
+  "d90c48ca35069c18": "Wiązania nie są sprawdzane",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część, tylko na tym komputerze"],
+        "few": [["count"], " nowe części, tylko na tym komputerze"],
+        "many": [["count"], " nowych części, tylko na tym komputerze"],
+        "other": [["count"], " nowej części, tylko na tym komputerze"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "Dopasowanie nie jest sprawdzane.",
+  "4cf98795323ee1a4": "To Part Studio jest puste. Powiedz agentowi, co ma zrobić.",
+  "a7dfb4038a3b8049": ["Weaver nie może jeszcze utworzyć „", ["name"], "” na tym komputerze."]
 }

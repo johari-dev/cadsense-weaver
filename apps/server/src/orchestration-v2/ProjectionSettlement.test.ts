@@ -206,16 +206,8 @@ it.effect(
           updatedAt: now,
         },
       });
-      const snoozed = yield* createThread("snoozed", {
-        snoozedUntil: DateTime.add(now, { days: 1 }),
-        snoozedAt: now,
-      });
-      yield* createRun(snoozed);
-      const woke = yield* createThread("woke", {
-        snoozedUntil: DateTime.add(now, { days: 1 }),
-        snoozedAt: DateTime.subtract(old, { days: 1 }),
-      });
-      yield* createRun(woke, "failed");
+      const failed = yield* createThread("failed");
+      yield* createRun(failed, "failed");
       const background = yield* createThread("idle-background");
       yield* createItem(background, yield* createRun(background), "idle");
       const persistent = yield* createThread("persistent-monitor");
@@ -296,8 +288,7 @@ it.effect(
           idle,
           completed,
           queued,
-          snoozed,
-          woke,
+          failed,
           background,
           persistent,
           rolledBack,

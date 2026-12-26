@@ -1,5 +1,3 @@
-import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
-
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
 const currentActions = new Map<string, symbol>();
 const listeners = new Set<() => void>();
@@ -39,10 +37,8 @@ export function invalidate(kind: string, threadKey: string) {
 
 export type ThreadUndoStep =
   | { readonly action: "unsettle"; readonly restoreUnsettledAt?: string | null }
-  | { readonly action: "unsnooze" }
   /** `orderKey: null` restores a pin saved without a manual order; omitted pins at the top. */
-  | { readonly action: "pin"; readonly orderKey?: string | null }
-  | { readonly action: "snooze"; readonly snoozedUntil: string };
+  | { readonly action: "pin"; readonly orderKey?: string | null };
 
 export type ThreadUndoPlan = readonly [ThreadUndoStep, ...ThreadUndoStep[]];
 
@@ -50,65 +46,30 @@ export type ThreadUndoSource = {
   readonly pinnedAt?: string | null;
   readonly pinOrderKey?: string | null;
   readonly unsettledAt?: string | null;
-} & Partial<ThreadSnoozeShell>;
+};
 
 export function planThreadUndo(
-  action: "settle" | "snooze" | "unpin",
+  action: "settle" | "unpin",
   thread?: ThreadUndoSource | null,
-  options?: { readonly now?: string },
 ): ThreadUndoPlan {
-  // oxlint-disable-next-line effecttsgo/global-date -- synchronous planner; callers can inject `now` and the wall clock is only the default
-  const now = options?.now ?? new Date().toISOString();
-  const snoozedUntil =
-    thread?.snoozedUntil != null &&
-    effectiveSnoozed(
-      {
-        ...thread,
-        hasPendingApprovals: thread.hasPendingApprovals ?? false,
-        hasPendingUserInput: thread.hasPendingUserInput ?? false,
-      },
-      { now },
-    )
-      ? thread.snoozedUntil
-      : null;
-  if (action === "snooze") {
-    if (snoozedUntil != null) {
-      return [{ action: "snooze", snoozedUntil }];
-    }
-    return [{ action: "unsnooze" }];
-  }
   const pin: ThreadUndoStep = {
     action: "pin",
     ...(thread != null ? { orderKey: thread.pinOrderKey ?? null } : {}),
   };
-  // Pinning clears snooze on the server; restore it after restoring pin placement.
-  const snooze = snoozedUntil != null ? [{ action: "snooze" as const, snoozedUntil }] : [];
-  if (action === "unpin") return [pin, ...snooze];
+  if (action === "unpin") return [pin];
   const unsettle: ThreadUndoStep =
     thread == null
       ? { action: "unsettle" }
       : { action: "unsettle", restoreUnsettledAt: thread.unsettledAt ?? null };
-  return [unsettle, ...(thread?.pinnedAt != null ? [pin] : []), ...snooze];
+  return [unsettle, ...(thread?.pinnedAt != null ? [pin] : [])];
 }
 
 /**
  * True when a step cancelled a change that was still waiting to sync. The server never applied
- * it, so the rest of the plan has nothing to restore; see `restoresAfterDeviceCancel`.
+ * it, so the rest of the plan has nothing to restore.
  */
 export function cancelledOnDevice(value: unknown): boolean {
   return typeof value === "object" && value !== null && "cancelledOnDevice" in value;
-}
-
-/**
- * Whether a step still runs after the change it undoes was cancelled on the device. Only a
- * snooze can: the cancelled settle replaced a snooze queued on the device, which went with it.
- * `current` is the thread as shown now; a snooze it still holds needs nothing.
- */
-export function restoresAfterDeviceCancel(
-  step: ThreadUndoStep,
-  current: { readonly snoozedUntil?: string | null } | null | undefined,
-): boolean {
-  return step.action === "snooze" && current?.snoozedUntil !== step.snoozedUntil;
 }
 
 export async function executeThreadUndo<Result>(
@@ -119,9 +80,6 @@ export async function executeThreadUndo<Result>(
   let result = await execute(plan[0]);
   for (const step of plan.slice(1)) {
     if (!succeeded(result)) return result;
-    // A snooze can expire before Undo runs, and the server rejects an expired restore.
-    // oxlint-disable-next-line effecttsgo/global-date
-    if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
     result = await execute(step);
   }
   return result;

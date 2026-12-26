@@ -3,7 +3,6 @@
 // as the upstream sent them. The session's T3 bearer stops here; the upstream's own token is
 // added here and goes nowhere else.
 import { mcpServerVariableRecord, type ThreadId } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,7 +23,6 @@ import * as McpClientOAuth from "./McpClientOAuth.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
-import * as McpSignInNotices from "./McpSignInNotices.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -77,15 +75,6 @@ const readBounded = (request: HttpServerRequest.HttpServerRequest) =>
     );
   });
 
-const decodeMethod = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ method: Schema.String })),
-);
-/** The messages a client opens a session with, before it calls anything. */
-const isHandshake = (body: Uint8Array) => {
-  const message = decodeMethod(new TextDecoder().decode(body));
-  return Option.isSome(message) && ["initialize", "server/discover"].includes(message.value.method);
-};
-
 const makeHandler = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -108,8 +97,6 @@ const makeHandler = Effect.gen(function* () {
     },
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
-
-  const notices = yield* McpSignInNotices.McpSignInNotices;
 
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -210,18 +197,23 @@ const makeHandler = Effect.gen(function* () {
       );
     };
 
-    // Startup failures live in Settings. Only a failed call mid-turn needs a chat prompt.
-    const handshake = body === undefined || isHandshake(body);
-    const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
-      Effect.andThen(handshake ? Effect.void : notices.announce(scope.thread.threadId, name)),
-      Effect.as(
-        refuse(
-          401,
-          "mcp_sign_in_required",
-          `Sign in to ${name} in Cadsense Weaver, then try again.`,
-        ),
-      ),
-    );
+    // The agent passes this on. A sign-in still held may work again, as after an outage; one that
+    // ended can only be replaced by the agent's own.
+    const signInRequired = Effect.gen(function* () {
+      if (!(yield* oauth.hasEnded(upstream))) {
+        return refuse(
+          503,
+          "mcp_sign_in_unavailable",
+          `Cadsense Weaver couldn't use its sign-in to ${name} just now. Try again later.`,
+        );
+      }
+      route.setSignInRequired(true);
+      return refuse(
+        401,
+        "mcp_sign_in_required",
+        `Cadsense Weaver's sign-in to ${name} has ended. The user can remove ${name} in Settings → Providers and add it in the agent's own settings.`,
+      );
+    });
     /**
      * Authorization as of now, checked right before anything goes upstream: the credential still
      * resolves to this session, the route is still current, and settings still allow it.

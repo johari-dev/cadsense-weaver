@@ -44,8 +44,6 @@
     "proper-lockfile": "4.1.2",
     "replicad-opencascadejs": "1.1.0",
     "saxes": "6.0.0",
-    "smol-toml": "1.9.1",
-    "tldts": "catalog:",
     "undici": "catalog:",
     "yaml": "catalog:",
     "yauzl": "^3.4.0",

@@ -45,6 +45,7 @@ export * from "./cadPlacing.ts";
 export * from "./cadShapeCheck.ts";
 export * from "./cadDocument.ts";
 export * from "./cadLocalRebuild.ts";
+export * from "./cadMates.ts";
 export * from "./cadMilestone.ts";
 export * from "./cadModel.ts";
 export * from "./cadOnshape.ts";

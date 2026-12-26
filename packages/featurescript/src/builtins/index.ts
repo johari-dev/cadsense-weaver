@@ -67,8 +67,6 @@ export const UNSUPPORTED = [
   "skImage",
   "skInterpolatedSpline",
   "skInterpolatedSplineSegment",
-  "skSpline",
-  "skSplineSegment",
   "skText",
   "updateSheetMetalGeometry",
   "validateToleranceSchema",

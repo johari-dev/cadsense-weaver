@@ -108,14 +108,6 @@ export interface PinThreadInput extends ThreadCommandInput {
 }
 export type UnpinThreadInput = ThreadCommandInput;
 
-export interface SnoozeThreadInput extends ThreadCommandInput {
-  readonly snoozedUntil: string;
-}
-
-export interface UnsnoozeThreadInput extends ThreadCommandInput {
-  readonly reason: "user";
-}
-
 export interface VisitThreadInput extends ThreadCommandInput {
   readonly visitedAt: string;
   /** Counts toward search frecency; `searchQuery` is the palette query that picked it. */
@@ -580,28 +572,6 @@ export const unsettleThread = Effect.fn("EnvironmentCommands.unsettleThread")(fu
     ...(input.restoreUnsettledAt === undefined
       ? {}
       : { restoreUnsettledAt: input.restoreUnsettledAt }),
-  });
-});
-
-export const snoozeThread = Effect.fn("EnvironmentCommands.snoozeThread")(function* (
-  input: SnoozeThreadInput,
-) {
-  return yield* dispatch({
-    type: "thread.snooze",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    snoozedUntil: input.snoozedUntil,
-  });
-});
-
-export const unsnoozeThread = Effect.fn("EnvironmentCommands.unsnoozeThread")(function* (
-  input: UnsnoozeThreadInput,
-) {
-  return yield* dispatch({
-    type: "thread.unsnooze",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    reason: input.reason,
   });
 });
 

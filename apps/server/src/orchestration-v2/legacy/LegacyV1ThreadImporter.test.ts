@@ -18,6 +18,7 @@ import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
 import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
+import { resolveAutoSettlementAt } from "../ThreadSettlementService.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 
 import { layerReaderDatabase } from "../../persistence/testkit/SqliteRouting.ts";
@@ -249,6 +250,91 @@ it.effect("imports legacy rows with malformed timestamps and keeps the archive m
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "restores parked threads before the first inactivity sweep and preserves the result on replay",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      const now = DateTime.makeUnsafe("2026-02-01T00:00:00.000Z");
+      yield* TestClock.setTime(DateTime.toEpochMillis(now));
+      yield* seedLegacyThreads;
+      yield* importer.reconcileShells;
+      const id = ThreadId.make("thread:first");
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+      json_set(payload_json,
+        '$.snoozedUntil', '9999-12-31T23:59:59.000Z',
+        '$.limitRecovery', json('{"autoResume":true,"runId":"limited","resetAt":"2026-01-15T00:00:00.000Z"}'))
+      WHERE thread_id = ${id}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+      json_set(payload_json,
+        '$.snoozedUntil', '2026-02-02T00:00:00.000Z',
+        '$.limitRecovery', json('{"autoResume":true,"runId":"limited","resetAt":"2026-02-02T00:00:00.000Z"}'))
+      WHERE thread_id = 'thread:later'`;
+      yield* importer.reconcileShells;
+      const [thread] = yield* projections.getSettlementCandidates(id);
+      assert.isDefined(thread);
+      const afterDays = (days: number) =>
+        resolveAutoSettlementAt({
+          thread,
+          autoSettleAfterDays: 7,
+          nowMs: DateTime.toEpochMillis(DateTime.add(now, { days })),
+        });
+      assert.isNull(afterDays(0));
+      assert.deepStrictEqual(afterDays(8), now);
+      assert.isFalse((yield* projections.getThread(id)).limitRecovery?.autoResume);
+      assert.isTrue(
+        (yield* projections.getThread(ThreadId.make("thread:later"))).limitRecovery?.autoResume,
+      );
+      yield* TestClock.adjust("1 day");
+      yield* importer.reconcileShells;
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.deepStrictEqual((yield* projections.getSettlementCandidates(id))[0], thread);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("unarchiving after upgrade does not resume work that had a longer delay", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const events = yield* EventSink.EventSinkV2;
+    const now = DateTime.makeUnsafe("2026-02-01T00:00:00.000Z");
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    yield* seedLegacyThreads;
+    yield* importer.reconcileShells;
+    const id = ThreadId.make("thread:first");
+    const archivedAt = "2026-01-08T00:00:00.000Z";
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${archivedAt},
+      payload_json = json_set(payload_json,
+        '$.archivedAt', ${archivedAt},
+        '$.snoozedUntil', '9999-12-31T23:59:59.000Z',
+        '$.limitRecovery', json('{"autoResume":true,"runId":"limited","resetAt":"2026-01-15T00:00:00.000Z"}'))
+      WHERE thread_id = ${id}`;
+    yield* importer.reconcileShells;
+    const archived = yield* projections.getThread(id);
+    assert.deepStrictEqual(archived.archivedAt, DateTime.makeUnsafe(archivedAt));
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make("event:restore-archived"),
+          type: "thread.unarchived",
+          threadId: id,
+          providerInstanceId: archived.providerInstanceId,
+          occurredAt: now,
+          payload: { ...archived, archivedAt: null, updatedAt: now },
+        },
+      ],
+    });
+    const restored = yield* projections.getThread(id);
+    assert.isNull(restored.archivedAt);
+    assert.isFalse(restored.limitRecovery?.autoResume);
+    assert.deepStrictEqual(restored.lastSnoozeWakeAt, now);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
   it.effect("imports lightweight shells, hydrates transcripts, and remains idempotent", () =>
     Effect.gen(function* () {
@@ -450,10 +536,6 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
       );
       assert.equal(shellProjection.thread.pinOrderKey, "m");
       assert.deepEqual(
-        shellProjection.thread.snoozedUntil,
-        DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"),
-      );
-      assert.deepEqual(
         shellProjection.thread.unsettledAt,
         DateTime.makeUnsafe("2026-01-03T12:00:00.000Z"),
       );
@@ -566,8 +648,6 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
         UPDATE orchestration_v2_projection_threads
         SET payload_json = json_remove(
           payload_json,
-          '$.snoozedUntil',
-          '$.snoozedAt',
           '$.unsettledAt'
         )
         WHERE thread_id = ${threadId}
@@ -579,10 +659,6 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
       const repaired = yield* projections.getThreadProjection(threadId);
       assert.isNull(repaired.thread.pinnedAt);
       assert.isNull(repaired.thread.pinOrderKey);
-      assert.deepEqual(
-        repaired.thread.snoozedUntil,
-        DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"),
-      );
       assert.deepEqual(
         repaired.thread.unsettledAt,
         DateTime.makeUnsafe("2026-01-03T12:00:00.000Z"),

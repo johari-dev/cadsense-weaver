@@ -29,6 +29,7 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isStepInPanel } from "../cad/panelKeys";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useClientSettings } from "../hooks/useSettings";
@@ -240,6 +241,8 @@ function registerThreadUndoCommands(
           return false;
         }
         if (isCommandPaletteOpen() || isModelPickerOpen()) return false;
+        // Nobody looks at the thread list while they work on a part.
+        if (isStepInPanel(event)) return false;
         if (!undoLatestThreadAction()) return false;
         heldUndoKey = event.code;
         event.preventDefault();

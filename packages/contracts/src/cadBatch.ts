@@ -407,7 +407,7 @@ export const CadBatchState = Schema.Union([
     alsoChanges: Schema.optionalKey(CadOtherTabs),
     /** Absent when no parts were placed. */
     placed: Schema.optionalKey(CadPlacedCheck),
-    /** Absent only in a batch of an older version, which did not compare them. */
+    /** Absent when the send changes nothing in the Part Studio, and in a batch of an older version. */
     shape: Schema.optionalKey(CadShapeCheck),
     /** Absent when no part gets a name or a color. */
     looks: Schema.optionalKey(CadLooksCheck),

@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { startSlots } from "../cad/start/startSlots";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 
@@ -38,6 +39,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BotIcon,
+  BoxIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
@@ -127,7 +129,6 @@ import {
 } from "../commandPaletteStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { cn, getLocalFileManagerName, isMacPlatform, newProjectId } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
@@ -711,10 +712,9 @@ function OpenCommandPaletteDialog(props: {
           ),
         )
       : null;
-    const now = new Date().toISOString();
     // Exclude subagents, delegated tasks, side chats and workflow steps so opening a project lands on a top-level thread.
     const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
+      (thread) => thread.settledOverride !== "settled",
     );
     const latestThread = groupedProjectKeys
       ? (sortThreads(
@@ -1125,12 +1125,25 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  if (startSlots.isOffered) {
+    actionItems.push({
+      kind: "action",
+      value: "action:start-screen",
+      searchTerms: ["new project", "create project", "onshape", "link", "cad", "part", "robot"],
+      title: gt`New project`,
+      icon: <BoxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/new" });
+      },
+    });
+  }
+
   if (newProjectsRoot !== null) {
     actionItems.push({
       kind: "action",
       value: "action:new-project",
       searchTerms: ["new project", "create project", "empty", "folder"],
-      title: gt`New project`,
+      title: startSlots.isOffered ? gt`New empty folder` : gt`New project`,
       icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
       keepOpen: true,
       run: async () => {

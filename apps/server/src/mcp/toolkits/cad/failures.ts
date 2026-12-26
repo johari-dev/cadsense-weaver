@@ -1,5 +1,9 @@
 import { type CadLocalError, OrchestratorMcpFailure } from "@t3tools/contracts";
 
+/** For a tool that waited for an edit in vain. */
+export const STILL_EDITING =
+  "An edit of yours is still running, so this may be the draft from before it. Use cad_read again later.";
+
 export const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
@@ -10,7 +14,7 @@ export const toFailure = (error: CadLocalError) => {
   switch (error.reason) {
     case "no-local-copy":
       return invalid(
-        "This thread has no Part Studio. Only the user can import one. If they asked you to make a new part, start it with cad_start.",
+        "This thread has no Part Studio. Only the user can import one. Tell them how: in the desktop app, open CAD in the panel to the right of this chat and paste the link of a Part Studio there. If a robot is open there, click one of their own parts on it and choose Open part. If they asked you to make a new part, start it with cad_start.",
       );
     case "draft-changed":
       return invalid(
