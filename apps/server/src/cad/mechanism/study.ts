@@ -12,16 +12,25 @@ const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Drive = Schema.Union([
   Schema.Struct({
     from: Key,
-    kind: Schema.Literals(["open_belt", "crossed_belt", "external_gears"]),
+    kind: Schema.Literals(["open_belt", "crossed_belt", "external_gears"]).annotate({
+      description:
+        "With equally oriented parallel axes, an open belt keeps the sign and crossed belts and external gears reverse it.",
+    }),
     teeth: Schema.optionalKey(Schema.Struct({ driver: PositiveInt, driven: PositiveInt })),
     source: Source,
   }),
   Schema.Struct({
     from: Key,
     kind: Schema.Literal("other"),
-    magnitude: Schema.optionalKey(Positive),
+    magnitude: Schema.optionalKey(
+      Positive.annotate({ description: "Output per input. A 5 to 1 reduction is 0.2." }),
+    ),
     unit: Schema.Literals(["rev/rev", "mm/rev", "mm/mm"]),
-    sense: Schema.optionalKey(Schema.Literals(["positive", "negative"])),
+    sense: Schema.optionalKey(
+      Schema.Literals(["positive", "negative"]).annotate({
+        description: "Sign of output motion for positive input, relative to the two stated axes.",
+      }),
+    ),
     source: Source,
   }),
 ]);
@@ -31,7 +40,7 @@ const Group = Schema.Struct({
   kind: Schema.Literals(["fixed", "shaft", "slide", "motor"]),
   pieces: Schema.Array(Note).check(Schema.isMinLength(1), Schema.isMaxLength(50)).annotate({
     description:
-      "Representative part IDs from cad_read_robot. For motors give exactly one ID per motor in the bank.",
+      "Representative part IDs from cad_read_robot. For motors give exactly one ID per motor in the bank. Search numbered names for copies omitted from a long list.",
   }),
   source: Source,
   carriedBy: Schema.optionalKey(Key),
@@ -77,9 +86,12 @@ function problem({ groups }: typeof Description.Type) {
   if (byKey.size !== groups.length) return "Give each group a different key.";
   const pieces = groups.flatMap((group) => group.pieces);
   if (new Set(pieces).size !== pieces.length) return "Assign a part ID only once.";
-  for (const { key, kind, axis, limits, drive, motor, pieces: members } of groups) {
+  for (const { key, kind, axis, limits, drive, motor, carriedBy, pieces: members } of groups) {
     if (axis && !(Math.hypot(...axis.direction) > 0)) return "An axis needs a nonzero direction.";
-    if (kind === "fixed" && (axis || limits || drive)) return "A fixed group has no motion.";
+    if (kind === "fixed" && (axis || limits || drive || carriedBy))
+      return "A fixed group has no motion or carrier.";
+    if (!axis && (limits || motor?.facing.some((face) => face !== "unknown")))
+      return "Give an axis before stating limits or shaft directions.";
     if (motor && (kind !== "motor" || motor.facing.length !== members.length))
       return "Give the facing of each motor, only on a motor group.";
     if (limits && (limits.min >= limits.max || limits.unit !== (kind === "slide" ? "mm" : "deg")))
@@ -88,6 +100,8 @@ function problem({ groups }: typeof Description.Type) {
       const input = byKey.get(drive.from);
       if (!input || input.kind === "fixed" || kind === "motor")
         return "Drive a shaft or slide from a named moving group.";
+      if (drive.kind === "other" && drive.sense && (!axis || !input.axis))
+        return "Give both axes or omit the drive sense.";
       const unit = drive.kind === "other" ? drive.unit : "rev/rev";
       if (
         unit !==
@@ -117,6 +131,12 @@ export const Study = Schema.Struct({
   state: Schema.Literals(["empty", "proposed", "confirmed", "stale"]),
   proposal: Schema.NullOr(Proposal),
   confirmed: Schema.NullOr(Proposal),
+  history: Schema.NullOr(
+    Schema.Struct({
+      proposal: Schema.NullOr(Proposal),
+      confirmed: Schema.NullOr(Proposal),
+    }),
+  ),
   notes: Schema.Array(Schema.String),
 });
 export type Study = typeof Study.Type;

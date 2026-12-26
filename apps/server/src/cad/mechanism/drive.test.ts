@@ -94,6 +94,7 @@ const call = (args?: Record<string, unknown>, threadId = mine) =>
     }),
     Effect.provideService(McpSchema.McpServerClient, client),
   );
+const invalidParams = Schema.is(McpSchema.InvalidParams);
 const decodeStudy = Schema.decodeUnknownEffect(Study);
 const read = (args?: Record<string, unknown>, threadId = mine) =>
   call(args, threadId).pipe(Effect.flatMap((result) => decodeStudy(result.structuredContent)));
@@ -197,7 +198,16 @@ it.effect("keeps confirmation separate from a corrected proposal even after rest
       (yield* call({ ...edit, revision: changed.revision }).pipe(Effect.provide(restarted)))
         .isError,
     ).toBe(true);
+    expect(stale.history).toEqual({ proposal: corrected, confirmed: proposal });
     yield* Effect.flip(approve(stale.revision));
+    const replacement = yield* read({ revision: stale.revision, proposal: corrected }).pipe(
+      Effect.provide(restarted),
+    );
+    expect(replacement).toMatchObject({
+      state: "proposed",
+      confirmed: null,
+      history: { confirmed: proposal, proposal: null },
+    });
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 
@@ -209,6 +219,15 @@ it.effect(
       const app = yield* start;
       const { revision } = yield* read().pipe(Effect.provide(app));
       for (const invalid of [
+        { ...motor, key: "second", pieces: ["b"], motor: { facing: ["along"], source } },
+        { key: "frame", kind: "fixed", carriedBy: "input", pieces: ["b"], source },
+        {
+          key: "slide",
+          kind: "slide",
+          pieces: ["b"],
+          source,
+          limits: { unit: "mm", min: 0, max: 1, source },
+        },
         { ...shaft, pieces: ["motor"] },
         { ...shaft, pieces: ["absent"] },
         { ...shaft, key: "input" },
@@ -224,7 +243,7 @@ it.effect(
         }).pipe(
           Effect.provide(app),
           Effect.match({
-            onFailure: (error) => error instanceof McpSchema.InvalidParams,
+            onFailure: invalidParams,
             onSuccess: (answer) => answer.isError,
           }),
         );
@@ -238,6 +257,8 @@ it.effect(
       expect((yield* call({ revision, proposal }).pipe(Effect.provide(app))).isError).toBe(true);
       const next = yield* read().pipe(Effect.provide(app));
       const saved = yield* read({ revision: next.revision, proposal }).pipe(Effect.provide(app));
+      world.missing = ["local-part"];
+      expect(yield* read().pipe(Effect.provide(app))).toEqual(saved);
       world.missing = ["a"];
       expect((yield* read().pipe(Effect.provide(app))).state).toBe("stale");
       const fs = yield* FileSystem.FileSystem;

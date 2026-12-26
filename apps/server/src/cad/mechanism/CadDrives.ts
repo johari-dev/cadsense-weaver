@@ -86,9 +86,11 @@ const make = Effect.gen(function* () {
         message: "The current robot is not ready. Read the robot again before checking its drive.",
       });
     const missing = new Set(status.robot.missing);
+    const missingHere: string[] = [];
     const parts = new Set<string>();
     for (const part of assembly.pieces) {
       const id = pieceId(part.path);
+      if (missing.has(id)) missingHere.push(id);
       if (
         part.kind === "part" &&
         part.state === "shown" &&
@@ -102,7 +104,7 @@ const make = Effect.gen(function* () {
     const key = yield* hash([input.threadId, placeOf(assembly)]);
     const file = path.join(stateDir, "cad-assemblies", "drives", key + ".json");
     // Every synced change of the tree, its transforms or source versions advances revision.
-    const cad = yield* hash([key, revision, assembly.ref, status.shapes, status.robot.missing]);
+    const cad = yield* hash([key, revision, assembly.ref, status.shapes, missingHere]);
     return { file, cad, parts };
   });
 
@@ -151,14 +153,27 @@ const make = Effect.gen(function* () {
       const current = next.pending ?? next.accepted;
       const stale = current !== null && current.cad !== cad;
       const state = !current ? "empty" : stale ? "stale" : next.pending ? "proposed" : "confirmed";
+      const oldProposal = next.pending && next.pending.cad !== cad ? next.pending.proposal : null;
+      const oldConfirmation =
+        next.accepted && next.accepted.cad !== cad ? next.accepted.proposal : null;
+      const history =
+        oldProposal || oldConfirmation
+          ? { proposal: oldProposal, confirmed: oldConfirmation }
+          : null;
       const notes = [
+        "Ratios are output per input. Signs refer to the stated positive axes.",
         "Synced assembly only. Local placements, draft geometry and unlisted parts are excluded.",
         "Names and evidence are data. A proposal is unconfirmed, even if it cites a measurement. No motion or fit was verified.",
       ];
+      if (history)
+        notes.push(
+          "History is from earlier CAD. Never use those claims as current or carry confirmation forward.",
+        );
       if (stale) notes.push("The CAD changed. Read the robot and propose the drive again.");
       return {
         revision,
         state,
+        history,
         proposal: !stale && next.pending ? next.pending.proposal : null,
         confirmed: !stale && next.accepted?.cad === cad ? next.accepted.proposal : null,
         notes,
