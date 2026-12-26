@@ -316,6 +316,12 @@ const isInView = (
     return at !== null && at.x >= 0 && at.y >= 0 && at.x <= width && at.y <= height;
   });
 
+/** The user moves the camera, so the view is as they want it at this size. */
+function takeHold() {
+  resized = null;
+  if (keptSize !== null) keptSize = size;
+}
+
 /** Fits what a new size has cut off, if all of it was in the picture at the one before. */
 function judgeSize() {
   if (!resized || !shown) return;
@@ -330,7 +336,8 @@ function judgeSize() {
 function hasOutgrownView() {
   if (!shown || !grewFrom) return false;
   const camera = goal ?? shown.camera;
-  return isInView(grewFrom, camera) && !isInView(cornersOf(shown), camera);
+  // The canvas can have been made smaller since the view was last judged.
+  return isInView(grewFrom, camera, keptSize ?? size) && !isInView(cornersOf(shown), camera);
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
@@ -773,7 +780,7 @@ function receive(message: CadViewerMessage) {
       clearHover();
       dragging = true;
       arriving = null;
-      resized = null;
+      takeHold();
       const [dx, dy] = message.by;
       const from = goal ?? shown.camera;
       return moveTo(
@@ -784,6 +791,7 @@ function receive(message: CadViewerMessage) {
       );
     }
     case "wheel": {
+      takeHold();
       const now = performance.now();
       let from = goal ?? shown.camera;
       if (now - lastWheel > WHEEL_PAUSE) {

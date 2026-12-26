@@ -402,6 +402,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         modelId: file.modelId,
         stopCapturing: viewer.onCameraSettled(() => void capture()),
       };
+      followSize();
       onState({ phase: "live", viewer });
       // The view may also have come from the thread's other model, and the still can be from before the
       // clay view was turned on or off. It was shown even so, because an empty panel would be worse, but
@@ -451,11 +452,19 @@ export function createCadModelStore(input: CadModelStoreInput) {
     };
 
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    /** The panel has kept a new size, and the viewer has not been told because it is handed another version. */
+    let hasNewSize = false;
+    /** If it moves the camera, there is a picture once that has come to rest. */
+    const followSize = () => {
+      if (!hasNewSize || drawn === null) return;
+      hasNewSize = false;
+      drawn.viewer.followSize();
+    };
     const stopObserving = observeResize(host, () => {
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        // If it moves the camera, there is a picture once that has come to rest.
-        drawn?.viewer.followSize();
+        hasNewSize = true;
+        followSize();
         void capture();
       }, RESIZE_SETTLE_MS);
     });

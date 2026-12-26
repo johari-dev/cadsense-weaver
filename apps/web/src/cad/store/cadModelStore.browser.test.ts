@@ -595,6 +595,27 @@ it("W1 W3 W8 tells the viewer once that the panel has kept its size, and saves w
   expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(7) });
 });
 
+it("W11 tells it once the next version is there, if the panel kept its size just before", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("a:batch", "green");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  // Drawn, but the viewer has not said so yet.
+  const answer = app.fake.holdAnswers();
+  app.show(batch);
+  await app.fake.drew("green");
+  const { sizesKept } = app.fake;
+  app.host.style.width = "150px";
+  // Longer than the panel waits. That nothing happens has no event to wait for.
+  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(app.fake.sizesKept).toBe(sizesKept);
+  answer();
+  await app.until("live");
+  expect(app.fake.sizesKept).toBe(sizesKept + 1);
+});
+
 it("switches between a thread's own model and its batch's in place", async () => {
   await using app = await setUp();
   app.models.set("a", "red").set("a:batch", "green");

@@ -2847,7 +2847,7 @@ it("V22 still knows what was there before a look when the next version never cam
   expect(isInPicture(viewer, pair(0.05))).toBe(true);
 });
 
-// A panel that is made narrower. The failures (W1 to W10) are in the lane's list.
+// A panel that is made narrower. The failures (W1 to W13) are in the lane's list.
 const narrow = async (opened: ReturnType<typeof open>, width: number) => {
   const drawn = vi.fn<() => void>();
   opened.viewer.onViewChange(drawn);
@@ -2919,15 +2919,42 @@ it("W5 W6 judges no canvas without a size, and leaves a view alone that was brou
   expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
 });
 
-it("W9 W10 goes by where the camera is headed, also for a part that has grown", async () => {
-  using opened = await openPair();
+it("W9 goes by where the camera is headed", async () => {
+  using opened = await openCubes(pair(0.05));
   const { viewer } = opened;
+  // From so far away that it is in the picture at both sizes on the way there.
+  await viewer.show("cubes", { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * 10 });
   viewer.setView("top");
-  await viewer.show("large", "in-view");
   await narrow(opened, 200);
   viewer.followSize();
   expect((await restingCamera(viewer)).elevation).toBeCloseTo(Math.PI / 2, 6);
   expect(isWithin(viewer, 200, pair(0.05))).toBe(true);
+});
+
+it("W10 W12 fits a part that has grown while the canvas was made narrower", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  await viewer.load("large", cubes(pair(0.05)));
+  await narrow(opened, 200);
+  await viewer.show("large", "in-view");
+  viewer.followSize();
+  await restingCamera(viewer);
+  expect(isWithin(viewer, 200, pair(0.05))).toBe(true);
+});
+
+it("W13 leaves a zoom alone that came after the new size", async () => {
+  using opened = await openCubes(pair(0.01));
+  const { viewer } = opened;
+  await narrow(opened, 200);
+  // So close that it would still have fitted the width before, and does not fit this one.
+  expect(isWithin(viewer, 200, pair(0.015))).toBe(true);
+  viewer.canvas.dispatchEvent(
+    new WheelEvent("wheel", { deltaY: -240, clientX: 100, clientY: 150, cancelable: true }),
+  );
+  await until(() => expect(viewer.camera()!.distance).toBeLessThan(FRONT_CAMERA.distance * 0.9));
+  const closer = await restingCamera(viewer);
+  viewer.followSize();
+  expect(await restingCamera(viewer)).toEqual(closer);
 });
 
 // A part that grew while its thread was closed. The failures (G1 to G13) are in the lane's list.
