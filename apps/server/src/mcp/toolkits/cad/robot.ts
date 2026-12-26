@@ -27,7 +27,7 @@ import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
-import { partLagOnRobot } from "./partLag.ts";
+import { lagsOnRobot, ROBOT_FELL_BEHIND, robotWith } from "./partLag.ts";
 import { asPlaceable, revisionOf, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
@@ -68,6 +68,7 @@ const CadReadRobotTool = Tool.make("cad_read_robot", {
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
+    CadPartAndRobot.CadPartAndRobot,
   ],
 })
   .annotate(Tool.Title, "Read the robot")
@@ -112,6 +113,7 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
+    CadPartAndRobot.CadPartAndRobot,
     CadPictures.CadPictures,
   ],
 })
@@ -133,6 +135,10 @@ const MAX_PLACED_LINES = 60;
 const MAX_BODIES = 40;
 /** Agents' tool calls end at about 60 seconds. */
 const CALL_TIMEOUT_MS = 55_000;
+/** A robot that is being read can keep the drawing waiting for minutes. The last one is there meanwhile. */
+const DRAWN_BY_MS = 40_000;
+const NOT_DRAWN_ANEW =
+  "The new parts on the robot could not be drawn anew in time, so the picture has them as they were before.";
 const DEFAULT_VIEWS: ReadonlyArray<CadPictureView> = ["isometric", "front"];
 
 const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
@@ -146,8 +152,8 @@ interface Robot {
   readonly placing: CadPlacing;
   /** Nobody waited for the draft's rebuild, so its placed parts are drawn as they were, or not at all. */
   readonly isRebuilding: boolean;
-  /** Why what comes from the open part is older than the robot, null when it is not. */
-  readonly partIsOlder: string | null;
+  /** That it, what comes from the open part, or the picture is older than the rest, and could not be renewed. */
+  readonly older: ReadonlyArray<string>;
 }
 
 /**
@@ -163,36 +169,52 @@ const readRobot = Effect.fn("readRobot")(
     ) => Effect.Effect<Option.Option<A>, OrchestratorMcpFailure>,
     usesPart: boolean,
   ) {
+    const startedAt = yield* Clock.currentTimeMillis;
     const { thread } = yield* McpInvocationContext.McpInvocationContext;
     const assemblies = yield* CadAssemblies.CadAssemblies;
+    const together = yield* CadPartAndRobot.CadPartAndRobot;
     const { threadId } = thread;
     const placed = yield* CadPlacedParts.CadPlacedParts;
     const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-    // Without a robot there is nothing to wait for.
-    const before = yield* assemblies.read({ threadId });
+    // Without a robot there is nothing to wait for, and this fails.
     const { parts } = yield* placed.read({ threadId });
+    const showsPart = usesPart || parts.some(({ part }) => part._tag === "draft");
     // First, because what the part makes is worked out from what this can bring.
-    const lag =
-      usesPart || parts.some(({ part }) => part._tag === "draft") ? yield* partLagOnRobot : null;
+    const asked = yield* robotWith(lagsOnRobot);
+    const ofRobot = asked.said.robot;
+    const ofPart = showsPart ? asked.said.part : null;
     const made = yield* bodies(drawing, threadId);
     const isRebuilding = Option.isNone(made);
     const placing = yield* placed.read({ threadId });
-    const readStatus = assemblies
-      .status({ threadId })
+    const readStatus = together
+      .robotStatus({ threadId })
       .pipe(Stream.runHead, Effect.map(Option.flatMap(Option.fromNullishOr)));
     const isAnyDrawn = Option.exists(yield* readStatus, ({ robot }) => !!robot?.placed.length);
-    // Drawing the draft's own ones waits for the same rebuild.
-    const canDraw = !isRebuilding || placing.parts.every(({ part }) => part._tag !== "draft");
+    // Drawing the draft's own ones waits for the same rebuild, and all of it for a robot that is being read.
+    const canDraw =
+      !ofRobot?.isBeingRead &&
+      (!isRebuilding || placing.parts.every(({ part }) => part._tag !== "draft"));
     // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
-    if (canDraw && (placing.parts.length > 0 || isAnyDrawn)) yield* drawing.draw({ threadId });
+    const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
+    const drawn =
+      canDraw && (placing.parts.length > 0 || isAnyDrawn)
+        ? yield* drawing
+            .draw({ threadId })
+            .pipe(Effect.timeoutOption(Math.max(1_000, DRAWN_BY_MS - spentMs)))
+        : Option.some(undefined);
     const status = yield* readStatus;
     const { assembly, revision } = yield* assemblies.read({ threadId });
     // A sync can come in between. States are for the pieces of their own revision, and so is what was asked
     // about the open part.
-    if (Option.isNone(status) || status.value.revision !== revision || revision !== before.revision)
+    if (Option.isNone(status) || status.value.revision !== revision || revision !== asked.revision)
       return yield* invalid("The robot was synced just now. Try again.");
-    const partIsOlder = lag?.words ?? null;
-    const robot: Robot = { assembly, status: status.value, placing, isRebuilding, partIsOlder };
+    const fellBehind = ofRobot === null && status.value.isOlderThanPart === true;
+    const older = [
+      ...(fellBehind ? [ROBOT_FELL_BEHIND] : []),
+      ...[ofRobot, ofPart].flatMap((lag) => lag?.words ?? []),
+      ...(Option.isNone(drawn) ? [NOT_DRAWN_ANEW] : []),
+    ];
+    const robot: Robot = { assembly, status: status.value, placing, isRebuilding, older };
     return { ...robot, made: Option.getOrNull(made) };
   },
   Effect.catchTags({
@@ -312,7 +334,7 @@ const titleOf = ({ assembly, status }: Robot) =>
 
 /** What keeps the picture from being the robot as it is, for the text and for the picture itself. */
 const warningsOf = (robot: Robot) => {
-  const { status, placing, isRebuilding, partIsOlder } = robot;
+  const { status, placing, isRebuilding, older } = robot;
   const drawn = new Set(status.robot?.placed.map(({ placedId }) => placedId));
   const shapeless = placing.parts.filter(({ placedId }) => !drawn.has(placedId));
   const missing = leftOut(robot).join(", ");
@@ -320,7 +342,7 @@ const warningsOf = (robot: Robot) => {
   const waiting = status.shapes.filter((state) => state === "waiting").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
   return [
-    ...(partIsOlder === null ? [] : [partIsOlder]),
+    ...older,
     ...(isBefore ? ["The picture is still of the robot from before the last sync."] : []),
     ...(status.robot?.isWhole === false
       ? [
@@ -538,7 +560,9 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
         ) as [Named, Named, Named, Named];
         // Without any, everything would be drawn, as if nothing had been asked for.
         if (only.length > 0 && toShow.ids.length === 0)
-          return yield* invalid([...aboutNames([toShow]), "Nothing was drawn."].join(" "));
+          return yield* invalid(
+            [...warnings, ...aboutNames([toShow]), "Nothing was drawn."].join(" "),
+          );
         const placedNow = new Set<string>(placing.parts.map(({ placedId }) => placedId));
         // During a sync the file stays as it was, also with what was taken back since.
         const takenBack = status.robot.placed.flatMap(({ placedId }) =>

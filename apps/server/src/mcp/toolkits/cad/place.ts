@@ -10,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { boughtLabels, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -24,7 +25,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
-import { partLagOnRobot } from "./partLag.ts";
+import { partLagOnRobot, robotWith } from "./partLag.ts";
 
 const Millimeters = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
 const Where = {
@@ -207,29 +208,35 @@ const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts
 export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
   cad_place: McpToolAccess.actsAsCaller(({ revision, edits }) =>
     Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
       const { thread } = yield* McpInvocationContext.McpInvocationContext;
       const assemblies = yield* CadAssemblies.CadAssemblies;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       const placed = yield* CadPlacedParts.CadPlacedParts;
       const bought = yield* CadBoughtParts.CadBoughtParts;
       const { threadId } = thread;
-      const { assembly, revision: robotRevision } = yield* assemblies.read({ threadId });
+      const robot = yield* assemblies.read({ threadId });
       const before = yield* placed.read({ threadId });
       if (revision !== revisionOf(before))
         return yield* new CadRequestError({ reason: "places-changed" });
       const loaded = asPlaceable(yield* bought.read({ threadId }), before.on);
-      const isPiece = new Set(assembly.pieces.map(({ path }) => pieceId(path)));
+      const isPiece = new Set(robot.assembly.pieces.map(({ path }) => pieceId(path)));
       const isLoaded = new Set(loaded.map(({ label }) => label));
       // Only for a name that can be one of the draft's, because the draft is rebuilt for it.
       const usesPart = edits.some(
         (edit) => edit.action === "place" && !isPiece.has(edit.part) && !isLoaded.has(edit.part),
       );
-      const lag = usesPart ? yield* partLagOnRobot : null;
+      const {
+        assembly,
+        revision: robotRevision,
+        said: lag,
+      } = usesPart ? yield* robotWith(partLagOnRobot) : { ...robot, said: null };
+      const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
       const bodies = usesPart
         ? yield* drawing.bodies({ threadId }).pipe(
             Effect.timeoutOrElse({
-              // The tool ends at about a minute, and the part can have been read before this.
-              duration: "40 seconds",
+              // The tool ends at about a minute, and what was read before this is part of that.
+              duration: 55_000 - spentMs,
               orElse: () =>
                 Effect.fail(
                   invalid(

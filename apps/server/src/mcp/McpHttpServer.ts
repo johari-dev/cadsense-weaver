@@ -784,6 +784,7 @@ const registerCadViewRobot = Effect.fn("McpHttpServer.registerCadViewRobot")(fun
     | CadAssemblies.CadAssemblies
     | CadPlacedDrawing.CadPlacedDrawing
     | CadPlacedParts.CadPlacedParts
+    | CadPartAndRobot.CadPartAndRobot
     | CadBoughtParts.CadBoughtParts
     | CadPartAndRobot.CadPartAndRobot
     | CadPictures.CadPictures

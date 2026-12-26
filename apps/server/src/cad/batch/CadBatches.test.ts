@@ -54,6 +54,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../../config.ts";
+import * as CadPartAndRobot from "../assembly/CadPartAndRobot.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
@@ -438,7 +439,47 @@ const startWorld = Effect.fn("startWorld")(function* (
       part: { _tag: "draft", madeBy, nth: 0, since: historySince },
     }));
   const isExtrude = ({ featureType }: OnshapeFeature) => featureType === "extrude";
+  const syncPart: CadPartAndRobot.CadPartAndRobot["Service"]["syncPart"] = ({
+    discardRevision,
+    expectedMicroversionId,
+  }) =>
+    Effect.gen(function* () {
+      if (discardRevision === undefined) return yield* syncKeepingEdits;
+      yield* Queue.offer(syncs, discardRevision);
+      if (draft.manifest === null) {
+        return yield* new CadRequestError({ reason: "not-in-onshape" });
+      }
+      if (discardRevision !== draft.revision) {
+        return yield* new CadRequestError({ reason: "draft-changed" });
+      }
+      beforeSyncReads();
+      const mainNow = places[place].onshape.main().microversion;
+      if (expectedMicroversionId !== undefined && expectedMicroversionId !== mainNow) {
+        return yield* new CadRequestError({ reason: "main-keeps-changing" });
+      }
+      importMain(draft.revision + 1);
+      onshape.events.push("Weaver: refreshes the draft from main");
+    });
   const layerWorld = CadBatches.layer.pipe(
+    Layer.provide(
+      Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
+        syncPart,
+        followMerge: ({ source }) =>
+          Effect.sync(() => {
+            const isMain = source.microversionId === places[place].onshape.main().microversion;
+            onshape.events.push(
+              `Weaver: brings the robot up to ${isMain ? "main" : "another state"}`,
+            );
+          }),
+        openPart: () => Effect.die("A batch opens nothing."),
+        openRobot: () => Effect.die("A batch opens nothing."),
+        syncRobot: () => Effect.die("unused"),
+        partLag: () => Effect.die("unused"),
+        lags: () => Effect.die("unused"),
+        partStatus: () => Stream.die("unused"),
+        robotStatus: () => Stream.die("unused"),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(CadPlacedSends.CadPlacedSends)({
         take: ({ revision, draftRevision }) =>
@@ -568,24 +609,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         wentBackTo: () => Effect.succeed(null),
         readDraft: () => Effect.sync(() => draft),
         noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.add(draftRevision)),
-        sync: ({ discardRevision, expectedMicroversionId }) =>
-          Effect.gen(function* () {
-            if (discardRevision === undefined) return yield* syncKeepingEdits;
-            yield* Queue.offer(syncs, discardRevision);
-            if (draft.manifest === null) {
-              return yield* new CadRequestError({ reason: "not-in-onshape" });
-            }
-            if (discardRevision !== draft.revision) {
-              return yield* new CadRequestError({ reason: "draft-changed" });
-            }
-            beforeSyncReads();
-            const mainNow = places[place].onshape.main().microversion;
-            if (expectedMicroversionId !== undefined && expectedMicroversionId !== mainNow) {
-              return yield* new CadRequestError({ reason: "main-keeps-changing" });
-            }
-            importMain(draft.revision + 1);
-            onshape.events.push("Weaver: refreshes the draft from main");
-          }),
+        sync: () => Effect.die("The robot would stay behind. CadPartAndRobot does it."),
       }),
     ),
     Layer.provide(
@@ -5965,6 +5989,23 @@ for (const [title, prepare] of [
       }),
   );
 }
+
+scenario("L10 newer edits stay after a merge, and the robot gets what was merged", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(pocket);
+    yield* world.apply;
+    yield* world.settled;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    const newer = world.draft();
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    yield* turnsForWeaver(world);
+    assert.deepEqual(world.draft(), newer);
+    assert.notInclude(onshape.events, "Weaver: refreshes the draft from main");
+    assert.include(onshape.events, "Weaver: brings the robot up to main");
+  }),
+);
 
 scenario("U1 L10 another workspace of the document never got what was merged into main", (world) =>
   Effect.gen(function* () {

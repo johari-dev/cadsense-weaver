@@ -99,6 +99,8 @@ export const CadAssemblyStatus = Schema.Struct({
   /** Another one when the pieces are to be read again. */
   revision: NonNegativeInt,
   syncedAt: IsoDateTime,
+  /** The open part shows a newer state of itself, and the robot could not be brought up to it, or not yet. */
+  isOlderThanPart: Schema.optionalKey(Schema.Boolean),
   /** Whether shapes are still being read. Without it, those that are `waiting` need a sync. */
   isLoading: Schema.Boolean,
   /** One for each of its sources, in the same order. */

@@ -8269,6 +8269,7 @@
   "392e065b22df15f5": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
   "6f8245f58e16d864": "Para enviarlas, abre una de tus piezas de este robot.",
   "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella.",
+  "77f25281e8e28c98": "El robot es más antiguo que la pieza abierta. Sincroniza para actualizarlo.",
   "a4245f5eb5270bca": "Un corte a través de la pieza",
   "13637234b136936e": "El borrador ha cambiado desde entonces. Cierra esto y vuelve a elegir la cara en la forma nueva.",
   "4ffcc4ad9cf08371": "Esta variable se define más abajo. Envíala primero.",
