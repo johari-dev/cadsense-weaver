@@ -189,7 +189,7 @@ describe("splines through points", () => {
     expect(solidVolumes(built)).toEqual([expect.closeTo(1073.40549575, 4)]);
     // Two flat faces and one all the way round, as recorded for an extruded closed spline.
     const solid = [...built.geometry!.entities.values()].filter(
-      ({ createdBy, type }) => type === "FACE" && createdBy.some(([id]) => id === "Raised"),
+      ({ createdBy, type }) => type === "FACE" && createdBy[0] === "Raised",
     );
     expect(solid).toHaveLength(3);
   });
@@ -375,7 +375,11 @@ describe("what's tied to a spline", () => {
 
 describe("splines that stop", () => {
   it.each([
-    ["a direction at an inner point", wave({ derivatives: { 1: [0.01, 0] } }), true],
+    [
+      "given a direction at a point between its ends",
+      wave({ derivatives: { 1: [0.01, 0] } }),
+      true,
+    ],
     ["weights", segment(poles(HILLS, 3, HILLS_KNOTS, { isRational: true })), true],
     [
       "parameters of their own",
