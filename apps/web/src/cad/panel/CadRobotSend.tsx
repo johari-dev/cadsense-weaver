@@ -213,8 +213,11 @@ export function RobotSend(props: {
   const isElsewhere = copy !== null && !isReady && !needsLink;
   // Closing that one would lose them, and Onshape cannot take them from another document like this.
   const stuck = isElsewhere ? placing.parts.filter((one) => one.part._tag === "draft") : [];
+  /** Without the draft of the part to close, nobody knows yet if its last send has left something open. */
+  const isLoading =
+    copy !== null && (draft === null || (isElsewhere && draft.revision !== copy.draftRevision));
   const send = async () => {
-    if (isReady && draft === null) return;
+    if (isLoading) return;
     const now = await asSeen();
     if (now === null || now.parts.length === 0) return;
     if (isReady && draft !== null) await actions.apply(draft.revision, now);
@@ -325,7 +328,7 @@ export function RobotSend(props: {
                 isBusyWithPart ||
                 isBusyWithSend ||
                 stuck.length > 0 ||
-                (isReady && draft === null) ||
+                isLoading ||
                 // Sending before the last batch is known could start on top of unfinished work.
                 !batchQuery.isSuccess ||
                 isSaving ||
@@ -357,7 +360,8 @@ export function RobotSend(props: {
       {toClose === null ? null : (
         <CloseQuestion
           of={toClose.of}
-          open={toClose.isOpen}
+          // What came up since may be a reason not to close it.
+          open={toClose.isOpen && isElsewhere && !isBusyWithPart && !isBusyWithSend}
           onOpenChange={(isOpen) => setToClose({ ...toClose, isOpen })}
           onConfirm={() => void actions.applyPlaces(toClose.placing, toClose.of.draftRevision)}
         />

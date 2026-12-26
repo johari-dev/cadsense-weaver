@@ -2245,6 +2245,31 @@ it("W10 holds new parts back while nobody knows if a merge of the open part alon
   await expect.element(button("Go to Gearbox plate")).toBeVisible();
 });
 
+it("W5 W10 asks to close a part only once it is known what its last send left, and not any more when that comes up", async () => {
+  const world = withNew(SPARES);
+  const draft = draftOf([], 18);
+  const plan = { source: draft.manifest!.source, draftRevision: 18, operations: [] };
+  const state = { _tag: "discarded", mayBeInMain: true } as CadBatchState;
+  const doubtful = { ...batchOf(state, { plan }), branchWorkspaceId: null };
+  await using app = await openRobot({ ...world, draft });
+  await send.click();
+  const question = page.getByRole("alertdialog");
+  await expect.element(question).toBeVisible();
+  await act(() => app.cad.set({ batch: doubtful }));
+  await expect.element(question).not.toBeInTheDocument();
+  await expect.element(send).toBeDisabled();
+  expect(sent(app, "apply")).toEqual([]);
+
+  // The part and its batch are there, and its draft is still on the way.
+  const answer = Promise.withResolvers<void>();
+  app.cad.holdDrafts(answer.promise);
+  const next = { ...doubtful, plan: { ...plan, draftRevision: 19 } };
+  await act(() => app.cad.set({ draft: draftOf([], 19), batch: next }));
+  await expect.element(send).toBeDisabled();
+  await act(() => answer.resolve());
+  await expect.element(send).toHaveAccessibleDescription(/Finish them beside the part first/);
+});
+
 it("W10 does not hold new parts back for a merge of the open part alone that is over", async () => {
   const one = sendable(SPARES, []);
   const { manifest } = one.draft;
