@@ -2270,6 +2270,31 @@ it("W5 W10 asks to close a part only once it is known what its last send left, a
   await expect.element(send).toHaveAccessibleDescription(/Finish them beside the part first/);
 });
 
+it("W5 does not ask about a part that another one has replaced while a number was saved", async () => {
+  const world = withNew(SPARES);
+  await using app = await openRobot({ ...world, draft: draftOf([], 20) });
+  await app.click("placed-1");
+  const saved = Promise.withResolvers<void>();
+  const read = Promise.withResolvers<void>();
+  app.cad.answerPlacing(saved.promise);
+  await moved("Up").fill("20");
+  await send.click();
+  // The other window opens one whose draft takes longer than the number.
+  app.cad.holdDrafts(read.promise);
+  const other = draftOf([], 21);
+  const { manifest } = other;
+  const source = { ...manifest!.source, elementId: OnshapeElementId.make(id("5")) };
+  await act(() => app.cad.set({ draft: { ...other, manifest: { ...manifest!, source } } }));
+  saved.resolve();
+  await vi.waitFor(() => expect(app.cad.now().placing?.revision).toBe(8));
+  await expect.element(send).toBeDisabled();
+  expect(page.getByRole("alertdialog").elements()).toEqual([]);
+  await act(() => read.resolve());
+  await expect.element(send).toBeEnabled();
+  expect(page.getByRole("alertdialog").elements()).toEqual([]);
+  expect(sent(app, "apply")).toEqual([]);
+});
+
 it("W10 does not hold new parts back for a merge of the open part alone that is over", async () => {
   const one = sendable(SPARES, []);
   const { manifest } = one.draft;

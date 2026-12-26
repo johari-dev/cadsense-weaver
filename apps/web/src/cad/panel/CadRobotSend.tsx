@@ -22,7 +22,14 @@ import { changeCount } from "./cadChanges";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { ActionFailure, RetryButton, useOnshapeSession } from "./CadNotes";
-import { dismissalOf, hasBranches, isMixedMerge, isOfOtherPart, shownBatch } from "./cadStage";
+import {
+  dismissalOf,
+  hasBranches,
+  isMixedMerge,
+  isOfOtherPart,
+  isSamePart,
+  shownBatch,
+} from "./cadStage";
 import { isOn, type NewParts } from "./newParts";
 import { CadFirstSend } from "./CadFirstSend";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
@@ -216,6 +223,8 @@ export function RobotSend(props: {
   /** Without the draft of the part to close, nobody knows yet if its last send has left something open. */
   const isLoading =
     copy !== null && (draft === null || (isElsewhere && draft.revision !== copy.draftRevision));
+  const isOpenNow = ({ onshape }: OpenCopy) =>
+    onshape !== null && copy?.onshape != null && isSamePart(onshape.source, copy.onshape.source);
   const send = async () => {
     if (isLoading) return;
     const now = await asSeen();
@@ -360,8 +369,15 @@ export function RobotSend(props: {
       {toClose === null ? null : (
         <CloseQuestion
           of={toClose.of}
-          // What came up since may be a reason not to close it.
-          open={toClose.isOpen && isElsewhere && !isBusyWithPart && !isBusyWithSend}
+          // What came up since may be a reason not to close it, or another part is open by now.
+          open={
+            toClose.isOpen &&
+            isElsewhere &&
+            isOpenNow(toClose.of) &&
+            batchQuery.isSuccess &&
+            !isBusyWithPart &&
+            !isBusyWithSend
+          }
           onOpenChange={(isOpen) => setToClose({ ...toClose, isOpen })}
           onConfirm={() => void actions.applyPlaces(toClose.placing, toClose.of.draftRevision)}
         />
