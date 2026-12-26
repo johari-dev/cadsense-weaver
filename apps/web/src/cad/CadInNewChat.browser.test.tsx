@@ -266,23 +266,32 @@ it("A2 A3 A4 A5 opens another CAD in a chat of its own, and leaves this one as i
   expect(getState().getComposerDraft(app.draftId)?.prompt).toBe("Make it lighter");
 });
 
-it("A4 takes over a link that was pasted before the panel was there", async () => {
-  await using app = await openEmptyChat("draft-slow");
-  await app.openPart();
-  await act(() => app.cad.set({ onlyIn: app.threadId }));
-  await expect.element(panel).toBeVisible();
-  await act(() => app.cad.set({ isSilent: true }));
-  await another.click();
-  const composer = page.getByTestId("composer-editor");
-  await expect.element(composer).toHaveFocus();
-  const url = "https://cad.onshape.com/documents/1/w/2/e/3";
-  await userEvent.keyboard(url);
-  await expect.element(composer).toHaveTextContent(url);
-  await act(() => app.cad.set({ isSilent: false }));
-  await expect.element(link).toHaveValue(url);
-  await expect.element(link).toHaveFocus();
-  await expect.element(composer).toHaveTextContent("");
-});
+it.each([
+  ["https://cad.onshape.com/documents/1/w/2/e/3", true],
+  // As some browsers copy it.
+  ["cad.onshape.com/documents/1/w/2/e/3", true],
+  ["https://example.com/onshape.com/3", false],
+  ["Make a gearbox", false],
+])(
+  "A4 before the panel was there, %s went into the message: a link is %s",
+  async (text, isLink) => {
+    await using app = await openEmptyChat(`draft-slow-${text.length}`);
+    await app.openPart();
+    await act(() => app.cad.set({ onlyIn: app.threadId }));
+    await expect.element(panel).toBeVisible();
+    await act(() => app.cad.set({ isSilent: true }));
+    await another.click();
+    const composer = page.getByTestId("composer-editor");
+    await expect.element(composer).toHaveFocus();
+    await userEvent.keyboard(text);
+    await expect.element(composer).toHaveTextContent(text);
+    await act(() => app.cad.set({ isSilent: false }));
+    await expect.element(link).toHaveValue(isLink ? text : "");
+    // A message goes on where it was begun.
+    await expect.element(isLink ? link : composer).toHaveFocus();
+    await expect.element(composer).toHaveTextContent(isLink ? "" : text);
+  },
+);
 
 it("A1 A3 offers it in a chat with messages too, also for a part that is still empty", async () => {
   await using app = await openEmptyChat("draft-beside-thread");

@@ -8,12 +8,15 @@ import { useGT } from "gt-react";
 import { PackagePlusIcon } from "lucide-react";
 import { type RefObject, useEffect, useEffectEvent } from "react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
+import { composerDraftHasNonPromptContent, useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { readThreadProjection, readThreadShell } from "../../state/entities";
 import { HeaderButton } from "../CadToolRail";
+
+/** As browsers copy an address, some of them without how it begins. */
+const ONSHAPE_LINK = /^(https?:\/\/)?([\w-]+\.)*onshape\.com\/\S*$/i;
 
 /** The chat that was opened last to paste a link, until its field is on screen. */
 let waiting: string | null = null;
@@ -62,10 +65,14 @@ export function useLinkFocus(
   const takeOver = useEffectEvent(() => {
     if (waiting !== scopedThreadKey(threadRef)) return;
     waiting = null;
-    field.current?.focus({ preventScroll: true });
     const { getComposerDraft, setPrompt } = useComposerDraftStore.getState();
-    const message = getComposerDraft(threadRef)?.prompt.trim() ?? "";
-    if (!/^https:\/\/\S*onshape\.com\/\S+$/i.test(message)) return;
+    const draft = getComposerDraft(threadRef);
+    const message = draft?.prompt.trim() ?? "";
+    const isLink = ONSHAPE_LINK.test(message);
+    // Whoever writes a message by now goes on with it.
+    if ((message !== "" && !isLink) || (draft && composerDraftHasNonPromptContent(draft))) return;
+    field.current?.focus({ preventScroll: true });
+    if (!isLink) return;
     setPrompt(threadRef, "");
     onLink(message);
   });
