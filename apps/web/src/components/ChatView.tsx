@@ -3365,7 +3365,7 @@ export default function ChatView(props: ChatViewProps) {
     </div>
   );
   return (
-    <FileMetadataThreadProvider threadRef={activeThreadRef} cwd={workspaceCwd ?? undefined}>
+    <FileMetadataThreadProvider threadRef={routeThreadDetailRef} cwd={workspaceCwd ?? undefined}>
       {content}
     </FileMetadataThreadProvider>
   );

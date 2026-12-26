@@ -4679,6 +4679,7 @@
   "a8bd69dacb882f2d": "The Part Studio was synced or opened again since this milestone. Going back to it would undo what changed in Onshape.",
   "e4d15e29411c364f": "The Part Studio kept changing while Weaver read it. Try again.",
   "706830d48c877577": "Weaver could not read or save the local copy on this computer.",
+  "ad452e089dc7e786": "The link opens, but Weaver could not make a project for it on this computer.",
   "7117c16984e3a231": "This model is not ready to view.",
   "d78813d99c6b66df": "The draft has no changes to send.",
   "4bee60bf4b78588a": "Merge or discard the changes you already sent first.",
