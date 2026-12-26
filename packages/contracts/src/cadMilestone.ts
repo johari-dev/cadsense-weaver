@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, MessageId, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CadDraftAuthor, CadPartLook, CadVariableChange } from "./cadBatch.ts";
 import { CadManifest, CadPartStudioRef, OnshapeFeature } from "./cadDocument.ts";
 
@@ -33,6 +33,25 @@ export const CadMilestone = Schema.Struct({
   canRestore: Schema.Boolean,
 });
 export type CadMilestone = typeof CadMilestone.Type;
+
+/**
+ * A message that changed the draft, with the draft from before it. That one can be read, rebuilt and
+ * gone back to by its id, like a milestone, but is not among them. The oldest of a long thread are dropped.
+ */
+export const CadRequestState = Schema.Struct({
+  messageId: MessageId,
+  before: CadMilestone,
+  /**
+   * How many features, values, names and colors differed after the agent's last edit for it. Null when a
+   * sync came between.
+   */
+  changes: Schema.NullOr(NonNegativeInt),
+  /** False once the user went back to before it, or the draft started over. */
+  isInDraft: Schema.Boolean,
+  /** The milestone that holds its work since the user went back. */
+  keptIn: Schema.NullOr(CadMilestoneId),
+});
+export type CadRequestState = typeof CadRequestState.Type;
 
 export const CadMilestoneDraft = Schema.Struct({
   /** What the draft was made from. */
