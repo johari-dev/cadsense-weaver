@@ -162,6 +162,11 @@ export const importParts = Effect.fn("importParts")(function* (
         Effect.andThen(real.hasPart(input)),
         Effect.uninterruptible,
       ),
+    hasSmallPart: (input) =>
+      Effect.suspend(() => beforeReads).pipe(
+        Effect.andThen(real.hasSmallPart(input)),
+        Effect.uninterruptible,
+      ),
     // As the real one, which opens the files in one go.
     readDraft: (input) =>
       Effect.suspend(() => beforeReads).pipe(
