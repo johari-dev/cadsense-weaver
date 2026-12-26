@@ -1461,14 +1461,19 @@ scenario("E a new part that is begun after the look is not replaced", (world) =>
   }),
 );
 
-/** As the chat opens it. `reached` is when Onshape is asked for the first shape, which comes once `released`. */
-const openShown = Effect.fnUntraced(function* ({ onshape, together }: World) {
+/** For clients that ask to wait for the model. `reached` is when Onshape is asked for the first shape, which comes once `released`. */
+const openShown = Effect.fnUntraced(function* ({ onshape, together }: World, untilShown = true) {
   const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
   onshape.before = (path) =>
     path.endsWith("/gltf")
       ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
       : Effect.void;
-  const input = { threadId, url: linkTo(ROBOT), onlyIfEmpty: true, untilShown: true };
+  const input = {
+    threadId,
+    url: linkTo(ROBOT),
+    onlyIfEmpty: true,
+    ...(untilShown && { untilShown }),
+  };
   const opening = yield* together
     .openRobot(input)
     .pipe(
@@ -1478,6 +1483,21 @@ const openShown = Effect.fnUntraced(function* ({ onshape, together }: World) {
     );
   return { reached, released, opening };
 });
+
+// A chat can send too early, wait for a slow shape, or leave an assembly behind on a cancelled save.
+scenario("S the chat can read the parts while every shape is still on its way", (world) =>
+  Effect.gen(function* () {
+    const { reached, released, opening } = yield* openShown(world, false);
+    yield* Deferred.await(reached);
+    yield* Fiber.join(opening);
+    const { assembly } = yield* world.assemblies.read({ threadId });
+    assert.isNotEmpty(assembly.pieces);
+    const now = yield* Stream.runHead(world.assemblies.status({ threadId }));
+    assert.deepInclude(Option.getOrThrow(now), { isLoading: true, robot: null });
+    yield* Deferred.succeed(released, undefined);
+    assert.isOk((yield* world.robotStatus)?.robot);
+  }),
+);
 
 // S: whoever waits for a robot hears of another one, too early, or never; whoever gives up leaves it there.
 scenario("S answers once the robot is there, also with a part begun meanwhile", (world) =>
@@ -1542,7 +1562,7 @@ scenario("S giving up while it is being saved takes it away as well", (world) =>
           : Effect.void
         ).pipe(Effect.andThen(rename(from, to))),
     });
-    const { opening } = yield* openShown(world);
+    const { opening } = yield* openShown(world, false);
     yield* Deferred.await(saving);
     const stopping = yield* Effect.forkChild(Fiber.interrupt(opening));
     yield* Effect.yieldNow;
