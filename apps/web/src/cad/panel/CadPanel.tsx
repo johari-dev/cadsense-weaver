@@ -815,13 +815,8 @@ function OpenedPartStudio(props: {
     onScreen?.source._tag === "synced" &&
     (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
       onScreen.source.base?.microversionId !== copy?.onshape?.source.microversionId);
-  // One from this computer is always named: without changes there is no row, and it can still be held.
-  const isNamed =
-    props.hasRow ||
-    !isCurrent ||
-    onScreen?.source._tag === "local" ||
-    (onScreen?.source._tag === "synced" && copy?.onshape != null && copy.operationCount === 0);
-  const labelled = isNamed && !isOlderSync ? onScreen : null;
+  const labelled =
+    isOlderSync || (onScreen?.source._tag === "synced" && !copy?.onshape) ? null : onScreen;
   const from = copy?.onshape?.source;
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
@@ -1112,8 +1107,6 @@ function OpenedPartStudio(props: {
           <div
             className={cn(
               CAD_SURFACE_CLASS,
-              // When narrow, clear of the button that opens the feature list. The open list covers this.
-              "@max-2xl:first:mt-10",
               // The answer to a click must be seen, so it lies over the list, below its Close button.
               actions.failed !== null && "z-20 @max-2xl:mt-10",
               "flex min-h-0 w-75 max-w-full flex-col items-start gap-2 overflow-y-auto p-3",
@@ -1122,10 +1115,7 @@ function OpenedPartStudio(props: {
             {notices}
           </div>
         ) : null}
-        {/* Beside this part's tools and below its feature list button. */}
-        {isOther ? (
-          <div className="flex min-h-0 w-full @max-2xl:mt-10 @2xl:w-auto">{card}</div>
-        ) : null}
+        {isOther ? <div className="flex min-h-0 w-full @2xl:w-auto">{card}</div> : null}
       </div>
       {toolbar && (props.milestone !== null || props.isFlipped) ? (
         <CadToolRail>{viewTools}</CadToolRail>
@@ -1173,6 +1163,8 @@ function DraftControls(props: {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const focusList = useRef(false);
   const count = changeCount(draft);
   const canSend = !signedOut && syncedAt !== null;
   const sync = !canSend ? null : (
@@ -1201,7 +1193,11 @@ function DraftControls(props: {
               )}`}
               expanded={open}
               controls={open ? listId : undefined}
-              onClick={() => setOpen(!open)}
+              onClick={(event) => {
+                trigger.current = event.currentTarget;
+                focusList.current = event.detail === 0;
+                setOpen(!open);
+              }}
             >
               <span>{count}</span>
               <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
@@ -1232,7 +1228,23 @@ function DraftControls(props: {
       {open ? (
         <div
           id={listId}
-          className={cn(CAD_SURFACE_CLASS, "z-20 flex w-75 max-w-full flex-col gap-1 py-1.5")}
+          tabIndex={-1}
+          ref={(list) => {
+            if (list && focusList.current) {
+              focusList.current = false;
+              list.focus({ preventScroll: true });
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            event.stopPropagation();
+            setOpen(false);
+            trigger.current?.focus();
+          }}
+          className={cn(
+            CAD_SURFACE_CLASS,
+            "z-20 flex min-h-0 w-75 max-w-full flex-col gap-1 py-1.5 @max-2xl:mt-10",
+          )}
         >
           <CadChangeList
             operations={draft.operations}
@@ -1391,12 +1403,6 @@ function VersionSwitch(props: {
           <T>Synced</T>
         </Toggle>
       </ToggleGroup>
-      <span
-        role="status"
-        className={shown === "batch" ? "text-warning-foreground" : "text-muted-foreground"}
-      >
-        {shown === "batch" ? <T>On the temporary branch</T> : <T>As last synced</T>}
-      </span>
     </div>
   );
 }

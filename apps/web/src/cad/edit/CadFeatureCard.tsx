@@ -151,7 +151,7 @@ export function CadFeatureCard(props: CardProps) {
   return (
     <section
       aria-label={gt`Features and variables`}
-      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-74 @max-2xl:top-12 @max-2xl:z-10 @max-2xl:max-h-[calc(100%-9.5rem)] max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
+      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-74 @max-2xl:z-10 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5">
         <ToggleGroup

@@ -201,7 +201,9 @@ export function CadRobotBar(props: {
   )}`;
   return (
     <>
-      <HeaderButton icon={ArrowLeftIcon} label={gt`Back to ${{ name }}`} onClick={props.onBack} />
+      <HeaderButton icon={ArrowLeftIcon} label={gt`Back to ${{ name }}`} onClick={props.onBack}>
+        <span className="hidden max-w-28 truncate @2xl:block">{name}</span>
+      </HeaderButton>
       {count === 0 ? null : (
         <SharedTooltipTrigger
           label={pieces}

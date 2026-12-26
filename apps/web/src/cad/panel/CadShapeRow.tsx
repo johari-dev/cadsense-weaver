@@ -654,14 +654,21 @@ export function CadShapeLabel(props: {
   return (
     <p
       role="status"
-      className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4.5"
+      className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4"
     >
       <SharedTooltipTrigger
         label={source}
         render={
           <span className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground">
             <Icon aria-hidden className="size-3.5 shrink-0" />
-            <span className="wrap-anywhere">{source}</span>
+            {milestone === null ? (
+              <span className="wrap-anywhere">{source}</span>
+            ) : (
+              <span className="flex min-w-0">
+                <span className="truncate">{milestoneName(milestone)}</span>
+                <span className="whitespace-pre"> · {gt`Local only`}</span>
+              </span>
+            )}
           </span>
         }
       />

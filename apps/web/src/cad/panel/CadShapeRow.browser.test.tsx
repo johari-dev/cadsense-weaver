@@ -686,12 +686,15 @@ it("folds away, stays folded, and still says when something is missing", async (
   await expect.element(row).toBeVisible();
 });
 
-it("changes nothing where the server cannot rebuild a draft itself", async () => {
+it("names the visible shape without requesting a rebuild from an older server", async () => {
   await using app = await openPanel({ draft, batch: ready }, { on: plainThread });
   await expect.element(button("With changes")).toHaveAttribute("aria-pressed", "true");
   await expect.element(row).not.toBeInTheDocument();
-  await expect.element(label).not.toBeInTheDocument();
+  await expect.poll(app.model, SLOW).toBe("batch");
+  await expect.element(label).toHaveTextContent("Onshape · Temporary branch");
   await act(() => app.cad.set({ batch: null }));
+  await expect.poll(app.model, SLOW).toBe("synced");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your changes");
   await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
   expect(app.asked.some(({ _tag }) => _tag === "local")).toBe(false);
 });
@@ -1124,6 +1127,48 @@ it.each([
     await expect.poll(app.model, SLOW).toBe("local");
     // The shapes were there all the time.
     expect(app.cad.milestonesBuilding).toEqual(["milestone-2"]);
+  },
+);
+
+it.each([360, 540])(
+  "keeps a long milestone aligned with the draft while holding B, %i px",
+  async (width) => {
+    const name = "Gears with the longer shafts and the small clearance behind the bearing plate";
+    await using app = await openPanel(
+      { ...compared, milestones: [milestoneOf(name, 2)] },
+      { width },
+    );
+    await expect.poll(app.model, SLOW).toBe("local");
+    await button(/^Gears with the longer shafts/).click();
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await now.click();
+    await expect.poll(app.model, SLOW).toBe("local");
+    const rect = () =>
+      [...app.panel.element().querySelectorAll("canvas:not([aria-hidden])")]
+        .filter((canvas) => getComputedStyle(canvas).visibility !== "hidden")
+        .at(-1)!
+        .getBoundingClientRect()
+        .toJSON();
+    const draftRect = rect();
+    for (const control of [
+      button("5 features"),
+      label,
+      button("3 changes"),
+      button("Send to Onshape"),
+    ]) {
+      await expect.element(control).toBeInViewport({ ratio: 1 });
+      expect(control.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(draftRect.top);
+    }
+    await press("b");
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await expect
+      .element(page.getByRole("status").filter({ hasText: name }))
+      .toMatchTextContent(/ · Local only/);
+    expect(rect()).toEqual(draftRect);
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/hold-long-${width}.png` });
+    await letGo("b");
+    await expect.poll(app.model, SLOW).toBe("local");
+    expect(rect()).toEqual(draftRect);
   },
 );
 

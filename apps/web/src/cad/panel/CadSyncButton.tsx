@@ -72,7 +72,15 @@ export function CadSyncButton(props: {
         label={label}
         onClick={() => void onClick()}
         disabled={actions.pending !== null}
-      />
+      >
+        {time === null ? null : (
+          <span className="hidden @2xl:inline">
+            <T>
+              Synced <Var>{time}</Var>
+            </T>
+          </span>
+        )}
+      </HeaderButton>
     );
   }
   return (

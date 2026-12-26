@@ -1,7 +1,9 @@
 import { useGT } from "gt-react";
 import { type LucideIcon } from "lucide-react";
-import { createContext, type ReactNode, use, useState } from "react";
+import { createContext, type MouseEventHandler, type ReactNode, use, useState } from "react";
 import { createPortal } from "react-dom";
+
+import { cn } from "~/lib/utils";
 
 import { Button } from "../components/ui/button";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
@@ -26,7 +28,7 @@ export function InModelHeader({
 export function HeaderButton(props: {
   readonly label: string;
   readonly icon: LucideIcon;
-  readonly onClick: () => void;
+  readonly onClick: MouseEventHandler<HTMLButtonElement>;
   readonly disabled?: boolean;
   readonly children?: ReactNode;
   readonly expanded?: boolean;
@@ -74,7 +76,10 @@ export function CadModelArea({
         </div>
         <div
           ref={setSource}
-          className="flex min-w-0 flex-1 justify-center empty:hidden pointer-coarse:@max-[460px]:order-last pointer-coarse:@max-[460px]:basis-full"
+          className={cn(
+            "flex min-h-8 min-w-0 flex-1 justify-center empty:hidden pointer-coarse:@max-[460px]:order-last pointer-coarse:@max-[460px]:basis-full",
+            back && "@max-[460px]:order-last @max-[460px]:basis-full",
+          )}
         />
         <div ref={setEnd} className="flex items-center gap-1" />
       </div>
