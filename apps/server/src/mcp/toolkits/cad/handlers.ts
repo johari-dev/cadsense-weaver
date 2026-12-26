@@ -405,7 +405,7 @@ const handlersWith = (
           const edits = read.success.flatMap((one) => (one.action === "replace" ? [] : [one]));
           const variableChanges = yield* valuesFor(draft, edits);
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-          const isOnlyNames = edits.every(({ action }) => action === "set_part");
+          const isOnlyNames = read.success.every(({ action }) => action === "set_part");
           const { meant, refused, bodies } = yield* partsMeant(
             draft,
             operations,

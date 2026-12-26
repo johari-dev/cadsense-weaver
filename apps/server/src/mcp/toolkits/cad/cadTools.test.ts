@@ -1727,18 +1727,26 @@ live("short steps draw a part that stays changeable, in one step to undo", () =>
     expect((yield* call("cad_check")).rebuilt[0]).toContain("The whole draft was rebuilt");
     expect((yield* now).partLooks).toMatchObject([{ madeBy: "plate", name: "Base plate" }]);
 
+    // Sizes alone are no names alone: the answer knows the parts of the new shape and what they are called.
+    const third = yield* call("cad_edit", {
+      revision: second.revision,
+      steps: "set boss depth 9",
+    });
+    expect(third.changes[0]).toContain('"Base plate"');
+    expect(third.parts).toEqual([expect.stringMatching(/^"Base plate"; .* 80 x 40 x 15 mm /)]);
+
     // One line that is not understood, and nothing of the call is saved.
-    const nothing = { revision: second.revision, steps: "delete round\nsketch x on plate.side" };
+    const nothing = { revision: third.revision, steps: "delete round\nsketch x on plate.side" };
     expect(yield* refusal("cad_edit", nothing)).toMatch(
       /^Step 2: there is no face plate\.side.* Nothing was saved\.$/,
     );
     const both = {
-      revision: second.revision,
+      revision: third.revision,
       steps: "delete round",
       edits: [{ action: "delete", featureId: "round" }],
     };
     expect(yield* refusal("cad_edit", both)).toContain("either steps or edits");
-    expect((yield* now).revision).toBe(second.revision);
+    expect((yield* now).revision).toBe(third.revision);
   }),
 );
 
