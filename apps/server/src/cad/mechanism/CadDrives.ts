@@ -79,6 +79,10 @@ const changed = () =>
     message: "The robot or drive study changed. Use cad_read_robot and cad_read_drive again.",
   });
 
+function hasRanges({ pending, accepted }: typeof Copies.Type) {
+  return [pending, accepted].some((copy) => copy?.proposal.groups.some((group) => group.limits));
+}
+
 function historyOf(copy: Copy | null) {
   if (!copy) return null;
   const { groups, omissions } = copy.proposal;
@@ -132,9 +136,6 @@ const make = Effect.gen(function* () {
           : empty;
       }).pipe(Effect.mapError(storageFailed));
       const token = (state: Saved) => hash([cad, state.revision]);
-      const hasRanges = [saved.pending, saved.accepted].some((copy) =>
-        copy?.proposal.groups.some((group) => group.limits),
-      );
       let pending = yield* inspect(saved.pending);
       let accepted = yield* inspect(saved.accepted);
       let version = saved.revision;
@@ -176,7 +177,7 @@ const make = Effect.gen(function* () {
         revision: version,
         pending,
         accepted,
-        ...((hasRanges || saved.retired) && {
+        ...((saved.retired || hasRanges(saved)) && {
           retired: saved.retired ?? { pending: saved.pending, accepted: saved.accepted },
         }),
       };
@@ -250,7 +251,7 @@ const make = Effect.gen(function* () {
         notes.push(
           "History is for reference only. Never use an earlier study as a current result.",
         );
-      if (hasRanges)
+      if (hasRanges(next))
         notes.push(
           "Older ranges remain on disk. They cannot establish stroke and are excluded from this study.",
         );
