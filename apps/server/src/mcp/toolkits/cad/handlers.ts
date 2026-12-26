@@ -28,6 +28,7 @@ import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
 import { rebuildLines } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
+import { looseSketches } from "./sketches.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -440,6 +441,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
                 : "the draft changed again right after"
             }. Use cad_read, then cad_check.`,
           };
+        const loose = looseSketches(operations, after.workingFeatures);
         return {
           revision: named.revision,
           changes: bounded([...lookLines(after, named.bodies), ...changeLines(after)]),
@@ -449,6 +451,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
             // Those of the shape after the edit, if it is known.
             parts: bounded(partLines(after, named.bodies).parts),
           }),
+          ...(loose !== null && { sketches: clip(loose) }),
           ...(late !== null && { warning: late.words }),
         };
       }),

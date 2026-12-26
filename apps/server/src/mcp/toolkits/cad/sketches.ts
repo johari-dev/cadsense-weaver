@@ -1,0 +1,53 @@
+import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
+
+import { inputsOf, isObject } from "./feature.ts";
+
+/** What keeps a person from changing this sketch by hand, or null. */
+const looseness = ({ entities, constraints }: OnshapeFeature) => {
+  // Points alone have no size, and nothing that falls apart.
+  const curves = Array.isArray(entities)
+    ? entities
+        .filter(isObject)
+        .filter(({ btType }) => typeof btType === "string" && btType.startsWith("BTMSketchCurve"))
+    : [];
+  if (curves.length === 0) return null;
+  const list = Array.isArray(constraints) ? constraints.filter(isObject) : [];
+  if (list.length === 0) return "no constraints";
+  const inputs = list.flatMap(({ parameters }) => [...inputsOf(parameters)]);
+  const hasDimension = inputs.some(
+    ([id, { expression }]) =>
+      typeof expression === "string" &&
+      expression.trim() !== "" &&
+      // Where the dimension's label is drawn.
+      !id.startsWith("label"),
+  );
+  // One thing outside the sketch gives it a place. Two, or a projected edge, can give it its size too.
+  const followsOthers =
+    list.some(({ constraintType }) => constraintType === "PROJECTED") ||
+    inputs.filter(([id]) => id.startsWith("external")).length > 1;
+  return hasDimension || followsOthers ? null : "no dimension";
+};
+
+/**
+ * One line about the new sketches that fall apart, or keep their size, when somebody changes them by hand.
+ * `features` are those after the edit, because a later step of it may change or delete what it drew.
+ */
+export const looseSketches = (
+  operations: ReadonlyArray<CadOperation>,
+  features: ReadonlyArray<OnshapeFeature>,
+): string | null => {
+  const added = new Set(
+    operations.flatMap((one) => (one._tag === "add-feature" ? [one.feature.featureId] : [])),
+  );
+  const drawn = features.filter(
+    ({ featureId, featureType }) => featureType === "newSketch" && added.has(featureId),
+  );
+  const loose = drawn.flatMap((sketch) => {
+    const why = looseness(sketch);
+    return why === null ? [] : [`"${shownName(sketch)}" (${sketch.featureId}) has ${why}`];
+  });
+  return loose.length === 0
+    ? null
+    : `${loose.length} of ${drawn.length} new sketches are hard to change by hand: ${loose.join(", ")}.`;
+};
