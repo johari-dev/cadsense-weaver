@@ -7900,6 +7900,8 @@ for (const [title, name, wanted] of [
       // The panel says that somebody saved just before the merge when these two differ.
       assert.isTrue("mergedInto" in state && state.mergedInto !== null);
       assert.isFalse("mergedInto" in state && state.mergedInto === checkedAgainst);
+      // This send wrote to that Variable Studio too, so what they saved there can be gone.
+      assert.lengthOf(("overwritten" in state && state.overwritten) || [], 1);
     }),
   );
 
@@ -13982,3 +13984,174 @@ placing("one click: S2 a hold beside which others wrote is for the user", (world
     assert.isFalse(onshape.calls.some(isMerge));
   }),
 );
+
+// A merge into a main that had just moved. O1 to O11 are in the lane's list: Onshape overwrites what somebody
+// saved right before, and says nothing.
+
+/** Somebody saves to main after Weaver's last look at it. */
+const saveBeforeMerge = ({ onshape }: World, change: Change) =>
+  onshape.interfere({
+    on: isMerge,
+    before: Effect.sync(() => onshape.edit(onshape.mainId, "just in time", change)),
+  });
+/** Absent is what it says when it names nothing. An empty list would read like "nothing is lost". */
+const overwrittenOf = (state: CadBatchState) =>
+  "overwritten" in state ? state.overwritten : undefined;
+const isPast = ({ method, path }: OnshapeCall) =>
+  method === "GET" && /\/m\/[0-9a-f]{24}\/(?:elements|e\/e{24}\/features)$/.test(path);
+for (const [title, mine, theirs, names] of [
+  ["O2 the same size", wider, setValue("Fillet", "radius", "6 mm"), ["Fillet 1"]],
+  ["O2 a feature that this deletes", remove("Fillet"), wider, ["Fillet 1"]],
+  ["O1 another feature", wider, setValue("Boss", "depth", "9 mm"), undefined],
+  ["O1 a new feature", wider, addLast(fillet("theirs", "Theirs", "Extrude", "1 mm")), undefined],
+  ["O1 a feature that they delete", wider, remove("Boss"), undefined],
+] as const)
+  scenario(`${title}, saved right before the merge, is named only when it is gone`, (world) =>
+    Effect.gen(function* () {
+      world.change(mine);
+      saveBeforeMerge(world, theirs);
+      const { state } = yield* applyAndMerge(world);
+      assert.isTrue("unchecked" in state && state.unchecked, describeState(state));
+      assert.deepEqual(overwrittenOf(state), names && [...names]);
+    }),
+  );
+
+scenario(
+  "O1 O2 what somebody does after the merge changes nothing about what it overwrote",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      const theirs = setValue("Fillet", "radius", "6 mm");
+      saveBeforeMerge(world, theirs);
+      // They notice at once, and put it back before Weaver has read main.
+      onshape.interfere({
+        on: (call) => isListRead(call) && onshape.calls.some(isMerge),
+        before: Effect.sync(() => onshape.edit(onshape.mainId, "again", theirs)),
+      });
+      yield* world.apply;
+      yield* world.settled;
+      yield* world.merge;
+      // No sync follows, because main does not hold the draft any more.
+      const { state } = yield* world.landed;
+      assert.deepEqual(overwrittenOf(state), ["Fillet 1"], describeState(state));
+    }),
+);
+
+for (const isSaved of [false, true])
+  placing(
+    `O1 a merge that arrives twice ${isSaved ? "after a save" : "alone"} blames nobody for our own`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(addBrace);
+        yield* world.place(placedAt("Tower brace", ofDraft, 0.4));
+        onshape.interfere({
+          on: isMerge,
+          twice: true,
+          ...(isSaved && {
+            before: Effect.sync(() =>
+              onshape.edit(onshape.mainId, "just in time", setValue("Boss", "depth", "9 mm")),
+            ),
+          }),
+        });
+        const { state } = yield* applyAndMerge(world);
+        assert.isTrue("unchecked" in state && state.unchecked, describeState(state));
+        assert.notProperty(state, "overwritten");
+      }),
+  );
+
+scenario("O5 a merge into the main that was checked reads nothing about the past", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    const { state } = yield* applyAndMerge(world);
+    assert.strictEqual(state._tag, "merged");
+    assert.notProperty(state, "overwritten");
+    assert.isFalse(world.onshape.calls.some(isPast));
+  }),
+);
+
+scenario("O4 what cannot be read is not named, and the merge stands", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    saveBeforeMerge(world, setValue("Fillet", "radius", "6 mm"));
+    onshape.interfere({ on: isPast, answer: { status: 404, body: { message: "Not found." } } });
+    const { state, checkedAgainst } = yield* applyAndMerge(world);
+    assert.isTrue(state._tag === "merged" && state.unchecked);
+    assert.isTrue("mergedInto" in state && state.mergedInto !== checkedAgainst);
+    assert.notProperty(state, "overwritten");
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+  }),
+);
+
+scenario("O6 without the answer to the merge nobody knows what it overwrote", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    yield* world.apply;
+    yield* world.settled;
+    world.onshape.interfere({
+      on: isMerge,
+      before: Effect.sync(() =>
+        world.onshape.edit(world.onshape.mainId, "just in time", setValue("Boss", "depth", "9 mm")),
+      ),
+      lose: "answer",
+    });
+    yield* world.merge;
+    yield* world.settled;
+    // The button is "Check what happened" by now.
+    yield* world.merge;
+    const { state } = yield* world.settled;
+    assert.isTrue("mergedInto" in state && state.mergedInto === null, describeState(state));
+    assert.notProperty(state, "overwritten");
+  }),
+);
+
+placing("O7 an assembly that this send and somebody else changed is named", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addBrace);
+    yield* world.place(placedAt("Tower brace", ofDraft, 0.4));
+    onshape.interfere({
+      on: isMerge,
+      before: Effect.sync(() =>
+        onshape.editRobot(onshape.mainId, ROBOT, (copies) =>
+          copies.map((copy, at) => (at === 0 ? { ...copy, transform: rowsAt(0.9) } : copy)),
+        ),
+      ),
+    });
+    const { state } = yield* applyAndMerge(world);
+    const [robot] = overwrittenOf(state) ?? [];
+    assert.isString(robot, describeState(state));
+    assert.lengthOf(overwrittenOf(state)!, 1);
+  }),
+);
+
+for (const isAgain of [false, true])
+  scenario(
+    `O11 main is the last thing read before a merge${isAgain ? " that is sent again" : ""}`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape } = world;
+        world.change(wider);
+        yield* world.apply;
+        yield* world.settled;
+        if (isAgain) {
+          onshape.interfere({ on: isMerge, lose: "request" });
+          yield* world.merge;
+          yield* world.settled;
+          yield* world.merge;
+          // After the third look its time is up, and the next one may be sent.
+          let looks = 0;
+          onshape.interfere({
+            on: (call) => isVersionRead(call) && ++looks === 3,
+            after: Effect.sync(() => world.passTime(31_000)),
+          });
+        }
+        yield* world.mergeAtOnce;
+        yield* world.landed;
+        const { calls } = onshape;
+        const last = calls[calls.findLastIndex(isMerge) - 1]!;
+        assert.isTrue(isVersionRead(last) && last.path.includes(onshape.mainId), last.path);
+      }),
+  );

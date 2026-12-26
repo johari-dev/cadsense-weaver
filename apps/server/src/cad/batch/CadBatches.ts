@@ -672,17 +672,31 @@ const nameOnly = ({
  * then come without what is in them.
  */
 /** What is different in the Part Studio that the branch began with than at the user's last sync, by name. */
-const changedByOthers = ({ baseFeatures, start }: SavedBatch): ReadonlyArray<string> => {
-  const now = start ?? [];
-  const before = new Map(baseFeatures.map((one) => [one.featureId, one]));
+const changedByOthers = ({ baseFeatures, start }: SavedBatch): ReadonlyArray<string> =>
+  changedSince(baseFeatures, start ?? []).map(shownName);
+
+/** Those of `now` that are new or different, and those of `before` that are gone. */
+const changedSince = (before: Features, now: Features): Features => {
   const isThere = new Set(idsOf(now));
   return [
-    ...now.filter((one) => {
-      const was = before.get(one.featureId);
-      return was === undefined || !sameFeaturesButForIds([was], [one]);
-    }),
-    ...baseFeatures.filter(({ featureId }) => !isThere.has(featureId)),
-  ].map(shownName);
+    ...now.filter((one) => !isAsIn(before, one)),
+    ...before.filter(({ featureId }) => !isThere.has(featureId)),
+  ];
+};
+const isAsIn = (features: Features, one: Features[number]) => {
+  const same = features.find(({ featureId }) => featureId === one.featureId);
+  return same !== undefined && sameFeaturesButForIds([same], [one]);
+};
+/** What others made of `start` and main does not have like that after the merge. */
+const overwrittenIn = (
+  main: Features,
+  { start, theirs }: { readonly start: Features; readonly theirs: Features },
+) => {
+  const isTheirs = new Set(idsOf(theirs));
+  const isInMain = new Set(idsOf(main));
+  return changedSince(start, theirs).filter((one) =>
+    isTheirs.has(one.featureId) ? !isAsIn(main, one) : isInMain.has(one.featureId),
+  );
 };
 
 /** Of a check that found nothing to decide, what the user still gets to read. */
@@ -2816,6 +2830,48 @@ const make = Effect.gen(function* () {
   });
 
   /** Whether the draft may be replaced by main, because main holds everything in it. */
+  /**
+   * Names of what somebody saved to main after the last look and the merge changed again: Onshape merges into main
+   * as it is by then, and overwrites without a word. Compared at three versions that no later edit can change. Never
+   * says that nothing is lost, because names, colors and the order of features are not looked at.
+   */
+  const findOverwritten = Effect.fn("CadBatches.findOverwritten")(
+    function* (job: Job, main: BatchOnshape.BranchFeatures, mergedInto: OnshapeMicroversionId) {
+      const { start, batch, mergedAs } = job.saved;
+      const { checkedAgainst, plan } = batch;
+      if (start === null || checkedAgainst === null || mergedAs === undefined) return [];
+      const { featuresAt, tabsAt } = job.onshape;
+      const theirs = yield* featuresAt(mergedInto);
+      const after = main.microversionId === mergedAs ? main.features : yield* featuresAt(mergedAs);
+      const features = overwrittenIn(after, { start, theirs }).map(shownName);
+      // The merge leaves a tab as they left it, unless this send wrote to it too.
+      const written = new Set<OnshapeElementId>([
+        ...changedTables(job.saved).map(({ before }) => before.elementId),
+        ...(plan.placed === undefined ? [] : [plan.placed.on.elementId]),
+      ]);
+      if (written.size === 0) return features;
+      const [checked, saved, merged] = yield* Effect.all(
+        [tabsAt(checkedAgainst), tabsAt(mergedInto), tabsAt(mergedAs)],
+        { concurrency: 3 },
+      );
+      const tabs = checked.flatMap(({ id, name, microversionId }) => {
+        const theirs = saved.find((tab) => tab.id === id);
+        const after = merged.find((tab) => tab.id === id);
+        const isTheirs = theirs?.microversionId !== microversionId;
+        const isOverwritten = isTheirs && theirs?.microversionId !== after?.microversionId;
+        // By the name that they see in that entry of the history.
+        return written.has(id) && isOverwritten ? (theirs?.name ?? name) : [];
+      });
+      return [...features, ...tabs];
+    },
+    Effect.timeout("30 seconds"),
+    Effect.catch((error) =>
+      Effect.logWarning("Could not read what a CAD merge has overwritten", { error }).pipe(
+        Effect.as([]),
+      ),
+    ),
+  );
+
   const finishMerge = Effect.fn("CadBatches.finishMerge")(function* (
     job: Job,
     main: BatchOnshape.BranchFeatures,
@@ -2823,10 +2879,16 @@ const make = Effect.gen(function* () {
       readonly mergedInto: OnshapeMicroversionId | null;
       readonly microversionId: OnshapeMicroversionId;
       readonly unchecked: boolean;
+      readonly overwritten?: ReadonlyArray<string>;
     },
   ) {
+    const { mergedInto } = result;
+    const hasMoved = mergedInto !== null && mergedInto !== job.saved.batch.checkedAgainst;
+    const overwritten =
+      result.overwritten ?? (hasMoved ? yield* findOverwritten(job, main, mergedInto) : []);
     const merged = {
-      mergedInto: result.mergedInto,
+      mergedInto,
+      ...(overwritten.length > 0 && { overwritten }),
       microversionId: main.microversionId,
       unchecked: result.unchecked || main.microversionId !== result.microversionId,
     };
@@ -3599,7 +3661,7 @@ const make = Effect.gen(function* () {
     yield* requireAsChecked(job);
     const { batch, checked } = job.saved;
     // It has landed, or someone has changed main. Either way the user has to look again.
-    const settled = yield* Effect.gen(function* () {
+    const lookAtMain = Effect.gen(function* () {
       if ((yield* job.onshape.microversion(job.mainId)) === batch.checkedAgainst) return null;
       return yield* settleMerge(job);
     }).pipe(
@@ -3612,9 +3674,14 @@ const make = Effect.gen(function* () {
         }),
       ),
     );
-    if (settled !== null) return settled.mayRefresh;
+    // First, because whoever has merged the branch may have removed it too.
+    const landed = yield* lookAtMain;
+    if (landed !== null) return landed.mayRefresh;
     const branchNow = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
     if (branchNow !== checked?.microversionId) return yield* stopped("branch-changed");
+    // Again, because Onshape overwrites what is saved to main after this.
+    const moved = yield* lookAtMain;
+    if (moved !== null) return moved.mayRefresh;
     return yield* sendMerge(job, branchId);
   });
 
