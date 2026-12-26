@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { changesBetween } from "../src/replay/Changes.ts";
-import type { FeatureJson } from "../src/replay/FeatureList.ts";
+import type { FeatureJson, ParameterJson } from "../src/replay/FeatureList.ts";
 import type { Rebuild } from "../src/replay/PartStudio.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import {
@@ -13,6 +13,7 @@ import {
   from,
   line,
   made,
+  packed,
   picks,
   regionsOf,
   written,
@@ -220,5 +221,138 @@ describe("what a change made different", () => {
         [...sizes("10 mm", "25 mm"), ...rods, ...chain],
       ).features,
     ).toEqual(["V_b", "Rod_2", "First", "Second", "Third"]);
+  });
+
+  it("sees a curve that is wider between the same ends", () => {
+    const oval = (minor: number) => [
+      feature(
+        "One",
+        "newSketch",
+        [written("sketchPlane", 'qCreatedBy(makeId("Top"), EntityType.FACE)')],
+        {
+          btType: "BTMSketch-151",
+          entities: [
+            {
+              btType: "BTMSketchCurve-4",
+              entityId: "oval",
+              isConstruction: false,
+              geometry: {
+                btType: "BTCurveGeometryEllipse-1189",
+                radius: 0.01,
+                minorRadius: minor / 1000,
+                xCenter: 0,
+                yCenter: 0,
+                xDir: 1,
+                yDir: 0,
+              },
+            },
+          ],
+          constraints: [],
+        },
+      ),
+      extrude("Rod_1", "One", "10 mm"),
+      custom("X", written("part", bodyOf("Rod_1"))),
+    ];
+    expect(compared(oval(3), oval(6))).toEqual({
+      features: ["One", "Rod_1", "X"],
+      gone: ["Rod_1"],
+      made: ["Rod_1"],
+    });
+  });
+
+  it("counts whatever another one that was left out may have done to the same part before", () => {
+    const on = (id: string, rod: string, wide: string) =>
+      custom(id, written("part", bodyOf(rod)), amount("wide", wide));
+    const both = (...rest: FeatureJson[]) => [...sizes("10 mm"), ...rods, ...rest];
+    const [first, second] = [on("First", "Rod_1", "1 mm"), on("Second", "Rod_1", "1 mm")];
+    const reach = (...now: FeatureJson[]) => compared(both(first, second), both(...now)).features;
+    expect(reach(first, second)).toEqual([]);
+    expect(reach(on("First", "Rod_1", "2 mm"), second)).toEqual(["First", "Second"]);
+    expect(reach(second)).toEqual(["Second"]);
+    expect(reach({ ...first, suppressed: true }, second)).toEqual(["First", "Second"]);
+    expect(reach(second, first)).toEqual(["Second", "First"]);
+    expect(reach(on("First", "Rod_2", "1 mm"), second)).toEqual(["First", "Second"]);
+    // On another part it's nothing to the second one.
+    const other = on("First", "Rod_2", "1 mm");
+    expect(
+      compared(both(other, second), both(on("First", "Rod_2", "2 mm"), second)).features,
+    ).toEqual(["First"]);
+  });
+
+  it("takes a pick that can find anything for one that does", () => {
+    const more = written("part", bodyOf("Rod_2"));
+    const reach = (one: FeatureJson) =>
+      compared(
+        [...sizes("10 mm"), ...rods, one],
+        [...sizes("12 mm"), ...rods, one],
+      ).features.includes("X");
+    expect(reach(custom("X", more))).toBe(false);
+    expect(reach(custom("X", more, written("rest", "qEverything(EntityType.BODY)")))).toBe(true);
+    const transient = { btType: "BTMIndividualQuery-138", deterministicIds: ["JHD"] };
+    expect(
+      reach(
+        custom("X", more, {
+          btType: "BTMParameterQueryList-148",
+          parameterId: "rest",
+          queries: [transient],
+        }),
+      ),
+    ).toBe(true);
+    const swept = made("SWEPT_BODY", "BODY", "Rod_1/opExtrude", from(curve("One", "one")));
+    const spaced = packed(swept).replace("qCompressed(1.0,", "qCompressed( 1.0, ");
+    expect(reach(custom("X", more, written("rest", spaced)))).toBe(true);
+    // The text of a feature can hold another one's id without being a pick of it.
+    expect(reach(custom("X", more, { ...choice("note", "Text", "Rod_1") }))).toBe(false);
+  });
+
+  it("tells which of two parts in one place is gone", () => {
+    const pair = (depth: string) => [
+      sketch("One", circle("one", [0, 0], 5)),
+      extrude("Rod_1", "One", depth),
+      extrude("Rod_2", "One", "10 mm"),
+    ];
+    expect(compared(pair("10 mm"), pair("12 mm"))).toEqual({
+      features: ["Rod_1"],
+      gone: ["Rod_1"],
+      made: ["Rod_1"],
+    });
+  });
+
+  it("tells a text from a number in a variable", () => {
+    const set = (type: string, id: string, value: ParameterJson) =>
+      feature("V_n", "assignVariable", [
+        choice("mode", "VariableMode", "ASSIGNED"),
+        choice("variableType", "VariableType", type),
+        { btType: "BTMParameterString-149", parameterId: "name", value: "n" },
+        { ...value, parameterId: id },
+      ]);
+    const uses = custom("X", amount("count", "#n"), written("part", bodyOf("Rod_2")));
+    const with_ = (one: FeatureJson) => [...sizes("10 mm"), ...rods, one, uses];
+    const number = with_(set("NUMBER", "numberValue", amount("", "10")));
+    const text = with_(set("ANY", "anyValue", amount("", '"10"')));
+    expect(compared(number, text).features).toEqual(["V_n", "X"]);
+  });
+
+  it("goes by the curves of a sketch that are used, not by the outline of the face it's on", () => {
+    // A block that gets longer, and a circle on its side that stays where it was.
+    const block = (length: number) => [
+      sketch(
+        "One",
+        line("s0", [0, 0], [length, 0]),
+        line("s1", [length, 0], [length, 20]),
+        line("s2", [length, 20], [0, 20]),
+        line("s3", [0, 20], [0, 0]),
+      ),
+      extrude("Block", "One", "10 mm"),
+      feature(
+        "Side",
+        "newSketch",
+        [written("sketchPlane", 'qCapEntity(makeId("Block"), CapType.END, EntityType.FACE)')],
+        { btType: "BTMSketch-151", entities: [circle("spot", [10, 10], 2)], constraints: [] },
+      ),
+      custom("Belt", picks("around", curve("Side", "spot"))),
+      custom("Plate", written("face", 'qCreatedBy(makeId("Side"), EntityType.FACE)')),
+    ];
+    expect(compared(block(40), block(50)).features).toEqual(["One", "Block", "Side", "Plate"]);
   });
 });

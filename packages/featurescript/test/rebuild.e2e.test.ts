@@ -264,6 +264,45 @@ describe("leaving out what can't be built", () => {
     expect(gone([thick, outline, other, plate]).volumes).toEqual([expect.closeTo(60 * 40 * 10, 6)]);
   });
 
+  it("forgets a variable that wasn't set, also after a rebuild that ended there", () => {
+    const again = { ...variable("thk", "3 widgets"), featureId: "V_again" };
+    const studio = runtime.partStudio();
+    rebuild(studio, [thick, outline, again, plate]);
+    expect(gone([thick, outline, again, plate], studio).leftOut).toEqual(["V_again", "Plate_2"]);
+    // Someone's feature may set any it has the name of. Another name is another feature.
+    const setter = (name: string) => ({
+      ...variable(name, "1 mm"),
+      featureId: "Setter",
+      namespace: custom.namespace,
+    });
+    gone([thick, outline, setter("other"), plate], studio);
+    expect(gone([thick, outline, setter("thk"), plate], studio).leftOut).toEqual([
+      "Setter",
+      "Plate_2",
+    ]);
+    // What a variable is called by its description isn't one.
+    const described = {
+      ...variable("other", "3 widgets"),
+      parameters: [
+        ...variable("other", "3 widgets").parameters,
+        { btType: "BTMParameterString-149", parameterId: "description", value: "thk" },
+      ],
+    };
+    expect(gone([thick, outline, described, plate], studio).leftOut).toEqual(["V_other"]);
+  });
+
+  it("leaves out a pattern of features when one of them is", () => {
+    const pattern = {
+      ...row,
+      parameters: row.parameters.map((one) =>
+        one.parameterId === "instanceFunction" ? { ...one, featureIds: ["Hole_2", "Boss_2"] } : one,
+      ),
+    };
+    const result = gone([...replaced(custom).slice(0, 7), pattern]);
+    expect(result.leftOut).toEqual(["Boss_2", "Row_1"]);
+    expect(result.volumes).toEqual([expect.closeTo(volume(10, 2, 1, 0, 0), 6)]);
+  });
+
   it("keeps what's unchanged, and ends at the first stop again when it's told to", () => {
     const studio = runtime.partStudio();
     const features = replaced(custom);

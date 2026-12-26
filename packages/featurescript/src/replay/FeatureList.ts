@@ -135,7 +135,7 @@ function safeQuery(text: string): string {
  * representation, recorded with it.
  */
 export type SketchReferences = ReadonlyMap<string, string>;
-const referenceKey = (featureId: string, constraintId: string, parameterId: string) =>
+export const referenceKey = (featureId: string, constraintId: string, parameterId: string) =>
   `${featureId}/${constraintId}/${parameterId}`;
 
 /** A node of the FeatureScript representation, a syntax tree. */
@@ -298,6 +298,15 @@ const query = (json: QueryJson): string => {
   return defaults.length > 0 && defaults.every((found) => found !== undefined)
     ? `qUnion([${defaults.join(", ")}])`
     : unreplayable("A pick saved only as a transient id");
+};
+/** A pick as code, or null for one that isn't written in a way that can be read here. */
+export const queryText = (json: QueryJson): string | null => {
+  try {
+    return query(json);
+  } catch (error) {
+    if (error instanceof UnreplayableError) return null;
+    throw error;
+  }
 };
 /**
  * A pick that stops the feature if it finds nothing when it's first used (see `QueryEnv.picked`).

@@ -5,7 +5,7 @@ import { writePick, type PickOptions, type WrittenPick } from "../geometry/Write
 import { FsFault, FsThrow } from "../runtime/Errors.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import type { ModuleInstance } from "../runtime/Modules.ts";
-import { formatValue, FsBuiltin, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
+import { formatValue, FsBuiltin, FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
 import {
   functionName,
   type FeatureListJson,
@@ -60,6 +60,8 @@ export interface Rebuild {
   readonly context: FsValue;
   /** The model as each of `features` found it, and as the last one left it: one more than those. */
   readonly models: readonly ModelContext[];
+  /** The ids a query finds as an input of the feature at `index` in `features`. Null if it can't be told. */
+  readonly find: (index: number, query: string) => readonly string[] | null;
   /**
    * The query for a face, edge or other entity someone picked on this shape, by its entity's id, or
    * why there's none. It names the same thing in Onshape, and still does once sizes change (see
@@ -91,16 +93,38 @@ interface Kept {
   readonly context: FsValue;
 }
 
+const repeats = (feature: FeatureListJson["features"][number] | undefined, featureId: string) =>
+  feature?.parameters.some(({ featureIds }) => featureIds?.includes(featureId)) === true;
+
 const modelIn = (context: FsValue) => (untag(context) as FsBuiltin<ModelContext>).native;
 
-/** The texts among each feature's inputs, by its id. One of them is the name of a variable it sets. */
-const textsOf = ({ features }: FeatureListJson) =>
-  new Map(
-    features.map(({ featureId, parameters }) => [
-      featureId,
-      parameters.flatMap(({ value }) => (typeof value === "string" ? [value] : [])),
-    ]),
+/** The names of variables that a feature may set: one of a custom feature's can be any text it's given. */
+const namesSetBy = ({ featureType, namespace, parameters }: FeatureListJson["features"][number]) =>
+  parameters.flatMap(({ parameterId, value }) =>
+    typeof value === "string" &&
+    (namespace !== "" || (featureType === "assignVariable" && parameterId === "name"))
+      ? [value]
+      : [],
   );
+
+/** For a feature that repeats others, one of which was left out: std would repeat the rest without a word. */
+const withoutOne = (missing: string): FeatureRun => ({
+  status: "ERROR",
+  statusEnum: null,
+  message: null,
+  faultyParameters: [],
+  errorEntities: [],
+  undrawnErrorEntities: [],
+  manipulators: FsMap.empty,
+  variables: FsMap.empty,
+  console: [],
+  fault: {
+    reason: "unsupported",
+    message: `It repeats "${missing}", which was left out.`,
+    stack: [],
+  },
+  exceptions: [],
+});
 
 export const forked = (context: FsValue): FsValue => {
   const fork = new FsBuiltin((untag(context) as FsBuiltin<ModelContext>).native.fork());
@@ -127,8 +151,14 @@ export class PartStudio {
     const { references, mayFail, onFeature, leaveOut = false } = options;
     const { module, features } = this.engine.load(list, references);
     const allowed = (featureId: string) => mayFail?.has(featureId) === true;
+    const given = new Map(list.features.map((feature) => [feature.featureId, feature]));
+    const setBy = (featureId: string) => {
+      const feature = given.get(featureId);
+      return feature ? namesSetBy(feature) : [];
+    };
     const keys = features.map(
-      ({ featureId, source }) => `${allowed(featureId) ? "may fail" : ""}\n${source}`,
+      ({ featureId, source }) =>
+        `${allowed(featureId) ? "may fail" : ""}\n${setBy(featureId).join("\n")}\n${source}`,
     );
     const fails = ({ run }: Kept, index: number) =>
       run.fault !== null || (run.status === "ERROR" && !allowed(features[index]!.featureId));
@@ -139,24 +169,30 @@ export class PartStudio {
     const reused = kept.length;
     // A rebuild a crash cuts short leaves only what was true before it.
     this.kept = kept;
-    const texts = leaveOut ? textsOf(list) : null;
     let ended = end >= 0;
     for (let index = reused; index < features.length && !ended; index++) {
       const { featureId } = features[index]!;
       onFeature?.(index, featureId);
       const context = forked(kept.at(-1)?.context ?? this.engine.start);
       const step = { module, feature: functionName(featureId), id: featureId, isStd: true };
-      const run = this.engine.run(context, step, index);
+      const missing = kept.findIndex(
+        (one, at) => fails(one, at) && repeats(given.get(featureId), features[at]!.featureId),
+      );
+      const run =
+        missing < 0
+          ? this.engine.run(context, step, index)
+          : withoutOne(features[missing]!.name || features[missing]!.featureId);
       const isLeftOut = fails({ key: "", run, context }, index);
       // What a variable was before isn't what a feature that would have set it left.
-      if (isLeftOut) for (const text of texts?.get(featureId) ?? []) modelIn(context).unset(text);
+      if (isLeftOut) for (const name of setBy(featureId)) modelIn(context).unset(name);
       kept.push({ key: keys[index]!, run, context });
       ended = isLeftOut && !leaveOut;
     }
     const leftOut = kept.flatMap((one, index) =>
       leaveOut && fails(one, index) ? [features[index]!.featureId] : [],
     );
-    const context = forked(kept.at(-1)?.context ?? this.engine.start);
+    const contexts = [this.engine.start, ...kept.map((one) => one.context)];
+    const context = forked(contexts.at(-1)!);
     const model = modelIn(context);
     return {
       features: kept.map(({ run }, index) => {
@@ -169,7 +205,15 @@ export class PartStudio {
       geometry: model.oc ? model.geometry : null,
       oc: model.oc,
       context,
-      models: [this.engine.start, ...kept.map((one) => one.context)].map(modelIn),
+      models: contexts.map(modelIn),
+      find: (index, query) => {
+        try {
+          return this.engine.find(forked(contexts[index]!), query);
+        } catch (error) {
+          if (error instanceof FsFault || error instanceof FsThrow) return null;
+          throw error;
+        }
+      },
       pick: (entityId, options) => this.pick(context, entityId, options),
     };
   }
