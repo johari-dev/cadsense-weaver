@@ -173,6 +173,6 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
     choices: lines(saved),
     problems,
     status:
-      `Local previews only. Draft unchanged (${(base.volumeMm3 / 1000).toFixed(2)} cm³). The panel shows the details. ${refine ? "Say what changed." : "Give your pick, why and what is unchecked."} Keep it to two or three lines, then wait for the user to choose. ${late?.words ?? ""}`.trim(),
+      `Local previews only. Draft unchanged (${(base.volumeMm3 / 1000).toFixed(2)} cm³). The panel shows all choices and volumes. Reply in at most 30 words. ${refine ? "Identify the new letter and change." : "Name only your recommended letter and why."} Say what remains unchecked. Then wait. ${late?.words ?? ""}`.trim(),
   };
 });
