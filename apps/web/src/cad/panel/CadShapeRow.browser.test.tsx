@@ -235,7 +235,13 @@ const previewOf = async (version: typeof main) => {
 const expectPicture = async (version: typeof main, color: keyof typeof COLORS) => {
   const canvas = await previewOf(version);
   await expect.poll(() => colorIn(canvas), SLOW).toBe(color);
+  await expect.element(canvas).toBeVisible();
   return canvas;
+};
+
+const closePreview = async (version: typeof main) => {
+  await userEvent.unhover(version);
+  await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument();
 };
 
 const draft = draftOf(CHANGES, 3);
@@ -273,7 +279,7 @@ it.each([
     expect(row.element().querySelector("canvas")).toBeNull();
     await expectPicture(main, "synced");
     await expectPicture(now, "local");
-    await label.hover();
+    await closePreview(now);
     await shoot("now");
 
     await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
@@ -292,7 +298,7 @@ it.each([
     await expectPicture(now, "local");
     await expectPicture(branch, "batch");
     await shoot("preview");
-    await label.hover();
+    await closePreview(branch);
     await shoot("branch");
 
     await main.click();
@@ -703,7 +709,7 @@ it.each([
     await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
     await expectPicture(now, "local");
-    await label.hover();
+    await closePreview(now);
     await app.panel.screenshot({
       path: `__screenshots__/cad-panel/milestone-compare-${size}-${theme}.png`,
     });
@@ -955,7 +961,7 @@ it.each([
     await expect.element(button("Add hole")).not.toBeInTheDocument();
     await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
     await expectPicture(gears, "milestone");
-    await shown.hover();
+    await closePreview(gears);
     await app.panel.screenshot({
       path: `__screenshots__/cad-panel/milestone-shape-${size}-${theme}.png`,
     });
