@@ -14,7 +14,6 @@ import {
   CircleCheckIcon,
   CircleQuestionMarkIcon,
   InfoIcon,
-  Link2OffIcon,
   RotateCcwIcon,
   WorkflowIcon,
   XIcon,
@@ -32,6 +31,7 @@ import { cameraFrame, dot, subtract } from "../viewer/cadCamera";
 import type { CadViewer, Vec3 } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { AskAgent } from "./CadBatchCard";
+import { BeltRoute, DriveFooter, MotorLink, SpeedTrial, useDriveReview } from "./CadDriveReview";
 
 export function useDrivePanel(
   { environmentId, threadId }: ScopedThreadRef,
@@ -79,6 +79,8 @@ interface DriveProps {
   readonly threadRef: ScopedThreadRef;
   readonly panel: CadDrive.Panel;
   readonly viewer: CadViewer;
+  readonly selected: string | null;
+  readonly names: ReadonlyMap<string, string>;
   readonly paused: boolean;
   readonly chosen: string | undefined;
   readonly onChoose: (output: string) => void;
@@ -233,6 +235,10 @@ function pathFor(
   };
 }
 
+function isBelt({ drive }: CadDrive.Group) {
+  return drive?.kind === "open_belt" || drive?.kind === "crossed_belt";
+}
+
 function DrivePath({
   panel: { study, check },
   onPoint,
@@ -240,18 +246,34 @@ function DrivePath({
   viewer,
   chosen,
   onChoose,
+  names,
+  threadRef,
+  selected,
+  paused,
 }: DriveProps) {
   const gt = useGT();
-  const proposal = study.proposal ?? study.confirmed!;
-  const { groups } = proposal;
+  const { groups } = study.proposal ?? study.confirmed!;
   const ends = groups.filter(
     (g) =>
       g.kind !== "fixed" &&
-      (g.key === check?.output || !groups.some((other) => other.drive?.from === g.key)),
+      (g.key === chosen ||
+        g.key === check?.output ||
+        !groups.some((other) => other.drive?.from === g.key)),
   );
   const output = ends.find(({ key }) => key === chosen)?.key ?? check?.output ?? ends.at(-1)?.key;
-  const [expanded, setExpanded] = useState<string | null>(null);
-  const path = pathFor(study, check, output);
+  const review = useDriveReview(threadRef, study, paused, () => {
+    // A new revision clears the agent check. Keep the shaft the user just edited in view.
+    if (output) onChoose(output);
+  });
+  const [trial, setTrial] = useState<CadDrive.Goal | null>(null);
+  const checked = trial && check ? { ...check, goal: trial } : check;
+  const path = pathFor(study, checked, output);
+  const belt = path?.result.path.findLast(isBelt);
+  const input = path?.result.path[0];
+  const [expanded, setExpanded] = useState<string | null | undefined>();
+  const row =
+    expanded === undefined && review.editing && !path?.result.input.goal ? belt?.key : expanded;
+  const canEdit = !!belt || (!!input && input.kind !== "motor");
 
   // A different path can replace a hovered row without a pointer-leave event.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the external viewer's transient highlight
@@ -291,7 +313,8 @@ function DrivePath({
               onChange={(event) => {
                 onPoint([]);
                 onChoose(event.target.value);
-                setExpanded(null);
+                setExpanded(undefined);
+                setTrial(null);
               }}
             >
               {ends.map(({ key }) => (
@@ -312,16 +335,20 @@ function DrivePath({
               key={group.key}
               group={group}
               motion={motion}
-              expanded={expanded === group.key}
-              onExpand={() => setExpanded(expanded === group.key ? null : group.key)}
+              expanded={row === group.key}
+              review={review}
+              onExpand={() => setExpanded(row === group.key ? null : group.key)}
               onPoint={onPoint}
             />
           ))}
-          {path.result.path[0]?.kind !== "motor" ? (
-            <p className="flex items-center gap-1.5 px-2 py-1.5 text-warning-foreground">
-              <Link2OffIcon className="size-3.5" aria-hidden />
-              <T>No motor linked</T>
-            </p>
+          {input && input.kind !== "motor" ? (
+            <MotorLink
+              key={input.key}
+              input={input}
+              review={review}
+              picked={selected && names.has(selected) ? selected : null}
+              names={names}
+            />
           ) : null}
           {goal ? (
             <div className="mt-1 space-y-1 border-t px-2 pt-2">
@@ -372,6 +399,25 @@ function DrivePath({
                   ) : null}
                 </div>
               ) : null}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {path.result.requiredMotorRpm !== null && path.result.table ? (
+                  <span className="text-muted-foreground">
+                    {gt`Motor · ${{ required: format.format(path.result.requiredMotorRpm) }} rpm`}
+                  </span>
+                ) : null}
+                {trial ? (
+                  <span className="text-warning-foreground">
+                    <T>Trial</T>
+                  </span>
+                ) : null}
+                <SpeedTrial
+                  goal={goal}
+                  canTry={(speed) =>
+                    calculate(study, { ...path.result.input, goal: { ...goal, speed } }) !== null
+                  }
+                  onTry={setTrial}
+                />
+              </div>
               {path.result.ruledOut.length ? (
                 <details>
                   <summary className="cursor-pointer text-warning-foreground">
@@ -422,6 +468,17 @@ function DrivePath({
           </p>
         </div>
       ) : null}
+      <DriveFooter
+        review={review}
+        threadRef={threadRef}
+        names={names}
+        study={study}
+        editable={canEdit}
+        onEdit={() => {
+          review.setEditing(!review.editing);
+          setExpanded(review.editing ? undefined : belt?.key);
+        }}
+      />
     </>
   );
 }
@@ -449,6 +506,7 @@ function Basis({ source }: { readonly source: CadDrive.Group["source"] }) {
 }
 
 function DriveRow({
+  review,
   group,
   motion,
   expanded,
@@ -456,6 +514,7 @@ function DriveRow({
   onPoint,
 }: {
   readonly group: CadDrive.Group;
+  readonly review: ReturnType<typeof useDriveReview>;
   readonly motion: Check | null;
   readonly expanded: boolean;
   readonly onExpand: () => void;
@@ -532,8 +591,14 @@ function DriveRow({
           </button>
         }
       />
+      {expanded && review.editing && isBelt(group) ? (
+        <BeltRoute group={group} review={review} />
+      ) : null}
       {expanded ? (
-        <div className="space-y-1 px-2 py-2 text-muted-foreground">
+        <details className="space-y-1 px-2 py-1.5 text-muted-foreground">
+          <summary className="cursor-pointer">
+            <T>Details</T>
+          </summary>
           <p>
             {key} · {group.source.detail}
           </p>
@@ -558,7 +623,7 @@ function DriveRow({
               {motor.facing.join(" · ")} · {motor.source.detail}
             </p>
           ) : null}
-        </div>
+        </details>
       ) : null}
     </>
   );
