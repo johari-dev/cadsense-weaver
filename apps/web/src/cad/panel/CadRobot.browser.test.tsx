@@ -7,6 +7,7 @@ import {
   type CadDrive,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
+  type CadMateFeature,
   CadBatchId,
   type CadBatch,
   type CadBatchState,
@@ -139,6 +140,25 @@ const PIECES: CadAssembly["pieces"] = [
   piece("off", "Test weight <1>", PLATE, "suppressed"),
   piece("away", "Cover <1>", BOLT, "hidden"),
 ];
+type Mate = Extract<CadMateFeature, { readonly _tag: "mate" }>;
+const mateOf = (
+  name: string,
+  kind: Mate["kind"],
+  sides: readonly [string, string],
+  state: Mate["state"] = "ok",
+): Mate => ({
+  _tag: "mate",
+  owner: [],
+  id: name,
+  name,
+  kind,
+  isOff: false,
+  state,
+  ends: [
+    { path: sides[0].split(" "), frame: null },
+    { path: sides[1].split(" "), frame: null },
+  ],
+});
 const assemblyOf = (pieces: CadAssembly["pieces"]): CadAssembly => ({
   formatVersion: 1,
   name: "Practice robot",
@@ -697,6 +717,153 @@ it("F3 F22 asks for no sync that Weaver does by itself, and only then", async ()
   await expect.element(note).toBeVisible();
 });
 
+/** The bumper is fixed, a plate turns on it, and the other plate and the motor hang on that one. */
+const MATES: NonNullable<CadAssembly["mates"]> = {
+  features: [
+    mateOf("Arm pivot", "revolute", ["arm p1", "bumper"]),
+    mateOf("Fastened 1", "fastened", ["arm p2", "arm p1"]),
+    mateOf("Fastened 2", "fastened", ["arm gear motor", "arm p2"]),
+    mateOf("Motor slide", "slider", ["arm gear motor", "bumper"], "broken"),
+  ],
+  patterns: [
+    {
+      owner: ["arm"],
+      id: "bolts",
+      name: "Bolts",
+      isOff: false,
+      state: "ok",
+      from: [
+        {
+          seed: ["arm", "b1"],
+          copies: [
+            ["arm", "b2"],
+            ["arm", "b3"],
+            ["arm", "b4"],
+          ],
+        },
+      ],
+    },
+  ],
+  fixed: [["bumper"]],
+  notKnown: { owners: [], fixed: [], unread: 0 },
+};
+const withMates = (mates = MATES) => {
+  const { status, pieces } = robot(
+    {},
+    PIECES.map((one) => ({ ...one, transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] })),
+  );
+  return { status, pieces: { ...pieces, assembly: { ...pieces.assembly, mates } } };
+};
+
+it("says on a part's card what holds it, and lights up what a line is about", async () => {
+  await using app = await openRobot({ assembly: withMates() });
+  await app.click("arm p1");
+  await expect.element(button("Open part")).toBeVisible();
+  await shot("robot-mates-card");
+  const turns = button("Turns on Bumper. What Arm pivot allows in Onshape. Weaver did not try it.");
+  await expect.element(turns).toHaveTextContent("Turns on Bumper");
+  const held = button(
+    "Held with 2 parts. Fastened or grouped in Onshape, directly or through other parts.",
+  );
+  await held.hover();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm p1", "arm p2", "arm gear motor"]));
+  await expect.element(page.getByRole("tooltip")).toMatchTextContent(/directly or through other/);
+  await shot("robot-mates");
+  await turns.hover();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm p1", "bumper"]));
+  // The part is still the one that is picked, and nothing stays lit without the mouse on it.
+  await page.getByTestId("composer-editor").hover();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm p1"]));
+  await expect.element(page.getByText("Its place is set in Onshape.")).not.toBeInTheDocument();
+
+  await app.click("bumper");
+  await expect.element(button("Fixed. Fixed in place in Onshape.")).toBeVisible();
+  await app.click("arm gear motor");
+  await expect.element(button(/^Motor slide is broken\. Broken in Onshape: /)).toBeVisible();
+  await app.click("arm b2");
+  await expect.element(button(/^Not known what holds it\./)).toBeVisible();
+});
+
+it("lights up what a broken mate names, and nothing any more once a sync took it away", async () => {
+  const world = withMates();
+  await using app = await openRobot({ assembly: world });
+  await app.click("arm gear motor");
+  await button(/^Motor slide is broken\./).hover();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "bumper"]));
+  // The mouse stays where it is.
+  const mended = { ...MATES, features: MATES.features.slice(0, 3) };
+  await act(() => app.cad.set({ assembly: withMates(mended) }));
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor"]));
+
+  await button(/^Held with 2 parts\./).hover();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "arm p1", "arm p2"]));
+  const loose = { ...MATES, features: [MATES.features[0]!, MATES.features[2]!] };
+  await act(() => app.cad.set({ assembly: withMates(loose) }));
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "arm p2"]));
+
+  // Nor does one light up again by itself that went away and came back.
+  await act(() => app.cad.set({ assembly: world }));
+  await button(/^Motor slide is broken\./).hover();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "bumper"]));
+  await act(() => app.cad.set({ assembly: withMates(mended) }));
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor"]));
+  await page.getByTestId("composer-editor").hover();
+  await act(() => app.cad.set({ assembly: withMates() }));
+  await expect.element(button(/^Motor slide is broken\./)).toBeVisible();
+  expect(app.asked.lit).toEqual(["arm gear motor"]);
+});
+
+it("fits the mates of a part on a narrow panel", async () => {
+  await using app = await openRobot({ assembly: withMates() }, 360);
+  await app.click("arm gear motor");
+  const broken = button(/^Motor slide is broken\./);
+  await expect.element(broken).toBeVisible();
+  const frame = document.querySelector("[data-cad-frame]")!.getBoundingClientRect();
+  const box = broken.element().getBoundingClientRect();
+  expect(box.left).toBeGreaterThanOrEqual(frame.left);
+  expect(box.right).toBeLessThanOrEqual(frame.right);
+  await shot("robot-mates-narrow");
+});
+
+it("says that the mates of an older sync were not read, and marks nothing", async () => {
+  await using app = await openRobot({ assembly: robot() });
+  await app.click("bumper");
+  await expect.element(button("Mates not read. Sync to try reading them.")).toBeVisible();
+  await expect.element(page.getByText("Its place is set in Onshape.")).toBeVisible();
+  await expect.element(button("Mates that need a look")).not.toBeInTheDocument();
+});
+
+it("marks what needs a look beside the count, and lights it up with a click", async () => {
+  await using app = await openRobot({ assembly: withMates() });
+  const mark = button("Mates that need a look");
+  await expect.element(mark).toBeVisible();
+  await mark.click();
+  const findings = page.getByRole("list", { name: "Mates that need a look" });
+  await expect.element(findings.getByRole("button")).toHaveLength(3);
+  await expect.element(findings).toMatchTextContent(/No mate: Cover.*Not known: 4 × Bolt/);
+  // It fades in.
+  await vi.waitFor(() =>
+    expect(
+      findings
+        .element()
+        .closest("[data-slot=popover-popup]")
+        ?.getAnimations({ subtree: true })
+        .every(({ playState }) => playState === "finished"),
+    ).toBe(true),
+  );
+  await shot("robot-mates-mark");
+  await findings.getByRole("button", { name: "Broken: Motor slide" }).click();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "bumper"]));
+  // Without anything to look at there is no mark, also when a pattern leaves something open.
+  const sound = {
+    ...MATES,
+    features: MATES.features.slice(0, 3),
+    fixed: [["bumper"], ["away"], ["arm", "b1"]],
+  };
+  await act(() => app.cad.set({ assembly: withMates(sound) }));
+  await expect.element(mark).not.toBeInTheDocument();
+});
+
 it("16 says of a part where its place is set, and of one that is gone what to do", async () => {
   const world = withNew(BRACES);
   await using app = await openRobot(world);
@@ -1205,6 +1372,25 @@ it("E4 opens the part when asked right after the click, and does not read it aga
   await act(() => app.cad.set({ draft: partOf("4", 415, []) }));
   await expect.element(button("Back to Practice robot")).toBeVisible();
   expect(imports(app)).toEqual(opened);
+});
+
+it("E11 says beside what holds a part that its sizes are read, and moves nothing", async () => {
+  await using app = await openRobot({ ...withNew([]), assembly: withMates() }, 360);
+  const answer = Promise.withResolvers<void>();
+  app.cad.holdImports(answer.promise);
+  await app.click("arm p1");
+  await expect.element(button(/^Held with 2 parts\./)).toBeVisible();
+  const openPart = button("Open part");
+  const before = openPart.element().getBoundingClientRect();
+  const reading = page.getByText("Reading its sizes");
+  await expect.element(reading).toBeVisible();
+  expect(openPart.element().getBoundingClientRect()).toEqual(before);
+  await shot("robot-mates-reading");
+  await act(() => app.cad.set({ draft: partOf("4", 416, []) }));
+  answer.resolve();
+  await expect.element(sizesCard).toBeVisible();
+  await expect.element(reading).not.toBeVisible();
+  expect(openPart.element().getBoundingClientRect()).toEqual(before);
 });
 
 it("E2 E12 leaves unsent changes alone, and says what to do first", async () => {
@@ -4383,4 +4569,79 @@ it("tries a different speed without saving or changing the agent's target", asyn
   await button("Close drive check").click();
   await button("Drive check").click();
   await vi.waitFor(() => expect(drive.element().textContent).toContain("8,000 rpm"));
+});
+
+/** Buttons whose middle is on screen, and belongs to something that lies over them. */
+const coveredButtons = (within = "[data-cad-frame]") => {
+  const frame = document.querySelector(within)!;
+  const nameOf = (element: Element | null) =>
+    element?.getAttribute("aria-label") ?? element?.textContent?.slice(0, 40) ?? "nothing";
+  return [...frame.querySelectorAll("button")].flatMap((one) => {
+    const { x, y, width, height } = one.getBoundingClientRect();
+    const [atX, atY] = [x + width / 2, y + height / 2];
+    // Scrolled out of its own list or card.
+    for (let box = one.parentElement; box !== null && box !== frame; box = box.parentElement) {
+      const { left, right, top, bottom } = box.getBoundingClientRect();
+      const isClipped = getComputedStyle(box).overflowY !== "visible";
+      if (isClipped && (atX < left || atX > right || atY < top || atY > bottom)) return [];
+    }
+    const hit = document.elementFromPoint(atX, atY);
+    return width === 0 || one.contains(hit)
+      ? []
+      : `${nameOf(one)} under ${nameOf(hit?.closest("button, section, ul") ?? hit)}`;
+  });
+};
+it.each([
+  [360, 500],
+  [360, 700],
+  [760, 700],
+  [1000, 700],
+] as const)("keeps list, card, cut and send off each other at %i by %i", async (width, height) => {
+  const world = sendable(BRACES);
+  const far = "Main drive right rear chassis mount plate";
+  const extra = Array.from({ length: 38 }, (_, at) => piece(`more${at}`, `${far} ${at}`, PLATE));
+  const { assembly, ...more } = world.assembly.pieces;
+  const features = [
+    ...MATES.features,
+    mateOf("Extra 1", "slider", ["arm gear motor", "more0"]),
+    mateOf("Extra 2", "revolute", ["arm gear motor", "more1"]),
+    mateOf("Extra 3", "planar", ["arm gear motor", "more2"]),
+    mateOf("Extra 4", "slider", ["arm gear motor", "more3"], "warning"),
+  ];
+  const pieces = [...withMates().pieces.assembly.pieces, ...extra];
+  const crowded = {
+    ...world.assembly,
+    pieces: { ...more, assembly: { ...assembly, pieces, mates: { ...MATES, features } } },
+  };
+  // The least room there can be: a finger needs larger buttons, and a notice stands under the card.
+  const isTight = height === 500;
+  const status = { ...crowded.status, isOlderThanPart: isTight };
+  await using app = await openRobot({ ...world, assembly: { ...crowded, status } }, width);
+  if (isTight) {
+    const touch = (enabled: boolean) =>
+      cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+    await touch(true);
+    onTestFinished(async () => {
+      await touch(false);
+    });
+  }
+  await page.viewport(2_000, height);
+  await expect.element(list).toBeVisible();
+  await app.click("arm gear motor");
+  await expect.element(button(/^Motor slide is broken\./)).toBeVisible();
+  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await shot(`robot-mates-crowded-${width}-${height}`);
+  await button("Section").click();
+  await expect.element(button("Cut across X")).toBeVisible();
+  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await app.click(null);
+  await vi.waitFor(() => expect(coveredButtons()).toEqual([]));
+  await button("Section").click();
+  await app.click("arm gear motor");
+  await act(() => app.cad.set({ batch: sentBatch(world) }));
+  await expect.element(button(/^Merge/)).toBeVisible();
+  // Where there is no room for both, the send lies over the part's card, and never the other way round.
+  const within = isTight ? "[data-robot-send]" : undefined;
+  await vi.waitFor(() => expect(coveredButtons(within)).toEqual([]));
+  await shot(`robot-mates-crowded-send-${width}-${height}`);
 });

@@ -49,6 +49,7 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { lengthOf, parseExpression } from "./expression.ts";
 import { inputsOf } from "./feature.ts";
 import { importParts } from "./localCopies.testkit.ts";
+import * as CadLoaded from "./loaded.ts";
 import { blocks, packedPick, plate, plateIds, plateSketch, unbuilt } from "./plate.testkit.ts";
 import bracket from "./fixtures/bracket.json" with { type: "json" };
 
@@ -169,7 +170,7 @@ const connect = Effect.fn("connect")(function* (
       }),
     );
   yield* HttpRouter.serve(
-    McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit).pipe(
+    McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit, CadLoaded.loadedTools).pipe(
       Layer.provide(
         // The real engine. Only where the models are kept is stood in for.
         CadLocalRebuilds.layer.pipe(
@@ -1814,6 +1815,44 @@ live("does not start a part in the place of a Part Studio nobody has edited", ()
     const imported = yield* mirror.readDraft({ threadId: mine });
     expect(yield* agent.refusal("cad_start")).toContain("already has a part");
     expect(yield* mirror.readDraft({ threadId: mine })).toEqual(imported);
+  }),
+);
+
+/** The tools that an agent need not look up first. */
+const loaded = (agent: Effect.Success<ReturnType<typeof connect>>) =>
+  Effect.map(agent.request("tools/list", {}), (listed) => {
+    const { tools } = (listed as { result: { tools: ReadonlyArray<Record<string, unknown>> } })
+      .result;
+    expect(tools).toHaveLength(5);
+    for (const one of tools)
+      expect(one).toMatchObject({ description: expect.any(String), inputSchema: {} });
+    return tools
+      .flatMap(({ name, _meta }) =>
+        (_meta as Record<string, unknown> | undefined)?.["anthropic/alwaysLoad"] === true
+          ? [name]
+          : [],
+      )
+      .toSorted();
+  });
+// Ways to fail: a thread without CAD pays for the long descriptions, the wrong tools are loaded, or the list does not
+// come at all because the draft cannot be read.
+live("loads the tools for a part from the start, and never waits long for the draft", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    expect(yield* loaded(agent)).toEqual(["cad_check", "cad_edit", "cad_read"]);
+    agent.copies.beforeReads(Effect.sleep("1 minute"));
+    const [none, took] = yield* timed(loaded(agent));
+    expect(none).toEqual([]);
+    expect(took).toBeLessThan(5_000);
+  }),
+);
+
+live("loads no CAD tools in a thread without a part, and from then on once it has one", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(null);
+    expect(yield* loaded(agent)).toEqual([]);
+    yield* agent.call("cad_start");
+    expect(yield* loaded(agent)).toHaveLength(3);
   }),
 );
 

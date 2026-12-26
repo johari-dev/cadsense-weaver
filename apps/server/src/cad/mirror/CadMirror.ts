@@ -161,6 +161,8 @@ export class CadMirror extends Context.Service<
     }) => Effect.Effect<void>;
     /** Finds out the version of the tab for a copy from before that was kept. One read, and only once. */
     readonly learnTabVersion: (input: CadThreadInput) => Effect.Effect<void, CadError>;
+    /** Whether the thread has a part. Waits for no edit, and opens nothing. */
+    readonly hasPart: (input: CadThreadInput) => Effect.Effect<boolean>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     /**
      * With `joinsLast`, it belongs to the edit that made `revision`, and one undo takes back both. That one
@@ -1589,6 +1591,7 @@ const make = Effect.gen(function* () {
   );
 
   return CadMirror.of({
+    hasPart: Effect.fn("CadMirror.hasPart")(({ threadId }) => copies.has(threadId)),
     noteMerge,
     saveMilestone,
     readMilestone,

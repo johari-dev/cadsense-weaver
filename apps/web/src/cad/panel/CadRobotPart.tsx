@@ -20,6 +20,7 @@ import { useAskInChat } from "../edit/useAskInChat";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { CadConfirm } from "./CadConfirm";
+import { PartMates } from "./CadMates";
 import { isOpenHere, linkOf, type useLoadPicked } from "./CadPartInRobot";
 import { RetryButton } from "./CadNotes";
 import { PIECE_NOTES } from "./CadPartsList";
@@ -94,7 +95,13 @@ export function ShowPartButton(props: {
 }
 
 /** A tap on the part name or link gives the same detail as hover and keyboard focus. */
-export function PartDetail(props: { readonly label: string; readonly children: ReactNode }) {
+export function PartDetail(props: {
+  readonly label: string;
+  /** Only what `children` do not say yet. The whole label when left out. */
+  readonly detail?: string;
+  readonly side?: "top" | "right";
+  readonly children: ReactNode;
+}) {
   const [open, setOpen] = useState<"pressed" | boolean>(false);
   return (
     <Tooltip
@@ -118,7 +125,9 @@ export function PartDetail(props: { readonly label: string; readonly children: R
       >
         {props.children}
       </TooltipTrigger>
-      <TooltipPopup role="tooltip">{props.label}</TooltipPopup>
+      <TooltipPopup role="tooltip" side={props.side ?? "top"}>
+        {props.detail ?? props.label}
+      </TooltipPopup>
     </Tooltip>
   );
 }
@@ -142,6 +151,8 @@ export function PickedPartCard(props: {
   readonly waitsFor: OpenCopy | null;
   readonly onOpen: (url: string, name: string) => void;
   readonly onShowPart: () => void;
+  /** Lights up others beside the picked part, none for an empty list. */
+  readonly onPoint: (ids: ReadonlyArray<string>) => void;
 }) {
   const { picked, assembly, status, copy, actions, loading, waitsFor, onShowPart } = props;
   const { piece } = picked;
@@ -157,95 +168,121 @@ export function PickedPartCard(props: {
   const isOpenAlready = isOpenHere(copy, studio);
   const linked = gt`From another document, at a fixed version. It can only be changed there.`;
   const isOpening = actions.pending === "open-part";
+  /** What holds it is said below. */
+  const hasMates = count === 1 && assembly.mates !== undefined;
   return (
     <div
       className={cn(
         CAD_SURFACE_CLASS,
-        "flex max-w-full items-center gap-2 px-2.5 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11",
+        "flex max-w-full flex-col px-2.5 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11",
       )}
     >
-      <div role="status" className="min-w-0">
-        {group === undefined ? (
-          <p className="font-medium wrap-anywhere">{title}</p>
-        ) : (
-          <PartDetail
-            label={`${title}. ${gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`}`}
-          >
-            {title}
-          </PartDetail>
-        )}
-        {note !== null ? (
-          <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
-        ) : status === null ? null : (
-          // Both take the same room, so that nothing moves away under the mouse.
-          <p className="grid text-muted-foreground *:col-start-1 *:row-start-1">
-            <span className={cn(loading.isReading && "invisible")}>
-              <T>Its place is set in Onshape.</T>
-            </span>
-            <span className={cn(!loading.isReading && "invisible")}>
-              <T>Reading its sizes</T>
-            </span>
-          </p>
-        )}
-        {loading.failed !== null ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-destructive-foreground wrap-anywhere">
-              {gt`Its sizes could not be read. ${{ reason: cadFailureText(loading.failed.error, m) }}`}
+      <div className="flex items-center gap-2">
+        <div role="status" className="me-auto min-w-0">
+          {group === undefined ? (
+            <p className="font-medium wrap-anywhere">{title}</p>
+          ) : (
+            <PartDetail
+              label={`${title}. ${gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`}`}
+            >
+              {title}
+            </PartDetail>
+          )}
+          {note !== null ? (
+            <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
+          ) : status === null || hasMates ? null : (
+            // Both take the same room, so that nothing moves away under the mouse.
+            <p className="grid text-muted-foreground *:col-start-1 *:row-start-1">
+              <span className={cn(loading.isReading && "invisible")}>
+                <T>Its place is set in Onshape.</T>
+              </span>
+              <span className={cn(!loading.isReading && "invisible")}>
+                <T>Reading its sizes</T>
+              </span>
             </p>
-            <RetryButton onClick={loading.retry} />
-          </div>
-        ) : loading.isHeldBack ? (
-          <p className="text-muted-foreground wrap-anywhere">
-            {gt`${{ name: copy?.onshape?.name ?? gt`New part` }} still has steps to undo. Open this part to change it.`}
-          </p>
-        ) : props.isReplaced && waitsFor === null ? (
-          <p className="text-muted-foreground wrap-anywhere">
-            <T>Another part was opened in its place. Click this one again to change it.</T>
-          </p>
-        ) : waitsFor !== null && studio !== null ? (
-          <p className="text-muted-foreground wrap-anywhere">
-            {gt`${{ name: waitsFor.onshape?.name ?? gt`New part` }} has changes that are not in Onshape. Send them first to change this part here.`}
-          </p>
+          )}
+          {loading.failed !== null ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-destructive-foreground wrap-anywhere">
+                {gt`Its sizes could not be read. ${{ reason: cadFailureText(loading.failed.error, m) }}`}
+              </p>
+              <RetryButton onClick={loading.retry} />
+            </div>
+          ) : loading.isHeldBack ? (
+            <p className="text-muted-foreground wrap-anywhere">
+              {gt`${{ name: copy?.onshape?.name ?? gt`New part` }} still has steps to undo. Open this part to change it.`}
+            </p>
+          ) : props.isReplaced && waitsFor === null ? (
+            <p className="text-muted-foreground wrap-anywhere">
+              <T>Another part was opened in its place. Click this one again to change it.</T>
+            </p>
+          ) : waitsFor !== null && studio !== null ? (
+            <p className="text-muted-foreground wrap-anywhere">
+              {gt`${{ name: waitsFor.onshape?.name ?? gt`New part` }} has changes that are not in Onshape. Send them first to change this part here.`}
+            </p>
+          ) : null}
+        </div>
+        {note === "lost" ? <OpenTabInOnshape tab={assembly.ref} /> : null}
+        {ask === null ? null : (
+          <IconButton
+            icon={MessageSquareIcon}
+            label={gt`Ask about this`}
+            onClick={() => ask(robotContextRecord(picked, assembly, title))}
+          />
+        )}
+        {piece.shape !== null && studio === null ? (
+          <PartDetail label={linked}>
+            <Link2Icon aria-hidden className="size-4 text-muted-foreground" />
+          </PartDetail>
         ) : null}
+        {studio === null || (!props.isSignedIn && !isOpenAlready) ? null : (
+          // For its faces. Its sizes are here, so this is not the way to them.
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  className="shrink-0"
+                  aria-label={isOpening ? gt`Opening` : gt`Open part`}
+                  disabled={actions.pending !== null}
+                  onClick={() => {
+                    if (isOpenAlready) onShowPart();
+                    else props.onOpen(linkOf(studio), name);
+                  }}
+                />
+              }
+            >
+              <BoxIcon aria-hidden />
+            </TooltipTrigger>
+            <TooltipPopup>
+              <T>Open part, to work on its faces</T>
+            </TooltipPopup>
+          </Tooltip>
+        )}
       </div>
-      {note === "lost" ? <OpenTabInOnshape tab={assembly.ref} /> : null}
-      {ask === null ? null : (
-        <IconButton
-          icon={MessageSquareIcon}
-          label={gt`Ask about this`}
-          onClick={() => ask(robotContextRecord(picked, assembly, title))}
-        />
-      )}
-      {piece.shape !== null && studio === null ? (
-        <PartDetail label={linked}>
-          <Link2Icon aria-hidden className="size-4 text-muted-foreground" />
-        </PartDetail>
+      {count === 1 ? (
+        <div className="flex items-end justify-between gap-3">
+          <PartMates
+            key={picked.ids[0]}
+            assembly={assembly}
+            piece={piece}
+            onPoint={props.onPoint}
+          />
+          {hasMates && note === null && studio !== null ? (
+            // Keeps its room, as above.
+            <p
+              role="status"
+              className={cn(
+                "shrink-0 text-muted-foreground",
+                !(status !== null && loading.isReading) && "invisible",
+              )}
+            >
+              <T>Reading its sizes</T>
+            </p>
+          ) : null}
+        </div>
       ) : null}
-      {studio === null || (!props.isSignedIn && !isOpenAlready) ? null : (
-        // For its faces. Its sizes are here, so this is not the way to them.
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                className="shrink-0"
-                aria-label={isOpening ? gt`Opening` : gt`Open part`}
-                disabled={actions.pending !== null}
-                onClick={() => {
-                  if (isOpenAlready) onShowPart();
-                  else props.onOpen(linkOf(studio), name);
-                }}
-              />
-            }
-          >
-            <BoxIcon aria-hidden />
-          </TooltipTrigger>
-          <TooltipPopup>
-            <T>Open part, to work on its faces</T>
-          </TooltipPopup>
-        </Tooltip>
-      )}
     </div>
   );
 }
