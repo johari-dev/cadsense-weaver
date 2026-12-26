@@ -1309,6 +1309,7 @@ function DraftControls(props: {
   const send =
     !canSend || !props.canApply || count + parts === 0 ? null : (
       <CadSendButton
+        threadRef={actions.threadRef}
         aria-describedby={parts === 0 ? undefined : partsNote}
         disabled={syncing || unreadableEdits || isWaiting || actions.pending !== null}
         onClick={() => void sendBy("merge")}

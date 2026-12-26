@@ -1201,7 +1201,7 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
   button("Cancel").element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(button(/^Send to Onshape/)).toHaveFocus();
-  await expect.element(page.getByText("Send to Onshape")).toBeVisible();
+  await expect.element(page.getByText(/^Send to Onshape\s+Signed in as Test user$/)).toBeVisible();
   await expect
     .element(button(/^Send to Onshape/))
     .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
