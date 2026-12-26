@@ -250,7 +250,7 @@ const isQuantity = (parameter: JsonObject) => parameter.btType === "BTMParameter
  * can be anywhere in it: a dimension of a sketch, or in an entry of a list.
  */
 export const isConfigured = (feature: OnshapeFeature) =>
-  JSON.stringify(feature).includes('"BTMParameterConfigured-2222"');
+  JSON.stringify(feature).includes('"btType":"BTMParameterConfigured-2222"');
 
 const constraintSizeKey = (constraint: JsonObject, parameter: JsonObject) =>
   `${String(constraint.entityId)}/${String(parameter.parameterId)}`;
