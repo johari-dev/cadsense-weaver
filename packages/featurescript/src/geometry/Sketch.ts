@@ -610,7 +610,8 @@ function toWorldDirection(plane: SketchPlane, [u, v]: Vec2): Vec3 {
 
 type Points = InstanceType<Oc["NCollection_Array1_gp_Pnt"]>;
 
-function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
+/** A sketch curve as the edge it's drawn as. */
+export function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
   const point = (p: Vec2) => new oc.gp_Pnt(...toWorld(plane, p));
   const points = (list: readonly Vec2[]) => {
     const array = new oc.NCollection_Array1_gp_Pnt(1, list.length);

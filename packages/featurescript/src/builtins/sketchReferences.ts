@@ -1,5 +1,6 @@
 import type { Entity } from "../geometry/Model.ts";
-import { curveKind, subShapes, surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
+import { distance } from "../geometry/Query.ts";
+import { curveKind, subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { SketchEntity, SketchPlane, Vec2, Vec3 } from "../geometry/Sketch.ts";
 import { coneOf } from "./edges.ts";
 
@@ -81,6 +82,38 @@ export function projected(oc: Oc, plane: SketchPlane, entity: Entity): Drawn | n
   }
   return entity.type === "FACE" ? edgeOn(oc, plane, entity) : null;
 }
+
+/** Whether a sketch's curve, given as its edge, lies all along `entity` dropped straight onto the plane. */
+export function follows(
+  oc: Oc,
+  plane: SketchPlane,
+  drawn: Shape,
+  entity: Entity,
+  within: number,
+): boolean {
+  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(drawn));
+  const [first, last] = [curve.FirstParameter(), curve.LastParameter()];
+  // Lines straight through the sketch, long enough to pass the whole edge.
+  const box = new oc.Bnd_Box();
+  oc.BRepBndLib.Add(entity.shape, box, false);
+  if (box.IsVoid()) return false;
+  const corners = [xyz(box.CornerMin()), xyz(box.CornerMax())];
+  const reach = 1 + Math.max(...corners.flat().map(Math.abs), ...plane.origin.map(Math.abs));
+  return Array.from(
+    { length: FOLLOWED_AT + 1 },
+    (_, i) => first + ((last - first) * i) / FOLLOWED_AT,
+  )
+    .map((t) => xyz(curve.Value(t)))
+    .every((p) => {
+      const [from, to] = [-3 * reach, 3 * reach].map(
+        (t) => new oc.gp_Pnt(...along(p, plane.normal, t)),
+      );
+      const through = new oc.BRepBuilderAPI_MakeEdge(from!, to!).Edge();
+      return distance(oc, through, entity.shape) <= within;
+    });
+}
+/** Two smooth curves that agree at this many places along one are the same there. */
+const FOLLOWED_AT = 48;
 
 /** A plane or cylinder square to the sketch, which the sketch sees as a line or circle. */
 function edgeOn(oc: Oc, plane: SketchPlane, entity: Entity): Drawn | null {

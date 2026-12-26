@@ -5,6 +5,7 @@ import {
   describe,
   DIMENSION_TYPES,
   GEOMETRIC_CONSTRAINT_TYPES,
+  edgeOf,
   isFree,
   PATTERN_TYPES,
   Sketch,
@@ -27,6 +28,7 @@ import { idOf, kernel, magnitude, normalized, resolve, vector } from "./geometry
 import {
   gap,
   piercings,
+  follows,
   projected,
   projectedEnds,
   sections,
@@ -290,6 +292,13 @@ function recordOwnerPlane(
   model.addSketch(plane, drawn);
 }
 
+/** What a constraint on one thing leaves open. */
+const ALONE = {
+  second: null,
+  mirror: null,
+  direction: "MINIMUM",
+  alignment: "UNSPECIFIED",
+} as const;
 const DIRECTIONS = ["MINIMUM", "HORIZONTAL", "VERTICAL"] as const;
 const ALIGNMENTS = ["UNSPECIFIED", "ALIGNED", "ANTI_ALIGNED"] as const;
 /** Constraint fields holding what it relates, first and second; others stop the run. */
@@ -316,6 +325,21 @@ const REFERENCE_FIELDS: readonly string[] = [
   "externalVertexEdge",
 ];
 
+/** The one outside entity a constraint refers to. */
+function outsideEntity(call: BuiltinCall, { sketch, model }: SketchHandle, query: FsValue): Entity {
+  if (sketch.repeated)
+    return call.unsupported(
+      "Repeating a sketch held to outside geometry in a pattern is not supported locally yet.",
+    );
+  const [entity, ...others] = resolve(call, model, model.oc!, query);
+  if (!entity) return regenError(call, "SKETCH_MISSING_ENTITY");
+  if (others.length)
+    return call.unsupported(
+      "A sketch constraint on several outside entities is not supported locally yet.",
+    );
+  return entity;
+}
+
 /** How far a reference may be from the drawing and still be the one it was drawn to, in meters. */
 const ON_DRAWING = 1e-7;
 
@@ -327,22 +351,14 @@ const ON_DRAWING = 1e-7;
  */
 function externalRef(
   call: BuiltinCall,
-  { sketch, model }: SketchHandle,
+  handle: SketchHandle,
   type: string,
   query: FsValue,
   drawn: SketchRef | null,
 ): SketchRef {
+  const { sketch, model } = handle;
   const oc = model.oc!;
-  if (sketch.repeated)
-    return call.unsupported(
-      "Repeating a sketch held to outside geometry in a pattern is not supported locally yet.",
-    );
-  const [entity, ...others] = resolve(call, model, oc, query);
-  if (!entity) return regenError(call, "SKETCH_MISSING_ENTITY");
-  if (others.length)
-    return call.unsupported(
-      "A sketch constraint on several outside entities is not supported locally yet.",
-    );
+  const entity = outsideEntity(call, handle, query);
   const own = sketch.entities.find((candidate) => candidate.id === drawn?.entity) ?? null;
   const point = own && drawn ? partOf(own, drawn.part) : null;
   const nearestOf = (choices: readonly Drawn[]): Drawn => {
@@ -380,10 +396,7 @@ function externalRef(
     id,
     type: "FIX",
     first: { entity: id, part: null },
-    second: null,
-    mirror: null,
-    direction: "MINIMUM",
-    alignment: "UNSPECIFIED",
+    ...ALONE,
   });
   return { entity: id, part: null };
 }
@@ -591,6 +604,28 @@ function constraintOf(
     return known ?? call.fail(`${field} must be one of ${options.join(", ")}.`);
   };
   const [localFirst, localSecond] = [anyOf(FIRST), anyOf(SECOND)];
+  // A spline or ellipse taken over from outside (Onshape's Use) is stored as it was drawn then. It
+  // stays that way while the edge does; how it would follow one that changed isn't known.
+  const own = sketch.entities.find((entity) => entity.id === localFirst?.entity);
+  const used = definition.getField("externalSecond");
+  if (
+    given === "PROJECTED" &&
+    used !== undefined &&
+    own &&
+    !localFirst!.part &&
+    (isFree(own) || own.kind === "ellipse" || own.kind === "ellipticalArc")
+  ) {
+    const edge = outsideEntity(call, handle, used);
+    const oc = handle.model.oc!;
+    if (
+      edge.type !== "EDGE" ||
+      !follows(oc, sketch.plane, edgeOf(oc, sketch.plane, own), edge, ON_DRAWING)
+    )
+      return call.unsupported(
+        `The edge that the sketch takes over as ${own.id} (${describe(own)}) isn't where it was drawn, and how the sketch follows it is not supported locally yet.`,
+      );
+    return isFree(own) ? null : { id, type: "FIX", first: localFirst, ...ALONE };
+  }
   // Std leaves a dimension's value undefined when its units are wrong.
   const [length, angle] = [value("length"), value("angle")];
   const fields = {
