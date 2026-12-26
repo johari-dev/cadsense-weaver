@@ -985,7 +985,9 @@ function OpenedPartStudio(props: {
         {batch !== null ||
         draft === null ||
         batchQuery.error !== null ||
-        // Apply sends the draft, and must not seem to send the milestone on screen.
+        // Apply sends the draft, and must not seem to send the milestone on screen. Nor may it come up
+        // under the pointer for as long as something is held.
+        props.isFlipped ||
         props.milestone !== null ||
         onScreen?.milestone ? null : (
           <DraftControls
@@ -1023,7 +1025,7 @@ function OpenedPartStudio(props: {
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
         <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
           {notesAboveToolbar ? null : notes}
-          {toolbar && props.milestone !== null ? (
+          {toolbar && (props.milestone !== null || props.isFlipped) ? (
             <div
               role="toolbar"
               aria-label={gt`Model tools`}

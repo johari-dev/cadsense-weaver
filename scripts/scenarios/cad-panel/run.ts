@@ -1404,6 +1404,25 @@ chapter("Milestones", async () => {
       check("On screen it is as wide as before", (await widthOnScreen(page)) > before - 2, true),
     ];
   });
+  await step("Holding the button, or B, shows the other one of the two", async (page) => {
+    const isWide = async () => (await widthOnScreen(page)) > wide - 2;
+    const wide = await widthOnScreen(page);
+    await button("Hold to see now").hover();
+    await page.mouse.down();
+    await until("the shape as it is now", async () => !(await isWide()));
+    await sees(/^On this computer/);
+    const held = await widthOnScreen(page);
+    await page.mouse.up();
+    await until("the shape from before again", isWide);
+    await page.keyboard.down("b");
+    await until("the shape as it is now, with the key", async () => !(await isWide()));
+    await page.keyboard.up("b");
+    await until("the shape from before after the key", isWide);
+    return [
+      check("Narrower while it is held", held < wide - 2, true),
+      check("The draft's width", await sizeInDraft(page, "#width"), 80),
+    ];
+  });
   await step("Going back there takes it out, and brings it back on request", async (page) => {
     await button("Continue from here").click();
     await untilWidth(page, 100);

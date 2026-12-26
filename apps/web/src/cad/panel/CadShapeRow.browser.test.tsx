@@ -960,6 +960,7 @@ it.each([
     // Only to look at, or the tools would come and go with the finger.
     await expect.element(button("Add hole")).not.toBeInTheDocument();
     await expect.element(button("Apply")).not.toBeInTheDocument();
+    await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
     expect(at()).toBe(place);
     await shoot("now");
     await pointer("pointerup");
