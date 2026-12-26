@@ -52,7 +52,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.mcpServerIcons]: "provider",
   [WS_METHODS.mcpGatewaySignInStart]: "provider",
   [WS_METHODS.mcpGatewaySignInComplete]: "provider",
-  [WS_METHODS.mcpGatewaySignOut]: "provider",
+  [WS_METHODS.mcpGatewayRemoveServer]: "provider",
   [WS_METHODS.providerAuthRespond]: "provider",
   [WS_METHODS.providerAuthCancel]: "provider",
   [WS_METHODS.providerAuthRemoveMethod]: "provider",

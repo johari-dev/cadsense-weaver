@@ -852,50 +852,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
-  it.effect("sets one MCP server in a project's overrides and keeps the rest of the entry", () =>
+  it.effect("removes one saved MCP server, its secret and its switches, and nothing else", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const project = ProjectId.make("project-app");
-      const linear = {
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const [app, robot] = [ProjectId.make("project-app"), ProjectId.make("project-robot")];
+      const linear = (value: string) => ({
         enabled: true,
         transport: {
           type: "http" as const,
           url: "https://mcp.linear.app/mcp",
-          headers: [{ name: "Authorization", value: "Bearer lin-secret", sensitive: true }],
+          headers: [{ name: "Authorization", value, sensitive: true }],
         },
-      };
+      });
+      const stored = (owner: string) =>
+        secrets
+          .get(
+            `mcp-${owner}-${Buffer.from("linear").toString("base64url")}-header-${Buffer.from("Authorization").toString("base64url")}`,
+          )
+          .pipe(Effect.map(Option.isSome));
+      const robotOwner = `project-${Buffer.from(robot).toString("base64url")}`;
       yield* serverSettings.updateSettings({
+        mcpServers: { linear: linear("everywhere") },
         projectSettingsOverrides: {
-          [project]: { enableAgentBrowserAccess: false, mcpServers: { linear } },
-        },
-      });
-
-      const saved = yield* serverSettings.updateProjectMcpServer(project, "docs", {
-        enabled: false,
-      });
-
-      assert.deepStrictEqual(saved.projectSettingsOverrides[project], {
-        enableAgentBrowserAccess: false,
-        mcpServers: {
-          // The stored secret is kept.
-          linear: {
-            ...linear,
-            transport: {
-              ...linear.transport,
-              headers: [{ ...linear.transport.headers[0]!, valueRedacted: true }],
-            },
+          [app]: {
+            enableAgentBrowserAccess: false,
+            mcpServers: { linear: { enabled: false }, docs: { enabled: false } },
           },
-          docs: { enabled: false },
+          [robot]: { mcpServers: { linear: linear("robot") } },
         },
       });
 
-      const removal = { removeProjectMcpServer: { projectId: project, name: "linear" } };
-      yield* serverSettings.updateProjectMcpServer(project, "docs", null);
-      const removed = yield* serverSettings.updateSettings(removal);
-      assert.deepStrictEqual(removed.projectSettingsOverrides[project], {
+      const removed = yield* serverSettings.removeMcpServer(null, "linear");
+      assert.deepStrictEqual(removed.mcpServers, {});
+      assert.deepStrictEqual(removed.projectSettingsOverrides[app], {
         enableAgentBrowserAccess: false,
-        mcpServers: {},
+        mcpServers: { docs: { enabled: false } },
       });
+      // A project's own server of that name is another one.
+      assert.isDefined(removed.projectSettingsOverrides[robot]?.mcpServers?.linear);
+      assert.deepStrictEqual([yield* stored("env"), yield* stored(robotOwner)], [false, true]);
+
+      const last = yield* serverSettings.removeMcpServer(robot, "linear");
+      assert.deepStrictEqual(last.projectSettingsOverrides[robot], { mcpServers: {} });
+      assert.isFalse(yield* stored(robotOwner));
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 

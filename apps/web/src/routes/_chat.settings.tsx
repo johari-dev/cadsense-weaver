@@ -84,11 +84,8 @@ function SettingsContentLayout() {
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
   const { search } = useSettingsScope();
-  // These pages follow the picked project in place, without losing an open editor.
-  const contentScopeKey =
-    pathname === "/settings/providers" || pathname === "/settings/tools"
-      ? "all"
-      : (search.project ?? "all");
+  // This page follows the picked project in place, without losing an open editor.
+  const contentScopeKey = pathname === "/settings/providers" ? "all" : (search.project ?? "all");
   const [restoreSignal, setRestoreSignal] = useState(0);
 
   return (
