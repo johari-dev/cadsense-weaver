@@ -63,8 +63,8 @@ type HoleSpot = Pick<CadEditPick, "point"> & {
    * that it was picked on. Only while nothing but the hole was added to that, the face is where it was.
    */
   readonly pickedOn?: string;
-  /** Onshape's id of the face, where it was clicked on Onshape's shape. The hole can hold it by its name. */
-  readonly faceId?: string;
+  /** The face, where the hole was saved with its name although it was clicked on Onshape's shape. */
+  readonly savedOn?: { readonly id: string; readonly name: string };
 };
 
 const STORAGE_KEY = "t3code:cad-hole-spots";
@@ -92,12 +92,14 @@ export const rememberHole = (
   featureId: string,
   pick: CadEditPick,
   draft: Pick<CadDraft, "operations" | "variableChanges">,
+  /** The name that the hole was saved with, for a face picked by Onshape's id. */
+  savedName?: string,
 ) => {
   if (!pick.normal) return;
   const { id, point, normal, named } = pick;
   const face =
     named === undefined
-      ? { faceId: id }
+      ? savedName !== undefined && { savedOn: { id, name: savedName } }
       : { pickedOn: digestOf(draft.operations, draft.variableChanges) };
   const spots = { ...readSpots(), [featureId]: { point, normal, ...face } };
   try {
@@ -108,9 +110,14 @@ export const rememberHole = (
   }
 };
 
-/** Whether that hole was added in this browser on this face of Onshape's shape. */
-export const isHoleOn = (featureId: string, faceId: string) =>
-  readSpots()[featureId]?.faceId === faceId;
+/** The names that these holes, added in this browser, were saved with for this face of Onshape's shape. */
+export const savedNamesOf = (faceId: string, holes: ReadonlyArray<string>) => {
+  const spots = readSpots();
+  return holes.flatMap((featureId) => {
+    const face = spots[featureId]?.savedOn;
+    return face?.id === faceId ? [face.name] : [];
+  });
+};
 
 /** Boxes around curved faces come from triangles, which cut the corners off a circle. */
 const TOLERANCE = 0.0005;

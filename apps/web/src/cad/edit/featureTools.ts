@@ -8,7 +8,7 @@ import {
 
 import { randomUUID } from "~/lib/utils";
 
-import { isHoleOn } from "./batchFindings";
+import { savedNamesOf } from "./batchFindings";
 import type { CadEditPick } from "./cadEditing";
 import {
   isReadable,
@@ -185,13 +185,18 @@ export const withSyncedName = (
 const isFaceInUse = (tool: FeatureTool, unsynced: Features): boolean => {
   if ((tool.kind !== "extrude" && tool.kind !== "hole") || tool.pick === null) return false;
   const { id } = tool.pick;
-  return unsynced.some(({ featureId, featureType, parameters }) => {
+  const names = savedNamesOf(
+    id,
+    unsynced.map(({ featureId }) => featureId),
+  );
+  const forms = [id, ...names.map((name) => `query=${name};`)].map((form) => JSON.stringify(form));
+  return unsynced.some(({ featureType, parameters }) => {
     // Holes share a face well. An extrude replaces it, and takes away what others start from.
-    if (tool.kind === "extrude" && featureType === "hole" && isHoleOn(featureId, id)) return true;
     const conflicts =
       featureType === "extrude" ||
       (tool.kind === "extrude" && ["newSketch", "fillet", "chamfer"].includes(featureType));
-    return conflicts && JSON.stringify(parameters ?? null).includes(JSON.stringify(id));
+    const text = JSON.stringify(parameters ?? null);
+    return conflicts && forms.some((form) => text.includes(form));
   });
 };
 

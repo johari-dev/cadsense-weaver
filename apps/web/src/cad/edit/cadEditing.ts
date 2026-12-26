@@ -38,8 +38,8 @@ export interface CadEditPick {
    */
   readonly featureIds?: ReadonlyArray<string>;
   /**
-   * On this computer's own shape: how a feature names the face and its part, because Onshape does not
-   * know the ids.
+   * How a feature names the face and its part, so that this computer can build it too: on its own shape,
+   * whose ids Onshape does not know, and for a hole on Onshape's shape where the name is certain.
    */
   readonly named?: Omit<CadNamedFace, "faceId">;
 }

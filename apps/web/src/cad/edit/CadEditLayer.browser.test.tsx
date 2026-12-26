@@ -2414,7 +2414,13 @@ it("adds a hole on Onshape's shape by the face's name once this computer knows i
     .element(screen.getByText(/^Another new feature already uses this face/))
     .toBeVisible();
   expect(server.features).toHaveLength(count);
-  await userEvent.keyboard("{Escape}");
+  // Once an agent has moved the hole to another face, nothing holds this one any more.
+  const before = server.features;
+  const moved = JSON.stringify(before).replace("CapType.END", "CapType.START");
+  await act(() => server.save("agent", JSON.parse(moved) as Features));
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.features.length).toBe(count + 1);
+  await act(() => server.save("user", before));
 
   // The draft has a change now, so what is clicked on Onshape's shape can be otherwise in it.
   await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
