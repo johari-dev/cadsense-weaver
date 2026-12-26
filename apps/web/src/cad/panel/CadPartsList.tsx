@@ -114,9 +114,9 @@ export function CadPartsList(props: {
       const visible = new Set(
         [...newRows, ...rows].flatMap(({ isOpen, partIds }) => (isOpen === null ? partIds : [])),
       );
-      const unseen = clicked.ids.filter((id) => !visible.has(id));
-      if (unseen.length > 0) {
-        setOpened((opened) => new Set([...opened, ...unseen.flatMap(groupsAround)]));
+      if (!clicked.ids.every((id) => visible.has(id))) {
+        // Also of those that are visible, which can be so only for the search.
+        setOpened((opened) => new Set([...opened, ...clicked.ids.flatMap(groupsAround)]));
         setSearch("");
       }
     }

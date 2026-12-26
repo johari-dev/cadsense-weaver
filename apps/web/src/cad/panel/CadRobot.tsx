@@ -149,6 +149,7 @@ export function CadRobot(props: {
 // Keep both the list and its toggle out of the way of a full-width send card.
 // The header and canvas share the outer container, including the tool rail.
 const PARTS_VISIBILITY = "@max-[46rem]/model:group-has-[[data-robot-send]_section]/model:hidden";
+const IN_USE = "[data-cad-in-use]";
 
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
@@ -224,11 +225,13 @@ function OpenedRobot(props: {
     if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
     setSelected([id]);
-    // The list can lie over the very part that the user has just placed.
+    // The list can lie over the very part that the user has just placed. With a search or a link in it, it stays.
     const box = root.current?.getBoundingClientRect();
-    const list = root.current?.querySelector("[data-parts-list]")?.getBoundingClientRect();
+    const partsList = root.current?.querySelector("[data-parts-list]");
     const spot = viewer?.project(at);
-    if (!box || !list || !spot) return;
+    if (!box || !partsList || !spot) return;
+    if (partsList.matches(IN_USE) || partsList.querySelector(IN_USE) !== null) return;
+    const list = partsList.getBoundingClientRect();
     const [x, y] = [box.left + spot.x, box.top + spot.y];
     if (x >= list.left && x <= list.right && y >= list.top && y <= list.bottom) setListOpen(false);
   });
@@ -461,6 +464,8 @@ function OpenedRobot(props: {
         withoutShape={isListCurrent ? shapelessParts(assembly, status) : []}
         onShowParts={(ids) => {
           setPickedBoughtId(null);
+          // Nothing is lit up while measuring.
+          setMeasuring(false);
           setSelected(ids);
           setListOpen(true);
           setClicked({ ids });
@@ -914,7 +919,12 @@ function Notices(props: {
       {props.children}
       <div className="flex flex-wrap justify-center gap-1.5 empty:hidden">
         {status.isLoading || withoutShape.length === 0 ? null : (
-          <Button size="xs" variant="outline" onClick={() => props.onShowParts(withoutShape)}>
+          <Button
+            size="xs"
+            variant="outline"
+            className={PARTS_VISIBILITY}
+            onClick={() => props.onShowParts(withoutShape)}
+          >
             <T>Show in the list</T>
           </Button>
         )}

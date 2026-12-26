@@ -1479,11 +1479,63 @@ it("15 the list makes way for a part that was placed under it", async () => {
   await using app = await openRobot({ ...withNew([]), bought: [LOADED] }, 760, buyer);
   await list.getByRole("button", { name: /^Gear 20T/ }).click();
   const { left, top } = list.element().getBoundingClientRect();
-  const { x, y } = page.elementLocator(app.viewer.canvas).element().getBoundingClientRect();
+  const { x, y } = app.viewer.canvas.getBoundingClientRect();
   vi.spyOn(app.viewer, "project").mockReturnValue({ x: left - x + 40, y: top - y + 60 });
   await button("Place it myself").click();
   await expect.element(card("Gear 20T")).toBeVisible();
   await expect.element(list).not.toBeInTheDocument();
+});
+
+it("N8 the list stays for a link that nobody has loaded yet", async () => {
+  await using app = await openRobot({ ...withNew([]), bought: [LOADED] }, 760, buyer);
+  await list.getByRole("button", { name: /^Gear 20T/ }).click();
+  await button("Add a bought part").click();
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await field.fill("https://cad.onshape.com/documents/9");
+  const { left, top } = list.element().getBoundingClientRect();
+  const { x, y } = app.viewer.canvas.getBoundingClientRect();
+  vi.spyOn(app.viewer, "project").mockReturnValue({ x: left - x + 40, y: top - y + 60 });
+  await button("Place it myself").click();
+  await expect.element(card("Gear 20T")).toBeVisible();
+  await expect.element(field).toHaveValue("https://cad.onshape.com/documents/9");
+});
+
+it("N6 N10 the parts without a shape are all in the list, whatever hid them", async () => {
+  const lacking = PIECES.filter(({ kind, state }) => kind === "part" && state === "shown");
+  const ids = lacking.map(({ path }) => path.join(" "));
+  const { status, pieces } = robot();
+  const assembly = { pieces, status: { ...status, robot: { ...status.robot!, missing: ids } } };
+  const world = sendable(BRACES);
+  await using app = await openRobot({ ...world, assembly });
+  const show = button("Show in the list");
+  await expect.element(show).toBeVisible();
+  // A search opens a group only for as long as it is there.
+  await page.getByRole("searchbox").fill("plate");
+  await button("Measure").click();
+  await show.click();
+  await expect.element(page.getByRole("searchbox")).toHaveValue("");
+  await vi.waitFor(() => expect(new Set(app.asked.lit)).toEqual(new Set(ids)));
+  await expect.element(list.getByRole("button", { name: "Arm plate <1>" })).toBeVisible();
+  await expect.element(list.getByRole("button", { name: /^Bolt/ }).first()).toBeVisible();
+});
+
+it("N10 offers no list where a send leaves no room for it, and wraps a long note", async () => {
+  const world = sendable(BRACES);
+  const { status, pieces } = world.assembly;
+  const assembly = {
+    pieces,
+    status: { ...status, robot: { ...status.robot!, missing: ["bumper"] } },
+  };
+  const movedTooLate = [newPart(1, "Tower brace", 0.4)];
+  const placing = { ...world.placing, movedTooLate };
+  await using app = await openRobot({ ...world, assembly, placing }, 360);
+  await expect.element(button("Show in the list")).toBeVisible();
+  const note = page.getByText(/was moved here after you sent it/);
+  await expect.element(note).toBeVisible();
+  expect(note.element().getBoundingClientRect().width).toBeGreaterThan(200);
+  await shot("robot-notes-narrow");
+  await act(() => app.cad.set({ batch: sentBatch(world) }));
+  await expect.element(button("Show in the list")).not.toBeVisible();
 });
 
 it("says that a move came too late for its merge, until the user has read it", async () => {

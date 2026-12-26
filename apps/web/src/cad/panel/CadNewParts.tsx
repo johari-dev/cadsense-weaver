@@ -189,8 +189,13 @@ export function MovedTooLate(props: {
   const namesOf = (some: typeof parts) => [...new Set(some.map(({ name }) => name))].join(", ");
   const [moved, held] = [namesOf(parts.filter(isMovedLate)), namesOf(parts.filter(isHeldLate))];
   return (
-    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
-      <p role="alert" className="min-w-0 wrap-anywhere">
+    <div
+      className={cn(
+        CAD_SURFACE_CLASS,
+        "flex max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2 px-3 py-2",
+      )}
+    >
+      <p role="alert" className="min-w-0 flex-1 basis-56 wrap-anywhere">
         {[
           moved &&
             gt`${{ names: moved }} was moved here after you sent it. In Onshape it is still where you sent it. Move it there.`,
