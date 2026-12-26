@@ -314,6 +314,7 @@ export const makeBuilder = (
                 last.message ??
                 (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
             ),
+            ...(last.isFinal && { isFinal: true }),
           }
         : null;
     const names = new Map(features.map((one) => [one.featureId, shownName(one)]));

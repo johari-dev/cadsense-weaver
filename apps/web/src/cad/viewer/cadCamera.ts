@@ -121,10 +121,14 @@ export function fitCamera(
   center: Vec3,
   points: Iterable<Vec3>,
   aspect: number,
+  margin: { x: number; y: number } | null = null,
 ): CadCamera {
   const { right, up, back } = cameraFrame({ target: center, azimuth, elevation, distance: 0 });
-  const tall = TAN_HALF_FOV / FIT_MARGIN;
-  const wide = tall * aspect;
+  // Keep the pivot centered. Count the usual margin toward the controls' share of the
+  // frame, and leave at least half of even a very small frame for the model.
+  const span = (edge: number) => Math.max(0.5, Math.min(1 / FIT_MARGIN, 1 - 2 * edge));
+  const tall = TAN_HALF_FOV * span(margin?.y ?? 0);
+  const wide = TAN_HALF_FOV * aspect * span(margin?.x ?? 0);
   // How far each side of the picture has to reach, on the plane through the center, to take in
   // every point.
   const reach = { left: -Infinity, right: -Infinity, bottom: -Infinity, top: -Infinity };

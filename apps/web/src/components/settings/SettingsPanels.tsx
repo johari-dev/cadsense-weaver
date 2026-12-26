@@ -27,11 +27,13 @@ import {
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
+import { CAD_ENABLED } from "../../cad/enabled";
 import { threadPopoutsSupported } from "../../threadPopoutStore";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { OnshapeSettingsRow } from "../onboarding/OnshapeSignIn";
 import { TraitsPicker } from "../chat/TraitsPicker";
 import { isElectron } from "../../env";
 import { DEFAULT_APPEARANCE_MODE, useTheme } from "../../hooks/useTheme";
@@ -429,6 +431,13 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {CAD_ENABLED ? (
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+        <SettingsSection hideTitle title="Onshape">
+          <OnshapeSettingsRow />
+        </SettingsSection>
+      ) : null}
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SettingsRow

@@ -20,7 +20,7 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
@@ -82,6 +82,10 @@ class StandInServer {
   late = false;
   /** False for a part that was started here. */
   inOnshape = true;
+  /** What Onshape made of the features at the last sync. */
+  statuses: NonNullable<CadDraft["manifest"]>["featureStatuses"] = {};
+  /** What Onshape calls the tables that cannot be changed from here. */
+  tableNames: Record<string, string> = {};
   state = this.#read();
 
   #read() {
@@ -98,7 +102,8 @@ class StandInServer {
               apiVersion: "v17",
               serializationVersion: "1.2.26",
               libraryVersion: 3149,
-              featureStatuses: {},
+              featureStatuses: this.statuses,
+              fixedStudioNames: this.tableNames,
               syncedAt: savedAt,
             },
         baseFeatures: bracket,
@@ -374,9 +379,9 @@ function Panel(props: {
   const [chat, setChat] = useState("");
   const [isNow, setNow] = useState(false);
   const section = useRef<HTMLElement>(null);
-  const { keysRef, noteFocus, notePress } = usePanelKeysIn(section);
+  const { keys, noteFocus, notePress } = usePanelKeysIn(section);
   return (
-    <PanelKeysContext value={keysRef}>
+    <PanelKeysContext value={keys}>
       <section
         aria-label="CAD"
         className="relative h-125 w-190"
@@ -892,6 +897,58 @@ it("undoes a size that was just saved while its field still has focus", async ()
   await expect.poll(() => panel.server.features).toEqual(bracket);
 });
 
+it("lets go of what is picked on Escape, one thing at a time, and then gives Escape away", async () => {
+  await using panel = await open();
+  const used: Array<boolean> = [];
+  const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
+  window.addEventListener("keydown", listen);
+  onTestFinished(() => window.removeEventListener("keydown", listen));
+  const bore = panel.screen.getByRole("textbox", { name: "Bore Diameter" });
+  await panel.viewer.clickFace([BORE]);
+  // What is typed goes first.
+  await bore.fill("7");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(bore).toHaveValue("8 mm");
+  used.length = 0;
+  await userEvent.keyboard("{Escape}");
+  await expect.element(bore).not.toBeInTheDocument();
+  expect(panel.viewer.selected).toEqual([]);
+
+  // From the list, which stays open.
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  const row = panel.screen.getByRole("button", { name: /^Bore ⌀/ });
+  await row.click();
+  await expect.element(row).toHaveAttribute("aria-expanded", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(row).toHaveAttribute("aria-expanded", "false");
+  expect(panel.viewer.selected).toEqual([]);
+  // Nothing is left to close, so the rest of the app can have it.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(row).toBeVisible();
+  expect(used).toEqual([true, true, false]);
+  expect(panel.server.features).toEqual(bracket);
+
+  // A feature that was deleted is no pick any more.
+  const fillet = panel.screen.getByRole("button", { name: /^Root fillet/ });
+  await fillet.click();
+  expect(panel.viewer.selected).not.toEqual([]);
+  await panel.screen.getByRole("button", { name: "Delete Root fillet" }).click();
+  await expect.element(fillet).not.toBeInTheDocument();
+  expect(panel.viewer.selected).toEqual([]);
+  await userEvent.keyboard("{Escape}");
+  expect(used).toEqual([true, true, false, false]);
+
+  // With a tool open, its own picks are lit again.
+  await panel.screen.getByRole("button", { name: "Add fillet" }).click();
+  await panel.viewer.click({ kind: "edge", id: "KWFB" });
+  const pattern = panel.screen.getByRole("button", { name: /^Drill pattern/ });
+  await pattern.click();
+  expect(panel.viewer.selected).not.toEqual(["KWFB"]);
+  await panel.screen.getByRole("button", { name: "Delete Drill pattern" }).click();
+  await expect.element(pattern).not.toBeInTheDocument();
+  await expect.poll(() => panel.viewer.selected).toEqual(["KWFB"]);
+});
+
 it("says what was not saved when its field goes away", async () => {
   using toast = vi.spyOn(toastManager, "add");
   const lost = () => toast.mock.calls.map(([{ title }]) => title);
@@ -1150,6 +1207,63 @@ it("moves a size with the model and hides it behind the camera without losing it
   expect(getComputedStyle(field).visibility).toBe("hidden");
   panel.viewer.turnTo({ x: 300, y: 200 });
   await expect.element(size).toHaveValue("9 mm");
+});
+
+it("says where to change what a configuration sets, beside the sizes to type", async () => {
+  await using panel = await open();
+  /** The input anywhere in the feature, as Onshape sends it when the configuration sets it. */
+  const configured = (
+    feature: (typeof bracket)[number],
+    parameterId: string,
+  ): (typeof bracket)[number] =>
+    JSON.parse(JSON.stringify(feature), (_, value) =>
+      value?.parameterId !== parameterId
+        ? value
+        : {
+            btType: "BTMParameterConfigured-2222",
+            parameterId,
+            configurationParameterId: "List_size",
+            values: [{ enumValue: "Default", value }],
+          },
+    );
+  const inputs: Record<string, string> = {
+    "Corner fillet": "radius",
+    Bore: "tappedDepthV3",
+    "Drill sketch": "length",
+  };
+  const note = panel.screen.getByText(
+    "The configuration sets part of this feature. Change that in Onshape.",
+  );
+  const none = panel.screen.getByText("This feature has no sizes to type.");
+  const row = (name: RegExp) => panel.screen.getByRole("button", { name });
+  await row(/\d+ features/).click();
+  await row(/^Corner fillet/).click();
+  await expect.element(panel.screen.getByRole("textbox", { name: /^Corner fillet/ })).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() =>
+    panel.server.save(
+      "user",
+      bracket.map((feature) => {
+        const input = inputs[feature.name];
+        return input === undefined ? feature : configured(feature, input);
+      }),
+    ),
+  );
+  await expect.element(note).toBeVisible();
+  await expect.element(none).not.toBeInTheDocument();
+  await expect
+    .element(panel.screen.getByRole("textbox", { name: /^Corner fillet/ }))
+    .not.toBeInTheDocument();
+  // A dimension of a sketch is further inside.
+  await row(/^Drill sketch/).click();
+  await expect.element(note).toBeVisible();
+  // One without a configuration, and one that has both.
+  await row(/^Bore point/).click();
+  await expect.element(none).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  await row(/^Bore ⌀/).click();
+  await expect.element(panel.screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await expect.element(note).toBeVisible();
 });
 
 it("allows no edits while a batch is running", async () => {
@@ -1524,6 +1638,101 @@ it("shows what Onshape found wrong on the feature itself, until the draft change
   await expect.element(screen.getByText("A pick is gone.")).not.toBeInTheDocument();
 });
 
+// Failures: no sign on a feature that fails in Onshape; one on a feature that is fine, or that the user has
+// changed since; the sign goes when another feature changes; the reason from a send is hidden behind it.
+it("marks a feature that already fails in Onshape, until the user changes it", async () => {
+  const server = new StandInServer();
+  await page.viewport(900, 700);
+  const [root, corner, base] = [bracket.at(-1)!, bracket.at(-2)!, bracket[3]!];
+  server.statuses = {
+    [root.featureId]: "ERROR",
+    [corner.featureId]: "WARNING",
+    [base.featureId]: "OK",
+  };
+  await act(() => server.deliver("draft"));
+  await using screen = await render(<Panel server={server} viewer={new StandInViewer()} />);
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  const signs = screen.getByText("Has a problem");
+  const row = screen.getByRole("button", { name: /^Root fillet Has a problem/ });
+  await expect.element(row).toBeVisible();
+  await expect.element(signs).toHaveLength(1);
+  const why = screen.getByText(
+    "At the last sync, this feature failed in Onshape and was not in the shape.",
+  );
+  await signs.element().parentElement!.scrollIntoView();
+  await userEvent.hover(signs.element().parentElement!);
+  await expect.element(why).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "Close" }));
+  await expect.element(why).not.toBeInTheDocument();
+
+  // Another feature says nothing about this one.
+  await screen.getByRole("button", { name: /^Corner fillet/ }).click();
+  await screen.getByRole("textbox", { name: "Corner fillet Radius" }).fill("4 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.revision).toBe(2);
+  await row.click();
+  await expect.element(why).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/feature-fails-in-onshape.png" });
+
+  await screen.getByRole("textbox", { name: "Root fillet Radius" }).fill("1 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(why).not.toBeInTheDocument();
+  await expect.element(signs).not.toBeInTheDocument();
+});
+
+it("goes by what Onshape said of the draft that was sent, as long as that is the draft", async () => {
+  const server = new StandInServer();
+  await page.viewport(900, 700);
+  const [root, corner] = [bracket.at(-1)!, bracket.at(-2)!];
+  server.statuses = { [root.featureId]: "ERROR", [corner.featureId]: "ERROR" };
+  await act(() => server.deliver("draft"));
+  const problem = {
+    name: root.name,
+    featureId: root.featureId,
+    featureType: root.featureType,
+    status: "ERROR",
+    reason: "The edge is gone.",
+    parameterId: null,
+    operationIndex: null,
+    brokenBefore: true,
+  } as const;
+  // Something else of the draft has mended the corner.
+  const states = [
+    { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem] } },
+    { _tag: "ready-to-merge", problems: [problem] },
+  ] as const;
+  const viewer = new StandInViewer();
+  const shown = (batch: ReturnType<typeof batchOf>) => (
+    <Panel batch={batch} server={server} viewer={viewer} />
+  );
+  await using screen = await render(shown(batchOf(server, states[0], {})));
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Root fillet Has a problem/ }).click();
+  const signs = screen.getByText("Has a problem");
+  const why = screen.getByText("The edge is gone.");
+  // A send can fail before anybody has looked at the corner.
+  await expect.element(why).toBeVisible();
+  await expect.element(signs).toHaveLength(2);
+  await screen.rerender(shown(batchOf(server, states[1], {})));
+  await expect.element(signs).toHaveLength(1);
+  await expect.element(why).toBeVisible();
+  // One that it only warns of may fail as before.
+  const warned = {
+    ...problem,
+    featureId: corner.featureId,
+    name: corner.name,
+    status: "WARNING",
+    brokenBefore: false,
+  };
+  const warns = { _tag: "ready-to-merge", problems: [problem, warned] };
+  await screen.rerender(shown(batchOf(server, warns, {})));
+  await expect.element(signs).toHaveLength(2);
+  // Onshape has not looked at the next draft.
+  await act(() => server.save("agent", [{ ...bracket[0]!, name: "#wide" }, ...bracket.slice(1)]));
+  await expect.element(signs).toHaveLength(2);
+  await expect.element(screen.getByText(/^At the last sync, this feature failed/)).toBeVisible();
+});
+
 const holdSaves = (server: StandInServer) => {
   let letThrough = () => {};
   server.gate = new Promise((resolve) => {
@@ -1592,6 +1801,41 @@ it("leaves the next thread's picks lit when a save from the last one finishes", 
     await act(() => vi.advanceTimersByTimeAsync(10_000));
   }
   expect(addedNames(first)).toEqual(["Fillet 1"]);
+  expect(viewer.selected).toEqual(["KWFB"]);
+});
+
+it("keeps a feature picked until its deletion is saved, and when that is refused", async () => {
+  await using panel = await open();
+  await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
+  const fillet = panel.screen.getByRole("button", { name: /^Root fillet/ });
+  await fillet.click();
+  const lit = panel.viewer.selected;
+  const letThrough = holdSaves(panel.server);
+  await panel.screen.getByRole("button", { name: "Delete Root fillet" }).click();
+  await act(() => panel.server.save("agent", change(bracket, BASE, "depth", "14 mm")));
+  letThrough();
+  await expect.element(panel.screen.getByText(/The draft just changed somewhere/)).toBeVisible();
+  await expect.element(fillet).toHaveAttribute("aria-expanded", "true");
+  expect(panel.viewer.selected).toEqual(lit);
+});
+
+it("leaves the next thread's picks lit when a deletion from the last one finishes", async () => {
+  await page.viewport(900, 700);
+  const [first, second] = [new StandInServer(), new StandInServer()];
+  const viewer = new StandInViewer();
+  await using screen = await render(<Panel server={first} thread="thread-1" viewer={viewer} />);
+  const letThrough = holdSaves(first);
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  await screen.getByRole("button", { name: /^Root fillet/ }).click();
+  await screen.getByRole("button", { name: "Delete Root fillet" }).click();
+  await screen.rerender(<Panel server={second} thread="thread-2" viewer={viewer} />);
+  await viewer.click({ kind: "edge", id: "KWFB" });
+  {
+    using _timers = fakeTimers();
+    letThrough();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+  }
+  expect(first.features).toHaveLength(bracket.length - 1);
   expect(viewer.selected).toEqual(["KWFB"]);
 });
 
@@ -1685,7 +1929,7 @@ const openWithChat = async () => {
   };
 };
 
-/** Points in these tests are relative to the viewer, which starts beside the tool rail. */
+/** Points in these tests are relative to the viewer, including the area under the tools. */
 function drawAround(from: ScreenPoint, to: ScreenPoint) {
   const box = page.getByTestId("cad-circle").element().getBoundingClientRect();
   const at = ({ x, y }: ScreenPoint) => ({ x: box.left + x, y: box.top + y });
@@ -3046,8 +3290,10 @@ const openVariables = async (
     variableStudios: [sizes],
     variableTables: [sizesTable],
   },
+  tableNames: Record<string, string> = {},
 ) => {
   const panel = await open();
+  panel.server.tableNames = tableNames;
   await act(() => panel.server.useTables(tables));
   await panel.screen.getByRole("button", { name: /features$/ }).click();
   await panel.screen.getByRole("button", { name: "Variables" }).click();
@@ -3166,6 +3412,34 @@ it("P5 P8 says where each variable comes from and who else uses it", async () =>
   await expect.element(fixed.getByText("5 mm")).toBeVisible();
   await expect.element(fixed.getByText("Other document")).toBeVisible();
   expect(fixed.getByRole("textbox").query()).toBeNull();
+});
+
+it("names a Variable Studio that can only be changed in Onshape, when it is in this document", async () => {
+  const [named, unnamed] = [
+    OnshapeElementId.make("d".repeat(24)),
+    OnshapeElementId.make("e".repeat(24)),
+  ];
+  const fixedTable = (tab: string, name: string) => ({
+    // Of a fixed version, and Onshape can name this document in it.
+    variableStudioReference: {
+      referenceElementId: tab,
+      referenceDocumentId: id,
+      referenceVersionId: "f".repeat(24),
+    },
+    variables: [row(name, "1 mm")],
+  });
+  await using panel = await openVariables(
+    { variableStudios: [], variableTables: [fixedTable(named, "gap"), fixedTable(unnamed, "rim")] },
+    { [named]: "Clearances" },
+  );
+  const { screen } = panel;
+  const known = screen.getByRole("region", { name: "Clearances", exact: true });
+  await expect.element(known.getByText("#gap")).toBeVisible();
+  await expect.element(known.getByText("These can only be changed in Onshape.")).toBeVisible();
+  expect(known.getByText("Other document").query()).toBeNull();
+  const other = screen.getByRole("region", { name: "Variable Studio", exact: true });
+  await expect.element(other.getByText("#rim")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/locked-variable-studios.png" });
 });
 
 it("P11 lists a size that Onshape gives only the value of, with nothing to type in", async () => {

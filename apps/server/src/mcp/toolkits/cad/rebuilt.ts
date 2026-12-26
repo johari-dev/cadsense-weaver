@@ -28,6 +28,11 @@ const ADVICE = {
   crashed: ["Onshape may still build it."],
 } satisfies Record<CadLocalStop["reason"], ReadonlyArray<string>>;
 
+const NO_WAY_HERE = [
+  "That is a limit of this computer: it has no way to build this, so trying again or writing it another way does not get past this stop.",
+  "Keep the feature the way the user wants it, and do not replace it with something else unless they ask. Tell the user that it cannot be rebuilt on this computer, and that only Onshape can tell whether it builds.",
+];
+
 /**
  * What a rebuild on this computer says, for an agent, in lines short enough to be shown whole. The
  * engine's own words about a stop are kept: they name what to change. A stop is never called the
@@ -56,7 +61,7 @@ const describeRebuild = (
       stop.reason === "differs-from-onshape" || stop.reason === "not-compared"
         ? sentence(stop.message)
         : `The rebuild on this computer ${verb}${at}: ${sentence(stop.message)}`;
-    return [happened, ...ADVICE[stop.reason]];
+    return [happened, ...(stop.isFinal ? NO_WAY_HERE : ADVICE[stop.reason])];
   };
   const troubled = features.filter(
     ({ featureId, status }) =>

@@ -4,8 +4,6 @@ import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
-import { useAtomValue } from "@effect/atom-react";
-import { hasMcpFailuresAtom } from "../../state/presentation";
 import { cn } from "../../lib/utils";
 import {
   SidebarFooter,
@@ -76,7 +74,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -106,17 +103,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <SidebarUtilityItem
-          icon={
-            <>
-              <SettingsIcon />
-              {hasMcpFailures ? (
-                <span
-                  aria-hidden
-                  className="absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-                />
-              ) : null}
-            </>
-          }
+          icon={<SettingsIcon />}
           label={gt`Settings`}
           onClick={handleSettingsClick}
         />

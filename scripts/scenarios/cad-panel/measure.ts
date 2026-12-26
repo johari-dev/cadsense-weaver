@@ -300,7 +300,9 @@ try {
       await page.getByRole("button", { name: "Open", exact: true }).click();
       await page.getByRole("region", { name: "Parts", exact: true }).waitFor();
       const list = performance.now() - start;
-      await page.getByText("Mates are not checked").waitFor();
+      await page
+        .getByRole("img", { name: "From Onshape. Mates are not checked", exact: true })
+        .waitFor();
       opened[title] = { list, whole: performance.now() - start };
       console.log(title, JSON.stringify(opened[title]));
       await wait(1_000);

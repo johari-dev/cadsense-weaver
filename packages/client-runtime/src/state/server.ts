@@ -195,31 +195,6 @@ export function mergeIncrementalDiagnosticsBuckets<
   return merged;
 }
 
-const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
-
-/**
- * Settings arrays are replaced whole and the settings stream lags a write, so each turn-off or
- * turn-on builds on this client's previous write until it settles. Another device can still race.
- */
-export async function writeAgentMcpServerOff<A>(
-  environmentId: EnvironmentId,
-  current: ReadonlyArray<string>,
-  change: { readonly server: string; readonly off: boolean },
-  write: (disabledAgentMcpServers: ReadonlyArray<string>) => Promise<A>,
-): Promise<A> {
-  const base = agentMcpServersOffWriting.get(environmentId) ?? current;
-  const others = base.filter((name) => name !== change.server);
-  const next = change.off ? [...others, change.server] : others;
-  agentMcpServersOffWriting.set(environmentId, next);
-  try {
-    return await write(next);
-  } finally {
-    if (agentMcpServersOffWriting.get(environmentId) === next) {
-      agentMcpServersOffWriting.delete(environmentId);
-    }
-  }
-}
-
 /**
  * The config subscription's options come from `EnvironmentServers.layer`, which takes the
  * session's own options so only one config subscription opens per environment.
@@ -569,10 +544,9 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.mcpGatewaySignInComplete,
       onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
     }),
-    mcpGatewaySignOut: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:mcp-gateway-sign-out",
-      tag: WS_METHODS.mcpGatewaySignOut,
-      onSuccess: ({ environmentId }, registry) => bumpMcpGateway(registry, environmentId),
+    removeSavedMcpServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:remove-saved-mcp-server",
+      tag: WS_METHODS.mcpGatewayRemoveServer,
     }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",

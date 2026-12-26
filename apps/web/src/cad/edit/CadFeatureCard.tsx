@@ -8,7 +8,12 @@ import type {
   OnshapeVariableTable,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
+import {
+  changeableStudioOf,
+  expressionOf,
+  studioInDocument,
+  uncertainNames,
+} from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
   CircleIcon,
@@ -18,6 +23,7 @@ import {
   LockIcon,
   type LucideIcon,
   PencilIcon,
+  PlusIcon,
   RefreshCwIcon,
   Repeat2Icon,
   SquareRoundCornerIcon,
@@ -32,10 +38,12 @@ import { type ReactNode, Suspense, useId, useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { Button } from "~/components/ui/button";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
+import { CAD_ADDED_CLASS } from "../panel/surface";
 import type { ReadVersion, VersionCache } from "./cadEditing";
 import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
 import { CadStepName } from "./CadStepName";
@@ -128,8 +136,8 @@ interface CardProps {
   readonly readVersion: ReadVersion;
   readonly readOnly: boolean;
   readonly selectedId: string | null;
-  /** Features the last send found something wrong with. */
-  readonly problemIds: ReadonlySet<string>;
+  /** What is wrong with a feature in Onshape, null when nothing is known. */
+  readonly problemOf: (featureId: string) => string | null;
   /** The selected feature opens in the list. It stays closed while its sizes are on the model. */
   readonly expanded: boolean;
   readonly onSelect: (featureId: OnshapeFeatureId | null) => void;
@@ -151,7 +159,7 @@ export function CadFeatureCard(props: CardProps) {
   return (
     <section
       aria-label={gt`Features and variables`}
-      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-74 @max-2xl:z-10 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
+      className="pointer-events-auto absolute top-2.5 left-2.5 ml-(--cad-rail) flex max-h-[calc(100%-7rem-var(--cad-row,0px))] w-74 @max-2xl:z-10 max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5">
         <ToggleGroup
@@ -182,6 +190,8 @@ export function CadFeatureCard(props: CardProps) {
 }
 
 function Features(props: CardProps) {
+  const gt = useGT();
+  const addedLabel = gt`Added`;
   const base = new Map(props.draft.baseFeatures.map((feature) => [feature.featureId, feature]));
   return (
     <ul>
@@ -196,11 +206,13 @@ function Features(props: CardProps) {
           size !== undefined &&
           sizesOf(before).sizes.find(({ key }) => key === size.key)?.expression !== size.expression;
         const suppressed = feature.suppressed === true;
+        const problem = props.problemOf(feature.featureId);
         return (
           <li key={feature.featureId}>
             <button
               aria-expanded={selected && props.expanded}
               data-feature={feature.featureId}
+              aria-description={added ? addedLabel : undefined}
               className={cn(
                 "flex min-h-7 w-full items-center gap-2 px-2.5 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 selected && "bg-primary/18 hover:bg-primary/18",
@@ -210,26 +222,38 @@ function Features(props: CardProps) {
               type="button"
             >
               <Icon
-                className={cn(
-                  "size-3.5 shrink-0",
-                  added || resized ? "text-info" : "text-muted-foreground",
-                )}
+                className={cn("size-3.5 shrink-0", resized ? "text-info" : "text-muted-foreground")}
               />
               <span className="min-w-0 flex-1 truncate">{shownName(feature)}</span>
-              {props.problemIds.has(feature.featureId) ? (
-                <>
-                  <TriangleAlertIcon className="size-3.5 shrink-0 text-destructive-foreground" />
-                  <span className="sr-only">
-                    <T>Has a problem</T>
-                  </span>
-                </>
+              {added ? (
+                <SharedTooltipTrigger
+                  label={addedLabel}
+                  render={
+                    <span aria-hidden className={cn("shrink-0", CAD_ADDED_CLASS)}>
+                      <PlusIcon className="size-3.5" />
+                    </span>
+                  }
+                />
               ) : null}
+              {problem === null ? null : (
+                <SharedTooltipTrigger
+                  label={problem}
+                  render={
+                    <span className="shrink-0">
+                      <TriangleAlertIcon className="size-3.5 text-destructive-foreground" />
+                      <span className="sr-only">
+                        <T>Has a problem</T>
+                      </span>
+                    </span>
+                  }
+                />
+              )}
               {suppressed ? <EyeOffIcon className="size-3 shrink-0" /> : null}
               {size === undefined || feature.featureType === "newSketch" ? null : (
                 <span
                   className={cn(
                     "max-w-28 shrink-0 truncate tabular-nums",
-                    added || resized ? "text-info" : "text-muted-foreground",
+                    resized ? "text-info" : "text-muted-foreground",
                   )}
                 >
                   {size.label !== null && SIZE_SYMBOLS[size.label]} {size.expression}
@@ -321,11 +345,15 @@ const usersText = (gt: ReturnType<typeof useGT>, { usedBy }: CadVariableStudio) 
     : gt`Also available in ${{ names: [first, ...others].join(", ") }} and ${{ name: last }}`;
 };
 
-const isOfOtherDocument = ({ variableStudioReference: studio }: OnshapeVariableTable) =>
+const isOfOtherDocument = (
+  { variableStudioReference: studio }: OnshapeVariableTable,
+  documentId: string | undefined,
+) =>
   typeof studio === "object" &&
   studio !== null &&
   "referenceDocumentId" in studio &&
-  Boolean(studio.referenceDocumentId);
+  Boolean(studio.referenceDocumentId) &&
+  studio.referenceDocumentId !== documentId;
 
 function Variables(props: CardProps) {
   const { draft } = props;
@@ -415,13 +443,22 @@ function Variables(props: CardProps) {
       )}
       {fixed.map((table, index) => {
         const uncertain = uncertainNames(draft, table);
+        const documentId = draft.manifest?.source.documentId;
+        const tab = documentId === undefined ? null : studioInDocument(table, documentId);
+        const name = tab === null ? undefined : draft.manifest?.fixedStudioNames?.[tab];
         return (
           <VariableGroup
             // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
             key={index}
             icon={LockIcon}
-            kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
-            name={gt`Variable Studio`}
+            kind={
+              isOfOtherDocument(table, documentId)
+                ? gt`Other document`
+                : name === undefined
+                  ? undefined
+                  : gt`Variable Studio`
+            }
+            name={name ?? gt`Variable Studio`}
             note={gt`These can only be changed in Onshape.`}
           >
             {table.variables.map((row) => (

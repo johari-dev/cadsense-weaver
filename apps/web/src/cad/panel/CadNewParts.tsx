@@ -1,64 +1,116 @@
 import type { CadAssembly, CadAssemblyPiece, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { EyeIcon, LaptopIcon, MessageSquareIcon, Undo2Icon } from "lucide-react";
+import {
+  BoxesIcon,
+  EyeIcon,
+  EyeOffIcon,
+  MessageSquareIcon,
+  PlusIcon,
+  Undo2Icon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
 import { CadStepButton } from "../CadStepButton";
-import { ToolDivider } from "../CadToolRail";
+import { HeaderButton, ToolDivider } from "../CadToolRail";
 import { IconButton } from "../edit/CadFeatureCard";
 import { newPartContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import type { drawnParts, NewParts } from "./newParts";
+import { PartDetail } from "./CadRobotPart";
 import { nameAmong, withoutNumber } from "./robotRows";
-import { CAD_SURFACE_CLASS } from "./surface";
+import { CAD_SURFACE_CLASS, CAD_ADDED_CLASS } from "./surface";
 
-/** Says that some of the robot is only here, and lets the user judge the new parts with or without the rest. */
-export function NewPartsTag(props: {
-  readonly count: number;
-  readonly showsRobot: boolean;
-  /** None of them is on screen, so there is nothing to fade the robot for. */
-  readonly isNoneDrawn: boolean;
-  readonly onShowRobot: (isShown: boolean) => void;
-  /** A merge sent them, and nobody knows whether it arrived. */
-  readonly mayBeSent: boolean;
-  /** Why they cannot be sent, null when they can. */
-  readonly hint: ReactNode;
+/** The total includes new placements, just as in the list. When every part is new, +N does both jobs. */
+export function PartsCount(props: {
+  readonly total: number | null;
+  readonly added: number;
+  readonly localOnly: boolean;
+  readonly list?: {
+    readonly open: boolean;
+    readonly toggle: () => void;
+    readonly showNew: () => void;
+  };
 }) {
-  const { count, showsRobot } = props;
+  const { total, added: count, list } = props;
   const gt = useGT();
+  const parts =
+    total === null
+      ? gt`Parts`
+      : gt`${plural({ count: total }, { one: part`${{ count: total }} part`, other: part`${{ count: total }} parts` })}`;
+  const title = props.localOnly
+    ? gt`${plural({ count }, { one: part`${{ count }} new part, only on this computer`, other: part`${{ count }} new parts, only on this computer` })}`
+    : gt`${plural({ count }, { one: part`${{ count }} new part`, other: part`${{ count }} new parts` })}`;
+  const newLabel = `${title}. ${gt`Fit isn't checked.`}`;
+  const allNew = count > 0 && total === count;
+  const label = count === 0 || total === null ? parts : `${parts}. ${newLabel}`;
+  const number = allNew || total === null ? null : <span>{total}</span>;
+  const added =
+    count === 0 ? null : (
+      <span className={cn("font-medium tabular-nums", CAD_ADDED_CLASS)}>+{count}</span>
+    );
+  // A full-width send card temporarily hides the list. Keep the same count without offering to open it.
+  if (!list) {
+    const summary = number === null ? newLabel : label;
+    return (
+      <SharedTooltipTrigger
+        label={summary}
+        render={
+          <span
+            tabIndex={0}
+            role="img"
+            aria-label={summary}
+            className="flex items-center gap-1.5 px-1"
+          >
+            <BoxesIcon aria-hidden className="size-3.5" />
+            {number}
+            {added}
+          </span>
+        }
+      />
+    );
+  }
   return (
-    <div
-      className={cn(
-        CAD_SURFACE_CLASS,
-        "flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 border-dashed py-1 pr-1 pl-2.5",
+    <>
+      {allNew ? null : (
+        <HeaderButton icon={BoxesIcon} label={label} expanded={list.open} onClick={list.toggle}>
+          {number}
+        </HeaderButton>
       )}
-    >
-      <LaptopIcon aria-hidden className="size-3.5" />
-      <p role="status" className="py-0.5">
-        <span className={cn("font-medium", props.mayBeSent && "text-warning-foreground")}>
-          {props.mayBeSent
-            ? gt`The new parts may already be in Onshape.`
-            : gt`${plural(
-                { count },
-                {
-                  one: part`${{ count }} new part, not in Onshape.`,
-                  other: part`${{ count }} new parts, not in Onshape.`,
-                },
-              )}`}
-        </span>{" "}
-        <span className="text-muted-foreground">
-          <T>Nothing checks if they fit.</T> {props.hint}
-        </span>
-      </p>
-      {props.isNoneDrawn ? null : (
-        <Button size="xs" variant="outline" onClick={() => props.onShowRobot(!showsRobot)}>
-          <EyeIcon aria-hidden />
-          {showsRobot ? <T>Fade the robot</T> : <T>Show the robot</T>}
+      {added === null ? null : (
+        <HeaderButton icon={allNew ? BoxesIcon : null} label={newLabel} onClick={list.showNew}>
+          {added}
+        </HeaderButton>
+      )}
+    </>
+  );
+}
+
+export function RobotVisibility(props: {
+  readonly shown: boolean;
+  readonly onShow: (shown: boolean) => void;
+}) {
+  const gt = useGT();
+  const label = props.shown ? gt`Fade the robot` : gt`Show the robot`;
+  const Icon = props.shown ? EyeIcon : EyeOffIcon;
+  return (
+    <SharedTooltipTrigger
+      side="right"
+      label={label}
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          aria-label={label}
+          data-pressed={props.shown ? "" : undefined}
+          onClick={() => props.onShow(!props.shown)}
+        >
+          <Icon aria-hidden />
         </Button>
-      )}
-    </div>
+      }
+    />
   );
 }
 
@@ -70,8 +122,7 @@ export function NewPartCard(props: {
   readonly pieces: ReadonlyArray<CadAssemblyPiece>;
   readonly picked: NewParts["parts"];
   readonly drawn: ReturnType<typeof drawnParts>;
-  /** As in `NewPartsTag`. */
-  readonly mayBeSent: boolean;
+  readonly newLabel: string;
   readonly onTakeBack: () => void;
   /** To move the only one that is picked. */
   readonly children: ReactNode;
@@ -88,15 +139,15 @@ export function NewPartCard(props: {
       ? nameAmong(pieces, piece)
       : gt`${{ count }} × ${{ name: withoutNumber(piece.name) }}`;
   const isByAgent = picked.every(({ placedBy }) => placedBy === "agent");
+  const detail = isByAgent ? `${props.newLabel} ${gt`Placed by the agent.`}` : props.newLabel;
   return (
-    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-col gap-2 px-3 py-2")}>
-      <div className="flex items-center gap-3">
+    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-col gap-2 px-2.5 py-1.5")}>
+      <div className="flex items-center gap-2 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
         <div role="status" className="min-w-0 flex-1">
-          <p className="font-medium wrap-anywhere">{title}</p>
-          <p className="text-muted-foreground">
-            {props.mayBeSent ? <T>New, maybe in Onshape.</T> : <T>New, not in Onshape.</T>}{" "}
-            {isByAgent ? <T>Placed by the agent.</T> : null}
-          </p>
+          <PartDetail label={`${title}. ${detail}`}>
+            <PlusIcon aria-hidden className={cn("size-3.5 shrink-0", CAD_ADDED_CLASS)} />
+            <span>{title}</span>
+          </PartDetail>
           {ids.some((id) => drawn.has(id)) ? null : (
             <p className="text-warning-foreground">
               <T>Not drawn now. It is still being built, or your part does not make it any more.</T>
@@ -110,10 +161,11 @@ export function NewPartCard(props: {
             onClick={() => ask(newPartContextRecord(ids, assembly, title))}
           />
         )}
-        <Button size="xs" variant="outline" className="shrink-0" onClick={props.onTakeBack}>
-          <Undo2Icon aria-hidden />
-          {gt`${plural({ count }, { one: part`Take back`, other: part`Take back ${{ count }}` })}`}
-        </Button>
+        <IconButton
+          icon={Undo2Icon}
+          label={gt`${plural({ count }, { one: part`Take back`, other: part`Take back ${{ count }}` })}`}
+          onClick={props.onTakeBack}
+        />
       </div>
       {props.children}
     </div>
