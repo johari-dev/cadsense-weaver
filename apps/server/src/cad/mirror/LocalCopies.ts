@@ -691,10 +691,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     return revision;
   }, Effect.uninterruptible);
 
-  /** Records when main was last checked. The draft and its revision stay as they are. */
+  /** Records when main was last checked, or the tab's version. The draft and its revision stay as they are. */
   const touch = Effect.fn("LocalCopies.touch")(function* (
     threadId: ThreadId,
-    syncedAt: CadManifest["syncedAt"],
+    known: Partial<Pick<CadManifest, "syncedAt" | "mainAt" | "tabVersion">>,
   ) {
     const paths = pathsOf(threadId);
     const stored = yield* read(paths).pipe(
@@ -703,7 +703,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       }),
     );
     if (stored?.manifest)
-      yield* store(paths, { ...stored, manifest: { ...stored.manifest, syncedAt } });
+      yield* store(paths, { ...stored, manifest: { ...stored.manifest, ...known } });
   }, Effect.uninterruptible);
 
   const readVersion = Effect.fn("LocalCopies.readVersion")(function* (

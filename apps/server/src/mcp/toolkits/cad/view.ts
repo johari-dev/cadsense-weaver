@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
+import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import { isAsAnswered } from "../../../cad/batch/sameFeatureJson.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
@@ -30,6 +31,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { partLag } from "./partLag.ts";
 
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
 const Lines = Schema.Array(Schema.String);
@@ -99,6 +101,7 @@ export const CadViewTool = Tool.make("cad_view", {
     CadBatches.CadBatches,
     CadLocalRebuilds.CadLocalRebuilds,
     CadPictures.CadPictures,
+    CadPartAndRobot.CadPartAndRobot,
   ],
 })
   .annotate(Tool.Title, "Look at the CAD model")
@@ -273,6 +276,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
         const { threadId } = thread;
+        const lag = yield* partLag;
         const { draft, shape, reasons, milestone }: Shown =
           wanted === undefined
             ? yield* shapeToShow(threadId, onshape).pipe(Effect.mapError(toFailure))
@@ -322,6 +326,7 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
           ...(outdated.length === 0
             ? []
             : [`SHOWN BUT NO LONGER IN THE DRAFT: ${outdated.join("; ")}`]),
+          ...(lag === null ? [] : [lag.words]),
           ...new Set([...shape.doubts, ...reasons]),
         ];
         // Against a milestone, what matters is what changed since, which the notes say.

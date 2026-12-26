@@ -1553,6 +1553,40 @@ it("Y3 asks for Onshape's shape again once a sync has brought it back", async ()
   await expect.poll(app.model, SLOW).toBe("synced");
 });
 
+it("says that the part is older than the robot, until a sync has brought it up to date", async () => {
+  await using app = await openPanel({ draft: draftOf([], 2) });
+  await expect.poll(app.model, SLOW).toBe("synced");
+  const note = page.getByRole("alert");
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() => app.cad.set({ isOlderThanRobot: true }));
+  await expect
+    .element(note)
+    .toMatchTextContent("This part is older than the robot. Sync to bring it up to date.");
+  await page.screenshot({ path: "__screenshots__/cad-panel/part-older-than-robot.png" });
+  // While it is being read, the sync says so.
+  await act(() => app.cad.set({ syncing: true }));
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() => app.cad.set({ syncing: false }));
+  await expect.element(note).toBeVisible();
+  await act(() => app.cad.set({ isOlderThanRobot: false }));
+  await expect.element(note).not.toBeInTheDocument();
+});
+
+it("says so beside a send too, but not while main is newer because of that send", async () => {
+  // There is no Sync beside a send.
+  const note = page.getByText("This part is older than the robot. Finish this send, then sync.");
+  await using app = await openPanel({ draft, batch: ready, isOlderThanRobot: true });
+  await expect.element(note).toBeVisible();
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merged", ...merge }) }));
+  await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  // The card can stay open long after the part has the merge, and somebody can change it again.
+  await act(() => app.cad.set({ draft: draftOf([], 4, MOVED) }));
+  await expect.element(note).toBeVisible();
+});
+
 it("P6 offers to apply nothing while a milestone is still on screen", async () => {
   await using app = await openPanel({
     draft: later,

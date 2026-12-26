@@ -120,8 +120,17 @@ export class CadMirror extends Context.Service<
      * `main-keeps-changing` and changes nothing unless main is still there. For a caller that checked main before giving up the draft.
      */
     readonly sync: (
-      input: CadSyncInput & { readonly expectedMicroversionId?: OnshapeMicroversionId },
+      input: CadSyncInput & {
+        readonly expectedMicroversionId?: OnshapeMicroversionId;
+        /**
+         * Nobody asked for it, so it fails with `draft-has-edits` for anything in the draft or its history that
+         * was not sent, also where a sync could keep that. Does nothing when another Part Studio is open by now.
+         */
+        readonly leavesWork?: PartStudioReads.PartStudio;
+      },
     ) => Effect.Effect<void, CadError>;
+    /** Finds out the version of the tab for a copy from before that was kept. One read, and only once. */
+    readonly learnTabVersion: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
     readonly updateDraft: (
       input: CadUpdateDraftInput,
@@ -433,13 +442,15 @@ const make = Effect.gen(function* () {
     },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
-    const { microversionId, variableTables, studioTables, tablesRead } = yield* reads.variables(
-      current,
-      neededTables,
-    );
+    const { microversionId, mainAt, variableTables, studioTables, tablesRead } =
+      yield* reads.variables(current, neededTables);
     // Reading the variables follows main when it changes, so the first check does not cover this.
     yield* requireMain(microversionId, expected);
-    const { partStudio: name, nameOf } = yield* reads.names(
+    const {
+      partStudio: name,
+      tabVersion,
+      nameOf,
+    } = yield* reads.names(
       microversionId,
       studioTables.map(({ elementId }) => elementId),
     );
@@ -464,6 +475,8 @@ const make = Effect.gen(function* () {
       formatVersion: 1,
       name,
       source,
+      ...(tabVersion !== null && { tabVersion }),
+      mainAt,
       accountId,
       ...list,
       ...(lacksIds(features) ? { idsMissing: true as const } : {}),
@@ -485,6 +498,7 @@ const make = Effect.gen(function* () {
     readonly opened: LocalCopies.OpenCopy | null;
     readonly discardRevision: number | undefined;
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
+    readonly leavesWork?: boolean;
     /** The version whose model is stored already. Its shape cannot have changed, and asking costs a lot. */
     readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
@@ -509,6 +523,8 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
+      if (input.leavesWork && copy !== null && holdsWork(copy))
+        return yield* refuse("draft-has-edits");
       const knownVersion = copy?.manifest?.source.microversionId;
       const known = isOf(copy, studio) ? copy.baseFeatures : null;
       const baseFeatures = known === null ? features : withIdsFrom(known, features);
@@ -699,12 +715,15 @@ const make = Effect.gen(function* () {
   });
 
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
-    const { threadId, discardRevision, expectedMicroversionId } = input;
+    const { threadId, discardRevision, expectedMicroversionId, leavesWork } = input;
     yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
+      if (leavesWork && !isOf(opened, leavesWork)) return;
+      if (leavesWork && holdsWork(opened)) return yield* refuse("draft-has-edits");
       yield* requireRevision(opened, discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId, apiVersion, idsMissing } = opened.manifest;
+      const mainAt = DateTime.formatIso(yield* DateTime.now);
       const current = yield* PartStudioReads.make(bridge, studio, accountId).microversion;
       yield* requireMain(current, expectedMicroversionId);
       // An older version of Weaver read it as its version of the API writes it, which cannot be applied.
@@ -723,6 +742,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           expectedMicroversionId,
+          leavesWork: leavesWork !== undefined,
           ...(hasShape && { shapeKnownAt: microversionId }),
         });
 
@@ -731,7 +751,7 @@ const make = Effect.gen(function* () {
         const latest = yield* openSynced(threadId);
         yield* requireRevision(latest, discardRevision);
         if (discardRevision === undefined || !hasEdits(latest))
-          return yield* copies.touch(threadId, syncedAt);
+          return yield* copies.touch(threadId, { syncedAt, mainAt });
         const { unseenReferences: _seen, ...manifest } = latest.manifest;
         yield* copies.save(
           threadId,
@@ -739,7 +759,7 @@ const make = Effect.gen(function* () {
           {
             ...latest,
             // Whoever draws on it from here sees what it shows now.
-            manifest: { ...manifest, syncedAt },
+            manifest: { ...manifest, syncedAt, mainAt },
             workingFeatures: latest.baseFeatures,
             variableChanges: [],
             partLooks: [],
@@ -748,6 +768,24 @@ const make = Effect.gen(function* () {
         );
       }).pipe((finish) => copyLock.withLock(threadId, finish));
     }).pipe((run) => whileSyncing(threadId, run));
+  });
+
+  const learnTabVersion: CadMirror["Service"]["learnTabVersion"] = Effect.fn(
+    "CadMirror.learnTabVersion",
+  )(function* ({ threadId }) {
+    const { source, accountId, tabVersion } = (yield* copyLock.withLock(
+      threadId,
+      openSynced(threadId),
+    )).manifest;
+    if (tabVersion !== undefined) return;
+    const { microversionId, ...studio } = source;
+    const found = yield* PartStudioReads.make(bridge, studio, accountId).names(microversionId, []);
+    if (found.tabVersion === null) return;
+    const known = { tabVersion: found.tabVersion };
+    yield* Effect.gen(function* () {
+      const now = (yield* openSynced(threadId)).manifest;
+      if (sameJson(now.source, source)) yield* copies.touch(threadId, known);
+    }).pipe((note) => copyLock.withLock(threadId, note));
   });
 
   const readDraft: CadMirror["Service"]["readDraft"] = Effect.fn("CadMirror.readDraft")(function* ({
@@ -1268,6 +1306,7 @@ const make = Effect.gen(function* () {
     startPart,
     setTarget,
     sync,
+    learnTabVersion,
     readDraft,
     updateDraft,
     readHistory,

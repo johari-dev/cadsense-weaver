@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
+import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
@@ -121,6 +122,8 @@ const connect = Effect.fn("connect")(function* (
       Effect.die("Looking at the draft rebuilds no milestone."),
     milestonesBuilt: [] as Array<string>,
     rebuiltRevision: -1,
+    /** Why the part is older than the robot. */
+    lag: null as CadPartAndRobot.PartLag | null,
     /** Why saved working files were refused. */
     problem: null as string | null,
     result: {} as Partial<Extract<CadPictureResult, { _tag: "drawn" }>>,
@@ -152,6 +155,13 @@ const connect = Effect.fn("connect")(function* (
                   workingFilesProblem: world.problem,
                 }),
               ),
+          }),
+          Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
+            openRobot: () => Effect.die("An agent opens nothing."),
+            syncRobot: () => Effect.die("An agent syncs nothing."),
+            openPart: () => Effect.die("An agent opens nothing."),
+            partLag: () => Effect.suspend(() => Effect.succeed(world.lag)),
+            partStatus: () => Stream.die("unused"),
           }),
           Layer.succeed(CadModels.CadModels)({
             read: ({ threadId: of, source }) => {
@@ -928,6 +938,18 @@ live("says which names meant nothing, and which views were left out", () =>
       expect.stringContaining("no part or feature Shaft"),
       expect.stringContaining("Drew 1 of 4 views"),
     ]);
+  }),
+);
+
+live("says beside the picture that the part is older than the robot", () =>
+  Effect.gen(function* () {
+    const { call, edit, world } = yield* connect();
+    // Also when something else is said first.
+    yield* edit(resize("7 mm"));
+    world.lag = "has-work";
+    const { notShown, notes } = (yield* call()).structuredContent;
+    expect(notShown).toHaveLength(1);
+    expect(notes.join(" ")).toContain("OLDER THAN THE ROBOT");
   }),
 );
 

@@ -4,6 +4,7 @@
  * width from a Variable Studio, and two documents with an empty Part Studio. The documents, their branches and merges are the batch tests' stand-in,
  * behind the desktop tests' TLS site.
  */
+import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import type * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
@@ -103,6 +104,9 @@ const sharedSize = (tables: Tables, name: string): number => {
     : sharedSize(tables, other) / Number(divisor);
 };
 /** The features with the width as a plain size, which is all that the shape here can follow. */
+/** The version of a tab alone: another one exactly when something in it is. */
+const versionOf = (content: unknown) =>
+  NodeCrypto.createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 24);
 const withSharedSizes = (features: Features, tables: Tables): Features =>
   tables[SIZES.tab] === undefined
     ? features
@@ -471,7 +475,12 @@ export const start = async (options: {
         reads.push(path.split("/").at(-1) === EID ? "parts" : path.split("/").at(-1)!);
         if (path.endsWith("/elements")) {
           return answer([
-            { id: EID, name, elementType: "PARTSTUDIO" },
+            {
+              id: EID,
+              name,
+              elementType: "PARTSTUDIO",
+              microversionId: versionOf([features, looks.get(`${documentId} ${pinned}`)]),
+            },
             ...(documentId === SHARED
               ? [
                   { id: SIZES.tab, name: SIZES.name, elementType: "VARIABLESTUDIO" },
@@ -618,6 +627,18 @@ export const start = async (options: {
         const { fake } = documents[ROBOT]!;
         robot.moveBattery();
         fake.editElsewhere(fake.mainId);
+        remember();
+      },
+      /** Somebody changes its bracket's width, in Onshape. */
+      setWidth: (expression: string) => {
+        const { fake } = documents[ROBOT]!;
+        fake.edit(fake.mainId, `sets the width to ${expression}`, (features) =>
+          features.map((one) =>
+            one.featureId === FEATURES.width
+              ? Fake.withParameter(one, PARAMETERS.width, { expression })
+              : one,
+          ),
+        );
         remember();
       },
       /** Of its bracket in main, in millimeters. */
