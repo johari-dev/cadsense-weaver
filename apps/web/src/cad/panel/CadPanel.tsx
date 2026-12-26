@@ -875,7 +875,11 @@ function OpenedPartStudio(props: {
           "z-20 flex w-75 max-w-full shrink-0 items-center gap-3 px-3 py-2",
         )}
       >
-        <div role="alert" className="min-w-0 flex-1 wrap-anywhere text-warning-foreground">
+        {/* Names can be long, and what is below this has to keep its room. */}
+        <div
+          role="alert"
+          className="max-h-16 min-w-0 flex-1 overflow-y-auto overscroll-contain wrap-anywhere text-warning-foreground"
+        >
           {lostNames.map((problem, at) => (
             // oxlint-disable-next-line react/no-array-index-key -- they are only added at the end, and all go at once
             <p key={at}>{problem}</p>

@@ -110,7 +110,7 @@ function PartName(props: {
   const leave = useEffectEvent(() => {
     // One on its way to the draft reports for itself.
     if (typed === null || isSaving || typed.text.trim() === typed.seen) return;
-    lose(typed.text, gt`The field closed before you pressed Enter.`);
+    lose(typed.text, gt`Its field closed.`);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the part can go while its name is typed, and only unmounting tells the field
   useEffect(() => {

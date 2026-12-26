@@ -1554,7 +1554,7 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await expect
     .element(alert)
     .toMatchTextContent(
-      /^Unfinished was not saved\. The field closed.*Also typed was not saved\. The field closed/,
+      /^Unfinished was not saved\. Its field closed.*Also typed was not saved\. Its field closed/,
     );
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-lost.png" });
   await button("Got it").click();
@@ -1708,8 +1708,40 @@ it("keeps what the user types for a part that the agent names, moves or deletes 
   await expect.element(changes).not.toBeInTheDocument();
   await expect.element(page.getByText(/^Half typed was not saved\./)).toBeVisible();
   await button("Got it").click();
-  await expect.element(page.getByText(/^Half typed was not saved\./)).not.toBeInTheDocument();
+  await expect.element(alert).not.toBeInTheDocument();
 });
+
+it.each([380, 760])(
+  "a long name that was not saved leaves the card its room, %i px",
+  async (width) => {
+    const spacer = {
+      madeBy: OnshapeFeatureId.make("spacer"),
+      nth: 0,
+      given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
+    } as const;
+    const add = { _tag: "add-feature", feature: feature("spacer", "extrude", "spacer") } as const;
+    const operations = [...CHANGES, { ...add, afterFeatureId: null }];
+    const changed = draftOf(operations, 30);
+    const workingFeatures = applyOperations(changed.baseFeatures, operations);
+    const ownParts = [{ label: "Part 1", ...spacer }];
+    await using app = await openPanel(
+      { draft: { ...changed, workingFeatures }, ...rebuilt(rebuiltHere(30, null, { ownParts })) },
+      { width, on: threadWithHistory(`thread-rename-long-${width}`, 1) },
+    );
+    await page.viewport(1500, 410);
+    await button("4 changes").click();
+    await button("Rename Part 1").click();
+    await page.getByRole("textbox", { name: "Name of the part" }).fill("W".repeat(256));
+    const applying = batchOf({ _tag: "applying", appliedOperations: 0 });
+    await act(() => app.cad.set({ batch: applying }));
+    await expect.element(page.getByRole("alert")).toMatchTextContent(/^W+ was not saved\./);
+    // A click tells that nothing covers it.
+    await page.getByText("Create a temporary branch").click();
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/rename-lost-long-${width}.png` });
+    await button("Got it").click();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  },
+);
 
 // Last, because the app keeps a failed list until the user tries again, also for the threads before.
 it("says so when the milestones cannot be read, instead of showing none", async () => {
