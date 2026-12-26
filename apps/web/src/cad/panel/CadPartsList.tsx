@@ -160,6 +160,10 @@ export function CadPartsList(props: {
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            // The browser clears the search with it. In a narrow window it would close the whole panel too.
+            if (event.key === "Escape" && search !== "") event.stopPropagation();
+          }}
           placeholder={gt`Search`}
           aria-label={
             count === null

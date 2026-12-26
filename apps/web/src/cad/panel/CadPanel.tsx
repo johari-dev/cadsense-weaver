@@ -42,7 +42,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
-import { PanelKeysContext, usePanelKeysIn } from "../panelKeys";
+import { PanelKeysContext, usePanelKeys, usePanelKeysIn } from "../panelKeys";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
 import { CadChangeList, type RenamePart } from "./CadChangeList";
@@ -146,7 +146,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   } | null>(null);
   const root = useRef<HTMLElement>(null);
   const holdsFocus = useRef(false);
-  const { keysRef, noteFocus, notePress } = usePanelKeysIn(root);
+  const { keys, noteFocus, notePress } = usePanelKeysIn(root);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the form for the link goes away with what it did, which drops the browser's focus to the page
   useEffect(() => {
     if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
@@ -579,7 +579,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       }}
       onKeyDownCapture={onTouch}
     >
-      <PanelKeysContext value={keysRef}>{content()}</PanelKeysContext>
+      <PanelKeysContext value={keys}>{content()}</PanelKeysContext>
     </section>
   );
 }
@@ -909,23 +909,16 @@ function OpenedPartStudio(props: {
   );
   // Without a draft there is no editing layer to put them in.
   const hasEditLayer = draft !== null && shows !== null;
-  const ownsEscape = cutting && !hasEditLayer;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editing layer listens for Escape in the whole panel, and a milestone has no such layer
-  useEffect(() => {
-    const panel = root.current?.closest("section");
-    if (!ownsEscape || !panel) return;
-    const page = panel.ownerDocument;
-    const close = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as Element;
-      // A text field has its own use for Escape.
-      if (!panel.contains(target) || target.closest("input, textarea")) return;
-      event.preventDefault();
-      setCutPart(null);
-    };
-    page.addEventListener("keydown", close);
-    return () => page.removeEventListener("keydown", close);
-  }, [ownsEscape]);
+  /** For Escape, after what the editing layer has open. */
+  const closeTool = () => {
+    // Without the toolbar it only waits to go on.
+    if (toolbar && measuring) setMeasuring(false);
+    else if (cutting) setCutPart(null);
+    else return false;
+    return true;
+  };
+  // A milestone has no editing layer to ask it.
+  usePanelKeys({ escape: () => !hasEditLayer && closeTool() });
   const notesWithEdits = toolbar && hasEditLayer;
   const notes = (
     <>
@@ -1063,10 +1056,7 @@ function OpenedPartStudio(props: {
           notes={notesWithEdits ? notes : null}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
-          onEscape={() => {
-            setCutPart(null);
-            return cutting;
-          }}
+          onEscape={closeTool}
           onHoldModel={props.onHoldModel}
           robot={props.robot}
           built={props.lastRebuild}
