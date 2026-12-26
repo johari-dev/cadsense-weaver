@@ -876,7 +876,8 @@ it.live("W6 text that cannot be read counts as none", () =>
       yield* world.haveText("<html>");
       const result = yield* world.rebuild();
       assert.strictEqual(result.stop?.featureId, holePoint.featureId);
-      assert.isNull(result.modelId);
+      // Without a change it is Onshape's own shape, and nothing in it is from here.
+      assert.deepEqual(result.partly, { made: [], doubtful: [] });
     }),
   ),
 );

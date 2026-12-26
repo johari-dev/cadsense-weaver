@@ -8262,5 +8262,10 @@
   "52319068da5b6268": "Rien ne peut être ajouté avant la fin de cet envoi.",
   "5ce624b5f7b1f649": "Pas d’aperçu des modifications pour cette pièce",
   "c35722467ff7a304": "Vous voyez donc la pièce sans vos modifications.",
-  "5a1fe631be0350ce": "Vos modifications sont conservées. Les envoyer les vérifie dans Onshape."
+  "5a1fe631be0350ce": "Vos modifications sont conservées. Les envoyer les vérifie dans Onshape.",
+  "9bed2e42144cccc5": ["Affiché comme avant vos modifications : ", ["names"], " et ", ["count"], " de plus."],
+  "7f82bf3ff3ec8601": ["Affiché comme avant vos modifications : ", ["names"], "."],
+  "3feb3116800873f0": "Certaines de vos modifications ne sont pas affichées",
+  "38a593840ccc8ebb": [["count", "plural", {"one": [["count"], " pièce n’est peut-être plus à jour"], "other": [["count"], " pièces ne sont peut-être plus à jour"]}]],
+  "c5e293804b6df582": "Envoyer vos modifications les vérifie dans Onshape."
 }

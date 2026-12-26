@@ -502,6 +502,37 @@ it("still warns of a feature that failed in a part without a preview", async () 
   await expect.element(app.panel).not.toMatchTextContent(/No preview of changes/);
 });
 
+it("shows a part of which only some solids are built here, and names those that may be others", async () => {
+  const inParts = (names: ReadonlyArray<string>, leftOut: CadLocalResult["leftOut"] = []) =>
+    withoutPreview(3, {
+      modelId: "shape-3-in-parts",
+      leftOut,
+      partly: { made: ["here-1"], doubtful: names.map((name) => ({ partId: name, name })) },
+    });
+  await using app = await openPanel({ draft, ...rebuilt(inParts(["Belt", "Gear"])) });
+  await expect.element(now, SLOW).toHaveAttribute("aria-pressed", "true");
+  const title = app.panel.getByText("2 parts may be out of date").first();
+  await expect.element(title, SLOW).toBeVisible();
+  await expect
+    .element(app.panel)
+    .toMatchTextContent(
+      /Shown as before your changes: Belt, Gear\. Weaver cannot build “Timing belt” on this computer yet\. Sending your changes checks them in Onshape\./,
+    );
+  // Over the model as well, and that it is not Onshape's.
+  await expect.element(label, SLOW).toHaveTextContent("Local only2 parts may be out of date");
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-in-parts.png" });
+  // All that changed is there. Then nothing more is to say than that Onshape has not checked it.
+  await act(() => app.cad.set(rebuilt(inParts([]))));
+  await expect.element(app.panel).not.toMatchTextContent(/may be out of date/);
+  await expect.element(label).toHaveTextContent("Local only");
+  expect(now.element().querySelector(".bg-warning")).toBeNull();
+  // A change that is not in it is always said.
+  const { leftOut } = rebuiltHere(3, "bolts");
+  await act(() => app.cad.set(rebuilt(inParts([], leftOut))));
+  await expect.element(app.panel.getByText("Some of your changes are not shown")).toBeVisible();
+  await expect.element(app.panel).toMatchTextContent(/Your changes that are not shown: Bolt/);
+});
+
 it("names a feature of the draft that cannot be built, too, in a part without a preview", async () => {
   const why = "This computer does not rebuild the original part as Onshape does.";
   const originalStop = { featureId: null, reason: "differs-from-onshape", message: why } as const;

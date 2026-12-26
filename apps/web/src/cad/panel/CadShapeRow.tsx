@@ -221,8 +221,11 @@ export function CadShapeRow(props: {
   // A merge that is under way says nothing about whether the two agree.
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
-  const isWithoutPreview = rebuild.result?.originalStop !== undefined;
-  const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview;
+  const { partly } = rebuild.result ?? {};
+  const isAllShown = partly?.doubtful.length === 0 && rebuild.result?.leftOut.length === 0;
+  const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
+  const isIncomplete =
+    rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview && !isAllShown;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
@@ -577,7 +580,7 @@ function useLocalNews(
   if (copy.operationCount === 0) return null;
   // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
   const originalStop = result?.originalStop;
-  if (originalStop !== undefined) {
+  if (originalStop !== undefined && result?.partly === undefined) {
     const { stop } = result!;
     // One at a feature that the draft added or changed. Its text ends with why the original has no shape.
     const isDraftsOwn =
@@ -622,6 +625,41 @@ function useLocalNews(
       : more > 0
         ? gt`Your changes that are not shown: ${{ names: listed }} and ${{ count: more }} more.`
         : gt`Your changes that are not shown: ${{ names: listed }}.`;
+  if (result.partly !== undefined) {
+    const { doubtful } = result.partly;
+    if (doubtful.length === 0 && missing === null) return null;
+    const some = doubtful
+      .slice(0, NAMES_SHOWN)
+      .map(({ name }) => name)
+      .join(", ");
+    const others = doubtful.length - NAMES_SHOWN;
+    const which =
+      doubtful.length === 0
+        ? null
+        : others > 0
+          ? gt`Shown as before your changes: ${{ names: some }} and ${{ count: others }} more.`
+          : gt`Shown as before your changes: ${{ names: some }}.`;
+    const why =
+      originalStop?.unbuildable === undefined
+        ? null
+        : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`;
+    return {
+      title:
+        doubtful.length === 0
+          ? gt`Some of your changes are not shown`
+          : gt`${plural(
+              { count: doubtful.length },
+              {
+                one: part`${{ count: doubtful.length }} part may be out of date`,
+                other: part`${{ count: doubtful.length }} parts may be out of date`,
+              },
+            )}`,
+      text: [which, missing, why, gt`Sending your changes checks them in Onshape.`]
+        .filter((each) => each !== null)
+        .join(" "),
+      isProblem: false,
+    };
+  }
   // By the shape on screen, which can be an older one of this computer's while a tool holds it.
   const instead =
     hasModel || shown === "local"
@@ -675,11 +713,26 @@ export function CadShapeLabel(props: {
         : shown._tag === "batch"
           ? GitBranchIcon
           : CloudIcon;
-  const count = isLocal && result !== null ? missingFeatures(result).length : 0;
+  const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
+  const count =
+    isLocal && result !== null
+      ? result.partly === undefined
+        ? missingFeatures(result).length
+        : result.leftOut.length
+      : 0;
   const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
   const leavesOut = [
     shown._tag === "synced" && copy.operationCount > 0 ? gt`Without your changes` : null,
     isOlder ? gt`Without your latest changes` : null,
+    doubtful === 0
+      ? null
+      : gt`${plural(
+          { count: doubtful },
+          {
+            one: part`${{ count: doubtful }} part may be out of date`,
+            other: part`${{ count: doubtful }} parts may be out of date`,
+          },
+        )}`,
     count === 0
       ? null
       : gt`${plural(
