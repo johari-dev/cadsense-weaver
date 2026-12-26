@@ -1515,7 +1515,7 @@ it("N6 N10 the parts without a shape are all in the list, whatever hid them", as
   await show.click();
   await expect.element(page.getByRole("searchbox")).toHaveValue("");
   await vi.waitFor(() => expect(new Set(app.asked.lit)).toEqual(new Set(ids)));
-  await expect.element(list.getByRole("button", { name: "Arm plate <1>" })).toBeVisible();
+  await expect.element(list.getByRole("button", { name: /^Arm plate <1>/ })).toBeVisible();
   await expect.element(list.getByRole("button", { name: /^Bolt/ }).first()).toBeVisible();
 });
 
@@ -1535,7 +1535,8 @@ it("N10 offers no list where a send leaves no room for it, and wraps a long note
   expect(note.element().getBoundingClientRect().width).toBeGreaterThan(200);
   await shot("robot-notes-narrow");
   await act(() => app.cad.set({ batch: sentBatch(world) }));
-  await expect.element(button("Show in the list")).not.toBeVisible();
+  // Whatever is hidden has no role either.
+  await expect.element(button("Show in the list")).not.toBeInTheDocument();
 });
 
 it("says that a move came too late for its merge, until the user has read it", async () => {
