@@ -55,6 +55,7 @@ import {
   LOADED,
   milestoneOf,
   rebuiltHere,
+  SYNCED,
 } from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,

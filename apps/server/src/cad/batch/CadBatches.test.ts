@@ -5511,24 +5511,35 @@ const afterLanding = (heard: ReadonlyArray<CadBatch>) =>
     .filter(({ state }) => state._tag.startsWith("merged"))
     .map(({ state, finishing }) => `${state._tag}, ${finishing ?? "through"}`)
     .filter((each, index, all) => each !== all[index - 1]);
-/** The batch once it has landed and nothing goes on any more. */
-const through = Effect.fnUntraced(function* (heard: ReadonlyArray<CadBatch>) {
-  for (let tries = 0; tries < 20_000; tries += 1) {
-    const last = heard.at(-1);
-    if (last?.state._tag.startsWith("merged") && last.finishing === undefined) return last;
-    yield* Effect.promise(() => new Promise<void>((resolve) => void setImmediate(resolve)));
-  }
-  return assert.fail(`still at it: ${afterLanding(heard).at(-1)}`);
+/** A client that listens, after each of its news only once it `reads` on. */
+const follow = Effect.fnUntraced(function* (world: World, reads: Effect.Effect<void> = Effect.void) {
+  const news = yield* Queue.unbounded<CadBatch>();
+  yield* world.latest.pipe(
+    Stream.runForEach((batch) =>
+      batch === null ? Effect.void : Queue.offer(news, batch).pipe(Effect.andThen(reads)),
+    ),
+    Effect.forkScoped,
+  );
+  const heard: Array<CadBatch> = [];
+  /** The batch once it has landed like this and nothing goes on any more. */
+  const through = Effect.fnUntraced(function* (landed: "merged" | "merged-unverified") {
+    while (true) {
+      const batch = yield* Queue.take(news);
+      heard.push(batch);
+      if (batch.state._tag === landed && batch.finishing === undefined) return batch;
+    }
+  });
+  return { heard, through };
 });
 
 scenario(
   "F1 F2 F13 F14 a good merge is never without a word that it goes on, until all is done",
   (world) =>
     Effect.gen(function* () {
-      const heard = yield* world.told;
+      const { heard, through } = yield* follow(world);
       world.change(setValue("Fillet", "radius", "4 mm"));
       yield* applyAndMerge(world);
-      const last = yield* through(heard);
+      const last = yield* through("merged");
       assert.strictEqual(last.branchWorkspaceId, null);
       assert.deepEqual(afterLanding(heard), [
         "merged-unverified, checking",
@@ -5542,7 +5553,7 @@ scenario(
 scenario("F4 F5 F6 F9 F10 nothing goes on once main cannot be read, nor after a restart", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
-    const heard = yield* world.told;
+    const before = yield* follow(world);
     world.change(setValue("Fillet", "radius", "4 mm"));
     yield* world.apply;
     yield* world.settled;
@@ -5553,15 +5564,15 @@ scenario("F4 F5 F6 F9 F10 nothing goes on once main cannot be read, nor after a 
       ),
     });
     yield* world.merge;
-    const stopped = yield* through(heard);
-    assert.strictEqual(stopped.state._tag, "merged-unverified");
+    yield* before.through("merged-unverified");
     yield* world.restart;
-    const again = yield* world.told;
-    assert.deepEqual(afterLanding([yield* through(again)]), ["merged-unverified, through"]);
+    const { heard, through } = yield* follow(world);
+    yield* through("merged-unverified");
+    assert.deepEqual(afterLanding(heard), ["merged-unverified, through"]);
     // "Check what happened" goes on where it was.
     yield* world.merge;
-    yield* through(again);
-    assert.deepEqual(afterLanding(again), [
+    yield* through("merged");
+    assert.deepEqual(afterLanding(heard), [
       "merged-unverified, through",
       "merged-unverified, checking",
       "merged, checking",
@@ -5575,25 +5586,16 @@ scenario(
   "F19 a client that reads late never hears of a merge that seems to be left alone",
   (world) =>
     Effect.gen(function* () {
-      const heard: Array<CadBatch> = [];
       const reads = yield* Deferred.make<void>();
-      yield* world.latest.pipe(
-        Stream.runForEach((batch) =>
-          Effect.gen(function* () {
-            if (batch === null) return;
-            heard.push(batch);
-            // Its window sleeps from the first news of the send on.
-            yield* Deferred.await(reads);
-          }),
-        ),
-        Effect.forkScoped,
-      );
+      // Its window sleeps from the first news of the send on.
+      const late = yield* follow(world, Deferred.await(reads));
       world.change(setValue("Fillet", "radius", "4 mm"));
       yield* applyAndMerge(world);
-      yield* through(yield* world.told);
+      const awake = yield* follow(world);
+      yield* awake.through("merged");
       yield* Deferred.succeed(reads, undefined);
-      assert.strictEqual((yield* through(heard)).branchWorkspaceId, null);
-      assert.deepEqual(afterLanding(heard), ["merged, through"]);
+      assert.strictEqual((yield* late.through("merged")).branchWorkspaceId, null);
+      assert.deepEqual(afterLanding(late.heard), ["merged, through"]);
     }),
 );
 
