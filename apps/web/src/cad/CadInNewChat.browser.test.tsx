@@ -114,7 +114,9 @@ it("E3 E5 E6 E7 keeps a part that was opened before the first message, and lists
   await page.getByRole("button", { name: "New thread in render" }).last().click();
   await expect.poll(app.isOpen).toBe(false);
   await expect.element(panel).not.toBeInTheDocument();
-  await row.click();
+  // By key, because the list ignores a click on a row for half a second after it came.
+  row.element().focus();
+  await userEvent.keyboard("{Enter}");
   await expect.poll(app.isOpen).toBe(true);
   await expect.element(panel).toBeVisible();
   expect(app.session()?.threadId).toBe(app.threadId);

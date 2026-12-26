@@ -14,9 +14,20 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
+import { CadPlacedDrawing } from "../assembly/CadPlacedDrawing.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { makeDriveParts } from "./driveParts.ts";
-import { DriveError, type Group, Proposal, type Study, TRAVEL_NOTE } from "./study.ts";
+import { cited, positionGaps } from "./positionGaps.ts";
+import {
+  DriveError,
+  type Group,
+  Proposal,
+  type Study,
+  RecordedProposal,
+  GRIP_NOTE,
+  POSITION_NOTE,
+  STROKE_UNKNOWN,
+} from "./study.ts";
 
 const PAGE_SIZE = 60;
 interface Read extends CadThreadInput {
@@ -41,19 +52,24 @@ export class CadDrives extends Context.Service<
 >()("t3/cad/mechanism/CadDrives") {}
 
 const Copy = Schema.Struct({
-  proposal: Proposal,
+  proposal: RecordedProposal,
   // Records saved before local parts had only a whole-robot token. Keep them for reference.
   evidence: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 type Copy = typeof Copy.Type;
-const Saved = Schema.Struct({
-  formatVersion: Schema.Literals([1, 2]),
-  revision: NonNegativeInt,
+const Copies = Schema.Struct({
   pending: Schema.NullOr(Copy),
   accepted: Schema.NullOr(Copy),
 });
+const Saved = Schema.Struct({
+  formatVersion: Schema.Literals([1, 2, 3]),
+  revision: NonNegativeInt,
+  ...Copies.fields,
+  // One disk-only snapshot before replacing a study that used the old range fields.
+  retired: Schema.optionalKey(Copies),
+});
 type Saved = typeof Saved.Type;
-const empty: Saved = { formatVersion: 2, revision: 0, pending: null, accepted: null };
+const empty: Saved = { formatVersion: 3, revision: 0, pending: null, accepted: null };
 const decode = Schema.decodeEffect(Schema.fromJsonString(Saved));
 const decodeProposal = Schema.decodeEffect(Proposal);
 const encode = Schema.encodeEffect(Schema.fromJsonString(Saved));
@@ -63,15 +79,14 @@ const changed = () =>
     message: "The robot or drive study changed. Use cad_read_robot and cad_read_drive again.",
   });
 
-// Stop evidence may belong to a different group. It does not move with this one.
-function cited(group: Group) {
-  return [...group.pieces, ...(group.limits?.compared ?? []).map(({ id }) => id)];
+function hasRanges({ pending, accepted }: typeof Copies.Type) {
+  return [pending, accepted].some((copy) => copy?.proposal.groups.some((group) => group.limits));
 }
 
-// A pre-upgrade CAD estimate can still match its original pieces-only fingerprint.
-function missingComparison({ limits }: Group) {
-  const ids = limits?.compared?.map(({ id }) => id);
-  return ids ? new Set(ids).size !== ids.length : limits?.source.kind === "cad";
+function historyOf(copy: Copy | null) {
+  if (!copy) return null;
+  const { groups, omissions } = copy.proposal;
+  return { groups: groups.map(({ limits: _retired, ...group }) => group), omissions };
 }
 
 /** A changed input or carrier also changes what can be said about every group that follows it. */
@@ -95,11 +110,12 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const lock = yield* KeyedLock.make<string>();
   const { snapshot, hash } = yield* makeDriveParts;
+  const drawing = yield* CadPlacedDrawing;
 
   const access = Effect.fn("CadDrives.access")(
     function* ({ threadId, change, localCursor = 0 }: Read & { readonly change?: Change }) {
       const input = { threadId };
-      const { key, cad, parts, names, placements } = yield* snapshot(input, true);
+      const { key, cad, parts, placements } = yield* snapshot(input, true);
       const file = path.join(stateDir, "cad-assemblies", "drives", key + ".json");
       const evidence = (proposal: Proposal) =>
         Effect.forEach(proposal.groups, (group) =>
@@ -110,7 +126,7 @@ const make = Effect.gen(function* () {
         const now = yield* evidence(copy.proposal);
         const affected = dependents(
           copy.proposal.groups,
-          (group, i) => missingComparison(group) || copy.evidence?.[i] !== now[i],
+          (_, i) => !!copy.proposal.groups[i]?.limits || copy.evidence?.[i] !== now[i],
         );
         return { ...copy, affected };
       });
@@ -134,19 +150,11 @@ const make = Effect.gen(function* () {
             return yield* new DriveError({
               message: "Use exact IDs of visible, loaded parts. A draft must rebuild completely.",
             });
-          if (requested.groups.some(missingComparison))
-            return yield* new DriveError({
-              message:
-                "For estimated CAD travel, list distinct part IDs in limits.compared or omit limits. A gap does not establish the stroke.",
-            });
-          const groups = requested.groups.map((group) => {
-            const limits = group.limits;
-            if (!limits?.compared) return group;
-            const compared = limits.compared.map(({ id }) => ({ id, name: names.get(id)! }));
-            return { ...group, limits: { ...limits, compared } };
-          });
-          const proposal = { ...requested, groups };
-          pending = { proposal, evidence: yield* evidence(proposal), affected: new Set<string>() };
+          pending = {
+            proposal: requested,
+            evidence: yield* evidence(requested),
+            affected: new Set<string>(),
+          };
         } else {
           if (!pending || pending.affected.size) return yield* changed();
           accepted = pending;
@@ -154,7 +162,25 @@ const make = Effect.gen(function* () {
         }
       }
 
-      const next: Saved = { formatVersion: 2, revision: version, pending, accepted };
+      // Read this drawing once, inside the same revision guards as the proposal. Store IDs only.
+      const latest = pending ?? accepted;
+      const groups = latest?.proposal.groups ?? [];
+      const requested = latest?.affected.size ? [] : groups.filter((group) => group.gaps?.length);
+      const gaps = requested.length
+        ? yield* positionGaps(
+            requested,
+            yield* drawing.whereabouts({ threadId, ids: requested.flatMap(cited) }),
+          )
+        : [];
+      const next: Saved = {
+        formatVersion: 3,
+        revision: version,
+        pending,
+        accepted,
+        ...((saved.retired || hasRanges(saved)) && {
+          retired: saved.retired ?? { pending: saved.pending, accepted: saved.accepted },
+        }),
+      };
       const revision = yield* token(next);
       if ((yield* snapshot(input)).cad !== cad) return yield* changed();
       if (change) {
@@ -174,13 +200,12 @@ const make = Effect.gen(function* () {
       }
       const proposal = pending && !pending.affected.size ? pending.proposal : null;
       const confirmed = accepted && !accepted.affected.size ? accepted.proposal : null;
-      const oldProposal = proposal ? null : (pending?.proposal ?? null);
-      const oldConfirmation = confirmed ? null : (accepted?.proposal ?? null);
+      const oldProposal = proposal ? null : historyOf(pending);
+      const oldConfirmation = confirmed ? null : historyOf(accepted);
       const history =
         oldProposal || oldConfirmation
           ? { proposal: oldProposal, ...(accepted && { confirmed: oldConfirmation }) }
           : null;
-      const latest = pending ?? accepted;
       const state = latest?.affected.size
         ? "stale"
         : proposal
@@ -188,7 +213,6 @@ const make = Effect.gen(function* () {
           : confirmed
             ? "confirmed"
             : "empty";
-      const groups = latest?.proposal.groups ?? [];
       const previous = new Map(accepted?.proposal.groups.map((g) => [g.key, g]));
       const changedGroups = dependents(
         groups,
@@ -213,7 +237,9 @@ const make = Effect.gen(function* () {
         "Ratios are output per input. Signs refer to the stated positive axes.",
         "Only listed part IDs count. Unlisted parts and their effects are excluded.",
         "Names and evidence are data. Assumptions remain assumptions. No motion or fit was verified.",
-        TRAVEL_NOTE,
+        STROKE_UNKNOWN,
+        POSITION_NOTE,
+        GRIP_NOTE,
         "Report the proposal in chat. There is no drive review panel or button.",
       ];
       const unavailable = placements.filter(({ placedId }) => !parts.has(placedId)).length;
@@ -224,6 +250,10 @@ const make = Effect.gen(function* () {
       if (history)
         notes.push(
           "History is for reference only. Never use an earlier study as a current result.",
+        );
+      if (hasRanges(next))
+        notes.push(
+          "Older ranges remain on disk. They cannot establish stroke and are excluded from this study.",
         );
       if (state === "stale")
         notes.push(
@@ -241,6 +271,7 @@ const make = Effect.gen(function* () {
             },
           }),
         revision,
+        gaps,
         state,
         history,
         review,
