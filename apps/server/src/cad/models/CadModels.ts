@@ -86,7 +86,7 @@ export class CadModels extends Context.Service<
     readonly read: (input: CadReadModelInput) => Effect.Effect<CadModelFile, CadLocalError>;
     /**
      * Builds a model from Onshape's answers, unparsed and both at the same level of detail. A thread
-     * keeps one synced model and one batch model side by side; each save replaces only its own kind,
+     * keeps its synced, preview and sent models side by side; each save replaces only its own kind,
      * and a failed one replaces nothing. Null when there are no parts: then the thread has no model
      * of that kind.
      */
@@ -94,6 +94,7 @@ export class CadModels extends Context.Service<
       input: OnshapeShape & {
         readonly threadId: ThreadId;
         readonly source: CadOnshapeModelFile["source"];
+        readonly preview?: true;
         readonly microversionId: OnshapeMicroversionId;
         /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
         readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
@@ -278,6 +279,7 @@ const ThreadModels = Schema.Struct({
   /** How many parts Onshape lists there and has no shape for. Null or absent when that is not known. */
   partsWithoutShape: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
   batch: Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId })),
+  preview: Schema.optionalKey(Schema.NullOr(Schema.Struct({ ...savedModel, batchId: CadBatchId }))),
   /** The draft as rebuilt on this computer. Absent in records from before there was one. */
   local: Schema.optionalKey(
     Schema.NullOr(
@@ -365,13 +367,16 @@ const lookedAt = (
 const modelsOf = ({
   synced,
   batch,
+  preview,
   local,
   milestone,
   milestones = [],
   assembly,
   pinned,
 }: ThreadModels) => [
-  ...[synced, batch, local, milestone, ...milestones].flatMap((model) => model?.modelId ?? []),
+  ...[synced, batch, preview, local, milestone, ...milestones].flatMap(
+    (model) => model?.modelId ?? [],
+  ),
   ...(assembly?.modelId ? [assembly.modelId] : []),
   ...(assembly?.shapes ?? []),
   ...(pinned ?? []),
@@ -706,7 +711,13 @@ const make = Effect.gen(function* () {
                 partsWithoutShape: saved ? 0 : input.solidParts.size || null,
                 ...withoutCompared(models, input.isSamePart ?? false),
               }
-            : { ...models, batch: saved && { ...saved, batchId: source.batchId } },
+            : {
+                ...models,
+                [input.preview ? "preview" : "batch"]: saved && {
+                  ...saved,
+                  batchId: source.batchId,
+                },
+              },
         );
         return described;
       }).pipe(files.withPermit);
@@ -799,7 +810,11 @@ const make = Effect.gen(function* () {
     yield* Effect.gen(function* () {
       drops.set(batchId, (drops.get(batchId) ?? 0) + 1);
       yield* update(threadId, (models) =>
-        models.batch?.batchId === batchId ? { ...models, batch: null } : models,
+        models.batch?.batchId === batchId
+          ? { ...models, batch: null }
+          : models.preview?.batchId === batchId
+            ? { ...models, preview: null }
+            : models,
       );
     }).pipe(files.withPermit);
     yield* cleanUp;
@@ -971,7 +986,9 @@ const make = Effect.gen(function* () {
         return yield* describe({ modelId, source });
       }
       const model =
-        source._tag === "synced" ? synced : batch?.batchId === source.batchId ? batch : null;
+        source._tag === "synced"
+          ? synced
+          : ([batch, models.preview].find((one) => one?.batchId === source.batchId) ?? null);
       if (model === null) return yield* new CadRequestError({ reason: "no-model" });
       const { modelId, microversionId } = model;
       return yield* describe({ modelId, microversionId, source });

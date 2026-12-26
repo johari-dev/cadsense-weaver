@@ -39,7 +39,10 @@ import {
   OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeWorkspaceId,
-  type ThreadId,
+  ThreadId,
+  type CadDraftPreview,
+  type CadLocalRebuild,
+  OnshapeDocumentId,
   OnshapeApiVersion,
   type CadDraft,
 } from "@t3tools/contracts";
@@ -62,6 +65,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -166,6 +170,8 @@ export class CadBatches extends Context.Service<
     readonly checkMerge: (input: CadBatchInput) => Effect.Effect<CadBatch, CadError>;
     /** On a merged batch, only removes branches that were left behind. */
     readonly discard: (input: CadDiscardInput) => Effect.Effect<CadBatch, CadError>;
+    /** Follows the local rebuild and fills gaps on a private temporary branch. */
+    readonly watchDraft: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
     readonly latest: (input: CadThreadInput) => Stream.Stream<CadBatch | null, CadLocalError>;
   }
 >()("t3/cad/batch/CadBatches") {}
@@ -211,6 +217,8 @@ const UnsureInsert = Schema.Struct({
 
 /** A batch with all it needs to go on after a restart, saved before every call that writes. */
 const SavedBatch = Schema.Struct({
+  /** Only in the document's separate preview file. Never accepted by a merge or discard. */
+  previewThread: Schema.optionalKey(ThreadId),
   formatVersion: Schema.Literal(1),
   /** Without what `published` works out from the rest. */
   batch: Schema.Struct(
@@ -585,6 +593,7 @@ const isBeforeOurs = (
 };
 /** Something on this computer failed, such as its disk. */
 const isLocal = Schema.is(CadLocalError);
+const isDocumentId = Schema.is(OnshapeDocumentId);
 
 /** Turns Onshape's refusal of one step into the batch's failure. */
 const rejected =
@@ -793,8 +802,8 @@ const addedHoles = ({ plan, featureIds }: SavedBatch["batch"]) =>
       : [{ ...feature, featureId }];
   });
 
-const branchName = ({ batch, retiredBranches }: SavedBatch) =>
-  `weaver-${batch.batchId}-${retiredBranches.length + 1}`;
+const branchName = ({ batch, retiredBranches, previewThread }: SavedBatch) =>
+  `weaver-${previewThread ? "preview-" : ""}${batch.batchId}-${retiredBranches.length + 1}`;
 
 /** This batch's branches, each with its microversion when it passed its check, null if it has not. */
 const branchesOf = ({ batch, checked, retiredBranches }: SavedBatch) => [
@@ -1215,8 +1224,10 @@ const make = Effect.gen(function* () {
   const fileOf = (threadId: ThreadId) =>
     path.join(stateDir, "cad-batches", `${encodeURIComponent(threadId)}.json`);
 
-  const recordsOf = (threadId: ThreadId) =>
-    path.join(stateDir, "cad-batches", `${encodeURIComponent(threadId)}.steps.jsonl`);
+  const previewsDir = path.join(stateDir, "cad-previews");
+  const previewFile = (documentId: OnshapeDocumentId) =>
+    path.join(previewsDir, documentId + ".json");
+  const recordsOf = (file: string) => file.replace(/\.json$/, ".steps.jsonl");
 
   const storageFailed = (cause: unknown) =>
     Effect.logError("Could not read or save a CAD batch", { cause }).pipe(
@@ -1224,11 +1235,10 @@ const make = Effect.gen(function* () {
     );
 
   /** A file that cannot be read is an error, never "no batch": it may be the only record of a branch. */
-  const load = Effect.fn("CadBatches.load")(function* (threadId: ThreadId) {
-    const file = fileOf(threadId);
+  const load = Effect.fn("CadBatches.load")(function* (file: string) {
     if (!(yield* fs.exists(file))) return null;
     const lastFull = yield* Effect.flatMap(fs.readFileString(file), decodeSaved);
-    const records = recordsOf(threadId);
+    const records = recordsOf(file);
     const lines = (yield* fs.exists(records))
       ? (yield* fs.readFileString(records)).split("\n")
       : [];
@@ -1279,7 +1289,8 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const known = refs.get(threadId);
         if (known !== undefined) return known;
-        const loaded = yield* load(threadId);
+        const loaded = yield* load(fileOf(threadId));
+        if (loaded?.previewThread !== undefined) return yield* requestError("storage-failed");
         if (loaded !== null) yield* noteNewIds(threadId, loaded);
         const ref: Ref = yield* SubscriptionRef.make(loaded);
         refs.set(threadId, ref);
@@ -1301,14 +1312,12 @@ const make = Effect.gen(function* () {
     });
 
   /** Clients never see a state that a crash could undo. */
-  const save = (threadId: ThreadId, ref: Ref, wanted: SavedBatch) => {
+  const save = (file: string, ref: Ref, wanted: SavedBatch) => {
     const saved = asAgreed(wanted);
     return encodeSaved(saved).pipe(
-      Effect.flatMap((contents) =>
-        writeFileStringAtomically({ filePath: fileOf(threadId), contents }),
-      ),
+      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: file, contents })),
       // It holds them all now. Any that stay behind are no longer the next ones.
-      Effect.andThen(Effect.ignore(fs.remove(recordsOf(threadId), { force: true }))),
+      Effect.andThen(Effect.ignore(fs.remove(recordsOf(file), { force: true }))),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
       Effect.catch(storageFailed),
@@ -1325,6 +1334,10 @@ const make = Effect.gen(function* () {
       source: first.batch.plan.source,
       accountId: first.accountId,
     });
+    const file =
+      first.previewThread === undefined
+        ? fileOf(threadId)
+        : previewFile(first.batch.plan.source.documentId);
     let current = first;
     let shownAt = Number.NEGATIVE_INFINITY;
     /** Lets clients know now and then. Needs no save, because a crash undoes only what they saw of it. */
@@ -1335,12 +1348,13 @@ const make = Effect.gen(function* () {
       yield* SubscriptionRef.set(ref, asAgreed(current));
     });
     const set = (next: SavedBatch) =>
-      save(threadId, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
+      save(file, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
     /**
      * For whoever has proof that main holds this batch: Onshape's own answer to the merge, or features in main
      * that it made. Said at once, because nothing after that is sure to happen. A state is no proof.
      */
     const noteInMain = Effect.suspend(() => {
+      if (first.previewThread !== undefined) return Effect.void;
       const { draftRevision, source } = current.batch.plan;
       return mirror.noteMerge({ threadId, draftRevision, source });
     });
@@ -1375,7 +1389,7 @@ const make = Effect.gen(function* () {
           // On a line of its own, whatever an earlier crash left behind. Not synced to the disk: after
           // a power cut the step counts as unanswered.
           const line = `\n${yield* encodeRecord(record)}`;
-          yield* fs.writeFileString(recordsOf(threadId), line, { flag: "a", mode: 0o600 });
+          yield* fs.writeFileString(recordsOf(file), line, { flag: "a", mode: 0o600 });
           current = withRecord(current, record);
         },
         Effect.catch(storageFailed),
@@ -1510,7 +1524,10 @@ const make = Effect.gen(function* () {
       Effect.tapError((error) => (mayHaveLanded(error) ? Effect.void : notCreated())),
       rejected("create-branch"),
     );
-    if (branch.id === job.mainId) {
+    if (
+      branch.id === job.mainId ||
+      (job.saved.previewThread && branch.name !== branchName(job.saved))
+    ) {
       yield* notCreated();
       return yield* stopped("unexpected-result");
     }
@@ -1831,6 +1848,7 @@ const make = Effect.gen(function* () {
         .save({
           threadId: job.threadId,
           source: { _tag: "batch", batchId: batch.batchId },
+          ...(job.saved.previewThread && { preview: true as const }),
           microversionId,
           ...shape,
           faceFeatureIds: faceMakers ?? new Map(),
@@ -3425,7 +3443,11 @@ const make = Effect.gen(function* () {
       Effect.orDie,
       Effect.asVoid,
       // However it ended: somebody may merge the branch in Onshape as it is.
-      Effect.ensuring(Effect.suspend(() => noteNewIds(job.threadId, job.saved))),
+      Effect.ensuring(
+        Effect.suspend(() =>
+          job.saved.previewThread === undefined ? noteNewIds(job.threadId, job.saved) : Effect.void,
+        ),
+      ),
     );
   };
 
@@ -3691,6 +3713,263 @@ const make = Effect.gen(function* () {
     return yield* requestError("no-part-studio");
   });
 
+  /** Capture the part and its shared values once, the same way for a preview and a Send. */
+  const snapshot = Effect.fn("CadBatches.snapshot")(function* (
+    now: CadDraft & { readonly manifest: CadManifest },
+  ) {
+    const operations = yield* Effect.fromResult(
+      diffFeatures(now.baseFeatures, now.workingFeatures),
+    );
+    const { variableChanges, variableStudios, partLooks = [] } = now;
+    const base = variableStudios.filter((table) =>
+      variableChanges.some(({ elementId }) => elementId === table.elementId),
+    );
+    const next: SavedBatch = {
+      formatVersion: 1,
+      batch: {
+        batchId: CadBatchId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+        plan: {
+          source: now.manifest.source,
+          draftRevision: now.revision,
+          operations,
+          ...(variableChanges.length > 0 && { variableChanges }),
+          ...(partLooks.length > 0 && { partLooks }),
+        },
+        state: { _tag: "draft" },
+        branchWorkspaceId: null,
+        checkedAgainst: null,
+        featureIds: {},
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      },
+      accountId: now.manifest.accountId,
+      apiVersion: now.manifest.apiVersion,
+      baseFeatures: now.baseFeatures,
+      workingFeatures: now.workingFeatures,
+      ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
+      historySince: now.historySince,
+      start: null,
+      ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
+      ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
+      statuses: now.manifest.featureStatuses,
+      movedRollbackBar: false,
+      landedSteps: 0,
+      checked: null,
+      creatingBranch: false,
+      retiredBranches: [],
+      createdFeatureIds: [],
+      mergeSentAt: null,
+    };
+    return next;
+  });
+
+  // A document has one preview, even when two chats have it open. A preview never uses the
+  // thread's batch ref, whose contents are what Merge, Discard and the Send card can see.
+  const previews = yield* KeyedLock.make<OnshapeDocumentId>();
+  const lastUse = new Map<OnshapeDocumentId, number>();
+  const readPreview = Effect.fn("CadBatches.readPreview")(function* (
+    documentId: OnshapeDocumentId,
+  ) {
+    const saved = yield* load(previewFile(documentId));
+    if (!saved) return null;
+    if (
+      saved.previewThread === undefined ||
+      saved.batch.plan.source.documentId !== documentId ||
+      saved.agreed ||
+      saved.mergeSentAt !== null
+    )
+      return yield* requestError("storage-failed");
+    return jobFor(
+      saved.previewThread,
+      yield* SubscriptionRef.make<SavedBatch | null>(saved),
+      saved,
+    );
+  });
+
+  /** Only delete a workspace made for this preview, still at the end of our own writes. After a
+   * crash the last answer may still be in the step log and its history not yet checked. */
+  const retirePreview = Effect.fn("CadBatches.retirePreview")(function* (job: Job) {
+    if (job.saved.creatingBranch) {
+      yield* Effect.sleep(yield* lateFor(job.saved.lostAt));
+      yield* adoptBranches(job);
+    }
+    const { batch, retiredBranches, versionAfter } = job.saved;
+    const { documentId } = batch.plan.source;
+    const id = batch.branchWorkspaceId;
+    if (id && !isAllProven(job.saved) && versionAfter) {
+      const history = yield* verifyHistory(job, id).pipe(
+        Effect.catchIf(isForeignWork, () => Effect.succeed(null)),
+      );
+      if (history) job.remember(looked(job.saved, history));
+    }
+    const branches = [
+      ...retiredBranches,
+      ...(id
+        ? [
+            {
+              workspaceId: id,
+              microversionId: versionAfter ?? batch.checkedAgainst,
+              isProven: isAllProven(job.saved),
+            },
+          ]
+        : []),
+    ];
+    for (const { workspaceId, microversionId, isProven } of branches) {
+      if (!isProven || !microversionId || workspaceId === job.mainId) continue;
+      const current = yield* job.onshape.microversion(workspaceId).pipe(
+        Effect.catchIf(
+          (error) => BatchOnshape.isRejected(error) && error.status === 404,
+          () => Effect.succeed(null),
+        ),
+      );
+      if (current === microversionId) yield* job.onshape.deleteBranch(workspaceId);
+    }
+    const file = previewFile(documentId);
+    yield* fs.remove(recordsOf(file), { force: true });
+    yield* fs.remove(file, { force: true });
+    lastUse.delete(documentId);
+  });
+
+  // Lost connections leave the file for the next pass. After a restart no chat has claimed it
+  // yet. Give a branch creation whose reply was lost time to finish before looking for it.
+  const sweep = Effect.gen(function* () {
+    if (!(yield* fs.exists(previewsDir))) return;
+    for (const name of yield* fs.readDirectory(previewsDir)) {
+      const id = name.slice(0, -5);
+      if (!name.endsWith(".json") || !isDocumentId(id)) continue;
+      yield* previews
+        .withLock(
+          id,
+          Effect.gen(function* () {
+            const last = lastUse.get(id);
+            if (last !== undefined && (yield* Clock.currentTimeMillis) - last < 10 * 60_000) return;
+            const job = yield* readPreview(id);
+            if (job) yield* retirePreview(job);
+          }),
+        )
+        .pipe(logOnly("Could not retire a CAD preview"));
+    }
+  });
+  yield* sweep.pipe(
+    logOnly("Could not read CAD previews"),
+    Effect.repeat(Schedule.spaced("1 minute")),
+
+    Effect.forkScoped,
+  );
+
+  const previewResult = ({ batch, checked }: SavedBatch): CadDraftPreview => {
+    const {
+      batchId,
+      state,
+      plan: { draftRevision },
+    } = batch;
+    if (state._tag === "ready-to-merge" && checked?.modelId)
+      return { _tag: "ready", draftRevision, batchId, modelId: checked.modelId };
+    if (state._tag === "interrupted")
+      return { _tag: "unavailable", draftRevision, reason: "offline" };
+    if (state._tag === "failed") {
+      const { failure } = state;
+      if (failure._tag === "rebuild-failed")
+        return { _tag: "failed", draftRevision, problems: failure.problems };
+      if (failure._tag === "other-part-studio" && failure.problems.length)
+        return { _tag: "failed", draftRevision, problems: failure.problems, studio: failure.name };
+      if (failure._tag === "rejected" && [401, 403].includes(failure.status))
+        return { _tag: "unavailable", draftRevision, reason: "permission" };
+      if (failure._tag === "onshape")
+        return { _tag: "unavailable", draftRevision, reason: "offline" };
+    }
+    return { _tag: "unavailable", draftRevision, reason: "unknown" };
+  };
+
+  const preview = Effect.fn("CadBatches.preview")(function* (threadId: ThreadId, part: SavedBatch) {
+    const { documentId } = part.batch.plan.source;
+    const current = yield* mirror.readDraft({ threadId });
+    if (
+      current.revision !== part.batch.plan.draftRevision ||
+      current.workingFilesProblem !== null ||
+      !current.manifest ||
+      !isFrom(part, current.manifest.source)
+    )
+      return null;
+    const sent = yield* SubscriptionRef.get(yield* open(threadId));
+    if (
+      sent &&
+      isFrom(sent, current.manifest.source) &&
+      sent.batch.plan.draftRevision === current.revision &&
+      sent.batch.state._tag !== "discarded"
+    )
+      return null;
+    const old = yield* readPreview(documentId);
+    if (old) {
+      if (
+        old.threadId === threadId &&
+        old.saved.accountId === part.accountId &&
+        sameJson(old.saved.batch.plan, part.batch.plan) &&
+        old.saved.checked?.modelId
+      ) {
+        lastUse.set(documentId, yield* Clock.currentTimeMillis);
+        return previewResult(old.saved);
+      }
+      yield* retirePreview(old);
+      if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
+    }
+    const next = withState(
+      { ...part, previewThread: threadId },
+      { _tag: "applying", appliedOperations: 0 },
+    );
+    const job = jobFor(threadId, yield* SubscriptionRef.make<SavedBatch | null>(null), next);
+    yield* job.set(next);
+    yield* settle(job, applyBatch(job, 0));
+    lastUse.set(documentId, yield* Clock.currentTimeMillis);
+    return previewResult(job.saved);
+  });
+
+  const watchDraft: CadBatches["Service"]["watchDraft"] = ({ threadId }) =>
+    rebuilds.watch({ threadId }).pipe(
+      Stream.switchMap((local) => {
+        const { result, rebuilding } = local;
+        if (rebuilding !== null || !result?.stop) return Stream.make(local);
+        const { draftRevision } = result;
+        const show = (preview: CadDraftPreview): CadLocalRebuild => ({ ...local, preview });
+        const unavailable = show({ _tag: "unavailable", draftRevision, reason: "unknown" });
+        const start = Effect.gen(function* () {
+          const draft = yield* mirror.readDraft({ threadId });
+          if (
+            draft.revision !== draftRevision ||
+            draft.workingFilesProblem !== null ||
+            misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null
+          )
+            return Stream.make(local);
+          const { manifest } = draft;
+          if (!manifest)
+            return Stream.make(show({ _tag: "unavailable", draftRevision, reason: "no-target" }));
+          const part = yield* snapshot({ ...draft, manifest });
+          if (part.batch.plan.operations.length === 0 && !part.batch.plan.variableChanges?.length)
+            return Stream.make(local);
+          if (!isOfThisApp(part)) return Stream.make(unavailable);
+          const work = Effect.gen(function* () {
+            yield* Effect.sleep("650 millis");
+            // Cancelling a listener must never interrupt a write between Onshape's reply and our
+            // record of it. Queued jobs re-read the revision under the lock before doing anything.
+            const running = yield* Effect.forkIn(
+              previews.withLock(manifest.source.documentId, preview(threadId, part)),
+              scope,
+            );
+            const answer = yield* Fiber.join(running);
+            if (
+              answer === null ||
+              (yield* mirror.readDraft({ threadId })).revision !== draftRevision
+            )
+              return local;
+            return show(answer);
+          }).pipe(Effect.orElseSucceed(() => unavailable));
+          return Stream.make(show({ _tag: "building", draftRevision })).pipe(
+            Stream.concat(Stream.fromEffect(work)),
+          );
+        });
+        return Stream.unwrap(start.pipe(Effect.orElseSucceed(() => Stream.make(unavailable))));
+      }),
+    );
+
   const apply = Effect.fn("CadBatches.apply")(
     function* ({ threadId, revision, placing, closes, mergesWhenClean }: CadApplyInput) {
       const ref = yield* open(threadId);
@@ -3771,10 +4050,8 @@ const make = Effect.gen(function* () {
 
       if (draft.baseFeatures.length === 0) yield* requireWithCopies(threadId, source);
       const now = yield* asThisAppReadsIt(threadId, { ...draft, manifest });
-      const operations = yield* Effect.fromResult(
-        diffFeatures(now.baseFeatures, now.workingFeatures),
-      );
-      const { variableChanges, variableStudios, partLooks = [] } = now;
+      const part = yield* snapshot(now);
+      const { operations, variableChanges = [], partLooks = [] } = part.batch.plan;
       if (previous !== null) yield* noteNewIds(threadId, previous);
       const taken =
         placing && (yield* placedSends.take({ threadId, ...placing, draftRevision: now.revision }));
@@ -3787,38 +4064,18 @@ const make = Effect.gen(function* () {
           : yield* placedSends.draftBodies({ threadId, draftRevision: now.revision });
       const isEmpty = operations.length + variableChanges.length + partLooks.length + count === 0;
       if (isEmpty) return yield* requestError("nothing-to-apply");
-      const base = variableStudios.filter((table) =>
-        variableChanges.some(({ elementId }) => elementId === table.elementId),
-      );
       const next: SavedBatch = {
-        formatVersion: 1,
+        ...part,
         batch: {
-          batchId: CadBatchId.make(yield* random.uuidV4().pipe(Effect.orDie)),
+          ...part.batch,
           plan: {
-            source: now.manifest.source,
-            draftRevision: now.revision,
-            operations,
-            ...(variableChanges.length > 0 && { variableChanges }),
-            ...(partLooks.length > 0 && { partLooks }),
+            ...part.batch.plan,
             ...(taken &&
               count > 0 && {
                 placed: { ...placing, assembly: taken.assembly, count, ...(held > 0 && { held }) },
               }),
           },
-          state: { _tag: "draft" },
-          branchWorkspaceId: null,
-          checkedAgainst: null,
-          featureIds: {},
-          createdAt: DateTime.formatIso(yield* DateTime.now),
         },
-        accountId: now.manifest.accountId,
-        apiVersion: now.manifest.apiVersion,
-        baseFeatures: now.baseFeatures,
-        workingFeatures: now.workingFeatures,
-        ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
-        historySince: now.historySince,
-        start: null,
-        ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
         ...(bodies && { looks: { bodies, isSending: false, sent: [] } }),
         ...(taken &&
           count > 0 && {
@@ -3833,14 +4090,6 @@ const make = Effect.gen(function* () {
               inserted: {},
             },
           }),
-        ...(now.manifest.unseenReferences && { unseenReferences: now.manifest.unseenReferences }),
-        statuses: now.manifest.featureStatuses,
-        movedRollbackBar: false,
-        landedSteps: 0,
-        checked: null,
-        creatingBranch: false,
-        retiredBranches: [],
-        createdFeatureIds: [],
         ...earlier,
         ...(previous && {
           earlierPlaces: { ...previous.earlierPlaces, ...previous.places?.inserted },
@@ -3848,7 +4097,6 @@ const make = Effect.gen(function* () {
           unsureInserts: previous.unsureInserts ?? [],
           ...(previous.askedAbout && { askedAbout: previous.askedAbout }),
         }),
-        mergeSentAt: null,
         ...(yes && {
           agreed: {
             ...yes.agreed,
@@ -4230,6 +4478,7 @@ const make = Effect.gen(function* () {
     actions.withLock(input.threadId, discardNow(input));
 
   return CadBatches.of({
+    watchDraft,
     setTarget,
     apply,
     merge,

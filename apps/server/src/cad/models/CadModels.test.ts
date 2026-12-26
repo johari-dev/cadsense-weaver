@@ -404,7 +404,10 @@ const save = Effect.fn("test.save")(function* (
   name: string,
   { facesGlb, edgesJson }: Pick<SaveInput, "facesGlb" | "edgesJson">,
   more?: Partial<
-    Pick<SaveInput, "source" | "partColors" | "solidParts" | "faceFeatureIds" | "isSamePart">
+    Pick<
+      SaveInput,
+      "source" | "preview" | "partColors" | "solidParts" | "faceFeatureIds" | "isSamePart"
+    >
   >,
 ) {
   const models = yield* CadModels.CadModels;
@@ -1249,7 +1252,11 @@ it.layer(layerTest)("CadModels", (it) => {
       });
       expect(yield* reasonOf(read("batches", batch("two")))).toBe("no-model");
 
+      const preview = yield* saveRecorded("batches", { source: batch("two"), preview: true });
+      expect((yield* read("batches", batch("two"))).modelId).toBe(preview.modelId);
+      expect((yield* read("batches", batch("one"))).modelId).toBe(branch.modelId);
       yield* models.dropBatch({ threadId, batchId: CadBatchId.make("two") });
+      expect(yield* reasonOf(read("batches", batch("two")))).toBe("no-model");
       expect((yield* read("batches", batch("one"))).modelId).toBe(branch.modelId);
       yield* models.dropBatch({ threadId, batchId: CadBatchId.make("one") });
       expect(yield* reasonOf(read("batches", batch("one")))).toBe("no-model");

@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { CadPartLook } from "./cadBatch.ts";
+import { CadBatchId, CadFeatureProblem, CadPartLook } from "./cadBatch.ts";
 import { OnshapeFeatureId } from "./cadDocument.ts";
 
 /** How one feature of the draft came out on this computer. Onshape has not seen it. */
@@ -153,6 +153,26 @@ export const CadLocalResult = Schema.Struct({
 );
 export type CadLocalResult = typeof CadLocalResult.Type;
 
+/** A temporary Onshape rebuild of exactly one draft. It gives no permission to merge. */
+export const CadDraftPreview = Schema.Union([
+  Schema.TaggedStruct("building", { draftRevision: NonNegativeInt }),
+  Schema.TaggedStruct("ready", {
+    draftRevision: NonNegativeInt,
+    batchId: CadBatchId,
+    modelId: TrimmedNonEmptyString,
+  }),
+  Schema.TaggedStruct("failed", {
+    draftRevision: NonNegativeInt,
+    problems: Schema.Array(CadFeatureProblem),
+    studio: Schema.optionalKey(Schema.String),
+  }),
+  Schema.TaggedStruct("unavailable", {
+    draftRevision: NonNegativeInt,
+    reason: Schema.Literals(["offline", "permission", "no-target", "unknown"]),
+  }),
+]);
+export type CadDraftPreview = typeof CadDraftPreview.Type;
+
 export const CadLocalRebuild = Schema.Struct({
   /** The draft being rebuilt now, null when none is. A newer edit takes its place. */
   rebuilding: Schema.NullOr(NonNegativeInt),
@@ -161,5 +181,6 @@ export const CadLocalRebuild = Schema.Struct({
    * after an import or a sync that changed the features.
    */
   result: Schema.NullOr(CadLocalResult),
+  preview: Schema.optionalKey(CadDraftPreview),
 });
 export type CadLocalRebuild = typeof CadLocalRebuild.Type;
