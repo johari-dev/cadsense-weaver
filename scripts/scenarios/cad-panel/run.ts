@@ -506,14 +506,13 @@ chapter("A part before the first message", async () => {
   });
   await step("The first message goes to the agent, who has the part", async (page) => {
     await sendMessage("Set #width to 92 mm");
+    // From then on the address names the thread, which the questions below are about.
+    await until("the thread of the message", async () => !(await isDraft(page)));
     await untilWidth(page, 92);
     await agentSaid(page, "I set #width to 92 mm");
     await lineUnder(page, "Set #width to 92 mm").getByText("1 change to the model").waitFor();
     await row().waitFor({ state: "detached" });
-    return [
-      check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1),
-      check("It is a thread now", await isDraft(page), false),
-    ];
+    return [check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1)];
   });
 });
 
