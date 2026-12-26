@@ -5,12 +5,15 @@ import { inputsOf, isObject } from "./feature.ts";
 
 /** What keeps a person from changing this sketch by hand, or null. */
 const looseness = ({ entities, constraints }: OnshapeFeature) => {
-  if (!Array.isArray(entities) || entities.length === 0) return null;
+  // Points alone have no size, and nothing that falls apart.
+  const curves = Array.isArray(entities)
+    ? entities
+        .filter(isObject)
+        .filter(({ btType }) => typeof btType === "string" && btType.startsWith("BTMSketchCurve"))
+    : [];
+  if (curves.length === 0) return null;
   const list = Array.isArray(constraints) ? constraints.filter(isObject) : [];
   if (list.length === 0) return "no constraints";
-  // Points alone have no size.
-  if (!entities.some((one) => isObject(one) && String(one.btType).startsWith("BTMSketchCurve")))
-    return null;
   const inputs = list.flatMap(({ parameters }) => [...inputsOf(parameters)]);
   const hasDimension = inputs.some(
     ([id, { expression }]) =>

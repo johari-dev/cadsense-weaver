@@ -1150,14 +1150,19 @@ live("V8 says which new sketches a person can hardly change by hand", () =>
       ],
     });
     expect(third.sketches).toBeUndefined();
-    // Two ends that follow other edges give a line its size. Where a label is drawn gives it none.
+    // What each of them has says enough about it, or nothing at all.
     const [flat] = undimensioned.constraints;
-    const held = (which: string) => ({
+    const text = (parameterId: string, value: string) => ({
+      btType: "BTMParameterString-149",
+      parameterId,
+      value,
+    });
+    const follows = (constraintType: string, which: string) => ({
       btType: "BTMSketchConstraint-2",
       entityId: `held.${which}`,
-      constraintType: "PROJECTED",
+      constraintType,
       parameters: [
-        { btType: "BTMParameterString-149", parameterId: "localFirst", value: `bottom.${which}` },
+        text("localFirst", `bottom.${which}`),
         {
           btType: "BTMParameterQueryList-148",
           parameterId: "externalSecond",
@@ -1170,23 +1175,27 @@ live("V8 says which new sketches a person can hardly change by hand", () =>
         },
       ],
     });
+    const point = { btType: "BTMSketchPoint-158", entityId: "point", x: 0, y: 0 };
+    const flatWith = (more: object) => ({ ...flat, parameters: [...flat!.parameters, more] });
     const fourth = yield* call("cad_edit", {
       revision: third.revision,
       edits: adding(
-        { ...bare("follows"), constraints: [held("start"), held("end")] },
+        { ...bare("projected"), constraints: [follows("PROJECTED", "start")] },
         {
-          ...bare("labelled"),
-          constraints: [
-            {
-              ...flat,
-              parameters: [...flat!.parameters, quantity("labelDistance", "2 mm")],
-            },
-          ],
+          ...bare("between"),
+          constraints: [follows("COINCIDENT", "start"), follows("COINCIDENT", "end")],
         },
+        { ...bare("points"), entities: [point] },
+        { ...bare("held points"), entities: [point], constraints: [flat] },
+        // Nobody can build it, but it is saved, so the answer may not fail.
+        { ...bare("odd"), entities: [{ ...point, btType: { toString: null } }] },
+        { ...bare("placed"), constraints: [follows("COINCIDENT", "start")] },
+        { ...bare("labelled"), constraints: [flatWith(quantity("labelDistance", "2 mm"))] },
+        { ...bare("blank"), constraints: [flatWith(quantity("length", " "))] },
       ),
     });
     expect(fourth.sketches).toBe(
-      '1 of 2 new sketches are hard to change by hand: "labelled" (labelled) has no dimension.',
+      '3 of 8 new sketches are hard to change by hand: "placed" (placed) has no dimension, "labelled" (labelled) has no dimension, "blank" (blank) has no dimension.',
     );
   }),
 );
