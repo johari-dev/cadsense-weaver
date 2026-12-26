@@ -1759,7 +1759,9 @@ chapter("Milestones", async () => {
     await kept.getByText("Its shape is built.").waitFor({ timeout: 30_000 });
     await button("Continue from Before going back").click();
     await untilWidth(page, 80);
-    await lineUnder(page, "Set #width to 80 mm").getByText("1 change to the model").waitFor();
+    await lineUnder(page, "Set #width to 80 mm")
+      .getByRole("img", { name: "1 change to the model", exact: true })
+      .waitFor();
     return [check("The draft's width", await sizeInDraft(page, "#width"), 80)];
   });
 });

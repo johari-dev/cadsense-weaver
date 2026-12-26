@@ -135,12 +135,19 @@ const shapeOf = (id: string) => page.getByText(`Shape of ${id}`);
 
 it("shows the part from before a message, and goes back there on request", async () => {
   await using app = await openApp();
-  await expect.element(page.getByText("3 changes to the model")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
   // The one in between changed nothing.
   await expect.poll(() => show.elements().length).toBe(2);
 
-  await expect.element(page.getByText("Circled area")).toBeVisible();
+  const chip = page.getByRole("img", { name: /CAD selection, Circled area/ });
+  await expect.element(chip).toMatchTextContent(/Circled area.*Local only.*2 more left out/);
+  const count = page.getByRole("img", { name: "3 changes to the model" });
+  await expect.element(count).toHaveTextContent("3");
   await page.screenshot({ path: "__screenshots__/cad-panel/request-lines.png" });
+  await count.hover();
+  await expect.element(page.getByRole("tooltip")).toHaveTextContent("3 changes to the model");
+  await show.last().hover();
+  await expect.element(page.getByRole("tooltip")).toHaveTextContent("Show before this");
   await show.last().click();
   await expect.element(shapeOf("request-2")).toBeInTheDocument();
   await expect.element(showing).toHaveAttribute("aria-pressed", "true");
@@ -175,7 +182,7 @@ it("says only what is known of work that is not in the draft, and nothing of ano
   await expect.poll(() => show.elements().length).toBe(2);
   // Merged and synced since: the draft started over, and the work is in it all the same.
   await act(() => app.cad.set({ requests: [stateOf(0), stateOf(2, { isInDraft: false })] }));
-  await expect.element(page.getByText("3 changes to the model")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
   await expect.element(page.getByText("Not in the model now")).not.toBeInTheDocument();
 
   const theirs = stateOf(2);
