@@ -165,6 +165,15 @@ describe("thin walls", () => {
     const side = `qFarthestAlong(qAdjacent(${region}, AdjacencyType.EDGE, EntityType.EDGE), vector(0, -1, 0))`;
     stops(box, [side], both(2, 0), /Pick a line drawn/);
     expect(wall(box, [side], middle(2)).why).toBe("");
+    // Closer than Onshape tells apart, but nearly straight on: their lines meet 40 mm away.
+    stops(
+      [line("a", [0, 0], [100, 0]), line("b", [100, 0.000008], [200, 0.000028])],
+      [edge("a"), edge("b")],
+      both(2, 0),
+      /nearly run on straight/,
+    );
+    // An arc that's next to nothing on its inner side.
+    stops([arc("a", [0, 0], 100, 0, 0.001)], [edge("a")], both(0, 99.5), /shorter than its/);
     // An arc that meets a line at a corner.
     const bent = [line("a", [0, 0], [30, 0]), arc("e", [30, 5], 5, 0, 90)];
     stops(
@@ -251,6 +260,15 @@ export const test = defineFeature(function(context is Context, id is Id, definit
     expect(made(`wall(qUnion([${lineAt("one", 0)}, ${lineAt("two", 5)}]));`)).toMatch(
       /several planes/,
     );
+    // A big circle, tilted by next to nothing: it leaves the plane by 0.005 mm.
+    expect(
+      made(
+        `const s = newSketchOnPlane(context, id + "tilted", { "sketchPlane" : plane(at(0, 0, 0), normalize(vector(0, 0.000001, 1)), vector(1, 0, 0)) });
+        skCircle(s, "c", { "center" : vector(0, 0) * millimeter, "radius" : 5000 * millimeter });
+        skSolve(s);
+        wall(qUnion([${lineAt("one", 0)}, qCreatedBy(id + "tilted", EntityType.EDGE)]));`,
+      ),
+    ).toMatch(/several planes/);
     const arcBy = (y: number) =>
       `wall(drawn("arc", at(0, 0, 0), function(s) { skArc(s, "a", { "start" : vector(10, 0) * millimeter, "mid" : vector(0, ${y}) * millimeter, "end" : vector(-10, 0) * millimeter }); }));`;
     expect(made(arcBy(10))).toBe("");

@@ -258,6 +258,11 @@ describe("sketches on a face", () => {
       expect(rebuild([...triangle, host, taken, first]).why).toMatch(
         /from another sketch's region/,
       );
+    // Nor all of them by the sketch's body.
+    const whole = feature("Curve", "compositeCurve", [
+      written("edges", 'qOwnerBody(qCreatedBy(makeId("Points"), EntityType.FACE))'),
+    ]);
+    expect(rebuild([...triangle, host, onHost, whole]).why).toMatch(/from another sketch's region/);
     const over = sketch("Points", blockTop, [line("own", [0, 40], [60, 0])]);
     const alongIt = (way: string) =>
       rebuild([
