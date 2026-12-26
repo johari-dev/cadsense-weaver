@@ -326,11 +326,15 @@ const usersText = (gt: ReturnType<typeof useGT>, { usedBy }: CadVariableStudio) 
     : gt`Also available in ${{ names: [first, ...others].join(", ") }} and ${{ name: last }}`;
 };
 
-const isOfOtherDocument = ({ variableStudioReference: studio }: OnshapeVariableTable) =>
+const isOfOtherDocument = (
+  { variableStudioReference: studio }: OnshapeVariableTable,
+  documentId: string | undefined,
+) =>
   typeof studio === "object" &&
   studio !== null &&
   "referenceDocumentId" in studio &&
-  Boolean(studio.referenceDocumentId);
+  Boolean(studio.referenceDocumentId) &&
+  studio.referenceDocumentId !== documentId;
 
 function Variables(props: CardProps) {
   const { draft } = props;
@@ -420,7 +424,8 @@ function Variables(props: CardProps) {
       )}
       {fixed.map((table, index) => {
         const uncertain = uncertainNames(draft, table);
-        const tab = studioInDocument(table);
+        const documentId = draft.manifest?.source.documentId;
+        const tab = documentId === undefined ? null : studioInDocument(table, documentId);
         const name = tab === null ? undefined : draft.manifest?.fixedStudioNames?.[tab];
         return (
           <VariableGroup
@@ -428,7 +433,7 @@ function Variables(props: CardProps) {
             key={index}
             icon={LockIcon}
             kind={
-              isOfOtherDocument(table)
+              isOfOtherDocument(table, documentId)
                 ? gt`Other document`
                 : name === undefined
                   ? undefined

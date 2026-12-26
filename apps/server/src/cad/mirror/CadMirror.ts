@@ -458,7 +458,7 @@ const make = Effect.gen(function* () {
     yield* requireMain(microversionId, expected);
     const isEditable = new Set(studioTables.map(({ elementId }) => elementId));
     const fixedStudios = variableTables.flatMap((table) => {
-      const elementId = studioInDocument(table);
+      const elementId = studioInDocument(table, studio.documentId);
       return elementId === null || isEditable.has(elementId) ? [] : elementId;
     });
     const {

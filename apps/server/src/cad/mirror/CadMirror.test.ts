@@ -1707,7 +1707,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     );
 
     it.effect.each([
-      ["in another document", { referenceDocumentId: DOCUMENT }],
+      ["in another document", { referenceDocumentId: "9".repeat(24) }],
+      ["of this document by its id", { referenceDocumentId: DOCUMENT }],
       ["of a fixed version", { referenceVersionId: DOCUMENT }],
       ["with a configuration", { configurationIdToValue: { size: "large" } }],
       ["with another one inside", { nested: true }],
@@ -1732,12 +1733,15 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(draft.variableTables[0]?.variables).toEqual(SIZES);
         expect(draft.variableStudios).toEqual([]);
         // Whoever has to go there needs its name. That of a tab elsewhere would take another request.
+        const isElsewhere =
+          "referenceDocumentId" in about && about.referenceDocumentId !== DOCUMENT;
         expect(draft.manifest?.fixedStudioNames).toEqual(
-          "referenceDocumentId" in about ? undefined : { [TABLE]: "Sizes" },
+          isElsewhere ? undefined : { [TABLE]: "Sizes" },
         );
-        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/elements"))).toHaveLength(
-          1,
-        );
+        const lists = world.onshape.calls.filter(({ path }) => path.endsWith("/elements"));
+        expect(lists).toHaveLength(1);
+        // Of the one tab only when no other name is wanted.
+        expect(lists[0]?.query).toEqual(isElsewhere ? { elementId: ELEMENT } : undefined);
       }),
     );
 
