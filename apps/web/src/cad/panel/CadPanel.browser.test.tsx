@@ -902,7 +902,7 @@ it("starts a part signed in or not", async () => {
   await expect.element(page.getByText(/Nothing built yet/)).not.toBeInTheDocument();
   await page.screenshot({ path: "__screenshots__/cad-panel/new-part-agent-working.png" });
   // S12: its shared sizes are in the list.
-  const sizes = { elementId: OnshapeElementId.make(id("c")), name: "Sizes", variables: [] };
+  const sizes = { elementId: OnshapeElementId.make("c".repeat(24)), name: "Sizes", variables: [] };
   await act(() => cad.set({ draft: { ...newPart(12, []), variableStudios: [sizes] } }));
   await expect.element(page.getByText("Nothing to list")).not.toBeInTheDocument();
   await act(() => cad.set({ draft: newPart(13, []) }));
