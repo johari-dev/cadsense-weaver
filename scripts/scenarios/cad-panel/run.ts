@@ -660,10 +660,13 @@ chapter("Onshape builds something else", async () => {
     await sees("Onshape built the same shape as this computer did.");
     return [check("It is marked", (await orangeOnModel(page)).count > 20, false)];
   });
-  await step("Merge anyway merges the branch that was checked", async () => {
+  await step("Merge anyway merges the branch that was checked", async (page) => {
     await button("Discard").click();
     await confirm("Delete branch");
     await draftSize("width", "92 mm");
+    // Apply is there from the change before, and Weaver refuses to send a draft that nobody has seen yet.
+    await untilWidth(page, 92);
+    await agentSaid(page, "I set #width to 92 mm");
     onshape.addHole(true);
     await apply();
     await card(ANOTHER_SHAPE).waitFor();
