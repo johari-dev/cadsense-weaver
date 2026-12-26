@@ -1134,19 +1134,22 @@ it.each([
   [360, "complete"],
   [540, "complete"],
   [360, "behind and incomplete"],
+  [360, "ready to merge"],
 ] as const)(
   "keeps a long milestone aligned while holding B, %i px, %s draft",
   async (width, state) => {
+    const sending = state === "ready to merge";
     const name = "Gears with the longer shafts and the small clearance behind the bearing plate";
     await using app = await openPanel(
       {
         ...compared,
         milestones: [milestoneOf(name, 2)],
-        ...rebuilt(state === "complete" ? rebuiltHere(30) : rebuiltHere(29, "bolts")),
+        batch: sending ? ready : null,
+        ...rebuilt(state === "behind and incomplete" ? rebuiltHere(29, "bolts") : rebuiltHere(30)),
       },
       { width },
     );
-    await expect.poll(app.model, SLOW).toBe("local");
+    await expect.poll(app.model, SLOW).toBe(sending ? "batch" : "local");
     await button(/^Gears with the longer shafts/).click();
     await expect.poll(app.model, SLOW).toBe("milestone");
     await now.click();
@@ -1161,18 +1164,20 @@ it.each([
       return { top, left, width, height };
     };
     const draftRect = await liveRect();
-    if (state !== "complete") {
+    if (state === "behind and incomplete") {
       await expect
         .element(label)
         .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
       await app.panel.screenshot({ path: "__screenshots__/cad-panel/hold-behind.png" });
     }
-    for (const control of [
-      button("6 features"),
-      label,
-      button("3 changes"),
-      button("Send to Onshape"),
-    ]) {
+    const controls = [button("6 features"), label];
+    if (sending) {
+      await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+      await app.panel.screenshot({ path: "__screenshots__/cad-panel/hold-sent.png" });
+    } else {
+      controls.push(button("3 changes"), button("Send to Onshape"));
+    }
+    for (const control of controls) {
       await expect.element(control).toBeInViewport({ ratio: 1 });
       expect(control.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(draftRect.top);
     }

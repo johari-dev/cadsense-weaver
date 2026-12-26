@@ -73,7 +73,8 @@ export function CadModelArea({
   return (
     <div className="@container flex h-full min-h-0 flex-1 flex-col overflow-hidden [--cad-rail:3rem] pointer-coarse:[--cad-rail:3.5rem]">
       <div className="hidden min-h-11 tabular-nums shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-2 py-1 has-[>div:not(:empty)]:flex">
-        <div ref={setStart} className="flex items-center gap-0.5">
+        {/* Holding a milestone can hide every button. Keep their row in place. */}
+        <div ref={setStart} className="flex min-h-7 items-center gap-0.5 pointer-coarse:min-h-11">
           {back}
         </div>
         <div
@@ -87,7 +88,7 @@ export function CadModelArea({
             comparing && "@min-[460px]:@max-xl:min-h-12",
           )}
         />
-        <div ref={setEnd} className="flex items-center gap-1 not-empty:min-h-7" />
+        <div ref={setEnd} className="flex items-center gap-1" />
       </div>
       <div className="min-h-0 flex-1 pl-(--cad-rail)">
         <div className="@container relative h-full">
