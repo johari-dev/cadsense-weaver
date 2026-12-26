@@ -34,9 +34,6 @@ const plain = circle("ring", [0, 0], 5);
 
 describe("sketch elements that can't be drawn here", () => {
   it.each([
-    ["a spline through points", curve("BTCurveGeometryInterpolatedSpline-116")],
-    ["a spline", curve("BTCurveGeometrySpline-118")],
-    ["a Bézier curve", curve("BTCurveGeometryControlPointSpline-2197")],
     ["a conic", curve("BTCurveGeometryConic-2284")],
     ["part of an ellipse", curve("BTCurveGeometryEllipse-1189")],
     [
@@ -60,6 +57,11 @@ describe("sketch elements that can't be drawn here", () => {
 
   it("doesn't call a stop final that other inputs get past", () => {
     const point = other("BTMSketchPoint-158");
+    const ellipse = {
+      ...plain.geometry,
+      btType: "BTCurveGeometryEllipse-1189",
+      minorRadius: 0.003,
+    };
     const { geometry, ...bare } = { ...plain, entityId: "odd" };
     const { geometry: _, ...segment } = curve("BTCurveGeometryLine-117");
     for (const [missing, why, whole] of [
@@ -75,6 +77,12 @@ describe("sketch elements that can't be drawn here", () => {
         /element of type "BTCurveGeometryCircl-115"/,
         { ...plain, entityId: "odd" },
       ],
+      [
+        { ...plain, btType: "BTMSketchCurv-4", entityId: "odd", geometry: ellipse },
+        /element of type "BTMSketchCurv-4"/,
+        { ...plain, entityId: "odd", geometry: ellipse },
+      ],
+      [other("BTMtoString-158"), /element of type "BTMtoString-158"/, { ...point, x: 0, y: 0.01 }],
       [
         other("BTMSketchPiont-158"),
         /element of type "BTMSketchPiont-158"/,

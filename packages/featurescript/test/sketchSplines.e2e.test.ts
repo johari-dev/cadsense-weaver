@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { FeatureJson, ParameterJson } from "../src/replay/FeatureList.ts";
-import { FeatureScriptRuntime } from "../src/Runtime.ts";
 import {
   amount,
   choice,
@@ -13,7 +12,8 @@ import {
   TOP,
   written,
 } from "./featureJson.ts";
-import { solidVolumes } from "./partStudio.ts";
+import { ordered } from "../src/geometry/Model.ts";
+import { FeatureScriptRuntime, type PartStudioRun } from "../src/Runtime.ts";
 
 /**
  * Sketches with splines, written the way Onshape's sketcher keeps them, extruded by 1 mm so that a
@@ -28,6 +28,16 @@ import { solidVolumes } from "./partStudio.ts";
  * joins the spline and leaves the spline where it was; a direction that contradicts its handle, or
  * isn't there, is made up; weights or directions at inner points are dropped.
  */
+
+/** The solids' volumes, in mm3, by the kernel's adaptive measure: the plain one is 0.7% off here. */
+const solidVolumes = ({ geometry, oc }: Pick<PartStudioRun, "geometry" | "oc">) =>
+  ordered(geometry!, ({ type, bodyType }) => type === "BODY" && bodyType === "SOLID").map(
+    ({ shape }) => {
+      const props = new oc!.GProp_GProps();
+      oc!.BRepGProp.VolumePropertiesGK(shape, props, 1e-9, false, true, true, true, false);
+      return props.Mass() * 1e9;
+    },
+  );
 
 type Entity = NonNullable<FeatureJson["entities"]>[number];
 type Constraint = NonNullable<FeatureJson["constraints"]>[number];
