@@ -803,8 +803,9 @@ function spansOf(curve: FreeCurve): BezierSpan[] {
         ...(startDerivative && { start: flat(startDerivative) }),
         ...(endDerivative && { end: flat(endDerivative) }),
       });
-      return curve.points.slice(1).map((end, i) => {
+      return curve.points.slice(1).map((given, i, { length }) => {
         const start = curve.points[i]!;
+        const end = closed && i === length - 1 ? curve.points[0]! : given;
         const third = (parameters[i + 1]! - parameters[i]!) / 3;
         const [out, into] = [derivatives[i]!, derivatives[(i + 1) % derivatives.length]!];
         return [
@@ -850,9 +851,7 @@ function spansOf(curve: FreeCurve): BezierSpan[] {
  * cut a curve with itself, so the loop's region would be missing.
  */
 export const crossingItself = (entities: readonly SketchEntity[]): FreeCurve | undefined =>
-  entities
-    .filter(isFree)
-    .find((curve) => !curve.construction && crossesItself(spansOf(curve), !curveEnds(curve)));
+  entities.filter(isFree).find((curve) => !curve.construction && crossesItself(spansOf(curve)));
 
 /**
  * Adds a solved sketch to the context with the topology std documents for Onshape:

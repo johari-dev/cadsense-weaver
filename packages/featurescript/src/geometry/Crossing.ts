@@ -5,8 +5,9 @@ export type BezierSpan = readonly Vec2[];
 
 /** Pieces nearer than this, in meters, count as touching. */
 const TOUCH = 1e-9;
-/** Pairs looked at before two stretches that run along each other are taken to touch. */
-const PATIENCE = 200_000;
+/** Looks at one pair of pieces, and at all, before those that run along each other count as touching. */
+const PATIENCE = 20_000;
+const PATIENCE_IN_ALL = 2_000_000;
 
 const split = (span: BezierSpan): readonly [BezierSpan, BezierSpan] => {
   const [left, right]: [Vec2[], Vec2[]] = [[span[0]!], [span.at(-1)!]];
@@ -30,51 +31,73 @@ const boxOf = (span: BezierSpan): Box => {
   };
 };
 const sizeOf = ({ low, high }: Box) => Math.max(high[0] - low[0], high[1] - low[1]);
-const apart = (a: Box, b: Box) =>
+const areBoxesApart = (a: Box, b: Box) =>
   a.low[0] > b.high[0] + TOUCH ||
   b.low[0] > a.high[0] + TOUCH ||
   a.low[1] > b.high[1] + TOUCH ||
   b.low[1] > a.high[1] + TOUCH;
-
-/**
- * Whether spans that follow each other keep going one way: every leg of their control polygons has a
- * part along one direction, and so has the curve everywhere. Then it can't come back to itself.
- */
-function keepsOn(...spans: readonly BezierSpan[]): boolean {
-  const legs = spans.flatMap((span) =>
-    span.slice(1).flatMap(([x, y], i): Vec2[] => {
-      const leg: Vec2 = [x - span[i]![0], y - span[i]![1]];
-      const length = Math.hypot(...leg);
-      return length > 0 ? [[leg[0] / length, leg[1] / length]] : [];
-    }),
+/** Whether a line along `a`'s chord, or beside it, has all of `a` on one side and all of `b` on the other. */
+function isChordBetween(a: BezierSpan, b: BezierSpan): boolean {
+  const [[ax, ay], [bx, by]] = [a[0]!, a.at(-1)!];
+  const length = Math.hypot(bx - ax, by - ay);
+  if (length === 0) return false;
+  const across = (span: BezierSpan) =>
+    span.map(([x, y]) => ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / length);
+  const [own, other] = [across(a), across(b)];
+  return (
+    Math.min(...own) > Math.max(...other) + TOUCH || Math.min(...other) > Math.max(...own) + TOUCH
   );
-  const way = legs.reduce<Vec2>(([x, y], [u, v]) => [x + u, y + v], [0, 0]);
-  return legs.every(([u, v]) => u * way[0] + v * way[1] > 1e-12);
 }
 
 /**
- * Whether a curve crosses or touches itself, given its spans in order. That its last point may be its
- * first (`closed`) doesn't count. Not by sampling: spans are halved until each keeps going one way,
- * and two of them until their boxes come apart, so what isn't found apart isn't.
+ * Whether spans that follow each other keep going one way: every leg of their control polygons is
+ * within less than half a turn of the others, so has a part along one direction, and so has the curve
+ * everywhere. Then it can't come back to itself.
  */
-export function crossesItself(spans: readonly BezierSpan[], closed: boolean): boolean {
+function keepsOn(...spans: readonly BezierSpan[]): boolean {
+  let first: Vec2 | undefined;
+  let [least, most] = [0, 0];
+  for (const span of spans)
+    for (let i = 1; i < span.length; i++) {
+      const [x, y] = [span[i]![0] - span[i - 1]![0], span[i]![1] - span[i - 1]![1]];
+      if (x === 0 && y === 0) continue;
+      first ??= [x, y];
+      const turn = Math.atan2(first[0] * y - first[1] * x, first[0] * x + first[1] * y);
+      [least, most] = [Math.min(least, turn), Math.max(most, turn)];
+    }
+  return most - least < Math.PI - 1e-9;
+}
+
+/**
+ * Whether a curve crosses or touches itself, given its spans in order. That it ends where it starts
+ * doesn't count. Not by sampling: spans are halved until each keeps going one way, and two of them
+ * until something comes between them, so what isn't found apart isn't.
+ */
+export function crossesItself(spans: readonly BezierSpan[]): boolean {
   const pieces: { readonly span: BezierSpan; readonly box: Box }[] = [];
+  /** Whether it turns right back within less than `TOUCH`. */
+  let hasCusp = false;
   const straighten = (span: BezierSpan) => {
     const box = boxOf(span);
-    // At a cusp no piece keeps going one way, however small. What's this small is left out.
-    if (sizeOf(box) <= TOUCH) return;
-    if (keepsOn(span)) pieces.push({ span, box });
+    const size = sizeOf(box);
+    if (size === 0) return;
+    if (size <= TOUCH) hasCusp = true;
+    else if (keepsOn(span)) pieces.push({ span, box });
     else split(span).forEach(straighten);
   };
   spans.forEach(straighten);
+  if (hasCusp) return true;
+  const [start, end] = [pieces[0]?.span[0], pieces.at(-1)?.span.at(-1)];
+  if (!start || !end) return false;
+  const isLoop = Math.hypot(end[0] - start[0], end[1] - start[1]) <= TOUCH;
 
-  let looked = 0;
+  let [looked, inAll] = [0, 0];
   /** `ab`: b starts where a ends. `ba`: a starts where b ends. */
   const meet = (a: BezierSpan, b: BezierSpan, ab: boolean, ba: boolean): boolean => {
     const [p, q] = [boxOf(a), boxOf(b)];
-    if (apart(p, q)) return false;
+    if (areBoxesApart(p, q) || isChordBetween(a, b) || isChordBetween(b, a)) return false;
     if (ab !== ba && keepsOn(...(ab ? [a, b] : [b, a]))) return false;
-    if (++looked > PATIENCE) return true;
+    if (++looked > PATIENCE || ++inAll > PATIENCE_IN_ALL) return true;
     if (Math.max(sizeOf(p), sizeOf(q)) <= TOUCH) return !ab && !ba;
     if (sizeOf(p) >= sizeOf(q)) {
       const [first, last] = split(a);
@@ -94,7 +117,8 @@ export function crossesItself(spans: readonly BezierSpan[], closed: boolean): bo
     open = open.filter((other) => other.box.high[axis] + TOUCH >= piece.box.low[axis]);
     for (const other of open) {
       const [a, b] = other.index < piece.index ? [other, piece] : [piece, other];
-      const wraps = closed && a.index === 0 && b.index === pieces.length - 1;
+      looked = 0;
+      const wraps = isLoop && a.index === 0 && b.index === pieces.length - 1;
       if (meet(a.span, b.span, b.index === a.index + 1, wraps)) return true;
     }
     open.push(piece);

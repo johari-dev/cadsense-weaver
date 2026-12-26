@@ -482,6 +482,36 @@ describe("splines that stop", () => {
     ];
     const passing = segment(poles(near, 3, ONE_SPAN, { isBezier: true }));
     expect(rebuilt([passing, ring]).complete).toBe(true);
+    // Two legs a hair apart that cross, with less than that between their ends.
+    const hair: Point[] = [
+      [0, 0],
+      [100, 0],
+      [100, -8e-7],
+      [0, 2e-4],
+    ];
+    expect(why([segment(poles(hair, 1, [0, 0, 0.3, 0.7, 1, 1])), ring])).toMatch(
+      /crosses or touches itself/,
+    );
+    // A corner whose first leg has no length, and a slanted zigzag, long and close but never touching.
+    const corner: Point[] = [
+      [0, 0],
+      [50, 0],
+      [50, 0],
+      [25, 15],
+      [0, 30],
+    ];
+    expect(
+      area([
+        segment(poles(corner, 2, [0, 0, 0, 0.5, 0.5, 1, 1, 1])),
+        line("back", [0, 30], [0, 0]),
+      ]),
+    ).toEqual([expect.closeTo(750, 5)]);
+    const passes = Array.from({ length: 160 }, (_, i): Point => {
+      const [x, y] = [i % 4 === 1 || i % 4 === 2 ? 100 : 0, Math.floor(i / 2) / 4];
+      return [x - y, x + y];
+    });
+    const even = [0, ...passes.map((_, i) => i / 159), 1];
+    expect(rebuilt([segment(poles(passes, 1, even)), ring]).complete).toBe(true);
     // Nor does one with a sharp bend, or a long one, straight up. In a cusp it does touch itself.
     const bent = (reach: number): Point[] => [
       [0, 0],

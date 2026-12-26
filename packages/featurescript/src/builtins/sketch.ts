@@ -613,7 +613,9 @@ export const SKETCH_BUILTINS = {
     const entities = target.entities.map((entity) => {
       const guess = target.guesses.get(entity.id);
       const placed = guess ? withGuess(entity, guess) : entity;
-      return typeof placed === "string" ? call.unsupported(placed) : placed;
+      if (typeof placed === "string") return call.unsupported(placed);
+      if (guess && target.isNamedBy(placed)) return call.unsupported(twoNamed(placed.id));
+      return placed;
     });
     const solve = (constraints: readonly SketchConstraint[]) =>
       solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
