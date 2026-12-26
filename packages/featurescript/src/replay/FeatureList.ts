@@ -62,9 +62,20 @@ interface SketchConstraintJson {
 
 /** Something in the feature list this can't turn into FeatureScript, so the feature can't replay. */
 // oxlint-disable-next-line effecttsgo/extends-native-error -- thrown and caught inside this synchronous module.
-class UnreplayableError extends Error {}
+class UnreplayableError extends Error {
+  /** See {@link ReplayFeature.isFinal}. */
+  readonly isFinal: boolean;
+  constructor(message: string, isFinal = false) {
+    super(message);
+    this.isFinal = isFinal;
+  }
+}
 const unreplayable = (what: string): never => {
   throw new UnreplayableError(`${what} is not supported locally yet.`);
+};
+/** For what this has no way to build, however it's written. */
+const unbuildable = (what: string): never => {
+  throw new UnreplayableError(`${what} can't be built on this computer yet.`, true);
 };
 
 /** `BTMParameterEnum-145` is a `ParameterEnum`; `BTPExpressionCall-240` an `ExpressionCall`. */
@@ -421,6 +432,24 @@ const definition = (
 
 // ------------------------------------------------------------------ sketches
 
+/** The kinds of sketch entity, and of a sketch curve's geometry, there's no way to draw here. */
+const UNDRAWN_ENTITIES = new Map([
+  ["SketchTextEntity", "text"],
+  ["SketchImageEntity", "an image"],
+]);
+const UNDRAWN_CURVES = new Map([
+  ["CurveGeometryInterpolatedSpline", "a spline through points"],
+  ["CurveGeometrySpline", "a spline"],
+  ["CurveGeometryControlPointSpline", "a Bézier curve"],
+  ["CurveGeometryConic", "a conic"],
+]);
+const undrawn = (what: string) => unbuildable(`A sketch with ${what}`);
+/** A kind that isn't known at all may just be misspelled, so the stop isn't final. */
+const undrawnKind = (known: ReadonlyMap<string, string>, node: { readonly btType: string }) => {
+  const words = known.get(kindOf(node));
+  return words ? undrawn(words) : unreplayable(`A sketch element of type ${literal(node.btType)}`);
+};
+
 /** The call that draws one sketch entity where the feature list has it. */
 function sketchEntity(entity: SketchEntityJson): string {
   const id = literal(entity.entityId);
@@ -432,7 +461,9 @@ function sketchEntity(entity: SketchEntityJson): string {
   if (kindOf(entity) === "SketchPoint")
     return `skPoint(sketch, ${id}, {"position" : ${at(entity.x, entity.y)}, ${construction}});`;
   const geometry = entity.geometry;
-  if (!geometry) return unreplayable(`A sketch entity of type ${kindOf(entity)}`);
+  if (!["SketchCurve", "SketchCurveSegment"].includes(kindOf(entity)))
+    return undrawnKind(UNDRAWN_ENTITIES, entity);
+  if (!geometry) return unreplayable("A sketch curve without geometry");
   const n = (field: string): number => {
     const value = geometry[field];
     return typeof value === "number" ? value : unreplayable(`A sketch curve without ${field}`);
@@ -445,7 +476,7 @@ function sketchEntity(entity: SketchEntityJson): string {
       return `skLineSegment(sketch, ${id}, {"start" : ${point(start)}, "end" : ${point(end)}, ${construction}});`;
     }
     case "CurveGeometryCircle": {
-      if (whole && geometry["clockwise"] === true) return unreplayable("A clockwise sketch circle");
+      if (whole && geometry["clockwise"] === true) return undrawn("a circle that runs clockwise");
       if (whole)
         return `skCircle(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "radius" : ${n("radius")} * meter, ${construction}});`;
       // By Onshape's own numbers for it, which also say an arc turns clockwise.
@@ -462,12 +493,10 @@ function sketchEntity(entity: SketchEntityJson): string {
       return `skArc(sketch, ${id}, {${construction}});\n    skSetInitialGuess(sketch, {${id} : [${guess.join(", ")}]});`;
     }
     case "CurveGeometryEllipse":
-      if (!whole) return unreplayable("Part of a sketch ellipse");
+      if (!whole) return undrawn("part of an ellipse");
       return `skEllipse(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "majorAxis" : vector(${n("xDir")}, ${n("yDir")}), "majorRadius" : ${n("radius")} * meter, "minorRadius" : ${n("minorRadius")} * meter, ${construction}});`;
     default:
-      return unreplayable(
-        `A sketch ${kindOf(geometry).replace("CurveGeometry", "").toLowerCase()}`,
-      );
+      return undrawnKind(UNDRAWN_CURVES, geometry);
   }
 }
 
@@ -499,6 +528,11 @@ export interface ReplayFeature {
   readonly name: string;
   readonly featureType: string;
   readonly unreplayable: string | null;
+  /**
+   * Whether it's unreplayable for what it is, such as a sketch with text, rather than for how it's
+   * written: no other inputs would get it built here.
+   */
+  readonly isFinal: boolean;
   /** Its function in the module: everything of the feature that decides what it makes. */
   readonly source: string;
 }
@@ -529,12 +563,13 @@ export function featureListModule(
       `export const ${functionName(featureId)} = function(context is Context, id is Id)\n{\n    ${body}\n};`;
     let body: string;
     let problem: string | null = null;
+    let isFinal = false;
     try {
       // Neither function could be called, and which one others mean isn't certain.
       if (named.get(functionName(featureId))! > 1)
         unreplayable(`An id two features have (${literal(featureId)})`);
       const run = (one: FeatureJson): string => {
-        if (one.namespace) unreplayable("A custom feature from another document");
+        if (one.namespace) unbuildable("A custom feature from another document");
         checkEnums(std, one);
         return [
           ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),
@@ -550,6 +585,7 @@ export function featureListModule(
     } catch (error) {
       if (!(error instanceof UnreplayableError)) throw error;
       problem = error.message;
+      isFinal = error.isFinal;
       body = `throw ${literal(problem)};`;
     }
     // One function for both of two features with one id, which stops either.
@@ -557,7 +593,7 @@ export function featureListModule(
       (one) => functionName(one.featureId) === functionName(featureId),
     );
     const source = running[again] === feature ? written(body) : "";
-    return { featureId, name, featureType, unreplayable: problem, source };
+    return { featureId, name, featureType, unreplayable: problem, isFinal, source };
   });
   return {
     source: `${HEADER}${features.map((feature) => feature.source).join("\n\n")}\n`,

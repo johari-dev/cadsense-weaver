@@ -9,27 +9,34 @@ import type {
 import { combined, pieceId } from "@t3tools/shared/cadAssembly";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { CloudIcon, ListTreeIcon, RefreshCwIcon } from "lucide-react";
+import { CloudIcon, RefreshCwIcon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Button } from "../../components/ui/button";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { CadModelArea, CadToolRail } from "../CadToolRail";
+import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
 import { usePanelKeys } from "../panelKeys";
 import { CAMERA_MOVED_BY_USER, type CadShownModel, type CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { BoughtPartCard } from "./CadBoughtPart";
-import { MovedTooLate, NewPartCard, NewPartsHistory, NewPartsTag } from "./CadNewParts";
+import {
+  MovedTooLate,
+  NewPartCard,
+  NewPartsHistory,
+  PartsCount,
+  RobotVisibility,
+} from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
-import { isOfOtherPart, mayHaveLanded } from "./cadStage";
+import { hasBranches, isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { canSendWith, isOfRobot, needsLinkFor, RobotSend } from "./CadRobotSend";
@@ -63,7 +70,7 @@ const outgrows = (now: CadShownModel, before: CadShownModel) => {
 /** Being read for the first time, so that there is nothing to show yet. */
 const isBeingOpened = ({ robot, isLoading }: CadAssemblyStatus) => robot === null && isLoading;
 
-/** The thread's assembly, to look at. The model fills the panel and everything else floats over it. */
+/** The thread's assembly, to look at. Controls sit above the model, and the list and cards float over it. */
 export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
@@ -100,7 +107,9 @@ export function CadRobot(props: {
   }
   const { assembly, revision } = pieces.data;
   return (
-    <CadModelArea>
+    <CadModelArea
+      back={copy === null ? null : <ShowPartButton compact copy={copy} onClick={onShowPart} />}
+    >
       <cadPanelSlots.Robot
         threadRef={threadRef}
         visible={props.visible}
@@ -129,6 +138,10 @@ export function CadRobot(props: {
     </CadModelArea>
   );
 }
+
+// Keep both the list and its toggle out of the way of a full-width send card.
+// The header and canvas share the outer container, including the tool rail.
+const PARTS_VISIBILITY = "@max-[46rem]/model:group-has-[[data-robot-send]_section]/model:hidden";
 
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
@@ -396,7 +409,19 @@ function OpenedRobot(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once for each file that is on screen
   }, [viewer, viewed, robot?.modelId]);
 
-  const count = countParts(assembly);
+  // After an uncertain merge a sync may already include the same placements.
+  const count = mayBeSent && hasNew ? null : countParts(assembly) + newPieces.length;
+  // A branch can already have some of the parts while the user keeps editing here.
+  const localOnly =
+    batchQuery.isSuccess &&
+    !mayBeSent &&
+    !(batch && isOfRobot(batch, assembly) && hasBranches(batch));
+  const newLabel = localOnly ? gt`New, not in Onshape.` : gt`New, maybe in Onshape.`;
+  const counts = { total: count, added: newPieces.length, localOnly };
+  const closeList = () => {
+    if (clicked && "newParts" in clicked) setClicked(null);
+    setListOpen(false);
+  };
   const picked = pickedPart(assembly, lit);
   const litIds = new Set(lit);
   const pickedNew = newParts.parts.filter(({ placedId }) => litIds.has(placedId));
@@ -412,11 +437,6 @@ function OpenedRobot(props: {
     return (
       <div ref={root} className="absolute inset-0">
         <FirstLoad status={status} actions={actions} />
-        {copy === null ? null : (
-          <div className="absolute top-2.5 right-2.5">
-            <ShowPartButton copy={copy} onClick={onShowPart} />
-          </div>
-        )}
       </div>
     );
   const notes = (
@@ -455,7 +475,7 @@ function OpenedRobot(props: {
           assembly={assembly}
           pieces={newPieces}
           picked={pickedNew}
-          mayBeSent={mayBeSent}
+          newLabel={newLabel}
           drawn={drawn}
           onTakeBack={() => void newParts.takeBack(pickedNew)}
         >
@@ -494,14 +514,10 @@ function OpenedRobot(props: {
           {cadFailureText(newParts.failure, messages)}
         </p>
       )}
-      {hasNew ? (
-        <NewPartsTag
-          count={newParts.parts.length}
-          showsRobot={showsRobot}
-          isNoneDrawn={drawnNew.length === 0}
-          mayBeSent={mayBeSent}
-          onShowRobot={show}
-        />
+      {hasNew && mayBeSent ? (
+        <p role="alert" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
+          {gt`The new parts may already be in Onshape.`}
+        </p>
       ) : null}
       {status.isOlderThanPart && !status.isLoading ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
@@ -509,7 +525,7 @@ function OpenedRobot(props: {
         </p>
       ) : null}
       {status.isLoading ? null : (hasNew || isGoneDrawn) && phase === "live" ? (
-        // Not all on screen is from Onshape, and the new parts have a note of their own.
+        // Not all on screen is from Onshape, and the new parts have their own badge.
         isOlder ? (
           <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
             <T>As before the last sync</T>
@@ -533,7 +549,7 @@ function OpenedRobot(props: {
             ? "picked"
             : undefined) satisfies InUse
       }
-      className="group/robot pointer-events-none absolute inset-0"
+      className="pointer-events-none absolute inset-0"
     >
       {opening.question}
       {cutting ? (
@@ -543,93 +559,80 @@ function OpenedRobot(props: {
       {move !== null && viewer !== null && !measuring ? (
         <MoveArrows key={move.id} viewer={viewer} move={move} />
       ) : null}
-      {isListOpen ? (
-        <CadPartsList
-          assembly={assembly}
-          status={isListCurrent ? status : null}
-          count={count}
-          newPieces={newPieces}
-          mayBeSent={mayBeSent}
-          unbuilt={
-            new Set(newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? [] : placedId)))
-          }
-          selected={lit}
-          clicked={clicked}
-          bought={bought}
-          boughtOnRobot={boughtOnRobot}
-          pickedBought={pickedBoughtId}
-          onLoadBought={pickLoaded}
-          onPickBought={(id) => {
-            setPickedBoughtId(id);
-            setSelected([]);
-            setClicked(null);
-          }}
-          onSelect={(ids) => {
-            setPickedBoughtId(null);
-            setSelected(ids);
-            setClicked(null);
-          }}
-          onClose={() => setListOpen(false)}
-        />
-      ) : (
-        <Button
-          className="pointer-events-auto absolute top-2.5 left-2.5 -ml-(--cad-rail)"
-          onClick={() => setListOpen(true)}
-          size="compact"
-          variant="ghost-muted"
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) top-2.5 bottom-2.5 flex items-start justify-between gap-1.5 @max-2xl:flex-col-reverse @max-2xl:justify-end">
+        {isListOpen ? (
+          <CadPartsList
+            className={PARTS_VISIBILITY}
+            assembly={assembly}
+            status={isListCurrent ? status : null}
+            count={count}
+            newPieces={newPieces}
+            newLabel={newLabel}
+            unbuilt={
+              new Set(
+                newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? [] : placedId)),
+              )
+            }
+            selected={lit}
+            clicked={clicked}
+            bought={bought}
+            boughtOnRobot={boughtOnRobot}
+            pickedBought={pickedBoughtId}
+            onLoadBought={pickLoaded}
+            onPickBought={(id) => {
+              setPickedBoughtId(id);
+              setSelected([]);
+              setClicked(null);
+            }}
+            onSelect={(ids) => {
+              setPickedBoughtId(null);
+              setSelected(ids);
+              setClicked(null);
+            }}
+            onClose={closeList}
+          />
+        ) : null}
+        <InModelHeader at="start">
+          <SyncRobot status={status} actions={actions} />
+          <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
+            <PartsCount
+              {...counts}
+              list={{
+                open: isListOpen,
+                toggle: isListOpen ? closeList : () => setListOpen(true),
+                showNew: () => {
+                  setListOpen(true);
+                  setClicked({ newParts: true });
+                },
+              }}
+            />
+          </div>
+          <span
+            aria-live="polite"
+            className="hidden @max-[46rem]/model:group-has-[[data-robot-send]_section]/model:flex"
+          >
+            <PartsCount {...counts} />
+          </span>
+        </InModelHeader>
+        <div
+          data-robot-send
+          className="z-20 ml-auto flex min-h-0 max-h-[calc(100%-3.75rem)] max-w-full flex-col items-end gap-1.5 overflow-y-auto empty:hidden *:pointer-events-auto"
         >
-          <ListTreeIcon aria-hidden />
-          {[
-            count === 0 && hasNew
-              ? null
-              : gt`${plural(
-                  { count },
-                  { one: part`${{ count }} part`, other: part`${{ count }} parts` },
-                )}`,
-            !hasNew
-              ? null
-              : mayBeSent
-                ? gt`${plural(
-                    { count: newParts.parts.length },
-                    {
-                      one: part`${{ count: newParts.parts.length }} new part, maybe in Onshape`,
-                      other: part`${{ count: newParts.parts.length }} new parts, maybe in Onshape`,
-                    },
-                  )}`
-                : gt`${plural(
-                    { count: newParts.parts.length },
-                    {
-                      one: part`${{ count: newParts.parts.length }} new part, not in Onshape`,
-                      other: part`${{ count: newParts.parts.length }} new parts, not in Onshape`,
-                    },
-                  )}`,
-          ]
-            .filter((text) => text !== null)
-            .join(", ")}
-        </Button>
-      )}
-      <div className="pointer-events-auto absolute top-2.5 right-2.5 flex max-w-[45%] items-center gap-1">
-        {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
-        <SyncRobot status={status} actions={actions} />
+          <RobotSend
+            threadRef={props.threadRef}
+            assembly={assembly}
+            copy={copy}
+            onShowPart={onShowPart}
+            syncing={props.syncing}
+            batchQuery={batchQuery}
+            newParts={newParts}
+            needsLink={needsLink}
+            link={props.link}
+            showsChanges={marked.length > 0 && marked.length === changed.length}
+          />
+        </div>
       </div>
-      <div
-        data-robot-send
-        className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
-      >
-        <RobotSend
-          threadRef={props.threadRef}
-          assembly={assembly}
-          copy={copy}
-          onShowPart={onShowPart}
-          syncing={props.syncing}
-          batchQuery={batchQuery}
-          newParts={newParts}
-          needsLink={needsLink}
-          link={props.link}
-          showsChanges={marked.length > 0 && marked.length === changed.length}
-        />
-      </div>
-      <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
       </div>
       {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
@@ -642,6 +645,9 @@ function OpenedRobot(props: {
               cutting={cutting}
               onCut={setCutting}
             />
+          )}
+          {drawnNew.length === 0 || viewer === null ? null : (
+            <RobotVisibility shown={showsRobot} onShow={show} />
           )}
           <NewPartsHistory newParts={newParts} />
         </CadToolRail>
@@ -658,33 +664,22 @@ function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions
   const time = synced.status === "relative" ? synced.label : null;
   const isBusy = actions.pending !== null;
   return (
-    <Button
-      size="xs"
-      variant="ghost-muted"
+    <HeaderButton
+      icon={RefreshCwIcon}
       disabled={isBusy}
-      aria-label={time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`}
+      label={time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`}
       onClick={() => void actions.syncAssembly()}
     >
-      <RefreshCwIcon aria-hidden />
       {isBusy ? (
         <T>Syncing</T>
-      ) : (
-        <>
-          <span className="@xl:hidden">
-            <T>Sync</T>
-          </span>
-          <span className="hidden @xl:inline">
-            {time === null ? (
-              <T>Sync</T>
-            ) : (
-              <T>
-                Synced <Var>{time}</Var>
-              </T>
-            )}
-          </span>
-        </>
+      ) : time === null ? null : (
+        <span className="hidden @3xl:inline">
+          <T>
+            Synced <Var>{time}</Var>
+          </T>
+        </span>
       )}
-    </Button>
+    </HeaderButton>
   );
 }
 
@@ -756,6 +751,7 @@ function LoadingTag({ status }: { readonly status: CadAssemblyStatus }) {
 /** Where it comes from, and what Weaver has not looked at. */
 function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase: CadModelPhase }) {
   const { status, phase } = props;
+  const gt = useGT();
   // What is on screen until the browser has the newest file, if anything is, is the one before it.
   if (phase === "loading" || phase === "still") {
     return (
@@ -768,28 +764,37 @@ function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase:
       </p>
     );
   }
+  if (phase !== "live") return null;
+  const source = gt`From Onshape`;
+  const label = `${source}. ${gt`Mates are not checked`}`;
   const isBefore = status.robot !== null && status.robot.revision !== status.revision;
   return (
-    <p
-      role="status"
-      className={cn(
-        CAD_SURFACE_CLASS,
-        "flex max-w-full flex-wrap items-center justify-center gap-x-1.5 px-2.5 py-1.5",
-      )}
-    >
-      <CloudIcon aria-hidden className="size-3.5" />
-      <span className="font-medium">
-        <T>From Onshape</T>
-      </span>
-      {isBefore ? (
-        <span className="text-warning-foreground">
-          <T>As before the last sync</T>
-        </span>
-      ) : null}
-      <span className="text-muted-foreground">
-        <T>Mates are not checked</T>
-      </span>
-    </p>
+    <InModelHeader at="source">
+      <p
+        role="status"
+        className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4"
+      >
+        <SharedTooltipTrigger
+          label={label}
+          render={
+            <span
+              role="img"
+              tabIndex={0}
+              aria-label={label}
+              className="flex items-center gap-1.5 font-medium text-foreground"
+            >
+              <CloudIcon aria-hidden className="size-3.5 shrink-0" />
+              {source}
+            </span>
+          }
+        />
+        {isBefore ? (
+          <span className="text-warning-foreground">
+            <T>As before the last sync</T>
+          </span>
+        ) : null}
+      </p>
+    </InModelHeader>
   );
 }
 

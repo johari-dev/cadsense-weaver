@@ -519,7 +519,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       <div
         // The user has chosen another shape than the one it opens with, to compare.
         data-cad-in-use={(wanted._tag === opening._tag ? undefined : "picked") satisfies InUse}
-        className="flex h-full flex-col"
+        className="flex h-full flex-col [--cad-row:0px] has-[>[data-floating-shapes]]:[--cad-row:3.5rem] pointer-coarse:has-[>[data-floating-shapes]]:[--cad-row:4.5rem]"
       >
         <CadModelArea
           comparing={canFlip}
@@ -1120,7 +1120,7 @@ function OpenedPartStudio(props: {
           actions={actions}
         />
       )}
-      <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
+      <div className="absolute inset-x-2.5 top-2.5 ml-(--cad-rail) flex max-h-[calc(100%-5rem-var(--cad-row))] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Sending before the last batch is known could start on top of unfinished work. */}
         {batch !== null ||
         draft === null ||
@@ -1171,15 +1171,15 @@ function OpenedPartStudio(props: {
       {toolbar && (props.milestone !== null || props.isFlipped) ? (
         <CadToolRail>{viewTools}</CadToolRail>
       ) : null}
-      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
-        <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
+      <div className="absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:contents">
+        <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:mb-(--cad-row) @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
           {notesWithEdits ? null : notes}
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
         {card === null || isOther ? null : (
-          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem-var(--cad-row))] @2xl:w-auto">
             {lost}
             <div className="flex min-h-0 w-full">{card}</div>
           </div>

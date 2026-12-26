@@ -266,7 +266,7 @@ async function acrossPanel() {
     element: panel,
     base64: true,
     // The rail and its shadow disappear when the viewer yields to a still. Compare the model
-    // and its background across the same full row, leaving the space for the rail intact.
+    // and its background across the full width underneath the tools.
     style: 'section[aria-label^="CAD"] [role="toolbar"] { visibility: hidden; }',
   });
   const picture = await createImageBitmap(

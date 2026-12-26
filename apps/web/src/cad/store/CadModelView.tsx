@@ -50,7 +50,12 @@ void stills.warmUp();
 
 const cadModels = createCadModelStore({
   createViewer: async () => {
-    const viewer = (await import("../viewer/cadViewer")).createCadViewer();
+    const viewer = (await import("../viewer/cadViewer")).createCadViewer((canvas) => {
+      const frame = canvas.closest("[data-cad-frame]");
+      if (!frame) return null;
+      const style = getComputedStyle(frame);
+      return { x: parseFloat(style.paddingLeft), y: parseFloat(style.paddingBottom) };
+    });
     followClayView(viewer);
     return viewer;
   },
