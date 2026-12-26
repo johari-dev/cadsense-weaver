@@ -699,53 +699,6 @@ export async function streamReply(threadId: ThreadId, text: string): Promise<voi
   );
 }
 
-/** A tool call of the agent's, as the chat keeps it. */
-export function toolItem(
-  { id: threadId, runs }: Pick<FakeThread, "id" | "runs">,
-  toolName: string,
-  options: { readonly status?: "completed" | "failed"; readonly run?: number } = {},
-) {
-  const { status = "completed", run: at = -1 } = options;
-  sequence += 1;
-  return {
-    ...assistantItem(
-      threadId,
-      runs.at(at)!.id,
-      `${threadId}-tool-${sequence}`,
-      1_000 + sequence,
-      "",
-    ),
-    type: "dynamic_tool",
-    status,
-    toolName,
-    input: {},
-  } as unknown as OrchestrationV2TurnItem;
-}
-
-/** The agent uses a tool in an open thread. */
-export async function agentUses(
-  thread: FakeThread,
-  ...tool: [name: string, options?: Parameters<typeof toolItem>[2]]
-): Promise<void> {
-  const subscriber = threadSubscribers.get(thread.id);
-  if (!subscriber) throw new Error(`Thread ${thread.id} is not open`);
-  const payload = toolItem(thread, ...tool);
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(subscriber, {
-      kind: "event",
-      sequence,
-      event: {
-        id: EventId.make(`tool-${sequence}`),
-        threadId: thread.id,
-        occurredAt: AT,
-        type: "turn-item.updated",
-        payload,
-      },
-    }),
-  );
-}
-
 /** Commands the app dispatched to the environment, oldest first. */
 export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;

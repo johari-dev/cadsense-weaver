@@ -156,7 +156,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { CAD_ENABLED } from "../cad/enabled";
+import { CAD_OFFERED } from "../cad/enabled";
 import { useShowAgentsPart } from "../cad/useShowAgentsPart";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
@@ -1778,10 +1778,10 @@ export default function ChatView(props: ChatViewProps) {
   useShowAgentsPart({
     // In a narrow window the panel would cover the chat.
     threadRef:
-      CAD_ENABLED && isServerThread && !embedded && !shouldUsePlanSidebarSheet
+      CAD_OFFERED && isServerThread && !embedded && !backgroundThread && !shouldUsePlanSidebarSheet
         ? activeThreadRef
         : null,
-    projection: serverProjection,
+    draftTarget: composerDraftTarget,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {
@@ -3351,9 +3351,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           // Also before the first message, which makes the thread under the id the draft already has.
           onAddCad={
-            (isServerThread || isLocalDraftThread) && CAD_ENABLED && isElectron
-              ? addCadSurfaceStable
-              : undefined
+            (isServerThread || isLocalDraftThread) && CAD_OFFERED ? addCadSurfaceStable : undefined
           }
           browserAvailable={canOperatePreview && browserAvailable}
           filesAvailable={activeProject !== null}

@@ -62,7 +62,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 18;
+const RIGHT_PANEL_STORAGE_VERSION = 19;
 
 export interface ThreadRightPanelState {
   isOpen: boolean;
@@ -538,7 +538,11 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ? { proactiveSubagentsKey: validThreadState.proactiveSubagentsKey }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
-                  ...(validThreadState?.cadSeen === true ? { cadSeen: true as const } : {}),
+                  // An older version saved the tab without a word about it.
+                  ...(validThreadState?.cadSeen === true ||
+                  surfaces.some(({ kind }) => kind === "cad")
+                    ? { cadSeen: true as const }
+                    : {}),
                 },
               ];
             },
@@ -653,7 +657,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.byThreadKey,
             ref,
           );
-          if (cadSeen || surfaces.some(({ kind }) => kind === "cad")) return state;
+          if (cadSeen) return state;
           const active = surfaces.find(({ id }) => id === activeSurfaceId);
           // In front of a side chat it would unmount what is typed there.
           const activate = !isOpen || (!isUserInPanel && active?.kind !== "thread");

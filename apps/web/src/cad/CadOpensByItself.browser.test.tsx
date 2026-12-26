@@ -1,7 +1,8 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { CadMilestoneId, MessageId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -10,30 +11,34 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
-import { getRouter } from "~/router";
-import { CHANGES, draftOf, installFakeCad } from "../../test/fakeCad";
 import {
-  agentUses,
+  migratePersistedRightPanelState,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import { CHANGES, draftOf, installFakeCad, milestoneOf } from "../../test/fakeCad";
+import {
   ENVIRONMENT_ID,
   type FakeThread,
   installFakeEnvironment,
   streamReply,
   threadWithHistory,
-  toolItem,
 } from "../../test/fakeEnvironment";
 import { installFakeSocket } from "../../test/fakeSocket";
 import { act, render } from "../../test/render";
 import { type CadModelSlotProps, cadPanelSlots } from "./panel/slots";
 
+// As in the desktop app. A browser offers no CAD.
+vi.mock(import("./enabled"), async (original) => ({ ...(await original()), CAD_OFFERED: true }));
+
 // Failures these guard against: the agent makes a part and nothing of it is on screen; the panel comes back
-// after the user closed it, moves the text they are typing, or takes the keyboard; an old chat, a chat in
-// the background, or a tool that changes nothing opens it.
+// after the user closed it, moves the text they are typing, or takes the keyboard; it opens for the user's
+// own work, for what was taken back, or behind the user's back.
 
 installFakeSocket();
 
 const Model = ({ facts, children }: CadModelSlotProps) => children("live", null, facts, null);
-const EDIT = "mcp__t3-code__cad_edit";
 const panel = page.getByRole("region", { name: /^CAD/ });
 const composer = page.getByTestId("composer-editor");
 let replies = 0;
@@ -42,7 +47,7 @@ async function openChat(thread: FakeThread, options: { readonly width?: number }
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   const stack = new AsyncDisposableStack();
   stack.use(installFakeEnvironment([threadWithHistory("thread-other", 1), thread]));
-  stack.use(installFakeCad({ draft: draftOf(CHANGES, 3) }));
+  const cad = stack.use(installFakeCad({}));
   const shipped = { ...cadPanelSlots };
   Object.assign(cadPanelSlots, { Model });
   stack.defer(() => void Object.assign(cadPanelSlots, shipped));
@@ -62,10 +67,21 @@ async function openChat(thread: FakeThread, options: { readonly width?: number }
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   await expect.element(composer).toBeVisible();
   const state = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+  let edits = 0;
   return Object.assign(stack, {
     ref,
-    uses: (...tool: [name: string, options?: Parameters<typeof toolItem>[2]]) =>
-      act(() => agentUses(thread, ...tool)),
+    cad,
+    router,
+    /** The agent makes the part for a message, or goes on with it. */
+    edits: (fields: { readonly isInDraft?: boolean } = {}) => {
+      edits += 1;
+      const before = milestoneOf(null, 1, { milestoneId: CadMilestoneId.make("request-0") });
+      const messageId = MessageId.make(`${thread.id}-user-0`);
+      const request = { messageId, before, changes: edits, isInDraft: true, keptIn: null };
+      return act(() =>
+        cad.set({ draft: draftOf(CHANGES, 1 + edits), requests: [{ ...request, ...fields }] }),
+      );
+    },
     /** The agent goes on with a reply. Once that is on screen, the app has dealt with all before it. */
     goesOn: async () => {
       replies += 1;
@@ -83,19 +99,19 @@ async function openChat(thread: FakeThread, options: { readonly width?: number }
 it("O1 O2 O6 shows the part when the agent makes one, and not again after the user closed it", async () => {
   await using app = await openChat(threadWithHistory("thread-makes", 1));
   await composer.click();
-  await app.uses("mcp__t3-code__cad_start");
+  await app.edits();
   await expect.element(panel).toBeVisible();
   await expect.element(composer).toHaveFocus();
   await page.screenshot({ path: "__screenshots__/cad-panel/opens-by-itself.png" });
 
   await act(() => app.panels.close(app.ref));
   await expect.element(panel).not.toBeInTheDocument();
-  await app.uses(EDIT);
+  await app.edits();
   await app.goesOn();
   expect(app.isOpen()).toBe(false);
   // Nor when its tab was closed, and the chat has no panel left to remember.
   await act(() => app.panels.closeSurface(app.ref, "cad"));
-  await app.uses(EDIT);
+  await app.edits();
   await app.goesOn();
   expect(app.kinds()).toEqual([]);
 });
@@ -104,16 +120,28 @@ it("O2 leaves it closed for whoever had opened it before", async () => {
   await using app = await openChat(threadWithHistory("thread-had", 1));
   await act(() => app.panels.open(app.ref, "cad"));
   await act(() => app.panels.closeSurface(app.ref, "cad"));
-  await app.uses(EDIT);
+  await app.edits();
   await app.goesOn();
   expect(app.isOpen()).toBe(false);
+});
+
+it("O2 counts a tab that an older version saved", () => {
+  const saved = (kind: "cad" | "files") => ({
+    byThreadKey: {
+      chat: { isOpen: true, activeSurfaceId: kind, surfaces: [{ id: kind, kind }] },
+    },
+  });
+  const read = (kind: "cad" | "files") =>
+    migratePersistedRightPanelState(saved(kind)).byThreadKey.chat?.cadSeen;
+  expect(read("cad")).toBe(true);
+  expect(read("files")).toBeUndefined();
 });
 
 it("O5 waits while the user types, until the text is gone", async () => {
   await using app = await openChat(threadWithHistory("thread-typing", 1));
   await composer.click();
   await userEvent.keyboard("Make it");
-  await app.uses(EDIT);
+  await app.edits();
   await app.goesOn();
   expect(app.isOpen()).toBe(false);
   await userEvent.keyboard(" 5 mm wider");
@@ -127,19 +155,19 @@ it("O5 waits while the user types, until they leave the message box", async () =
   await using app = await openChat(threadWithHistory("thread-leaves", 1));
   await composer.click();
   await userEvent.keyboard("Make it");
-  await app.uses(EDIT);
+  await app.edits();
   await app.goesOn();
   expect(app.isOpen()).toBe(false);
   await page.getByText("thread-leaves: question 0").first().click();
   await expect.element(panel).toBeVisible();
 });
 
-it("O10 O11 stays closed for tools that change no part, and for edits that failed", async () => {
-  await using app = await openChat(threadWithHistory("thread-reads", 1));
-  await app.uses("mcp__t3-code__cad_read");
-  await app.uses("mcp__t3-code__cad_check");
-  await app.uses("mcp__someone__cad_edit");
-  await app.uses(EDIT, { status: "failed" });
+it("O10 stays closed for the user's own work, and for what was taken back", async () => {
+  await using app = await openChat(threadWithHistory("thread-own", 1));
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 9) }));
+  await app.goesOn();
+  expect(app.isOpen()).toBe(false);
+  await app.edits({ isInDraft: false });
   await app.goesOn();
   expect(app.isOpen()).toBe(false);
 });
@@ -147,7 +175,7 @@ it("O10 O11 stays closed for tools that change no part, and for edits that faile
 it("O7 comes in front of another tab", async () => {
   await using app = await openChat(threadWithHistory("thread-files", 1));
   await act(() => app.panels.open(app.ref, "files"));
-  await app.uses(EDIT);
+  await app.edits();
   await expect.element(panel).toBeVisible();
   expect(app.kinds()).toEqual(["files", "cad"]);
 });
@@ -158,32 +186,26 @@ it("O6 O7 stays behind the tab that the user is in", async () => {
   const inFiles = () => document.querySelector<HTMLElement>("[data-preview-panel-mode] button");
   await expect.poll(inFiles).not.toBeNull();
   await act(() => inFiles()!.focus());
-  await app.uses(EDIT);
+  await app.edits();
   await expect.poll(app.kinds).toEqual(["files", "cad"]);
   expect(app.active()).toBe("files");
 });
 
 it("O8 does not cover the chat of a narrow window", async () => {
   await using app = await openChat(threadWithHistory("thread-narrow", 1), { width: 900 });
-  await app.uses(EDIT);
+  await app.edits();
   await app.goesOn();
   expect(app.isOpen()).toBe(false);
 });
 
-it("O3 O4 shows what the agent made while the user was away, in that chat alone", async () => {
-  const away = threadWithHistory("thread-away", 2);
-  await using app = await openChat({ ...away, items: [...away.items, toolItem(away, EDIT)] });
+it("O4 waits for the user to come back from the settings, in that chat alone", async () => {
+  await using app = await openChat(threadWithHistory("thread-away", 1));
+  await act(() => app.router.navigate({ to: "/settings/general" }));
+  await expect.poll(() => app.router.state.location.pathname).toBe("/settings/general");
+  await app.edits();
+  await expect.poll(app.isOpen).toBe(false);
+  await act(() => app.router.navigate({ to: `/${ENVIRONMENT_ID}/${app.ref.threadId}` }));
   await expect.element(panel).toBeVisible();
   const other = scopeThreadRef(ENVIRONMENT_ID, threadWithHistory("thread-other", 1).id);
-  const { byThreadKey } = useRightPanelStore.getState();
-  expect(byThreadKey[scopedThreadKey(other)]).toBeUndefined();
-  expect(app.active()).toBe("cad");
-});
-
-it("O3 shows nothing from before the user's last message", async () => {
-  const old = threadWithHistory("thread-old", 2);
-  const before = [...old.items.slice(0, 2), toolItem(old, EDIT, { run: 0 }), ...old.items.slice(2)];
-  await using app = await openChat({ ...old, items: before });
-  await app.goesOn();
-  expect(app.isOpen()).toBe(false);
+  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(other)]).toBeUndefined();
 });
