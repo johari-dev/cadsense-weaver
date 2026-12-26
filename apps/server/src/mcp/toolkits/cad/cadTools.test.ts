@@ -850,9 +850,13 @@ live("V18 saves nothing when getting ready takes too long, and a read says that 
     yield* call("cad_check");
     copies.beforeReads(Effect.sleep("20 seconds"));
     // The edit asks twice. The read asks after it, and answers while the edit still runs.
+    const isAsked = yield* Deferred.make<void>();
     let asked = 0;
     stands(
-      Effect.suspend(() => ((asked += 1) > 2 ? Effect.void : Effect.sleep("14 seconds"))).pipe(
+      Deferred.succeed(isAsked, undefined).pipe(
+        Effect.andThen(
+          Effect.suspend(() => ((asked += 1) > 2 ? Effect.void : Effect.sleep("14 seconds"))),
+        ),
         Effect.as(null),
       ),
     );
@@ -860,6 +864,7 @@ live("V18 saves nothing when getting ready takes too long, and a read says that 
     const editing = yield* Effect.forkChild(
       refusal("cad_edit", { revision: first.revision, edits }),
     );
+    yield* Deferred.await(isAsked);
     const reading = yield* Effect.forkChild(call("cad_read"));
     const [why, took] = yield* timed(Fiber.join(editing));
     // The test kit looks at both drafts once more after a call.
