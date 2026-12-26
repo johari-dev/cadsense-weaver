@@ -13,14 +13,20 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useEnvironmentQuery, useEnvironmentQueryData } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { cn } from "../../lib/utils";
 import { cadEnvironment } from "./cadEnvironment";
+import { cadFailureText } from "./cadErrorText";
+import { RetryButton } from "./CadNotes";
 import { isOfOtherPart, isSamePart, locksDraft } from "./cadStage";
 import type { OpenEdits } from "./openEdits";
 import { type CadEditCard, cadPanelSlots } from "./slots";
+import { CAD_SURFACE_CLASS } from "./surface";
 
 export type Studio = Omit<CadPartStudioRef, "microversionId">;
 type OpenCopy = NonNullable<CadLocalCopyStatus["copy"]>;
@@ -127,11 +133,25 @@ export function PartSizes(props: {
   const { copy, batch, openEdits } = props;
   const { environmentId, threadId } = props.threadRef;
   const target = { environmentId, input: { threadId } };
-  const draft = useEnvironmentQuery(cadEnvironment.draft(target)).data;
+  const messages = useMessages();
+  const draftQuery = useEnvironmentQuery(cadEnvironment.draft(target));
+  const draft = draftQuery.data;
   const history = useEnvironmentQueryData(cadEnvironment.history(target));
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
   });
+  if (draftQuery.error !== null)
+    return props.card.host === null
+      ? null
+      : createPortal(
+          <div className={cn(CAD_SURFACE_CLASS, "flex w-74 max-w-full items-center gap-3 p-3")}>
+            <p role="alert" className="min-w-0 flex-1 text-destructive-foreground wrap-anywhere">
+              {cadFailureText(draftQuery.failure, messages)}
+            </p>
+            <RetryButton onClick={draftQuery.refresh} />
+          </div>,
+          props.card.host,
+        );
   // The one before it can still be here for a moment, and its sizes are not of this part.
   if (draft?.manifest == null || !isSamePart(draft.manifest.source, props.studio)) return null;
   const own = batch !== null && !isOfOtherPart(batch, copy) ? batch : null;

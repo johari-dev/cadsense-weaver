@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  CAD_WS_METHODS,
   type CadApplyInput,
   type CadAssembly,
   type CadDrive,
@@ -30,6 +31,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -64,6 +66,7 @@ import {
   noteUserMessage,
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
+import { answerRpc } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render, stubGlobal } from "../../../test/render";
 import {
@@ -1216,8 +1219,27 @@ it("E2 E9 reads nothing and locks the sizes while a send is under way", async ()
   const { microversionId } = draft.manifest!.source;
   const state = { _tag: "merged", mergedInto: null, microversionId, unchecked: false } as const;
   await act(() => app.cad.set({ batch: { ...batch, state } }));
+  // Not before the part has what was merged.
   await act(() => app.cad.set({ draft: partOf("4", 433, []) }));
-  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(BOLT_LINK, 433)]));
+  await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+  const synced = (revision: number) => {
+    const now = partOf("4", revision, []);
+    const after = { ...now.manifest!.source, microversionId: OnshapeMicroversionId.make(id("8")) };
+    return { ...now, manifest: { ...now.manifest!, source: after } };
+  };
+  await act(() => app.cad.set({ draft: synced(434) }));
+  await vi.waitFor(() => expect(imports(app)).toEqual([readOver(BOLT_LINK, 434)]));
+
+  // The same once a merge that broke something is cleared away, and not while its branch is there.
+  const broken = { ...state, _tag: "merged-broken", problems: [] } as const;
+  await app.click(null);
+  await act(() => app.cad.set({ batch: { ...batch, state: broken }, draft: synced(435) }));
+  await app.click("arm b1");
+  await expect.element(page.getByText("4 × Bolt").or(button("Bolt <1>. In Arm."))).toBeVisible();
+  const cleared = { ...batch, state: broken, branchWorkspaceId: null };
+  await act(() => app.cad.set({ batch: cleared, draft: synced(436) }));
+  await vi.waitFor(() => expect(imports(app).at(-1)).toEqual(readOver(BOLT_LINK, 436)));
+  expect(imports(app)).toHaveLength(2);
 });
 
 it("E5 says why the sizes could not be read, and reads them again on a click", async () => {
@@ -1319,24 +1341,70 @@ it("E7 undo and Escape go to what is on screen, the sizes or the placed parts", 
   expect(app.cad.draft()?.revision).toBe(483);
 });
 
-it("E8 asks before it merges without a size that was still being typed", async () => {
+it.each([
+  { says: "Send and merge", asks: { reason: "others-changed", names: ["Their fillet"] } as const },
+  { says: "Merge 3 changes", asks: undefined },
+])("E8 $says asks about a size that was still being typed", async ({ says, asks }) => {
   const draft = partOf("4", 491);
   const { source } = draft.manifest!;
   const batch = batchOf(
     { _tag: "ready-to-merge", problems: [] },
     {
       plan: { source, draftRevision: 491, operations: CHANGES },
-      asks: { reason: "others-changed", names: ["Their fillet"] },
+      ...(asks && { asks }),
     },
   );
   await using app = await openRobot({ ...withNew([]), draft, batch });
   await app.click("arm p1");
   await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  // The newer draft is on its way when the click comes.
+  const arrives = Promise.withResolvers<void>();
+  app.cad.holdDrafts(arrives.promise);
   await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.06 in");
-  await button("Send and merge").click();
+  await button(says).click();
   await expect.element(dialog).toBeVisible();
   expect(app.cad.draft()?.revision).toBe(492);
+  arrives.resolve();
+  await expect.element(dialog.getByText(/newer/i).first()).toBeVisible();
   expect(sent(app, "merge")).toEqual([]);
+});
+
+it("E9 keeps the sizes locked while a merge is asked for, whichever view is open", async () => {
+  const draft = partOf("4", 495);
+  const { source } = draft.manifest!;
+  const batch = batchOf(
+    { _tag: "ready-to-merge", problems: [] },
+    { plan: { source, draftRevision: 495, operations: CHANGES } },
+  );
+  await using app = await openRobot({ ...withNew([]), draft, batch });
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  const radius = page.getByRole("textbox", { name: /^Bore lead-in/ });
+  await expect.element(radius).toBeVisible();
+  app.cad.loseAnswers(true);
+  await button("Merge 3 changes").click();
+  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  await expect.element(radius).not.toBeInTheDocument();
+  // The batch does not say so yet.
+  await act(() => app.cad.set({ batch }));
+  await button("Back to Bracket").click();
+  await button(/^6 features/).click();
+  await button(/^Bore lead-in/).click();
+  await expect.element(page.getByText("0.020 in").first()).toBeVisible();
+  await expect.element(radius).not.toBeInTheDocument();
+});
+
+it("E5 says when the draft of a part cannot be read, and reads it on a click", async () => {
+  await using app = await openRobot(withNew([]));
+  await app.click("arm p1");
+  await vi.waitFor(() => expect(imports(app)).toHaveLength(1));
+  {
+    using _broken = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.die(new Error("disk")));
+    await act(() => app.cad.set({ draft: partOf("4", 498, []) }));
+    await expect.element(page.getByRole("alert")).toMatchTextContent(/Something went wrong/);
+  }
+  await button("Try again").click();
+  await expect.element(sizesCard).toBeVisible();
 });
 
 it("E1 changes a value that other parts use too, and says so", async () => {

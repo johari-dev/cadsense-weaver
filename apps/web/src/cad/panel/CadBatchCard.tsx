@@ -1198,15 +1198,15 @@ function MergeButton(
             setAsked(batch);
             setOpen(true);
           };
-          if (!isAnswered) return ask();
-          if (draft === null || props.openEdits === undefined) return void actions.merge(batch);
+          const goOn = () => (isAnswered ? void actions.merge(batch) : ask());
+          if (draft === null || props.openEdits === undefined) return goOn();
           // A size can still be on its way from the field that this click has left. It is not in what was checked, so
           // the user hears of it before the merge.
           void props.openEdits
             .settle(draft.revision, event.currentTarget.ownerDocument)
             .then((revision) => {
               if (revision === null) return;
-              if (revision === draft.revision) void actions.merge(batch);
+              if (revision === draft.revision) goOn();
               else ask();
             });
         }}
@@ -1214,9 +1214,7 @@ function MergeButton(
         <GitMergeIcon aria-hidden />
         {isAnotherShape ? gt`Merge anyway` : label}
       </Button>
-      {isAnswered && props.openEdits?.isStopped ? (
-        <OpenEditNote className="text-warning-foreground" />
-      ) : null}
+      {props.openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
       <CadConfirm
         open={open}
         onOpenChange={setOpen}

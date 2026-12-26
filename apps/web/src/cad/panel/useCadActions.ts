@@ -12,13 +12,23 @@ import {
   CadRequestError,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState } from "react";
+import { create } from "zustand";
 
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "./cadEnvironment";
+
+/** By thread, how many requests to merge are on their way. Outlives the view that sent them, which can close meanwhile. */
+const useMergesUnderWay = create<Readonly<Record<string, number>>>(() => ({}));
+/** The draft must not change under a merge, whose state comes from the server only later. */
+export const useIsMerging = (threadRef: ScopedThreadRef) => {
+  const key = scopedThreadKey(threadRef);
+  return useMergesUnderWay((now) => (now[key] ?? 0) > 0);
+};
 
 export type CadAction =
   | "import"
@@ -102,6 +112,13 @@ export function useCadActions(
     },
   });
 
+  const whileMerging = <Result>(request: Promise<Result>) => {
+    const key = scopedThreadKey(threadRef);
+    const count = (by: number) =>
+      useMergesUnderWay.setState((now) => ({ [key]: (now[key] ?? 0) + by }));
+    count(1);
+    return request.finally(() => count(-1));
+  };
   const run = async <Result extends AtomCommandResult<unknown, unknown>>(
     action: CadAction,
     call: Promise<Result>,
@@ -224,7 +241,10 @@ export function useCadActions(
     merge: ({ batchId, checkedBranch }: CadBatch) =>
       checkedBranch === null
         ? undefined
-        : run("merge", merge({ environmentId, input: { threadId, batchId, checkedBranch } })),
+        : run(
+            "merge",
+            whileMerging(merge({ environmentId, input: { threadId, batchId, checkedBranch } })),
+          ),
     /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>
       run("check", checkMerge({ environmentId, input: { threadId, batchId } })),

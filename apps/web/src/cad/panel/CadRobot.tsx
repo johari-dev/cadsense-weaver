@@ -48,7 +48,7 @@ import { MoveArrows, MoveRow } from "./CadMovePart";
 import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
-import { hasBranches, isOfOtherPart, mayHaveLanded } from "./cadStage";
+import { hasBranches, isFromSameBase, isOfOtherPart, mayHaveLanded } from "./cadStage";
 import { useMovePart } from "./movePart";
 import { isOpenHere, linkOf, PartSizes, useLoadPicked } from "./CadPartInRobot";
 import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
@@ -67,7 +67,7 @@ import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import { type CadActions, useCadActions } from "./useCadActions";
+import { type CadActions, useCadActions, useIsMerging } from "./useCadActions";
 
 const SHOWN = { _tag: "assembly" } as const;
 const NO_ROBOT = "none";
@@ -207,7 +207,7 @@ function OpenedRobot(props: {
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
   const [clicks, setClicks] = useState(0);
-  const [isMerging, setMerging] = useState(false);
+  const isMerging = useIsMerging(props.threadRef);
   /** Else parts on screen can turn out to have another size, so nothing may go by them. */
   const isConfirmed = status.robot?.isUnconfirmed !== true;
   const [wantsToMeasure, setMeasuring] = useState(false);
@@ -402,9 +402,17 @@ function OpenedRobot(props: {
   const holdsOpenPart =
     copy !== null &&
     (copy.onshape === null || copy.operationCount > 0 || copy.workingFilesProblem !== null);
+  /** Something of the last send is still to be done, or to be decided, with the part it is of. */
   const isSending =
     batch !== null &&
-    (Boolean(batch.finishing) || !["merged", "discarded"].includes(batch.state._tag));
+    batch.state._tag !== "discarded" &&
+    (isMerging ||
+      Boolean(batch.finishing) ||
+      !(
+        batch.state._tag === "merged" ||
+        (batch.state._tag === "merged-broken" && !hasBranches(batch))
+      ) ||
+      (copy?.onshape != null && isFromSameBase(batch, copy.onshape.source)));
   const canLoad =
     session?._tag === "signed-in" &&
     !holdsOpenPart &&
@@ -799,7 +807,6 @@ function OpenedRobot(props: {
             needsLink={needsLink}
             link={props.link}
             openEdits={props.openEdits}
-            onMerging={setMerging}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
           <div ref={setSizesHost} data-part-sizes className="contents" />

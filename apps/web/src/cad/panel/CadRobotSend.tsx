@@ -10,7 +10,7 @@ import {
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { FileDiffIcon } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { InModelHeader } from "../CadToolRail";
@@ -82,7 +82,6 @@ export function RobotSend(props: {
   readonly needsLink: boolean;
   readonly link: LinkQuestion;
   readonly openEdits: OpenEdits;
-  readonly onMerging: (isMerging: boolean) => void;
 }) {
   const { threadRef, assembly, copy, batchQuery, newParts, needsLink, link, openEdits } = props;
   const { placing } = newParts;
@@ -100,13 +99,6 @@ export function RobotSend(props: {
     `${user}:${latest?.batchId}:${latest?.state._tag}`,
     latest && hasBranches(latest) ? `${user}:${latest.batchId}` : undefined,
   );
-  const { onMerging } = props;
-  const isMerging = actions.pending === "merge";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the open part's sizes are beside this and must not change under a merge, whose state comes from the server only later
-  useEffect(() => {
-    onMerging(isMerging);
-    return () => onMerging(false);
-  }, [isMerging, onMerging]);
   const draftQuery = useEnvironmentQuery(
     cadEnvironment.draft({ environmentId, input: { threadId } }),
   );
