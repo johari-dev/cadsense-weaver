@@ -1352,13 +1352,18 @@ live("A14 B2 stays short for a large robot, and no name can pass for a line of i
   }),
 );
 
-live("A13 H1 does not list every part when nothing is fixed, and says what it does not know", () =>
+live("A13 says once that nothing is fixed, and does not list every part for it", () =>
   Effect.gen(function* () {
     const free = matesWith([mateOf("Pivot", "revolute", ["arm p1", "frame"])]);
-    const open = yield* connect({ status, pieces: held, mates: free });
-    expect((yield* open.mates()).structuredContent.summary).toContain(
+    const { mates } = yield* connect({ status, pieces: held, mates: free });
+    expect((yield* mates()).structuredContent.summary).toContain(
       "Nothing is fixed in place or held to the assembly's origin, so all of it can be dragged.",
     );
+  }),
+);
+
+live("H1 says what it does not know instead of that there is none", () =>
+  Effect.gen(function* () {
     const unsaid = matesWith([], { notKnown: { owners: [[]], fixed: [] } });
     const { mates } = yield* connect({ status, pieces: held, mates: unsaid });
     const { summary, notes } = (yield* mates()).structuredContent;
