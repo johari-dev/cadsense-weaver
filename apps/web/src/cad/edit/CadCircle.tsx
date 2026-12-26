@@ -181,7 +181,7 @@ function RequestCard(props: {
   return (
     <form
       aria-label={gt`Ask about the circled area`}
-      className="pointer-events-auto absolute top-12 right-2.5 z-30 flex w-66 max-w-[calc(100%-1.25rem)] flex-col gap-1.5 rounded-xl border bg-card p-2 shadow-xl"
+      className="pointer-events-auto absolute top-12 right-2.5 z-30 flex w-66 max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] flex-col gap-1.5 rounded-xl border bg-card p-2 shadow-xl"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.stopPropagation();

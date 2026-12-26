@@ -220,13 +220,21 @@ export function CadShapeRow(props: {
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
+  // Warnings, forms and comparisons need their own space below the model.
+  const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
 
   return (
     <div
       ref={root}
       data-cad-in-use={(lookingAt === null ? undefined : "picked") satisfies InUse}
       // Never more than this of the panel, however much a milestone has to tell.
-      className="flex max-h-3/5 shrink-0 gap-1 border-t p-2"
+      data-floating-shapes={floats || undefined}
+      className={cn(
+        "flex shrink-0 gap-1",
+        floats
+          ? "z-20 -mt-(--cad-row) mb-2 h-[calc(var(--cad-row)-0.5rem)] w-fit max-w-[calc(100%-1rem)] self-center rounded-xl border bg-card/95 p-1 shadow-lg"
+          : "max-h-3/5 border-t p-2",
+      )}
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >

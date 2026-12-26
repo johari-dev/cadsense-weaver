@@ -57,7 +57,7 @@ export function HeaderButton(props: {
   );
 }
 
-/** The canvas fits below the header and beside the rail. Its overlays share those same coordinates. */
+/** The canvas and projected marks fill the frame. Only the controls and the initial fit use its padding. */
 export function CadModelArea({
   children,
   back,
@@ -90,8 +90,11 @@ export function CadModelArea({
         />
         <div ref={setEnd} className="flex items-center gap-1" />
       </div>
-      <div className="min-h-0 flex-1 pl-(--cad-rail)">
-        <div className="@container relative h-full">
+      <div
+        data-cad-frame
+        className="@container relative min-h-0 flex-1 pb-(--cad-row) pl-(--cad-rail)"
+      >
+        <div className="absolute inset-0">
           <Header value={{ start, source, end }}>{children}</Header>
         </div>
       </div>
@@ -103,13 +106,13 @@ export function CadModelArea({
 export function CadToolRail({ children }: { readonly children: ReactNode }) {
   const gt = useGT();
   return (
-    <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-2.5 pointer-coarse:left-1.5 -ml-(--cad-rail) z-10 flex flex-col justify-center">
+    <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-2.5 pointer-coarse:left-1.5 mb-(--cad-row) z-10 flex flex-col justify-center">
       <div
         role="toolbar"
         aria-label={gt`Model tools`}
         aria-orientation="vertical"
         onKeyDownCapture={moveAlong}
-        className="pointer-events-auto flex min-h-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border bg-card/92 p-1 shadow-xl [scrollbar-width:none] pointer-coarse:p-0.5 pointer-coarse:[&_button]:size-11"
+        className="pointer-events-auto flex min-h-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border bg-card/95 p-1 shadow-lg [scrollbar-width:none] pointer-coarse:p-0.5 pointer-coarse:[&_button]:size-11"
       >
         {children}
       </div>

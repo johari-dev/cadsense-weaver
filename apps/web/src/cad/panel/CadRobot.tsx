@@ -544,7 +544,7 @@ function OpenedRobot(props: {
       {move !== null && viewer !== null && !measuring ? (
         <MoveArrows key={move.id} viewer={viewer} move={move} />
       ) : null}
-      <div className="absolute inset-x-2.5 top-2.5 bottom-2.5 flex items-start justify-between gap-1.5 @max-2xl:flex-col-reverse @max-2xl:justify-end">
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) top-2.5 bottom-2.5 flex items-start justify-between gap-1.5 @max-2xl:flex-col-reverse @max-2xl:justify-end">
         {isListOpen ? (
           <CadPartsList
             className={PARTS_VISIBILITY}
@@ -617,7 +617,7 @@ function OpenedRobot(props: {
           />
         </div>
       </div>
-      <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
+      <div className="absolute inset-x-2.5 ml-(--cad-rail) bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
       </div>
       {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (

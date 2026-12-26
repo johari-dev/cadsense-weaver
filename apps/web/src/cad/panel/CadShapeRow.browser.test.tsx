@@ -286,6 +286,10 @@ it.each([
     await expect
       .element(label.getByRole("img", { name: "Local only. Not checked by Onshape" }))
       .toBeVisible();
+    const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
+    expect(row.element().getBoundingClientRect().bottom).toBeLessThan(
+      canvas.getBoundingClientRect().bottom,
+    );
     const features = button("5 features");
     const changes = button("3 changes");
     await expect.element(features).toHaveTextContent("5");
