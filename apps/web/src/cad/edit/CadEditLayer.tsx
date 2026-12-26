@@ -20,9 +20,7 @@ import {
   SquareRoundCornerIcon,
   ArrowUpFromLineIcon,
   type LucideIcon,
-  Redo2Icon,
   TriangleAlertIcon,
-  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -38,10 +36,9 @@ import {
   AlertDialogTitle,
 } from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
-import { Kbd } from "~/components/ui/kbd";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 
 import {
   type CadEditPick,
@@ -53,7 +50,9 @@ import {
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
+import { CadStepButton } from "../CadStepButton";
 import { CadToolRail, ToolDivider } from "../CadToolRail";
+import { type PanelStep, usePanelKeys } from "../panelKeys";
 import { CadCircle } from "./CadCircle";
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
@@ -729,56 +728,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const undo = () => goTo(([latest]) => latest?.undoTo ?? null);
   const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent, inside: boolean) => {
-    if (inside && event.key === "Escape" && (tool !== null || circling !== null)) {
-      event.preventDefault();
+  usePanelKeys({
+    undo: () => {
+      if (!readOnly) undo();
+    },
+    redo: () => {
+      if (!readOnly) redo();
+    },
+    escape: () => {
+      if (tool === null && circling === null) return props.onEscape?.() ?? false;
       closeTool();
       setCircling(null);
-      return;
-    }
-    if (inside && event.key === "Escape") {
-      // Otherwise the same key would stop the agent too.
-      if (props.onEscape?.()) event.preventDefault();
-      return;
-    }
-    const mac = isMacPlatform(navigator.platform);
-    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    const key = event.key.toLowerCase();
-    const isRedo = (key === "z" && event.shiftKey) || (key === "y" && !mac && !event.shiftKey);
-    if (!inside || readOnly || !mod || event.altKey || (key !== "z" && !isRedo)) return;
-    event.preventDefault();
-    if (isRedo) redo();
-    else undo();
+      return true;
+    },
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the undo keys, which land outside this layer after a click on the model
-  useEffect(() => {
-    const element = root.current;
-    const page = element?.ownerDocument;
-    if (!element || !page) return;
-    // The whole panel, because the model is drawn beside this layer and not inside it.
-    const holds = (target: EventTarget | null) =>
-      element.closest("section")?.contains(target as Node | null) ?? false;
-    let clickedInside = false;
-    const press = (event: PointerEvent) => {
-      clickedInside = holds(event.target);
-    };
-    const keyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
-      // A size field whose text is already saved has nothing of its own to undo.
-      const types = target.closest(
-        "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])",
-      );
-      if (event.defaultPrevented || types !== null) return;
-      // A click on the model leaves the focus on whatever holds the panel, or on nothing.
-      onKeyDown(event, holds(target) || (clickedInside && target.contains(element)));
-    };
-    page.addEventListener("pointerdown", press, true);
-    page.addEventListener("keydown", keyDown);
-    return () => {
-      page.removeEventListener("pointerdown", press, true);
-      page.removeEventListener("keydown", keyDown);
-    };
-  }, []);
 
   const renderSize = (feature: OnshapeFeature, size: FeatureSize) => {
     const before = findIn(draft.baseFeatures, feature.featureId);
@@ -1296,22 +1259,17 @@ function PickedFace(props: {
   );
 }
 
-type StepKind = "undo" | "redo";
-
-/** Stays in place and focusable while its step loads and when there is none, so Enter can be repeated. */
 function StepButton(props: {
-  readonly kind: StepKind;
+  readonly kind: PanelStep;
   /** Null when there is nothing to go to. */
   readonly step: Promise<DraftStep | null> | null;
   readonly disabled: boolean;
   readonly onClick: () => void;
 }) {
-  const { kind, step, disabled } = props;
-  const mac = isMacPlatform(navigator.platform);
-  const action = kind === "undo" ? <T>Undo</T> : <T>Redo</T>;
+  const { kind, step } = props;
   const label = (
     <>
-      {action}
+      {kind === "undo" ? <T>Undo</T> : <T>Redo</T>}
       {step === null ? null : (
         <Suspense>
           <CadStepName fallback={null} prefix=": " step={step} />
@@ -1319,31 +1277,8 @@ function StepButton(props: {
       )}
     </>
   );
-  const Icon = kind === "undo" ? Undo2Icon : Redo2Icon;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-disabled={disabled}
-            onClick={() => {
-              if (!disabled) props.onClick();
-            }}
-            size="icon-xs"
-            variant="ghost"
-          />
-        }
-      >
-        <Icon />
-        <span className="sr-only">{label}</span>
-      </TooltipTrigger>
-      <TooltipPopup side="right">
-        <span className="flex items-center gap-1.5">
-          {label}
-          <Kbd>{kind === "undo" ? (mac ? "⌘Z" : "Ctrl Z") : mac ? "⇧⌘Z" : "Ctrl Shift Z"}</Kbd>
-        </span>
-      </TooltipPopup>
-    </Tooltip>
+    <CadStepButton disabled={props.disabled} label={label} onClick={props.onClick} step={kind} />
   );
 }
 

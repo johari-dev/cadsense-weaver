@@ -1,10 +1,11 @@
 import type { CadAssembly, CadAssemblyPiece, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { EyeIcon, LaptopIcon, MessageSquareIcon, Redo2Icon, Undo2Icon } from "lucide-react";
+import { EyeIcon, LaptopIcon, MessageSquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
+import { CadStepButton } from "../CadStepButton";
 import { ToolDivider } from "../CadToolRail";
 import { IconButton } from "../edit/CadFeatureCard";
 import { newPartContextRecord } from "../edit/cadSelection";
@@ -148,16 +149,14 @@ export function NewPartsHistory({ newParts }: { readonly newParts: NewParts }) {
   return (
     <>
       <ToolDivider />
-      <IconButton
-        side="right"
-        icon={Undo2Icon}
+      <CadStepButton
+        step="undo"
         label={gt`Undo placing`}
         disabled={!canUndo}
         onClick={() => void newParts.step("undo")}
       />
-      <IconButton
-        side="right"
-        icon={Redo2Icon}
+      <CadStepButton
+        step="redo"
         label={gt`Redo placing`}
         disabled={!canRedo}
         onClick={() => void newParts.step("redo")}

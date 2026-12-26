@@ -140,9 +140,12 @@ export function useNewParts(threadRef: ScopedThreadRef, assembly: CadAssembly) {
         const edits = [{ _tag: "move", placedId, place } as const];
         return update({ environmentId, input: { threadId, on, revision, edits } });
       }),
+    /** On what the edits before it left, which the buttons may not know yet. Nothing if nothing is left. */
     step: (which: "undo" | "redo") =>
-      run(({ on, revision }) =>
-        step({ environmentId, input: { threadId, on, revision, step: which } }),
+      run(({ on, revision, canUndo, canRedo }) =>
+        (which === "undo" ? canUndo : canRedo)
+          ? step({ environmentId, input: { threadId, on, revision, step: which } })
+          : null,
       ),
   };
 }

@@ -19,7 +19,7 @@ import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -42,6 +42,7 @@ import type {
 } from "./cadEditing";
 import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
 import { CadModelArea } from "../CadToolRail";
+import { PanelKeysContext, usePanelKeysIn } from "../panelKeys";
 import { CadChangeList } from "../panel/CadChangeList";
 import { draftOperations, setSize } from "./cadFeatures";
 import { newExtrude } from "./newFeatures";
@@ -372,9 +373,11 @@ function Panel(props: {
   const state = useSyncExternalStore(server.subscribe, () => server.state);
   const [chat, setChat] = useState("");
   const [isNow, setNow] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const keys = usePanelKeysIn(section);
   return (
-    <>
-      <section aria-label="CAD" className="relative h-125 w-190">
+    <PanelKeysContext value={keys}>
+      <section aria-label="CAD" className="relative h-125 w-190" ref={section}>
         <CadModelArea>
           <button type="button" className="absolute inset-0">
             Model
@@ -415,7 +418,7 @@ function Panel(props: {
         </button>
       ) : null}
       <textarea aria-label="Chat" onChange={(event) => setChat(event.target.value)} value={chat} />
-    </>
+    </PanelKeysContext>
   );
 }
 

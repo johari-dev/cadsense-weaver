@@ -25,7 +25,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { create } from "zustand";
 
@@ -64,6 +64,7 @@ import {
   CadViewerError,
   type Vec3,
 } from "../viewer/cadViewerTypes";
+import { isStepForPanel } from "../panelKeys";
 import { __forgetKeptViews } from "./robotOrPart";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
@@ -1309,6 +1310,78 @@ it("N4 N11 drags a picked part along an arrow, and types the exact number", asyn
   expect(placeOf(app, "placed-2")).toEqual([1_200, 0, 0]);
   await button("Undo placing").click();
   await vi.waitFor(() => expect(placeOf(app, "placed-1")?.[0]).toBe(1_100));
+});
+
+it("undoes a drag by key at once, one drag at a time, and redoes it", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  // What the thread list asks before it takes the key for itself.
+  const isOurs: Array<boolean> = [];
+  const ask = (event: KeyboardEvent) => {
+    if (event.key.toLowerCase() === "z" || event.key === "y") isOurs.push(isStepForPanel(event));
+  };
+  window.addEventListener("keydown", ask, true);
+  onTestFinished(() => window.removeEventListener("keydown", ask, true));
+  const failure = page.getByText("The new parts changed a moment ago. Look at them and try again.");
+  const isAt = (z: number) =>
+    vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, z]));
+  await app.click("placed-1");
+  const up = slider("Up").element();
+  await drag(up, { x: 0, y: -60 }, undefined, { steps: 20 });
+  await isAt(60);
+  // Before the server has answered, so that the buttons know nothing of the second move yet.
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerPlacing(answer.promise);
+  await drag(up, { x: 0, y: -60 }, undefined, { steps: 20 });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  answer.resolve();
+  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(2));
+  await isAt(60);
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await isAt(0);
+  // There is nothing left, which is no failure, and no reason for anybody else to take the key.
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await expect.element(button("Undo placing")).toBeDisabled();
+  await isAt(0);
+  await expect.element(failure).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}y{/Control}");
+  await isAt(60);
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await isAt(120);
+  expect(isOurs).toEqual([true, true, true, true, true]);
+  expect(app.cad.placingEdits()).toBe(2);
+});
+
+it("cancels a drag that still runs by the undo key, and leaves what was before it", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  const up = slider("Up").element();
+  await drag(up, { x: 0, y: -60 });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
+  await drag(up, { x: 0, y: -60 }, async () => {
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]);
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  });
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  expect(app.cad.placingEdits()).toBe(1);
+});
+
+it("leaves the undo key to a number while it is typed, and to the chat", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const chat = document.body.appendChild(document.createElement("textarea"));
+  onTestFinished(() => chat.remove());
+  await app.click("placed-1");
+  await moved("Up").fill("40");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 40]));
+  await userEvent.keyboard("5{Control>}z{/Control}");
+  chat.focus();
+  await userEvent.keyboard("a{Control>}z{/Control}");
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 40]);
+  // Saved, the number has nothing of its own to undo.
+  await moved("Up").click();
+  await userEvent.keyboard("{Escape}{Control>}z{/Control}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
 });
 
 it("turns about the middle of the part, and with the keyboard moves by a millimeter", async () => {
