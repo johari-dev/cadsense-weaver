@@ -18,7 +18,7 @@ import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -1026,6 +1026,33 @@ it.each([
     expect(app.cad.milestonesBuilding).toEqual(["milestone-2"]);
   },
 );
+
+it("H1 a real press is held wherever the mouse goes, and ends where it is let go", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+    cdp().send("Input.dispatchMouseEvent", {
+      type,
+      x: frame.left + x,
+      y: frame.top + y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  const { x, y } = hold.element().getBoundingClientRect();
+  await mouse("mousePressed", x + 20, y + 10);
+  await expect.poll(app.model, SLOW).toBe("local");
+  await mouse("mouseMoved", 200, 100);
+  await mouse("mouseMoved", 10, 10);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await expect.element(hold).toHaveAttribute("aria-pressed", "true");
+  expect(app.model()).toBe("local");
+  await mouse("mouseReleased", 10, 10);
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(hold).toHaveAttribute("aria-pressed", "false");
+});
 
 it("H1 H2 B lets go with the window, and is a letter wherever somebody types", async () => {
   await using app = await openPanel(compared);
