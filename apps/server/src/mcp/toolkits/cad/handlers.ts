@@ -1,5 +1,7 @@
 import {
   type CadDraft,
+  type CadLocalError,
+  CadRequestError,
   type CadOperation,
   type CadVariableChange,
   OnshapeFeature,
@@ -11,6 +13,7 @@ import * as Schema from "effect/Schema";
 
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
+import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -21,6 +24,7 @@ import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { rebuildLines } from "./rebuilt.ts";
+import { sentLines } from "./sent.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -51,6 +55,33 @@ const boundedProblems = (problems: ReadonlyArray<CadProblem>) =>
     feature: clip(item.feature),
     problem: clip(item.problem),
   }));
+
+/** Longer than any name, short enough to not repeat a whole task. */
+const MAX_QUOTED = 200;
+const quoted = (text: string) => {
+  const line = text.trim().replaceAll(/\s+/g, " ");
+  return `"${line.length > MAX_QUOTED ? `${line.slice(0, MAX_QUOTED)}…` : line}"`;
+};
+
+/** Why the draft is not as the agent left it, when the user went back and that made this very revision. */
+const goingBack = Effect.fnUntraced(function* (revision?: number) {
+  const mirror = yield* CadMirror.CadMirror;
+  const to = yield* mirror.wentBackTo({ threadId: yield* threadId });
+  if (to === null || to.revision !== (revision ?? to.revision)) return null;
+  const where =
+    to._tag === "milestone"
+      ? `to the milestone ${quoted(milestoneName(to.milestone))}`
+      : `to the model from before ${to.text === null ? "an earlier message" : `the message ${quoted(to.text)}`}`;
+  return `The user went back ${where}. What the draft was until then is saved as the milestone ${quoted(milestoneName(to.present))}. Go on from the draft as it is now, and do not redo what is gone unless the user asks for it.`;
+});
+
+/** An error of a tool that got a revision, which says so if that is old because the user went back. */
+const refusal = Effect.fnUntraced(function* (error: CadLocalError) {
+  const failure = toFailure(error);
+  if (error._tag !== "CadRequestError" || error.reason !== "draft-changed") return yield* failure;
+  const why = yield* goingBack();
+  return yield* why === null ? failure : invalid(`${failure.message} ${why}`);
+});
 
 const nameOf = ({ name, featureId }: OnshapeFeature) => `"${name}" (${featureId})`;
 
@@ -212,11 +243,16 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const { revision, workingFeatures, manifest, workingFilesProblem } = draft;
       if (featureId !== undefined) {
         const feature = workingFeatures.find((candidate) => candidate.featureId === featureId);
-        if (feature === undefined) return yield* invalid(`The draft has no feature ${featureId}.`);
+        const why = yield* goingBack(revision);
+        if (feature === undefined)
+          return yield* invalid(
+            [`The draft has no feature ${featureId}.`, why].filter((one) => one !== null).join(" "),
+          );
         return {
           revision,
           ...featurePage(feature, cursor),
           usedBy: bounded(usersOf(workingFeatures, feature).map(nameOf)),
+          ...(why === null ? {} : { warning: why }),
         };
       }
 
@@ -244,6 +280,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       });
       const variables = variableLines(draft, wanted, MAX_LINES);
       const end = cursor + FEATURES_PER_PAGE;
+      const warnings = [workingFilesProblem, yield* goingBack(revision)].filter(
+        (one) => one !== null,
+      );
       const failed = workingFeatures.filter(
         (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
       );
@@ -259,7 +298,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           : {}),
         failedInOnshape: bounded(failed.map(nameOf)),
         nextCursor: end < lines.length ? end : null,
-        ...(workingFilesProblem === null ? {} : { warning: workingFilesProblem }),
+        ...(warnings.length === 0 ? {} : { warning: warnings.join(" ") }),
       };
     }),
   ),
@@ -267,6 +306,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
       const draft = yield* readDraft;
+      // Before its edits are looked at, which may name features that are gone since.
+      if (draft.revision !== revision)
+        return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
       const operations = yield* operationsFor(draft, edits);
       const variableChanges = yield* valuesFor(draft, edits);
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
@@ -291,7 +333,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           },
           "agent",
         )
-        .pipe(Effect.mapError(toFailure));
+        .pipe(Effect.catch(refusal));
       // The edit is saved, so nothing after this may look like a failed edit.
       const after = yield* readDraft.pipe(Effect.orElseSucceed(() => null));
       if (after?.revision !== saved.revision)
@@ -313,6 +355,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
     Effect.gen(function* () {
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
+      const sent = yield* sentLines(yield* threadId, draft);
       const rebuilt = yield* rebuildLines(yield* threadId, draft);
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       // The rebuild is done by now, or took too long, which the lines above say.
@@ -324,6 +367,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         );
       const { parts, lost } = partLines(draft, bodies);
       return {
+        ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,
         changes: bounded([...lookLines(draft), ...changeLines(draft)]),
         problems: boundedProblems(problems),
@@ -359,7 +403,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const { workingFilesProblem } = yield* readDraft;
       const { featureCount } = yield* mirror
         .saveMilestone({ threadId: yield* threadId, revision, name }, "agent")
-        .pipe(Effect.mapError(toFailure));
+        .pipe(Effect.catch(refusal));
       return {
         saved: name,
         features: featureCount,

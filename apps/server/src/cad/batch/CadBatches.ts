@@ -15,6 +15,7 @@ import {
   CadPartLook,
   CadPlaceablePart,
   CadPlacedCheck,
+  CadShapeCheck,
   CadPlacedId,
   CadPlacedPart,
   type CadSetTargetInput,
@@ -69,12 +70,14 @@ import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import { bodyFor, isAround } from "../models/partLooks.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { mayUse, readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
+import { isAsAnswered } from "./sameFeatureJson.ts";
 import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
 import {
   changesBetween,
@@ -303,6 +306,7 @@ const SavedBatch = Schema.Struct({
       assemblies: Schema.optionalKey(CadAssemblyCheck),
       alsoChanges: Schema.optionalKey(CadOtherTabs),
       placed: Schema.optionalKey(CadPlacedCheck),
+      shape: Schema.optionalKey(CadShapeCheck),
       looks: Schema.optionalKey(CadLooksCheck),
     }),
   ),
@@ -941,10 +945,21 @@ const didLand = (
   return hasValues === "unclear" ? hasValues : isShownIn(saved, main);
 };
 
+/** A warning that Onshape gives no reason for, with where its feature came out other than here. */
+const withPlace = (problem: CadFeatureProblem, shape: CadShapeCheck): CadFeatureProblem => {
+  if (problem.reason !== null || problem.brokenBefore || shape._tag !== "differs") return problem;
+  const place = shape.places.find(({ featureIds }) => featureIds.includes(problem.featureId));
+  if (place === undefined) return problem;
+  const at = place.min.map((low, axis) => Math.round((low + place.max[axis]!) * 5_000) / 10);
+  const reason = `Onshape gave no reason, but its shape differs from the one built here around (${at.join(", ")}) mm.`;
+  return { ...problem, reason };
+};
+
 const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const mirror = yield* CadMirror.CadMirror;
   const models = yield* CadModels.CadModels;
+  const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
   const placedSends = yield* CadPlacedSends.CadPlacedSends;
   const random = yield* SecureRandom.SecureRandom;
   const fs = yield* FileSystem.FileSystem;
@@ -1428,7 +1443,8 @@ const make = Effect.gen(function* () {
 
   /**
    * Lets the user see what Onshape rebuilt before they merge. Worth having, not worth failing for: the
-   * check has passed, and the panel says when there is no model. Gives the model, null without one.
+   * check has passed, and the panel says when there is no model. Gives the model, null without one, and
+   * the ids of all parts that Onshape lists.
    */
   const saveShape = (
     job: Job,
@@ -1472,7 +1488,7 @@ const make = Effect.gen(function* () {
           faceFeatureIds: faceMakers ?? new Map(),
         })
         .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));
-      return model?.modelId ?? null;
+      return model && { modelId: model.modelId, partIds: [...shape.solidParts.keys()] };
     }).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
@@ -1485,6 +1501,37 @@ const make = Effect.gen(function* () {
       Effect.orDie,
     );
   };
+
+  /**
+   * Whether Onshape built what the user saw here before they sent it. It takes nothing more from Onshape,
+   * and stands in nobody's way: without an answer, the user is told that nobody compared them.
+   */
+  const compareShape = Effect.fn("CadBatches.compareShape")(function* (
+    { threadId, saved }: Job,
+    onshape: Effect.Success<ReturnType<typeof saveShape>>,
+  ): Effect.fn.Return<CadShapeCheck> {
+    const { batch, baseFeatures, workingFeatures, start } = saved;
+    const { source, operations, variableChanges = [] } = batch.plan;
+    if (onshape === null) return { _tag: "not-compared", reason: "no-shape" };
+    const isOnNewerMain = batch.checkedAgainst !== source.microversionId;
+    // A pick that has only ids says nothing else, so those have to be the very same.
+    if (isOnNewerMain && !isAsAnswered(baseFeatures, start ?? undefined))
+      return { _tag: "not-compared", reason: "newer-main" };
+    const check = yield* rebuilds.compareSent({
+      threadId,
+      base: source,
+      draft: { workingFeatures, operations, variableChanges },
+      isOnNewerMain,
+      onshape,
+    });
+    if (check._tag !== "differs") return check;
+    // This computer knows new features by the draft's own ids.
+    const places = check.places.map((place) => ({
+      ...place,
+      featureIds: [...new Set(place.featureIds.map((id) => batch.featureIds[id] ?? id))],
+    }));
+    return { ...check, places };
+  });
 
   /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
   const dropShape = ({ threadId, saved }: Job) =>
@@ -2010,7 +2057,10 @@ const make = Effect.gen(function* () {
     });
     const warnings = [...doubts, ...others.values()];
     const alsoChanges = yield* checkOthers(job, branchId, microversionId);
-    const modelId = yield* saveShape(job, branchId, microversionId, now.features);
+    const model = yield* saveShape(job, branchId, microversionId, now.features);
+    const modelId = model?.modelId ?? null;
+    // Before the names, which change nothing about it but give it another version.
+    const shape = yield* compareShape(job, model);
     // First, because a copy on the assembly is called after its part.
     const named = yield* sendLooks(job, branchId, { microversionId, now, modelId });
     const namedVersion = named?.microversionId ?? microversionId;
@@ -2032,7 +2082,8 @@ const make = Effect.gen(function* () {
     });
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = {
-      problems: warnings,
+      problems: warnings.map((problem) => withPlace(problem, shape)),
+      shape,
       ...(hasNews && { assemblies }),
       ...(alsoChanges && { alsoChanges }),
       ...(inserted && { placed: inserted.placed }),
@@ -2548,13 +2599,14 @@ const make = Effect.gen(function* () {
       }
     }
     if (state._tag === "merging" || (state._tag === "interrupted" && state.during === "merging")) {
-      const { problems = [], assemblies, alsoChanges, placed, looks } = checked ?? {};
+      const { problems = [], assemblies, alsoChanges, placed, looks, shape } = checked ?? {};
       yield* job.setState({
         _tag: "ready-to-merge",
         problems,
         ...(assemblies === undefined ? {} : { assemblies }),
         ...(alsoChanges === undefined ? {} : { alsoChanges }),
         ...(placed === undefined ? {} : { placed }),
+        ...(shape === undefined ? {} : { shape }),
         ...(looks === undefined ? {} : { looks }),
       });
     }

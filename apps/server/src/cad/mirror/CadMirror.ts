@@ -13,6 +13,7 @@ import {
   type CadMilestoneDraft,
   CadMilestoneId,
   type CadPartStudioRef,
+  type CadRequestState,
   type CadReadDraftVersionInput,
   type CadReadMilestoneInput,
   CadRequestError,
@@ -28,6 +29,7 @@ import {
   type OnshapeElementId,
   type OnshapeMicroversionId,
   type OnshapeUserId,
+  type MessageId,
   type ThreadId,
   OnshapeApiVersion,
 } from "@t3tools/contracts";
@@ -66,10 +68,30 @@ import {
   wordlessReferences,
   workingListProblem,
 } from "./featureList.ts";
+import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
+
+/** Of the states from before each message, for one thread. Packed, a large part's is about 0.2 MB. */
+const REQUEST_LIMIT = { files: 200, bytes: 100 * 1024 ** 2 };
+
+type StoredSummary = Milestones.StoredMilestone["milestone"];
+
+/** What a kept draft is made from. */
+type Kept = Pick<
+  LocalCopies.OpenCopy,
+  | "revision"
+  | "manifest"
+  | "baseFeatures"
+  | "workingFeatures"
+  | "variableStudios"
+  | "variableChanges"
+  | "partLooks"
+  | "history"
+  | "requests"
+>;
 
 /** A document can have many tabs, and a sync does not wait for all of them. */
 const TABLE_USERS_TIMEOUT = "8 seconds";
@@ -133,6 +155,25 @@ export class CadMirror extends Context.Service<
     readonly milestones: (
       input: CadThreadInput,
     ) => Stream.Stream<ReadonlyArray<CadMilestone>, CadLocalError>;
+    readonly requests: (
+      input: CadThreadInput,
+    ) => Stream.Stream<ReadonlyArray<CadRequestState>, CadLocalError>;
+    /**
+     * Where the user went back to, as long as nobody has edited the draft since: to before a message, or
+     * to a milestone. Null otherwise. For telling the agent, so it never fails.
+     */
+    readonly wentBackTo: (input: CadThreadInput) => Effect.Effect<
+      | ((
+          | { readonly _tag: "message"; readonly text: string | null }
+          | { readonly _tag: "milestone"; readonly milestone: StoredSummary }
+        ) & {
+          /** The milestone that holds what the draft was until then. */
+          readonly present: StoredSummary;
+          /** The draft that this made. Of any other one it says nothing. */
+          readonly revision: number;
+        })
+      | null
+    >;
     /**
      * A file with the text of what the base's sketches refer to, for rebuilding it on this computer.
      * Null when there is none, or none is needed. Its text must never go into a feature. Waits for it
@@ -186,6 +227,37 @@ const hasEdits = (copy: LocalCopies.OpenCopy) =>
   copy.variableChanges.length > 0 ||
   looksOf(copy).length > 0;
 
+/** How many differ between the two lists, each counted once by what it is about. */
+const countChanged = <A>(
+  one: ReadonlyArray<A>,
+  next: ReadonlyArray<A>,
+  aboutOf: (each: A) => string,
+) => {
+  const isIn = (list: ReadonlyArray<A>, wanted: A) => list.some((each) => sameJson(each, wanted));
+  const changed = [
+    ...one.filter((each) => !isIn(next, each)),
+    ...next.filter((each) => !isIn(one, each)),
+  ];
+  return new Set(changed.map(aboutOf)).size;
+};
+
+type Content = Pick<Kept, "baseFeatures" | "workingFeatures" | "variableChanges" | "partLooks">;
+const contentOf = (one: Content) =>
+  contentIdOf(one.baseFeatures, one.workingFeatures, one.variableChanges, looksOf(one));
+/** How many things differ in `next`. Null when a sync brought changes of its own between the two. */
+const changesSince = (one: Content, next: Content) =>
+  sameFeatureJson(one.baseFeatures, next.baseFeatures)
+    ? diffFeatures(one.workingFeatures, next.workingFeatures).length +
+        countChanged(
+          one.variableChanges,
+          next.variableChanges,
+          ({ elementId, name }) => `${elementId} ${name}`,
+        ) +
+        countChanged(looksOf(one), looksOf(next), ({ madeBy, nth }) => `${nth} ${madeBy}`) ||
+      // Only the order of new features is another, which can still build another shape.
+      Number(contentOf(one) !== contentOf(next))
+    : null;
+
 /** Edits, or versions with another content that undo or redo still leads to. */
 const holdsWork = (copy: LocalCopies.OpenCopy) =>
   hasEdits(copy) || copy.history.some(({ contentId }) => contentId !== copy.history[0]?.contentId);
@@ -227,7 +299,14 @@ const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const models = yield* CadModels.CadModels;
   const fs = yield* FileSystem.FileSystem;
-  const copies = yield* LocalCopies.make;
+  const asked = yield* CadRequests.CadRequests;
+  const copies: LocalCopies.LocalCopies = yield* LocalCopies.make({
+    beforeFilesEdit: (threadId, copy, next, savedAt) =>
+      Effect.flatMap(asked.at(threadId, savedAt), (messageId) =>
+        noteRequest(threadId, copy, next, messageId),
+      ),
+    afterFilesEdit: (threadId) => announce(threadId),
+  });
   const kept = yield* Milestones.make;
   const random = yield* SecureRandom.SecureRandom;
   /** Held while a copy is opened and saved, never while Onshape is read. */
@@ -691,17 +770,17 @@ const make = Effect.gen(function* () {
           wanted ?? copy.variableChanges,
         );
         if (variableChanges === null) return yield* refuse("invalid-edit");
-        return yield* copies.save(
-          threadId,
-          copy,
-          {
-            ...copy,
-            workingFeatures: workingFeatures.success,
-            variableChanges,
-            partLooks: looksOn(workingFeatures.success, partLooks ?? looksOf(copy)),
-          },
-          { author, history: "continue" },
-        );
+        const next = {
+          ...copy,
+          workingFeatures: workingFeatures.success,
+          variableChanges,
+          partLooks: looksOn(workingFeatures.success, partLooks ?? looksOf(copy)),
+        };
+        const request =
+          author === "agent"
+            ? yield* noteRequest(threadId, copy, next, yield* asked.current(threadId))
+            : null;
+        return yield* copies.save(threadId, copy, next, { author, history: "continue", request });
       }).pipe((edit) => copyLock.withLock(threadId, edit));
       yield* announce(threadId);
       return { revision: saved };
@@ -713,7 +792,7 @@ const make = Effect.gen(function* () {
       const { history } = yield* copyLock.withLock(threadId, openExisting(threadId));
       const kept = new Set<number | null>(history.map(({ revision }) => revision));
       // Undo and redo end where the history does.
-      return history.map((version) => ({
+      return history.map(({ requests: _own, ...version }) => ({
         ...version,
         undoTo: kept.has(version.undoTo) ? version.undoTo : null,
         redoTo: kept.has(version.redoTo) ? version.redoTo : null,
@@ -726,8 +805,9 @@ const make = Effect.gen(function* () {
   )(function* ({ threadId, revision }) {
     return yield* Effect.gen(function* () {
       const { history, baseFeatures } = yield* openExisting(threadId);
-      const version = history.find((candidate) => candidate.revision === revision);
-      if (version === undefined) return yield* refuse("unknown-version");
+      const found = history.find((candidate) => candidate.revision === revision);
+      if (found === undefined) return yield* refuse("unknown-version");
+      const { requests: _own, ...version } = found;
       const { features, ...others } = yield* copies.readVersion(threadId, version.contentId);
       return { ...version, workingFeatures: regainIds(baseFeatures, features), ...others };
     }).pipe((read) => copyLock.withLock(threadId, read));
@@ -807,10 +887,44 @@ const make = Effect.gen(function* () {
     Effect.logError("The CAD milestones could not be read or saved.", { cause }).pipe(
       Effect.andThen(Effect.fail(refuse("storage-failed"))),
     );
-  const baseOf = ({ manifest, baseFeatures, variableStudios }: LocalCopies.OpenCopy) => ({
+  const baseOf = ({ manifest, baseFeatures, variableStudios }: Kept) => ({
     source: manifest?.source ?? null,
     baseFeatures,
     variableStudios,
+  });
+
+  /** The draft in `copy`, as a milestone's file holds it. */
+  const describe = Effect.fnUntraced(function* (
+    copy: Kept,
+    milestoneId: CadMilestoneId,
+    name: string | null,
+    author: CadDraftAuthor,
+  ) {
+    const { revision, manifest, baseFeatures, workingFeatures } = copy;
+    const { variableStudios: studios, variableChanges: changes } = copy;
+    // Until its first merge a part can still go to another Part Studio, and its milestones go along.
+    const home = baseFeatures.length === 0 ? null : manifest;
+    const milestone = {
+      milestoneId,
+      name,
+      author,
+      savedAt: DateTime.formatIso(yield* DateTime.now),
+      draftRevision: revision,
+      source: home?.source ?? null,
+      partStudio: home?.name ?? null,
+      featureCount: workingFeatures.length,
+    };
+    return {
+      milestone,
+      draft: {
+        baseFeatures,
+        workingFeatures,
+        ...(looksOf(copy).length > 0 && { partLooks: looksOf(copy) }),
+      },
+      ...(changes.length > 0 && { variables: { studios, changes } }),
+      requests: LocalCopies.requestsIn(copy),
+      ...(manifest?.unseenReferences && { unseenReferences: manifest.unseenReferences }),
+    };
   });
 
   /** Keeps the draft in `copy`. The caller holds the thread's lock, and announces it. */
@@ -820,42 +934,71 @@ const make = Effect.gen(function* () {
     name: string | null,
     author: CadDraftAuthor,
   ) {
-    const { revision, manifest, baseFeatures, workingFeatures } = copy;
-    const { variableStudios: studios, variableChanges: changes } = copy;
-    // Until its first merge a part can still go to another Part Studio, and its milestones go along.
-    const home = baseFeatures.length === 0 ? null : manifest;
-    const milestone = {
-      milestoneId: CadMilestoneId.make(yield* random.uuidV4().pipe(Effect.orDie)),
-      name,
-      author,
-      savedAt: DateTime.formatIso(yield* DateTime.now),
-      draftRevision: revision,
-      source: home?.source ?? null,
-      partStudio: home?.name ?? null,
-      featureCount: workingFeatures.length,
-    };
+    const id = CadMilestoneId.make(yield* random.uuidV4().pipe(Effect.orDie));
+    const described = yield* describe(copy, id, name, author);
     yield* kept
-      .add(copies.milestonesDirectory(threadId), {
-        milestone,
-        draft: {
-          baseFeatures,
-          workingFeatures,
-          ...(looksOf(copy).length > 0 && { partLooks: looksOf(copy) }),
-        },
-        ...(changes.length > 0 && { variables: { studios, changes } }),
-        ...(manifest?.unseenReferences && { unseenReferences: manifest.unseenReferences }),
-      })
+      .add(copies.milestonesDirectory(threadId), described)
       .pipe(Effect.catch(milestonesFailed));
-    return { ...milestone, canRestore: true } satisfies CadMilestone;
+    return { ...described.milestone, canRestore: true } satisfies CadMilestone;
   });
+
+  /**
+   * Keeps the draft as it was before the agent's first edit for a message, which the user can go back to,
+   * and counts what it has changed since. The caller holds the thread's lock. An edit is worth more than
+   * the way back, so it goes on without, and then no later edit may pass for the first one.
+   */
+  const noteRequest = Effect.fn("CadMirror.noteRequest")(
+    function* (threadId: ThreadId, copy: Kept, next: Kept, messageId: MessageId | null) {
+      if (messageId === null) return null;
+      const folder = copies.requestsDirectory(threadId);
+      const id = Milestones.requestStateId(messageId);
+      const known = copy.requests.find((one) => one.messageId === messageId);
+      if (known?.before === null) return { messageId, before: null, changes: null };
+      if (known === undefined) {
+        // One that is there already is from an edit that was never saved.
+        yield* kept.remove(folder, id);
+        yield* kept.add(folder, yield* describe(copy, id, null, "agent"), REQUEST_LIMIT);
+      }
+      const revision = known?.before ?? copy.revision;
+      const before = yield* kept.read(folder, id);
+      if (before?.milestone.draftRevision !== revision)
+        return { messageId, before: null, changes: null };
+      const { draft, variables } = before;
+      return {
+        messageId,
+        before: revision,
+        changes: changesSince({ ...draft, variableChanges: variables?.changes ?? [] }, next),
+      };
+    },
+    (note, _threadId, copy, _next, messageId) =>
+      note.pipe(
+        Effect.catch((cause) =>
+          Effect.logError("The CAD draft before a message could not be kept.", { cause }).pipe(
+            Effect.as(
+              messageId && {
+                messageId,
+                // What is known of it stays, because the next edit may be able to read it.
+                before: copy.requests.find((one) => one.messageId === messageId)?.before ?? null,
+                changes: null,
+              },
+            ),
+          ),
+        ),
+      ),
+  );
 
   const findMilestone = Effect.fn("CadMirror.findMilestone")(function* ({
     threadId,
     milestoneId,
   }: CadReadMilestoneInput) {
-    const folder = copies.milestonesDirectory(threadId);
-    const found = yield* kept.read(folder, milestoneId).pipe(Effect.catch(milestonesFailed));
-    return found ?? (yield* refuse("unknown-milestone"));
+    for (const folder of [
+      copies.milestonesDirectory(threadId),
+      copies.requestsDirectory(threadId),
+    ]) {
+      const found = yield* kept.read(folder, milestoneId).pipe(Effect.catch(milestonesFailed));
+      if (found !== null) return found;
+    }
+    return yield* refuse("unknown-milestone");
   });
 
   const saveMilestone: CadMirror["Service"]["saveMilestone"] = Effect.fn("CadMirror.saveMilestone")(
@@ -922,6 +1065,12 @@ const make = Effect.gen(function* () {
       const copy = yield* openExisting(threadId);
       yield* requireRevision(copy, revision);
       const found = yield* findMilestone({ threadId, milestoneId });
+      const request = copy.requests.find(
+        (one) => Milestones.requestStateId(one.messageId) === milestoneId,
+      );
+      // Left from an edit that was never saved.
+      if (request !== undefined && request.before !== found.milestone.draftRevision)
+        return yield* refuse("unknown-milestone");
       if (!Milestones.isOfBase(found, baseOf(copy)))
         return yield* refuse("milestone-of-older-base");
       const all = yield* kept
@@ -946,17 +1095,53 @@ const make = Effect.gen(function* () {
         isSameVersion ? {} : unknownThen,
         joinReferences([unknownNow], unknownThen),
       ]);
-      const isKept = all.some((one) => one.contentId === present);
-      if (!isKept) yield* keep(threadId, copy, null, "user");
+      const contentOf = (stored: Milestones.StoredMilestone) => {
+        const { workingFeatures, variableChanges, partLooks } = Milestones.draftOn(
+          stored,
+          baseOf(copy),
+        );
+        return contentIdOf(copy.baseFeatures, workingFeatures, variableChanges, partLooks);
+      };
+      const inDraft = LocalCopies.requestsIn(copy);
+      let keptIn: CadMilestoneId | null = null;
+      for (const { milestone, contentId } of all) {
+        if (keptIn !== null || contentId !== present) continue;
+        // Read again: the list can be older than some damage to the file.
+        const stored = yield* kept
+          .read(copies.milestonesDirectory(threadId), milestone.milestoneId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          stored !== null &&
+          Milestones.isOfBase(stored, baseOf(copy)) &&
+          contentOf(stored) === present &&
+          // The same shape can be another message's work, and coming back to it has to say whose it is.
+          sameJson((stored.requests ?? inDraft).toSorted(), inDraft.toSorted())
+        )
+          keptIn = milestone.milestoneId;
+      }
+      keptIn ??= (yield* keep(threadId, copy, null, "user")).milestoneId;
+      const target = Milestones.draftOn(found, baseOf(copy));
+      const wanted = contentOf(found);
+      /** A milestone from before Weaver noted it says nothing, but the version may still be known. */
+      const held =
+        found.requests ??
+        copy.history.find((version) => version.contentId === wanted)?.requests ??
+        [];
       return yield* copies.save(
         threadId,
         copy,
         {
           ...copy,
           manifest: copy.manifest && { ...copy.manifest, ...noted(unseenReferences) },
-          ...Milestones.draftOn(found, baseOf(copy)),
+          ...target,
         },
-        { author: "user", history: "continue" },
+        {
+          author: "user",
+          history: "continue",
+          ...(wanted !== present && {
+            wentBack: { to: milestoneId, requests: held, keptIn },
+          }),
+        },
       );
     }).pipe(
       (restore) => copyLock.withLock(threadId, restore),
@@ -977,7 +1162,62 @@ const make = Effect.gen(function* () {
     return all.map(({ milestone }) => milestone);
   });
 
-  const milestones: CadMirror["Service"]["milestones"] = ({ threadId }) =>
+  const readRequests = Effect.fn("CadMirror.readRequests")(
+    function* (threadId: ThreadId) {
+      const copy = yield* open(threadId).pipe(Effect.orElseSucceed(() => null));
+      if (copy === null || copy.requests.length === 0) return [];
+      const states = yield* kept.list(copies.requestsDirectory(threadId), baseOf(copy));
+      const byId = new Map(states.map(({ milestone }) => [milestone.milestoneId, milestone]));
+      const inDraft = new Set(LocalCopies.requestsIn(copy));
+      return copy.requests.flatMap((request): Array<CadRequestState> => {
+        const { id, messageId, changes, keptIn } = request;
+        const before = byId.get(Milestones.requestStateId(messageId));
+        // Nothing came of it, or its state could not be kept, or was too long ago.
+        if (changes === 0 || before === undefined || before.draftRevision !== request.before)
+          return [];
+        const isInDraft = inDraft.has(id);
+        return [
+          { messageId, before, changes, isInDraft, keptIn: isInDraft ? null : (keptIn ?? null) },
+        ];
+      });
+    },
+    Effect.catch(milestonesFailed),
+    (read, threadId) => copyLock.withLock(threadId, read),
+  );
+
+  const wentBackTo: CadMirror["Service"]["wentBackTo"] = Effect.fn("CadMirror.wentBackTo")(
+    function* ({ threadId }) {
+      const copy = yield* open(threadId);
+      if (!copy?.wentBack) return null;
+      const { revision } = copy;
+      const { to, keptIn } = copy.wentBack;
+      const { milestone: present } = yield* findMilestone({ threadId, milestoneId: keptIn });
+      const request = copy.requests.find(
+        ({ messageId }) => Milestones.requestStateId(messageId) === to,
+      );
+      if (request !== undefined)
+        return {
+          _tag: "message" as const,
+          text: yield* asked.textOf(threadId, request.messageId),
+          present,
+          revision,
+        };
+      const { milestone } = yield* findMilestone({ threadId, milestoneId: to });
+      return { _tag: "milestone" as const, milestone, present, revision };
+    },
+    (read, { threadId }) => copyLock.withLock(threadId, read),
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not read where the CAD draft went back to.", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
+  /** What `read` gives now, then again after every change. */
+  const following = <A>(
+    threadId: ThreadId,
+    read: (threadId: ThreadId) => Effect.Effect<A, CadLocalError>,
+  ) =>
     Stream.unwrap(
       Effect.map(PubSub.subscribe(changes), (announced) =>
         Stream.make(threadId).pipe(
@@ -987,11 +1227,15 @@ const make = Effect.gen(function* () {
               Stream.debounce("50 millis"),
             ),
           ),
-          Stream.mapEffect(readMilestones),
-          Stream.changesWith<ReadonlyArray<CadMilestone>>(sameJson),
+          Stream.mapEffect(read),
+          Stream.changesWith<A>(sameJson),
         ),
       ),
     );
+  const milestones: CadMirror["Service"]["milestones"] = ({ threadId }) =>
+    following(threadId, readMilestones);
+  const requests: CadMirror["Service"]["requests"] = ({ threadId }) =>
+    following(threadId, readRequests);
 
   const sketchText: CadMirror["Service"]["sketchText"] = Effect.fn("CadMirror.sketchText")(
     function* ({ threadId }) {
@@ -1015,6 +1259,8 @@ const make = Effect.gen(function* () {
     milestoneDraft,
     restoreMilestone,
     milestones,
+    requests,
+    wentBackTo,
     sketchText,
     importPartStudio,
     startPart,

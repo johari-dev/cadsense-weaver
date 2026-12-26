@@ -263,6 +263,49 @@ export function readEdges(path: string): Map<string, TessellatedEdges> {
   );
 }
 
+/** How far apart two numbers for the same place can be: Onshape's own rounding, and one step of a float. */
+const roundingOf = (value: number) =>
+  1e-9 + 1.1 * 2 ** (Math.floor(Math.log2(Math.abs(value))) - 23);
+/** Far larger than that, so that nearly every point is well inside one cell. */
+const CELL = 1e-5;
+/**
+ * The first vertex at the same place, for each vertex. Onshape repeats a point for every face it is in,
+ * and along the seam of a round one, and rounds it anew each time.
+ */
+function joinedPoints(positions: ReadonlyArray<number>): Array<number> {
+  /** The points in or next to each cell. */
+  const cells = new Map<string, Array<number>>();
+  // Round sizes are in the middle of a cell.
+  const cell = (value: number) => Math.round(value / CELL);
+  const cellsNear = (value: number) =>
+    new Set([cell(value - roundingOf(value)), cell(value + roundingOf(value))]);
+  const isSame = (one: number, other: number) =>
+    Math.abs(one - other) < Math.min(roundingOf(one), roundingOf(other));
+  return Array.from({ length: positions.length / 3 }, (_, vertex) => {
+    const x = positions[vertex * 3]!;
+    const y = positions[vertex * 3 + 1]!;
+    const z = positions[vertex * 3 + 2]!;
+    const known = cells
+      .get(`${cell(x)},${cell(y)},${cell(z)}`)
+      ?.find(
+        (other) =>
+          isSame(positions[other * 3]!, x) &&
+          isSame(positions[other * 3 + 1]!, y) &&
+          isSame(positions[other * 3 + 2]!, z),
+      );
+    if (known !== undefined) return known;
+    for (const i of cellsNear(x))
+      for (const j of cellsNear(y))
+        for (const k of cellsNear(z)) {
+          const key = `${i},${j},${k}`;
+          const here = cells.get(key);
+          if (here) here.push(vertex);
+          else cells.set(key, [vertex]);
+        }
+    return vertex;
+  });
+}
+
 /** The cosine of 20 degrees. A curve turns less than that from one flat piece to the next. */
 const CORNER = 0.94;
 /**
@@ -275,15 +318,8 @@ export function edgesFromFaces({
   indices,
   faceEnds,
 }: Pick<TessellatedBody, "positions" | "indices" | "faceEnds">): TessellatedEdges {
-  // Onshape repeats a point for every face it is in, and along the seam of a round one.
   const count = positions.length / 3;
-  const firstAt = new Map<string, number>();
-  const pointOf = Array.from({ length: count }, (_, vertex) => {
-    const key = `${positions[vertex * 3]},${positions[vertex * 3 + 1]},${positions[vertex * 3 + 2]}`;
-    const known = firstAt.get(key);
-    if (known === undefined) firstAt.set(key, vertex);
-    return known ?? vertex;
-  });
+  const pointOf = joinedPoints(positions);
   /** A piece of an edge is known by its two points, the lower one first. */
   const pieceOf = (a: number, b: number) => Math.min(a, b) * count + Math.max(a, b);
   const endsOf = (piece: number) => [Math.floor(piece / count), piece % count] as const;

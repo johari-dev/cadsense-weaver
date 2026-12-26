@@ -19,6 +19,7 @@ import {
   CadPlacedId,
   type CadPlacedPart,
   CadRequestError,
+  type CadShapeCheck,
   CadTargetNotEmptyError,
   OnshapeBlockedError,
   type OnshapeCall,
@@ -57,6 +58,7 @@ import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { rigidPlace } from "../assembly/rigidPlace.ts";
 import { asInDraft, type DraftBody, type NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
+import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
@@ -243,6 +245,12 @@ const summary = (features: ReadonlyArray<OnshapeFeature>) =>
       `${shownName(one)} ${valueOf(one, "lengthValue") ?? valueOf(one, "depth") ?? valueOf(one, "radius") ?? ""}`,
   );
 const describeState = (state: CadBatchState) => JSON.stringify(state);
+/** Nothing to say about it, and Onshape built what this computer built. */
+const READY = {
+  _tag: "ready-to-merge",
+  problems: [],
+  shape: { _tag: "same" },
+} satisfies CadBatchState;
 
 /** The tab of the first assembly in the stand-in. */
 const ROBOT = "0".padStart(24, "5");
@@ -312,6 +320,11 @@ const startWorld = Effect.fn("startWorld")(function* (
   let beforeSyncReads = () => {};
   let modelsFail: "fail" | "die" | false = false;
   const shapesSaved: Array<string> = [];
+  /** What the comparison with this computer's shape says, and what it was asked to compare. */
+  const comparing = {
+    check: { _tag: "same" } as CadShapeCheck,
+    asked: [] as Array<Parameters<CadLocalRebuilds.CadLocalRebuilds["Service"]["compareSent"]>[0]>,
+  };
   /** By part id, what a batch's shape was given as names. */
   const looksShown: Array<Readonly<Record<string, string | undefined>>> = [];
   let faceMakers: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
@@ -548,6 +561,8 @@ const startWorld = Effect.fn("startWorld")(function* (
         readMilestone: () => Effect.die("A batch reads no milestone."),
         restoreMilestone: () => Effect.die("A batch never changes the draft."),
         milestones: () => Stream.empty,
+        requests: () => Stream.empty,
+        wentBackTo: () => Effect.succeed(null),
         readDraft: () => Effect.sync(() => draft),
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
@@ -611,6 +626,18 @@ const startWorld = Effect.fn("startWorld")(function* (
             if (modelsFail === "die") return Effect.die(new Error("EBUSY: build folder"));
             if (shape?.batchId === batchId) shape = null;
             return Effect.void;
+          }),
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
+        watch: () => Stream.never,
+        rebuild: () => Effect.die("A batch needs no preview."),
+        rebuildMilestone: () => Effect.die("A batch needs no milestone."),
+        compareSent: (input) =>
+          Effect.sync(() => {
+            comparing.asked.push(input);
+            return comparing.check;
           }),
       }),
     ),
@@ -678,6 +705,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     landed,
     draft: () => draft,
     placing,
+    comparing,
 
     /** Puts parts on the robot, as the user sees it after a sync. */
     place: Effect.fn("place")(function* (...parts: ReadonlyArray<CadPlacedPart>) {
@@ -1477,7 +1505,7 @@ for (const { title, change, goneInMain, gone, isLost } of editedPicks) {
         yield* world.apply;
         const { state } = yield* world.settled;
         if (!isLost) {
-          return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+          return assert.deepEqual(state, READY);
         }
         if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
           return assert.fail(describeState(state));
@@ -1598,7 +1626,7 @@ for (const { title, start, change, prepare, isLost } of [
         }
         yield* world.apply;
         const { state } = yield* world.settled;
-        if (!isLost) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        if (!isLost) return assert.deepEqual(state, READY);
         if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
           return assert.fail(describeState(state));
         }
@@ -2425,7 +2453,7 @@ scenario(
     Effect.gen(function* () {
       world.change(resizeTwo);
       yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.deepEqual((yield* world.settled).state, READY);
     }),
   [variable("Vheight", "height", "20 mm"), twoPicks("Two", "Two edges")],
   (onshape) => {
@@ -2446,7 +2474,7 @@ scenario(
         after: Effect.sync(() => onshape.restoreGeometry("qNthElement")),
       });
       yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.deepEqual((yield* world.settled).state, READY);
     }),
   [...plate, twoPicks("Two", "Two edges")],
 );
@@ -2482,7 +2510,7 @@ for (const comesBack of [true, false]) {
         });
         yield* world.apply;
         const { state } = yield* world.settled;
-        if (comesBack) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        if (comesBack) return assert.deepEqual(state, READY);
         if (state._tag !== "failed" || state.failure._tag !== "rebuild-failed") {
           return assert.fail(describeState(state));
         }
@@ -2599,7 +2627,7 @@ scenario("R15 a suppressed feature has no lost picks", (world) =>
       after: Effect.sync(() => world.onshape.removeGeometry("Extrude/1+0")),
     });
     yield* world.apply;
-    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.deepEqual((yield* world.settled).state, READY);
   }),
 );
 
@@ -4716,7 +4744,7 @@ for (const [left, isSent] of [
         onshape.allowBarMoves(left);
         yield* world.apply;
         const { state } = yield* world.settled;
-        if (isSent) return assert.deepEqual(state, { _tag: "ready-to-merge", problems: [] });
+        if (isSent) return assert.deepEqual(state, READY);
         assert.deepEqual(state, {
           _tag: "failed",
           failure: {
@@ -8072,7 +8100,7 @@ tableScenario(
       world.changeVariable();
       yield* world.apply;
       const alsoChanges = { partStudios: ["Side plate", "Cover"], notChecked: ["Robot"] };
-      const ready = { _tag: "ready-to-merge" as const, problems: [], alsoChanges };
+      const ready = { ...READY, alsoChanges };
       assert.deepEqual((yield* world.settled).state, ready);
       yield* world.restart;
       assert.deepEqual((yield* world.read)!.state, ready);
@@ -8131,7 +8159,7 @@ for (const [title, feature, isNamed] of [
       yield* world.apply;
       const side = isNamed ? ["Side plate"] : [];
       const alsoChanges = { partStudios: [...side, "Cover"], notChecked: side };
-      const ready = { _tag: "ready-to-merge" as const, problems: [], alsoChanges };
+      const ready = { ...READY, alsoChanges };
       assert.deepEqual((yield* world.settled).state, ready);
       // U5
       assert.lengthOf(onshape.calls.filter(isListOf(SIDE)), 1);
@@ -8145,7 +8173,7 @@ tableScenario("U1 nobody is named when no other Part Studio uses the table", (wo
     world.onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES], feature });
     world.changeVariable();
     yield* world.apply;
-    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.deepEqual((yield* world.settled).state, READY);
   }),
 );
 
@@ -8162,7 +8190,7 @@ tableScenario("U2 a table whose sizes Onshape does not list counts as used", (wo
     yield* world.apply;
     const { state } = yield* world.settled;
     const alsoChanges = { partStudios: ["Side plate"], notChecked: [] };
-    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], alsoChanges });
+    assert.deepEqual(state, { ...READY, alsoChanges });
   }),
 );
 
@@ -8298,7 +8326,7 @@ tableScenario("O3 one whose rollback bar hides features is named as not checked"
     yield* world.apply;
     const alsoChanges = { partStudios: ["Side plate"], notChecked: ["Side plate"] };
     const { state } = yield* world.settled;
-    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], alsoChanges });
+    assert.deepEqual(state, { ...READY, alsoChanges });
   }),
 );
 
@@ -8340,7 +8368,7 @@ tableScenario(
       yield* world.restart;
       yield* world.apply;
       const alsoChanges = { partStudios: ["Side plate", "Cover"], notChecked: ["Side plate"] };
-      const ready = { _tag: "ready-to-merge" as const, problems: [], alsoChanges };
+      const ready = { ...READY, alsoChanges };
       assert.deepEqual((yield* world.settled).state, ready);
       assert.lengthOf(world.onshape.calls.filter(isListOf(SIDE)), 1);
       assert.lengthOf(world.onshape.calls.filter(isListOf(COVER)), 2);
@@ -8357,7 +8385,7 @@ tableScenario("O7 O8 nobody else is looked at when no value has to be written", 
       ...rest,
     ]);
     yield* world.apply;
-    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.deepEqual((yield* world.settled).state, READY);
     assert.isFalse(world.onshape.calls.some(isRead(SIDE)));
   }),
 );
@@ -8385,7 +8413,7 @@ scenario(
       world.onshape.addAssembly(twoSpacers);
       world.change(remove("Boss"));
       yield* world.apply;
-      const ready = { _tag: "ready-to-merge" as const, problems: [], assemblies: spacersLost };
+      const ready = { ...READY, assemblies: spacersLost };
       assert.deepEqual((yield* world.settled).state, ready);
       assert.isNotNull(world.shape());
 
@@ -8422,7 +8450,7 @@ scenario(
       world.change(remove("Boss"));
       yield* world.apply;
       const { state } = yield* world.settled;
-      assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies: spacersLost });
+      assert.deepEqual(state, { ...READY, assemblies: spacersLost });
     }),
 );
 
@@ -8443,7 +8471,7 @@ scenario("L1 two parts of one name are two, and one without a name is still coun
     const pin = { assembly: "Assembly 1", part: "Pin", copies: 1 };
     const lostParts = [pin, pin, { assembly: "Assembly 2", part: null, copies: 1 }];
     const assemblies = { lostParts, isComplete: true };
-    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies });
+    assert.deepEqual(state, { ...READY, assemblies });
   }),
 );
 
@@ -8466,7 +8494,7 @@ scenario("L2 a part that comes back in main meanwhile is not blamed on this send
     yield* world.apply;
     const { state } = yield* world.settled;
     const assemblies = { lostParts: [], isComplete: false };
-    assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies });
+    assert.deepEqual(state, { ...READY, assemblies });
   }),
 );
 
@@ -8492,7 +8520,7 @@ for (const [title, on, isLostNamed] of [
           const { lostParts } = spacersLost;
           const assemblies = { lostParts: isLostNamed ? lostParts : [], isComplete: false };
           const { state } = yield* world.settled;
-          assert.deepEqual(state, { _tag: "ready-to-merge", problems: [], assemblies });
+          assert.deepEqual(state, { ...READY, assemblies });
           assert.isNotNull(world.shape());
           yield* world.merge;
           assert.strictEqual((yield* world.landed).state._tag, "merged");
@@ -8509,7 +8537,7 @@ scenario("L7 the warning goes when main has moved and the new check finds nothin
     assert.property((yield* world.settled).state, "assemblies");
     world.onshape.emptyAssemblies();
     yield* world.merge;
-    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.deepEqual((yield* world.settled).state, READY);
   }),
 );
 
@@ -8582,7 +8610,7 @@ scenario(
         assert.strictEqual((yield* world.read)!.state._tag, "checking");
         yield* TestClock.adjust("1 second");
       }).pipe(Effect.provide(TestClock.layer()));
-      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.deepEqual((yield* world.settled).state, READY);
       assert.isNotNull(world.shape(), "the shape is saved without them");
       assert.strictEqual(world.faceMakers().size, 0);
     }),
@@ -8608,12 +8636,120 @@ scenario("shape: a block on the hole question comes too late to cost the shape",
       fail: blocked,
     });
     yield* world.apply;
-    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.deepEqual((yield* world.settled).state, READY);
     assert.isNotNull(world.shape());
     const reads = onshape.calls.filter(isShapeRead);
     assert.isTrue(isAskWhy(reads.at(-1)!), "something was read after the hole question");
   }),
 );
+
+const CORNER = {
+  min: [0.01, 0.02, 0],
+  max: [0.03, 0.03, 0.006],
+  off: 0.004,
+  material: "less",
+  faceIds: ["JHD"],
+} as const;
+const differsAt = (...featureIds: ReadonlyArray<string>) =>
+  ({
+    _tag: "differs",
+    places: [{ ...CORNER, featureIds: featureIds.map((id) => OnshapeFeatureId.make(id)) }],
+    placeCount: 1,
+    parts: { here: 1, onshape: 1 },
+  }) satisfies CadShapeCheck;
+
+scenario(
+  "S1 S3 S10 the draft that was sent is held against the shape that was read anyway",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, comparing } = world;
+      world.change(addLast(hole("new-hole", "Hole 1")));
+      const sent = world.draft();
+      comparing.check = differsAt("new-hole", "Extrude");
+      onshape.interfere({
+        on: isAdd,
+        // Someone goes on while it is sent, and Onshape warns about the hole without a word.
+        after: Effect.sync(() => {
+          world.change(setValue("Fillet", "radius", "4 mm"));
+          onshape.forceState("Hole 1", "WARNING");
+        }),
+      });
+      yield* world.apply;
+      const { state, plan, featureIds } = yield* world.settled;
+      const holeId = featureIds[OnshapeFeatureId.make("new-hole")]!;
+      if (state._tag !== "ready-to-merge") return assert.fail(describeState(state));
+      assert.deepEqual(state.shape, differsAt(holeId, "Extrude"));
+      assert.deepEqual(warningsOf(state), [
+        [
+          "Hole 1",
+          "WARNING",
+          "Onshape gave no reason, but its shape differs from the one built here around (20, 25, 3) mm.",
+        ],
+      ]);
+      const [asked, ...more] = comparing.asked;
+      assert.strictEqual(more.length, 0);
+      assert.strictEqual(asked!.draft.workingFeatures, sent.workingFeatures);
+      assert.deepEqual(asked!.base, plan.source);
+      assert.isFalse(asked!.isOnNewerMain);
+      assert.strictEqual(asked!.onshape.modelId, "what Onshape rebuilt");
+      // The user may merge all the same: Onshape's shape is the real one.
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+);
+
+scenario(
+  "S4 what the comparison said is still there after a restart and a merge that got lost",
+  (world) =>
+    Effect.gen(function* () {
+      world.comparing.check = differsAt();
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.deepInclude(state, { shape: differsAt() });
+      world.onshape.interfere({ on: isMerge, lose: "request" });
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      yield* world.restart;
+      assert.deepEqual((yield* world.merge).state, state);
+      assert.strictEqual(world.comparing.asked.length, 1);
+    }),
+);
+
+for (const [title, edit, shape] of [
+  [
+    "another part of the document changed in main",
+    (features: ReadonlyArray<OnshapeFeature>) => features,
+    { _tag: "same" },
+  ],
+  [
+    "this part changed in main",
+    addLast(fillet("theirs", "Theirs", "Extrude", "1 mm")),
+    { _tag: "not-compared", reason: "newer-main" },
+  ],
+  [
+    "a pick that has nothing but its id changed in main",
+    drawnWith("JB"),
+    { _tag: "not-compared", reason: "newer-main" },
+  ],
+] as const) {
+  scenario(
+    `S3 S5 ${title} before the send`,
+    (world) =>
+      Effect.gen(function* () {
+        const { onshape, comparing } = world;
+        world.change(setValue("Fillet", "radius", "4 mm"));
+        onshape.edit(onshape.mainId, "saves", edit);
+        yield* world.apply;
+        assert.deepInclude((yield* world.settled).state, { _tag: "ready-to-merge", shape });
+        assert.deepEqual(
+          comparing.asked.map(({ isOnNewerMain }) => isOnNewerMain),
+          shape._tag === "same" ? [true] : [],
+        );
+      }),
+    [...plate, drawnSketch],
+  );
+}
 
 for (const [title, interference] of [
   ["refuses to say", { fail: new OnshapeBlockedError({ reason: "limited" }) }],
@@ -8624,7 +8760,7 @@ for (const [title, interference] of [
       world.change(addLast(hole("new-hole", "Hole 1")));
       world.onshape.interfere({ on: isAskWhy, ...interference });
       yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.deepEqual((yield* world.settled).state, READY);
       assert.isNotNull(world.shape(), "the shape is saved without them");
       assert.strictEqual(world.faceMakers().size, 0);
       yield* world.merge;
@@ -8655,7 +8791,10 @@ for (const [title, prepare] of [
       world.change(everyKind);
       prepare(world);
       yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.deepEqual((yield* world.settled).state, {
+        ...READY,
+        shape: { _tag: "not-compared", reason: "no-shape" },
+      });
       assert.isNull(world.shape());
       yield* world.merge;
       yield* world.landed;
@@ -8712,7 +8851,10 @@ scenario("shape: one that could not be dropped goes when the new branch has no m
     });
     onshape.interfere({ on: ({ path }) => path.endsWith("/gltf"), answer: { status: 404 } });
     yield* world.merge;
-    assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+    assert.deepEqual((yield* world.settled).state, {
+      ...READY,
+      shape: { _tag: "not-compared", reason: "no-shape" },
+    });
     assert.isNull(world.shape());
   }),
 );
@@ -8941,7 +9083,7 @@ scenario(
       world.change(agentHole);
       storeRecorded(world.onshape);
       yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, { _tag: "ready-to-merge", problems: [] });
+      assert.deepEqual((yield* world.settled).state, READY);
     }),
   partBefore,
   everythingRebuilds,
