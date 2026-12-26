@@ -85,7 +85,8 @@ export function BeltRoute({
                 <Button
                   size="xs"
                   variant="ghost"
-                  className="pointer-coarse:h-11 aria-pressed:bg-accent"
+                  className="pointer-coarse:h-11"
+                  data-pressed={active ? "" : undefined}
                   aria-pressed={active}
                   disabled={review.disabled}
                   onClick={() => {
@@ -207,6 +208,8 @@ export function DriveFooter({
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const { groups, omissions } = review.proposal;
+  const point = (mm: readonly number[]) => `@ (${mm.join(", ")}) mm`;
+  const weight = (kg: number) => `${kg} kg`;
   const part = (id: string) => (names.has(id) ? `${names.get(id)} (${id})` : id);
   const evidence = (source: CadDrive.Group["source"]) => `${source.kind} · ${source.detail}`;
   return (
@@ -284,13 +287,13 @@ export function DriveFooter({
                   {carriedBy ? <p>{gt`Carried by ${{ carriedBy }}`}</p> : null}
                   {axis ? (
                     <p>
-                      ({axis.direction.join(", ")}){" "}
-                      {axis.atMm ? `@ (${axis.atMm.join(", ")}) mm` : ""} · {evidence(axis.source)}
+                      ({axis.direction.join(", ")}) {axis.atMm ? point(axis.atMm) : ""} ·{" "}
+                      {evidence(axis.source)}
                     </p>
                   ) : null}
                   {mass ? (
                     <p>
-                      {mass.kg} kg · {evidence(mass.source)}
+                      {weight(mass.kg)} · {evidence(mass.source)}
                     </p>
                   ) : null}
                   <p>{evidence(source)}</p>
