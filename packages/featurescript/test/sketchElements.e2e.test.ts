@@ -198,10 +198,24 @@ describe("parts of an ellipse, and clockwise circles", () => {
     const built = raised([oval({}), line("chord", [20, 0], [-20, 0])]);
     expect(why(built)).toMatch(/without a startParam and endParam/);
     expect(built.features.at(-1)!.isFinal).toBe(false);
-    const none = raised([oval({}, [0, 1e-8])]);
-    expect(why(none)).toMatch(/ends where it starts/);
-    // All the way round is all of it.
-    expect(solidVolumes(raised([oval({}, [0, 360])]))).toEqual([expect.closeTo(200 * Math.PI, 5)]);
+    for (const angles of [
+      [0, 0],
+      [0, 1e-8],
+      [360 - 1e-8, 0],
+      [720, 720 + 1e-5],
+    ] as const)
+      expect(why(raised([oval({}, angles)])), angles.join()).toMatch(/ends where it starts/);
+    const vast = oval({ radius: 20, minorRadius: 19 }, [0, 4e-8]);
+    expect(why(raised([vast]))).toMatch(/ends where it starts/);
+    // All the way round is all of it, but for a rounding error too.
+    for (const angles of [
+      [0, 360],
+      [90, 450 + 1e-9],
+      [90, 450 - 1e-9],
+    ] as const)
+      expect(solidVolumes(raised([oval({}, angles)])), angles.join()).toEqual([
+        expect.closeTo(200 * Math.PI, 5),
+      ]);
   });
 
   it("draws a circle and an ellipse that run clockwise, unless it matters which way", () => {

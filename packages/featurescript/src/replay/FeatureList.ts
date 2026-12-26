@@ -680,11 +680,16 @@ function sketchEntity(entity: SketchEntityJson): string {
       if (turned) return undrawn("part of an ellipse that runs clockwise");
       if (![entity.startParam, entity.endParam].every(Number.isFinite))
         return unreplayable("Part of a sketch ellipse without a startParam and endParam");
-      // The kernel would take so little for all of it.
-      if (Math.abs(end - start) * Math.max(n("radius"), n("minorRadius")) < 1e-8)
+      // Counterclockwise from start to end, whichever number is the larger. The kernel would take next to
+      // nothing for all of it.
+      const [turn, around] = [end - start, 2 * Math.PI];
+      const isWholeTurn =
+        turn > Math.PI && Math.abs(turn - Math.round(turn / around) * around) < 1e-9;
+      if (!isWholeTurn && ((turn % around) + around) % around < 1e-6)
         return unreplayable("Part of a sketch ellipse that ends where it starts");
+      const last = isWholeTurn ? start + around : end;
       // By Onshape's own numbers for it: the angles are the ellipse's parameter, from its major axis.
-      return `skEllipticalArc(sketch, ${id}, {${construction}});\n    skSetInitialGuess(sketch, {${id} : [${[n("xCenter"), n("yCenter"), n("xDir"), n("yDir"), n("radius"), n("minorRadius"), start, end].join(", ")}]});`;
+      return `skEllipticalArc(sketch, ${id}, {${construction}});\n    skSetInitialGuess(sketch, {${id} : [${[n("xCenter"), n("yCenter"), n("xDir"), n("yDir"), n("radius"), n("minorRadius"), start, last].join(", ")}]});`;
     case "CurveGeometryInterpolatedSpline":
       return splineThroughPoints(entity, geometry);
     case "CurveGeometrySpline":
