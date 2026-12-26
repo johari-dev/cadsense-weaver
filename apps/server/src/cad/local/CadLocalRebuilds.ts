@@ -451,7 +451,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
       } satisfies CadLocalResult;
     };
-    if (modelId === null) yield* models.dropLocal(threadId, of);
+    /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
+    const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
+      of._tag === "local" ? change : mirror.whileRestorable({ threadId, ...of }, change);
+    if (modelId === null) yield* inPlace(models.dropLocal(threadId, of));
     else {
       const source = { ...of, modelId };
       const save = models.saveLocal({
@@ -469,10 +472,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             keep: { madeOf, result: resultOf(true) },
           }),
       });
-      isTrusted =
-        of._tag === "local"
-          ? yield* save
-          : ((yield* mirror.whileRestorable({ threadId, ...of }, save)) ?? false);
+      isTrusted = (yield* inPlace(save)) ?? false;
       // Parts without a base are compared with the same nothing, so that cannot tell them apart.
       if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
         yield* models.dropLocal(threadId, of);

@@ -1177,6 +1177,26 @@ it.live("shows a milestone from before a sync as it was, and builds nothing for 
   ),
 );
 
+it.live("leaves a milestone the shape it had when a rebuild fails after a sync", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, []],
+        [other, plate],
+      ]);
+      const milestone = yield* world.keep("Empty");
+      const { milestoneId, draftRevision } = milestone;
+      // An older engine got a shape from it, and this one does not.
+      const modelId = "old shape";
+      const old = { draftRevision, features: [], stop: null, leftOut: [], modelId };
+      const shape = { milestoneId, modelId, bytes: "" };
+      world.kept.set(milestoneId, { madeOf: "an older engine", result: old, shape });
+      world.aroundMilestone(world.importInto(mine, 1).pipe(Effect.orDie), Effect.void);
+      assert.deepEqual(yield* world.rebuildMilestone(milestone), old);
+    }),
+  ),
+);
+
 it.live(
   "S4 a milestone whose shape a sync dropped is built again before it is said to be there",
   () =>
