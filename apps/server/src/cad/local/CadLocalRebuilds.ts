@@ -454,7 +454,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (modelId === null) yield* models.dropLocal(threadId, of);
     else {
       const source = { ...of, modelId };
-      isTrusted = yield* models.saveLocal({
+      const save = models.saveLocal({
         threadId,
         source,
         modelPath,
@@ -469,14 +469,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             keep: { madeOf, result: resultOf(true) },
           }),
       });
-      // Parts without a base are compared with the same nothing, so that cannot tell them apart.
-      const isStillOf =
+      isTrusted =
         of._tag === "local"
-          ? isCurrent(threadId, draft)
-          : Effect.map(mirror.milestoneDraft({ threadId, ...of }), ({ canRestore }) => canRestore);
-      const drop = models.dropLocal(threadId, of);
-      if (isTrusted && !(yield* isStillOf.pipe(Effect.onInterrupt(() => Effect.ignore(drop))))) {
-        yield* drop;
+          ? yield* save
+          : ((yield* mirror.whileRestorable({ threadId, ...of }, save)) ?? false);
+      // Parts without a base are compared with the same nothing, so that cannot tell them apart.
+      if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
+        yield* models.dropLocal(threadId, of);
         isTrusted = false;
       }
     }

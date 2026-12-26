@@ -198,6 +198,15 @@ export class CadMirror extends Context.Service<
     readonly milestoneDraft: (
       input: CadReadMilestoneInput,
     ) => Effect.Effect<{ readonly draft: CadDraft; readonly canRestore: boolean }, CadLocalError>;
+    /**
+     * Runs `save` with something made of this milestone, and lets no sync or import in until it has ended.
+     * Null when the milestone is of an older base by now, and nothing is saved. `save` must not ask for the
+     * thread's draft, which waits for it.
+     */
+    readonly whileRestorable: <A, E, R>(
+      input: CadReadMilestoneInput,
+      save: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A | null, E | CadLocalError, R>;
     /** For the user alone. Keeps the present as a milestone first. */
     readonly restoreMilestone: (
       input: CadRestoreMilestoneInput,
@@ -1227,6 +1236,13 @@ const make = Effect.gen(function* () {
     }).pipe((read) => copyLock.withLock(input.threadId, read));
   });
 
+  const whileRestorable: CadMirror["Service"]["whileRestorable"] = (input, save) =>
+    Effect.gen(function* () {
+      const found = yield* findMilestone(input);
+      const copy = yield* open(input.threadId);
+      return copy !== null && Milestones.isOfBase(found, baseOf(copy)) ? yield* save : null;
+    }).pipe((run) => copyLock.withLock(input.threadId, run));
+
   const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
     milestoneDraft(input).pipe(
       Effect.map(({ draft: { baseFeatures, workingFeatures, variableChanges, partLooks } }) => ({
@@ -1463,6 +1479,7 @@ const make = Effect.gen(function* () {
     saveMilestone,
     readMilestone,
     milestoneDraft,
+    whileRestorable,
     restoreMilestone,
     milestones,
     requests,

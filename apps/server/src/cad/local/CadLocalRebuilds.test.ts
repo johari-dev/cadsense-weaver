@@ -152,6 +152,8 @@ const startWorld = Effect.fn("startWorld")(function* (
   >();
   const milestoneSaves: Array<CadMilestoneId> = [];
   let beforeSave: Effect.Effect<void> = Effect.void;
+  let beforeMilestone: Effect.Effect<void> = Effect.void;
+  let afterMilestone: Effect.Effect<void> = Effect.void;
   let afterSave: Effect.Effect<void> = Effect.void;
   let afterKept: Effect.Effect<void> = Effect.void;
   let featureStatuses: CadManifest["featureStatuses"] = {};
@@ -181,6 +183,11 @@ const startWorld = Effect.fn("startWorld")(function* (
               })),
             ),
           sketchText: () => Effect.sync(() => text && text.path),
+          whileRestorable: (input, save) =>
+            Effect.suspend(() => beforeMilestone).pipe(
+              Effect.andThen(copies.mirror.whileRestorable(input, save)),
+              Effect.tap(() => Effect.suspend(() => afterMilestone)),
+            ),
         }),
       ),
       Layer.provide(
@@ -326,6 +333,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** Runs after a kept shape was found, and before anyone is told. */
     afterKept: (effect: Effect.Effect<void>) => {
       afterKept = effect;
+    },
+    /** Run right before and after a milestone's shape is stored, where a sync or an import can. */
+    aroundMilestone: (before: Effect.Effect<void>, after: Effect.Effect<void>) => {
+      [beforeMilestone, afterMilestone] = [before, after];
     },
     /** Runs before each model is stored. */
     beforeSave: (effect: Effect.Effect<void>) => {
@@ -1116,17 +1127,13 @@ it.live("S2 S12 a milestone of an older base shows no shape, also when it gets o
         [other, plate],
       ]);
       const milestone = yield* world.keep("Start");
-      const saves: Array<string> = [];
       // Another part is opened just before the shape of this one is stored.
-      world.beforeSave(
-        Effect.suspend(() => {
-          saves.push("save");
-          world.beforeSave(Effect.void);
-          return world.importInto(mine, 1).pipe(Effect.orDie);
-        }),
-      );
+      let opened = 0;
+      const open = Effect.suspend(() => world.importInto(mine, ++opened)).pipe(Effect.orDie);
+      world.aroundMilestone(open, Effect.void);
       const result = yield* world.rebuildMilestone(milestone);
-      assert.deepEqual(saves, ["save"]);
+      assert.strictEqual(opened, 1);
+      assert.lengthOf(world.milestoneSaves, 0);
       assert.deepInclude(result.stop, { featureId: null, reason: "not-compared" });
       assert.isNull(result.modelId);
       assert.isFalse(world.savedMilestones.has(mine));
@@ -1155,6 +1162,12 @@ it.live("shows a milestone from before a sync as it was, and builds nothing for 
       assert.isNull(modelId);
       assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
       assert.lengthOf(world.milestoneSaves, saves);
+      // A sync right after a shape was stored leaves it to look at.
+      const late = yield* world.keep("Late");
+      world.aroundMilestone(Effect.void, world.importInto(mine, 0).pipe(Effect.orDie));
+      assert.isNotNull((yield* world.rebuildMilestone(late)).modelId);
+      assert.isTrue(world.kept.has(late.milestoneId));
+      world.aroundMilestone(Effect.void, Effect.void);
       // One of another draft is of what the same message stood for earlier.
       const { shape, ...keep } = world.kept.get(seen.milestoneId)!;
       const earlier = { ...built, draftRevision: built.draftRevision + 1 };
