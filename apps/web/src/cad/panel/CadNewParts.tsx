@@ -21,6 +21,7 @@ import { newPartContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import type { drawnParts, NewParts } from "./newParts";
 import { PartDetail } from "./CadRobotPart";
+import { AssemblyInOnshape } from "./OpenOnshapeButton";
 import { nameAmong, withoutNumber } from "./robotRows";
 import { CAD_SURFACE_CLASS, CAD_ADDED_CLASS } from "./surface";
 
@@ -151,7 +152,10 @@ export function NewPartCard(props: {
           </PartDetail>
           {ids.some((id) => drawn.has(id)) ? null : (
             <p className="text-warning-foreground">
-              <T>Not drawn now. It is still being built, or your part does not make it any more.</T>
+              <T>
+                Not drawn now. It is still being built, or your part does not make it any more. Then
+                take it back.
+              </T>
             </p>
           )}
         </div>
@@ -176,6 +180,7 @@ export function NewPartCard(props: {
 /** Parts that went into Onshape where they were when they were sent, although somebody has moved them here since. */
 export function MovedTooLate(props: {
   readonly parts: NewParts["movedTooLate"];
+  readonly on: CadAssembly["ref"];
   readonly onRead: () => void;
 }) {
   const { parts } = props;
@@ -184,8 +189,13 @@ export function MovedTooLate(props: {
   const namesOf = (some: typeof parts) => [...new Set(some.map(({ name }) => name))].join(", ");
   const [moved, held] = [namesOf(parts.filter(isMovedLate)), namesOf(parts.filter(isHeldLate))];
   return (
-    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
-      <p role="alert" className="min-w-0 wrap-anywhere">
+    <div
+      className={cn(
+        CAD_SURFACE_CLASS,
+        "flex max-w-full flex-wrap items-center justify-end gap-x-3 gap-y-2 px-3 py-2",
+      )}
+    >
+      <p role="alert" className="min-w-0 flex-1 basis-56 wrap-anywhere">
         {[
           moved &&
             gt`${{ names: moved }} was moved here after you sent it. In Onshape it is still where you sent it. Move it there.`,
@@ -195,7 +205,8 @@ export function MovedTooLate(props: {
           .filter((line) => line !== "")
           .join(" ")}
       </p>
-      <Button size="xs" variant="outline" className="shrink-0" onClick={props.onRead}>
+      <AssemblyInOnshape on={props.on} />
+      <Button size="xs" variant="ghost-muted" className="shrink-0" onClick={props.onRead}>
         <T>Got it</T>
       </Button>
     </div>

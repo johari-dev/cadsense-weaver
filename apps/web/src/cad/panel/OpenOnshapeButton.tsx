@@ -1,3 +1,4 @@
+import type { CadAssembly } from "@t3tools/contracts";
 import { T } from "gt-react";
 
 import { Button } from "../../components/ui/button";
@@ -14,3 +15,21 @@ export function OpenOnshapeButton({ error }: { readonly error: unknown }) {
     </Button>
   );
 }
+
+/** To the assembly itself, for what can only be done there. */
+export const AssemblyInOnshape = ({ on }: { readonly on: CadAssembly["ref"] }) => (
+  <Button
+    size="xs"
+    variant="outline"
+    className="shrink-0"
+    render={
+      <a
+        href={`https://cad.onshape.com/documents/${on.documentId}/w/${on.workspaceId}/e/${on.elementId}`}
+        target="_blank"
+        rel="noreferrer"
+      />
+    }
+  >
+    <T>Open in Onshape</T>
+  </Button>
+);

@@ -323,7 +323,7 @@ it("R5.1 R5.2 R5.6 lists what the assembly is made of, and says what is not on s
   expect(rows()).toEqual([
     "Arm7",
     "Bumper",
-    "Old spacerIts part is gone from the Part Studio.",
+    "Old spacerIts part is gone from the Part Studio. Take it out of the assembly in Onshape, or bring the part back.",
     "Test weightSwitched off in Onshape",
     "CoverHidden in Onshape",
   ]);
@@ -552,6 +552,12 @@ it("R5.19 says how many parts Onshape gave no shape for, and asks again with a c
     new RegExp(`${parts} parts? (is|are) not shown: Onshape gave no shape`);
   await expect.element(page.getByRole("alert")).toMatchTextContent(says(count));
   await shot("robot-without-shapes");
+  // They can be deep in closed groups.
+  await button("Show in the list").click();
+  const bolts = list.getByRole("button", { name: /^Bolt/, pressed: true });
+  await expect.element(bolts.first()).toBeVisible();
+  expect(app.asked.lit).toHaveLength(count);
+  expect(app.cad.calls).toEqual([]);
   await button("Try again").click();
   expect(app.cad.calls).toEqual([{ method: "syncAssembly", input: { threadId: thread.id } }]);
   // A file that lacks one part counts too, but asking again would bring nothing new.
@@ -600,12 +606,15 @@ it("R5.24 says that the robot is older than the open part, also with new parts o
   const { status, pieces } = robot();
   const older = { pieces, status: { ...status, isOlderThanPart: true } };
   await using app = await openRobot({ assembly: older });
-  const note = page.getByText(
-    "The robot is older than the open part. Sync to bring it up to date.",
-  );
+  const note = page.getByText("The assembly is older than the open part.");
   await expect.element(note).toBeVisible();
   await expect.element(robotSource).toBeVisible();
   await shot("robot-older-than-part");
+  await button("Sync the assembly").click();
+  expect(app.cad.calls).toEqual([{ method: "syncAssembly", input: { threadId: thread.id } }]);
+  await act(() => app.cad.set({ session: { _tag: "signed-out" } }));
+  await expect.element(button("Sync the assembly")).not.toBeInTheDocument();
+  await expect.element(button("Sign in to Onshape").first()).toBeVisible();
   await act(() =>
     app.cad.set({ assembly: { pieces, status: { ...older.status, isLoading: true } } }),
   );
@@ -615,12 +624,36 @@ it("R5.24 says that the robot is older than the open part, also with new parts o
   await expect.element(note).not.toBeInTheDocument();
 });
 
+it("16 says of a part where its place is set, and of one that is gone what to do", async () => {
+  const world = withNew(BRACES);
+  await using app = await openRobot(world);
+  const place = page.getByText("Its place is set in Onshape.");
+  await app.click("bumper");
+  await expect.element(place).toBeVisible();
+  await shot("robot-place-in-onshape");
+  // This one can be moved here.
+  await app.click("placed-1");
+  await expect.element(card("Tower brace <1>")).toBeVisible();
+  await expect.element(place).not.toBeInTheDocument();
+  await list.getByRole("button", { name: /^Old spacer/ }).click();
+  const link = page.getByRole("link", { name: "Open in Onshape" });
+  const { documentId, workspaceId, elementId } = world.assembly.status.ref;
+  await expect
+    .element(link)
+    .toHaveAttribute(
+      "href",
+      `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+    );
+  await expect.element(place).not.toBeInTheDocument();
+  await shot("robot-part-gone");
+});
+
 it("R5.25 says that the robot is from before the last sync, also with new parts on it", async () => {
   const world = withNew(BRACES);
   const { status, pieces } = world.assembly;
   await using app = await openRobot(world);
   await expect.element(badge(2)).toBeVisible();
-  await expect.element(page.getByText("As before the last sync")).not.toBeInTheDocument();
+  await expect.element(page.getByText("From before the last sync")).not.toBeInTheDocument();
   // The list of parts is of the new sync, and Onshape stopped before all of its shapes were here.
   const revision = status.revision + 1;
   const assembly = {
@@ -628,7 +661,7 @@ it("R5.25 says that the robot is from before the last sync, also with new parts 
     status: { ...status, revision, shapes: ["ready", "waiting", "ready"] as const },
   };
   await act(() => app.cad.set({ assembly }));
-  await expect.element(page.getByText("As before the last sync")).toBeVisible();
+  await expect.element(page.getByText("From before the last sync")).toBeVisible();
   await expect.element(badge(2)).toBeVisible();
   // The new parts are not from there.
   expect(page.getByText("From Onshape").elements()).toEqual([]);
@@ -649,7 +682,7 @@ it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps
   );
   // The robot is still the one from before.
   await act(() => app.cad.set({ assembly: { ...after, pieces: before.pieces } }));
-  await expect.element(page.getByText("As before the last sync")).toBeVisible();
+  await expect.element(page.getByText("From before the last sync")).toBeVisible();
   expect(list.getByText(/could not be loaded/).elements()).toEqual([]);
   await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
   await vi.waitFor(() => expect(rows().some((row) => row?.startsWith("Bumper"))).toBe(false));
@@ -1442,6 +1475,70 @@ it("N1 leaves nothing pale or moved behind when the part is shown instead", asyn
   expect(app.asked.places).toBeNull();
 });
 
+it("15 the list makes way for a part that was placed under it", async () => {
+  await using app = await openRobot({ ...withNew([]), bought: [LOADED] }, 760, buyer);
+  await list.getByRole("button", { name: /^Gear 20T/ }).click();
+  const { left, top } = list.element().getBoundingClientRect();
+  const { x, y } = app.viewer.canvas.getBoundingClientRect();
+  vi.spyOn(app.viewer, "project").mockReturnValue({ x: left - x + 40, y: top - y + 60 });
+  await button("Place it myself").click();
+  await expect.element(card("Gear 20T")).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
+});
+
+it("N8 the list stays for a link that nobody has loaded yet", async () => {
+  await using app = await openRobot({ ...withNew([]), bought: [LOADED] }, 760, buyer);
+  await list.getByRole("button", { name: /^Gear 20T/ }).click();
+  await button("Add a bought part").click();
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await field.fill("https://cad.onshape.com/documents/9");
+  const { left, top } = list.element().getBoundingClientRect();
+  const { x, y } = app.viewer.canvas.getBoundingClientRect();
+  vi.spyOn(app.viewer, "project").mockReturnValue({ x: left - x + 40, y: top - y + 60 });
+  await button("Place it myself").click();
+  await expect.element(card("Gear 20T")).toBeVisible();
+  await expect.element(field).toHaveValue("https://cad.onshape.com/documents/9");
+});
+
+it("N6 N10 the parts without a shape are all in the list, whatever hid them", async () => {
+  const lacking = PIECES.filter(({ kind, state }) => kind === "part" && state === "shown");
+  const ids = lacking.map(({ path }) => path.join(" "));
+  const { status, pieces } = robot();
+  const assembly = { pieces, status: { ...status, robot: { ...status.robot!, missing: ids } } };
+  const world = sendable(BRACES);
+  await using app = await openRobot({ ...world, assembly });
+  const show = button("Show in the list");
+  await expect.element(show).toBeVisible();
+  // A search opens a group only for as long as it is there. The motor is the only one in its group.
+  await page.getByRole("searchbox").fill("motor");
+  await button("Measure").click();
+  await show.click();
+  await expect.element(page.getByRole("searchbox")).toHaveValue("");
+  await vi.waitFor(() => expect(new Set(app.asked.lit)).toEqual(new Set(ids)));
+  await expect.element(list.getByRole("button", { name: /^Motor/ })).toBeVisible();
+  await expect.element(list.getByRole("button", { name: /^Bolt/ }).first()).toBeVisible();
+});
+
+it("N10 offers no list where a send leaves no room for it, and wraps a long note", async () => {
+  const world = sendable(BRACES);
+  const { status, pieces } = world.assembly;
+  const assembly = {
+    pieces,
+    status: { ...status, robot: { ...status.robot!, missing: ["bumper"] } },
+  };
+  const movedTooLate = [newPart(1, "Tower brace", 0.4)];
+  const placing = { ...world.placing, movedTooLate };
+  await using app = await openRobot({ ...world, assembly, placing }, 360);
+  await expect.element(button("Show in the list")).toBeVisible();
+  const note = page.getByText(/was moved here after you sent it/);
+  await expect.element(note).toBeVisible();
+  expect(note.element().getBoundingClientRect().width).toBeGreaterThan(200);
+  await shot("robot-notes-narrow");
+  await act(() => app.cad.set({ batch: sentBatch(world) }));
+  // Whatever is hidden has no role either.
+  await expect.element(button("Show in the list")).not.toBeInTheDocument();
+});
+
 it("says that a move came too late for its merge, until the user has read it", async () => {
   const world = withNew([]);
   const late = [newPart(1, "Tower brace", 0.4)];
@@ -1453,6 +1550,8 @@ it("says that a move came too late for its merge, until the user has read it", a
     .element(page.getByText(/^Tower brace was moved here after you sent it\./))
     .toBeVisible();
   await shot("robot-new-too-late");
+  await expect.element(page.getByRole("link", { name: "Open in Onshape" })).toBeVisible();
+  await shot("robot-moved-late");
   await button("Got it").click();
   await expect.element(page.getByText(/was moved here after you sent it/)).not.toBeInTheDocument();
   expect(app.asked.focus).toBeNull();
