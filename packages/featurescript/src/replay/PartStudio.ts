@@ -58,6 +58,8 @@ export interface Rebuild {
   readonly oc: Oc | null;
   /** For queries about what's built. Running features in it doesn't change the studio. */
   readonly context: FsValue;
+  /** The model as each of `features` found it, and as the last one left it: one more than those. */
+  readonly models: readonly ModelContext[];
   /**
    * The query for a face, edge or other entity someone picked on this shape, by its entity's id, or
    * why there's none. It names the same thing in Onshape, and still does once sizes change (see
@@ -167,6 +169,7 @@ export class PartStudio {
       geometry: model.oc ? model.geometry : null,
       oc: model.oc,
       context,
+      models: [this.engine.start, ...kept.map((one) => one.context)].map(modelIn),
       pick: (entityId, options) => this.pick(context, entityId, options),
     };
   }
