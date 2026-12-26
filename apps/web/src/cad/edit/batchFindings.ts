@@ -55,15 +55,18 @@ export const failedFeatures = (
   // After another edit nobody knows whether the problem is still there.
   if (batch === null || batch.plan.draftRevision !== revision) return failed;
   const { state } = batch;
-  const isReady = state._tag === "ready-to-merge";
-  if (!isReady && !(state._tag === "failed" && state.failure._tag === "rebuild-failed"))
-    return failed;
-  const problems = isReady ? state.problems : state.failure.problems;
+  const problems =
+    state._tag === "ready-to-merge"
+      ? state.problems
+      : state._tag === "failed" && state.failure._tag === "rebuild-failed"
+        ? state.failure.problems
+        : null;
+  if (problems === null) return failed;
   const placeholders = placeholdersOf(batch);
   const idOf = ({ featureId }: (typeof problems)[number]) =>
     placeholders.get(featureId) ?? featureId;
   // Only this looked at every feature. A send can also fail before that.
-  if (isReady) {
+  if (state._tag === "ready-to-merge") {
     const named = new Set<string>(problems.map(idOf));
     for (const featureId of failed.keys()) if (!named.has(featureId)) failed.delete(featureId);
   }
