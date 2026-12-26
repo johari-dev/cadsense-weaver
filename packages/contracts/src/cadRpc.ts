@@ -400,6 +400,8 @@ export const CadUpdateDraftInput = Schema.Struct({
   ...CadThreadInput.fields,
   revision: NonNegativeInt,
   operations: Schema.Array(CadOperation),
+  /** One document history step, by itself. undo-part takes the selected tab's last edit. */
+  step: Schema.optionalKey(Schema.Literals(["undo", "redo", "undo-part"])),
   /** Every changed value the draft has afterwards. Without it they stay as they are. */
   variableChanges: Schema.optionalKey(Schema.Array(CadVariableChange)),
   /** The same for the names and colors of parts. */

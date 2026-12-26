@@ -701,6 +701,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         milestones: () => Stream.empty,
         requests: () => Stream.empty,
         wentBackTo: () => Effect.succeed(null),
+        readDocument: () => Effect.die("unused"),
         readDraft: () =>
           Effect.suspend(() =>
             isPartOpen
