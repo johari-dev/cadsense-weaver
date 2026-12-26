@@ -883,6 +883,32 @@ robotTest("R2.24 is not confirmed before all of it is, though a part of it has c
   }),
 );
 
+robotTest("R2.25 keeps what is on screen when nothing likely has the part", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [ARM]: "b1".repeat(12), [MORE]: "c1".repeat(12) };
+    onshape.features = { [ARM]: [{ ...extrude, featureType: "importDerived" }] };
+    onshape.assemblies[ROBOT] = [{ name: "Arm", tab: ARM }];
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    // The part it is made from is another one now, and so the arm has another id.
+    onshape.now = id("7");
+    onshape.tabVersions[MORE] = "c2".repeat(12);
+    onshape.partIds[ARM] = "NEW";
+    onshape.assemblies[ROBOT] = [{ name: "Arm", tab: ARM, partId: "NEW" }];
+    const held = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+    yield* assemblies.sync({ threadId });
+    yield* held.reached;
+    assert.deepEqual((yield* statusOf(assemblies))!.robot, before.robot);
+    assert.deepEqual(yield* world.drawn, ["Arm"]);
+    yield* held.release;
+    const after = yield* settled(assemblies);
+    assert.strictEqual(after.robot?.revision, after.revision);
+    assert.deepEqual(after.robot?.missing, []);
+  }),
+);
+
 robotTest("R2.15 takes no version that Onshape could not have given", (world) =>
   Effect.gen(function* () {
     const { onshape, shapeReads } = world;

@@ -645,7 +645,9 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
           size: status.robot.isUnconfirmed
             ? "not known before Onshape has confirmed every shape"
             : `${picture.size.join(" x ")} mm along X, Y, Z`,
-          ...(views.some((view) => typeof view !== "string") && { cameras: picture.cameras }),
+          // They follow from the sizes of what they look at.
+          ...(views.some((view) => typeof view !== "string") &&
+            !status.robot.isUnconfirmed && { cameras: picture.cameras }),
           screenshot: {
             mimeType: "image/jpeg" as const,
             data: picture.jpeg,

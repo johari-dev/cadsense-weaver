@@ -554,6 +554,19 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
   }),
 );
 
+live("says no size of an assembly that Onshape has not confirmed, nor what follows from it", () =>
+  Effect.gen(function* () {
+    const { look } = yield* connect({
+      status: { ...status, robot: { ...status.robot!, isWhole: false, isUnconfirmed: true } },
+    });
+    const { structuredContent } = yield* look({ views: [{ azimuth: 0, elevation: 0 }] });
+    expect(structuredContent).not.toHaveProperty("cameras");
+    expect(structuredContent).toMatchObject({
+      size: "not known before Onshape has confirmed every shape",
+    });
+  }),
+);
+
 live("the picture says where the cameras were only to who passed one", () =>
   Effect.gen(function* () {
     const { look } = yield* connect({ status });

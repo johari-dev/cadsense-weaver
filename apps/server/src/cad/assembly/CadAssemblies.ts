@@ -599,6 +599,7 @@ const make = Effect.gen(function* () {
       ],
       shapes: [...own, ...extra],
       isWhole,
+      isUnconfirmed,
       movable: pieces.map(({ path }) => pieceId(path)),
       whenSaved: Effect.fnUntraced(function* ({ modelId, missing, own }) {
         // The first one appears once, so it waits for what was placed meanwhile. `draw` goes on with that.
