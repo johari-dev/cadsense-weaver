@@ -128,8 +128,8 @@ export interface CadEditLayerProps {
   readonly robot: CadAssembly | null;
   /** What this computer last made of the draft, whichever shape is on screen. */
   readonly built: CadLocalResult | null;
-  /** It is building the newest draft, and `built` is older or not there yet. */
-  readonly isBuilding: boolean;
+  /** Whether this computer builds drafts at all. Then `built` follows the draft. */
+  readonly canBuild: boolean;
   /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
   readonly onShowNow: (() => void) | null;
 }
@@ -207,6 +207,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<OpenTool | null>(null);
+  /** This computer's shape that a tool went to in vain. The next one does not go there again. */
+  const [missed, setMissed] = useState<string | null>(null);
   const [typed, setTyped] = useState<TypedSize | null>(null);
   const [addedId, setAddedId] = useState<OnshapeFeatureId | null>(null);
   /** The model version being circled, null while the circle tool is off. */
@@ -231,9 +233,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       : lastSelection;
   // Closed for good, not hidden, or a form would come back later and catch what is typed elsewhere.
   if (open !== null) {
-    const isGone = open.modelVersion !== modelVersion || (open.viewer ?? viewer) !== viewer;
-    if (props.measuring || readOnly || isGone) setOpen(null);
-    else if (open.viewer !== viewer) setOpen({ ...open, viewer });
+    const isWaiting = open.viewer === null;
+    const isGone =
+      open.modelVersion !== modelVersion ||
+      // Nothing can be added to an older one any more.
+      (isWaiting ? local?.draftRevision !== draft.revision : open.viewer !== viewer);
+    if (props.measuring || readOnly || isGone) {
+      setOpen(null);
+      if (isWaiting) setMissed(open.modelVersion);
+    } else if (isWaiting && viewer !== null) setOpen({ ...open, viewer });
   }
   const canCircle = props.toolbar && shows !== "batch" && !props.measuring;
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
@@ -310,7 +318,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (local === null || "problem" in used) return used;
     const named = local.namedFaces?.find(({ faceId }) => faceId === pick.id);
     return named === undefined
-      ? { problem: draft.manifest === null ? "unnamed-face" : "unnamed-face-but-main" }
+      ? { problem: draft.baseFeatures.length === 0 ? "unnamed-face" : "unnamed-face-but-main" }
       : pickWithTool(picking, { ...pick, named });
   };
   const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
@@ -360,15 +368,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const empty = startTool(kind, draft.workingFeatures);
     const next = { id: Symbol(kind), saving: false };
     const canUse = picked !== null && !("problem" in pickWithTool(empty, picked));
-    if (worksOnNow(kind, canUse ? picked : null)) {
+    const modelOfNow = versionOf(props.built);
+    if (modelOfNow !== missed && worksOnNow(kind, canUse ? picked : null)) {
       props.onShowNow?.();
-      const modelVersion = versionOf(props.built);
       return setOpen({
         ...next,
         tool: empty,
         click: null,
         problem: null,
-        modelVersion,
+        modelVersion: modelOfNow,
         viewer: null,
       });
     }
@@ -604,14 +612,18 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const doubtAboutPreview = (using: FeatureTool) => {
     if (local !== null || (using.kind !== "hole" && using.kind !== "extrude")) return null;
     const { built } = props;
+    // It will be in there by the name of its face, or cannot be added like this at all.
+    if (withSyncedName(using, draft, built) !== using || "problem" in finishTool(using, draft))
+      return null;
     const id = using.pick?.id;
     // Until the first build is done, every face may still turn out to have a name.
     const canHaveName = built === null || built.syncedFaces?.some(({ faceId }) => faceId === id);
-    const isLate = props.isBuilding && built?.draftRevision !== draft.revision;
-    const hasChanges = draft.operations.length > 0 || draft.variableChanges.length > 0;
+    const isLate = props.canBuild && built?.draftRevision !== draft.revision;
+    const { operations, variableChanges, partLooks = [] } = draft;
+    const hasChanges = operations.length + variableChanges.length + partLooks.length > 0;
     // On an unchanged draft only a hole is saved with that name.
     if (isLate && canHaveName && (using.kind === "hole" || hasChanges))
-      return m(PREVIEW_DOUBTS.building);
+      return m(PREVIEW_DOUBTS["not-built"]);
     return worksOnNow(using.kind, using.pick) ? m(PREVIEW_DOUBTS["on-main"]) : null;
   };
   /** What to ask before adding it, null when there is nothing to ask. */

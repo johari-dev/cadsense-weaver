@@ -359,7 +359,7 @@ function Panel(props: {
   thread?: string;
   robot?: CadAssembly;
   built?: CadLocalResult | null;
-  isBuilding?: boolean;
+  canBuild?: boolean;
   /** This computer's shape, for when the user or a tool goes to it. Its model takes until `isLoaded`. */
   now?: CadLocalResult;
   isLoaded?: boolean;
@@ -396,7 +396,7 @@ function Panel(props: {
               readVersion={server.readVersion}
               robot={props.robot ?? null}
               built={props.built ?? null}
-              isBuilding={props.isBuilding ?? false}
+              canBuild={props.canBuild ?? false}
               onShowNow={props.now === undefined || isNow ? null : () => setNow(true)}
               toolbar
               updateDraft={server.updateDraft}
@@ -2456,11 +2456,14 @@ describe("a tool on Main while the draft has changes", () => {
     await screen.getByRole("button", { name: "Add hole" }).click();
     await isOn("Add hole", true);
     expect(onHoldModel).not.toHaveBeenCalled();
-    // Another edit has replaced it before it could be loaded.
+    // Another edit makes it older before it could be loaded, and the new one is not built yet.
     await act(() => server.save("agent", change(server.features, BORE, "holeDiameterV3", "8 mm")));
-    const newer = { ...now, draftRevision: server.state.draft.revision };
-    await show({ isLoaded: false, onHoldModel, now: newer, built: newer });
     await isOn("Add hole", false);
+    await show({ onHoldModel });
+    await isOn("Add hole", false);
+    expect(onHoldModel).not.toHaveBeenCalled();
+    await panel.main.click();
+    const newer = { ...now, draftRevision: server.state.draft.revision };
     await show({ onHoldModel, now: newer, built: newer });
     await screen.getByRole("button", { name: "Add hole" }).click();
     await expect.poll(() => onHoldModel.mock.lastCall).toEqual([true]);
@@ -2480,14 +2483,22 @@ describe("a tool on Main while the draft has changes", () => {
 
   it("starts nothing when the user goes back before the shape is there", async () => {
     await using panel = await openOnMain();
-    const { isOn, isOnMain, main, screen, show } = panel;
+    const { isOn, isOnMain, main, screen, show, viewer } = panel;
     await show({ isLoaded: false });
     await screen.getByRole("button", { name: "Add hole" }).click();
     await isOnMain(false);
     await main.click();
     await isOn("Add hole", false);
-    await show();
-    await isOn("Add hole", false);
+    // That shape may never come, so the next one starts right here, and asks before it is added.
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await isOn("Add hole", true);
+    await isOnMain(true);
+    await viewer.click(top);
+    await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByText(/^On Main, this will not be in the preview/))
+      .toBeVisible();
   });
 
   it("stays on Main for what Now cannot take", async () => {
@@ -2528,7 +2539,12 @@ describe("a tool on Main while the draft has changes", () => {
     await screen.getByRole("button", { name: "Add hole" }).click();
     // Then another face after all, which Now does have.
     await viewer.click(top);
-    await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+    // A missing size comes first.
+    const size = screen.getByRole("textbox", { name: "Diameter" });
+    await size.fill("");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Type a size.")).toBeVisible();
+    await size.fill("5 mm");
     await userEvent.keyboard("{Enter}");
     await expect
       .element(screen.getByText(/^On Main, this will not be in the preview/))
@@ -2540,12 +2556,12 @@ describe("a tool on Main while the draft has changes", () => {
   });
 });
 
-it("asks before it adds a hole while this computer still builds the part", async () => {
+it("asks before it adds a hole that this computer has not built the part for yet", async () => {
   await using panel = await openWithChat();
   const { screen, server, viewer } = panel;
   const face = `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`;
   const part = `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`;
-  const question = screen.getByText(/^This computer is still building the part/);
+  const question = screen.getByText(/^This computer has not built the newest draft/);
   const start = async (tool: string, size: string) => {
     await screen.getByRole("button", { name: tool }).click();
     await viewer.click({ normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
@@ -2553,7 +2569,7 @@ it("asks before it adds a hole while this computer still builds the part", async
     await userEvent.keyboard("{Enter}");
   };
   const count = server.features.length;
-  await screen.rerender(panel.panel({ isBuilding: true }));
+  await screen.rerender(panel.panel({ canBuild: true }));
   await start("Add hole", "Diameter");
   await expect.element(question).toBeVisible();
   expect(server.features).toHaveLength(count);
@@ -2567,15 +2583,34 @@ it("asks before it adds a hole while this computer still builds the part", async
 
   // Whoever does not want to wait can go on.
   await act(() => server.save("user", bracket));
-  await screen.rerender(panel.panel({ built, isBuilding: true }));
+  await screen.rerender(panel.panel({ built, canBuild: true }));
   await start("Add hole", "Diameter");
   await expect.element(question).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect.poll(() => server.features.length).toBe(count + 2);
   expect(JSON.stringify(server.features.slice(-2))).toContain('"deterministicIds":["JXK"]');
 
+  // With only a name or a color changed, the hole still gets the name of its face.
+  const looks: Looks = [
+    { madeBy: OnshapeFeatureId.make(BASE), nth: 0, name: "Plate", color: null },
+  ];
+  await act(() => server.save("agent", bracket, [], looks));
+  const renamed: CadLocalResult = {
+    ...built,
+    draftRevision: server.state.draft.revision,
+    stop: null,
+    namedFaces: [{ faceId: "T65", face, part }],
+  };
+  await screen.rerender(panel.panel({ built: renamed, now: renamed, canBuild: true }));
+  // Picked first, a side keeps the tool on Main.
+  await viewer.click({ id: "JSide", normal: [0, -1, 0], point: [0.01, -0.025, 0.006] });
+  await start("Add hole", "Diameter");
+  await expect.poll(() => server.features.length).toBe(count + 2);
+  expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
+
   // A push of Onshape's own shape has no preview either way.
-  await act(() => server.save("user", bracket));
+  await screen.rerender(panel.panel({ built, canBuild: true }));
+  await act(() => server.save("user", bracket, [], []));
   await start("Extrude a face", "Depth");
   await expect.poll(() => server.features.length).toBe(count + 1);
 });

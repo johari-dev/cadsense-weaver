@@ -484,7 +484,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             hasRow={row !== null}
             localResult={result}
             lastRebuild={rebuild?.result ?? null}
-            isBuilding={rebuild?.rebuilding != null}
+            canBuild={rebuild !== null}
             onShowNow={
               source._tag === "synced" && find("local") !== undefined
                 ? () => showShape("local")
@@ -715,8 +715,8 @@ function OpenedPartStudio(props: {
   readonly localResult: CadLocalResult | null;
   /** The draft's last one, whatever is on screen. */
   readonly lastRebuild: CadLocalResult | null;
-  /** A newer one is on its way. */
-  readonly isBuilding: boolean;
+  /** False for a server that does not rebuild drafts. */
+  readonly canBuild: boolean;
   /** Null unless Onshape's shape is on screen, and this computer's shape of the draft could be. */
   readonly onShowNow: (() => void) | null;
   /** The one on screen, null while that is another shape. */
@@ -1058,7 +1058,7 @@ function OpenedPartStudio(props: {
           onHoldModel={props.onHoldModel}
           robot={props.robot}
           built={props.lastRebuild}
-          isBuilding={props.isBuilding}
+          canBuild={props.canBuild}
           onShowNow={props.onShowNow}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />

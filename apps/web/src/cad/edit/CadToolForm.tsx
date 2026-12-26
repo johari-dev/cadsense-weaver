@@ -47,7 +47,7 @@ export const TOOL_PROBLEMS = {
     "This face cannot be used yet. On a shape from this computer, pick the flat start or end of the extrude that the part began with.",
   ),
   "unnamed-face-but-main": msg(
-    "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with, or choose Main, click the face there, and pick the tool again.",
+    "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with. If the face is on Main too, choose Main, click it there, and pick the tool again.",
   ),
   "draft-moved": msg(
     "The draft has changed since. Close this and pick the face again on the new shape.",
@@ -59,8 +59,8 @@ export const TOOL_PROBLEMS = {
 
 /** What to ask before saving a feature that this computer cannot build then, though it could have. */
 export const PREVIEW_DOUBTS = {
-  building: msg(
-    "This computer is still building the part, so this will not be in the preview. Wait a moment, or press Enter to add it anyway.",
+  "not-built": msg(
+    "This computer has not built the newest draft yet, so this will not be in the preview. Wait a moment, or press Enter to add it anyway.",
   ),
   "on-main": msg(
     "On Main, this will not be in the preview. Choose Now to add it there, or press Enter to add it here anyway.",
