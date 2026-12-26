@@ -16,19 +16,37 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "./cadEnvironment";
 
-/** By thread, how many requests to merge are on their way. Outlives the view that sent them, which can close meanwhile. */
-const useMergesUnderWay = create<Readonly<Record<string, number>>>(() => ({}));
+/** By thread, the send whose merge was asked for. Outlives the view that asked, which can close meanwhile. */
+const useAskedMerges = create<Readonly<Record<string, CadBatch | undefined>>>(() => ({}));
+const forgetMerge = (key: string, asked: CadBatch) =>
+  useAskedMerges.setState((now) => (now[key] === asked ? { [key]: undefined } : now));
 /** The draft must not change under a merge, whose state comes from the server only later. */
 export const useIsMerging = (threadRef: ScopedThreadRef) => {
   const key = scopedThreadKey(threadRef);
-  return useMergesUnderWay((now) => (now[key] ?? 0) > 0);
+  return useAskedMerges((now) => now[key] !== undefined);
 };
+/**
+ * For the panel, once. From the first news of that send its own state says what may change, and an answer to the
+ * request can stay away for good. `batch` is undefined until it is known.
+ */
+export function useEndsMerge(threadRef: ScopedThreadRef, batch: CadBatch | null | undefined) {
+  const key = scopedThreadKey(threadRef);
+  const asked = useAskedMerges((now) => now[key]);
+  const isAsAsked =
+    asked === undefined ||
+    batch === undefined ||
+    (batch?.batchId === asked.batchId && batch.state._tag === asked.state._tag);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- kept outside React for all views, and only the server's news of the send ends it
+  useEffect(() => {
+    if (!isAsAsked) forgetMerge(key, asked);
+  }, [isAsAsked, key, asked]);
+}
 
 export type CadAction =
   | "import"
@@ -112,12 +130,10 @@ export function useCadActions(
     },
   });
 
-  const whileMerging = <Result>(request: Promise<Result>) => {
+  const whileMerging = <Result>(asked: CadBatch, request: Promise<Result>) => {
     const key = scopedThreadKey(threadRef);
-    const count = (by: number) =>
-      useMergesUnderWay.setState((now) => ({ [key]: (now[key] ?? 0) + by }));
-    count(1);
-    return request.finally(() => count(-1));
+    useAskedMerges.setState({ [key]: asked });
+    return request.finally(() => forgetMerge(key, asked));
   };
   const run = async <Result extends AtomCommandResult<unknown, unknown>>(
     action: CadAction,
@@ -247,13 +263,12 @@ export function useCadActions(
         }),
       ),
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
-    merge: ({ batchId, checkedBranch }: CadBatch) =>
-      checkedBranch === null
-        ? undefined
-        : run(
-            "merge",
-            whileMerging(merge({ environmentId, input: { threadId, batchId, checkedBranch } })),
-          ),
+    merge: (batch: CadBatch) => {
+      const { batchId, checkedBranch } = batch;
+      if (checkedBranch === null) return;
+      const input = { threadId, batchId, checkedBranch };
+      return run("merge", whileMerging(batch, merge({ environmentId, input })));
+    },
     /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>
       run("check", checkMerge({ environmentId, input: { threadId, batchId } })),

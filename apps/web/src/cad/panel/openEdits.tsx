@@ -13,8 +13,8 @@ interface Edits {
   /** How many fields have text that is not saved. */
   typing: number;
   last: Promise<unknown>;
-  /** How many edits have begun and are not through. One can have something to read before it is saved. */
-  running: number;
+  /** Edits that have begun and are not through. One can have something to read before it is saved. */
+  readonly running: Set<Promise<unknown>>;
   /** How many were refused, such as an undo. */
   refused: number;
   /** The revisions that the user's saves here made. */
@@ -34,7 +34,7 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
     const edits: Edits = {
       typing: 0,
       last: Promise.resolve(),
-      running: 0,
+      running: new Set(),
       refused: 0,
       saved: new Set(),
     };
@@ -57,15 +57,15 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
     /** For every edit, once it has begun. */
     startEdit: (edit: Promise<string | null>) => {
       const edits = editsHere();
-      edits.running += 1;
+      edits.running.add(edit);
       void edit
         .then(
           (problem) => problem !== null,
           () => true,
         )
         .then((isRefused) => {
-          edits.running -= 1;
-          if (isRefused) edits.refused += 1;
+          // One that was given up is no longer waited for, so it stops nothing either.
+          if (edits.running.delete(edit) && isRefused) edits.refused += 1;
         });
     },
     /** For a field while it has text that is not saved. Call what it returns once that is over. */
@@ -97,9 +97,12 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
         saving = edits.last;
         let isDone = false;
         void saving.finally(() => (isDone = true));
-        while ((!isDone || edits.running > 0) && !hasGoneOn && !isLate()) await frame();
+        while ((!isDone || edits.running.size > 0) && !hasGoneOn && !isLate()) await frame();
         // The next click need not wait for it again. It sends what is on screen then.
-        if (!isDone && isLate()) edits.last = saving = Promise.resolve();
+        if (isLate()) {
+          edits.running.clear();
+          if (!isDone) edits.last = saving = Promise.resolve();
+        }
         await frame();
       } while (saving !== edits.last && !hasGoneOn && !isLate());
       for (let nth = 0; edits.typing > 0 && nth < FRAMES_TO_CLOSE; nth += 1) await frame();
@@ -108,7 +111,7 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
         hasGoneOn ||
         isLate() ||
         saving !== edits.last ||
-        edits.running > 0 ||
+        edits.running.size > 0 ||
         edits.typing > 0 ||
         // What it was to take out or put in is not what goes to Onshape then.
         edits.refused !== refused

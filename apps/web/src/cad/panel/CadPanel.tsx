@@ -94,7 +94,13 @@ import {
 } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type OpenEdits, OpenEditNote, useOpenEdits } from "./openEdits";
-import { type CadActions, type SendWay, useCadActions, useIsMerging } from "./useCadActions";
+import {
+  type CadActions,
+  type SendWay,
+  useCadActions,
+  useEndsMerge,
+  useIsMerging,
+} from "./useCadActions";
 
 interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
@@ -129,6 +135,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
+  useEndsMerge(threadRef, batchQuery.isSuccess ? batchQuery.data : undefined);
   const isMerging = useIsMerging(threadRef);
   /** The shape the user picked, and the branch there was then. */
   const [picked, setPicked] = useState<{
