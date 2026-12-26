@@ -1821,7 +1821,7 @@ it("says that the part is older than the robot, until a sync has brought it up t
   await act(() => app.cad.set({ isOlderThanRobot: true }));
   await expect
     .element(note)
-    .toMatchTextContent("This part is older than the robot. Sync to bring it up to date.");
+    .toMatchTextContent("This part is older than the assembly. Sync to bring it up to date.");
   await page.screenshot({ path: "__screenshots__/cad-panel/part-older-than-robot.png" });
   // While it is being read, the sync says so.
   await act(() => app.cad.set({ syncing: true }));
@@ -1834,7 +1834,7 @@ it("says that the part is older than the robot, until a sync has brought it up t
 
 it("says so beside a send too, but not while main is newer because of that send", async () => {
   // There is no Sync beside a send.
-  const note = page.getByText("This part is older than the robot. Finish this send, then sync.");
+  const note = page.getByText("This part is older than the assembly. Finish this send, then sync.");
   await using app = await openPanel({ draft, batch: ready, isOlderThanRobot: true });
   await expect.element(note).toBeVisible();
   await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }) }));

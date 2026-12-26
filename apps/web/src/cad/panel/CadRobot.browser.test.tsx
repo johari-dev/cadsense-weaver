@@ -2190,7 +2190,7 @@ it("N13 N14 N15 sends the part and its new parts from the robot with one click, 
 
   const applying = sentBatch(world, null, { _tag: "applying", appliedOperations: 1 });
   await act(() => app.cad.set({ batch: applying }));
-  await expect.element(page.getByText("Put 2 new parts on the robot")).toBeVisible();
+  await expect.element(page.getByText("Put 2 new parts in the assembly")).toBeVisible();
   await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
 
   await act(() => app.cad.set({ batch: sentBatch(world) }));
@@ -2219,8 +2219,8 @@ it("N16 what others changed is orange while the card says so, with the robot fad
   await expect
     .element(
       page.getByText(
-        "Somebody changed Bumper <1> on the robot since your last sync. What changed is orange now. " +
-          "Somebody took Old spacer <1> off the robot since your last sync. Look if yours still fit.",
+        "Somebody changed Bumper <1> in the assembly since your last sync. What changed is orange now. " +
+          "Somebody took Old spacer <1> out of the assembly since your last sync. Look if yours still fit.",
       ),
     )
     .toBeVisible();
@@ -2433,21 +2433,23 @@ it("names what a merge would do besides, and what looks different in Onshape", a
   });
   await using app = await openRobot({ ...world, batch });
   await expect
-    .element(page.getByText(/This also changes Arm plate <1> on the robot\./))
+    .element(page.getByText(/This also changes Arm plate <1> in the assembly\./))
     .toBeVisible();
   await expect
-    .element(page.getByText(/^Tower brace may look different in Onshape than on the robot here\./))
+    .element(
+      page.getByText(/^Tower brace may look different in Onshape than in the assembly here\./),
+    )
     .toBeVisible();
   await act(() => app.cad.set({ placing: { ...world.placing, revision: 8 } }));
   await expect.element(page.getByText(/^The new parts changed after this check\./)).toBeVisible();
 });
 
-it("P1 P2 beside the part, sends the new parts on the robot too, and says so", async () => {
+it("P1 P2 beside the part, sends the new parts in the assembly too, and says so", async () => {
   const world = sendable(BRACES);
   await using app = await openRobot(world);
   await button(/^Back to /).click();
-  await expect.element(page.getByText("Also sends 2 new parts on the robot.")).toBeVisible();
-  await expect.element(send).toHaveAccessibleDescription(/2 new parts on the robot/);
+  await expect.element(page.getByText("Also sends 2 new parts in the assembly.")).toBeVisible();
+  await expect.element(send).toHaveAccessibleDescription(/2 new parts in the assembly/);
   await shot("one-click-part");
   await send.click();
   const { on } = world.placing;
@@ -2561,7 +2563,7 @@ it("P6 a send for another robot says so, hides nothing of this one, and is not o
   };
   await using _app = await openRobot({ ...world, batch });
   await expect
-    .element(page.getByText("This is for Old robot, not for the robot you have open."))
+    .element(page.getByText("This is for Old robot, not for the assembly you have open."))
     .toBeVisible();
   await expect.element(button("Send and merge")).not.toBeInTheDocument();
   await expect.element(button("Merge all")).toBeVisible();
@@ -2580,7 +2582,7 @@ it("P6 what goes to the robot from before is not one click away while the next o
   const next = { ...status, ref, revision: status.revision + 1, name: "Next robot" };
   await act(() => app.cad.set({ assembly: { ...world.assembly, status: next } }));
   await expect
-    .element(page.getByText("This is for Practice robot, not for the robot you have open."))
+    .element(page.getByText("This is for Practice robot, not for the assembly you have open."))
     .toBeVisible();
   await expect.element(button("Send and merge")).not.toBeInTheDocument();
 });
@@ -2654,7 +2656,7 @@ const SPARES = [1, 2].map((nth): CadPlacedPart => {
 });
 const send = button(/^Send to Onshape/);
 
-it("W1 W10 W11 sends new parts with no part open, and says what is missing in the robot's document", async () => {
+it("W1 W10 W11 sends new parts with no part open, and says what is missing in the assembly's document", async () => {
   const world = withNew(SPARES);
   await using app = await openRobot(world);
   await expect.element(badge(2)).toHaveTextContent("+2");
@@ -2727,7 +2729,7 @@ it("W6 W10 keeps the button, and says why it cannot be used and what to click", 
   await act(() =>
     app.cad.set({ draft: { ...elsewhere, manifest: { ...elsewhere.manifest!, source } } }),
   );
-  await expect.element(page.getByText(/open it from the robot's own workspace/)).toBeVisible();
+  await expect.element(page.getByText(/open it from the assembly's own workspace/)).toBeVisible();
   await button("Take them back").click();
   await expect.element(send).toBeEnabled();
   expect(app.cad.now().placing?.parts.map(({ placedId }) => placedId)).toEqual(["placed-3"]);
@@ -2900,11 +2902,11 @@ it("F1 F2 F3 sends a part drawn from nothing with its copies, once it has a plac
     .element(page.getByRole("img", { name: "3 changes, 2 new parts" }))
     .toHaveTextContent("3");
   await expect.element(badge(2)).toBeVisible();
-  await expect.element(page.getByText(/not in the robot's document/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/not in the assembly's document/)).not.toBeInTheDocument();
   await openLinkForm();
   await expect.element(linkField).toHaveFocus();
   await expect
-    .element(page.getByText(/^Add an empty Part Studio to the robot's document in Onshape/))
+    .element(page.getByText(/^Add an empty Part Studio to the assembly's document in Onshape/))
     .toBeVisible();
   await expect.element(page.getByText(/new document/)).not.toBeInTheDocument();
   await linkField.fill(LINK);
@@ -2919,7 +2921,7 @@ it("F3 sends the copies along from beside the part, too", async () => {
   await using app = await openRobot(world);
   await button(/^Back to /).click();
   await openLinkForm();
-  await expect.element(page.getByText(/the new parts on the robot go together/)).toBeVisible();
+  await expect.element(page.getByText(/the new parts in the assembly go together/)).toBeVisible();
   await linkField.fill(LINK);
   await button(/^Send to Onshape/).click();
   await isSentWith(app, world.placing, 23);
@@ -2961,7 +2963,7 @@ it("F6 F9 leads to another link when the place is taken, or is of another docume
   await expect
     .element(button(/^Send to Onshape/))
     .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
-  await expect.element(page.getByText(/not in the robot's document/)).not.toBeInTheDocument();
+  await expect.element(page.getByText(/not in the assembly's document/)).not.toBeInTheDocument();
 });
 
 it("F12 leaves the list of parts closed for as long as the user does", async () => {

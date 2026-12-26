@@ -2427,7 +2427,7 @@
   "6e9011b6403c3131": "Onshape did not create the temporary branch",
   "da36ce2d114e6e91": "Onshape refused a new value",
   "c7d49a59ffcb6d97": "Onshape refused a change",
-  "15eddf3aa254349a": "Onshape did not put the new parts on the robot",
+  "1f153d4adaa3c7eb": "Onshape did not put the new parts in the assembly",
   "648fb6e672ec5699": "Onshape did not hold a new part",
   "f6bca566ecc52fb5": "Onshape refused a part's name or color",
   "c03f53e1fd69f1af": "Onshape could not check the changes",
@@ -2441,11 +2441,11 @@
   "e9a79dddb8b1c0b2": "A pick no longer points to anything",
   "a92649f460e029d7": "Another version of Weaver began this",
   "515c1bbe319fb5f3": "Too many new features between others at once",
-  "4111e93f4e21b9f8": "The robot is gone from Onshape",
+  "8eaa589f387ad634": "The assembly is gone from Onshape",
   "4287a95bbb84f2e9": "A new part is gone from Onshape",
   "137622ae8d785cb9": "Weaver cannot tell which part to place",
-  "38cd7ee87baf54ca": "A new part is on the robot already",
-  "c6ce41211c74dafa": "A new part may be on the robot already",
+  "aa7f490016393170": "A new part is in the assembly already",
+  "2116343d889be1c7": "A new part may be in the assembly already",
   "c2a1166831515867": "Two new parts are in the same place",
   "05a1eb45e4f5387b": "What a new part is held to is gone",
   "7683681c6a90a6d1": "The changes do not work in Onshape",
@@ -2467,7 +2467,7 @@
   "e94e9d42c51707e0": ["Weaver could not check ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " would break in Onshape"],
   "06ee8390a8b31596": "Weaver could not check what holds the new parts",
-  "ee5dec1ed819ad87": "Holding the new parts would change more of the robot",
+  "8bcd1380ec2638c1": "Holding the new parts would change more of the assembly",
   "b73c9de89e94e4b6": "Could not send all changes",
   "e611e51dc36f7a0d": "The changes could not be checked",
   "e02a11db9a4f23d0": "This merge did not go through",
@@ -2498,6 +2498,16 @@
   "0234b76f8b489b51": "Changes sent",
   "e5f63f225c4e0bb1": ["Send changes, ", ["sent"], " of ", ["total"]],
   "df93f8f56248b1f3": "Rebuild every feature",
+  "4cabd8d90875bd65": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Put ", ["count"], " new part in the assembly"],
+        "other": ["Put ", ["count"], " new parts in the assembly"]
+      }
+    ]
+  ],
   "d988300118aca95b": "Features with problems",
   "b2dd2461a0256116": [
     [
@@ -2531,7 +2541,7 @@
   "93cd8756106eee02": "This waits for you because an assembly may lose a part.",
   "a110c19ecbe9f596": "This waits for you because nobody could compare where the new hole landed.",
   "9eb2967f4680b7f4": "This waits for you because a feature has a problem.",
-  "ec96c7aa19db0e94": "This waits for you because something else on the robot changed.",
+  "c90b292e33268213": "This waits for you because something else in the assembly changed.",
   "88b830a73c704a40": "This waits for you because a new part may look different in Onshape.",
   "f184884dca4a9698": "This waits for you because a name or a color found no part.",
   "8a73d062c30c28bd": "This waits for you because it also changes other tabs, which Weaver does not show.",
@@ -2585,7 +2595,7 @@
   ],
   "e1609479ef833e4e": "Conflicts",
   "8da2cb2319c96a81": "Discard",
-  "5321b48ece7d7074": ["This is for ", ["name"], ", not for the robot you have open."],
+  "873e411ba4bcf96c": ["This is for ", ["name"], ", not for the assembly you have open."],
   "c763aefecc91d3ab": [
     "Onshape's rebuild has no part for this name or color, or Weaver could not tell which: ",
     ["names"],
@@ -4116,7 +4126,7 @@
   "9151bed6f7e799cf": "A feature you changed uses a face or edge that Onshape cannot find. Go back to your draft and pick it again.",
   "105b2f3813a8d667": "This version cannot continue it. Go back to your draft and send again.",
   "ef73e1929e61a47a": "Try again later. If it still does not fit, send fewer new features between others at a time.",
-  "7cbb2f88e0b56f46": "Somebody deleted it. Go back to your draft and open another robot.",
+  "1889c56b3383a50f": "Somebody deleted it. Go back to your draft and open another assembly.",
   "59e7f01a3a6f7682": [
     "Onshape no longer has the part that ",
     {
@@ -4125,28 +4135,28 @@
     },
     " is a copy of. Go back to your draft and take it back."
   ],
-  "af0d208785a8229d": [
+  "14bb5125452b5992": [
     "Weaver cannot be sure which part in Onshape ",
     {
       "i": 1,
       "v": "v"
     },
-    " is, and does not guess. Go back to your draft and send again. If it stays so, take the new parts off the robot and place them again after the merge."
+    " is, and does not guess. Go back to your draft and send again. If it stays so, take the new parts out of the assembly and place them again after the merge."
   ],
-  "7fccbe6df34b57e4": [
+  "e21a77c05c71d324": [
     {
       "i": 1,
       "v": "v"
     },
-    " is at that very place in Onshape. An earlier send may have put it there. Go back to your draft and sync the robot."
+    " is at that very place in Onshape. An earlier send may have put it there. Go back to your draft and sync the assembly."
   ],
-  "338da69c727e6f09": [
+  "f43cfd8e7f72f110": [
     "Onshape did not answer when Weaver placed ",
     {
       "i": 1,
       "v": "v"
     },
-    ", and the robot has one more of it since. Go back to your draft and sync the robot. If it is yours, take the new part back. If not, send again."
+    ", and the assembly has one more of it since. Go back to your draft and sync the assembly. If it is yours, take the new part back. If not, send again."
   ],
   "02d05a0c7b1a4392": [
     {
@@ -4155,10 +4165,13 @@
     },
     " is there twice at the same spot. Go back to your draft and take one back."
   ],
-  "6a3b72a104fb5c1c": [
+  "e605fcbfcd06f30b": [
     "The part that ",
-    { "i": 1, "v": "v" },
-    " is held to was replaced or removed in Onshape. Go back to your draft, sync the robot, and hold it to another part or leave it loose."
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " is held to was replaced or removed in Onshape. Go back to your draft, sync the assembly, and hold it to another part or leave it loose."
   ],
   "48690f9a3cc87e66": "Fix these first. What broke because of them may then work again.",
   "d31e8bf6d3330003": [
@@ -4169,11 +4182,28 @@
     },
     ")."
   ],
-  "5b4514c0ad12c9e2": ["These would move: ", { "i": 1, "v": "v" }, "."],
-  "855b69fa8a14b9a5": ["These would not stay as they are: ", { "i": 1, "v": "v" }, "."],
+  "5b4514c0ad12c9e2": [
+    "These would move: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "855b69fa8a14b9a5": [
+    "These would not stay as they are: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "a7e300aa4f9b6368": [
     "Go back to your draft and leave ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " loose, then send again."
   ],
   "69bbb907a93784ab": "It may use the values you changed, and Onshape did not show it to Weaver.",
@@ -4192,7 +4222,7 @@
   "f2e057a04a1ae042": "Some features have warnings. Look at them before you merge.",
   "3fb9aa59d0f30584": "Your changes caused no new errors in this Part Studio.",
   "d05a73d5f14ec1e9": "Merging updates your main workspace.",
-  "caf354f2d053593b": "Copies of this part are on a robot in another document. A merge here would leave them behind.",
+  "59238d414677a4b9": "Copies of this part are in an assembly of another document. A merge here would leave them behind.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "11262850675e420b": "The new parts changed after this check. Merging sends them as they were, and only while those are still in their places. To send them as they are now, discard and send again.",
   "f369f9f779c689d4": "The new part is held together with the part chosen for it, as a group.",
@@ -4201,7 +4231,7 @@
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
   "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
-  "6e8bf345b7d5fe69": "The merge reached your main workspace, but Weaver has not confirmed yet that the robot there is the one that was checked. If it stays so, look in Onshape whether each new part is held, and nothing else moved.",
+  "cfac722716a6ec1f": "The merge reached your main workspace, but Weaver has not confirmed yet that the assembly there is the one that was checked. If it stays so, look in Onshape whether each new part is held, and nothing else moved.",
   "baa0adac5266265a": "The merge reached your main workspace, but Weaver has not seen every name and color of your parts there yet. Your draft still has them, and syncing drops them.",
   "a9a190b01e92c420": "The merge reached your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",
   "1646208e61508e73": "There are no new errors in this Part Studio after the merge. Other tabs were not checked.",
@@ -4216,7 +4246,6 @@
   "0da81292839ee215": "Your local copy is from before the merge. Sync to catch it up.",
   "1df41176a3a54517": "Your draft has newer changes that are not in Onshape. Syncing drops them.",
   "c1f1ae564e8548a7": "Link of a bought part",
-  "d409a474cda8d949": ["Place this bought part on the robot: ", ["name"]],
   "c8f12c5483499df6": "Add a bought part",
   "b4d66bc37d4ef86d": "Load",
   "a8f362dc0ed4f168": "Place it myself",
@@ -4237,8 +4266,8 @@
   "47b0de79ca805980": "This part is only on this computer.",
   "26911b31e7e63bce": "Where should it go in Onshape?",
   "c27edf9262fcbdc1": "Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste it here. If Onshape finds nothing wrong, the part goes into its main workspace.",
-  "d96c8ffbea545f8b": "To use the part on the robot, add an empty Part Studio to the robot's document in Onshape and paste its link here. If Onshape finds nothing wrong, the part goes into its main workspace.",
-  "d7e44a5bc14ffe7c": "Add an empty Part Studio to the robot's document in Onshape and paste its link here. Your part and the new parts on the robot go together. If Onshape finds nothing wrong, they go into its main workspace.",
+  "df199750e1e8b6f8": "To use the part in the assembly, add an empty Part Studio to the assembly's document in Onshape and paste its link here. If Onshape finds nothing wrong, the part goes into its main workspace.",
+  "650cf5e9a4bf4bdc": "Add an empty Part Studio to the assembly's document in Onshape and paste its link here. Your part and the new parts in the assembly go together. If Onshape finds nothing wrong, they go into its main workspace.",
   "ef346793fac22db1": "Before going back",
   "11c5d341050badf9": "Milestone name",
   "3accdf33d2f98e59": "Name this milestone",
@@ -4279,17 +4308,17 @@
   "389cde33ff35694b": "You sign in on Onshape's own page, in a separate browser profile that agents cannot open.",
   "dfaaf0c3d11182bb": "Starting a new part",
   "b82b5f0740ce9a55": "Opening the link",
-  "959d5581d55a3666": "Open a part or a whole robot",
+  "da52f178167e4e64": "Open a part or an assembly",
   "eac3fdbd54f6745c": "Weaver is reading it from Onshape.",
   "1123f9a860b453e3": "Paste the link of a Part Studio or an assembly. Changes to a part stay here until you send them.",
   "4c889dc7c72a6eb9": "Onshape link",
-  "50db873df071e7a2": [
+  "a579015da019ddf2": [
     [
       "count",
       "plural",
       {
-        "one": ["Also sends ", ["count"], " new part on the robot."],
-        "other": ["Also sends ", ["count"], " new parts on the robot."]
+        "one": ["Also sends ", ["count"], " new part in the assembly."],
+        "other": ["Also sends ", ["count"], " new parts in the assembly."]
       }
     ]
   ],
@@ -4318,6 +4347,7 @@
     ["version"],
     ". It never changes by itself."
   ],
+  "f80cee03cdd62be4": ["Place this bought part in the assembly: ", ["name"]],
   "823ac4923057da19": "Onshape Part Studio link",
   "96819f7d630127c1": "Paste an Onshape Part Studio link",
   "999f23e3d03f1bde": [
@@ -4345,13 +4375,13 @@
   "115c69de3202f664": "Open",
   "8d1896d6fbb7bedf": "These changes are for another Part Studio, not for the part you have open.",
   "460f7efebeba46e8": "Some edits to the working files could not be read, so they are not in the draft. Fix them before you send.",
+  "8cd3abd4cd9845e6": "This part is older than the assembly. Sync to bring it up to date.",
+  "667293da0ceabbc1": "This part is older than the assembly. Finish this send, then sync.",
   "f528505b2ec9ed59": "You are signed out of Onshape.",
   "653405e4ed498d9f": "Send",
   "b3b14823e76c27c2": "Check on a branch first",
   "8c1629ae36ada2af": "The model shows a milestone. Choose Now to send your draft.",
   "6257e1619f2da931": "The connection was lost, so Weaver does not know yet whether this was sent. If the sending does not appear here, send it again.",
-  "10d206989e48a115": "This part is older than the robot. Sync to bring it up to date.",
-  "85ba4f77abf56770": "This part is older than the robot. Finish this send, then sync.",
   "a4e9d446f2be169e": "Click one or two faces or edges. Curves are approximate.",
   "5e4bd493da5d7ffe": "The model does not show your changes yet.",
   "02bb8da31ef06a75": "Use another link",
@@ -4429,11 +4459,11 @@
   "5e40b66f7fcd5a6d": "Open part",
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
   "efc2a6d700f1e004": ["Sync ", ["name"]],
-  "b44688e6a17c9737": "To keep it on the robot, open it from the robot's own workspace and place it again.",
-  "d1935a6dc01cf516": "To keep it on the robot, paste its link under “Add a bought part”.",
+  "f4757084a77b0221": "To keep it in the assembly, open it from the assembly's own workspace and place it again.",
+  "1e31d91c4cb5ef16": "To keep it in the assembly, paste its link under “Add a bought part”.",
   "546fd5e2ecb98932": "This can go after the send above.",
   "31657036f3235480": "Finish the last send first, then send this.",
-  "3f316aebdcbb27c2": [
+  "8d0c55ae5eb7f202": [
     [
       "count",
       "plural",
@@ -4442,13 +4472,13 @@
           ["count"],
           " new part is a copy of ",
           ["name"],
-          ", which is not in the robot's workspace in Onshape. Take it back before you send."
+          ", which is not in the assembly's workspace in Onshape. Take it back before you send."
         ],
         "other": [
           ["count"],
           " new parts are copies of ",
           ["name"],
-          ", which is not in the robot's workspace in Onshape. Take them back before you send."
+          ", which is not in the assembly's workspace in Onshape. Take them back before you send."
         ]
       }
     ]
@@ -4717,21 +4747,21 @@
   "050e6e1391f4d88e": "Hold to see before",
   "62fdf315821def87": "This link does not open an Onshape Part Studio.",
   "245673e9d8a871e6": "This link does not open an Onshape assembly.",
-  "ceee2e05c4968b46": "The robot's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
+  "74a50261293b5eda": "The assembly's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
   "ccd611791205bfdd": "Open an assembly in this thread first.",
   "733d77ccfaca7178": "The new parts changed a moment ago. Look at them and try again.",
   "f64da5e66dac8533": "This new part is gone. It was taken back, or it is in Onshape by now.",
   "5a5fdf7496bc5575": "This part cannot be placed there.",
-  "c516b7fdeee0d777": "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
+  "28bed93f9cfe3b7f": "Your part no longer makes one of the new parts in the assembly. Take that one back, or undo the change.",
   "0f5fceb4e8ae99e8": "This document has no version yet, so the part could still change. Whoever owns it can make one in Onshape.",
   "5d973515df2ecdb4": "This document has versions on several branches. In Onshape, open the version you want and copy that link.",
   "f7ffe95087c30a03": "This tab is newer than the document's last version. Whoever owns it can make a new one in Onshape.",
   "dd48e6152babdaaa": "Weaver cannot place a part with configurations yet.",
-  "4b9d8dc58f13d8b9": "This part is in the robot's own document. Open it in Weaver, then place it from there.",
+  "9a0491f93147a654": "This part is in the assembly's own document. Open it in Weaver, then place it from there.",
   "4a508aee7d0f917f": "This link leads to no solid part.",
   "a72aa7bf25ceea93": "Onshape lists this part and gave no shape for it. Trying again later can help.",
   "37dd9dea6e1d89c8": "Too many parts are loaded already. Remove some first.",
-  "7e5779564397cc1f": "The robot is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
+  "6533ee5924a22614": "The assembly is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
   "26b505531753470b": "Open a Part Studio in this thread first.",
   "7706c6c8066799f4": "This part is only on this computer. It is not in Onshape yet.",
   "71044d3530edb4e1": "This part already belongs to a Part Studio in Onshape.",
@@ -7895,16 +7925,6 @@
   "5125a8bd4d1401a7": "Back",
   "609f64f2670f5169": "Up",
   "00b2a0f192deea6a": "Send changes",
-  "108602aee2cce1ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Put ", ["count"], " new part on the robot"],
-        "other": ["Put ", ["count"], " new parts on the robot"]
-      }
-    ]
-  ],
   "28a483749675ade9": [
     [
       "count",
@@ -7947,15 +7967,15 @@
       }
     ]
   ],
-  "ae4a9586180359aa": ["This also changes ", ["names"], " on the robot."],
+  "324e6e591e070c59": ["This also changes ", ["names"], " in the assembly."],
   "f674bcf8e34271a0": ["This also moves ", ["names"], "."],
-  "8c5c1cdfabf45b0f": [
+  "9027c9dff99a375c": [
     ["names"],
-    " may look different in Onshape than on the robot here. Look at the rebuilt part before you merge."
+    " may look different in Onshape than in the assembly here. Look at the rebuilt part before you merge."
   ],
-  "7ab0af5d83b276cb": ["Somebody changed ", ["names"], " on the robot since your last sync."],
+  "875b7709e92b7b8e": ["Somebody changed ", ["names"], " in the assembly since your last sync."],
   "5cad7bc9fe3687c8": "What changed is orange now.",
-  "19cf59c3245af06f": ["Somebody took ", ["names"], " off the robot since your last sync."],
+  "e0de71f401ef746a": ["Somebody took ", ["names"], " out of the assembly since your last sync."],
   "bdba148286ea9941": "Look if yours still fit.",
   "de922374de5791a5": [
     ["held"],
@@ -7976,8 +7996,8 @@
     ]
   ],
   "e1652986a0219f38": ["Close ", ["name"], " and send?"],
-  "2cc2e88369555bdf": [
-    "New parts go to Onshape through a Part Studio in the robot's workspace. ",
+  "faeb56cffe3d7887": [
+    "New parts go to Onshape through a Part Studio in the assembly's workspace. ",
     ["name"],
     " is somewhere else, so it closes."
   ],

@@ -610,7 +610,14 @@
   "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
   "72e8fc8d28dc80c7": [
-    ["count", "plural", { "one": [["count"], " slutförd"], "other": [["count"], " slutförda"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " slutförd"],
+        "other": [["count"], " slutförda"]
+      }
+    ]
   ],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
@@ -2431,7 +2438,7 @@
   "6e9011b6403c3131": "Onshape skapade inte den tillfälliga grenen",
   "da36ce2d114e6e91": "Onshape avvisade ett nytt värde",
   "c7d49a59ffcb6d97": "Onshape avvisade en ändring",
-  "15eddf3aa254349a": "Onshape satte inte de nya delarna på roboten",
+  "1f153d4adaa3c7eb": "Onshape satte inte de nya delarna i sammanställningen",
   "648fb6e672ec5699": "Onshape fäste inte en ny del",
   "f6bca566ecc52fb5": "Onshape avvisade en dels namn eller färg",
   "c03f53e1fd69f1af": "Onshape kunde inte kontrollera ändringarna",
@@ -2445,11 +2452,11 @@
   "e9a79dddb8b1c0b2": "Ett val pekar inte längre på något",
   "a92649f460e029d7": "En annan version av Weaver påbörjade detta",
   "515c1bbe319fb5f3": "För många nya funktioner mellan andra på en gång",
-  "4111e93f4e21b9f8": "Roboten finns inte längre i Onshape",
+  "8eaa589f387ad634": "Sammanställningen finns inte längre i Onshape",
   "4287a95bbb84f2e9": "En ny del finns inte längre i Onshape",
   "137622ae8d785cb9": "Weaver kan inte avgöra vilken del som ska placeras",
-  "38cd7ee87baf54ca": "En ny del finns redan på roboten",
-  "c6ce41211c74dafa": "En ny del kan redan finnas på roboten",
+  "aa7f490016393170": "En ny del finns redan i sammanställningen",
+  "2116343d889be1c7": "En ny del kan redan finnas i sammanställningen",
   "c2a1166831515867": "Två nya delar är på samma plats",
   "05a1eb45e4f5387b": "Delen som en ny del är fäst vid är borta",
   "7683681c6a90a6d1": "Ändringarna fungerar inte i Onshape",
@@ -2471,7 +2478,7 @@
   "e94e9d42c51707e0": ["Weaver kunde inte kontrollera ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " skulle sluta fungera i Onshape"],
   "06ee8390a8b31596": "Weaver kunde inte kontrollera vad som håller de nya delarna",
-  "ee5dec1ed819ad87": "Att fästa de nya delarna skulle ändra mer på roboten",
+  "8bcd1380ec2638c1": "Att fästa de nya delarna skulle ändra mer i sammanställningen",
   "b73c9de89e94e4b6": "Det gick inte att skicka alla ändringar",
   "e611e51dc36f7a0d": "Ändringarna kunde inte kontrolleras",
   "e02a11db9a4f23d0": "Den här sammanslagningen gick inte igenom",
@@ -2502,6 +2509,16 @@
   "0234b76f8b489b51": "Skickade ändringar",
   "e5f63f225c4e0bb1": ["Skicka ändringar, ", ["sent"], " av ", ["total"]],
   "df93f8f56248b1f3": "Bygg om alla funktioner",
+  "4cabd8d90875bd65": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sätt ", ["count"], " ny del i sammanställningen"],
+        "other": ["Sätt ", ["count"], " nya delar i sammanställningen"]
+      }
+    ]
+  ],
   "d988300118aca95b": "Funktioner med problem",
   "b2dd2461a0256116": [
     [
@@ -2535,7 +2552,7 @@
   "93cd8756106eee02": "Det här väntar på dig eftersom en sammanställning kan förlora en del.",
   "a110c19ecbe9f596": "Det här väntar på dig eftersom ingen kunde jämföra var det nya hålet hamnade.",
   "9eb2967f4680b7f4": "Det här väntar på dig eftersom en funktion har ett problem.",
-  "ec96c7aa19db0e94": "Det här väntar på dig eftersom något annat på roboten har ändrats.",
+  "c90b292e33268213": "Det här väntar på dig eftersom något annat i sammanställningen har ändrats.",
   "88b830a73c704a40": "Det här väntar på dig eftersom en ny del kan se annorlunda ut i Onshape.",
   "f184884dca4a9698": "Det här väntar på dig eftersom ett namn eller en färg inte hittade någon del.",
   "8a73d062c30c28bd": "Det här väntar på dig eftersom det också ändrar andra flikar, som Weaver inte visar.",
@@ -2589,7 +2606,7 @@
   ],
   "e1609479ef833e4e": "Konflikter",
   "8da2cb2319c96a81": "Kassera",
-  "5321b48ece7d7074": ["Det här är för ", ["name"], ", inte för roboten du har öppen."],
+  "873e411ba4bcf96c": ["Det här är för ", ["name"], ", inte för sammanställningen du har öppen."],
   "c763aefecc91d3ab": [
     "I Onshapes ombyggnad finns ingen del för det här namnet eller den här färgen, eller så kunde Weaver inte avgöra vilken: ",
     ["names"],
@@ -4147,7 +4164,7 @@
   "9151bed6f7e799cf": "En funktion du ändrade använder en yta eller kant som Onshape inte hittar. Gå tillbaka till ditt utkast och välj den igen.",
   "105b2f3813a8d667": "Den här versionen kan inte fortsätta. Gå tillbaka till ditt utkast och skicka ändringarna igen.",
   "ef73e1929e61a47a": "Försök igen senare. Om det fortfarande inte räcker, skicka färre nya funktioner mellan andra åt gången.",
-  "7cbb2f88e0b56f46": "Någon har tagit bort den. Gå tillbaka till ditt utkast och öppna en annan robot.",
+  "1889c56b3383a50f": "Någon har tagit bort den. Gå tillbaka till ditt utkast och öppna en annan sammanställning.",
   "59e7f01a3a6f7682": [
     "Onshape har inte längre den del som ",
     {
@@ -4156,28 +4173,28 @@
     },
     " är en kopia av. Gå tillbaka till ditt utkast och ta tillbaka den."
   ],
-  "af0d208785a8229d": [
+  "14bb5125452b5992": [
     "Weaver kan inte vara säker på vilken del i Onshape ",
     {
       "i": 1,
       "v": "v"
     },
-    " är och gissar inte. Gå tillbaka till ditt utkast och skicka igen. Om det inte hjälper tar du bort de nya delarna från roboten och placerar dem igen efter sammanslagningen."
+    " är och gissar inte. Gå tillbaka till ditt utkast och skicka igen. Om det inte hjälper tar du bort de nya delarna från sammanställningen och placerar dem igen efter sammanslagningen."
   ],
-  "7fccbe6df34b57e4": [
+  "e21a77c05c71d324": [
     {
       "i": 1,
       "v": "v"
     },
-    " finns redan på exakt den platsen i Onshape. En tidigare sändning kan ha satt den där. Gå tillbaka till ditt utkast och synkronisera roboten."
+    " finns redan på exakt den platsen i Onshape. En tidigare sändning kan ha satt den där. Gå tillbaka till ditt utkast och synkronisera sammanställningen."
   ],
-  "338da69c727e6f09": [
+  "f43cfd8e7f72f110": [
     "Onshape svarade inte när Weaver placerade ",
     {
       "i": 1,
       "v": "v"
     },
-    ", och roboten har sedan dess en till av den. Gå tillbaka till ditt utkast och synkronisera roboten. Om den är din tar du tillbaka den nya delen. Annars skickar du igen."
+    ", och sammanställningen har sedan dess en till av den. Gå tillbaka till ditt utkast och synkronisera sammanställningen. Om den är din tar du tillbaka den nya delen. Annars skickar du igen."
   ],
   "02d05a0c7b1a4392": [
     {
@@ -4186,10 +4203,13 @@
     },
     " finns två gånger på samma ställe. Gå tillbaka till ditt utkast och ta tillbaka en."
   ],
-  "6a3b72a104fb5c1c": [
+  "e605fcbfcd06f30b": [
     "Delen som ",
-    { "i": 1, "v": "v" },
-    " är fäst vid har ersatts eller tagits bort i Onshape. Gå tillbaka till ditt utkast, synkronisera roboten och fäst den vid en annan del eller lämna den lös."
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " är fäst vid har ersatts eller tagits bort i Onshape. Gå tillbaka till ditt utkast, synkronisera sammanställningen och fäst den vid en annan del eller lämna den lös."
   ],
   "48690f9a3cc87e66": "Åtgärda de här först. Det som gick sönder på grund av dem kan då fungera igen.",
   "d31e8bf6d3330003": [
@@ -4200,11 +4220,28 @@
     },
     ")."
   ],
-  "5b4514c0ad12c9e2": ["De här skulle flytta sig: ", { "i": 1, "v": "v" }, "."],
-  "855b69fa8a14b9a5": ["De här skulle inte förbli som de är: ", { "i": 1, "v": "v" }, "."],
+  "5b4514c0ad12c9e2": [
+    "De här skulle flytta sig: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "855b69fa8a14b9a5": [
+    "De här skulle inte förbli som de är: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "a7e300aa4f9b6368": [
     "Gå tillbaka till ditt utkast, lämna ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " lös och skicka igen."
   ],
   "69bbb907a93784ab": "Den kan använda värdena du ändrade, och Onshape visade den inte för Weaver.",
@@ -4223,7 +4260,7 @@
   "f2e057a04a1ae042": "Vissa funktioner har varningar. Granska dem innan du slår samman.",
   "3fb9aa59d0f30584": "Dina ändringar orsakade inga nya fel i den här Part Studion.",
   "d05a73d5f14ec1e9": "Sammanslagningen uppdaterar din huvudarbetsyta.",
-  "caf354f2d053593b": "Kopior av den här delen finns på en robot i ett annat dokument. En sammanslagning här skulle lämna dem kvar.",
+  "59238d414677a4b9": "Kopior av den här delen finns i en sammanställning i ett annat dokument. En sammanslagning här skulle lämna dem kvar.",
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
   "11262850675e420b": "De nya delarna ändrades efter den här kontrollen. Sammanslagningen skickar dem som de var, och bara så länge de är kvar på sina platser. För att skicka dem som de är nu, kasta och skicka igen.",
   "f369f9f779c689d4": "Den nya delen hålls ihop med den del som valts för den, som en grupp.",
@@ -4232,7 +4269,7 @@
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "b7a81eacea8e3cb7": "De får formen som Onshape byggde, och den skiljer sig från din förhandsvisning.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
-  "6e8bf345b7d5fe69": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte bekräftat att roboten där är den som kontrollerades. Om det förblir så, se efter i Onshape att varje ny del är fäst och att inget annat har flyttat sig.",
+  "cfac722716a6ec1f": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte bekräftat att sammanställningen där är den som kontrollerades. Om det förblir så, se efter i Onshape att varje ny del är fäst och att inget annat har flyttat sig.",
   "baa0adac5266265a": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte sett alla namn och färger på dina delar där. Ditt utkast har dem kvar, och en synkning tar bort dem.",
   "a9a190b01e92c420": "Sammanslagningen nådde din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
   "1646208e61508e73": "Efter sammanslagningen finns inga nya fel i den här Part Studion. Andra flikar kontrollerades inte.",
@@ -4247,7 +4284,6 @@
   "0da81292839ee215": "Din lokala kopia är från före sammanslagningen. Synkronisera för att uppdatera den.",
   "1df41176a3a54517": "Ditt utkast har nyare ändringar som inte finns i Onshape. De försvinner när du synkroniserar.",
   "c1f1ae564e8548a7": "Länk till en köpt del",
-  "d409a474cda8d949": ["Placera den här köpta delen på roboten: ", ["name"]],
   "c8f12c5483499df6": "Lägg till en köpt del",
   "b4d66bc37d4ef86d": "Läs in",
   "a8f362dc0ed4f168": "Placera den själv",
@@ -4268,8 +4304,8 @@
   "47b0de79ca805980": "Den här delen finns bara på den här datorn.",
   "26911b31e7e63bce": "Var ska den hamna i Onshape?",
   "c27edf9262fcbdc1": "Skapa ett nytt dokument i Onshape. Kopiera länken till den tomma Part Studio som finns i det och klistra in den här. Om Onshape inte hittar något fel går delen in i dess huvudarbetsyta.",
-  "d96c8ffbea545f8b": "För att använda delen på roboten, lägg till en tom Part Studio i robotens dokument i Onshape och klistra in länken till den här. Om Onshape inte hittar något fel går delen in i dess huvudarbetsyta.",
-  "d7e44a5bc14ffe7c": "Lägg till en tom Part Studio i robotens dokument i Onshape och klistra in länken till den här. Din del och de nya delarna på roboten skickas tillsammans. Om Onshape inte hittar något fel går de in i dess huvudarbetsyta.",
+  "df199750e1e8b6f8": "För att använda delen i sammanställningen, lägg till en tom Part Studio i sammanställningens dokument i Onshape och klistra in länken till den här. Om Onshape inte hittar något fel går delen in i dess huvudarbetsyta.",
+  "650cf5e9a4bf4bdc": "Lägg till en tom Part Studio i sammanställningens dokument i Onshape och klistra in länken till den här. Din del och de nya delarna i sammanställningen skickas tillsammans. Om Onshape inte hittar något fel går de in i dess huvudarbetsyta.",
   "ef346793fac22db1": "Före återgången",
   "11c5d341050badf9": "Milstolpens namn",
   "3accdf33d2f98e59": "Namnge milstolpen",
@@ -4310,17 +4346,17 @@
   "389cde33ff35694b": "Du loggar in på Onshapes egen sida, i en separat webbläsarprofil som agenter inte kan öppna.",
   "dfaaf0c3d11182bb": "Påbörjar en ny del",
   "b82b5f0740ce9a55": "Öppnar länken",
-  "959d5581d55a3666": "Öppna en del eller en hel robot",
+  "da52f178167e4e64": "Öppna en del eller en sammanställning",
   "eac3fdbd54f6745c": "Weaver läser den från Onshape.",
   "1123f9a860b453e3": "Klistra in länken till en Part Studio eller en sammanställning. Ändringar i en del stannar här tills du skickar dem.",
   "4c889dc7c72a6eb9": "Onshape-länk",
-  "50db873df071e7a2": [
+  "a579015da019ddf2": [
     [
       "count",
       "plural",
       {
-        "one": ["Skickar också ", ["count"], " ny del på roboten."],
-        "other": ["Skickar också ", ["count"], " nya delar på roboten."]
+        "one": ["Skickar också ", ["count"], " ny del i sammanställningen."],
+        "other": ["Skickar också ", ["count"], " nya delar i sammanställningen."]
       }
     ]
   ],
@@ -4349,6 +4385,7 @@
     ["version"],
     ". Den ändras aldrig av sig själv."
   ],
+  "f80cee03cdd62be4": ["Placera den här köpta delen i sammanställningen: ", ["name"]],
   "823ac4923057da19": "Länk till Part Studio i Onshape",
   "96819f7d630127c1": "Klistra in en länk till en Part Studio i Onshape",
   "999f23e3d03f1bde": [
@@ -4376,13 +4413,13 @@
   "115c69de3202f664": "Öppna",
   "8d1896d6fbb7bedf": "De här ändringarna gäller en annan Part Studio, inte den del du har öppen.",
   "460f7efebeba46e8": "Vissa ändringar i arbetsfilerna kunde inte läsas, så de finns inte i utkastet. Rätta dem innan du skickar.",
+  "8cd3abd4cd9845e6": "Den här delen är äldre än sammanställningen. Synkronisera för att uppdatera den.",
+  "667293da0ceabbc1": "Den här delen är äldre än sammanställningen. Slutför den här sändningen och synkronisera sedan.",
   "f528505b2ec9ed59": "Du är utloggad från Onshape.",
   "653405e4ed498d9f": "Skicka",
   "b3b14823e76c27c2": "Kontrollera på en gren först",
   "8c1629ae36ada2af": "Modellen visar en milstolpe. Välj Nu för att skicka ditt utkast.",
   "6257e1619f2da931": "Anslutningen bröts, så Weaver vet inte än om det här skickades. Om sändningen inte visas här skickar du igen.",
-  "10d206989e48a115": "Den här delen är äldre än roboten. Synkronisera för att uppdatera den.",
-  "85ba4f77abf56770": "Den här delen är äldre än roboten. Slutför den här sändningen och synkronisera sedan.",
   "a4e9d446f2be169e": "Klicka på en eller två ytor eller kanter. Kurvor är ungefärliga.",
   "5e4bd493da5d7ffe": "Modellen visar inte dina ändringar ännu.",
   "02bb8da31ef06a75": "Use another link",
@@ -4460,11 +4497,11 @@
   "5e40b66f7fcd5a6d": "Öppna delen",
   "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
   "efc2a6d700f1e004": ["Synka ", ["name"]],
-  "b44688e6a17c9737": "Öppna den från robotens arbetsyta och placera den igen för att behålla den på roboten.",
-  "d1935a6dc01cf516": "Klistra in dess länk under ”Lägg till en köpt del” för att behålla den på roboten.",
+  "f4757084a77b0221": "Öppna den från sammanställningens arbetsyta och placera den igen för att behålla den i sammanställningen.",
+  "1e31d91c4cb5ef16": "Klistra in dess länk under ”Lägg till en köpt del” för att behålla den i sammanställningen.",
   "546fd5e2ecb98932": "Det här kan skickas efter sändningen ovan.",
   "31657036f3235480": "Avsluta först den senaste sändningen och skicka sedan det här.",
-  "3f316aebdcbb27c2": [
+  "8d0c55ae5eb7f202": [
     [
       "count",
       "plural",
@@ -4473,13 +4510,13 @@
           ["count"],
           " ny del är en kopia av ",
           ["name"],
-          ", som inte finns i robotens arbetsyta i Onshape. Ta tillbaka den innan du skickar."
+          ", som inte finns i sammanställningens arbetsyta i Onshape. Ta tillbaka den innan du skickar."
         ],
         "other": [
           ["count"],
           " nya delar är kopior av ",
           ["name"],
-          ", som inte finns i robotens arbetsyta i Onshape. Ta tillbaka dem innan du skickar."
+          ", som inte finns i sammanställningens arbetsyta i Onshape. Ta tillbaka dem innan du skickar."
         ]
       }
     ]
@@ -4742,21 +4779,21 @@
   "050e6e1391f4d88e": "Håll in för att se före",
   "62fdf315821def87": "Den här länken öppnar ingen Part Studio i Onshape.",
   "245673e9d8a871e6": "Den här länken öppnar ingen Onshape-sammanställning.",
-  "ceee2e05c4968b46": "Robotens dokument har ingen Part Studio, och delar skickas till Onshape genom en sådan. Lägg till en tom i Onshape och klicka sedan på Skicka igen.",
+  "74a50261293b5eda": "Sammanställningens dokument har ingen Part Studio, och delar skickas till Onshape genom en sådan. Lägg till en tom i Onshape och klicka sedan på Skicka igen.",
   "ccd611791205bfdd": "Öppna först en sammanställning i den här tråden.",
   "733d77ccfaca7178": "De nya delarna ändrades nyss. Titta på dem och försök igen.",
   "f64da5e66dac8533": "Den nya delen är borta. Den togs tillbaka eller finns redan i Onshape.",
   "5a5fdf7496bc5575": "Den här delen kan inte placeras där.",
-  "c516b7fdeee0d777": "Din del skapar inte längre en av de nya delarna på roboten. Ta tillbaka den eller ångra ändringen.",
+  "28bed93f9cfe3b7f": "Din del skapar inte längre en av de nya delarna i sammanställningen. Ta tillbaka den eller ångra ändringen.",
   "0f5fceb4e8ae99e8": "Det här dokumentet har ingen version än, så delen kan fortfarande ändras. Den som äger det kan skapa en i Onshape.",
   "5d973515df2ecdb4": "Det här dokumentet har versioner på flera grenar. Öppna den version du vill ha i Onshape och kopiera den länken.",
   "f7ffe95087c30a03": "Den här fliken är nyare än dokumentets senaste version. Den som äger det kan skapa en ny i Onshape.",
   "dd48e6152babdaaa": "Weaver kan inte placera delar med konfigurationer än.",
-  "4b9d8dc58f13d8b9": "Den här delen finns i robotens eget dokument. Öppna den i Weaver och placera den därifrån.",
+  "9a0491f93147a654": "Den här delen finns i sammanställningens eget dokument. Öppna den i Weaver och placera den därifrån.",
   "4a508aee7d0f917f": "Den här länken leder inte till någon solid del.",
   "a72aa7bf25ceea93": "Onshape listar den här delen men gav ingen form för den. Det kan hjälpa att försöka igen senare.",
   "37dd9dea6e1d89c8": "För många delar är redan inlästa. Ta bort några först.",
-  "7e5779564397cc1f": "Roboten finns i ett annat Onshape-dokument än din del. Weaver kan bara skicka båda tillsammans när de är i samma.",
+  "6533ee5924a22614": "Sammanställningen finns i ett annat Onshape-dokument än din del. Weaver kan bara skicka båda tillsammans när de är i samma.",
   "26b505531753470b": "Öppna först en Part Studio i den här tråden.",
   "7706c6c8066799f4": "Den här delen finns bara på den här datorn. Den finns inte i Onshape än.",
   "71044d3530edb4e1": "Den här delen hör redan till en Part Studio i Onshape.",
@@ -7937,16 +7974,6 @@
   "5125a8bd4d1401a7": "Bakåt",
   "609f64f2670f5169": "Upp",
   "00b2a0f192deea6a": "Skicka ändringar",
-  "108602aee2cce1ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sätt ", ["count"], " ny del på roboten"],
-        "other": ["Sätt ", ["count"], " nya delar på roboten"]
-      }
-    ]
-  ],
   "28a483749675ade9": [
     [
       "count",
@@ -7989,22 +8016,22 @@
       }
     ]
   ],
-  "ae4a9586180359aa": ["Det här ändrar också ", ["names"], " på roboten."],
+  "324e6e591e070c59": ["Det här ändrar också ", ["names"], " i sammanställningen."],
   "f674bcf8e34271a0": ["Detta flyttar också ", ["names"], "."],
-  "8c5c1cdfabf45b0f": [
+  "9027c9dff99a375c": [
     ["names"],
-    " kan se annorlunda ut i Onshape än här på roboten. Titta på den ombyggda delen innan du slår samman."
+    " kan se annorlunda ut i Onshape än här i sammanställningen. Titta på den ombyggda delen innan du slår samman."
   ],
-  "7ab0af5d83b276cb": [
+  "875b7709e92b7b8e": [
     "Någon har ändrat ",
     ["names"],
-    " på roboten sedan din senaste synkronisering."
+    " i sammanställningen sedan din senaste synkronisering."
   ],
   "5cad7bc9fe3687c8": "Det som har ändrats är orange nu.",
-  "19cf59c3245af06f": [
+  "e0de71f401ef746a": [
     "Någon har tagit bort ",
     ["names"],
-    " från roboten sedan din senaste synkronisering."
+    " från sammanställningen sedan din senaste synkronisering."
   ],
   "bdba148286ea9941": "Titta om dina fortfarande passar.",
   "de922374de5791a5": [
@@ -8026,8 +8053,8 @@
     ]
   ],
   "e1652986a0219f38": ["Stänga ", ["name"], " och skicka?"],
-  "2cc2e88369555bdf": [
-    "Nya delar skickas till Onshape genom en Part Studio i robotens arbetsyta. ",
+  "faeb56cffe3d7887": [
+    "Nya delar skickas till Onshape genom en Part Studio i sammanställningens arbetsyta. ",
     ["name"],
     " finns någon annanstans och stängs därför."
   ],

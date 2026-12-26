@@ -281,8 +281,8 @@ export function RobotSend(props: {
   /** A part of the robot's own document cannot be added as a bought one. */
   const toKeep =
     copy?.onshape?.source.documentId === assembly.ref.documentId
-      ? gt`To keep it on the robot, open it from the robot's own workspace and place it again.`
-      : gt`To keep it on the robot, paste its link under “Add a bought part”.`;
+      ? gt`To keep it in the assembly, open it from the assembly's own workspace and place it again.`
+      : gt`To keep it in the assembly, paste its link under “Add a bought part”.`;
   /** What keeps the button from being used, and the way on. */
   const reason: { readonly text: string; readonly action?: ReactNode } | null = isBusyWithSend
     ? {
@@ -296,8 +296,8 @@ export function RobotSend(props: {
           text: `${gt`${plural(
             { count: stuck.length },
             {
-              one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is not in the robot's workspace in Onshape. Take it back before you send.`,
-              other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is not in the robot's workspace in Onshape. Take them back before you send.`,
+              one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is not in the assembly's workspace in Onshape. Take it back before you send.`,
+              other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is not in the assembly's workspace in Onshape. Take them back before you send.`,
             },
           )}`} ${toKeep}`,
           action: (
@@ -467,7 +467,7 @@ function CloseQuestion(props: {
     <CadConfirm
       {...dialog}
       title={gt`Close ${{ name }} and send?`}
-      description={gt`New parts go to Onshape through a Part Studio in the robot's workspace. ${{ name }} is somewhere else, so it closes.`}
+      description={gt`New parts go to Onshape through a Part Studio in the assembly's workspace. ${{ name }} is somewhere else, so it closes.`}
       warnings={[
         hasChanges
           ? gt`What you or an agent changed in it and did not merge is lost, and so is its history. To keep that, cancel and send it beside the part first.`

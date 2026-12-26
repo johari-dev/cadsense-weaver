@@ -52,7 +52,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "no-part-studio":
       return resolve(
         msg(
-          "The robot's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
+          "The assembly's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
         ),
       );
     case "no-assembly":
@@ -68,7 +68,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "placed-part-gone":
       return resolve(
         msg(
-          "Your part no longer makes one of the new parts on the robot. Take that one back, or undo the change.",
+          "Your part no longer makes one of the new parts in the assembly. Take that one back, or undo the change.",
         ),
       );
     case "no-version":
@@ -94,7 +94,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "of-this-document":
       return resolve(
         msg(
-          "This part is in the robot's own document. Open it in Weaver, then place it from there.",
+          "This part is in the assembly's own document. Open it in Weaver, then place it from there.",
         ),
       );
     case "no-such-part":
@@ -108,7 +108,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "assembly-elsewhere":
       return resolve(
         msg(
-          "The robot is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
+          "The assembly is in another Onshape document than your part. Weaver can only send both together when they are in the same one.",
         ),
       );
     case "no-local-copy":

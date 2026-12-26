@@ -623,7 +623,14 @@
   "cb0cedce492117a7": "En caché",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "72e8fc8d28dc80c7": [
-    ["count", "plural", { "one": [["count"], " completado"], "other": [["count"], " completados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " completado"],
+        "other": [["count"], " completados"]
+      }
+    ]
   ],
   "9549028c19657d3b": "Flujo de trabajo",
   "8d8b53f61fcb4f53": [
@@ -2435,7 +2442,7 @@
   "6e9011b6403c3131": "Onshape no creó la rama temporal",
   "da36ce2d114e6e91": "Onshape rechazó un valor nuevo",
   "c7d49a59ffcb6d97": "Onshape rechazó un cambio",
-  "15eddf3aa254349a": "Onshape no puso las piezas nuevas en el robot",
+  "1f153d4adaa3c7eb": "Onshape no puso las piezas nuevas en el ensamblaje",
   "648fb6e672ec5699": "Onshape no sujetó una pieza nueva",
   "f6bca566ecc52fb5": "Onshape rechazó el nombre o el color de una pieza",
   "c03f53e1fd69f1af": "Onshape no pudo comprobar los cambios",
@@ -2449,11 +2456,11 @@
   "e9a79dddb8b1c0b2": "Una selección ya no apunta a nada",
   "a92649f460e029d7": "Otra versión de Weaver empezó esto",
   "515c1bbe319fb5f3": "Demasiadas operaciones nuevas entre otras a la vez",
-  "4111e93f4e21b9f8": "El robot ya no está en Onshape",
+  "8eaa589f387ad634": "El ensamblaje ya no está en Onshape",
   "4287a95bbb84f2e9": "Una pieza nueva ya no está en Onshape",
   "137622ae8d785cb9": "Weaver no puede saber qué pieza colocar",
-  "38cd7ee87baf54ca": "Una pieza nueva ya está en el robot",
-  "c6ce41211c74dafa": "Puede que una pieza nueva ya esté en el robot",
+  "aa7f490016393170": "Una pieza nueva ya está en el ensamblaje",
+  "2116343d889be1c7": "Puede que una pieza nueva ya esté en el ensamblaje",
   "c2a1166831515867": "Dos piezas nuevas están en el mismo lugar",
   "05a1eb45e4f5387b": "Falta la pieza a la que se sujeta una pieza nueva",
   "7683681c6a90a6d1": "Los cambios no funcionan en Onshape",
@@ -2475,7 +2482,7 @@
   "e94e9d42c51707e0": ["Weaver no pudo comprobar ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " dejaría de funcionar en Onshape"],
   "06ee8390a8b31596": "Weaver no pudo comprobar qué sujeta las piezas nuevas",
-  "ee5dec1ed819ad87": "Sujetar las piezas nuevas cambiaría más cosas del robot",
+  "8bcd1380ec2638c1": "Sujetar las piezas nuevas cambiaría más cosas del ensamblaje",
   "b73c9de89e94e4b6": "No se pudieron enviar todos los cambios",
   "e611e51dc36f7a0d": "No se pudieron comprobar los cambios",
   "e02a11db9a4f23d0": "Esta fusión no se completó",
@@ -2506,6 +2513,17 @@
   "0234b76f8b489b51": "Cambios enviados",
   "e5f63f225c4e0bb1": ["Enviar cambios, ", ["sent"], " de ", ["total"]],
   "df93f8f56248b1f3": "Reconstruir todas las operaciones",
+  "4cabd8d90875bd65": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Poner ", ["count"], " pieza nueva en el ensamblaje"],
+        "many": ["Poner ", ["count"], " piezas nuevas en el ensamblaje"],
+        "other": ["Poner ", ["count"], " piezas nuevas en el ensamblaje"]
+      }
+    ]
+  ],
   "d988300118aca95b": "Operaciones con problemas",
   "b2dd2461a0256116": [
     [
@@ -2539,7 +2557,7 @@
   "93cd8756106eee02": "Esto te espera porque un ensamblaje puede perder una pieza.",
   "a110c19ecbe9f596": "Esto te espera porque nadie pudo comparar dónde quedó el nuevo agujero.",
   "9eb2967f4680b7f4": "Esto te espera porque una operación tiene un problema.",
-  "ec96c7aa19db0e94": "Esto te espera porque cambió algo más en el robot.",
+  "c90b292e33268213": "Esto te espera porque cambió algo más en el ensamblaje.",
   "88b830a73c704a40": "Esto te espera porque una pieza nueva puede verse distinta en Onshape.",
   "f184884dca4a9698": "Esto te espera porque un nombre o un color no encontró ninguna pieza.",
   "8a73d062c30c28bd": "Esto te espera porque también cambia otras pestañas, que Weaver no muestra.",
@@ -2593,7 +2611,7 @@
   ],
   "e1609479ef833e4e": "Conflictos",
   "8da2cb2319c96a81": "Descartar",
-  "5321b48ece7d7074": ["Esto es para ", ["name"], ", no para el robot que tienes abierto."],
+  "873e411ba4bcf96c": ["Esto es para ", ["name"], ", no para el ensamblaje que tienes abierto."],
   "c763aefecc91d3ab": [
     "En la reconstrucción de Onshape no hay ninguna pieza para este nombre o color, o Weaver no pudo saber cuál es: ",
     ["names"],
@@ -4155,7 +4173,7 @@
   "9151bed6f7e799cf": "Una operación que cambiaste usa una cara o arista que Onshape no encuentra. Vuelve a tu borrador y selecciónala de nuevo.",
   "105b2f3813a8d667": "Esta versión no puede continuarlo. Vuelve a tu borrador y envía los cambios de nuevo.",
   "ef73e1929e61a47a": "Inténtalo más tarde. Si sigue sin caber, envía menos operaciones nuevas entre otras a la vez.",
-  "7cbb2f88e0b56f46": "Alguien lo eliminó. Vuelve a tu borrador y abre otro robot.",
+  "1889c56b3383a50f": "Alguien lo eliminó. Vuelve a tu borrador y abre otro ensamblaje.",
   "59e7f01a3a6f7682": [
     "Onshape ya no tiene la pieza de la que ",
     {
@@ -4164,28 +4182,28 @@
     },
     " es una copia. Vuelve a tu borrador y retírala."
   ],
-  "af0d208785a8229d": [
+  "14bb5125452b5992": [
     "Weaver no puede estar seguro de qué pieza de Onshape es ",
     {
       "i": 1,
       "v": "v"
     },
-    " y no adivina. Vuelve a tu borrador y envía de nuevo. Si sigue igual, quita las piezas nuevas del robot y colócalas otra vez después de la fusión."
+    " y no adivina. Vuelve a tu borrador y envía de nuevo. Si sigue igual, quita las piezas nuevas del ensamblaje y colócalas otra vez después de la fusión."
   ],
-  "7fccbe6df34b57e4": [
+  "e21a77c05c71d324": [
     {
       "i": 1,
       "v": "v"
     },
-    " ya está en ese mismo lugar en Onshape. Puede que un envío anterior la haya puesto ahí. Vuelve a tu borrador y sincroniza el robot."
+    " ya está en ese mismo lugar en Onshape. Puede que un envío anterior la haya puesto ahí. Vuelve a tu borrador y sincroniza el ensamblaje."
   ],
-  "338da69c727e6f09": [
+  "f43cfd8e7f72f110": [
     "Onshape no respondió cuando Weaver colocó ",
     {
       "i": 1,
       "v": "v"
     },
-    ", y desde entonces el robot tiene una más. Vuelve a tu borrador y sincroniza el robot. Si es la tuya, retira la pieza nueva. Si no, envía de nuevo."
+    ", y desde entonces el ensamblaje tiene una más. Vuelve a tu borrador y sincroniza el ensamblaje. Si es la tuya, retira la pieza nueva. Si no, envía de nuevo."
   ],
   "02d05a0c7b1a4392": [
     {
@@ -4194,10 +4212,13 @@
     },
     " está dos veces en el mismo punto. Vuelve a tu borrador y retira una."
   ],
-  "6a3b72a104fb5c1c": [
+  "e605fcbfcd06f30b": [
     "La pieza a la que se sujeta ",
-    { "i": 1, "v": "v" },
-    " se reemplazó o se quitó en Onshape. Vuelve a tu borrador, sincroniza el robot y sujétala a otra pieza o déjala suelta."
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " se reemplazó o se quitó en Onshape. Vuelve a tu borrador, sincroniza el ensamblaje y sujétala a otra pieza o déjala suelta."
   ],
   "48690f9a3cc87e66": "Corrige estos primero. Lo que falló por su causa quizá vuelva a funcionar.",
   "d31e8bf6d3330003": [
@@ -4208,11 +4229,28 @@
     },
     ")."
   ],
-  "5b4514c0ad12c9e2": ["Estas se moverían: ", { "i": 1, "v": "v" }, "."],
-  "855b69fa8a14b9a5": ["Estas no quedarían como están: ", { "i": 1, "v": "v" }, "."],
+  "5b4514c0ad12c9e2": [
+    "Estas se moverían: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "855b69fa8a14b9a5": [
+    "Estas no quedarían como están: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "a7e300aa4f9b6368": [
     "Vuelve a tu borrador, deja ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sin sujetar y envía de nuevo."
   ],
   "69bbb907a93784ab": "Puede que use los valores que cambiaste, y Onshape no se lo mostró a Weaver.",
@@ -4231,7 +4269,7 @@
   "f2e057a04a1ae042": "Algunas operaciones tienen advertencias. Revísalas antes de fusionar.",
   "3fb9aa59d0f30584": "Tus cambios no causaron errores nuevos en este Part Studio.",
   "d05a73d5f14ec1e9": "La fusión actualiza tu espacio de trabajo principal.",
-  "caf354f2d053593b": "Hay copias de esta pieza en un robot de otro documento. Si fusionas aquí, se quedarían atrás.",
+  "59238d414677a4b9": "Hay copias de esta pieza en un ensamblaje de otro documento. Si fusionas aquí, se quedarían atrás.",
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
   "11262850675e420b": "Las piezas nuevas cambiaron después de esta comprobación. La fusión las envía como estaban, y solo mientras sigan en su sitio. Para enviarlas como están ahora, descarta y envía de nuevo.",
   "f369f9f779c689d4": "La pieza nueva está unida a la pieza elegida para ella, como grupo.",
@@ -4240,7 +4278,7 @@
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
   "b7a81eacea8e3cb7": "Recibirán la forma que construyó Onshape, que difiere de tu vista previa.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
-  "6e8bf345b7d5fe69": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha confirmado que el robot de allí sea el que se comprobó. Si sigue así, mira en Onshape si cada pieza nueva está sujeta y si no se movió nada más.",
+  "cfac722716a6ec1f": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha confirmado que el ensamblaje de allí sea el que se comprobó. Si sigue así, mira en Onshape si cada pieza nueva está sujeta y si no se movió nada más.",
   "baa0adac5266265a": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha visto allí todos los nombres y colores de tus piezas. Tu borrador aún los tiene, y al sincronizar se pierden.",
   "a9a190b01e92c420": "La fusión llegó a tu espacio de trabajo principal. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
   "1646208e61508e73": "Tras la fusión no hay errores nuevos en este Part Studio. Las demás pestañas no se comprobaron.",
@@ -4255,7 +4293,6 @@
   "0da81292839ee215": "Tu copia local es anterior a la fusión. Sincroniza para ponerla al día.",
   "1df41176a3a54517": "Tu borrador tiene cambios más recientes que no están en Onshape. Al sincronizar se pierden.",
   "c1f1ae564e8548a7": "Enlace de una pieza comprada",
-  "d409a474cda8d949": ["Coloca esta pieza comprada en el robot: ", ["name"]],
   "c8f12c5483499df6": "Añadir una pieza comprada",
   "b4d66bc37d4ef86d": "Cargar",
   "a8f362dc0ed4f168": "Colocarla yo",
@@ -4276,8 +4313,8 @@
   "47b0de79ca805980": "Esta pieza solo está en este ordenador.",
   "26911b31e7e63bce": "¿Dónde debe ir en Onshape?",
   "c27edf9262fcbdc1": "Crea un documento nuevo en Onshape. Copia el enlace del Part Studio vacío que contiene y pégalo aquí. Si Onshape no encuentra nada mal, la pieza pasa a su espacio de trabajo principal.",
-  "d96c8ffbea545f8b": "Para usar la pieza en el robot, añade un Part Studio vacío al documento del robot en Onshape y pega su enlace aquí. Si Onshape no encuentra nada mal, la pieza pasa a su espacio de trabajo principal.",
-  "d7e44a5bc14ffe7c": "Añade un Part Studio vacío al documento del robot en Onshape y pega su enlace aquí. Tu pieza y las piezas nuevas del robot se envían juntas. Si Onshape no encuentra nada mal, pasan a su espacio de trabajo principal.",
+  "df199750e1e8b6f8": "Para usar la pieza en el ensamblaje, añade un Part Studio vacío al documento del ensamblaje en Onshape y pega su enlace aquí. Si Onshape no encuentra nada mal, la pieza pasa a su espacio de trabajo principal.",
+  "650cf5e9a4bf4bdc": "Añade un Part Studio vacío al documento del ensamblaje en Onshape y pega su enlace aquí. Tu pieza y las piezas nuevas del ensamblaje se envían juntas. Si Onshape no encuentra nada mal, pasan a su espacio de trabajo principal.",
   "ef346793fac22db1": "Antes de volver",
   "11c5d341050badf9": "Nombre del hito",
   "3accdf33d2f98e59": "Ponle nombre a este hito",
@@ -4318,17 +4355,17 @@
   "389cde33ff35694b": "Inicias sesión en la propia página de Onshape, en un perfil de navegador aparte que los agentes no pueden abrir.",
   "dfaaf0c3d11182bb": "Empezando una pieza nueva",
   "b82b5f0740ce9a55": "Abriendo el enlace",
-  "959d5581d55a3666": "Abre una pieza o un robot completo",
+  "da52f178167e4e64": "Abre una pieza o un ensamblaje",
   "eac3fdbd54f6745c": "Weaver lo está leyendo de Onshape.",
   "1123f9a860b453e3": "Pega el enlace de un Part Studio o de un ensamblaje. Los cambios en una pieza se quedan aquí hasta que los envíes.",
   "4c889dc7c72a6eb9": "Enlace de Onshape",
-  "50db873df071e7a2": [
+  "a579015da019ddf2": [
     [
       "count",
       "plural",
       {
-        "one": ["También envía ", ["count"], " pieza nueva del robot."],
-        "other": ["También envía ", ["count"], " piezas nuevas del robot."]
+        "one": ["También envía ", ["count"], " pieza nueva del ensamblaje."],
+        "other": ["También envía ", ["count"], " piezas nuevas del ensamblaje."]
       }
     ]
   ],
@@ -4353,6 +4390,7 @@
   "813f70dd17ad8496": "Pega un enlace de Onshape",
   "dc738e49cbd17de8": ["Hay varias piezas en la versión ", ["version"], ". ¿Cuál?"],
   "3de520a53632486c": ["De otro documento, versión ", ["version"], ". Nunca cambia por sí sola."],
+  "f80cee03cdd62be4": ["Coloca esta pieza comprada en el ensamblaje: ", ["name"]],
   "823ac4923057da19": "Enlace del Part Studio de Onshape",
   "96819f7d630127c1": "Pega un enlace de un Part Studio de Onshape",
   "999f23e3d03f1bde": [
@@ -4380,13 +4418,13 @@
   "115c69de3202f664": "Abrir",
   "8d1896d6fbb7bedf": "Estos cambios son de otro Part Studio, no de la pieza que tienes abierta.",
   "460f7efebeba46e8": "No se pudieron leer algunas ediciones de los archivos de trabajo, así que no están en el borrador. Corrígelas antes de enviar.",
+  "8cd3abd4cd9845e6": "Esta pieza es más antigua que el ensamblaje. Sincroniza para actualizarla.",
+  "667293da0ceabbc1": "Esta pieza es más antigua que el ensamblaje. Termina este envío y luego sincroniza.",
   "f528505b2ec9ed59": "Has cerrado sesión en Onshape.",
   "653405e4ed498d9f": "Enviar",
   "b3b14823e76c27c2": "Comprobar primero en una rama",
   "8c1629ae36ada2af": "El modelo muestra un hito. Elige Ahora para enviar tu borrador.",
   "6257e1619f2da931": "Se perdió la conexión, así que Weaver aún no sabe si esto se envió. Si el envío no aparece aquí, envíalo de nuevo.",
-  "10d206989e48a115": "Esta pieza es más antigua que el robot. Sincroniza para actualizarla.",
-  "85ba4f77abf56770": "Esta pieza es más antigua que el robot. Termina este envío y luego sincroniza.",
   "a4e9d446f2be169e": "Haz clic en una o dos caras o aristas. Las curvas son aproximadas.",
   "5e4bd493da5d7ffe": "El modelo aún no muestra tus cambios.",
   "02bb8da31ef06a75": "Use another link",
@@ -4464,11 +4502,11 @@
   "5e40b66f7fcd5a6d": "Abrir pieza",
   "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
   "efc2a6d700f1e004": ["Sincronizar ", ["name"]],
-  "b44688e6a17c9737": "Para mantenerla en el robot, ábrela desde el espacio de trabajo del robot y vuelve a colocarla.",
-  "d1935a6dc01cf516": "Para mantenerla en el robot, pega su enlace en «Añadir una pieza comprada».",
+  "f4757084a77b0221": "Para mantenerla en el ensamblaje, ábrela desde el espacio de trabajo del ensamblaje y vuelve a colocarla.",
+  "1e31d91c4cb5ef16": "Para mantenerla en el ensamblaje, pega su enlace en «Añadir una pieza comprada».",
   "546fd5e2ecb98932": "Esto puede ir después del envío de arriba.",
   "31657036f3235480": "Termina primero el último envío y luego envía esto.",
-  "3f316aebdcbb27c2": [
+  "8d0c55ae5eb7f202": [
     [
       "count",
       "plural",
@@ -4477,13 +4515,13 @@
           ["count"],
           " pieza nueva es una copia de ",
           ["name"],
-          ", que no está en el espacio de trabajo del robot en Onshape. Retírala antes de enviar."
+          ", que no está en el espacio de trabajo del ensamblaje en Onshape. Retírala antes de enviar."
         ],
         "other": [
           ["count"],
           " piezas nuevas son copias de ",
           ["name"],
-          ", que no está en el espacio de trabajo del robot en Onshape. Retíralas antes de enviar."
+          ", que no está en el espacio de trabajo del ensamblaje en Onshape. Retíralas antes de enviar."
         ]
       }
     ]
@@ -4747,21 +4785,21 @@
   "050e6e1391f4d88e": "Mantén pulsado para ver antes",
   "62fdf315821def87": "Este enlace no abre un Part Studio de Onshape.",
   "245673e9d8a871e6": "Este enlace no abre un ensamblaje de Onshape.",
-  "ceee2e05c4968b46": "El documento del robot no tiene ningún Part Studio, y las piezas llegan a Onshape a través de uno. Añade uno vacío en Onshape y haz clic en Enviar otra vez.",
+  "74a50261293b5eda": "El documento del ensamblaje no tiene ningún Part Studio, y las piezas llegan a Onshape a través de uno. Añade uno vacío en Onshape y haz clic en Enviar otra vez.",
   "ccd611791205bfdd": "Abre primero un ensamblaje en este hilo.",
   "733d77ccfaca7178": "Las piezas nuevas acaban de cambiar. Míralas e inténtalo de nuevo.",
   "f64da5e66dac8533": "Esta pieza nueva ya no está. Se retiró o ya está en Onshape.",
   "5a5fdf7496bc5575": "Esta pieza no se puede colocar ahí.",
-  "c516b7fdeee0d777": "Tu pieza ya no genera una de las piezas nuevas del robot. Retira esa o deshaz el cambio.",
+  "28bed93f9cfe3b7f": "Tu pieza ya no genera una de las piezas nuevas del ensamblaje. Retira esa o deshaz el cambio.",
   "0f5fceb4e8ae99e8": "Este documento aún no tiene ninguna versión, así que la pieza todavía podría cambiar. Quien sea su dueño puede crear una en Onshape.",
   "5d973515df2ecdb4": "Este documento tiene versiones en varias ramas. En Onshape, abre la versión que quieras y copia ese enlace.",
   "f7ffe95087c30a03": "Esta pestaña es más nueva que la última versión del documento. Quien sea su dueño puede crear otra en Onshape.",
   "dd48e6152babdaaa": "Weaver todavía no puede colocar piezas con configuraciones.",
-  "4b9d8dc58f13d8b9": "Esta pieza está en el propio documento del robot. Ábrela en Weaver y colócala desde ahí.",
+  "9a0491f93147a654": "Esta pieza está en el propio documento del ensamblaje. Ábrela en Weaver y colócala desde ahí.",
   "4a508aee7d0f917f": "Este enlace no lleva a ninguna pieza sólida.",
   "a72aa7bf25ceea93": "Onshape incluye esta pieza en la lista, pero no dio ninguna forma para ella. Puede ayudar intentarlo más tarde.",
   "37dd9dea6e1d89c8": "Ya hay demasiadas piezas cargadas. Quita algunas primero.",
-  "7e5779564397cc1f": "El robot está en otro documento de Onshape que tu pieza. Weaver solo puede enviar ambos juntos si están en el mismo.",
+  "6533ee5924a22614": "El ensamblaje está en otro documento de Onshape que tu pieza. Weaver solo puede enviar ambos juntos si están en el mismo.",
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
   "7706c6c8066799f4": "Esta pieza solo está en este equipo. Aún no está en Onshape.",
   "71044d3530edb4e1": "Esta pieza ya pertenece a un Part Studio de Onshape.",
@@ -7970,17 +8008,6 @@
   "5125a8bd4d1401a7": "Atrás",
   "609f64f2670f5169": "Arriba",
   "00b2a0f192deea6a": "Enviar cambios",
-  "108602aee2cce1ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Poner ", ["count"], " pieza nueva en el robot"],
-        "many": ["Poner ", ["count"], " piezas nuevas en el robot"],
-        "other": ["Poner ", ["count"], " piezas nuevas en el robot"]
-      }
-    ]
-  ],
   "28a483749675ade9": [
     [
       "count",
@@ -8027,22 +8054,22 @@
       }
     ]
   ],
-  "ae4a9586180359aa": ["Esto también cambia ", ["names"], " en el robot."],
+  "324e6e591e070c59": ["Esto también cambia ", ["names"], " en el ensamblaje."],
   "f674bcf8e34271a0": ["Esto también mueve ", ["names"], "."],
-  "8c5c1cdfabf45b0f": [
+  "9027c9dff99a375c": [
     ["names"],
-    " puede verse distinto en Onshape que aquí en el robot. Mira la pieza reconstruida antes de fusionar."
+    " puede verse distinto en Onshape que aquí en el ensamblaje. Mira la pieza reconstruida antes de fusionar."
   ],
-  "7ab0af5d83b276cb": [
+  "875b7709e92b7b8e": [
     "Alguien ha cambiado ",
     ["names"],
-    " en el robot desde tu última sincronización."
+    " en el ensamblaje desde tu última sincronización."
   ],
   "5cad7bc9fe3687c8": "Lo que cambió está ahora en naranja.",
-  "19cf59c3245af06f": [
+  "e0de71f401ef746a": [
     "Alguien ha quitado ",
     ["names"],
-    " del robot desde tu última sincronización."
+    " del ensamblaje desde tu última sincronización."
   ],
   "bdba148286ea9941": "Mira si las tuyas aún encajan.",
   "de922374de5791a5": [
@@ -8065,8 +8092,8 @@
     ]
   ],
   "e1652986a0219f38": ["¿Cerrar ", ["name"], " y enviar?"],
-  "2cc2e88369555bdf": [
-    "Las piezas nuevas llegan a Onshape a través de un Part Studio del espacio de trabajo del robot. ",
+  "faeb56cffe3d7887": [
+    "Las piezas nuevas llegan a Onshape a través de un Part Studio del espacio de trabajo del ensamblaje. ",
     ["name"],
     " está en otro lugar, así que se cierra."
   ],
