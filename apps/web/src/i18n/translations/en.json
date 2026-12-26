@@ -4711,7 +4711,6 @@
   "14177e7eaeee7838": "Weaver could not read its file.",
   "9cc69ca98d524133": "The graphics card does not have enough free memory for it.",
   "343cf84cd607cfe5": "The 3D graphics stopped more than once.",
-  "6fa2967345a7e558": ["Opening ", ["name"]],
   "bc0912a081524a59": "Sign in to Onshape to open it",
   "4f612bf1873cfdc6": "Retrying…",
   "fe07417ad744e88c": "Agent access",
@@ -7927,5 +7926,7 @@
       }
     ]
   ],
-  "d0fb3b94229eff5a": "Fit isn't checked."
+  "d0fb3b94229eff5a": "Fit isn't checked.",
+  "4cf98795323ee1a4": "This Part Studio is empty. Tell the agent what to make.",
+  "a7dfb4038a3b8049": ["Weaver cannot build “", ["name"], "” on this computer yet."]
 }

@@ -311,8 +311,10 @@ it.each([
 
     await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
     await expect.element(label).toMatchTextContent(/3 features not shown/);
+    await expect.element(app.panel).toMatchTextContent(/Weaver cannot build “Bolt holes” on this/);
+    await expect.element(app.panel).not.toMatchTextContent(/ParameterReference/);
     await expect
-      .element(page.getByText(/^This computer cannot build a tapped hole yet\./))
+      .element(page.getByText(/^Weaver cannot build “Bolt holes” on this computer yet\./))
       .toMatchTextContent(/not shown: Hole 4\. Onshape may still build what is missing here\.$/);
     await shoot("stopped");
 
@@ -320,7 +322,7 @@ it.each([
     await expect.poll(app.model, SLOW).toBe("batch");
     await expect.element(label).toHaveTextContent("Onshape · Temporary branch");
     // Onshape built all of it, so what this computer cannot show is no news here.
-    await expect.element(page.getByText(/^This computer cannot build/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^Weaver cannot build/)).not.toBeInTheDocument();
     await expectPicture(main, "synced");
     await expectPicture(now, "local");
     await expectPicture(branch, "batch");
@@ -394,6 +396,19 @@ const NEWS: ReadonlyArray<{
     name: "older-without-shape",
     result: rebuiltHere(2, null, { modelId: null }),
     says: "Building the shape with your changes",
+    labelled: "Onshape MainWithout your changes",
+    hasNow: false,
+  },
+  {
+    name: "no-way-to-build-nor-trusted",
+    result: rebuiltHere(3, "bolts", {
+      modelId: null,
+      stop: {
+        ...rebuiltHere(3, "bolts").stop!,
+        noShapeWhy: "This computer does not rebuild the original part as Onshape does.",
+      },
+    }),
+    says: "Weaver cannot build “Bolt holes” on this computer yet. This computer does not rebuild the original part as Onshape does. So you see the part as it is in Onshape, without your changes. Onshape may still build what is missing here.",
     labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
@@ -1016,7 +1031,9 @@ it.each([
     await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
     const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
     await expect.element(shown).toHaveTextContent("Gears · Local only3 features not shown");
-    await expect.element(comparison).toMatchTextContent(/cannot build a tapped hole yet/);
+    await expect
+      .element(comparison)
+      .toMatchTextContent(/Weaver cannot build “Bolt holes” on this computer yet/);
     await expect.element(gears).toHaveAttribute("aria-pressed", "true");
     await expect.element(now).toHaveAttribute("aria-pressed", "false");
     // Looking is all there is to do on it: no editing, and no Send that seems to include it.
