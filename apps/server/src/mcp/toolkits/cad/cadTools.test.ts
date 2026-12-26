@@ -1125,11 +1125,69 @@ live("V8 says which new sketches a person can hardly change by hand", () =>
       '2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no constraints, "Square" (square) has no dimension.',
     );
     // Only what this call draws counts: the rest may be the user's.
-    const { sketches } = yield* call("cad_edit", {
+    const second = yield* call("cad_edit", {
       revision: first.revision,
       edits: [update("rail", quantity("depth", "8 mm"))],
     });
-    expect(sketches).toBeUndefined();
+    expect(second.sketches).toBeUndefined();
+    // What counts is the sketch as it is saved, not as it was first drawn in the same call.
+    const bare = (featureId: string) => ({
+      ...plateSketch,
+      featureId,
+      name: featureId,
+      constraints: [],
+    });
+    const third = yield* call("cad_edit", {
+      revision: second.revision,
+      edits: [
+        ...adding(bare("finished"), bare("gone")),
+        {
+          action: "update",
+          featureId: "finished",
+          changes: { constraints: plateSketch.constraints },
+        },
+        { action: "delete", featureId: "gone" },
+      ],
+    });
+    expect(third.sketches).toBeUndefined();
+    // Two ends that follow other edges give a line its size. Where a label is drawn gives it none.
+    const [flat] = undimensioned.constraints;
+    const held = (which: string) => ({
+      btType: "BTMSketchConstraint-2",
+      entityId: `held.${which}`,
+      constraintType: "PROJECTED",
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "localFirst", value: `bottom.${which}` },
+        {
+          btType: "BTMParameterQueryList-148",
+          parameterId: "externalSecond",
+          queries: [
+            {
+              btType: "BTMIndividualQuery-138",
+              queryString: `query=qCreatedBy(makeId("rail"), EntityType.EDGE);`,
+            },
+          ],
+        },
+      ],
+    });
+    const fourth = yield* call("cad_edit", {
+      revision: third.revision,
+      edits: adding(
+        { ...bare("follows"), constraints: [held("start"), held("end")] },
+        {
+          ...bare("labelled"),
+          constraints: [
+            {
+              ...flat,
+              parameters: [...flat!.parameters, quantity("labelDistance", "2 mm")],
+            },
+          ],
+        },
+      ),
+    });
+    expect(fourth.sketches).toBe(
+      '1 of 2 new sketches are hard to change by hand: "labelled" (labelled) has no dimension.',
+    );
   }),
 );
 

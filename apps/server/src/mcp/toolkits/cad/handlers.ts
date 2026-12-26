@@ -441,7 +441,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
                 : "the draft changed again right after"
             }. Use cad_read, then cad_check.`,
           };
-        const loose = looseSketches(operations);
+        const loose = looseSketches(operations, after.workingFeatures);
         return {
           revision: named.revision,
           changes: bounded([...lookLines(after, named.bodies), ...changeLines(after)]),
