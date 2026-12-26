@@ -1941,6 +1941,43 @@ chapter("A helper works on after its agent", async () => {
     await button("Show before this", lineUnder(page, wish)).waitFor();
     return [check("It was the helper", before === 94, false)];
   });
+  await step("Merged and synced, the shape from before it is still there", async (page) => {
+    const inMain = onshape.mainSize("width");
+    const showBefore = () => button("Show before this", lineUnder(page, wish)).click();
+    const compared = panel().getByRole("region", { name: /^Before .* compared with now$/ });
+    await showBefore();
+    await panel()
+      .getByRole("img", { name: /Local only\. Not checked by Onshape$/ })
+      .waitFor();
+    const was = await widthOnScreen(page);
+    await button("Close", compared).click();
+    await sendDraft();
+    await button("Merge 1 change").click();
+    await confirm("Merge 1 change");
+    await card("Merged").waitFor();
+    await button("Done").click();
+    await button(/Sync/).click();
+    await untilDraft("width", 94);
+    await seesLiveModel(page);
+
+    await showBefore();
+    const old = panel().getByRole("img", { name: /From before the last sync, to look at only$/ });
+    await old.waitFor();
+    const is = await widthOnScreen(page);
+    const sends = await button("Send to Onshape").count();
+    await page.keyboard.down("b");
+    await sees("Onshape Main");
+    const now = await widthOnScreen(page);
+    await page.keyboard.up("b");
+    await old.waitFor();
+    // As the other chapters expect it.
+    onshape.editMain("width", `${inMain} mm`);
+    return [
+      check("As wide as it was before the merge", Math.abs(is - was) <= 1, true),
+      check("Held, main is wider", now > is, true),
+      check("Nothing to send from it", sends, 0),
+    ];
+  });
 });
 
 // Last, because it leaves two more features in main than the other chapters expect.
