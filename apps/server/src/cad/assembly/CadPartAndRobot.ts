@@ -207,13 +207,13 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     asked: ReadonlyArray<keyof Lags>,
   ): Effect.fn.Return<Lags> {
-    const older = yield* olderOne(threadId);
     const missed = unheard.get(threadId);
-    // The user can have synced one of them since, or opened another part.
-    if (older === null || !missed?.[older]) unheard.delete(threadId);
-    else if (asked.includes(older)) {
-      unheard.delete(threadId);
-      return { ...NOTHING, [older]: missed[older] };
+    if (missed !== undefined) {
+      const older = yield* olderOne(threadId);
+      const isStillSo = older !== null && missed[older] !== null;
+      // The user can have synced one of them since, or opened another part.
+      if (!isStillSo || asked.includes(older)) unheard.delete(threadId);
+      if (isStillSo && asked.includes(older)) return { ...NOTHING, [older]: missed[older] };
     }
     const fiber = yield* start(threadId);
     const lags = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(AGENT_WAIT));
