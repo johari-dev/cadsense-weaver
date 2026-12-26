@@ -6,6 +6,7 @@ import {
   OnshapeTooLargeError,
   OnshapeUnavailableError,
   OnshapeUserId,
+  OnshapeVersionMismatchError,
   OnshapeWrongAccountError,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -56,12 +57,13 @@ const makeWorld = () => {
     /** Who is signed in once the first answer is here. */
     meanwhile: null as object | null,
     asked: [] as Array<string>,
+    askedBy: [] as Array<string | undefined>,
   };
   const bridge = OnshapeBridge.OnshapeBridge.of({
     call: (call) =>
       Effect.suspend(() => {
         onshape.asked.push(call.path);
-        assert.strictEqual(call.accountId, accountId);
+        onshape.askedBy.push(call.accountId);
         onshape.session = onshape.meanwhile ?? onshape.session;
         const about = call.path === `/documents/${DOCUMENT}` ? onshape.about : null;
         if (about !== null && "_tag" in about) return Effect.fail(about);
@@ -198,19 +200,26 @@ it.effect("says that this account has no access, once two answers say so", () =>
   }),
 );
 
-it.effect("does not take the answer for somebody who signed out meanwhile for no answer", () =>
+it.effect("asks again as whoever is signed in by now, and not without anybody", () =>
   Effect.gen(function* () {
-    const { onshape, refusal } = makeWorld();
-    // As the desktop app says it, which knows only that the answer is not for this account.
-    onshape.about = new OnshapeUnavailableError({ maybeSent: true });
+    const { onshape, read, refusal } = makeWorld();
     const before = onshape.session;
-    for (const [after, expected] of [
-      [{ _tag: "signed-out" }, "OnshapeSignedOutError"],
-      [{ ...before, accountId: id("b") }, "OnshapeWrongAccountError"],
-    ] as const) {
+    // As the desktop app says it, which knows only that there is no answer for this account.
+    for (const about of [
+      new OnshapeUnavailableError({ maybeSent: true }),
+      new OnshapeTooLargeError({ limitBytes: 1 }),
+      new OnshapeVersionMismatchError({ expected: "v17", actual: "v18" }),
+    ]) {
+      onshape.about = about;
       onshape.session = before;
-      onshape.meanwhile = after;
-      assert.strictEqual(yield* refusal(linkTo(ROBOT)), expected);
+      onshape.meanwhile = { _tag: "signed-out" };
+      assert.strictEqual(yield* refusal(linkTo(ROBOT)), "OnshapeSignedOutError");
+
+      onshape.session = before;
+      onshape.meanwhile = { ...before, accountId: id("b") };
+      onshape.askedBy.length = 0;
+      assert.deepStrictEqual(yield* read(linkTo(ROBOT)), { ...ROBOT_TAB, name: null });
+      assert.deepStrictEqual(onshape.askedBy, [accountId, id("b")]);
     }
   }),
 );

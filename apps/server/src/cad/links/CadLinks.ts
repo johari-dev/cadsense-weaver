@@ -143,23 +143,24 @@ const make = Effect.gen(function* () {
    * it would stop what comes next, and so does an answer that is missing because somebody else signed in.
    */
   const askAside = Effect.fnUntraced(function* (accountId: OnshapeUserId, path: string) {
-    const nothing = { status: 0, body: undefined };
+    const nothing = Effect.fnUntraced(function* () {
+      const actual = yield* OnshapeBridge.signedInAccount(bridge);
+      if (actual !== accountId)
+        return yield* new OnshapeWrongAccountError({ expected: accountId, actual });
+      return { status: 0, body: undefined };
+    });
     return yield* ask(accountId, path).pipe(
       Effect.catchTags({
-        OnshapeUnavailableError: Effect.fnUntraced(function* () {
-          const actual = yield* OnshapeBridge.signedInAccount(bridge);
-          if (actual !== accountId)
-            return yield* new OnshapeWrongAccountError({ expected: accountId, actual });
-          return nothing;
-        }),
-        OnshapeTooLargeError: () => Effect.succeed(nothing),
-        OnshapeVersionMismatchError: () => Effect.succeed(nothing),
+        OnshapeUnavailableError: nothing,
+        OnshapeTooLargeError: nothing,
+        OnshapeVersionMismatchError: nothing,
       }),
     );
   });
 
-  const read: CadLinks["Service"]["read"] = Effect.fn("CadLinks.read")(function* ({ url }) {
-    const link = yield* parseLink(url);
+  const readOnce = Effect.fnUntraced(function* (
+    link: Effect.Success<ReturnType<typeof parseLink>>,
+  ): Effect.fn.Return<CadLink, CadError> {
     const { documentId, workspaceId, versionId, microversionId, elementId } = link;
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const about = yield* askAside(accountId, `/documents/${documentId}`);
@@ -227,6 +228,14 @@ const make = Effect.gen(function* () {
       isViewOnly,
       tabs: tabs.map(({ id: _, ...tab }) => tab),
     };
+  });
+
+  const read: CadLinks["Service"]["read"] = Effect.fn("CadLinks.read")(function* ({ url }) {
+    const link = yield* parseLink(url);
+    // Nothing is open yet, so whoever is signed in by now may ask as well.
+    return yield* readOnce(link).pipe(
+      Effect.retry({ times: 1, while: ({ _tag }) => _tag === "OnshapeWrongAccountError" }),
+    );
   });
 
   return CadLinks.of({ read });
