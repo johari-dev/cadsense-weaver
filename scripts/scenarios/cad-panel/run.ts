@@ -16,7 +16,7 @@ import {
   type CadDraft,
   CadModelHeader,
   CadOperation,
-  type OnshapeFeature,
+  OnshapeFeature,
   OnshapeFeatureId,
   type ProjectId,
   ThreadId,
@@ -120,6 +120,7 @@ const step = async (title: string, play: (page: Page) => Promise<ReadonlyArray<s
 const currentThread = async (page: Page) =>
   ThreadId.make(await page.evaluate(() => decodeURIComponent(location.hash.split("/").at(-1)!)));
 const decodeModelHeader = Schema.decodeUnknownSync(Schema.fromJsonString(CadModelHeader));
+const decodeFeatures = Schema.decodeSync(Schema.fromJsonString(Schema.Array(OnshapeFeature)));
 const decodeOperations = Schema.decodeUnknownSync(Schema.Array(CadOperation));
 const chapters: Array<{ readonly title: string; readonly play: () => Promise<void> }> = [];
 const chapter = (title: string, play: () => Promise<void>) => void chapters.push({ title, play });
@@ -1517,9 +1518,7 @@ chapter("Design options", async () => {
 chapter("Options on a synced part", async () => {
   const { first } = onshape.empty;
   const previous = first.main().studio.features;
-  const features = Schema.decodeSync(Schema.fromJsonString(Schema.Array(OnshapeFeature)))(
-    writtenBracket(),
-  );
+  const features = decodeFeatures(writtenBracket());
   const offer = async (page: Page) => {
     await sendMessage("Offer three widths");
     await button("Preview A · 90 mm").waitFor({ timeout: 60000 });
