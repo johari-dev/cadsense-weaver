@@ -4160,6 +4160,18 @@ const holdable = () => {
     placing: { ...world.placing, canHold: true as const },
   };
 };
+/** After a sync that brought another part under the id of the bumper. The model is still the one from before. */
+const withOtherBumper = ({ status, pieces }: ReturnType<typeof holdable>["assembly"]) => {
+  const revision = (lastRevision += 1);
+  const ref = { ...pieces.assembly.ref, microversionId: OnshapeMicroversionId.make(id("9")) };
+  const now = pieces.assembly.pieces.map((one) =>
+    one.path[0] === "bumper" ? { ...one, shape: { source: BOLT, partId: "JHD" } } : one,
+  );
+  return {
+    status: { ...status, ref, revision },
+    pieces: { revision, assembly: { ...pieces.assembly, ref, pieces: now } },
+  };
+};
 const heldTo = (app: Awaited<ReturnType<typeof openRobot>>) =>
   app.cad.now().placing?.parts.map(({ hold }) => hold?.to ?? null);
 
@@ -4206,6 +4218,11 @@ it("says why a part cannot hold a new one, and waits for another click", async (
   await expect.element(inGroup).toBeVisible();
   // The model has lit up what was clicked, and the new part is still the one that is picked.
   expect(app.asked.lit).toEqual(["placed-1"]);
+  // A click on its own row lets go of it at any other time.
+  await list.getByRole("button", { name: /^Tower brace <1>/ }).click();
+  await expect.element(isNew).toBeVisible();
+  await app.click("arm p1");
+  await expect.element(inGroup).toBeVisible();
   await app.click("placed-2");
   await expect.element(isNew).toBeVisible();
   // Beside everything, which would let go of the part at any other time.
@@ -4228,19 +4245,7 @@ it("holds a new part to one in the list, and says when that one was replaced", a
   await button("Hold").click();
   await list.getByRole("button", { name: /^Bumper/ }).click();
   await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
-  const { pieces, status } = world.assembly;
-  const now = pieces.assembly.pieces.map((one) =>
-    one.path[0] === "bumper" ? { ...one, shape: { source: BOLT, partId: "JHD" } } : one,
-  );
-  const revision = (lastRevision += 1);
-  await act(() =>
-    app.cad.set({
-      assembly: {
-        status: { ...status, revision },
-        pieces: { revision, assembly: { ...pieces.assembly, pieces: now } },
-      },
-    }),
-  );
+  await act(() => app.cad.set({ assembly: withOtherBumper(world.assembly) }));
   await expect.element(button("What held it is gone or changed")).toBeVisible();
   await shot("robot-hold-gone");
 });
@@ -4251,25 +4256,29 @@ it("holds nothing to a part that the model still shows and the assembly has no m
   await app.click("placed-1");
   await button("Hold").click();
   // The list is new, and the model is the one from before until the next one has all its shapes.
-  const { pieces, status } = world.assembly;
-  const now = pieces.assembly.pieces.map((one) =>
-    one.path[0] === "bumper" ? { ...one, shape: { source: BOLT, partId: "JHD" } } : one,
-  );
-  const revision = (lastRevision += 1);
-  await act(() =>
-    app.cad.set({
-      assembly: {
-        status: { ...status, revision },
-        pieces: { revision, assembly: { ...pieces.assembly, pieces: now } },
-      },
-    }),
-  );
+  await act(() => app.cad.set({ assembly: withOtherBumper(world.assembly) }));
   await expect.element(page.getByText("From before the last sync")).toBeVisible();
   await app.click("bumper");
   const isOld = page.getByText("The model is not up to date. Choose it in the list.");
   await expect.element(isOld).toBeVisible();
   expect(heldTo(app)).toEqual([null, null]);
   await list.getByRole("button", { name: /^Bumper/ }).click();
+  await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
+});
+
+it("asks again when a sync came between the look and the click", async () => {
+  const world = holdable();
+  await using app = await openRobot(world);
+  await app.click("placed-1");
+  await button("Hold").click();
+  await act(() => app.cad.set({ assembly: withOtherBumper(world.assembly) }));
+  const bumper = list.getByRole("button", { name: /^Bumper/ });
+  await bumper.click();
+  await expect
+    .element(page.getByText("The assembly has just changed. Choose again."))
+    .toBeVisible();
+  expect(heldTo(app)).toEqual([null, null]);
+  await bumper.click();
   await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
 });
 

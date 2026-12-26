@@ -11,13 +11,19 @@ import { IconButton } from "../edit/CadFeatureCard";
 import { nameAmong } from "./robotRows";
 
 /** Why a click did not choose what holds the new part. */
-export type NotChosen = NotHoldable | "a-new-part" | "a-bought-part" | "not-as-drawn";
+export type NotChosen =
+  | NotHoldable
+  | "a-new-part"
+  | "a-bought-part"
+  | "not-as-drawn"
+  | "changed-meanwhile";
 
 /** What the picked new parts are held to: one part for all of them, not the same for all, or nothing. */
 const holdOf = (assembly: CadAssembly, picked: ReadonlyArray<CadPlacedPart>) => {
   const [first, ...others] = picked;
   const hold = first?.hold;
-  if (others.some((one) => one.hold?.to !== hold?.to)) return { _tag: "not-one" } as const;
+  const isSame = (one: CadPlacedPart) => JSON.stringify(one.hold) === JSON.stringify(hold);
+  if (!others.every(isSame)) return { _tag: "not-one" } as const;
   if (hold === undefined) return { _tag: "none" } as const;
   const piece = assembly.pieces.find(({ path }) => pieceId(path) === hold.to);
   const now = holdTargetOf(assembly, hold.to);
@@ -59,6 +65,8 @@ export function HoldRow(props: {
         return gt`A new part cannot hold another one yet.`;
       case "a-bought-part":
         return gt`That part is not in the assembly.`;
+      case "changed-meanwhile":
+        return gt`The assembly has just changed. Choose again.`;
       case "not-as-drawn":
         return gt`The model is not up to date. Choose it in the list.`;
       case "a-group":

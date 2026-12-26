@@ -397,30 +397,37 @@ function OpenedRobot(props: {
   /** The new parts for which the next click says what holds them, by their ids. Letting go of them ends it. */
   const [holding, setHolding] = useState<{
     readonly of: string;
+    /** The version of the assembly that the user chooses from. */
+    readonly at: string;
     readonly notChosen: NotChosen | null;
   } | null>(null);
   const holdingOf = pickedNew.map(({ placedId }) => placedId).join(" ");
   const isHolding = newParts.canHold && holdingOf !== "" && holding?.of === holdingOf;
   // Or it would go on by itself once they are picked again.
   if (holding !== null && !isHolding) setHolding(null);
+  const choose = (notChosen: NotChosen | null) =>
+    setHolding({ of: holdingOf, at: assembly.ref.microversionId, notChosen });
+  const holderOf = ([id, ...others]: ReadonlyArray<string>, from: "model" | "list") => {
+    // The row of the picked part itself gives none, because it lets go of it at any other time.
+    if (id === undefined || newParts.parts.some(({ placedId }) => placedId === id))
+      return "a-new-part";
+    if (others.length > 0) return "a-group";
+    // The one that is drawn can be another than the one that has this id by now.
+    if (from === "model" && !(isDrawnAsListed && isConfirmed)) return "not-as-drawn";
+    // A sync can come between the look and the click.
+    if (holding?.at !== assembly.ref.microversionId) return "changed-meanwhile";
+    return holdTargetOf(assembly, id);
+  };
   /** Whether a click on these parts was the answer to that, so that it picks nothing. */
   const takeHold = useStableCallback((ids: ReadonlyArray<string>, from: "model" | "list") => {
     if (!isHolding) return false;
-    const [id, ...others] = ids;
-    // Beside everything, or a whole row of them. Nobody meant to hold it to that.
-    if (id === undefined) return true;
-    const target = newParts.parts.some(({ placedId }) => placedId === id)
-      ? "a-new-part"
-      : others.length > 0
-        ? "a-group"
-        : // The one that is drawn can be another than the one that has this id by now.
-          from === "model" && !(isDrawnAsListed && isConfirmed)
-          ? "not-as-drawn"
-          : holdTargetOf(assembly, id);
-    if (typeof target === "string") setHolding({ of: holdingOf, notChosen: target });
+    // Beside everything.
+    if (ids.length === 0 && from === "model") return true;
+    const holder = holderOf(ids, from);
+    if (typeof holder === "string") choose(holder);
     else {
       setHolding(null);
-      void newParts.hold(pickedNew, id);
+      void newParts.hold(pickedNew, holder.to);
     }
     return true;
   });
@@ -591,7 +598,7 @@ function OpenedRobot(props: {
               picked={pickedNew}
               isChoosing={isHolding}
               notChosen={isHolding ? holding.notChosen : null}
-              onChoose={(isOn) => setHolding(isOn ? { of: holdingOf, notChosen: null } : null)}
+              onChoose={(isOn) => (isOn ? choose(null) : setHolding(null))}
               onLetGo={() => void newParts.hold(pickedNew, null)}
               onPoint={setPointed}
             />
@@ -728,7 +735,7 @@ function OpenedRobot(props: {
             pickedBought={pickedBoughtId}
             onLoadBought={pickLoaded}
             onPickBought={(id) => {
-              if (isHolding) return setHolding({ of: holdingOf, notChosen: "a-bought-part" });
+              if (isHolding) return choose("a-bought-part");
               setPickedBoughtId(id);
               setSelected([]);
               setClicked(null);

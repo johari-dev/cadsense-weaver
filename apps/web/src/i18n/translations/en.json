@@ -4790,6 +4790,7 @@
   "00e7a3687b3727c2": "Open Onshape",
   "a642752cadcbc750": "A new part cannot hold another one yet.",
   "182e35df69dfbfa9": "That part is not in the assembly.",
+  "0cb15d05631ddd64": "The assembly has just changed. Choose again.",
   "7385660573b27905": "The model is not up to date. Choose it in the list.",
   "ebad68e8c0485c75": "It is inside a group. Only parts outside of groups can hold a new one.",
   "15e58c1fe57193d2": "A pattern made it. Choose another part.",
