@@ -38,6 +38,27 @@ vi.mock(import("../markdown/wordsHast"), async (original) => {
   };
 });
 
+// Count element checks per render, including cache hits that do no work.
+const islandChecks = vi.hoisted(() => [] as number[]);
+vi.mock(import("./chat/markdownIslands"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    renderHastWithIslands: (tree, options) => {
+      let checks = 0;
+      const result = actual.renderHastWithIslands(tree, {
+        ...options,
+        isIsland(node) {
+          checks++;
+          return options.isIsland(node);
+        },
+      });
+      islandChecks.push(checks);
+      return result;
+    },
+  };
+});
+
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
   useAtomQueryRunner: ((family: unknown) =>
@@ -49,8 +70,9 @@ vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const noConfig = Atom.make(null);
-  const hostConfig = (os: string, windowsDrivePaths: boolean) =>
+  const hostConfig = (os: string, windowsDrivePaths: boolean, homeDirectory?: string) =>
     Atom.make({
+      homeDirectory,
       environment: { platform: { os }, capabilities: { windowsDrivePaths } },
       availableEditors: ["file-manager"],
       settings: { providerInstances: {} },
@@ -58,6 +80,7 @@ vi.mock(import("../state/server"), async (original) => {
     });
   const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
     "host-linux": hostConfig("linux", false),
+    "host-with-home": hostConfig("linux", false, "/host"),
     "host-windows": hostConfig("windows", true),
   };
   return {
@@ -165,6 +188,7 @@ import {
 
 function setup() {
   appearance.value = "light";
+  islandChecks.length = 0;
   parsedSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
   nativeFileDrag.enabled = false;
@@ -222,6 +246,90 @@ it("reuses the parse of a remounted message that has stable extensions", async (
     <ChatMarkdown cwd="/tmp/project" text="Cached text" extensions={{ userMessage: true }} />,
   );
   expect(parses()).toBe(2);
+});
+
+describe("ChatMarkdown cached blocks", () => {
+  it("skips repeated checks but updates skill mentions when the skill list changes", async () => {
+    setup();
+    const text = "Plain words.\n\n- Outer item\n  - Use **$design** here.";
+    const design = [{ name: "design", displayName: "Design" }];
+    const message = (skills = design, workspaceMutationId = "1") => (
+      <ChatMarkdown
+        cwd="/repo"
+        text={text}
+        skills={skills}
+        workspaceMutationId={workspaceMutationId}
+      />
+    );
+    await using screen = await render(message([]));
+    const item = () => screen.container.querySelector("li li")?.textContent;
+    expect(item()).toContain("$design");
+    expect(islandChecks[0]).toBeGreaterThan(0);
+
+    await screen.rerender(message());
+    expect(item()).toContain("Design");
+    const renamed = [{ name: "design", displayName: "Layout" }];
+    await screen.rerender(message(renamed));
+    expect(item()).toContain("Layout");
+    islandChecks.length = 0;
+    await screen.rerender(message(renamed, "2"));
+    expect(islandChecks).toEqual([0]);
+    await screen.rerender(message([]));
+    expect(item()).toContain("$design");
+    expect(parsedSources).toEqual([text]);
+  });
+
+  it("updates file labels in a finished block while checking only the new tail", async () => {
+    setup();
+    const message = (tail: string) => (
+      <ChatMarkdown cwd="/repo" text={"`src/app.ts`\n\nSee " + tail} isStreaming />
+    );
+    await using screen = await render(message("also"));
+    const labels = () =>
+      [...screen.container.querySelectorAll(".chat-markdown-file-link")].map(
+        (link) => link.textContent,
+      );
+    expect(labels()).toEqual(["app.ts"]);
+    islandChecks.length = 0;
+    await screen.rerender(message("also `test/app.ts`"));
+    expect(labels()).toEqual(["app.ts · repo/src", "app.ts · repo/test"]);
+    expect(islandChecks[0]).toBe(0);
+    expect(islandChecks[1]).toBeGreaterThan(0);
+  });
+
+  it("updates relative and home links and static headings on the same parsed tree", async () => {
+    setup();
+    const text = "# Notes\n\n`./notes.md` and `~/todo.md`";
+    const message = (cwd?: string, imageBaseDir?: string, host = "host-linux", offset = 0) => (
+      <ChatMarkdown
+        cwd={cwd}
+        text={text}
+        imageBaseDir={imageBaseDir}
+        environmentId={EnvironmentId.make(host)}
+        headingLevelOffset={offset}
+      />
+    );
+    await using screen = await render(message());
+    const links = () =>
+      [...screen.container.querySelectorAll(".chat-markdown-file-link")].map((link) =>
+        link.getAttribute("href"),
+      );
+    expect(links()).toEqual([]);
+    await screen.rerender(message(undefined, "/docs"));
+    expect(links()).toEqual(["/docs/notes.md", "~/todo.md"]);
+    await screen.rerender(message("/repo", "/docs"));
+    expect(islandChecks.at(-1)).toBeGreaterThan(0);
+    await screen.rerender(message("/repo"));
+    expect(links()).toEqual(["/repo/notes.md", "~/todo.md"]);
+    await screen.rerender(message("/repo", undefined, "host-with-home"));
+    expect(links()).toEqual(["/repo/notes.md", "/host/todo.md"]);
+    expect(islandChecks.at(-1)).toBeGreaterThan(0);
+    await screen.rerender(message("/repo", undefined, "host-with-home", 2));
+    expect(screen.container.querySelector("h1")?.getAttribute("aria-level")).toBe("3");
+    await screen.rerender(message());
+    expect(links()).toEqual([]);
+    expect(parsedSources).toEqual([text]);
+  });
 });
 
 describe("Markdown fence previews", () => {
