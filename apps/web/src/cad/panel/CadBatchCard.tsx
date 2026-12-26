@@ -59,12 +59,18 @@ interface BatchCardProps {
   readonly rebuiltModel: RebuiltModel;
   /** A merge would leave copies of the part behind, on a robot in another document. */
   readonly leavesCopies?: boolean;
+  /** Its new parts are on another robot than the one that is open. */
+  readonly isOnOtherRobot?: boolean;
+  /** Only beside the robot, which does not show the part as Onshape rebuilt it. */
+  readonly onShowPart?: (() => void) | undefined;
   /** Only where the card is beside the robot, with its new parts as they are now. */
-  readonly robot?: {
-    readonly placing: CadPlacing | null;
-    /** All that others changed is marked on the model. */
-    readonly showsChanges: boolean;
-  };
+  readonly robot?:
+    | {
+        readonly placing: CadPlacing | null;
+        /** All that others changed is marked on the model. */
+        readonly showsChanges: boolean;
+      }
+    | undefined;
 }
 
 type StoppedFailure = Extract<CadBatchFailure, { readonly _tag: "stopped" }>;
@@ -675,7 +681,11 @@ const isAboutOthers = ({ asks }: CadBatch) =>
   asks?.reason === "others-changed" || asks?.reason === "same-look";
 
 /** After a click that was to merge as well: the one reason why it did not, before anything else. */
-function WhyItWaits({ batch }: { readonly batch: CadBatch }) {
+function WhyItWaits({
+  batch,
+  rebuiltModel,
+  onShowPart,
+}: Pick<BatchCardProps, "batch" | "rebuiltModel" | "onShowPart">) {
   const gt = useGT();
   const listed = useListed();
   if (batch.asks === undefined) return null;
@@ -687,8 +697,8 @@ function WhyItWaits({ batch }: { readonly batch: CadBatch }) {
         return null;
       case "others-changed":
         return names.length === 0
-          ? gt`Somebody changed this document since your last sync, and nobody could compare the shape. Look at the model. If it is right, send it.`
-          : gt`Somebody changed ${{ names: listed(names) }} in this Part Studio since your last sync. The model shows both together. If it is right, send it.`;
+          ? gt`Somebody changed this document since your last sync, and nobody could compare the shape. Look if it is right, then send it.`
+          : gt`Somebody changed ${{ names: listed(names) }} in this Part Studio since your last sync. Look if both are right together, then send it.`;
       case "same-look":
         return gt`This waits for you because somebody was in this document since your last sync and may have named the same part.`;
       case "assembly":
@@ -716,7 +726,21 @@ function WhyItWaits({ batch }: { readonly batch: CadBatch }) {
     }
   };
   const line = text();
-  return line === null ? null : <p className="font-medium text-foreground">{line}</p>;
+  if (line === null) return null;
+  return (
+    <>
+      <p className="font-medium text-foreground">{line}</p>
+      {reason !== "others-changed" || rebuiltModel !== NO_MODEL ? null : onShowPart ? (
+        <Button size="xs" variant="outline" className="self-start" onClick={onShowPart}>
+          <T>Show the part</T>
+        </Button>
+      ) : (
+        <p>
+          <T>The rebuilt model is not here, so look at the temporary branch in Onshape.</T>
+        </p>
+      )}
+    </>
+  );
 }
 
 function ReadyToMerge(
@@ -774,7 +798,12 @@ function ReadyToMerge(
         </>
       }
     >
-      <WhyItWaits batch={batch} />
+      {props.isOnOtherRobot && batch.plan.placed ? (
+        <p className="font-medium text-warning-foreground">
+          {gt`This is for ${{ name: batch.plan.placed.assembly }}, not for the robot you have open.`}
+        </p>
+      ) : null}
+      <WhyItWaits {...props} />
       {another ? (
         <ShapeDifference
           shape={another}
@@ -1009,6 +1038,8 @@ function MergeButton(
   // The user has said yes once and reads on this card what others did, so this is the second one.
   const isAnswered =
     batch.asks?.reason === "others-changed" &&
+    !isAnotherShape &&
+    !props.isOnOtherRobot &&
     batch.mayBeInMain !== true &&
     !hasNewerChanges(batch, draft);
   const label = isAnswered

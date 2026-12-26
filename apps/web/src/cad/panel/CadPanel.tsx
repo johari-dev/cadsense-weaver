@@ -51,17 +51,18 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
 import {
-  type CadShape,
   dismissalOf,
   hasBranches,
   isCopyBehind,
   isOfOtherPart,
   isOfPart,
+  isOver,
   locksDraft,
   modelRevision,
   openingSource,
   shapesOf,
   shownBatch,
+  type CadShape,
 } from "./cadStage";
 import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
@@ -89,6 +90,7 @@ import {
   type CadShapeFacts,
 } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
+import { type OpenEdits, useOpenEdits } from "./openEdits";
 import { type CadActions, type SendWay, useCadActions } from "./useCadActions";
 
 interface CadPanelProps {
@@ -787,7 +789,8 @@ function OpenedPartStudio(props: {
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
   });
-  const updateDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
+  const saveDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
+  const openEdits = useOpenEdits((input) => saveDraft({ environmentId, input }));
   const [dismissed, setDismissed] = useLocalStorage(
     `t3code:cad-dismissed-batch:${scopedThreadKey(threadRef)}`,
     null,
@@ -993,6 +996,11 @@ function OpenedPartStudio(props: {
         unreadableEdits={unreadableEdits}
         notices={notices}
         rebuiltModel={rebuiltModel}
+        isOnOtherRobot={
+          batch.plan.placed !== undefined &&
+          props.robot !== null &&
+          !isOn(batch.plan.placed.on, props.robot)
+        }
         onDismiss={() => setDismissed(dismissalOf(batch))}
         onAskBeforeSync={askBeforeSync}
       />
@@ -1066,7 +1074,8 @@ function OpenedPartStudio(props: {
           canBuild={props.canBuild}
           newestRevision={copy?.draftRevision ?? draft.revision}
           onShowNow={props.onShowNow}
-          updateDraft={(input) => updateDraft({ environmentId, input })}
+          updateDraft={openEdits.updateDraft}
+          onTyping={openEdits.startTyping}
         />
       )}
       {viewer !== null && draft !== null && toolbar && measuring ? (
@@ -1093,7 +1102,7 @@ function OpenedPartStudio(props: {
       )}
       <div className="absolute inset-x-2.5 top-2.5 ml-(--cad-rail) flex max-h-[calc(100%-5rem-var(--cad-row))] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Sending before the last batch is known could start on top of unfinished work. */}
-        {batch !== null ||
+        {(batch !== null && !(isOver(batch, draft) && props.newOnRobot !== null)) ||
         draft === null ||
         batchQuery.error !== null ||
         props.isMilestoneChosen ? null : (
@@ -1117,10 +1126,11 @@ function OpenedPartStudio(props: {
                 const partLooks = renamed(draft, part, name);
                 if (partLooks === null) return changedElsewhere(gt);
                 const input = { threadId, revision: draft.revision, operations: [], partLooks };
-                const saved = await updateDraft({ environmentId, input });
+                const saved = await openEdits.updateDraft(input);
                 return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
               }}
               onLostName={(problem) => setLostNames((others) => [...others, problem])}
+              openEdits={openEdits}
             />
           </div>
         )}
@@ -1181,6 +1191,7 @@ function DraftControls(props: {
   readonly ownParts: OwnParts | undefined;
   readonly onRename: RenamePart;
   readonly onLostName: (problem: string) => void;
+  readonly openEdits: OpenEdits;
 }) {
   const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, placing } = props;
   const gt = useGT();
@@ -1203,16 +1214,30 @@ function DraftControls(props: {
     />
   );
   const parts = placing?.parts.length ?? 0;
-  const sendBy = (way: SendWay) =>
-    void actions.apply(way, draft.revision, placing === null ? undefined : placing);
+  const [isWaiting, setWaiting] = useState(false);
+  /** The last click on Send found text that is not in the draft. */
+  const [openEditAt, setOpenEditAt] = useState<number | null>(null);
+  const sendBy = async (way: SendWay) => {
+    setWaiting(true);
+    const revision = await props.openEdits.settle(draft.revision);
+    setWaiting(false);
+    setOpenEditAt(revision === null ? draft.revision : null);
+    if (revision !== null) await actions.apply(way, revision, placing ?? undefined);
+  };
   const send =
     !canSend || !props.canApply || count + parts === 0 ? null : (
       <CadSendButton
         aria-describedby={parts === 0 ? undefined : partsNote}
-        disabled={syncing || unreadableEdits || actions.pending !== null}
-        onClick={() => sendBy("merge")}
-        onCheckFirst={() => sendBy("check")}
+        disabled={syncing || unreadableEdits || isWaiting || actions.pending !== null}
+        onClick={() => void sendBy("merge")}
+        onCheckFirst={() => void sendBy("check")}
       />
+    );
+  const openEdit =
+    openEditAt !== draft.revision ? null : (
+      <p role="alert" className={CAD_NOTE_CLASS}>
+        <T>A size or a name is not saved yet, so nothing was sent. Finish it, then send.</T>
+      </p>
     );
   const partsToo =
     send === null || parts === 0 ? null : (
@@ -1264,12 +1289,14 @@ function DraftControls(props: {
       <>
         {controls}
         {partsToo}
+        {openEdit}
       </>
     );
   return (
     <>
       {controls}
       {partsToo}
+      {openEdit}
       {open ? (
         <div
           id={listId}
@@ -1298,6 +1325,7 @@ function DraftControls(props: {
             looks={draft.partLooks}
             ownParts={props.ownParts}
             onRename={props.onRename}
+            onTyping={props.openEdits.startTyping}
             onLostName={props.onLostName}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">

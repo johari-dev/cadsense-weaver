@@ -2521,11 +2521,11 @@
   "77e61803c4ce2d69": "Ändringar som gjorts på den tillfälliga grenen i Onshape tas bort tillsammans med den.",
   "24894c6827082fb9": "Ta bort gren",
   "2fbd421139ce3c29": "Gå tillbaka",
-  "39c8520a75f6e780": "Någon har ändrat dokumentet sedan din senaste synkning, och ingen kunde jämföra formen. Titta på modellen. Om den stämmer, skicka den.",
-  "781afd93a7a6878e": [
+  "e9b9d7bf4a30c577": "Någon har ändrat dokumentet sedan din senaste synkning, och ingen kunde jämföra formen. Se om den stämmer och skicka den sedan.",
+  "990c232559db2f25": [
     "Någon har ändrat ",
     ["names"],
-    " i den här Part Studio sedan din senaste synkning. Modellen visar båda tillsammans. Om den stämmer, skicka den."
+    " i den här Part Studio sedan din senaste synkning. Se om båda stämmer tillsammans och skicka sedan."
   ],
   "998b12ef8f4ac4e3": "Det här väntar på dig eftersom någon har varit i dokumentet sedan din senaste synkning och kan ha namngett samma del.",
   "93cd8756106eee02": "Det här väntar på dig eftersom en sammanställning kan förlora en del.",
@@ -2584,6 +2584,7 @@
   ],
   "e1609479ef833e4e": "Konflikter",
   "8da2cb2319c96a81": "Kassera",
+  "5321b48ece7d7074": ["Det här är för ", ["name"], ", inte för roboten du har öppen."],
   "c763aefecc91d3ab": [
     "I Onshapes ombyggnad finns ingen del för det här namnet eller den här färgen, eller så kunde Weaver inte avgöra vilken: ",
     ["names"],
@@ -2691,6 +2692,8 @@
   "a3aa4296b9b06940": "Onshape har ändrats sedan du senast synkroniserade, och dina ändringar lades på en nyare version.",
   "7bfd4f28bf44e3bc": "Onshape har ändrats sedan du senast synkroniserade, så dina ändringar lades på en nyare version. Granska resultatet innan du slår samman.",
   "a9505767ae7b5201": "Utkastet ändrades efter den här kontrollen. Sammanslagningen tar inte med de nyare ändringarna, och nästa synkronisering tar bort dem. Behåll dem genom att kassera och skicka igen.",
+  "9f063fde7a099177": "Visa delen",
+  "d8ff1e402733d544": "Den ombyggda modellen finns inte här, så titta på den tillfälliga grenen i Onshape.",
   "4980b06457cbc3b8": "Kontrollera vad som hände",
   "5c2718d4f7ef8bb4": "Autentiseringen misslyckades.",
   "4ece402ab42212cd": [["seconds"], " s"],
@@ -4364,6 +4367,7 @@
   "85ba4f77abf56770": "Den här delen är äldre än roboten. Slutför den här sändningen och synkronisera sedan.",
   "a4e9d446f2be169e": "Klicka på en eller två ytor eller kanter. Kurvor är ungefärliga.",
   "5e4bd493da5d7ffe": "Modellen visar inte dina ändringar ännu.",
+  "c208691268caa428": "Ett mått eller ett namn är inte sparat än, så inget skickades. Gör klart det och skicka sedan.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Läser in modellen",
   "59943ef3d2b22064": "Läser in modellen. Det här är din senaste vy av den.",

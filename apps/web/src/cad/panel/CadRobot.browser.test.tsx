@@ -2518,6 +2518,60 @@ const mergedState = (more: object = {}) =>
     ...more,
   }) as CadBatchState;
 
+it("P6 a send for another robot says so, hides nothing of this one, and is not one click away", async () => {
+  const world = sendable(BRACES);
+  const sentThere = sentBatch(world);
+  const on = { ...world.placing.on, elementId: OnshapeElementId.make(id("6")) };
+  const batch = {
+    ...sentThere,
+    asks: { reason: "others-changed", names: ["Theirs"] } as const,
+    // The same revision of parts, by chance.
+    plan: { ...sentThere.plan, placed: { ...sentThere.plan.placed!, on, assembly: "Old robot" } },
+  };
+  await using _app = await openRobot({ ...world, batch });
+  await expect
+    .element(page.getByText("This is for Old robot, not for the robot you have open."))
+    .toBeVisible();
+  await expect.element(button("Send and merge")).not.toBeInTheDocument();
+  await expect.element(button("Merge all")).toBeVisible();
+  await expect.element(send).toBeDisabled();
+  await expect.element(send).toHaveAccessibleDescription(/^Finish the last send first/);
+});
+
+it("P6 another shape is never one click away, whatever the reason was", async () => {
+  const world = sendable(BRACES);
+  const parts = { here: 1, onshape: 1 };
+  const shape = { _tag: "differs", places: [], placeCount: 0, parts } as const;
+  const state = { _tag: "ready-to-merge", problems: [], shape } as CadBatchState;
+  const asks = { reason: "others-changed", names: [] } as const;
+  await using app = await openRobot({
+    ...world,
+    batch: { ...sentBatch(world, null, state), asks },
+  });
+  await button("Merge anyway").click();
+  await expect.element(page.getByRole("alertdialog")).toBeVisible();
+  expect(sent(app, "merge")).toEqual([]);
+});
+
+it("P1 offers Send beside the part while the result of the last one is still there", async () => {
+  const one = sendable(SPARES, []);
+  const { manifest } = one.draft;
+  const source = { ...manifest.source, microversionId: OnshapeMicroversionId.make(id("7")) };
+  const draft = { ...one.draft, revision: 33, manifest: { ...manifest, source } };
+  const plan = { source: manifest.source, draftRevision: 32, operations: [] };
+  const batch = { ...batchOf(mergedState(), { plan }), branchWorkspaceId: null, agreed: {} };
+  await using app = await openRobot({ ...one, draft, batch });
+  await button(/^Back to /).click();
+  await expect.element(page.getByRole("region", { name: "In Onshape's main" })).toBeVisible();
+  await send.click();
+  const { on } = one.placing;
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([
+      { input: { revision: 33, placing: { on, revision: 7 } } },
+    ]),
+  );
+});
+
 it("P7 P8 says that it is in main, with what went in, and what nobody looked at", async () => {
   const world = sendable(BRACES);
   const agreed = { isShapeUnsure: true, stillFailing: 2 } as const;

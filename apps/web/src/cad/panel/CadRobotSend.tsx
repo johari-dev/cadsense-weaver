@@ -29,7 +29,7 @@ import { ActionFailure, RetryButton, useOnshapeSession } from "./CadNotes";
 import {
   dismissalOf,
   hasBranches,
-  isMixedMerge,
+  isOver,
   isOfOtherPart,
   isSamePart,
   shownBatch,
@@ -184,14 +184,12 @@ export function RobotSend(props: {
         actions={actions}
       />
     );
-  /** The last send is in main and has nothing more to say, so the next one can go. */
-  const isOver =
-    batch?.state._tag === "merged" &&
-    !isMixedMerge(batch) &&
-    shownBatch(latest, draft, dismissalOf(batch)) === null;
   // Also of the open part alone: there is one send at a time, and nobody should have to look for it.
   const card = batch;
-  const isBusyWithSend = card !== null && !isOver;
+  const isBusyWithSend = card !== null && !isOver(batch, draft);
+  /** Both can have the same revision of parts. */
+  const isOfThisRobot =
+    card === null || card.plan.placed === undefined || isOfRobot(card, assembly);
   const lastSend =
     card === null ? null : (
       <>
@@ -211,7 +209,9 @@ export function RobotSend(props: {
           unreadableEdits={hasUnreadableEdits}
           notices={notices}
           rebuiltModel={NO_MODEL}
-          robot={{ placing, showsChanges: props.showsChanges }}
+          robot={isOfThisRobot ? { placing, showsChanges: props.showsChanges } : undefined}
+          isOnOtherRobot={!isOfThisRobot}
+          onShowPart={copy === null || isOther ? undefined : props.onShowPart}
           onDismiss={() => setDismissed(dismissalOf(card))}
           onAskBeforeSync={(question) => setAsked({ question, isOpen: true })}
         />
@@ -224,7 +224,7 @@ export function RobotSend(props: {
   const isAsSent =
     card !== null &&
     (changes === 0 || draft?.revision === card.plan.draftRevision) &&
-    (!hasNew || card.plan.placed?.revision === placing.revision);
+    (!hasNew || (isOfThisRobot && card.plan.placed?.revision === placing.revision));
   if ((!hasNew && changes === 0) || isAsSent) return lastSend;
   const summary = [
     changes === 0

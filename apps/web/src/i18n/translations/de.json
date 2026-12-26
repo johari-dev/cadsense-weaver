@@ -2542,11 +2542,11 @@
   "77e61803c4ce2d69": "Änderungen, die in Onshape am temporären Branch gemacht wurden, werden mit ihm gelöscht.",
   "24894c6827082fb9": "Branch löschen",
   "2fbd421139ce3c29": "Zurück",
-  "39c8520a75f6e780": "Jemand hat dieses Dokument seit deiner letzten Synchronisierung geändert, und niemand konnte die Form vergleichen. Sieh dir das Modell an. Wenn es stimmt, sende es.",
-  "781afd93a7a6878e": [
+  "e9b9d7bf4a30c577": "Jemand hat dieses Dokument seit deiner letzten Synchronisierung geändert, und niemand konnte die Form vergleichen. Prüfe, ob sie stimmt, und sende sie dann.",
+  "990c232559db2f25": [
     "Jemand hat ",
     ["names"],
-    " in diesem Part Studio seit deiner letzten Synchronisierung geändert. Das Modell zeigt beides zusammen. Wenn es stimmt, sende es."
+    " in diesem Part Studio seit deiner letzten Synchronisierung geändert. Prüfe, ob beides zusammen stimmt, und sende es dann."
   ],
   "998b12ef8f4ac4e3": "Das wartet auf dich, weil jemand seit deiner letzten Synchronisierung in diesem Dokument war und dasselbe Teil benannt haben kann.",
   "93cd8756106eee02": "Das wartet auf dich, weil eine Baugruppe ein Teil verlieren kann.",
@@ -2605,6 +2605,7 @@
   ],
   "e1609479ef833e4e": "Konflikte",
   "8da2cb2319c96a81": "Verwerfen",
+  "5321b48ece7d7074": ["Das ist für ", ["name"], ", nicht für den geöffneten Roboter."],
   "c763aefecc91d3ab": [
     "In Onshapes Neuaufbau gibt es kein Teil für diesen Namen oder diese Farbe, oder Weaver konnte nicht erkennen, welches es ist: ",
     ["names"],
@@ -2712,6 +2713,8 @@
   "a3aa4296b9b06940": "Onshape hat sich seit deiner letzten Synchronisierung geändert, und deine Änderungen wurden auf eine neuere Version angewendet.",
   "7bfd4f28bf44e3bc": "Onshape hat sich seit deiner letzten Synchronisierung geändert, daher wurden deine Änderungen auf eine neuere Version angewendet. Sieh es dir vor dem Zusammenführen an.",
   "a9505767ae7b5201": "Der Entwurf wurde nach dieser Prüfung geändert. Beim Zusammenführen fehlen diese neueren Änderungen, und deine nächste Synchronisierung verwirft sie. Um sie zu behalten, verwirf und sende erneut.",
+  "9f063fde7a099177": "Teil zeigen",
+  "d8ff1e402733d544": "Das neu aufgebaute Modell ist nicht hier. Sieh dir deshalb den temporären Branch in Onshape an.",
   "4980b06457cbc3b8": "Prüfen, was passiert ist",
   "5c2718d4f7ef8bb4": "Authentifizierung fehlgeschlagen.",
   "4ece402ab42212cd": [["seconds"], " s"],
@@ -4402,6 +4405,7 @@
   "85ba4f77abf56770": "Dieses Teil ist älter als der Roboter. Schließe diese Sendung ab und synchronisiere dann.",
   "a4e9d446f2be169e": "Klicke auf eine oder zwei Flächen oder Kanten. Kurven sind Näherungswerte.",
   "5e4bd493da5d7ffe": "Das Modell zeigt deine Änderungen noch nicht.",
+  "c208691268caa428": "Eine Größe oder ein Name ist noch nicht gespeichert, deshalb wurde nichts gesendet. Schließe das ab und sende dann.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Modell wird geladen",
   "59943ef3d2b22064": "Modell wird geladen. Das ist deine letzte Ansicht davon.",

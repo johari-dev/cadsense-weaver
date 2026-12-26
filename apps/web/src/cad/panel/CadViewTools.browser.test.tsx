@@ -414,6 +414,26 @@ it.each([
     .toMatchObject([{ method: "apply", input: { revision: revision + 1 } }]);
 });
 
+it("P2 Send takes along the size that its click saves, and nothing goes with one that is wrong", async () => {
+  await using app = await openBlock(760, 61);
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  await userEvent.keyboard("0.25{Enter}");
+  await expect.element(button("1 change")).toBeVisible();
+  // Left by the click alone, first with something that is no size.
+  await plateDepth.fill("0.3 apples");
+  await button("Send to Onshape and merge").click();
+  await expect.element(page.getByText(/is not saved yet, so nothing was sent/)).toBeVisible();
+  expect(app.cad.calls).toEqual([]);
+  await plateDepth.fill("0.3 in");
+  await button("Send to Onshape and merge").click();
+  await expect
+    .poll(() => app.cad.calls)
+    .toMatchObject([{ method: "apply", input: { revision: 63, mergesWhenClean: true } }]);
+  expect(app.cad.now().draft?.revision).toBe(63);
+});
+
 it("shows sizes in the unit the Part Studio uses", async () => {
   await using app = await openBlock(760);
   const inches = draftOf([], 2);

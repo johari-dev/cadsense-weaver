@@ -22,6 +22,8 @@ import {
 } from "./cadChanges";
 import { CAD_ADDED_CLASS } from "./surface";
 
+const NOT_ASKED = () => () => {};
+
 const KIND_ICONS = { added: PlusIcon, edited: PencilIcon, deleted: Trash2Icon };
 
 /** Everything the change does, a line for each part. */
@@ -95,6 +97,8 @@ function PartName(props: {
   readonly isSaved: boolean;
   readonly part: OwnPart;
   readonly onRename: RenamePart;
+  /** The field has a name that is not saved, until what this returns is called. */
+  readonly onTyping: () => () => void;
   /** The row is gone, and with it a name that was not saved. */
   readonly onLost: (problem: string) => void;
 }) {
@@ -123,6 +127,10 @@ function PartName(props: {
       leave();
     };
   }, []);
+  const isTyping = typed !== null;
+  const startTyping = useEffectEvent(() => props.onTyping());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Send waits for text that is not saved, also if the field goes away
+  useEffect(() => (isTyping ? startTyping() : undefined), [isTyping]);
   const close = (by: "key" | "blur") => {
     setIsLeftByKey(by === "key");
     setTyped(null);
@@ -219,11 +227,12 @@ export function CadChangeList(props: {
   /** With `onRename`, for the draft as it is now. Those without a name of their own are listed too. */
   readonly ownParts?: OwnParts | undefined;
   readonly onRename?: RenamePart;
+  readonly onTyping?: () => () => void;
   /** Gets which name was not saved, and why, when its field is gone. */
   readonly onLostName?: (problem: string) => void;
 }) {
   const gt = useGT();
-  const { onRename, onLostName } = props;
+  const { onRename, onLostName, onTyping = NOT_ASKED } = props;
   const makers = new Map(
     [
       ...props.baseFeatures,
@@ -309,6 +318,7 @@ export function CadChangeList(props: {
                 part={part}
                 isSaved={look?.name !== undefined}
                 onRename={onRename}
+                onTyping={onTyping}
                 onLost={(problem) => onLostName?.(problem)}
               />
             )}

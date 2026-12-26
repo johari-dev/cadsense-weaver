@@ -2523,11 +2523,11 @@
   "77e61803c4ce2d69": "Las ediciones hechas en la rama temporal en Onshape se eliminan con ella.",
   "24894c6827082fb9": "Eliminar rama",
   "2fbd421139ce3c29": "Volver",
-  "39c8520a75f6e780": "Alguien cambió este documento desde tu última sincronización y nadie pudo comparar la forma. Mira el modelo. Si está bien, envíalo.",
-  "781afd93a7a6878e": [
+  "e9b9d7bf4a30c577": "Alguien cambió este documento desde tu última sincronización y nadie pudo comparar la forma. Comprueba que esté bien y luego envíalo.",
+  "990c232559db2f25": [
     "Alguien cambió ",
     ["names"],
-    " en este Part Studio desde tu última sincronización. El modelo muestra ambas cosas juntas. Si está bien, envíalo."
+    " en este Part Studio desde tu última sincronización. Comprueba que ambas cosas estén bien juntas y luego envíalo."
   ],
   "998b12ef8f4ac4e3": "Esto te espera porque alguien estuvo en este documento desde tu última sincronización y puede haber puesto nombre a la misma pieza.",
   "93cd8756106eee02": "Esto te espera porque un ensamblaje puede perder una pieza.",
@@ -2586,6 +2586,7 @@
   ],
   "e1609479ef833e4e": "Conflictos",
   "8da2cb2319c96a81": "Descartar",
+  "5321b48ece7d7074": ["Esto es para ", ["name"], ", no para el robot que tienes abierto."],
   "c763aefecc91d3ab": [
     "En la reconstrucción de Onshape no hay ninguna pieza para este nombre o color, o Weaver no pudo saber cuál es: ",
     ["names"],
@@ -2693,6 +2694,8 @@
   "a3aa4296b9b06940": "Onshape ha cambiado desde tu última sincronización, y tus cambios se aplicaron a una versión más reciente.",
   "7bfd4f28bf44e3bc": "Onshape ha cambiado desde tu última sincronización, así que tus cambios se aplicaron a una versión más reciente. Revísalo antes de fusionar.",
   "a9505767ae7b5201": "El borrador cambió después de esta comprobación. La fusión no incluye esos cambios más recientes y tu próxima sincronización los elimina. Para conservarlos, descarta y vuelve a enviar.",
+  "9f063fde7a099177": "Mostrar la pieza",
+  "d8ff1e402733d544": "El modelo reconstruido no está aquí, así que mira la rama temporal en Onshape.",
   "4980b06457cbc3b8": "Comprobar qué pasó",
   "5c2718d4f7ef8bb4": "Falló la autenticación.",
   "4ece402ab42212cd": [["seconds"], " s"],
@@ -4366,6 +4369,7 @@
   "85ba4f77abf56770": "Esta pieza es más antigua que el robot. Termina este envío y luego sincroniza.",
   "a4e9d446f2be169e": "Haz clic en una o dos caras o aristas. Las curvas son aproximadas.",
   "5e4bd493da5d7ffe": "El modelo aún no muestra tus cambios.",
+  "c208691268caa428": "Una medida o un nombre aún no se ha guardado, así que no se envió nada. Termínalo y luego envía.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Cargando el modelo",
   "59943ef3d2b22064": "Cargando el modelo. Esta es tu última vista.",

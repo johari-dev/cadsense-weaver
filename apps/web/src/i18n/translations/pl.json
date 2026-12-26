@@ -2695,11 +2695,11 @@
   "77e61803c4ce2d69": "Zmiany wprowadzone na tymczasowej gałęzi w Onshape zostaną usunięte razem z nią.",
   "24894c6827082fb9": "Usuń gałąź",
   "2fbd421139ce3c29": "Wróć",
-  "39c8520a75f6e780": "Ktoś zmienił ten dokument od twojej ostatniej synchronizacji i nie udało się porównać kształtu. Obejrzyj model. Jeśli jest dobry, wyślij go.",
-  "781afd93a7a6878e": [
+  "e9b9d7bf4a30c577": "Ktoś zmienił ten dokument od twojej ostatniej synchronizacji i nie udało się porównać kształtu. Sprawdź, czy jest dobry, a potem wyślij.",
+  "990c232559db2f25": [
     "Ktoś zmienił ",
     ["names"],
-    " w tym Part Studio od twojej ostatniej synchronizacji. Model pokazuje obie zmiany razem. Jeśli jest dobry, wyślij go."
+    " w tym Part Studio od twojej ostatniej synchronizacji. Sprawdź, czy obie zmiany pasują do siebie, a potem wyślij."
   ],
   "998b12ef8f4ac4e3": "To czeka na ciebie, bo ktoś był w tym dokumencie od twojej ostatniej synchronizacji i mógł nazwać tę samą część.",
   "93cd8756106eee02": "To czeka na ciebie, bo złożenie może stracić część.",
@@ -2760,6 +2760,7 @@
   ],
   "e1609479ef833e4e": "Konflikty",
   "8da2cb2319c96a81": "Odrzuć",
+  "5321b48ece7d7074": ["To jest dla ", ["name"], ", a nie dla otwartego robota."],
   "c763aefecc91d3ab": [
     "W przebudowie Onshape nie ma części dla tej nazwy lub koloru albo Weaver nie mógł ustalić której: ",
     ["names"],
@@ -2884,6 +2885,8 @@
   "a3aa4296b9b06940": "Onshape zmienił się od ostatniej synchronizacji, a Twoje zmiany naniesiono na nowszą wersję.",
   "7bfd4f28bf44e3bc": "Onshape zmienił się od ostatniej synchronizacji, więc Twoje zmiany naniesiono na nowszą wersję. Przejrzyj wynik przed scaleniem.",
   "a9505767ae7b5201": "Wersja robocza zmieniła się po tym sprawdzeniu. Scalenie nie obejmie tych nowszych zmian, a następna synchronizacja je usunie. Aby je zachować, odrzuć i wyślij ponownie.",
+  "9f063fde7a099177": "Pokaż część",
+  "d8ff1e402733d544": "Przebudowanego modelu tu nie ma, więc obejrzyj tymczasową gałąź w Onshape.",
   "4980b06457cbc3b8": "Sprawdź, co się stało",
   "5c2718d4f7ef8bb4": "Uwierzytelnianie nie powiodło się.",
   "4ece402ab42212cd": [["seconds"], "s"],
@@ -4633,6 +4636,7 @@
   "85ba4f77abf56770": "Ta część jest starsza niż robot. Dokończ to wysyłanie, a potem zsynchronizuj.",
   "a4e9d446f2be169e": "Kliknij jedną lub dwie ściany albo krawędzie. Krzywe są przybliżone.",
   "5e4bd493da5d7ffe": "Model nie pokazuje jeszcze Twoich zmian.",
+  "c208691268caa428": "Wymiar lub nazwa nie są jeszcze zapisane, więc nic nie wysłano. Dokończ to, a potem wyślij.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Ładowanie modelu",
   "59943ef3d2b22064": "Ładowanie modelu. To jego ostatni widok.",

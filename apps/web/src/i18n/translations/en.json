@@ -2516,11 +2516,11 @@
   "77e61803c4ce2d69": "Edits made on the temporary branch in Onshape are deleted with it.",
   "24894c6827082fb9": "Delete branch",
   "2fbd421139ce3c29": "Go back",
-  "39c8520a75f6e780": "Somebody changed this document since your last sync, and nobody could compare the shape. Look at the model. If it is right, send it.",
-  "781afd93a7a6878e": [
+  "e9b9d7bf4a30c577": "Somebody changed this document since your last sync, and nobody could compare the shape. Look if it is right, then send it.",
+  "990c232559db2f25": [
     "Somebody changed ",
     ["names"],
-    " in this Part Studio since your last sync. The model shows both together. If it is right, send it."
+    " in this Part Studio since your last sync. Look if both are right together, then send it."
   ],
   "998b12ef8f4ac4e3": "This waits for you because somebody was in this document since your last sync and may have named the same part.",
   "93cd8756106eee02": "This waits for you because an assembly may lose a part.",
@@ -2579,6 +2579,7 @@
   ],
   "e1609479ef833e4e": "Conflicts",
   "8da2cb2319c96a81": "Discard",
+  "5321b48ece7d7074": ["This is for ", ["name"], ", not for the robot you have open."],
   "c763aefecc91d3ab": [
     "Onshape's rebuild has no part for this name or color, or Weaver could not tell which: ",
     ["names"],
@@ -2686,6 +2687,8 @@
   "a3aa4296b9b06940": "Onshape has changed since you last synced, and your changes were put on a newer version.",
   "7bfd4f28bf44e3bc": "Onshape has changed since you last synced, so your changes were put on a newer version. Look it over before you merge.",
   "a9505767ae7b5201": "The draft changed after this check. Merging leaves those newer changes out, and your next sync drops them. To keep them, discard and send again.",
+  "9f063fde7a099177": "Show the part",
+  "d8ff1e402733d544": "The rebuilt model is not here, so look at the temporary branch in Onshape.",
   "4980b06457cbc3b8": "Check what happened",
   "5c2718d4f7ef8bb4": "Authentication failed.",
   "4ece402ab42212cd": [["seconds"], "s"],
@@ -4332,6 +4335,7 @@
   "85ba4f77abf56770": "This part is older than the robot. Finish this send, then sync.",
   "a4e9d446f2be169e": "Click one or two faces or edges. Curves are approximate.",
   "5e4bd493da5d7ffe": "The model does not show your changes yet.",
+  "c208691268caa428": "A size or a name is not saved yet, so nothing was sent. Finish it, then send.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Loading the model",
   "59943ef3d2b22064": "Loading the model. This is your last view of it.",

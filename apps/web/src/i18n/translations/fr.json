@@ -2527,11 +2527,11 @@
   "77e61803c4ce2d69": "Les modifications faites sur la branche temporaire dans Onshape sont supprimées avec elle.",
   "24894c6827082fb9": "Supprimer la branche",
   "2fbd421139ce3c29": "Revenir",
-  "39c8520a75f6e780": "Quelqu'un a modifié ce document depuis votre dernière synchronisation et personne n'a pu comparer la forme. Regardez le modèle. S'il est correct, envoyez-le.",
-  "781afd93a7a6878e": [
+  "e9b9d7bf4a30c577": "Quelqu'un a modifié ce document depuis votre dernière synchronisation et personne n'a pu comparer la forme. Vérifiez qu'elle est correcte, puis envoyez-la.",
+  "990c232559db2f25": [
     "Quelqu'un a modifié ",
     ["names"],
-    " dans ce Part Studio depuis votre dernière synchronisation. Le modèle montre les deux ensemble. S'il est correct, envoyez-le."
+    " dans ce Part Studio depuis votre dernière synchronisation. Vérifiez que les deux vont bien ensemble, puis envoyez."
   ],
   "998b12ef8f4ac4e3": "Ceci vous attend, car quelqu'un est passé dans ce document depuis votre dernière synchronisation et a pu nommer la même pièce.",
   "93cd8756106eee02": "Ceci vous attend, car un assemblage peut perdre une pièce.",
@@ -2590,6 +2590,7 @@
   ],
   "e1609479ef833e4e": "Conflits",
   "8da2cb2319c96a81": "Abandonner",
+  "5321b48ece7d7074": ["Ceci concerne ", ["name"], ", pas le robot que vous avez ouvert."],
   "c763aefecc91d3ab": [
     "Dans la reconstruction d'Onshape, aucune pièce ne correspond à ce nom ou à cette couleur, ou Weaver n'a pas pu savoir laquelle : ",
     ["names"],
@@ -2696,6 +2697,8 @@
   "a3aa4296b9b06940": "Onshape a changé depuis votre dernière synchronisation, et vos modifications ont été appliquées à une version plus récente.",
   "7bfd4f28bf44e3bc": "Onshape a changé depuis votre dernière synchronisation : vos modifications ont été appliquées à une version plus récente. Vérifiez le résultat avant de fusionner.",
   "a9505767ae7b5201": "Le brouillon a changé après cette vérification. La fusion n'inclut pas ces modifications plus récentes, et votre prochaine synchronisation les supprimera. Pour les garder, abandonnez puis envoyez à nouveau.",
+  "9f063fde7a099177": "Afficher la pièce",
+  "d8ff1e402733d544": "Le modèle reconstruit n'est pas ici. Regardez donc la branche temporaire dans Onshape.",
   "4980b06457cbc3b8": "Vérifier ce qui s'est passé",
   "5c2718d4f7ef8bb4": "Échec de l’authentification.",
   "4ece402ab42212cd": [["seconds"], " s"],
@@ -4391,6 +4394,7 @@
   "85ba4f77abf56770": "Cette pièce est plus ancienne que le robot. Terminez cet envoi, puis synchronisez.",
   "a4e9d446f2be169e": "Cliquez sur une ou deux faces ou arêtes. Les courbes sont approximatives.",
   "5e4bd493da5d7ffe": "Le modèle n'affiche pas encore vos modifications.",
+  "c208691268caa428": "Une cote ou un nom n'est pas encore enregistré, donc rien n'a été envoyé. Terminez, puis envoyez.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Chargement du modèle",
   "59943ef3d2b22064": "Chargement du modèle. Voici votre dernière vue.",

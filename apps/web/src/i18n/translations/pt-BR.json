@@ -2543,11 +2543,11 @@
   "77e61803c4ce2d69": "As edições feitas na ramificação temporária no Onshape são excluídas junto com ela.",
   "24894c6827082fb9": "Excluir ramificação",
   "2fbd421139ce3c29": "Voltar",
-  "39c8520a75f6e780": "Alguém alterou este documento desde sua última sincronização e ninguém pôde comparar a forma. Veja o modelo. Se estiver certo, envie.",
-  "781afd93a7a6878e": [
+  "e9b9d7bf4a30c577": "Alguém alterou este documento desde sua última sincronização e ninguém pôde comparar a forma. Veja se está certa e depois envie.",
+  "990c232559db2f25": [
     "Alguém alterou ",
     ["names"],
-    " neste Part Studio desde sua última sincronização. O modelo mostra as duas coisas juntas. Se estiver certo, envie."
+    " neste Part Studio desde sua última sincronização. Veja se as duas coisas juntas estão certas e depois envie."
   ],
   "998b12ef8f4ac4e3": "Isto espera por você porque alguém esteve neste documento desde sua última sincronização e pode ter nomeado a mesma peça.",
   "93cd8756106eee02": "Isto espera por você porque uma montagem pode perder uma peça.",
@@ -2606,6 +2606,7 @@
   ],
   "e1609479ef833e4e": "Conflitos",
   "8da2cb2319c96a81": "Descartar",
+  "5321b48ece7d7074": ["Isto é para ", ["name"], ", não para o robô que você abriu."],
   "c763aefecc91d3ab": [
     "Na reconstrução do Onshape não há peça para este nome ou cor, ou o Weaver não conseguiu saber qual é: ",
     ["names"],
@@ -2713,6 +2714,8 @@
   "a3aa4296b9b06940": "O Onshape mudou desde a sua última sincronização, e suas alterações foram aplicadas a uma versão mais recente.",
   "7bfd4f28bf44e3bc": "O Onshape mudou desde a sua última sincronização, então suas alterações foram aplicadas a uma versão mais recente. Confira antes de mesclar.",
   "a9505767ae7b5201": "O rascunho mudou depois desta verificação. A mesclagem não inclui essas alterações mais recentes, e sua próxima sincronização as descarta. Para mantê-las, descarte e envie de novo.",
+  "9f063fde7a099177": "Mostrar a peça",
+  "d8ff1e402733d544": "O modelo reconstruído não está aqui, então veja o branch temporário no Onshape.",
   "4980b06457cbc3b8": "Verificar o que aconteceu",
   "5c2718d4f7ef8bb4": "Falha na autenticação.",
   "4ece402ab42212cd": [["seconds"], "s"],
@@ -4386,6 +4389,7 @@
   "85ba4f77abf56770": "Esta peça é mais antiga que o robô. Conclua este envio e depois sincronize.",
   "a4e9d446f2be169e": "Clique em uma ou duas faces ou arestas. Curvas são aproximadas.",
   "5e4bd493da5d7ffe": "O modelo ainda não mostra suas alterações.",
+  "c208691268caa428": "Uma medida ou um nome ainda não foi salvo, então nada foi enviado. Termine e depois envie.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Carregando o modelo",
   "59943ef3d2b22064": "Carregando o modelo. Esta é a sua última visualização dele.",
