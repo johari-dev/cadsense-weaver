@@ -398,6 +398,7 @@ const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
  * `localInstance<thing>,<step>,<step>` for a linear one name each copy of each thing. A deleted one's
  * name is empty.
  */
+const PATTERN_FIELDS = ["localPivot", "localDirection1", "localDirection2"];
 function patternOf(
   call: BuiltinCall,
   { sketch }: SketchHandle,
@@ -423,7 +424,11 @@ function patternOf(
   for (const [key] of definition.entries()) {
     const field = String(untag(key));
     const found = /^localInstance(\d+),(\d+)(?:,(\d+))?$/.exec(field);
-    if (!found) continue;
+    if (!found) {
+      if (/^(local|external)/.test(field) && !PATTERN_FIELDS.includes(field))
+        return call.unsupported(`The sketch pattern field ${field} is not supported locally yet.`);
+      continue;
+    }
     const at = [Number(found[2]), Number(found[3] ?? 0)] as const;
     [most[0], most[1]] = [Math.max(most[0], at[0]), Math.max(most[1], at[1])];
     const ref = named(field);

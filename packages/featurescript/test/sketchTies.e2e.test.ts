@@ -271,6 +271,14 @@ describe("patterns", () => {
     });
     expect(said(change("patternc1", "5.0")).why).toMatch(/another number of copies than are drawn/);
     expect(said(change("localInstance0,2", "gone")).why).toMatch(/a sketch pattern of gone/i);
+    // Copies of something outside the sketch would stay behind when it moves.
+    const [instance, ...others] = pattern.parameters!.filter(({ parameterId }) =>
+      parameterId.startsWith("local"),
+    );
+    const away = { ...instance!, parameterId: "externalInstance0,0" };
+    expect(said({ ...pattern, parameters: [away, ...others] }).why).toMatch(
+      /field externalInstance0,0 is not supported/,
+    );
     const none = {
       ...pattern,
       parameters: pattern.parameters!.map((parameter) =>
