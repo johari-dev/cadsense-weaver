@@ -129,13 +129,35 @@ const CadEdit = Schema.Union([
 
 export type CadEdit = typeof CadEdit.Type;
 
+/** The language of `steps.ts`, for agents. */
+const STEPS = `Draws with short steps instead of \`edits\`, one in each line. Quicker to write, and Weaver adds the constraints and dimensions, so sizes stay changeable. Numbers are mm. People change one size later, and then the rest must still fit. So begin with a variable for each size you were given, and write every number that follows from one with it: the middle #width / 2, the inner side of a wall #width - #wall, what comes next to it #width + #gap. A bare number is only for what depends on nothing.
+#width = 40                     sets a length variable, new or not. Also #rib = #width / 2 - 3
+sketch s1 on Top                Top (X right, Y up, grows upwards), Front (X right, Z up, grows towards you, -Y), Right (Y right, Z up, grows to +X), or the face where an extrude ends or starts: plate.top, plate.bottom. Such a face is seen from outside: on an underside Y runs the other way, on a back or left side X does. Its outlines follow, indented:
+  rect r 0,0 60 x #width        lower left corner, width x height. Or: rect r center 0,0 60 x 40
+  circle c 10,20 d 8            middle, diameter. circle c 30,0 d 8 x6 around 0,0 makes six, evenly spaced
+  poly p 0,0 #width,0 #width,#wall 0,30    closed, through these corners
+  slot g 10,10 50,10 w 8        between the middles of its round ends
+extrude plate s1 6 "Base"       a new part from the areas of s1, 6 deep. An outline inside another is a hole. After the depth: add joins the part there, cut cuts into it, both goes half each way, back the other way. extrude h s2 through cut
+revolve shaft s1 around X       a full turn around the sketch's X or Y axis. Also with add or cut
+fillet f1 3 plate.along         edges of a step: name.along its extrusion, name.top, name.bottom, name.all
+chamfer c1 1 plate.top
+name plate "Base plate"         and a color like #336699 only if the user wants one
+set plate depth 12              a size of a step by its parameterId, or of an outline: set s1 r.width 50 (width, height, diameter, x, y)
+change s1                       then, indented, each outline that is different now, whole, under its old name
+delete f1
+raw {"featureId": "p1", ...}    any other feature, as in \`edits\`
+Each step has a name of its own, and later steps use it. "Text" at the end is what people read.`;
+
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
     'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature, or use set_variable if cad_read lists it in a Variable Studio. That also changes the other Part Studios that use it, so do it only when the user wants that, and tell them which ones. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can send it with Send to Onshape in the CAD panel. It is rebuilt on this computer at once: `rebuilt` says how that went, and `parts` what came out and how large. Compare the sizes with what the user asked for, and fix what is wrong. They are of a box around the drawn shape, so a round side can measure a little less, and a turned copy more, without being wrong. No cad_check is needed after it.',
   parameters: Schema.Struct({
     revision: Revision,
-    edits: Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+    steps: Schema.optional(Schema.String.annotate({ description: STEPS })),
+    edits: Schema.optional(
+      Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+    ),
   }),
   success: Schema.Struct({
     revision: NonNegativeInt,
