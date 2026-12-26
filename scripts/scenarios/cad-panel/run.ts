@@ -5,7 +5,7 @@
  * the ordinary way through, then everything that can go wrong on it. Needs `pnpm build:desktop` first
  * and a display, which `xvfb-run -a` provides. Writes a report with a picture of every step.
  *
- *   xvfb-run -a node scripts/scenarios/cad-panel/run.ts [--out=<folder>] [--only=<parts of titles>] [--half=first|second] [--gpu]
+ *   xvfb-run -a node scripts/scenarios/cad-panel/run.ts [--out=<folder>] [--only=<parts of titles>] [--part=1/2] [--gpu]
  */
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -59,7 +59,7 @@ const { values: options } = NodeUtil.parseArgs({
   options: {
     out: { type: "string" },
     only: { type: "string" },
-    half: { type: "string" },
+    part: { type: "string", default: "1/1" },
     gpu: { type: "boolean" },
   },
 });
@@ -2613,20 +2613,20 @@ const save = () =>
     `The built desktop app and its own server against a local Onshape. ${Math.round((Date.now() - began) / 1000)} s.`,
   );
 /**
- * CI plays each half on a machine of its own. The second one starts with this chapter, so that both take
- * about as long. A new chapter is in one of them by its place.
+ * CI plays the chapters in two parts on two machines. The second one starts with this chapter, so that
+ * both take about as long. A new chapter is in one of them by its place.
  */
-const SECOND_HALF = "Milestones";
-const chaptersOf = (half: string | undefined) => {
-  if (half === undefined) return chapters;
-  const middle = chapters.findIndex(({ title }) => title === SECOND_HALF);
-  if (middle < 1) throw new Error(`No chapter "${SECOND_HALF}" to start the second half with.`);
-  if (half === "first") return chapters.slice(0, middle);
-  if (half === "second") return chapters.slice(middle);
-  throw new Error(`There is no half "${half}", only "first" and "second".`);
+const SECOND_PART = "Milestones";
+const chaptersOf = (part: string) => {
+  const middle = chapters.findIndex(({ title }) => title === SECOND_PART);
+  if (middle < 1) throw new Error(`No chapter "${SECOND_PART}" to start the second part with.`);
+  if (part === "1/1") return chapters;
+  if (part === "1/2") return chapters.slice(0, middle);
+  if (part === "2/2") return chapters.slice(middle);
+  throw new Error(`There is no part ${part}, only 1/2 and 2/2, or 1/1 for everything.`);
 };
 const only = (options.only ?? "").toLowerCase().split(",");
-const wanted = chaptersOf(options.half).filter(({ title }) =>
+const wanted = chaptersOf(options.part).filter(({ title }) =>
   only.some((part) => title.toLowerCase().includes(part)),
 );
 if (wanted.length === 0) throw new Error(`No chapter has "${options.only}" in its title.`);
