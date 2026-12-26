@@ -1675,7 +1675,11 @@ it("P2 P3 says what is on screen for as long as it is, and not what comes next",
 
 it("keeps the shape and the request about it when the last change is taken back", async () => {
   const before = { ...draft, revision: 61 };
-  await using app = await openPanel({ draft: before, ...rebuilt(rebuiltHere(61)) });
+  // A thread of its own, as the app keeps how the user last looked at the part of a thread.
+  await using app = await openPanel(
+    { draft: before, ...rebuilt(rebuiltHere(61)) },
+    { on: threadWithHistory("thread-circled", 1) },
+  );
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
   await button("Circle an area to ask about").click();
@@ -1688,6 +1692,7 @@ it("keeps the shape and the request about it when the last change is taken back"
   await drawAround(side, { x: side.x + 40, y: side.y + 40 });
   const request = page.getByRole("textbox", { name: "Request" });
   await expect.element(request).toHaveFocus();
+  await expect.element(page.getByText("Faces: 1, edges: 0")).toBeVisible();
   await userEvent.keyboard("Too bulky");
   await act(() => app.cad.set({ draft: draftOf([], 62), ...rebuilt(rebuiltHere(62)) }));
   // Time for the panel to go to another shape, if it were to.
