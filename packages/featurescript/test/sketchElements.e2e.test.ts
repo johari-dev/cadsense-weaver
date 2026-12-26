@@ -45,8 +45,6 @@ describe("sketch elements that can't be drawn here", () => {
     ],
     ["text", other("BTMSketchTextEntity-1761")],
     ["an image", other("BTMSketchImageEntity-763")],
-    ["a curve of type CurveGeometryNew", curve("BTCurveGeometryNew-9999")],
-    ["an element of type SketchNewEntity", other("BTMSketchNewEntity-9999")],
   ])("stops for good at a sketch with %s", (words, entity) => {
     const { complete, features } = rebuilt(sketch(plain, entity), {
       ...sketch(plain),
@@ -68,6 +66,20 @@ describe("sketch elements that can't be drawn here", () => {
       [point, /without a position/, { ...point, x: 0, y: 0.01 }],
       [bare, /curve without geometry/, { ...bare, geometry }],
       [segment, /curve without geometry/, line("odd", [10, 0], [20, 0])],
+      [
+        {
+          ...plain,
+          entityId: "odd",
+          geometry: { ...plain.geometry, btType: "BTCurveGeometryCircl-115" },
+        },
+        /element of type "BTCurveGeometryCircl-115"/,
+        { ...plain, entityId: "odd" },
+      ],
+      [
+        other("BTMSketchPiont-158"),
+        /element of type "BTMSketchPiont-158"/,
+        { ...point, x: 0, y: 0.01 },
+      ],
     ] as const) {
       const [stopped] = rebuilt(sketch(plain, missing)).features;
       expect(stopped!.fault?.message).toMatch(why);

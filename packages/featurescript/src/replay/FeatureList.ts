@@ -442,6 +442,11 @@ const UNDRAWN: Readonly<Record<string, string>> = {
   SketchImageEntity: "an image",
 };
 const undrawn = (what: string) => unbuildable(`A sketch with ${what}`);
+/** A kind that isn't known at all may just be misspelled, so the stop isn't final. */
+const undrawnKind = (node: { readonly btType: string }) => {
+  const words = UNDRAWN[kindOf(node)];
+  return words ? undrawn(words) : unreplayable(`A sketch element of type ${literal(node.btType)}`);
+};
 
 /** The call that draws one sketch entity where the feature list has it. */
 function sketchEntity(entity: SketchEntityJson): string {
@@ -456,7 +461,7 @@ function sketchEntity(entity: SketchEntityJson): string {
   const geometry = entity.geometry;
   if (!geometry && /^SketchCurve(Segment)?$/.test(kindOf(entity)))
     return unreplayable("A sketch curve without geometry");
-  if (!geometry) return undrawn(UNDRAWN[kindOf(entity)] ?? `an element of type ${kindOf(entity)}`);
+  if (!geometry) return undrawnKind(entity);
   const n = (field: string): number => {
     const value = geometry[field];
     return typeof value === "number" ? value : unreplayable(`A sketch curve without ${field}`);
@@ -489,7 +494,7 @@ function sketchEntity(entity: SketchEntityJson): string {
       if (!whole) return undrawn("part of an ellipse");
       return `skEllipse(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "majorAxis" : vector(${n("xDir")}, ${n("yDir")}), "majorRadius" : ${n("radius")} * meter, "minorRadius" : ${n("minorRadius")} * meter, ${construction}});`;
     default:
-      return undrawn(UNDRAWN[kindOf(geometry)] ?? `a curve of type ${kindOf(geometry)}`);
+      return undrawnKind(geometry);
   }
 }
 
