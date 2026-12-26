@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { CadError, type CadRequestError } from "@t3tools/contracts";
+import { CadError, type CadLocalStop, type CadRequestError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, part, plural } from "gt-react";
 
@@ -62,6 +62,8 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "unknown-placed-part":
       return resolve(msg("This new part is gone. It was taken back, or it is in Onshape by now."));
     case "not-placeable":
+    // Only agents can hold a part to another one until the panel can.
+    case "not-holdable":
       return resolve(msg("This part cannot be placed there."));
     case "placed-part-gone":
       return resolve(
@@ -254,6 +256,17 @@ export const needsOnshapeOpened = (error: unknown): boolean =>
   isCadError(error) &&
   error._tag === "OnshapeBlockedError" &&
   (error.reason === "blocked" || error.retryAfterSeconds === undefined);
+
+/**
+ * Why this computer stopped building a shape, for people. What the engine says about a feature that it
+ * has no way to build is for programmers and agents, so here is its name instead.
+ */
+export function stopText(stop: CadLocalStop, resolve: MessageResolver): string {
+  const { message, unbuildable: name, noShapeWhy } = stop;
+  if (name === undefined) return message;
+  const plain = resolve(msg`Weaver cannot build “${{ name }}” on this computer yet.`);
+  return noShapeWhy === undefined ? plain : `${plain} ${noShapeWhy}`;
+}
 
 /** Any failure of a CAD call, in the user's language. */
 export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>

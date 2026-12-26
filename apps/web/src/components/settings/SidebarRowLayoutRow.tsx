@@ -410,8 +410,8 @@ function SidebarRowLayoutEditor({
         </section>
         <p className="-mt-3 text-muted-foreground text-xs">
           <T>
-            A thread's status, such as Working or Done, shows in place of its time. With the time
-            hidden, the status stays at the end of the top line.
+            A thread's status, such as Working or Completed, shows in place of its time. With the
+            time hidden, the status stays at the end of the top line.
           </T>
         </p>
         <RowHeightChoice layout={layout} />

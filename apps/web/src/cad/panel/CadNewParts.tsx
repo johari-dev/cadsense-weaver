@@ -1,4 +1,5 @@
 import type { CadAssembly, CadAssemblyPiece, ScopedThreadRef } from "@t3tools/contracts";
+import { isHeldLate, isMovedLate } from "@t3tools/shared/cadAssembly";
 import { part, plural, T, useGT } from "gt-react";
 import {
   BoxesIcon,
@@ -174,17 +175,25 @@ export function NewPartCard(props: {
 
 /** Parts that went into Onshape where they were when they were sent, although somebody has moved them here since. */
 export function MovedTooLate(props: {
-  readonly parts: NewParts["parts"];
+  readonly parts: NewParts["movedTooLate"];
   readonly onRead: () => void;
 }) {
   const { parts } = props;
   const gt = useGT();
   if (parts.length === 0) return null;
-  const names = [...new Set(parts.map(({ name }) => name))].join(", ");
+  const namesOf = (some: typeof parts) => [...new Set(some.map(({ name }) => name))].join(", ");
+  const [moved, held] = [namesOf(parts.filter(isMovedLate)), namesOf(parts.filter(isHeldLate))];
   return (
     <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
       <p role="alert" className="min-w-0 wrap-anywhere">
-        {gt`${{ names }} was moved here after you sent it. In Onshape it is still where you sent it. Move it there.`}
+        {[
+          moved &&
+            gt`${{ names: moved }} was moved here after you sent it. In Onshape it is still where you sent it. Move it there.`,
+          held &&
+            gt`What holds ${{ names: held }} was changed here after you sent it. That change is not in Onshape. Make it there.`,
+        ]
+          .filter((line) => line !== "")
+          .join(" ")}
       </p>
       <Button size="xs" variant="outline" className="shrink-0" onClick={props.onRead}>
         <T>Got it</T>

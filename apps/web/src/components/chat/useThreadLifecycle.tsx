@@ -201,7 +201,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: messages(msg("Failed to un-settle thread")),
+          title: messages(msg("Failed to reopen thread")),
           description: thrownErrorMessage(error, messages) ?? messages(msg("An error occurred.")),
         }),
       );
@@ -502,7 +502,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       }
       if (settleAndAdvance(activeThreadRef)) return;
       void settleThread(activeThreadRef).then(
-        toastThreadActionFailure(messages(msg("Failed to settle thread"))),
+        toastThreadActionFailure(messages(msg("Failed to mark thread as done"))),
       );
     },
     "thread.pin": ({ event }) => {

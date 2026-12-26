@@ -195,7 +195,8 @@ export const rebuiltHere = (
         : {
             featureId: OnshapeFeatureId.make(stopsAt),
             reason: "not-supported",
-            message: "This computer cannot build a tapped hole yet.",
+            message: "An input of type ParameterReferencePartStudio is not supported locally yet.",
+            unbuildable: features.find(({ featureId }) => featureId === stopsAt)?.name ?? stopsAt,
           },
     leftOut: features.flatMap(({ featureId, name }, index) =>
       isMissing(index) && changed.has(featureId)
@@ -514,13 +515,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
                   ? now.map((one) =>
                       one.placedId === edit.placedId ? { ...one, place: edit.place } : one,
                     )
-                  : now.concat({
-                      placedId: CadPlacedId.make(`placed-${now.length + 1}`),
-                      part: edit.part,
-                      name: edit.name,
-                      place: edit.place,
-                      placedBy: "user",
-                    }),
+                  : // Nothing in the panel holds a part yet.
+                    edit._tag === "hold"
+                    ? now
+                    : now.concat({
+                        placedId: CadPlacedId.make(`placed-${now.length + 1}`),
+                        part: edit.part,
+                        name: edit.name,
+                        place: edit.place,
+                        placedBy: "user",
+                      }),
             parts,
           ),
         ),

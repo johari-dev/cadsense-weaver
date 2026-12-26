@@ -2946,7 +2946,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The thread received another run before settlement.",
+          cause: "The thread received another run before it could be marked as done.",
         });
       }
       const queuedMessages = yield* projectionStore
@@ -2993,13 +2993,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       const blocker = blockingRequestExists
-        ? "is waiting on an approval or question. Answer it before settling."
+        ? "is waiting on an approval or question. Answer it before marking the thread as done."
         : runningRunExists
-          ? "is still running. Stop it before settling."
+          ? "is still running. Stop it before marking the thread as done."
           : queuedMessageExists
-            ? "has a queued message. Send it or remove it from the queue before settling."
+            ? "has a queued message. Send it or remove it from the queue before marking the thread as done."
             : awaitedSessionWorkExists
-              ? "is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
+              ? "is still running background agents or commands. Wait for them to finish or press Stop before marking the thread as done."
               : null;
       if (blocker !== null) {
         return yield* new OrchestratorDispatchError({
@@ -3224,7 +3224,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "The thread is settled. Un-settle it to resume at the reset.",
+          cause: "The thread is marked as done. Reopen it to resume at the reset.",
         });
       }
       if (
@@ -3253,7 +3253,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} unsettle anchor ${command.restoreUnsettledAt} is not a valid time.`,
+          cause: `Thread ${command.threadId} reopen time ${command.restoreUnsettledAt} is not a valid time.`,
         });
       }
       restoredUnsettledAt = parsed.value;
@@ -3661,7 +3661,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   command.type === "thread.archive"
                     ? "Thread archived."
                     : command.type === "thread.settle"
-                      ? "Thread settled."
+                      ? "Thread marked as done."
                       : workspaceSessionsDetach
                         ? "Workspace changed."
                         : command.type === "thread.runtime-mode.set"
@@ -3682,7 +3682,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   command.type === "thread.archive"
                     ? "Thread archived."
                     : command.type === "thread.settle"
-                      ? "Thread settled."
+                      ? "Thread marked as done."
                       : workspaceSessionsDetach
                         ? "Workspace changed."
                         : command.type === "thread.runtime-mode.set"
@@ -10135,7 +10135,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: `Thread ${command.threadId} changed before automatic settlement.`,
+            cause: `Thread ${command.threadId} changed before it could be marked as done automatically.`,
           });
         }
         const { runs, runtimeRequests } = yield* loadProjectionForCommand(
