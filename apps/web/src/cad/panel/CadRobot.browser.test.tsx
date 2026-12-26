@@ -1192,7 +1192,7 @@ it("E3 reads only the part that stays picked, and again over what came meanwhile
 
 it("E4 opens the part when asked right after the click, and does not read it again", async () => {
   await using app = await openRobot(withNew([]));
-  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = fakeTimers();
   await app.click("arm p1");
   await expect.element(button("Open part")).toBeEnabled();
   // Not by the mouse, which waits until nothing moves any more.
