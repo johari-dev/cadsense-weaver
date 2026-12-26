@@ -99,11 +99,11 @@ const keyOf = ({ madeBy, nth }: Pick<CadPartLook, "madeBy" | "nth">) => `${madeB
 /** Another part can have the number of the one that the look was for. */
 const isLookOf = (look: CadPartLook, part: OwnPart) =>
   keyOf(look) === keyOf(part) &&
-  (Equal.equals(look.given, part.given) || Equal.equals(look, part.look));
+  (Equal.equals(look.given, part.given) || Equal.equals(look.given, part.look?.given));
 /** Whether a later rebuild still has the part there. */
 export const isSamePart = (one: OwnPart, other: OwnPart) =>
   Equal.equals(one.given, other.given) ||
-  (one.look !== undefined && Equal.equals(one.look, other.look));
+  (one.look !== undefined && Equal.equals(one.look.given, other.look?.given));
 
 /**
  * The rows for parts: every look, with its part if that can be renamed, and then the parts without a look. One
@@ -133,12 +133,14 @@ export const renamed = (
   part: OwnPart,
   name: string,
 ): ReadonlyArray<CadPartLook> | null => {
-  const { madeBy, nth, given } = part;
+  const { madeBy, nth } = part;
   const now = partLooks.find((one) => keyOf(one) === keyOf(part));
   const isThere = workingFeatures.some(({ featureId }) => featureId === madeBy);
   if (!isThere || (now !== undefined && !isLookOf(now, part))) return null;
   // Its color is the draft's. An undo can have taken away the one that the rebuild has.
   const color = now?.color;
+  // What found the part so far goes on finding it. The rebuild can be older than the last change of its size.
+  const given = now?.given ?? part.given;
   return [
     ...partLooks.filter((one) => one !== now),
     { madeBy, nth, given, name, ...(color && { color }) },

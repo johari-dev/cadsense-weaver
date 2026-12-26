@@ -126,8 +126,9 @@ function PartName(props: {
   const save = async (by: "key" | "blur") => {
     if (typed === null || isSaving) return;
     const next = typed.text.trim();
-    if (next === "" || next === name || next === typed.seen) return close(by);
+    if (next === "" || next === typed.seen) return close(by);
     if (!isSamePart(part, typed.part)) return setProblem(changedElsewhere(gt));
+    if (next === name) return close(by);
     if (name !== typed.seen) {
       setTyped({ ...typed, seen: name });
       return setProblem(

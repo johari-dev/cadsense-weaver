@@ -1585,43 +1585,93 @@ it("keeps what the user types for a part that the agent names, moves or deletes 
   await expect.element(button("Rename Mine")).toBeVisible();
   expect(saved()).toEqual([{ ...spacer, name: "Mine" }]);
 
-  // Another part has its number now. The name stays with its own, and is not replaced from here.
-  const mine = { ...spacer, name: "Mine" };
+  // Its size has changed since it was named. What was noted then goes on finding it, also at once again.
+  const mine = { ...spacer, name: "Mine", color };
+  const larger = { ...spacer, given: { ...at(0), max: [4, 1, 1] } as const };
+  await act(() =>
+    cad.set({
+      ...draftWith(35, mine),
+      ...rebuildWith(34, { label: "Mine", ...larger, look: mine }),
+    }),
+  );
+  for (const [from, to] of [
+    ["Mine", "Larger"],
+    ["Larger", "Largest"],
+  ] as const) {
+    await button(`Rename ${from}`).click();
+    await field.fill(to);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(button(`Rename ${to}`)).toBeVisible();
+    expect(saved()).toEqual([{ ...mine, name: to }]);
+  }
+
+  // Another part has its number now. The name stays with its own, and is not replaced from here, not even
+  // when the other one was called the same.
   const other = { label: "Part 1", ...spacer, given: at(5) };
-  await act(() => cad.set({ ...draftWith(40, mine), ...rebuildWith(40, other) }));
-  await expect.element(button(/^Rename/)).not.toBeInTheDocument();
-  await expect.element(changes.getByText("Mine")).toBeVisible();
+  const alike = { ...other, label: "Mine", look: { ...mine, given: at(5) } };
+  for (const [revision, part] of [
+    [40, other],
+    [41, alike],
+  ] as const) {
+    await act(() => cad.set({ ...draftWith(revision, mine), ...rebuildWith(40, part) }));
+    await expect.element(button(/^Rename/)).not.toBeInTheDocument();
+    await expect.element(changes.getByText("Mine")).toBeVisible();
+  }
+
+  // Nor does the field close as if its name were saved, when the other one has just that name.
+  await act(() =>
+    cad.set({ ...draftWith(42), ...rebuildWith(42, { label: "Part 1", ...spacer }) }),
+  );
+  await button("Rename Part 1").click();
+  await field.fill("Mine");
+  await act(() => cad.set({ ...draftWith(43, alike.look), ...rebuildWith(43, alike) }));
+  await expect.element(changes.getByText("New name and color")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(alert).toMatchTextContent(/^The draft just changed somewhere else\./);
+  await expect.element(field).toHaveValue("Mine");
+  await userEvent.keyboard("{Escape}");
 
   // The same with the field open. However often the user says so, it is not for the other one.
-  await act(() => cad.set({ ...draftWith(41), ...rebuildWith(41, other) }));
+  await act(() => cad.set({ ...draftWith(45), ...rebuildWith(45, other) }));
   await button("Rename Part 1").click();
   await field.fill("Wrong one");
-  await act(() => cad.set(rebuildWith(41, { ...other, given: at(9) })));
+  await act(() => cad.set(rebuildWith(45, { ...other, given: at(9) })));
   for (const _enter of [1, 2]) {
     await userEvent.keyboard("{Enter}");
     await expect.element(alert).toMatchTextContent(/^The draft just changed somewhere else\./);
   }
-  expect(cad.draft()?.revision).toBe(41);
+  expect(cad.draft()?.revision).toBe(45);
   await userEvent.keyboard("{Escape}");
 
   // Its feature is deleted, and the rebuild does not know yet.
   await button("Rename Part 1").click();
   await field.fill("Too late");
   const without = workingFeatures.filter(({ featureId }) => featureId !== "spacer");
-  const deleted = { ...changed, revision: 42, workingFeatures: without, operations: [...CHANGES] };
+  const deleted = { ...changed, revision: 46, workingFeatures: without, operations: [...CHANGES] };
   await act(() => cad.set({ draft: deleted }));
   await expect.element(button("3 changes")).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect.element(alert).toMatchTextContent(/^The draft just changed somewhere else\./);
   await expect.element(field).toHaveValue("Too late");
-  expect(cad.draft()?.revision).toBe(42);
+  expect(cad.draft()?.revision).toBe(46);
 
   // Then the whole list goes, and with it the field.
-  await act(() => cad.set({ draft: draftOf([], 43), rebuild: { rebuilding: 43, result: null } }));
+  await act(() => cad.set({ draft: draftOf([], 47), rebuild: { rebuilding: 47, result: null } }));
   await expect.element(changes).not.toBeInTheDocument();
   await expect.element(alert).toMatchTextContent(/^Too late was not saved\./);
   await button("Got it").click();
   await expect.element(alert).not.toBeInTheDocument();
+
+  // The same when somebody applies the draft in another window, which takes the list away.
+  await act(() =>
+    cad.set({ ...draftWith(48), ...rebuildWith(48, { label: "Part 1", ...spacer }) }),
+  );
+  await button("Rename Part 1").click();
+  await field.fill("Half typed");
+  const applying = batchOf({ _tag: "applying", appliedOperations: 0 });
+  await act(() => cad.set({ batch: applying }));
+  await expect.element(changes).not.toBeInTheDocument();
+  await expect.element(page.getByText(/^Half typed was not saved\./)).toBeVisible();
 });
 
 // Last, because the app keeps a failed list until the user tries again, also for the threads before.

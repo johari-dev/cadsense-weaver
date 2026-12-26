@@ -663,6 +663,8 @@ function OpenedPartStudio(props: {
   );
   /** Stays while the dialog closes, which still shows it. */
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
+  /** Which name was not saved. The list can close with the field in it, also when a batch takes its place. */
+  const [lostName, setLostName] = useState<string | null>(null);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
   const { onMerging } = props;
   const isMerging = actions.pending === "merge";
@@ -949,7 +951,23 @@ function OpenedPartStudio(props: {
               const saved = await updateDraft({ environmentId, input });
               return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
             }}
+            onLostName={setLostName}
           />
+        )}
+        {lostName === null ? null : (
+          <div
+            className={cn(
+              CAD_SURFACE_CLASS,
+              "z-20 flex w-75 max-w-full items-center gap-3 px-3 py-2",
+            )}
+          >
+            <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-warning-foreground">
+              {lostName}
+            </p>
+            <Button size="xs" variant="outline" onClick={() => setLostName(null)}>
+              <T>Got it</T>
+            </Button>
+          </div>
         )}
         {batch === null && hasNotices ? (
           <div
@@ -1015,12 +1033,11 @@ function DraftControls(props: {
   readonly newOnRobot: number;
   readonly ownParts: OwnParts | undefined;
   readonly onRename: RenamePart;
+  readonly onLostName: (problem: string | null) => void;
 }) {
   const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  /** Says which name was not saved. Here, because the list can close with the field in it. */
-  const [lostName, setLostName] = useState<string | null>(null);
   const listId = useId();
   const count = changeCount(draft);
   const canSend = !signedOut && syncedAt !== null;
@@ -1034,24 +1051,7 @@ function DraftControls(props: {
       onAsk={props.onAskBeforeSync}
     />
   );
-  const lost =
-    lostName === null ? null : (
-      <div className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full items-center gap-3 px-3 py-2")}>
-        <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-warning-foreground">
-          {lostName}
-        </p>
-        <Button size="xs" variant="outline" onClick={() => setLostName(null)}>
-          <T>Got it</T>
-        </Button>
-      </div>
-    );
-  if (count === 0)
-    return (
-      <>
-        {sync}
-        {lost}
-      </>
-    );
+  if (count === 0) return sync;
   return (
     <>
       <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-1 p-0.5")}>
@@ -1095,7 +1095,7 @@ function DraftControls(props: {
             looks={draft.partLooks}
             ownParts={props.ownParts}
             onRename={props.onRename}
-            onLostName={setLostName}
+            onLostName={props.onLostName}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
             {/* Until its first merge, a part can still go elsewhere. */}
@@ -1108,7 +1108,6 @@ function DraftControls(props: {
           </div>
         </div>
       ) : null}
-      {lost}
     </>
   );
 }
