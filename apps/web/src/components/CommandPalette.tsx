@@ -129,7 +129,6 @@ import {
 } from "../commandPaletteStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { getLatestThreadForProject, sortThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { cn, getLocalFileManagerName, isMacPlatform, newProjectId } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
 import {
@@ -713,10 +712,9 @@ function OpenCommandPaletteDialog(props: {
           ),
         )
       : null;
-    const now = new Date().toISOString();
     // Exclude subagents, delegated tasks, side chats and workflow steps so opening a project lands on a top-level thread.
     const openableThreads = filterSearchableThreads(readVisibleThreadShells()).filter(
-      (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
+      (thread) => thread.settledOverride !== "settled",
     );
     const latestThread = groupedProjectKeys
       ? (sortThreads(

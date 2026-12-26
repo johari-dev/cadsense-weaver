@@ -726,60 +726,7 @@
   "983f531acc51c3c2": "Varför får jag den här frågan?",
   "2f74dfe54d8347e3": "Full åtkomst hoppar över godkännanden, men en fråga-regel i agentens egna inställningar matchar den här åtgärden, så den frågar ändå. Ta bort eller begränsa regeln för att slippa de här frågorna.",
   "cbc3a1f744f559c2": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cadsense Weaver can't turn these off, so check the request and approve it if it's what you expect.",
-  "1c7d050a23500052": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Om ", ["count"], " dag"],
-        "other": ["Om ", ["count"], " dagar"]
-      }
-    ]
-  ],
-  "f228c092eb51cc3b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Om ", ["count"], " timme"],
-        "other": ["Om ", ["count"], " timmar"]
-      }
-    ]
-  ],
-  "7df4770ed2f899a2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Om ", ["count"], " minut"],
-        "other": ["Om ", ["count"], " minuter"]
-      }
-    ]
-  ],
-  "6a19ec67db3fa549": "Söndag",
-  "469ccff3173ec636": "Måndag",
-  "f3076e7057c87fa6": "Tisdag",
-  "b02b6e9e7a51aa97": "Onsdag",
-  "0dada1421f88967c": "Torsdag",
-  "4c20bbeb65e064d1": "Fredag",
-  "32a5200d4ae4d47d": "Lördag",
-  "8721fa7a02392088": "Nästa söndag",
-  "7baec0e91cb4ca72": "Nästa måndag",
-  "11effed73c753917": "Nästa tisdag",
-  "d0a666fc240c218c": "Nästa onsdag",
-  "385c8e2059f2f19d": "Nästa torsdag",
-  "74e399545dcd6c39": "Nästa fredag",
-  "32f47785ff4bbcbc": "Nästa lördag",
-  "8cd74f9ea1fb9909": "I morse",
-  "07bd953b903252a7": "I eftermiddag",
-  "b5943dd2cffc2eaa": "I kväll",
-  "e1196451c6b504c9": "I morgon",
-  "504971142f6036b6": "Nästa vecka",
-  "cba52a6b34d8905d": "Tills vidare",
-  "2f6c81d757321d23": "nu",
-  "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " h"],
-  "82e06f1c9780e8ed": [["days"], " d"],
   "758efd84eae21704": [
     [
       "kind",
@@ -1936,28 +1883,6 @@
   "32fc3d65c651252d": "Bekräfta åtgärd",
   "ba27d9c3929e12cb": "Den här åtgärden kräver din bekräftelse.",
   "e74139c17fab1fa1": "Bekräfta",
-  "e1406cb6c1428090": "Välj ett giltigt datum och en giltig tid i framtiden.",
-  "578d93cf12c118e9": "Ange en positiv varaktighet.",
-  "a7e9f255bcf28417": "Schematyp",
-  "24e2372c24823798": "Välj snooze-datum",
-  "720d140facdddcfa": "Minska varaktigheten",
-  "69477dd7cbc6c8ee": "Öka varaktigheten",
-  "ab1925265e8f195c": "Minuter",
-  "1f3c5326013a2ef9": "Timmar",
-  "fa0ad46087381b40": "Dagar",
-  "f6d726d56ccfbc87": "Anpassad snooze",
-  "0b2f3c24621a97aa": "Välj när snoozade trådar kommer tillbaka till inkorgen.",
-  "698572b38331f588": "Datum och tid",
-  "eb146ff3df3d7caf": "Varaktighet",
-  "81af3d2f7e49ea5b": "Datum",
-  "4e847f9c1811718f": "Tid",
-  "8d363ef3b1559819": "Snooza i",
-  "3ec2048efef51b7b": "Enhet",
-  "a7476472bdebf44b": "Minuter",
-  "14cd6f85bcc8f391": "Timmar",
-  "909d75a87db4ea85": "Dagar",
-  "a91dd8bf0432d8e7": "Redigera snooze-alternativ",
-  "8637f52504a3e1d3": "Snooza",
   "696e95c6606be836": "Replay behöver en utvecklingsserver med ett projekt och leverantören Replay (dev).",
   "76f973099c6a6d74": ["Okänt replay-scenario ”", ["model"], "”."],
   "414d7c745e8f1b98": "Replay misslyckades",
@@ -2121,6 +2046,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "Länken kunde inte öppnas.",
+  "fca27cf2f3dfaccd": "Det gick inte att avbryta.",
   "8d870b2068d01d62": "Delen kunde inte öppnas.",
   "e0f68c2e11d6a0a1": "Startar om…",
   "791034d8f578b489": "Kopiera uppdateringskommando",
@@ -2133,8 +2059,6 @@
   "290697130e4e1406": "Återansluter",
   "63017a5a1c6eb4e8": "Offline",
   "6268469827bc3657": "Planen är klar",
-  "1afc6188772d29dd": "Kunde inte snooza tråden",
-  "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
   "c09ae2eda0c0bdb5": "Den här anslutningen kan inte ändra en eller flera av de valda trådarna.",
   "b80b9f86f2172c46": "Alla projekt",
@@ -2143,26 +2067,12 @@
   "44d341907571bd4f": "Det gick inte att byta namn på tråden",
   "19180f7cff28da58": "Det gick inte att markera tråden som klar",
   "a2443e01cb5501bc": "Det gick inte att markera tråden som ej klar",
-  "99b72aeecee88e20": "Det gick inte att väcka tråden",
   "aaaf9d1c347e7d96": "Det gick inte att fästa tråden",
   "00659cc1f70ba570": "Det gick inte att lossa tråden",
-  "28aac5ae57d05f80": "Det gick inte att snooza tråden",
   "4155b76a259950e4": ["Markera som klar (", ["count"], ")"],
-  "09c559484f1464e3": ["Snooza (", ["count"], ")"],
   "bc5ec5a92e253965": "Anpassat…",
   "0dd9c50df357f591": ["Markera som oläst (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Ta bort (", ["count"], ")"],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Det gick inte att snooza ", ["count"], " tråd"],
-        "other": ["Det gick inte att snooza ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Det gick inte att snooza trådarna",
   "67b15904fced4288": [
     [
       "count",
@@ -2208,7 +2118,6 @@
     ]
   ],
   "a23adc330fb9a3a3": "Visa mindre",
-  "738ac7479292dfc6": "Snoozade",
   "663f4b255cfd45d7": "Klara",
   "3fa8f2db539948b2": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
@@ -2259,8 +2168,6 @@
   "2d8ddf92810b7fc5": "Fäst tråd",
   "f3d6329e49155a25": "Markera tråden som ej klar",
   "62430a10261a50af": "Markera tråden som klar",
-  "b4ed06cfd051c3f4": "Väck tråd",
-  "05c1a270adf3cba8": "Snooza",
   "8b6b79702f5776bd": "Byt namn på tråd",
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
@@ -2333,17 +2240,6 @@
       }
     ]
   ],
-  "7863022caf672849": [
-    "Snoozade ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
   "f7fe3cc2801edda5": [
     "Lossade ",
     [
@@ -2379,17 +2275,6 @@
   ],
   "0571a101175a0207": [
     "Ångrade markering som klar för ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd"],
-        "other": [["count"], " trådar"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Ångrade snooze av ",
     [
       "count",
       "plural",
@@ -2469,8 +2354,6 @@
   "26510fdbb3f18bcb": "Den här tråden har inte lästs in än.",
   "bc7f37aa902e403d": "Kan inte arkivera medan leverantören är aktiv.",
   "00fd39155f15d018": "Den här miljöns server stöder inte markering som klar än. Uppdatera servern för att använda Markera som klar.",
-  "2fe165f267edbf80": "Den här miljöns server stöder inte snooze än. Uppdatera servern för att använda Snooza.",
-  "57496b93966ad0f7": "Den här tråden väntar på dig. Svara på den väntande begäran innan du snoozar den.",
   "c773f8ffc9995bd7": "Den här miljöns server stöder inte att stänga av automatisk markering som klar per tråd än. Uppdatera servern för att använda det.",
   "9ade536105186bfc": "Den här miljöns server stöder inte fästning än. Uppdatera servern för att använda Fäst.",
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
@@ -3943,13 +3826,10 @@
   "80dfbd830cae1af9": "Återställningstiden är inte tillgänglig; försök igen manuellt",
   "79a3055f03746fc2": "Användningsgränsen för ChatGPT har nåtts",
   "17c5901350cb0438": "Du har nått arbetsytans gräns för att använda ditt ChatGPT-abonnemang i andra appar.",
-  "c91d9833437dbf90": "Återställningstiden har passerat. Försök med tråden igen manuellt.",
   "47e24e1cc965deb3": "Kunde inte ändra automatisk återupptagning",
   "a1e2aa31871695e4": "Avbryt automatisk återupptagning",
   "35caf7a3c7b51ac3": "Återuppta nu",
   "a6fa2e924e9b2ab2": "Återuppta vid återställning",
-  "f10b3c4292c41962": "Väck nu",
-  "ed41217140d59b44": "Snooza till återställning",
   "114274f13a0c0d40": "Kontexten är inte längre tillgänglig.",
   "d709f5b9ca38b7d9": "Skickar…",
   "2209c5cc5fccb393": ["Videobilaga, ", ["label"], ", ", ["size"]],
@@ -4234,14 +4114,10 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Det gick inte att stoppa bakgrundsarbetet.",
   "7675677d0e0f3d4d": "Den här tråden är inte längre tillgänglig",
-  "28b9ab2fb372233a": ["Snoozad, ", ["remaining"], " kvar"],
-  "5d941e754e3b1b2f": "Snoozad",
-  "4a837115df4980bb": "Väcker...",
   "623ede11df14bf5a": ["Klar ", ["time"]],
   "8a93e58d6891b837": "Klar",
   "6f1c7414253a4eeb": "Markerar som ej klar...",
   "728c07da35340d07": "Markera som ej klar",
-  "a94e98bb5f6ae323": "Vaknade från snooze",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
   "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -4699,6 +4575,8 @@
   "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "6fa2967345a7e558": ["Öppnar ", ["name"]],
+  "2c8d0f5b208b8112": "Visas som helhet när alla delar är här.",
   "6c7a041009211754": "Läser in delar",
   "3a0664a2c7e03e17": [
     [
@@ -4868,6 +4746,8 @@
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
+  "88803b0646be74d5": "Onshape svarade med ett fel. Det beror inte på din anslutning, och ditt utkast förblir som det är. Försök igen om några minuter.",
+  "74cd82dcdb33621f": "Onshape skickade något som Weaver inte kan läsa ännu. Det beror inte på din anslutning, och ditt utkast förblir som det är.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "94fcfe065fec8fe7": "Inläsningen avbröts flera gånger.",
   "77ef5f81e93b858b": "3D-grafik (WebGL 2) fungerade inte på den här enheten.",
@@ -6823,16 +6703,6 @@
   "73bdcde8e15c5551": "Urvalet är inte tillgängligt",
   "8b479a8cc85ec5d8": "Sök trådar",
   "d8506254b2ca66a2": "Hemlighet",
-  "637537952d2b1f0a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "minut",
-        "other": "minuter"
-      }
-    ]
-  ],
   "defe064067aaf23a": "Sparad hemlighet, ange ett nytt värde för att ersätta den",
   "baae238d32303934": "Inte angiven",
   "7b421fa00833aeca": "Ange ett namn.",
@@ -6968,8 +6838,6 @@
   "c1ad7ceaf68ebad5": "Projektordning",
   "2cbe9321e5d8acd4": "Markera inaktiva trådar som klara automatiskt",
   "0b9bf3c26e587da8": "Återuppta efter användningsgränser",
-  "f969738f6417c716": "Snooza tills gränserna återställs",
-  "d5110e041bd41b25": "Snooze-alternativ",
   "ce4c1599719b5fd0": "Radbrytning",
   "5b0e2687bc15a535": "Sidofältets trådrader",
   "ba67250f7e0465a6": "Open subagents proactively",
@@ -7072,9 +6940,7 @@
   "684552d8719c3a60": "Lämna tomt för att använda ”~/” när bläddraren Lägg till projekt öppnas.",
   "45d2bd7dfbb9f73a": "Återställ baskatalog för nya projekt till standard",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
-  "487cb8e319034ca3": "Snooza",
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
-  "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
   "c3f360650bc87130": "Markera som klar automatiskt",
   "b15891e39aabdcdc": "Trådar i sidofältet utan aktivitet så här länge markeras automatiskt som klara.",
   "f04a742044ab187f": "Återställ markera som klar automatiskt till standard",
@@ -7184,16 +7050,6 @@
   "fa7abddc6635a0c7": "Förhandsvisning",
   "25432b92f63341de": "Slumpa",
   "819b8358f449c6c2": "Radhöjd",
-  "1da20f6040c60f86": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "timme",
-        "other": "timmar"
-      }
-    ]
-  ],
   "10a85bb6ce4c7947": [
     [
       "count",
@@ -7203,43 +7059,6 @@
         "other": "dagar"
       }
     ]
-  ],
-  "4982cc81f15d2b83": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "dag",
-        "other": "dagar"
-      }
-    ]
-  ],
-  "14c0cbf099871015": "Om",
-  "449d7c48b8113f6a": "I dag",
-  "e5ff1b8fe8ba62ee": "Val i varje snooze-meny, närmast först. Veckodagar betyder nästa efter i dag.",
-  "afdaed9cb0f89a4b": "Återställ alternativ för snooze till standard",
-  "66a753ad66627601": "Har passerat för i dag",
-  "39ec5f23729e7744": "Dubblett av ett alternativ ovan",
-  "63bd95277a1e654f": "Samma tid som ett alternativ ovan",
-  "82d83c6a4bb63a77": ["Snooze-alternativ ", ["number"]],
-  "278d44d3935722d1": ["Ta bort snooze-alternativ ", ["number"]],
-  "2ac620aaa9462e5e": "Menyerna erbjuder bara Anpassat…",
-  "ae45aa87831dc0de": ["Menyn nu: ", ["options"]],
-  "ddeef0c04500cfb2": "När",
-  "826fef78c75deb51": "kl.",
-  "f2fa64d0e10aef83": "Tid",
-  "1da5390b7fc0b145": "Minska",
-  "a9d12fc831bed0a8": "Antal",
-  "fb81ab8ccef840ae": "Öka",
-  "dfaf91038762f8cb": "Enhet",
-  "61c679fe5bf0e3ee": "Lägg till alternativ",
-  "deba65f5e2f62288": [
-    "Upp till ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " alternativ"
   ],
   "70a1cf200c5e035f": "Inte autentiserad",
   "95e2dbc011342486": ["Minska ", ["label"]],
@@ -7580,8 +7399,6 @@
   "e404c53a38537561": "long lines code blocks file previews",
   "4af24674bbec752d": "right side panel browser resize size every all threads",
   "097214df6550b5b2": "sortera projekt sidofält manuellt skapade senaste",
-  "f1057208d1899124": "snooza förval tider senare i kväll i morgon nästa vecka påminn snooze",
-  "79cc709a153be9b7": "användning kvot hastighetsbegränsning återställning vakna återhämta fortsätt",
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "c55651d29a848ecd": "sidebar project folders threads multiline details",
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
@@ -7729,7 +7546,6 @@
     " medan den här datorn är överbelastad. Att stoppa den hjälper resten."
   ],
   "5b43574dce682f85": "Ett fel uppstod",
-  "f923e3ed6cf7fd31": "Snooza tråd",
   "9440a93941cd8f94": "Konfigurerar",
   "9d97a7f9e1151ede": "Mål",
   "a64bf8a49e0b84ca": "Arbetar",
@@ -7738,7 +7554,6 @@
   "853f8ef3cf7eddc8": "Indata",
   "4e2cda7e59c8b279": "Begränsad",
   "f2c2d92538d121a6": "Misslyckades",
-  "615d2fdc0a93bb24": "Väckt",
   "3289313a9cc92802": "Klar",
   "915c92ecde05b381": "Väntar",
   "5d951bbad16901a1": "Fäst",
@@ -7752,7 +7567,6 @@
       }
     ]
   ],
-  "2e39e8c8279662d7": "Väck tråden nu",
   "a8f30f631e2b010e": "Väntar på synkronisering med sin miljö",
   "374dac09151d4578": "Väntar",
   "f3e8ac2b1320c301": [
@@ -7762,13 +7576,10 @@
       "v": "v"
     }
   ],
-  "4b53176b7af3d87a": "Snooza tråd",
   "8e800a9dfe7f9487": "Markera som klar",
   "dd46b84dfd8849bd": "Markera som ej klar",
-  "5c3e33c17a1c7cf2": "Väck",
   "f8fec76a8dea38d4": "Ej skickat utkast",
   "b0b811c800c8af57": "Lossa tråd",
-  "4851fe12e61ec84b": "Stäng aviseringen Väckt",
   "4fca00950ff1db87": "Genererar om titeln",
   "467c8192b9726ba6": "Markera tråden som ej klar",
   "9e8470dfcf1004d6": "Markera tråden som klar",
@@ -7779,16 +7590,6 @@
       {
         "=1": "Klar,",
         "other": ["Klara ", ["count"], ","]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Snoozad,",
-        "other": ["Snoozade ", ["count"], ","]
       }
     ]
   ],
@@ -7929,7 +7730,6 @@
   "8b7fe7c0b46f87af": "Kunde inte kopiera mappsökväg",
   "10f133661b6c6ca9": "Kopiera länk: Högerpanel eller tråd",
   "f80e32a081fb3147": "Markera som ej klar",
-  "7e902de2e09b5afc": "Väck",
   "232e5d23fb153493": "Arkivera",
   "f9849d33b5718e2e": "Lossa",
   "3929694003d683ca": "Ta bort…",

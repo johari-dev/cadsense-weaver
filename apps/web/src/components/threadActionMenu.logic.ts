@@ -1,5 +1,4 @@
 import type { ContextMenuItem, KeybindingCommand } from "@t3tools/contracts";
-import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
@@ -16,9 +15,6 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
-  | "snooze"
-  | `snooze:${string}`
-  | "unsnooze"
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -71,7 +67,7 @@ export function buildDraftActionMenuItems(
 
 export interface ThreadActionMenuState {
   readonly canOperate: boolean;
-  /** Settle, snooze and their undo stay available until the host denies the operate scope. */
+  /** Settle and its undo stay available until the host denies the operate scope. */
   readonly canTriage?: boolean;
   readonly canFind?: boolean;
   /** Labs pop-out windows are on, or the thread has a window to return from. */
@@ -82,8 +78,6 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
-  readonly isSnoozed: boolean;
-  readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
@@ -92,11 +86,9 @@ export interface ThreadActionMenuState {
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
-    readonly snooze: boolean;
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
   };
-  readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
@@ -143,13 +135,7 @@ export function canMarkLatestRunUnread(
 }
 
 export function isThreadTriageAction(action: string): boolean {
-  return (
-    action === "settle" ||
-    action === "unsettle" ||
-    action === "snooze" ||
-    action === "unsnooze" ||
-    action.startsWith("snooze:")
-  );
+  return action === "settle" || action === "unsettle";
 }
 
 /** Thread actions whose keyboard shortcut runs the same action on the open thread. */
@@ -172,24 +158,6 @@ function withShortcutDetails(
     const label = command ? shortcutLabel(command) : null;
     return label ? { ...item, detail: label } : item;
   });
-}
-
-function snoozeChildren(
-  presets: ReadonlyArray<SnoozePreset>,
-  resolve: MessageResolver,
-): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  return [
-    ...presets.map((preset) => ({
-      id: `snooze:${preset.id}` as const,
-      label: preset.label,
-      detail: preset.whenLabel,
-    })),
-    {
-      id: "snooze:custom" as const,
-      label: resolve(msg("Custom…")),
-      separatorBefore: presets.length > 0,
-    },
-  ];
 }
 
 function copyChildren(
@@ -270,21 +238,6 @@ export function buildSidebarThreadMenuItems(
                 label: resolve(msg({ context: "verb, unpin the thread" })`Unpin`),
               }
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
-        ]
-      : []),
-    ...(state.supports.snooze
-      ? [
-          state.isSnoozed
-            ? {
-                id: "unsnooze" as const,
-                label: resolve(msg({ context: "verb, wake a snoozed thread" })`Wake`),
-              }
-            : {
-                id: "snooze" as const,
-                label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
-                disabled: !state.canSnoozeNow,
-                children: snoozeChildren(state.snoozePresets, resolve),
-              },
         ]
       : []),
     ...(state.supports.settlement
@@ -431,19 +384,6 @@ export function buildThreadActionMenuItems(
                 icon: "circle-check",
               }
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
-        ]
-      : []),
-    ...(state.supports.snooze
-      ? [
-          state.isSnoozed
-            ? { id: "unsnooze" as const, label: resolve(msg("Wake thread")), icon: "clock" }
-            : {
-                id: "snooze" as const,
-                label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
-                icon: "clock",
-                disabled: !state.canSnoozeNow,
-                children: snoozeChildren(state.snoozePresets, resolve),
-              },
         ]
       : []),
     {

@@ -5,7 +5,7 @@
  * the ordinary way through, then everything that can go wrong on it. Needs `pnpm build:desktop` first
  * and a display, which `xvfb-run -a` provides. Writes a report with a picture of every step.
  *
- *   xvfb-run -a node scripts/scenarios/cad-panel/run.ts [--out=<folder>] [--only=<parts of titles, with commas>] [--gpu]
+ *   xvfb-run -a node scripts/scenarios/cad-panel/run.ts [--out=<folder>] [--only=<parts of titles>] [--part=1/2] [--gpu]
  */
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -57,7 +57,12 @@ import * as Onshape from "./onshape.ts";
 import * as Report from "./report.ts";
 
 const { values: options } = NodeUtil.parseArgs({
-  options: { out: { type: "string" }, only: { type: "string" }, gpu: { type: "boolean" } },
+  options: {
+    out: { type: "string" },
+    only: { type: "string" },
+    part: { type: "string", default: "1/1" },
+    gpu: { type: "boolean" },
+  },
 });
 const reports = NodePath.join(import.meta.dirname, "../../../.cadsense-weaver");
 NodeFS.mkdirSync(reports, { recursive: true });
@@ -308,6 +313,30 @@ const seesLiveModel = async (page: Page) => {
   }
   // The frame after the one that made it live.
   await page.waitForTimeout(300);
+};
+const seesNoModel = async (page: Page) => check("Models on screen", await pictures(page), []);
+/** Counts, in every frame until it is asked, how often a model comes on screen where there was none. */
+const watchPictures = async (page: Page) => {
+  await page.evaluate(() => {
+    const seen = { times: 0, isThere: false, isOver: false };
+    Object.assign(globalThis, { cadSeen: seen });
+    const look = () => {
+      const canvases = document.querySelectorAll('section[aria-label^="CAD"] canvas');
+      const isThere = [...canvases].some(
+        (canvas) => getComputedStyle(canvas).visibility !== "hidden",
+      );
+      if (isThere && !seen.isThere) seen.times += 1;
+      seen.isThere = isThere;
+      if (!seen.isOver) requestAnimationFrame(look);
+    };
+    look();
+  });
+  return () =>
+    page.evaluate(() => {
+      const { cadSeen } = globalThis as unknown as { cadSeen: { times: number; isOver: boolean } };
+      cadSeen.isOver = true;
+      return cadSeen.times;
+    });
 };
 /**
  * How wide the bracket is on screen, in percent of the view's height, which its scale follows. Measured
@@ -1960,34 +1989,48 @@ chapter("The whole robot", async () => {
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
   const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
-  await step(
-    "An assembly opens from its link, and its parts arrive one after another",
-    async () => {
-      robot.slowDown(700);
-      robot.withhold("Cross tube");
-      robot.slowEdges(true);
-      await openThread("Practice robot");
-      await openCadPanel();
-      await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
-      await button("Open").click();
-      await loading().waitFor();
-      await until("a few of its parts", async () => {
-        const done = await loading().getAttribute("aria-valuenow");
-        return Number(done) >= 4;
-      });
-      // Whatever has a file by now is on screen, and can be turned.
-      await untilShows(running.page, "live");
-      return [check("Kinds of parts", await loading().getAttribute("aria-valuemax"), "11")];
-    },
-  );
-  await step("It says which parts Onshape gave no shape for", async () => {
+  const open = async () => {
+    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+    await button("Open").click();
+    await loading().waitFor();
+  };
+  const arrived = async () => Number(await loading().getAttribute("aria-valuenow"));
+  await step("While an assembly is being read, nothing of it can be seen or used", async (page) => {
+    robot.slowDown(700);
+    robot.withhold("Cross tube");
+    robot.slowEdges(true);
+    await openThread("Practice robot");
+    await openCadPanel();
+    await open();
+    await until("a few of its parts", async () => (await arrived()) >= 4);
+    await sees("Opening Practice robot");
+    await seesNoModel(page);
+    check("The list of parts", await parts().count(), 0);
+    return [check("Kinds of parts", await loading().getAttribute("aria-valuemax"), "11")];
+  });
+  await step("Cancel leads back to the link, and what was read is not read again", async (page) => {
+    const before = await arrived();
+    await button("Cancel").click();
+    await panel().getByLabel("Onshape link").waitFor();
+    const reads = () => onshape.reads.filter((one) => one === "gltf").length;
+    const from = reads();
+    await open();
+    await until("what was here before", async () => (await arrived()) >= before);
+    // Only those that it goes on with. Reading the others again would come before them.
+    check("Reads of what was here", Math.max(0, reads() - from - 4), 0);
+    await seesNoModel(page);
+    return [`${before} kinds were here before`];
+  });
+  await step("All that Onshape has appears at once, and it says what is missing", async (page) => {
+    const shown = await watchPictures(page);
     robot.slowDown(0);
     // The bumpers wait 10 seconds for their edges, and are then drawn without them.
     await loading().waitFor({ state: "detached", timeout: 30_000 });
     robot.slowEdges(false);
     const count = robot.countOf("Cross tube");
     await sees(`${count} parts are not shown: Onshape gave no shape for them.`);
-    return [`${count} cross tubes`];
+    await seesLiveModel(page);
+    return [`${count} cross tubes`, check("Pictures on the way there", await shown(), 1)];
   });
   await step("All of it is there after another try", async (page) => {
     robot.withhold(null);
@@ -2640,8 +2683,21 @@ const save = () =>
   report.save(
     `The built desktop app and its own server against a local Onshape. ${Math.round((Date.now() - began) / 1000)} s.`,
   );
+/**
+ * CI plays the chapters in two parts on two machines. The second one starts with this chapter, so that
+ * both take about as long. A new chapter is in one of them by its place.
+ */
+const SECOND_PART = "Milestones";
+const chaptersOf = (part: string) => {
+  const middle = chapters.findIndex(({ title }) => title === SECOND_PART);
+  if (middle < 1) throw new Error(`No chapter "${SECOND_PART}" to start the second part with.`);
+  if (part === "1/1") return chapters;
+  if (part === "1/2") return chapters.slice(0, middle);
+  if (part === "2/2") return chapters.slice(middle);
+  throw new Error(`There is no part ${part}, only 1/2 and 2/2, or 1/1 for everything.`);
+};
 const only = (options.only ?? "").toLowerCase().split(",");
-const wanted = chapters.filter(({ title }) =>
+const wanted = chaptersOf(options.part).filter(({ title }) =>
   only.some((part) => title.toLowerCase().includes(part)),
 );
 if (wanted.length === 0) throw new Error(`No chapter has "${options.only}" in its title.`);

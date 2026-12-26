@@ -699,6 +699,11 @@ function ImportForm(props: {
         </Button>
       </form>
       <ActionFailure id={errorId} actions={actions} />
+      {actions.pending === "import" ? (
+        <Button size="xs" variant="outline" onClick={actions.stopOpening}>
+          <T>Cancel</T>
+        </Button>
+      ) : null}
       {busy ? null : props.children}
     </Centered>
   );
