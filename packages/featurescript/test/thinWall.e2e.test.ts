@@ -179,7 +179,15 @@ describe("thin walls", () => {
       both(2, 0),
       /nearly run on straight/,
     );
-    // An arc that's next to nothing on its inner side.
+    // Drawn both ways and picked at once, though not simply as all the sketch drew.
+    const bothWays = [line("a", [0, 0], [30, 0]), line("b", [30, 20], [30, 0])];
+    const lines =
+      'qGeometry(qCreatedBy(makeId("Wall_sketch"), EntityType.EDGE), GeometryType.LINE)';
+    stops(bothWays, [lines], both(2, 0), /drawn both ways/);
+    expect(wall(bothWays, [every], both(2, 0)).why).toBe("");
+    expect(wall(bothWays, [lines], both(1, 1)).why).toBe("");
+    // Next to nothing from the start, and one that is on its inner side.
+    stops([arc("a", [0, 0], 100, 30, 30.000005)], [edge("a")], both(2, 0), /less than 0.001 mm/);
     stops([arc("a", [0, 0], 100, 0, 0.001)], [edge("a")], both(0, 99.5), /shorter than its/);
     // An arc that meets a line at a corner.
     const bent = [line("a", [0, 0], [30, 0]), arc("e", [30, 5], 5, 0, 90)];

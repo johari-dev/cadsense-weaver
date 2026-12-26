@@ -99,7 +99,9 @@ export function segmentOf(
   if (kind !== "Line" && kind !== "Circle")
     return call.unsupported(`A ${what} of splines or ellipses is not supported locally yet.`);
   // A line or arc hardly there, or an arc hardly open, comes out as another shape too easily.
-  const whole = kind === "Circle" && curve.IsClosed();
+  // OpenCascade takes an arc that short for closed, too, so its turn has to say.
+  const turns = Math.abs(curve.LastParameter() - curve.FirstParameter()) / (2 * Math.PI);
+  const whole = kind === "Circle" && turns > 1 - 1e-12;
   if (!whole && size(minus(from, to)) < APART)
     return call.unsupported(
       `A ${what} of a curve whose ends lie less than 0.001 mm apart is not supported locally.`,
