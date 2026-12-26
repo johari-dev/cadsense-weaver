@@ -162,6 +162,9 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
       send({ type: "click", at: [event.offsetX, event.offsetY] });
     press = null;
   };
+  // Chromium redirects touches near buttons to them unless the canvas itself is a click
+  // target. Picking still happens on pointerup, where we can tell a tap from a drag.
+  canvas.addEventListener("click", (event) => event.preventDefault());
   canvas.addEventListener("pointerdown", (event) => {
     // A second finger. The same pointer again means its release never arrived.
     if (press && press.id !== event.pointerId) return;

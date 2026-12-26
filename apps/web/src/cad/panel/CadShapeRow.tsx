@@ -227,7 +227,6 @@ export function CadShapeRow(props: {
     <div
       ref={root}
       data-cad-in-use={(lookingAt === null ? undefined : "picked") satisfies InUse}
-      // Never more than this of the panel, however much a milestone has to tell.
       data-floating-shapes={floats || undefined}
       className={cn(
         "flex shrink-0 gap-1",
@@ -238,7 +237,13 @@ export function CadShapeRow(props: {
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col gap-2",
+          // The compact strip scrolls sideways only. Its scrollbar can use the vertical padding.
+          floats ? "self-center" : "overflow-y-auto",
+        )}
+      >
         {folded ? null : (
           <TooltipScrollDismissArea
             ref={strip}

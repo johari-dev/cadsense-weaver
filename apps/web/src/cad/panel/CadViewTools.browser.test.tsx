@@ -288,6 +288,35 @@ it.each([380, 760])(
   },
 );
 
+it("starts a touch beside the tools on the model or the circle", async () => {
+  await using app = await openBlock(380);
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  });
+  const tools = page.getByRole("toolbar", { name: "Model tools" });
+  await vi.waitFor(() =>
+    expect(button("Measure").element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44),
+  );
+  // Chromium can send a touch to a nearby button even where elementFromPoint finds the canvas.
+  const touchBesideTools = async (surface: Element) => {
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const buttonBox = button("Measure").element().getBoundingClientRect();
+    const point = {
+      x: frame.left + tools.element().getBoundingClientRect().right + 2,
+      y: frame.top + buttonBox.top + buttonBox.height / 2,
+    };
+    const hit = vi.fn();
+    surface.addEventListener("pointerdown", hit, { once: true });
+    await cdp().send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await cdp().send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    expect(hit).toHaveBeenCalledOnce();
+  };
+  await touchBesideTools(app.shown.viewer!.canvas);
+  await button("Circle an area to ask about").click();
+  await touchBesideTools(page.getByTestId("cad-circle").element());
+});
+
 it("keeps every tool within reach in a small window", async () => {
   await using _app = await openBlock(380);
   await page.viewport(400, 700);

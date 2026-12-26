@@ -100,6 +100,8 @@ export function CadCircle(props: {
       <div
         className="pointer-events-auto absolute inset-0 cursor-crosshair touch-none"
         data-testid="cad-circle"
+        // Make the drawing surface a click target so Chromium won't redirect touches to nearby tools.
+        onClick={(event) => event.preventDefault()}
         // Keeps focus in the request while another area is drawn.
         onMouseDown={(event) => event.preventDefault()}
         onPointerCancel={() => {
