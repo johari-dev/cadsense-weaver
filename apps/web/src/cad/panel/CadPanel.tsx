@@ -633,7 +633,12 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
     goingOn.current = null;
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a part can be open here by the time somebody has signed in, and the link would replace it
-  useEffect(() => stopGoingOn, []);
+  useEffect(
+    () => () => {
+      goingOn.current = null;
+    },
+    [],
+  );
   const switchAccount = () => {
     const mine = (goingOn.current = Symbol());
     return () => {
