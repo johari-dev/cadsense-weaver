@@ -1,4 +1,4 @@
-import { measureSolid } from "../builtins/edges.ts";
+import { signedVolume } from "../builtins/edges.ts";
 import { FsFault } from "../runtime/Errors.ts";
 import { FsTagged, type FsValue } from "../runtime/Value.ts";
 import {
@@ -336,12 +336,9 @@ function invalidity(oc: Oc, shape: Shape, bodyType: BodyType): string | null {
   if (bodyType !== "SOLID") return null;
   if (!subShapes(oc, shape, "SHELL").every((shell) => oc.BRep_Tool.IsClosed(shell)))
     return "isn't closed";
-  const props = new oc.GProp_GProps();
-  oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
-  if (props.Mass() > 0) return null;
-  // The quick measure can come out below zero for a solid with a long spline's walls.
-  const measured = measureSolid(oc, shape);
-  return !measured || measured.volume > 0 ? null : "has no positive volume";
+  const volume = signedVolume(oc, shape);
+  if (volume === null) return "has a volume that can't be found";
+  return volume > 0 ? null : "has no positive volume";
 }
 
 /**

@@ -57,7 +57,7 @@ import {
   tidied,
   touchesSeam,
 } from "./faceEdit.ts";
-import { edgeConvexity, properties } from "./edges.ts";
+import { edgeConvexity, properties, signedVolume, turnedOut, UNMEASURED } from "./edges.ts";
 import { patternFaces, tangentEdges } from "./faces.ts";
 import { narrowWall, roundEdges } from "./fillets.ts";
 import { offsetChamfers } from "./offsetChamfer.ts";
@@ -587,14 +587,11 @@ function sweptFace(
   const inner = subShapes(oc, face, "WIRE").filter((wire) => !wire.IsSame(outerWire));
   if (inner.length === 0) {
     const shell = pipeShell(call, oc, spine, outerWire, true, control);
-    const props = new oc.GProp_GProps();
-    oc.BRepGProp.VolumeProperties(shell.Shape(), props, false, false, false);
     const swept = {
-      result: props.Mass() < 0 ? shell.Shape().Reversed() : shell.Shape(),
+      result: turnedOut(call, oc, shell.Shape()),
       caps: capsOf(oc, shell.FirstShape(), shell.LastShape()),
     };
     // The builder holds the sweep's laws (and any support sheets) until it's freed.
-    props.delete();
     shell.delete();
     return swept;
   }
@@ -627,13 +624,10 @@ function sweptFace(
   if (shells.length !== 1 || sewing.NbFreeEdges() > 0) return regenError(call, "SWEEP_FAILED");
   const make = new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(shells[0]!));
   const solid = make.Solid();
-  const props = new oc.GProp_GProps();
-  oc.BRepGProp.VolumeProperties(solid, props, false, false, false);
   const caps = new ShapeSet<"START" | "END">(oc);
   caps.set(sewing.IsModified(start) ? sewing.Modified(start) : start, "START");
   caps.set(sewing.IsModified(end) ? sewing.Modified(end) : end, "END");
-  const result = props.Mass() < 0 ? solid.Reversed() : solid;
-  props.delete();
+  const result = turnedOut(call, oc, solid);
   make.delete();
   sewing.delete();
   return { result, caps };
@@ -660,13 +654,7 @@ function closedTubes(
   oc: Oc,
   walls: readonly Shape[],
 ): { result: Shape; caps: ShapeSet<"START" | "END"> } {
-  const volumeOf = (shape: Shape) => {
-    const props = new oc.GProp_GProps();
-    oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
-    const mass = props.Mass();
-    props.delete();
-    return mass;
-  };
+  const volumeOf = (shape: Shape) => signedVolume(oc, shape) ?? call.unsupported(UNMEASURED);
   // Each tube's shell, turned to enclose its tube, and that tube's volume.
   const shells = walls.map((wall) => {
     const shell = subShapes(oc, wall, "SHELL")[0];
@@ -2007,7 +1995,7 @@ export const OPERATION_BUILTINS = {
       /** Whether `shape`'s centroid is in front of the planar tool. */
       const ahead = (shape: Shape, plane: { origin: Vec3; normal: Vec3 }) => {
         const dimension = { SOLID: 3, SHEET: 2 }[String(target.bodyType)] ?? 1;
-        const c = xyz(properties(oc, shape, dimension, call.unsupported).CentreOfMass());
+        const c = properties(oc, shape, dimension, call.unsupported).center;
         return (
           (c[0] - plane.origin[0]) * plane.normal[0] +
             (c[1] - plane.origin[1]) * plane.normal[1] +

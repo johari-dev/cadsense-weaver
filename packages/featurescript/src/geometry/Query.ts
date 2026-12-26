@@ -1581,7 +1581,7 @@ function measure(
   if (dimension === 0) return 1;
   let known = sizes.get(shape);
   if (!known) sizes.set(shape, (known = new Map()));
-  const size = known.get(dimension) ?? properties(oc, shape, dimension, stop).Mass();
+  const size = known.get(dimension) ?? properties(oc, shape, dimension, stop).size;
   known.set(dimension, size);
   return size;
 }

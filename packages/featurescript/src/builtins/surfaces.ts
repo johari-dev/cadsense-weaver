@@ -685,14 +685,7 @@ export const SURFACE_BUILTINS = {
       );
     const solids = closed.map((shell) => {
       const solid = new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(shell)).Solid();
-      const props = new oc.GProp_GProps();
-      oc.BRepGProp.VolumeProperties(solid, props, false, false, false);
-      return requireValid(
-        call,
-        oc,
-        props.Mass() < 0 ? solid.Reversed() : solid,
-        "ENCLOSE_CANNOT_CREATE_SOLID",
-      );
+      return requireValid(call, oc, turnedOut(call, oc, solid), "ENCLOSE_CANNOT_CREATE_SOLID");
     });
     if (solids.some((one, i) => solids.slice(i + 1).some((other) => !isApart(oc, one, other))))
       return call.unsupported(

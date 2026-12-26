@@ -594,15 +594,9 @@ export const GEOMETRY_BUILTINS = {
     // A reversed face's outward normal is opposite its surface's; keep x, flip the normal.
     const flip = String(entity.shape.Orientation()) === "TopAbs_REVERSED" ? -1 : 1;
     const [nx, ny, nz] = planeFacing(surface.Plane());
-    // The origin is the face's centroid, integrated as accurately as evArea's (adaptively when
-    // the boundary isn't lines, circles and ellipses). Unverified: Onshape doesn't document it.
-    const centroid = properties(oc, entity.shape, 2, call.unsupported).CentreOfMass();
-    return stdPlane(
-      call,
-      xyz(centroid),
-      [nx * flip, ny * flip, nz * flip],
-      xyz(position.XDirection()),
-    );
+    // The origin is the face's centroid, integrated as accurately as evArea's. Unverified: Onshape doesn't document it.
+    const centroid = properties(oc, entity.shape, 2, call.unsupported).center;
+    return stdPlane(call, centroid, [nx * flip, ny * flip, nz * flip], xyz(position.XDirection()));
   },
 
   setAttribute: ([ctx, value], call) => {

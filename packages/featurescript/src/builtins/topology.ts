@@ -142,7 +142,7 @@ const dimension = (entity: Entity): number =>
 /** Length, area or volume of a shape of `dimension`, or its vertex count for points. */
 function measure(call: BuiltinCall, oc: Oc, shape: Shape, dimension: number): number {
   if (dimension === 0) return subShapes(oc, shape, "VERTEX").length;
-  return properties(oc, shape, dimension, call.unsupported).Mass();
+  return properties(oc, shape, dimension, call.unsupported).size;
 }
 
 const facesOf = (oc: Oc, solid: Shape): Shape => {

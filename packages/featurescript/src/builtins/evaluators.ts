@@ -39,6 +39,7 @@ import {
   minus,
   plus,
   properties,
+  together,
   reversedInFace,
   scaled,
   unit,
@@ -695,29 +696,16 @@ function massProperties(oc: Oc, entities: readonly Entity[], stop: (message: str
     );
     return { dimension: 0, amount: points.length, centroid, inertia };
   }
-  const total = new oc.GProp_GProps();
-  for (const entity of chosen) total.Add(properties(oc, entity.shape, highest, stop), 1);
-  // The bindings can't return gp_Mat, so build the tensor from moments about axes through the
-  // centroid: I(n) = n^T I n gives the diagonal for n = x, y, z and each product from n = (x + y) / sqrt 2.
-  const centroid = xyz(total.CentreOfMass());
-  const about = (direction: Vec3) =>
-    total.MomentOfInertia(
-      new oc.gp_Ax1(new oc.gp_Pnt(...centroid), new oc.gp_Dir(...normalized(direction))),
-    );
-  const axes: Vec3[] = [
-    [1, 0, 0],
-    [0, 1, 0],
-    [0, 0, 1],
-  ];
-  const diagonal = axes.map(about);
-  const inertia = axes.map((a, row) =>
-    axes.map((b, column) =>
-      row === column
-        ? diagonal[row]!
-        : about([a[0] + b[0], a[1] + b[1], a[2] + b[2]]) - (diagonal[row]! + diagonal[column]!) / 2,
-    ),
+  const { size, center, spread } = together(
+    chosen.map((entity) => properties(oc, entity.shape, highest, stop)),
   );
-  return { dimension: highest, amount: total.Mass(), centroid, inertia };
+  const [xx, yy, zz, xy, yz, zx] = spread as [number, number, number, number, number, number];
+  const inertia = [
+    [yy + zz, -xy, -zx],
+    [-xy, zz + xx, -yz],
+    [-zx, -yz, xx + yy],
+  ];
+  return { dimension: highest, amount: size, centroid: center, inertia };
 }
 
 export const EVALUATOR_BUILTINS = {
@@ -862,7 +850,7 @@ export const EVALUATOR_BUILTINS = {
     const input = open(call, ctx, args);
     let total = 0;
     for (const body of all(call, input, "bodies", "BODY")) {
-      total += properties(input.oc, body.shape, 3, call.unsupported).Mass();
+      total += properties(input.oc, body.shape, 3, call.unsupported).size;
     }
     return quantity(call, total, "VOLUME_UNITS");
   },
@@ -870,7 +858,7 @@ export const EVALUATOR_BUILTINS = {
     const input = open(call, ctx, args);
     let total = 0;
     for (const face of all(call, input, "faces", "FACE")) {
-      total += properties(input.oc, face.shape, 2, call.unsupported).Mass();
+      total += properties(input.oc, face.shape, 2, call.unsupported).size;
     }
     return quantity(call, total, "AREA_UNITS");
   },
@@ -878,7 +866,7 @@ export const EVALUATOR_BUILTINS = {
     const input = open(call, ctx, args);
     let total = 0;
     for (const edge of all(call, input, "edges", "EDGE"))
-      total += properties(input.oc, edge.shape, 1, call.unsupported).Mass();
+      total += properties(input.oc, edge.shape, 1, call.unsupported).size;
     return length(call, total);
   },
   evVertexPoint: ([ctx, args], call) => {
