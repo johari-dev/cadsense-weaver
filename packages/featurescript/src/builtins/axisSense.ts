@@ -22,17 +22,45 @@ import { normalized, vector } from "./geometryArgs.ts";
  * - an extruded wall: against the extrude; a cone: the way it widens; both turned round in a cut;
  * - the wall of a hole its profile had, extruded the way the sketch faces: along the extrude.
  */
-export function axisSense(
-  call: BuiltinCall,
-  oc: Oc,
-  model: ModelContext,
-  entity: Entity,
-): Vec3 | null {
+function axisSense(call: BuiltinCall, oc: Oc, model: ModelContext, entity: Entity): Vec3 | null {
   if (model.wasMoved(entity.id)) return null;
   const state = model.geometry;
   if (entity.type === "EDGE") return edgeSense(call, oc, state, model, entity.id);
   if (entity.type !== "FACE") return null;
   return faceSense(call, oc, state, model, entity);
+}
+
+/**
+ * A part's, surface's or sketch region's cylinder, cone or circle, whose axis Onshape's kernel gives a
+ * way. Only a curve by itself is known to run the way it was drawn.
+ */
+function isRoundOnFace(oc: Oc, entity: Entity): boolean {
+  if (entity.bodyType === "WIRE" || entity.frame) return false;
+  if (entity.type === "EDGE")
+    return curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape))) === "Circle";
+  return entity.type === "FACE";
+}
+
+/**
+ * `direction`, along the axis of a line, a round edge or face or a mate connector, the way Onshape
+ * has it: by {@link axisSense} where its rules say, otherwise either way (`ModelContext.isTurned`).
+ */
+export function roundAxis(
+  call: BuiltinCall,
+  oc: Oc,
+  model: ModelContext,
+  entity: Entity,
+  direction: Vec3,
+): Vec3 {
+  const isCurve = entity.type === "EDGE" && entity.bodyType === "WIRE";
+  if (isCurve && !model.knowsWay(entity))
+    return model.isTurned(entity.id) ? negated(direction) : direction;
+  if (!isRoundOnFace(oc, entity) && !entity.sketch?.clockwise) return direction;
+  const sense = axisSense(call, oc, model, entity);
+  // The rules say which of the axis's two ways; off the axis they don't apply after all.
+  const along = sense?.reduce((sum, c, i) => sum + c * direction[i]!, 0) ?? 0;
+  if (sense && Math.abs(Math.abs(along) - 1) < 1e-9) return sense;
+  return model.isTurned(entity.id) ? negated(direction) : direction;
 }
 
 const negated = ([x, y, z]: Vec3): Vec3 => [-x, -y, -z];

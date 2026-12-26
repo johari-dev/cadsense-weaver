@@ -19,6 +19,8 @@ export interface ContextState {
   readonly operations: ReadonlyMap<string, OperationRecord>;
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
+  /** Curves by themselves whose way isn't known, as they were made of a part's edges. */
+  readonly unknownWays: ReadonlySet<string>;
   /** The ids of everything that was moved after it was made. */
   readonly moved: ReadonlySet<string>;
   /** Each solved sketch's plane, and the shapes of what it drew. */
@@ -156,6 +158,7 @@ export class ModelContext {
     modifiedBy: new Map(),
     operations: new Map(),
     patternInstances: [],
+    unknownWays: new Set(),
     moved: new Set(),
     sketches: [],
   };
@@ -181,6 +184,13 @@ export class ModelContext {
   exact = false;
   /** Picks of the replayed feature now running that have found something (see `picked`). */
   private readonly found = new Set<string>();
+  /**
+   * What the running feature asked the way of, though Onshape's isn't known: edges of parts,
+   * surfaces and sketch regions, and round axes. {@link turned} are the ones taken the other way
+   * round this time, to see if the feature comes out the same (see `checkWays`).
+   */
+  readonly waysAsked = new Set<string>();
+  turned: ReadonlySet<string> = new Set();
   /** Id of the most recently started top-level feature. */
   lastActiveId: FsValue = [];
   /** Feature, subfeature and sketch ids by the order they first started, for `valuesSortedById`. */
@@ -199,6 +209,7 @@ export class ModelContext {
     const fork = new ModelContext(this.version, this.oc);
     fork.state = this.state;
     fork.exact = this.exact;
+    fork.turned = this.turned;
     fork.lastActiveId = this.lastActiveId;
     fork.nextToken = this.nextToken;
     fork.instancesRun.push(...this.instancesRun);
@@ -327,6 +338,29 @@ export class ModelContext {
     }
     return false;
   }
+  /** Whether to take something the other way round, whose way Onshape's kernel decides. */
+  isTurned(id: string): boolean {
+    if (this.exact) this.waysAsked.add(id);
+    return this.turned.has(id);
+  }
+  /**
+   * An edge's shape, running the way to take it. Only a curve by itself is known to run the way it
+   * was made; any other goes the way its kernel has it, and OpenCascade's isn't Onshape's.
+   */
+  oriented(edge: Entity): Shape {
+    return !this.knowsWay(edge) && this.isTurned(edge.id) ? edge.shape.Reversed() : edge.shape;
+  }
+  knowsWay({ id, bodyType }: Entity): boolean {
+    return bodyType === "WIRE" && !this.state.unknownWays.has(id);
+  }
+  /** Notes curves this feature made that run either way, going by the edges it took. */
+  noteUnknownWays(ids: readonly string[]) {
+    if (ids.length)
+      this.state = {
+        ...this.state,
+        unknownWays: new Set([...this.state.unknownWays, ...ids]),
+      };
+  }
   /** Leaves the instance `id` and any inside it. */
   leavePatternInstance(id: readonly string[]) {
     const at = this.patternInstances.findIndex((instance) => sameId(instance.id, id));
@@ -344,6 +378,7 @@ export class ModelContext {
   /** Starts another replayed feature, whose picks haven't found anything yet. */
   startPicks() {
     this.found.clear();
+    this.waysAsked.clear();
   }
   /**
    * Whether a replayed feature's pick may be used as it is: it finds something, or it did when this

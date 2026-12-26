@@ -78,7 +78,7 @@ interface Kept {
   readonly context: FsValue;
 }
 
-const forked = (context: FsValue): FsValue => {
+export const forked = (context: FsValue): FsValue => {
   const fork = new FsBuiltin((untag(context) as FsBuiltin<ModelContext>).native.fork());
   return context instanceof FsTagged ? new FsTagged(context.tag, fork) : fork;
 };

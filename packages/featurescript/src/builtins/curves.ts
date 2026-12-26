@@ -205,7 +205,7 @@ function addWires(
   error: string,
 ) {
   const chains = chainsOf(oc, edges) ?? edges.map((edge) => [{ edge, backward: false }]);
-  model.geometry = addBodies(
+  const { state, ids } = addBodies(
     oc,
     model.geometry,
     chains.map((chain) => ({
@@ -213,7 +213,14 @@ function addWires(
       bodyType: "WIRE" as const,
       createdBy: idOf(id),
     })),
-  ).state;
+  );
+  model.geometry = state;
+  // The kernel found these, so it had a say in how they run.
+  model.noteUnknownWays(
+    [...state.entities.values()]
+      .filter(({ type, body }) => type === "EDGE" && ids.includes(body))
+      .map((edge) => edge.id),
+  );
 }
 
 /** The faces a query names, with every face of the bodies it names. */
@@ -652,7 +659,7 @@ export const CURVE_BUILTINS = {
     if (edges.length === 0) return regenError(call, "SPLINE_THROUGH_EDGES_SELECT_EDGES");
     const chains = chainsOf(
       oc,
-      edges.map((e) => e.shape),
+      edges.map((e) => model.oriented(e)),
     );
     if (!chains || chains.length !== 1)
       return regenError(call, "SPLINE_THROUGH_EDGES_SELECTED_EDGES_DONT_FORM_CHAIN");

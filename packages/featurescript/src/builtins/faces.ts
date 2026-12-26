@@ -1,5 +1,5 @@
 import { distance } from "../geometry/Query.ts";
-import { EdgeWalk } from "./edges.ts";
+import { EdgeWalk, isReversed } from "./edges.ts";
 import {
   addBodies,
   chainHistory,
@@ -471,7 +471,7 @@ export const FACE_BUILTINS = {
         oc,
         compoundOf(
           oc,
-          edges.map((edge) => edge.shape),
+          edges.map((edge) => model.oriented(edge)),
         ),
       ),
       "EDGE",
@@ -530,12 +530,8 @@ export const FACE_BUILTINS = {
         const at = array(call, lists[i], "parameters").map((t) => magnitude(call, t, "parameter"));
         if (at.some((t) => t < 0 || t > 1)) return regenError(call, "SPLIT_EDGE_PARAMETER_BOUND");
         // The same parameters the edge evaluators read, from the edge's start as oriented.
-        const walk = new EdgeWalk(
-          oc,
-          edge.shape,
-          String(edge.shape.Orientation()) === "TopAbs_REVERSED",
-          call.unsupported,
-        );
+        const shape = model.oriented(edge);
+        const walk = new EdgeWalk(oc, shape, isReversed(shape), call.unsupported);
         points.set(
           edge,
           at.map((t) => {

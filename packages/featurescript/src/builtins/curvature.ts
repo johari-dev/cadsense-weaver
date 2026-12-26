@@ -54,8 +54,10 @@ function perpendicular(call: BuiltinCall, v: Vec3): Vec3 {
 /** The walk std's edge evaluators use: default orientation, or keeping `face` on the left. */
 function edgeWalk(call: BuiltinCall, input: Input): EdgeWalk {
   const edge = first(call, input, "edge", "EDGE");
-  if (input.definition.getField("face") === undefined)
-    return new EdgeWalk(input.oc, edge.shape, isReversed(edge.shape), call.unsupported);
+  if (input.definition.getField("face") === undefined) {
+    const shape = input.model.oriented(edge);
+    return new EdgeWalk(input.oc, shape, isReversed(shape), call.unsupported);
+  }
   const face = first(call, input, "face", "FACE");
   const inFace = reversedInFace(input.oc, face.shape, edge.shape);
   if (inFace === null) return call.fail("The face isn't adjacent to the edge.");

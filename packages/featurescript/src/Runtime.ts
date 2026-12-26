@@ -6,7 +6,7 @@ import type { Entity, GeometryState } from "./geometry/Model.ts";
 import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
-import { PartStudio } from "./replay/PartStudio.ts";
+import { forked, PartStudio } from "./replay/PartStudio.ts";
 import {
   featureListModule,
   pickText,
@@ -19,6 +19,7 @@ import { Interpreter } from "./runtime/Interpreter.ts";
 import { ModelContext } from "./runtime/ModelContext.ts";
 import { ModuleLoader, STD_PREFIX, type ModuleInstance } from "./runtime/Modules.ts";
 import { formatValue, FsBuiltin, FsMap, untag, type FsValue } from "./runtime/Value.ts";
+import { sameResult, turnings } from "./runtime/ways.ts";
 import { formatDiagnostic, locate } from "./syntax/Diagnostic.ts";
 import { parseExpression } from "./syntax/Parser.ts";
 import { sourceFile } from "./syntax/Source.ts";
@@ -297,14 +298,17 @@ export class FeatureScriptRuntime {
     const noticesStart = this.interpreter.notices.length;
     const id = this.callStd("context.fs", "makeId", [step.id ?? `Feature${index + 1}`]);
     let fault: RunFault | null = null;
-    try {
-      const feature = this.interpreter.topLevelValue(step.module, step.feature);
+    const start = model.exact ? forked(context) : null;
+    const run = (on: FsValue) =>
       this.interpreter.callFunction(
-        feature,
+        this.interpreter.topLevelValue(step.module, step.feature),
         step.id === undefined
-          ? [context, id, step.definition ?? FsMap.empty]
-          : [context, this.callStd("context.fs", "newId")],
+          ? [on, id, step.definition ?? FsMap.empty]
+          : [on, this.callStd("context.fs", "newId")],
       );
+    try {
+      run(context);
+      if (start && model.waysAsked.size) this.checkWays(context, start, id, run);
     } catch (error) {
       if (error instanceof FsFault)
         fault = { reason: error.reason, message: error.message, stack: error.fsStack };
@@ -354,6 +358,46 @@ export class FeatureScriptRuntime {
           stack: notice.stack,
         })),
     };
+  }
+
+  /**
+   * Stops a feature that asked which way something runs that only Onshape's kernel knows, unless it
+   * comes out the same from `start` with any of them taken the other way round.
+   */
+  private checkWays(
+    context: FsValue,
+    start: FsValue,
+    id: FsValue,
+    run: (context: FsValue) => FsValue,
+  ) {
+    const model = modelOf(context);
+    const [consoleEnd, noticesEnd] = [
+      this.interpreter.console.length,
+      this.interpreter.notices.length,
+    ];
+    const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
+    for (const turned of turnings([...model.waysAsked])) {
+      const again = forked(start);
+      const other = modelOf(again);
+      other.turned = turned;
+      let same: ReturnType<typeof sameResult> = null;
+      try {
+        run(again);
+        if (outcome(other) === outcome(model))
+          same = sameResult(model.oc!, modelOf(start), model, other);
+      } catch (error) {
+        if (!(error instanceof FsFault || error instanceof FsThrow)) throw error;
+      }
+      this.interpreter.console.length = consoleEnd;
+      this.interpreter.notices.length = noticesEnd;
+      if (!same)
+        throw new FsFault(
+          "unsupported",
+          "This feature goes along or around an edge of a part. Which way Onshape takes that edge isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.",
+          [],
+        );
+      model.noteUnknownWays(same.turned);
+    }
   }
 
   /**

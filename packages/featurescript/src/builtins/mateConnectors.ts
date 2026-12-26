@@ -3,7 +3,9 @@ import type { Vec3 } from "../geometry/Sketch.ts";
 import { planeFacing, curveKind, subShapes, surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { FsMap, untag, type FsArray } from "../runtime/Value.ts";
+import type { ModelContext } from "../runtime/ModelContext.ts";
 import { array, map } from "./args.ts";
+import { roundAxis } from "./axisSense.ts";
 import {
   cross,
   dot,
@@ -48,7 +50,13 @@ function orthogonal(call: BuiltinCall, x: Vec3, z: Vec3): Vec3 {
  * Where std leaves the X axis open: a planar face's surface X, a circle's or cylinder's X, and
  * std's `perpendicularVector` of an edge's tangent.
  */
-function inferred(call: BuiltinCall, oc: Oc, entity: Entity, type: string): Frame {
+function inferred(
+  call: BuiltinCall,
+  oc: Oc,
+  model: ModelContext,
+  entity: Entity,
+  type: string,
+): Frame {
   const failed = () => regenError(call, "MATECONNECTOR_QUERY_ORIGIN_FAILED");
   if (type === "POINT") {
     if (entity.type === "FACE")
@@ -102,7 +110,8 @@ function inferred(call: BuiltinCall, oc: Oc, entity: Entity, type: string): Fram
   }
   if (type === "MID_POINT") {
     if (entity.type !== "EDGE") return failed();
-    const walk = new EdgeWalk(oc, entity.shape, isReversed(entity.shape), call.unsupported);
+    const shape = model.oriented(entity);
+    const walk = new EdgeWalk(oc, shape, isReversed(shape), call.unsupported);
     const { point, direction } = walk.at(walk.parameter(0.5, true));
     return { origin: point, x: perpendicular(call, direction), z: direction };
   }
@@ -134,16 +143,18 @@ function inferred(call: BuiltinCall, oc: Oc, entity: Entity, type: string): Fram
 }
 
 /** The direction an entity defines for realigning: a line's direction, a plane's normal, an axis. */
-function axisOf(call: BuiltinCall, oc: Oc, entity: Entity | undefined): Vec3 {
+function axisOf(call: BuiltinCall, oc: Oc, model: ModelContext, entity: Entity | undefined): Vec3 {
   const failed = () => regenError(call, "MATECONNECTOR_QUERY_AXIS_FAILED");
   if (entity?.type === "EDGE") {
     const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
     const kind = curveKind(curve);
     if (kind === "Line") {
-      const walk = new EdgeWalk(oc, entity.shape, isReversed(entity.shape));
+      const shape = model.oriented(entity);
+      const walk = new EdgeWalk(oc, shape, isReversed(shape));
       return walk.at(walk.parameter(0, false)).direction;
     }
-    if (kind === "Circle") return xyz(curve.Circle().Axis().Direction());
+    if (kind === "Circle")
+      return roundAxis(call, oc, model, entity, xyz(curve.Circle().Axis().Direction()));
     return failed();
   }
   if (entity?.type === "FACE") {
@@ -153,7 +164,8 @@ function axisOf(call: BuiltinCall, oc: Oc, entity: Entity | undefined): Vec3 {
       const normal = planeFacing(surface.Plane());
       return isReversed(entity.shape) ? scaled(normal, -1) : normal;
     }
-    if (kind === "Cylinder") return xyz(surface.Cylinder().Axis().Direction());
+    if (kind === "Cylinder")
+      return roundAxis(call, oc, model, entity, xyz(surface.Cylinder().Axis().Direction()));
     return failed();
   }
   return failed();
@@ -193,7 +205,7 @@ export const MATE_CONNECTOR_BUILTINS = {
     const inference = untag(field("entityInferenceType"));
     if (typeof inference !== "string")
       return call.fail("entityInferenceType must be an EntityInferenceType.");
-    let { origin, x: secondary, z } = inferred(call, oc, originEntity, inference);
+    let { origin, x: secondary, z } = inferred(call, oc, model, originEntity, inference);
 
     if (untag(field("originType")) === "BETWEEN_ENTITIES") {
       const other = first("originAdditionalQuery");
@@ -213,11 +225,11 @@ export const MATE_CONNECTOR_BUILTINS = {
       secondary = orthogonal(call, secondary, z);
     }
     if (flag("realign")) {
-      z = unit(axisOf(call, oc, first("primaryAxisQuery")));
+      z = unit(axisOf(call, oc, model, first("primaryAxisQuery")));
       const secondaryEntity = first("secondaryAxisQuery");
       secondary = orthogonal(
         call,
-        secondaryEntity ? axisOf(call, oc, secondaryEntity) : secondary,
+        secondaryEntity ? axisOf(call, oc, model, secondaryEntity) : secondary,
         z,
       );
     }

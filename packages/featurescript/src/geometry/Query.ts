@@ -61,6 +61,8 @@ export interface QueryEnv {
    * from others the message would name alike.
    */
   readonly picked?: ((pick: string, found: boolean, key?: string) => void) | undefined;
+  /** An edge's shape, running the way to take it (see `ModelContext.oriented`). */
+  readonly oriented?: (edge: Entity) => Shape;
   /**
    * The replayed pick being evaluated. Every member of a union in it, and everything it names by a
    * feature's id, must find something too.
@@ -1237,7 +1239,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         evaluateQuery(env, map.getField("query")).flatMap((edge) => {
           if (edge.type !== "EDGE") return [];
           const curve = new env.oc.BRepAdaptor_Curve(env.oc.TopoDS.Edge(edge.shape));
-          const first = atStart !== isReversed(edge.shape);
+          const first = atStart !== isReversed(env.oriented?.(edge) ?? edge.shape);
           const end = xyz(curve.EvalD0(first ? curve.FirstParameter() : curve.LastParameter()));
           return all(
             (vertex) =>
