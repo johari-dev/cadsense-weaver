@@ -66,16 +66,16 @@ function step(input: Group, output: Group, unknowns: string[]): Step {
     magnitude: drive.teeth ? drive.teeth.driver / drive.teeth.driven : null,
   };
   if (!input.axis || !output.axis) return { ...ratio, sense: null };
-  const a = input.axis.direction,
-    b = output.axis.direction;
-  const normA = Math.hypot(...a),
-    normB = Math.hypot(...b);
+  const a = input.axis.direction;
+  const b = output.axis.direction;
+  const normA = Math.hypot(...a);
+  const normB = Math.hypot(...b);
   const alignment = a.reduce((sum, v, i) => sum + (v / normA) * (b[i]! / normB), 0);
   if (Math.abs(alignment) < 1 - 1e-9) {
     unknowns.push(`${output.key} needs parallel axes for this transmission model.`);
     return { ...ratio, magnitude: null, sense: null };
   }
-  const same = (drive.kind === "open_belt") === alignment > 0;
+  const same = drive.kind === "open_belt" ? alignment > 0 : alignment < 0;
   return { ...ratio, sense: same ? "positive" : "negative" };
 }
 
@@ -135,8 +135,8 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
   const path = [output];
   while (path[0]!.drive) path.unshift(byKey.get(path[0]!.drive!.from)!);
   const first = path[0]!;
-  const ruledOut: string[] = [],
-    unknowns: string[] = [];
+  const ruledOut: string[] = [];
+  const unknowns: string[] = [];
   const notes = [
     state === "proposed"
       ? "Unconfirmed proposal. Treat every result as hypothetical."

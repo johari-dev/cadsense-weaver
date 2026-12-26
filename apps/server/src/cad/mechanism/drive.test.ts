@@ -623,7 +623,7 @@ it.effect(
       expect(final.unloadedSpeed).toBeCloseTo(3125);
       expect(final.input.mode?.source).toEqual(assumed);
       expect((yield* inspect()).revision).toBe(next.revision);
-      expect((yield* run({ ...fresh, mode: undefined })).unloadedSpeed).toBeNull();
+      expect((yield* run({ ...args, revision: next.revision })).unloadedSpeed).toBeNull();
       expect(
         (yield* call({ ...fresh, goal: { ...goal, unit: "mm/s" } }).pipe(Effect.provide(app)))
           .isError,
@@ -635,7 +635,8 @@ it.effect(
       ).toBe(true);
       const skew = yield* save([bank, { ...shaft, axis: { ...shaft.axis, direction: [0, 0, 1] } }]);
       expect((yield* run({ ...fresh, revision: skew.revision })).unloadedSpeed).toBeNull();
-      const disconnected = yield* save([{ ...shaft, drive: undefined }]);
+      const { drive: _drive, ...freeShaft } = shaft;
+      const disconnected = yield* save([freeShaft]);
       expect((yield* run({ ...fresh, revision: disconnected.revision })).motorRatio).toBeNull();
     }).pipe(Effect.scoped, Effect.provide(base)),
 );
