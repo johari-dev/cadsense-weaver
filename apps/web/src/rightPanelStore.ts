@@ -70,6 +70,8 @@ export interface ThreadRightPanelState {
   surfaces: RightPanelSurface[];
   maximized?: true;
   proactiveSubagentsKey?: string;
+  /** The CAD tab was here once. Closing it counts, so it does not come back by itself. */
+  cadSeen?: true;
 }
 
 export interface ThreadPanelVisibility {
@@ -87,6 +89,8 @@ interface RightPanelStoreState {
   closeRevisionByThreadKey: Record<string, number>;
   getUserActionRevision: (ref: ScopedThreadRef) => number;
   markUserAction: (ref: ScopedThreadRef) => number;
+  /** Opens the CAD tab for what an agent made, unless this thread had it before. */
+  openCadOnce: (ref: ScopedThreadRef, options: { readonly isUserInPanel: boolean }) => void;
   /** Refused if the user chose a panel after expectedUserActionRevision was read. */
   openProactive: (
     ref: ScopedThreadRef,
@@ -228,6 +232,7 @@ const upsertSurface = (
     ? current.surfaces
     : [...current.surfaces, surface],
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
+  ...(surface.kind === "cad" && { cadSeen: true }),
 });
 
 const updateThreadStateMap = (
@@ -241,7 +246,8 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
-    next.proactiveSubagentsKey === undefined
+    next.proactiveSubagentsKey === undefined &&
+    next.cadSeen === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
@@ -532,6 +538,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     ? { proactiveSubagentsKey: validThreadState.proactiveSubagentsKey }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
+                  ...(validThreadState?.cadSeen === true ? { cadSeen: true as const } : {}),
                 },
               ];
             },
@@ -640,6 +647,20 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         return opened;
       },
+      openCadOnce: (ref, { isUserInPanel }) =>
+        set((state) => {
+          const { cadSeen, surfaces, isOpen, activeSurfaceId } = selectThreadRightPanelState(
+            state.byThreadKey,
+            ref,
+          );
+          if (cadSeen || surfaces.some(({ kind }) => kind === "cad")) return state;
+          const active = surfaces.find(({ id }) => id === activeSurfaceId);
+          // In front of a side chat it would unmount what is typed there.
+          const activate = !isOpen || (!isUserInPanel && active?.kind !== "thread");
+          return automaticUpdate(state, scopedThreadKey(ref), (thread) =>
+            upsertSurface(thread, singletonSurface("cad"), activate),
+          );
+        }),
       open: (ref, kind) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {

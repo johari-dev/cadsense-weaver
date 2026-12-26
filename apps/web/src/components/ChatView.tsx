@@ -157,6 +157,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { CAD_ENABLED } from "../cad/enabled";
+import { useShowAgentsPart } from "../cad/useShowAgentsPart";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
@@ -1773,6 +1774,14 @@ export default function ChatView(props: ChatViewProps) {
     runningTurnId: activeRunningTurnId,
     subagentsKey: proactiveSubagents.key,
     activeSubagentsKey: proactiveSubagents.activeKey,
+  });
+  useShowAgentsPart({
+    // In a narrow window the panel would cover the chat.
+    threadRef:
+      CAD_ENABLED && isServerThread && !embedded && !shouldUsePlanSidebarSheet
+        ? activeThreadRef
+        : null,
+    projection: serverProjection,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {
