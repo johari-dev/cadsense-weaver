@@ -797,6 +797,9 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
   });
 
   return {
+    /** Whether the thread has a copy, without opening it, so also while somebody edits it. */
+    has: (threadId: ThreadId) =>
+      fs.exists(pathsOf(threadId).stored).pipe(Effect.orElseSucceed(() => false)),
     open,
     readVersion,
     saveSketchText,
