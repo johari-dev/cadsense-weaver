@@ -28,7 +28,6 @@ import {
   type CadUpdateDraftInput,
   type CadUpdateDraftResult,
   type OnshapeElementId,
-  type OnshapeFeatureStatus,
   type OnshapeMicroversionId,
   type OnshapeUserId,
   type MessageId,
@@ -1143,9 +1142,6 @@ const make = Effect.gen(function* () {
     return { ...described.milestone, canRestore: true } satisfies CadMilestone;
   });
 
-  /** Once all of a part is built, nothing else can be behind an unknown one. */
-  const hasFailed = (status: OnshapeFeatureStatus | undefined) =>
-    status === "ERROR" || status === "UNKNOWN";
   /** Has the shape stay that the draft has now, for when a sync has made this state one to look at only. */
   const noteShape = (threadId: ThreadId, copy: Kept, milestoneId: CadMilestoneId) => {
     const { manifest, revision } = copy;
@@ -1163,12 +1159,16 @@ const make = Effect.gen(function* () {
               describe: (modelId) =>
                 ({
                   draftRevision: revision,
-                  features: copy.workingFeatures.map(({ featureId }) => ({
-                    featureId,
-                    status: hasFailed(manifest.featureStatuses[featureId]) ? "ERROR" : "OK",
-                    message: null,
-                    parameterId: null,
-                  })),
+                  features: copy.workingFeatures.map(({ featureId, suppressed }) => {
+                    const status = manifest.featureStatuses[featureId] ?? "UNKNOWN";
+                    return {
+                      featureId,
+                      // All was built, so nothing else can be behind an unknown one.
+                      status: suppressed ? "OK" : status === "UNKNOWN" ? "ERROR" : status,
+                      message: null,
+                      parameterId: null,
+                    };
+                  }),
                   stop: null,
                   leftOut: [],
                   modelId,
