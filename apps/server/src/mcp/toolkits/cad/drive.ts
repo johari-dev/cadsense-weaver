@@ -28,7 +28,7 @@ const limits = `${STROKE_UNKNOWN} ${POSITION_NOTE} ${GRIP_NOTE}`;
 const ReadDrive = Tool.make("cad_read_drive", {
   ...shared,
   description:
-    "Read this assembly's local drive study and revision. Read again after a context change. Reinspect review.reinspect groups on the current assembly. For a CAD-only request use the open assembly and CAD tools only, without reading or writing project files. Follow local.nextCursor with localCursor to see all local parts. Use cad_read_robot with their IDs for positions.",
+    "Read this assembly's local drive study and revision. Read again after a context change. Reinspect the parts of each drive group in review.reinspect. For a CAD-only request use the open assembly and CAD tools only, without reading or writing project files. Follow local.nextCursor with localCursor to see all local parts. Use cad_read_robot with their IDs for positions.",
   parameters: Schema.Struct({ localCursor: Schema.optionalKey(NonNegativeInt) }),
 })
   .annotate(Tool.Title, "Read the drive study")

@@ -804,7 +804,7 @@ it.effect("reports a drawn gap, warns about a closer box and never infers a stro
     expect(result.gaps).toEqual(saved.gaps);
     expect(result.unknowns.join(" ")).toContain("Usable stroke is unknown");
     expect(result.notes.join(" ")).toMatch(
-      /what they touch requires an explicit assumption about grip and slip/u,
+      /describe their directions\. Any effect on what they touch requires an explicit assumption about grip and slip/u,
     );
     expect(JSON.stringify(result)).not.toMatch(/confirm|1278/iu);
     // Overlapping boxes give no usable distance and never establish contact.
