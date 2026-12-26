@@ -1380,14 +1380,17 @@ it("does not undo the move before one that is refused", async () => {
   await using app = await openRobot(withNew(BRACES));
   await app.click("placed-1");
   const up = slider("Up").element();
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerPlacing(answer.promise);
   await drag(up, { x: 0, y: -60 });
-  await expect.element(button("Undo placing")).toBeEnabled();
+  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(1));
+  // The next one waits for that answer, and the user is quicker than its refusal.
   app.cad.refuseNextPlacing();
   await drag(up, { x: 0, y: -60 });
   await userEvent.keyboard("{Control>}z{/Control}");
-  await expect
-    .element(page.getByText("The new parts changed a moment ago. Look at them and try again."))
-    .toBeVisible();
+  answer.resolve();
+  const refusal = page.getByText("The new parts changed a moment ago. Look at them and try again.");
+  await expect.element(refusal).toBeVisible();
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
   // Now the user has seen it.
   await userEvent.keyboard("{Control>}z{/Control}");
@@ -1409,9 +1412,7 @@ it("keeps the undo key from the thread list in its fields and menus, where it mo
   expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
   await userEvent.keyboard("{Escape}");
   // Somewhere else, it is not the panel's.
-  const chat = document.body.appendChild(document.createElement("textarea"));
-  onTestFinished(() => chat.remove());
-  await page.elementLocator(chat).click();
+  await page.getByTestId("composer-editor").click();
   await userEvent.keyboard("{Control>}z{/Control}");
   expect(isOurs).toEqual([true, true, false]);
   expect(app.cad.placingEdits()).toBe(1);
