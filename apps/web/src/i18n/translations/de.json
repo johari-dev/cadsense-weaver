@@ -4700,12 +4700,13 @@
       }
     ]
   ],
-  "149b33fa80f1ec9b": "Auf dem temporären Branch",
+  "f0d29dafad886cbb": [["name"], " · Nur lokal"],
+  "7e9756c206a36d27": "Nur lokal",
+  "c58dc54e828821d8": "Onshape · Temporärer Zweig",
+  "69ad56722096e4e5": "Onshape Main",
   "2e1718311bb9aea9": "Nicht von Onshape geprüft",
   "0774304ed5b088ed": "Stand der letzten Synchronisierung",
-  "db2f719454c0d022": [["name"], ", auf diesem Computer"],
   "e217dbc4deaaabfe": "Formen",
-  "367a5ea266971759": "Auf diesem Computer",
   "6b44e6302dbc5271": "Von Onshape",
   "09ac823980548f5e": "Wie vor der letzten Synchronisierung",
   "ade87c0b94288d1a": "Verknüpfungen werden nicht geprüft",

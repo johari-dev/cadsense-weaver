@@ -4946,12 +4946,13 @@
       }
     ]
   ],
-  "149b33fa80f1ec9b": "Na tymczasowej gałęzi",
+  "f0d29dafad886cbb": [["name"], " · Tylko lokalnie"],
+  "7e9756c206a36d27": "Tylko lokalnie",
+  "c58dc54e828821d8": "Onshape · Gałąź tymczasowa",
+  "69ad56722096e4e5": "Główna gałąź Onshape",
   "2e1718311bb9aea9": "Niesprawdzone przez Onshape",
   "0774304ed5b088ed": "Stan z ostatniej synchronizacji",
-  "db2f719454c0d022": [["name"], ", na tym komputerze"],
   "e217dbc4deaaabfe": "Kształty",
-  "367a5ea266971759": "Na tym komputerze",
   "6b44e6302dbc5271": "Z Onshape",
   "09ac823980548f5e": "Jak przed ostatnią synchronizacją",
   "ade87c0b94288d1a": "Wiązania nie są sprawdzane",

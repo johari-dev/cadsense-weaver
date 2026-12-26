@@ -4658,12 +4658,13 @@
       }
     ]
   ],
-  "149b33fa80f1ec9b": "En la rama temporal",
+  "f0d29dafad886cbb": [["name"], " · Solo local"],
+  "7e9756c206a36d27": "Solo local",
+  "c58dc54e828821d8": "Onshape · Rama temporal",
+  "69ad56722096e4e5": "Principal de Onshape",
   "2e1718311bb9aea9": "Sin comprobar por Onshape",
   "0774304ed5b088ed": "Según la última sincronización",
-  "db2f719454c0d022": [["name"], ", en este equipo"],
   "e217dbc4deaaabfe": "Formas",
-  "367a5ea266971759": "En este equipo",
   "6b44e6302dbc5271": "De Onshape",
   "09ac823980548f5e": "Como antes de la última sincronización",
   "ade87c0b94288d1a": "Las relaciones de posición no se comprueban",

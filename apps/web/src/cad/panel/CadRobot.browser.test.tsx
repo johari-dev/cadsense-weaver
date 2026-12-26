@@ -726,7 +726,9 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await act(() => app.cad.set({ draft: partOf("4", 301, []) }));
   await expect.element(button("Back to Practice robot")).toBeVisible();
   // Both arm plates and the bumper come from there.
-  await expect.element(page.getByText("3 pieces in it")).toBeVisible();
+  const pieces = page.getByRole("img", { name: "3 pieces in it" });
+  await expect.element(pieces).toBeVisible();
+  await expect.element(pieces).toHaveTextContent("3");
   await expect.element(list).not.toBeInTheDocument();
   await shot("robot-part-opened");
   await button("Back to Practice robot").click();

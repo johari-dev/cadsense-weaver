@@ -16,7 +16,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, PlusIcon } from "lucide-react";
+import { ChevronDownIcon, FileDiffIcon, PlusIcon } from "lucide-react";
 import {
   type ReactNode,
   useEffect,
@@ -41,7 +41,7 @@ import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
-import { CadModelArea, CadToolRail } from "../CadToolRail";
+import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
 import { CadChangeList, type RenamePart } from "./CadChangeList";
@@ -513,15 +513,20 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         data-cad-in-use={(wanted._tag === opening._tag ? undefined : "picked") satisfies InUse}
         className="flex h-full flex-col"
       >
-        {assembly === null ? null : (
-          <CadRobotBar
-            threadRef={threadRef}
-            name={assembly.name}
-            copy={copy}
-            onBack={() => choose("robot")}
-          />
-        )}
-        <CadModelArea>{model}</CadModelArea>
+        <CadModelArea
+          back={
+            assembly === null ? null : (
+              <CadRobotBar
+                threadRef={threadRef}
+                name={assembly.name}
+                copy={copy}
+                onBack={() => choose("robot")}
+              />
+            )
+          }
+        >
+          {model}
+        </CadModelArea>
         {row}
         {copy.onshape !== null && !link.isAsking && !(leavesCopies && !isSent) ? null : (
           <CadFirstSend
@@ -811,7 +816,11 @@ function OpenedPartStudio(props: {
     (onScreen.source.base?.elementId !== copy?.onshape?.source.elementId ||
       onScreen.source.base?.microversionId !== copy?.onshape?.source.microversionId);
   // One from this computer is always named: without changes there is no row, and it can still be held.
-  const isNamed = props.hasRow || !isCurrent || onScreen?.source._tag === "local";
+  const isNamed =
+    props.hasRow ||
+    !isCurrent ||
+    onScreen?.source._tag === "local" ||
+    (onScreen?.source._tag === "synced" && copy?.onshape != null && copy.operationCount === 0);
   const labelled = isNamed && !isOlderSync ? onScreen : null;
   const from = copy?.onshape?.source;
   // A copied document keeps its elements' ids.
@@ -931,14 +940,6 @@ function OpenedPartStudio(props: {
           <T>The model does not show your changes yet.</T>
         </p>
       ) : null}
-      {copy && labelled !== null ? (
-        <CadShapeLabel
-          shown={labelled.source}
-          copy={copy}
-          result={labelled.localResult}
-          milestone={labelled.milestone}
-        />
-      ) : null}
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
       ) : null}
@@ -1054,6 +1055,16 @@ function OpenedPartStudio(props: {
       {viewer !== null && draft !== null && toolbar && measuring ? (
         <CadMeasure viewer={viewer} unit={lengthUnit(draft.workingFeatures)} />
       ) : null}
+      <InModelHeader at="source">
+        {copy && labelled !== null ? (
+          <CadShapeLabel
+            shown={labelled.source}
+            copy={copy}
+            result={labelled.localResult}
+            milestone={labelled.milestone}
+          />
+        ) : null}
+      </InModelHeader>
       <BatchAnnouncement batch={batch} />
       {asked === null ? null : (
         <CadSyncQuestion
@@ -1073,6 +1084,7 @@ function OpenedPartStudio(props: {
           // or still there, this keeps what the user has open or types in it.
           <div className={cn("contents", (props.isFlipped || onScreen?.milestone) && "invisible")}>
             <DraftControls
+              hidden={props.isFlipped || !!onScreen?.milestone}
               draft={draft}
               syncing={syncing}
               syncedAt={props.syncedAt}
@@ -1138,6 +1150,7 @@ function OpenedPartStudio(props: {
 
 /** The draft's changes and the ways to send them or read Onshape again. */
 function DraftControls(props: {
+  readonly hidden: boolean;
   readonly draft: Parameters<typeof CadSyncButton>[0]["draft"];
   readonly syncing: boolean;
   /**
@@ -1165,6 +1178,7 @@ function DraftControls(props: {
   const sync = !canSend ? null : (
     <CadSyncButton
       draft={draft}
+      compact={count === 0}
       syncing={syncing}
       actions={actions}
       syncedAt={syncedAt}
@@ -1172,30 +1186,41 @@ function DraftControls(props: {
       onAsk={props.onAskBeforeSync}
     />
   );
-  if (count === 0) return sync;
-  return (
-    <>
-      <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-1 p-0.5")}>
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-expanded={open}
-          aria-controls={open ? listId : undefined}
-          onClick={() => setOpen(!open)}
-        >
-          {gt`${plural(
-            { count },
-            { one: part`${{ count }} change`, other: part`${{ count }} changes` },
-          )}`}
-          <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
-        </Button>
-        {!canSend || !props.canApply ? null : (
-          <CadSendButton
-            disabled={syncing || unreadableEdits || actions.pending !== null}
-            onClick={() => void actions.apply(draft.revision)}
-          />
+  const controls = (
+    <InModelHeader at="end">
+      <div className={cn("flex items-center gap-1", props.hidden && "invisible")}>
+        {count === 0 ? (
+          sync
+        ) : (
+          <>
+            <HeaderButton
+              icon={FileDiffIcon}
+              label={gt`${plural(
+                { count },
+                { one: part`${{ count }} change`, other: part`${{ count }} changes` },
+              )}`}
+              expanded={open}
+              controls={open ? listId : undefined}
+              onClick={() => setOpen(!open)}
+            >
+              <span>{count}</span>
+              <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
+            </HeaderButton>
+            {!canSend || !props.canApply ? null : (
+              <CadSendButton
+                disabled={syncing || unreadableEdits || actions.pending !== null}
+                onClick={() => void actions.apply(draft.revision)}
+              />
+            )}
+          </>
         )}
       </div>
+    </InModelHeader>
+  );
+  if (count === 0) return controls;
+  return (
+    <>
+      {controls}
       {newOnRobot === 0 ? null : (
         <p className={CAD_NOTE_CLASS}>
           <T>

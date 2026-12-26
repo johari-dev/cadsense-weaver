@@ -677,7 +677,9 @@ it.each([
       });
       // The announcement for screen readers repeats the card's title, so look in the card itself.
       const place = card && phase === "live" ? panel.getByRole("region") : panel;
-      if (says !== null) {
+      if (says === "3 changes") {
+        await expect.element(panel.getByRole("button", { name: says })).toHaveTextContent("3");
+      } else if (says !== null) {
         await expect.element(place.getByText(says, { exact: false }).first()).toBeVisible();
       }
       if (next !== undefined) {

@@ -4,6 +4,7 @@ import { RefreshCwIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { HeaderButton } from "../CadToolRail";
 import { changeCount } from "./cadChanges";
 import { CadConfirm } from "./CadConfirm";
 import { type CadActions, wouldDropWork } from "./useCadActions";
@@ -32,6 +33,7 @@ export interface SyncQuestion {
 /** Reads the Part Studio from Onshape again. Asks first when that would lose changes. */
 export function CadSyncButton(props: {
   readonly draft: CadDraft;
+  readonly compact?: boolean;
   readonly syncing: boolean;
   readonly actions: CadActions;
   /** When it was last synced, null where that does not matter. */
@@ -62,12 +64,23 @@ export function CadSyncButton(props: {
     if (wouldDropWork(await actions.sync())) ask(true);
   };
 
+  const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
+  if (props.compact && !props.syncing) {
+    return (
+      <HeaderButton
+        icon={RefreshCwIcon}
+        label={label}
+        onClick={() => void onClick()}
+        disabled={actions.pending !== null}
+      />
+    );
+  }
   return (
     <Button
       size="xs"
       variant="ghost-muted"
       disabled={props.syncing || actions.pending !== null}
-      aria-label={time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`}
+      aria-label={label}
       onClick={() => void onClick()}
     >
       <RefreshCwIcon aria-hidden />

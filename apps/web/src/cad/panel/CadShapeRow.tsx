@@ -50,7 +50,6 @@ import {
   useMilestoneName,
 } from "./CadMilestones";
 import { cadPanelSlots, type CadPictureSlotProps } from "./slots";
-import { CAD_SURFACE_CLASS } from "./surface";
 
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 
@@ -616,7 +615,14 @@ export function CadShapeLabel(props: {
   const gt = useGT();
   const isDraft = shown._tag === "local";
   const isLocal = isDraft || shown._tag === "milestone";
-  const Icon = milestone !== null ? FlagIcon : isLocal ? LaptopIcon : CloudIcon;
+  const Icon =
+    milestone !== null
+      ? FlagIcon
+      : isLocal
+        ? LaptopIcon
+        : shown._tag === "batch"
+          ? GitBranchIcon
+          : CloudIcon;
   const count = isLocal && result !== null ? missingFeatures(result).length : 0;
   const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
   const leavesOut = [
@@ -632,33 +638,37 @@ export function CadShapeLabel(props: {
           },
         )}`,
   ].filter((each) => each !== null);
-  const place =
-    shown._tag === "batch"
-      ? gt`On the temporary branch`
+  const source =
+    milestone !== null
+      ? gt`${{ name: milestoneName(milestone) }} · Local only`
       : isLocal
-        ? gt`Not checked by Onshape`
-        : gt`As last synced`;
+        ? gt`Local only`
+        : shown._tag === "batch"
+          ? gt`Onshape · Temporary branch`
+          : gt`Onshape Main`;
+  const detail = isLocal
+    ? gt`Not checked by Onshape`
+    : shown._tag === "synced"
+      ? gt`As last synced`
+      : null;
   return (
     <p
       role="status"
-      className={cn(
-        CAD_SURFACE_CLASS,
-        "flex max-w-full flex-wrap items-center justify-center gap-x-1.5 px-2.5 py-1.5",
-        isLocal && "border-dashed",
-      )}
+      className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4.5"
     >
-      <Icon aria-hidden className="size-3.5" />
-      <span className="font-medium wrap-anywhere">
-        {milestone !== null ? (
-          gt`${{ name: milestoneName(milestone) }}, on this computer`
-        ) : isLocal ? (
-          <T>On this computer</T>
-        ) : (
-          <T>From Onshape</T>
-        )}
-      </span>
+      <SharedTooltipTrigger
+        label={source}
+        render={
+          <span className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground">
+            <Icon aria-hidden className="size-3.5 shrink-0" />
+            <span className="wrap-anywhere">{source}</span>
+          </span>
+        }
+      />
       {leavesOut.length === 0 ? (
-        <span className="text-muted-foreground">{place}</span>
+        detail === null ? null : (
+          <span className="text-muted-foreground">{detail}</span>
+        )
       ) : (
         leavesOut.map((each) => (
           <span key={each} className="text-warning-foreground">

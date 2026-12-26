@@ -53,7 +53,7 @@ import {
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
-import { CadToolRail, ToolDivider } from "../CadToolRail";
+import { CadToolRail, HeaderButton, InModelHeader, ToolDivider } from "../CadToolRail";
 import { CadCircle } from "./CadCircle";
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
@@ -934,21 +934,21 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           versions={versions}
         />
       ) : (
-        <Button
-          className="pointer-events-auto absolute top-2.5 left-2.5 -ml-(--cad-rail)"
-          onClick={() => setCardOpen(true)}
-          size="compact"
-          variant="ghost-muted"
-        >
-          <ListTreeIcon />
-          {gt`${plural(
-            { count: featureCount },
-            {
-              one: part`${{ count: featureCount }} feature`,
-              other: part`${{ count: featureCount }} features`,
-            },
-          )}`}
-        </Button>
+        <InModelHeader at="start">
+          <HeaderButton
+            icon={ListTreeIcon}
+            label={gt`${plural(
+              { count: featureCount },
+              {
+                one: part`${{ count: featureCount }} feature`,
+                other: part`${{ count: featureCount }} features`,
+              },
+            )}`}
+            onClick={() => setCardOpen(true)}
+          >
+            <span>{featureCount}</span>
+          </HeaderButton>
+        </InModelHeader>
       )}
 
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-1.5">

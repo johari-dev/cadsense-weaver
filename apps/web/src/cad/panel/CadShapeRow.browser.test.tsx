@@ -221,7 +221,9 @@ const row = page.getByRole("group", { name: "Shapes" });
 const main = row.getByRole("button", { name: "Main, from Onshape" });
 const now = row.getByRole("button", { name: /^Now, from this computer/ });
 const branch = row.getByRole("button", { name: "Branch, from Onshape" });
-const label = page.getByRole("status").filter({ hasText: /^(On this computer|From Onshape)/ });
+const label = page
+  .getByRole("status")
+  .filter({ hasText: /^(Local only|Onshape Main|Onshape · Temporary branch)/ });
 /** The preview is mounted only in the tooltip of the version under the pointer. */
 const previewOf = async (version: typeof main) => {
   await version.hover();
@@ -280,7 +282,18 @@ it.each([
 
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
-    await expect.element(label).toHaveTextContent("On this computerNot checked by Onshape");
+    await expect.element(label).toHaveTextContent("Local onlyNot checked by Onshape");
+    const features = button("5 features");
+    const changes = button("3 changes");
+    await expect.element(features).toHaveTextContent("5");
+    await expect.element(changes).toHaveTextContent("3");
+    for (const control of [features, label, changes, button("Send to Onshape")]) {
+      await expect.element(control).toBeInViewport({ ratio: 1 });
+      expect(control.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        app.panel.element().querySelector("canvas:not([aria-hidden])")!.getBoundingClientRect()
+          .top + 1,
+      );
+    }
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
     await expect.element(row).toMatchTextContent(/Not sent/);
     expect(row.element().querySelector("canvas")).toBeNull();
@@ -298,7 +311,7 @@ it.each([
 
     await act(() => app.cad.set({ batch: ready }));
     await expect.poll(app.model, SLOW).toBe("batch");
-    await expect.element(label).toHaveTextContent("From OnshapeOn the temporary branch");
+    await expect.element(label).toHaveTextContent("Onshape · Temporary branch");
     // Onshape built all of it, so what this computer cannot show is no news here.
     await expect.element(page.getByText(/^This computer cannot build/)).not.toBeInTheDocument();
     await expectPicture(main, "synced");
@@ -310,7 +323,7 @@ it.each([
 
     await main.click();
     await expect.poll(app.model, SLOW).toBe("synced");
-    await expect.element(label).toHaveTextContent("From OnshapeWithout your changes");
+    await expect.element(label).toHaveTextContent("Onshape MainWithout your changes");
     await now.click();
     await expect.poll(app.model, SLOW).toBe("local");
     expect(app.panel.element().scrollWidth).toBeLessThanOrEqual(app.panel.element().clientWidth);
@@ -342,21 +355,21 @@ const NEWS: ReadonlyArray<{
     name: "building",
     result: null,
     says: "Building the shape with your changes",
-    labelled: "From OnshapeWithout your changes",
+    labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
   {
     name: "older",
     result: rebuiltHere(2),
     says: "Not sent",
-    labelled: "On this computerWithout your latest changes",
+    labelled: "Local onlyWithout your latest changes",
     hasNow: true,
   },
   {
     name: "older-and-stopped",
     result: rebuiltHere(2, "bolts"),
     says: "3 features cannot be shown here",
-    labelled: "On this computerWithout your latest changes3 features not shown",
+    labelled: "Local onlyWithout your latest changes3 features not shown",
     hasNow: true,
   },
   {
@@ -367,28 +380,28 @@ const NEWS: ReadonlyArray<{
       ),
     }),
     says: "Not sent",
-    labelled: "On this computer1 feature not shown",
+    labelled: "Local only1 feature not shown",
     hasNow: true,
   },
   {
     name: "older-without-shape",
     result: rebuiltHere(2, null, { modelId: null }),
     says: "Building the shape with your changes",
-    labelled: "From OnshapeWithout your changes",
+    labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
   {
     name: "nothing-solid",
     result: rebuiltHere(3, null, { modelId: null }),
     says: "Your draft has no solid part, so there is no shape with your changes.",
-    labelled: "From OnshapeWithout your changes",
+    labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
   {
     name: "not-trusted",
     result: untrusted(3),
     says: "This part does not come out here as Onshape has it. So you see the part as it is in Onshape, without your changes. Onshape may still build what is missing here.",
-    labelled: "From OnshapeWithout your changes",
+    labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
 ];
@@ -496,7 +509,7 @@ it("has no place for main while Onshape has never seen the part", async () => {
   await act(() => app.cad.set({ batch: null }));
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
   await expect.element(now).toHaveAttribute("tabindex", "0");
-  await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
+  await expect.element(label, SLOW).toMatchTextContent(/^Local only/);
   await expect.element(row.getByText("Not sent", { exact: true })).toBeVisible();
   await expect.element(button("Send to Onshape")).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-new-part.png" });
@@ -583,7 +596,7 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
       ...rebuilt(untrusted(6)),
     }),
   );
-  await expect.element(label).toMatchTextContent(/^On this computer/);
+  await expect.element(label).toMatchTextContent(/^Local only/);
   await expect.element(app.panel).toMatchTextContent(/This part does not come out here/);
   await expect.element(app.panel).not.toMatchTextContent(/So you see|So there is no shape/);
   await expect.element(measured).toBeInTheDocument();
@@ -620,7 +633,7 @@ it("does not say that there is no shape while the user measures on one", async (
   await expect.element(measured, SLOW).toBeInTheDocument();
   await act(() => app.cad.set({ draft: started(4), ...rebuilt(untrusted(4)) }));
   await expect.element(app.panel).toMatchTextContent(/This part does not come out here/);
-  await expect.element(label).toMatchTextContent(/^On this computer/);
+  await expect.element(label).toMatchTextContent(/^Local only/);
   await expect.element(measured).toBeInTheDocument();
   await expect.element(app.panel).not.toMatchTextContent(/So there is no shape/);
 });
@@ -717,7 +730,7 @@ it.each([
     await expect.element(comparison).toMatchTextContent(/Building its shape\. Until then/);
     await expect.element(gears).toHaveAttribute("aria-expanded", "true");
     await expect.element(gears).toHaveAttribute("aria-pressed", "false");
-    await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
+    await expect.element(label, SLOW).toMatchTextContent(/^Local only/);
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
     await expectPicture(now, "local");
     await closePreview(now);
@@ -986,13 +999,13 @@ it.each([
     // It can take minutes. Until then the draft stays on screen and is called that.
     await expect.element(comparison).toMatchTextContent(/Building its shape/);
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
-    await expect.element(label).toMatchTextContent(/^On this computer/);
+    await expect.element(label).toMatchTextContent(/^Local only/);
 
     await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2, "bolts") } }));
     await expect.poll(app.model, SLOW).toBe("milestone");
     await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
-    const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
-    await expect.element(shown).toHaveTextContent("Gears, on this computer3 features not shown");
+    const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
+    await expect.element(shown).toHaveTextContent("Gears · Local only3 features not shown");
     await expect.element(comparison).toMatchTextContent(/cannot build a tapped hole yet/);
     await expect.element(gears).toHaveAttribute("aria-pressed", "true");
     await expect.element(now).toHaveAttribute("aria-pressed", "false");
@@ -1075,7 +1088,7 @@ it.each([
       });
     await pointer("pointerdown");
     await expect.poll(app.model, SLOW).toBe("local");
-    await expect.element(label).toMatchTextContent(/^On this computer/);
+    await expect.element(label).toMatchTextContent(/^Local only/);
     await expect.element(hold).toMatchTextContent(/^Hold to see now/);
     await expect.element(hold).toHaveAttribute("aria-pressed", "true");
     // In the row, the choice stays what it was.
@@ -1097,7 +1110,7 @@ it.each([
     await press("b");
     await expect.poll(app.model, SLOW).toBe("milestone");
     await expect
-      .element(page.getByRole("status").filter({ hasText: /^Gears, on this computer/ }))
+      .element(page.getByRole("status").filter({ hasText: /^Gears · Local only/ }))
       .toBeVisible();
     await expect.element(gears).toHaveAttribute("aria-pressed", "false");
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
@@ -1538,7 +1551,7 @@ it("P1 asks for an open milestone again after a sync at the same version", async
     milestoneShapes: { "milestone-2": shapeOf(2, "bolts") },
     ...rebuilt(rebuiltHere(30)),
   });
-  const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+  const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
   await gears.click();
   await expect.element(shown, SLOW).toMatchTextContent(/3 features not shown/);
   // The sync brought what was missing, and nothing else tells of it.
@@ -1549,9 +1562,7 @@ it("P1 asks for an open milestone again after a sync at the same version", async
       milestoneShapes: { "milestone-2": shapeOf(2) },
     }),
   );
-  await expect
-    .element(shown, SLOW)
-    .toHaveTextContent("Gears, on this computerNot checked by Onshape");
+  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
   await expect.poll(app.model, SLOW).toBe("milestone");
   expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-2"]);
 
@@ -1581,7 +1592,7 @@ it("P2 P3 says what is on screen for as long as it is, and not what comes next",
   expect(app.model()).toBe("local");
   await expect
     .element(label)
-    .toHaveTextContent("On this computerWithout your latest changes3 features not shown");
+    .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
   await expect
     .element(page.getByText(/you see the part as it is in Onshape/))
     .not.toBeInTheDocument();
@@ -1589,7 +1600,7 @@ it("P2 P3 says what is on screen for as long as it is, and not what comes next",
 
   answer();
   await expect.poll(app.model, SLOW).toBe("synced");
-  await expect.element(label).toHaveTextContent("From OnshapeWithout your changes");
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your changes");
   await expect.element(page.getByText(/you see the part as it is in Onshape/)).toBeVisible();
 });
 
@@ -1614,7 +1625,7 @@ it("keeps the shape and the request about it when the last change is taken back"
   await expect.element(request).toHaveValue("Too bulky");
   expect(app.model()).toBe("local");
   // It shows what the draft no longer has.
-  await expect.element(label).toHaveTextContent("On this computerWithout your latest changes");
+  await expect.element(label).toHaveTextContent("Local onlyWithout your latest changes");
   // A sync that keeps the history drops this computer's result until the next one is there.
   const synced = { ...draftOf([], 62), revision: 65 };
   await act(() => app.cad.set({ draft: synced, ...rebuilt(null, 65) }));
@@ -1694,7 +1705,7 @@ it("P6 offers to send nothing while a milestone is still on screen", async () =>
     milestoneShapes: { "milestone-2": shapeOf(2) },
     ...rebuilt(rebuiltHere(30)),
   });
-  const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+  const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
   // Only the live model stays while the next one loads. A kept picture goes at once.
@@ -1724,7 +1735,7 @@ it("P8 P12 names a milestone for as long as it is on screen, whatever comes mean
     milestoneShapes: { "milestone-2": shapeOf(2) },
     ...rebuilt(rebuiltHere(30)),
   });
-  const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+  const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
   await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
@@ -1784,7 +1795,7 @@ it("P11 does not call an older shape as last synced, whatever is chosen next", a
   });
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
-  await expect.element(label).toHaveTextContent("From OnshapeAs last synced");
+  await expect.element(label).toHaveTextContent("Onshape MainAs last synced");
   let answer = () => {};
   app.waiting.of = ["synced", "milestone"];
   app.waiting.for = new Promise((resolve) => (answer = resolve));
@@ -1805,19 +1816,17 @@ it("never puts a milestone's shape beside what is known of another rebuild of it
     milestoneShapes: { "milestone-2": shapeOf(2) },
     ...rebuilt(rebuiltHere(30)),
   });
-  const shown = page.getByRole("status").filter({ hasText: /^Gears, on this computer/ });
+  const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
-  await expect.element(shown).toHaveTextContent("Gears, on this computerNot checked by Onshape");
+  await expect.element(shown).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   // Another window has it built again, and this time that ends early.
   app.replaced.add(shapeOf(2).modelId!);
   await act(() => app.cad.set({ milestoneShapes: { "milestone-2": shapeOf(2, "bolts") } }));
   await gears.click();
-  await expect
-    .element(shown, SLOW)
-    .toHaveTextContent("Gears, on this computer3 features not shown");
+  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local only3 features not shown");
   await expect.poll(app.model, SLOW).toBe("milestone");
   expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-2"]);
 });
