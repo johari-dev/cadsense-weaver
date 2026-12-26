@@ -16,15 +16,27 @@ import {
   ChevronDownIcon,
   CloudIcon,
   FlagIcon,
+  GitBranchIcon,
   LaptopIcon,
   type LucideIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
@@ -37,7 +49,7 @@ import {
   SaveMilestone,
   useMilestoneName,
 } from "./CadMilestones";
-import { cadPanelSlots } from "./slots";
+import { cadPanelSlots, type CadPictureSlotProps } from "./slots";
 import { CAD_SURFACE_CLASS } from "./surface";
 
 type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
@@ -50,16 +62,7 @@ const NAMES_SHOWN = 3;
 const MilestoneIds = Schema.Array(Schema.String);
 const NO_IDS: ReadonlyArray<string> = [];
 
-const TILE_CLASS =
-  "group relative flex cursor-pointer flex-col items-center gap-1 rounded-md text-muted-foreground outline-none hover:text-foreground disabled:pointer-events-none aria-pressed:font-medium aria-pressed:text-foreground aria-expanded:font-medium aria-expanded:text-foreground";
-const PICTURE_CLASS =
-  "flex h-11 w-15 items-center justify-center overflow-hidden rounded-md border bg-background group-disabled:border-dashed group-focus-visible:ring-2 group-focus-visible:ring-ring group-focus-visible:ring-inset group-aria-pressed:border-info group-aria-pressed:ring-1 group-aria-pressed:ring-info group-aria-pressed:ring-inset group-aria-expanded:border-muted-foreground";
-
-/**
- * Everything the draft has been, as small pictures under the model: main, the milestones, now and the
- * temporary branch. Pressing one shows its shape. A milestone also opens what changed since, and its
- * shape follows once this computer has rebuilt it.
- */
+/** One timeline for main, saved milestones, the local draft and the temporary branch. */
 export function CadShapeRow(props: {
   readonly threadRef: ScopedThreadRef;
   readonly copy: LocalCopy;
@@ -83,16 +86,16 @@ export function CadShapeRow(props: {
   const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useLocalStorage(FOLDED_KEY, false, Schema.Boolean);
-  /** Milestones whose picture lacks something. Kept in this browser, like the pictures. */
+  /** Milestones whose saved previews leave features out. */
   const [incompleteIds, setIncompleteIds] = useLocalStorage(
     `t3code:cad-incomplete-milestones:${scopedThreadKey(props.threadRef)}`,
     NO_IDS,
     MilestoneIds,
   );
-  /** The chat asked for it, so it is there although the pictures are folded away. */
+  /** The chat asked for it, so it is there although the timeline is folded away. */
   const latestId = useLookBack(props.threadRef, (now) => now.latestId);
   const isAsked = lookingAt !== null && lookingAt.milestone.milestoneId === latestId;
-  /** The form that saves one is open under the pictures. */
+  /** The form that saves one is open under the timeline. */
   const [isSaving, setSaving] = useState(false);
   const canSave =
     copy.operationCount > 0 &&
@@ -119,19 +122,49 @@ export function CadShapeRow(props: {
   useEffect(() => {
     if (openedId !== undefined && answered !== null) remember(openedId, answered.stop !== null);
   }, [openedId, answered]);
-  const showNewest = useEffectEvent(() => {
-    // Not while the user looks at an older one.
-    if (!isOpen) strip.current?.scrollTo({ left: strip.current.scrollWidth });
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the newest pictures are at the end, and the row is there again after unfolding or longer after a new milestone
-  useEffect(() => {
-    showNewest();
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- both change how long the row is
-  }, [folded, milestones.length]);
+  // The requested milestone can take minutes. The pressed button still names the shape on screen.
+  const requestedId =
+    lookingAt?.isWanted && milestones.some((one) => one.milestoneId === openedId)
+      ? openedId
+      : undefined;
+  const target = requestedId === undefined ? shown : "milestone";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the selection in view as the strip changes size, unless the user has scrolled away
+  useLayoutEffect(() => {
+    const viewport = strip.current;
+    const track = viewport?.firstElementChild;
+    if (!viewport || !track) return;
+    const selected =
+      (requestedId && track.querySelector<HTMLElement>("[aria-expanded=true]")) ||
+      track.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (!selected) return;
+    // Remember the previous range of scroll positions where this button fit. That distinguishes
+    // scrolling away from the button being pushed out of view by a resize, even on consecutive frames.
+    let min = -Infinity;
+    let max = Infinity;
+    const reveal = () => {
+      const left = viewport.scrollLeft;
+      const wasVisible = left >= min && left <= max;
+      const bounds = viewport.getBoundingClientRect();
+      const item = selected.getBoundingClientRect();
+      min = left + item.right - bounds.right;
+      max = left + item.left - bounds.left;
+      // Keep the strip's two pixels of padding. Scroll positions can snap to fractional CSS pixels.
+      if (wasVisible) viewport.scrollLeft = Math.max(min + 2, Math.min(left, max - 2));
+    };
+    reveal();
+    return observeResize([viewport, track], reveal);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- unfolding or changing the selection may not change the size
+  }, [folded, target, requestedId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a form or comparison goes away with the button that closed it, which drops the browser's focus to the page
   useEffect(() => {
     if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
-      strip.current?.querySelector<HTMLElement>("[tabindex='0']")?.focus();
+      const next = strip.current?.querySelector<HTMLElement>("[tabindex='0']");
+      // Its keyboard tooltip opens synchronously, after React has committed the new row.
+      if (next)
+        queueMicrotask(() => {
+          const focused = next.ownerDocument.activeElement;
+          if (focused?.contains(next)) next.focus();
+        });
     }
   });
 
@@ -149,35 +182,35 @@ export function CadShapeRow(props: {
       : shapes.some(({ _tag }) => _tag === shown);
   const tabStop = isOffered ? shown : shapes[0]?._tag;
 
-  const tile = (shape: CadShape, name: string, label: string, badge?: ReactNode) => {
+  const version = (
+    shape: "synced" | "local" | "batch",
+    name: string,
+    label: string,
+    badge?: ReactNode,
+  ) => {
     const source = shapes.find(({ _tag }) => _tag === shape);
-    const isShown = shape === shown;
     return (
-      <button
-        type="button"
+      <Version
+        name={name}
+        icon={shape === "local" ? LaptopIcon : shape === "synced" ? CloudIcon : GitBranchIcon}
         aria-label={label}
-        aria-pressed={isShown}
+        aria-pressed={shape === shown}
         // One stop for the Tab key, because there can be a hundred milestones. Arrows do the rest.
         tabIndex={shape === tabStop ? 0 : -1}
         disabled={source === undefined}
         onClick={() => props.onShow(shape)}
-        className={TILE_CLASS}
+        picture={
+          source && {
+            threadRef: props.threadRef,
+            source,
+            revision: modelRevision(source, copy, batch),
+          }
+        }
+        behind={shape === "local" && isBehind}
+        detail={shape === "batch" && isReady && !isAnother ? gt`Ready to merge` : undefined}
       >
-        <span
-          data-behind={shape === "local" && isBehind ? "" : undefined}
-          className={cn(PICTURE_CLASS, "data-behind:*:opacity-35")}
-        >
-          {source === undefined ? null : (
-            <cadPanelSlots.Picture
-              threadRef={props.threadRef}
-              source={source}
-              revision={modelRevision(source, copy, batch)}
-            />
-          )}
-        </span>
-        {name}
         {badge}
-      </button>
+      </Version>
     );
   };
   const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
@@ -200,17 +233,15 @@ export function CadShapeRow(props: {
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
         {folded ? null : (
-          <div
+          <TooltipScrollDismissArea
             ref={strip}
             role="group"
             aria-label={gt`Shapes`}
             onKeyDown={moveAlong}
-            className="flex shrink-0 gap-2 overflow-x-auto p-0.5"
+            className="shrink-0 overflow-x-auto overscroll-x-contain [scrollbar-width:thin]"
           >
-            {copy.onshape === null ? null : (
-              <Place name={gt`Onshape`}>{tile("synced", gt`Main`, gt`Main, from Onshape`)}</Place>
-            )}
-            <Place name={gt`This computer`} icon={LaptopIcon}>
+            <div className="flex w-max items-center gap-3 p-0.5">
+              {copy.onshape === null ? null : version("synced", gt`Main`, gt`Main, from Onshape`)}
               {milestones.map((milestone, index) => {
                 const { milestoneId } = milestone;
                 const name = milestoneName(milestone);
@@ -225,9 +256,12 @@ export function CadShapeRow(props: {
                 const closes = isOnScreen || (isOpened && !canCome);
                 const isPartial = incompleteIds.includes(milestoneId);
                 return (
-                  <button
+                  <Version
                     key={milestoneId}
-                    type="button"
+                    icon={FlagIcon}
+                    name={name}
+                    detail={gt`This computer`}
+                    picture={{ threadRef: props.threadRef, source, revision: milestoneId }}
                     aria-label={
                       isPartial
                         ? gt`${{ name }}, a milestone, incomplete`
@@ -241,29 +275,14 @@ export function CadShapeRow(props: {
                       setSaving(false);
                       onLookAt(closes ? null : milestoneId);
                     }}
-                    className={TILE_CLASS}
                   >
-                    <span className={PICTURE_CLASS}>
-                      <cadPanelSlots.Picture
-                        threadRef={props.threadRef}
-                        source={source}
-                        revision={milestoneId}
-                        fallback={
-                          <FlagIcon
-                            aria-hidden
-                            className="size-4 group-aria-expanded:fill-current"
-                          />
-                        }
-                      />
-                    </span>
-                    <span className="w-15 truncate text-center">{name}</span>
                     {isPartial ? (
                       <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
                     ) : null}
-                  </button>
+                  </Version>
                 );
               })}
-              {tile(
+              {version(
                 "local",
                 gt`Now`,
                 [
@@ -277,10 +296,9 @@ export function CadShapeRow(props: {
                   <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
                 ) : null,
               )}
-            </Place>
-            <Place name={gt`Onshape`}>
+
               {hasBranch ? (
-                tile(
+                version(
                   "batch",
                   gt`Branch`,
                   isAnother
@@ -303,8 +321,8 @@ export function CadShapeRow(props: {
                   }
                 />
               )}
-            </Place>
-          </div>
+            </div>
+          </TooltipScrollDismissArea>
         )}
         {/* In the page before it has anything to say, or screen readers miss the first news. */}
         <div
@@ -349,51 +367,104 @@ export function CadShapeRow(props: {
         )}
       </div>
       {folded || !canSave ? null : (
-        <Button
-          size="icon-xs"
-          variant="ghost-muted"
-          className="shrink-0"
-          aria-label={gt`Save milestone`}
-          aria-expanded={isSaving}
-          title={gt`Save milestone`}
-          onClick={() => {
-            setSaving(!isSaving);
-            onLookAt(null);
-          }}
-        >
-          <FlagIcon aria-hidden />
-        </Button>
+        <SharedTooltipTrigger
+          label={gt`Save milestone`}
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              className="mt-0.5 shrink-0 pointer-coarse:size-11"
+              aria-label={gt`Save milestone`}
+              aria-expanded={isSaving}
+              onClick={() => {
+                setSaving(!isSaving);
+                onLookAt(null);
+              }}
+            >
+              <FlagIcon aria-hidden />
+            </Button>
+          }
+        />
       )}
       {/* One button for both, so it keeps the focus. */}
-      <Button
-        size={folded ? "xs" : "icon-xs"}
-        variant="ghost-muted"
-        aria-label={folded ? gt`Show shapes` : gt`Hide shapes`}
-        aria-expanded={!folded}
-        onClick={() => setFolded(!folded)}
-      >
-        {folded ? <T>Shapes</T> : null}
-        <ChevronDownIcon aria-hidden className={folded ? "rotate-180" : undefined} />
-      </Button>
+      <SharedTooltipTrigger
+        label={folded ? gt`Show shapes` : gt`Hide shapes`}
+        render={
+          <Button
+            size={folded ? "xs" : "icon-xs"}
+            className="mt-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            variant="ghost-muted"
+            aria-label={folded ? gt`Show shapes` : gt`Hide shapes`}
+            aria-expanded={!folded}
+            onClick={() => setFolded(!folded)}
+          >
+            {folded ? <T>Shapes</T> : null}
+            <ChevronDownIcon aria-hidden className={folded ? "rotate-180" : undefined} />
+          </Button>
+        }
+      />
     </div>
   );
 }
 
-/** Where the shapes beside each other come from. */
-function Place(props: {
+/** Only opening a tooltip subscribes to the last picture saved by the model viewer. */
+function Version({
+  icon: Icon,
+  name,
+  picture,
+  behind,
+  detail,
+  children,
+  ...button
+}: {
+  readonly icon: LucideIcon;
   readonly name: string;
-  readonly icon?: LucideIcon;
-  readonly children: ReactNode;
-}) {
-  const Icon = props.icon;
+  readonly picture: CadPictureSlotProps | undefined;
+  readonly behind?: boolean;
+  readonly detail?: string | undefined;
+  readonly children?: ReactNode;
+} & Pick<
+  ComponentProps<"button">,
+  "aria-label" | "aria-pressed" | "aria-expanded" | "tabIndex" | "disabled" | "onClick"
+>) {
   return (
-    <div className="flex shrink-0 flex-col gap-1 border-l border-dashed pl-2 first:border-l-0 first:pl-0">
-      <span className="flex h-4 items-center gap-1 text-muted-foreground">
-        {Icon === undefined ? null : <Icon aria-hidden className="size-3.5" />}
-        {props.name}
-      </span>
-      <div className="flex gap-2">{props.children}</div>
-    </div>
+    <SharedTooltipTrigger
+      label={
+        <span className="flex flex-col items-center gap-1 text-center">
+          {picture && (
+            <span
+              className={cn(
+                "hidden h-22 w-30 overflow-hidden rounded-md bg-background has-[canvas:not([hidden])]:block",
+                behind && "*:opacity-35",
+              )}
+            >
+              <cadPanelSlots.Picture
+                key={JSON.stringify([
+                  scopedThreadKey(picture.threadRef),
+                  picture.source._tag === "local" ? "local" : picture.source,
+                ])}
+                {...picture}
+              />
+            </span>
+          )}
+          <span className="wrap-anywhere">{button["aria-label"]}</span>
+          {detail}
+        </span>
+      }
+      disabled={false}
+      render={
+        <button
+          type="button"
+          {...button}
+          aria-description={detail}
+          className="relative flex h-7 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground pointer-coarse:h-11"
+        >
+          <Icon aria-hidden className={cn("size-3.5 shrink-0", behind && "opacity-40")} />
+          <span className="truncate">{name}</span>
+          {children}
+        </button>
+      }
+    />
   );
 }
 
@@ -402,7 +473,7 @@ function TileMark(props: { readonly icon: LucideIcon; readonly className: string
   return (
     <span
       className={cn(
-        "absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full",
+        "flex size-3.5 shrink-0 items-center justify-center rounded-full",
         props.className,
       )}
     >
@@ -438,12 +509,29 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
         return gt`Not sent`;
     }
   };
+  const destination = gt`Onshape`;
+  const status = name();
+  const showDestination =
+    batch !== null && (batch.state._tag !== "discarded" || batch.state.mayBeInMain);
   return (
-    <div className="relative flex w-15 flex-col items-center gap-1 text-muted-foreground">
-      <span className="h-11 w-15 rounded-md border border-dashed" />
-      {name()}
-      {isFailed ? <TileMark icon={XIcon} className="bg-destructive text-white" /> : null}
-    </div>
+    <SharedTooltipTrigger
+      label={destination}
+      render={
+        <div
+          role="group"
+          aria-label={destination}
+          className="relative flex shrink-0 items-center gap-1.5 px-2 text-muted-foreground before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border"
+        >
+          {showDestination ? (
+            <span>{destination} ·</span>
+          ) : (
+            <GitBranchIcon aria-hidden className="size-3.5" />
+          )}
+          <span>{status}</span>
+          {isFailed ? <TileMark icon={XIcon} className="bg-destructive text-white" /> : null}
+        </div>
+      }
+    />
   );
 }
 

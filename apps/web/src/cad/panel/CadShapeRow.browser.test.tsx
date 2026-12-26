@@ -222,7 +222,34 @@ const main = row.getByRole("button", { name: "Main, from Onshape" });
 const now = row.getByRole("button", { name: /^Now, from this computer/ });
 const branch = row.getByRole("button", { name: "Branch, from Onshape" });
 const label = page.getByRole("status").filter({ hasText: /^(On this computer|From Onshape)/ });
-const pictureOf = (tile: typeof main) => colorIn(tile.element().querySelector("canvas"));
+/** The preview is mounted only in the tooltip of the version under the pointer. */
+const previewOf = async (version: typeof main) => {
+  await version.hover();
+  return vi.waitFor(() => {
+    const popup = version.element().getAttribute("aria-describedby");
+    const canvas = popup && document.getElementById(popup)?.querySelector("canvas");
+    if (!canvas) throw new Error("Waiting for the version tooltip");
+    return canvas;
+  }, SLOW);
+};
+const expectPicture = async (version: typeof main, color: keyof typeof COLORS) => {
+  const canvas = await previewOf(version);
+  await expect.poll(() => colorIn(canvas), SLOW).toBe(color);
+  await expect.element(canvas).toBeVisible();
+  return canvas;
+};
+
+const expectNoPicture = async (version: typeof main) => {
+  const canvas = await previewOf(version);
+  await expect.element(canvas).toHaveAttribute("data-preview", "empty");
+  expect(canvas.hidden).toBe(true);
+  expect(colorIn(canvas)).toBeNull();
+};
+const closePreview = async (version: typeof main) => {
+  await userEvent.unhover(version);
+  // A closing tooltip loses its role while its picture is still fading out.
+  await expect.poll(() => document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+};
 
 const draft = draftOf(CHANGES, 3);
 const rebuilt = (result: CadLocalResult | null, rebuilding: number | null = null) => ({
@@ -236,7 +263,7 @@ it.each([
   ["narrow", 380, "light"],
   ["wide", 760, "light"],
 ] as const)(
-  "shows main, now and the branch as pictures of what each one is, %s, %i px, %s",
+  "shows saved pictures in the tooltips of main, now and the branch, %s, %i px, %s",
   async (size, width, theme) => {
     await using app = await openPanel(
       { draft: draftOf([], 2), ...rebuilt(rebuiltHere(2)) },
@@ -256,7 +283,10 @@ it.each([
     await expect.element(label).toHaveTextContent("On this computerNot checked by Onshape");
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
     await expect.element(row).toMatchTextContent(/Not sent/);
-    await expect.poll(() => [pictureOf(main), pictureOf(now)], SLOW).toEqual(["synced", "local"]);
+    expect(row.element().querySelector("canvas")).toBeNull();
+    await expectPicture(main, "synced");
+    await expectPicture(now, "local");
+    await closePreview(now);
     await shoot("now");
 
     await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
@@ -271,9 +301,11 @@ it.each([
     await expect.element(label).toHaveTextContent("From OnshapeOn the temporary branch");
     // Onshape built all of it, so what this computer cannot show is no news here.
     await expect.element(page.getByText(/^This computer cannot build/)).not.toBeInTheDocument();
-    await expect
-      .poll(() => [pictureOf(main), pictureOf(now), pictureOf(branch)], SLOW)
-      .toEqual(["synced", "local", "batch"]);
+    await expectPicture(main, "synced");
+    await expectPicture(now, "local");
+    await expectPicture(branch, "batch");
+    await shoot("preview");
+    await closePreview(branch);
     await shoot("branch");
 
     await main.click();
@@ -429,6 +461,8 @@ it("says how far the changes are on their way to the branch", async () => {
   ] satisfies ReadonlyArray<readonly [CadBatchState, string]>) {
     await act(() => app.cad.set({ batch: batchOf(state) }));
     await expect.element(row.getByText(says, { exact: true })).toBeVisible();
+    if (says !== "Not sent")
+      await expect.element(row.getByText("Onshape ·", { exact: true })).toBeVisible();
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
   }
   // Once the local copy has the merge, newer changes are what the row is about.
@@ -489,13 +523,13 @@ it("stays on the shape the user chose until Onshape has a new one", async () => 
 
 it("shows a picture faint, and says so, while newer changes are being built", async () => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
-  await expect.poll(() => pictureOf(now), SLOW).toBe("local");
+  await expectPicture(now, "local");
   await main.click();
   const older = row.getByRole("button", { name: /Without your latest changes/ });
   await expect.element(older).not.toBeInTheDocument();
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(3), 4) }));
   await expect.element(older).toBeVisible();
-  const picture = older.element().querySelector("canvas")!;
+  const picture = await expectPicture(older, "local");
   expect(Number(getComputedStyle(picture).opacity)).toBeLessThan(0.5);
   await act(() => app.cad.set(rebuilt(rebuiltHere(4))));
   await expect.element(older).not.toBeInTheDocument();
@@ -503,13 +537,13 @@ it("shows a picture faint, and says so, while newer changes are being built", as
 
 it("never shows one thread's picture in another's row", async () => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
-  await expect.poll(() => pictureOf(now), SLOW).toBe("local");
+  await expectPicture(now, "local");
   await app.goTo(stuckThread);
   await expect.element(page.getByText(/^Answer 0 for thread-stuck/)).toBeVisible();
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
-  expect(pictureOf(now)).toBeNull();
+  await expectNoPicture(now);
   await app.goTo(thread);
-  await expect.poll(() => pictureOf(now), SLOW).toBe("local");
+  await expectPicture(now, "local");
 });
 
 it("keeps what the user is typing or measuring when a new shape is ready", async () => {
@@ -521,6 +555,7 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   await expect.element(depth, SLOW).toBeVisible();
   await userEvent.click(depth);
   await userEvent.keyboard("{Control>}a{/Control}0.3");
+  const preview = await expectPicture(now, "local");
   const older = /Without your latest changes/;
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4)) }));
   await expect.element(label).toMatchTextContent(older);
@@ -528,7 +563,8 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   await expect.element(depth).toHaveFocus();
   // Faint, because this is not the newest shape.
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
-  expect(now.element().querySelector("canvas")?.hasAttribute("data-older")).toBe(true);
+  await expect.element(preview).toHaveAttribute("data-preview", "older");
+  expect(Number(getComputedStyle(preview).opacity)).toBeLessThan(0.5);
   await userEvent.keyboard("{Escape}");
   await expect.element(label, SLOW).not.toMatchTextContent(older);
 
@@ -683,7 +719,8 @@ it.each([
     await expect.element(gears).toHaveAttribute("aria-pressed", "false");
     await expect.element(label, SLOW).toMatchTextContent(/^On this computer/);
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
-    await expect.poll(() => pictureOf(now), SLOW).toBe("local");
+    await expectPicture(now, "local");
+    await closePreview(now);
     await app.panel.screenshot({
       path: `__screenshots__/cad-panel/milestone-compare-${size}-${theme}.png`,
     });
@@ -839,7 +876,12 @@ it("keeps a hundred milestones in reach of the mouse and the keyboard", async ()
     { draft: { ...later, revision: 200 }, milestones, ...rebuilt(rebuiltHere(200)) },
     { width: 380 },
   );
-  // The newest come first into view.
+  // The newest come first into view. An unopened milestone needs no model or preview.
+  expect(row.element().querySelector("canvas")).toBeNull();
+  await expect.element(now).toBeInViewport({ ratio: 1 });
+  const builds = app.cad.milestonesBuilding.length;
+  await expectNoPicture(gears);
+  expect(app.cad.milestonesBuilding).toHaveLength(builds);
   await expect.element(now).toBeInViewport({ ratio: 1 });
   expect(app.panel.element().scrollWidth).toBeLessThanOrEqual(app.panel.element().clientWidth);
   await now.click();
@@ -850,6 +892,50 @@ it("keeps a hundred milestones in reach of the mouse and the keyboard", async ()
   await expect.element(comparison).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-many.png" });
   expect(row.element().querySelectorAll("button[tabindex='0']")).toHaveLength(1);
+  // Opening a distant milestone must leave it in reach until its model arrives.
+  const first = row.getByRole("button", { name: "Step 0, a milestone" });
+  await first.click();
+  await expect.element(first).toHaveAttribute("aria-expanded", "true");
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(first).toBeInViewport({ ratio: 1 });
+  await userEvent.keyboard("{ArrowRight}");
+  const next = row.getByRole("button", { name: "Step 1, a milestone" });
+  await expect.element(next).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(next).toHaveAttribute("aria-expanded", "true");
+  await expect.element(next).toBeInViewport({ ratio: 1 });
+  // Scrolling back to Now while Step 1 builds does not ask for a jump when it finishes.
+  row.element().scrollLeft = row.element().scrollWidth;
+  await expect.element(now).toBeInViewport({ ratio: 1 });
+  await act(() => app.cad.set({ milestoneShapes: { "step-1": shapeOf(2) } }));
+  await expect.element(next, SLOW).toHaveAttribute("aria-pressed", "true");
+  await expect.element(now).toBeInViewport({ ratio: 1 });
+  // Main stays selected as the strip grows. A long name fits and remains available in full.
+  await main.click();
+  const long = "Gearbox mounting holes before the second reduction";
+  await act(() => app.cad.set({ milestones: [...milestones, milestoneOf(long, 101)] }));
+  await expect.element(main).toBeInViewport({ ratio: 1 });
+  const added = row.getByRole("button", { name: long + ", a milestone" });
+  await added.hover();
+  await expect.element(page.getByText(long + ", a milestone")).toBeVisible();
+  await added.click();
+  await act(() => app.cad.set({ milestoneShapes: { "milestone-101": shapeOf(101) } }));
+  await expect.element(added, SLOW).toHaveAttribute("aria-pressed", "true");
+  await button("Hide shapes").click();
+  await button("Show shapes").click();
+  await expect.element(added).toBeInViewport({ ratio: 1 });
+  await expect.element(added).toHaveAttribute("aria-pressed", "true");
+  // Crossing to the sheet remounts the whole panel. Select the long name there, then shrink it.
+  await page.viewport(440, 700);
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(now).toBeInViewport({ ratio: 1 });
+  await added.click();
+  await expect.element(added, SLOW).toHaveAttribute("aria-pressed", "true");
+  for (const width of [430, 390, 360, 330]) {
+    await page.viewport(width, 700);
+    await expect.element(added).toHaveAttribute("aria-pressed", "true");
+    await expect.element(added).toBeInViewport({ ratio: 1 });
+  }
 });
 
 it("leaves room for the model and the buttons, however much has changed", async () => {
@@ -914,7 +1000,8 @@ it.each([
     await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
     await expect.element(button("Add hole")).not.toBeInTheDocument();
     await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
-    await expect.poll(() => pictureOf(gears), SLOW).toBe("milestone");
+    await expectPicture(gears, "milestone");
+    await closePreview(gears);
     await app.panel.screenshot({
       path: `__screenshots__/cad-panel/milestone-shape-${size}-${theme}.png`,
     });
@@ -937,7 +1024,7 @@ it.each([
     await expect.element(comparison).not.toBeInTheDocument();
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
     // The picture stays, although the server has no such shape any more.
-    expect(pictureOf(gears)).toBe("milestone");
+    await expectPicture(gears, "milestone");
     // And it goes on saying that this is not all of it.
     await expect.element(gears).toHaveAccessibleName("Gears, a milestone, incomplete");
     expect(app.cad.calls).toEqual([]);

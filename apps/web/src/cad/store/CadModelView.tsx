@@ -190,7 +190,7 @@ export function CadModelPicture(props: CadPictureSlotProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const request = JSON.stringify([environmentId, threadId, props.source, revision]);
   /** What the canvas has a picture of, null when that is no longer the model it was asked for. */
-  const [drawn, setDrawn] = useState<string | null>(null);
+  const [drawn, setDrawn] = useState<string | null>();
   const [isEmpty, setEmpty] = useState(true);
   const draw = (tile: ImageBitmap | null, of: string) => {
     setDrawn(tile === null ? null : of);
@@ -218,8 +218,16 @@ export function CadModelPicture(props: CadPictureSlotProps) {
         height={1}
         aria-hidden
         hidden={isEmpty}
-        data-older={drawn === request ? undefined : ""}
-        className="size-full data-older:opacity-35"
+        data-preview={
+          isEmpty
+            ? drawn === undefined
+              ? "pending"
+              : "empty"
+            : drawn === request
+              ? "current"
+              : "older"
+        }
+        className="size-full data-[preview=older]:opacity-35"
       />
     </>
   );
