@@ -2342,7 +2342,7 @@ live("tells what became of the last send, and where Onshape built something else
     expect((yield* sentLines)![1]).toContain("is the one that this computer built");
     send(ready({ _tag: "not-compared", reason: "out-of-time" }));
     expect((yield* sentLines)![1]).toBe(
-      "Weaver could not compare its shape there with the one built here.",
+      "Weaver could not compare Onshape's shape with one from this computer.",
     );
 
     const place = {

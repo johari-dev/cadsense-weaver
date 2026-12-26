@@ -380,7 +380,7 @@ it("says what is shown instead only while that is on screen", async () => {
   await expect.element(instead).not.toBeInTheDocument();
 });
 
-it("says that a branch is as here only where that is known", async () => {
+it("marks a branch as ready only while it is, and not where its shape is another", async () => {
   const isMarked = (color: "bg-success" | "bg-warning") => () =>
     page
       .getByRole("button", { name: /^Branch, from Onshape/ })

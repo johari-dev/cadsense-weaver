@@ -28,9 +28,9 @@ export const CadShapeCheck = Schema.Union([
   /** Nobody knows whether they are the same. Never say that they are. The reason is for looking into it. */
   Schema.TaggedStruct("not-compared", {
     reason: Schema.Literals([
-      /** There is no shape from this computer to rely on, or it could not be read or drawn. */
+      /** The comparison with this computer's shape came to no result. */
       "not-built-here",
-      /** Nobody knows whether all of the branch's shape is here. */
+      /** Nothing says that all of the branch's shape is here. */
       "no-shape",
       "out-of-time",
       /** The local copy was synced or replaced since, so the draft that was sent cannot be built any more. */

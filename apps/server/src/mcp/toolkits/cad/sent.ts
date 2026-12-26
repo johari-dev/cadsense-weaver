@@ -44,7 +44,7 @@ const describeSent = (
   if (shape === undefined) return [sent];
   if (shape._tag === "same") return [sent, "Its shape there is the one that this computer built."];
   if (shape._tag === "not-compared")
-    return [sent, "Weaver could not compare its shape there with the one built here."];
+    return [sent, "Weaver could not compare Onshape's shape with one from this computer."];
 
   const names = new Map<string, string>(
     workingFeatures.map(({ featureId, name }) => [featureId, name]),
