@@ -431,7 +431,7 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
-    const heldForImages = holdComposerSend(composerDraftTarget);
+    const heldForImages = holdComposerSend(composerDraftTarget, routeThreadKey);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
       const draftAfterHold = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);

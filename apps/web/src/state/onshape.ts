@@ -22,7 +22,7 @@ type OnshapeStatus =
   | { readonly _tag: "unavailable" }
   | { readonly _tag: "signing-in" };
 
-const onshapeStatusAtom = Atom.make((get): OnshapeStatus => {
+export const onshapeStatusAtom = Atom.make((get): OnshapeStatus => {
   const environmentId = get(primaryEnvironmentIdAtom);
   if (environmentId === null) return { _tag: "checking" };
   const result = get(cadEnvironment.session({ environmentId, input: {} }));

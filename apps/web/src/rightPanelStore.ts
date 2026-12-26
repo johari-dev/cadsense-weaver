@@ -108,6 +108,8 @@ interface RightPanelStoreState {
     activateExisting?: boolean,
   ) => boolean;
   open: (ref: ScopedThreadRef, kind: Exclude<RightPanelKind, "file" | "thread">) => void;
+  /** The same for what the user does in the chat, where the keyboard stays. */
+  openInBackground: (ref: ScopedThreadRef, kind: "cad") => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
@@ -671,6 +673,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ...(isVisible && maximized && { maximized }),
           }));
         }),
+      openInBackground: (ref, kind) =>
+        set((state) =>
+          // One that was closed while it filled the window would take the chat away.
+          automaticUpdate(state, scopedThreadKey(ref), ({ maximized: _, ...thread }) =>
+            upsertSurface(thread, singletonSurface(kind)),
+          ),
+        ),
       open: (ref, kind) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {

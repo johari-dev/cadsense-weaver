@@ -635,6 +635,8 @@ const make = Effect.gen(function* () {
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
     readonly leavesWork?: boolean;
     readonly only?: OnlyInPlaceOf | undefined;
+    /** As the user asked for it. Unlike `only`, this waits for all of the part. */
+    readonly onlyIfEmpty?: boolean | undefined;
     /** The version whose model is stored already. Its shape cannot have changed, and asking costs a lot. */
     readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
@@ -660,6 +662,7 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
+      if (input.onlyIfEmpty === true && copy !== null) return yield* refuse("has-a-cad");
       if (input.only !== undefined) {
         const isAsKnown = input.only.revision === (copy?.revision ?? null);
         if (!isAsKnown || (copy !== null && copy.problem !== null))
@@ -786,6 +789,7 @@ const make = Effect.gen(function* () {
       return yield* replaceCopy({
         threadId,
         only,
+        onlyIfEmpty: input.onlyIfEmpty,
         studio: studio.value,
         accountId,
         current: yield* PartStudioReads.make(bridge, studio.value, accountId).microversion,
