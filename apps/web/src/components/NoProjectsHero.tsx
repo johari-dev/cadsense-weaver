@@ -3,6 +3,7 @@ import { T, useGT } from "gt-react";
 import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
+import { CAN_START_FROM_LINK, StartScreen } from "../cad/start/StartScreen";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryEnvironmentId } from "../state/environments";
@@ -12,6 +13,15 @@ import { SidebarInset } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 export function NoProjectsHero() {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  return CAN_START_FROM_LINK && primaryEnvironmentId !== null ? (
+    <StartScreen environmentId={primaryEnvironmentId} />
+  ) : (
+    <AddProjectHero />
+  );
+}
+
+function AddProjectHero() {
   const gt = useGT();
   const contentArea = workspaceAreaProps("home", 1, gt`Home`);
   const primaryEnvironmentId = usePrimaryEnvironmentId();

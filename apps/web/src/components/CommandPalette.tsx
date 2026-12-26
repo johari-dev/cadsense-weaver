@@ -1125,12 +1125,25 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  if (CAN_START_FROM_LINK) {
+    actionItems.push({
+      kind: "action",
+      value: "action:start-screen",
+      searchTerms: ["new project", "create project", "onshape", "link", "cad", "part", "robot"],
+      title: gt`New project`,
+      icon: <BoxIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/new" });
+      },
+    });
+  }
+
   if (newProjectsRoot !== null) {
     actionItems.push({
       kind: "action",
       value: "action:new-project",
       searchTerms: ["new project", "create project", "empty", "folder"],
-      title: gt`New project`,
+      title: CAN_START_FROM_LINK ? gt`New empty folder` : gt`New project`,
       icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
       keepOpen: true,
       run: async () => {
