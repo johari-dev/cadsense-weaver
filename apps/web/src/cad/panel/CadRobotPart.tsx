@@ -91,13 +91,20 @@ export function ShowPartButton(props: {
 
 /** A tap on the part name or link gives the same detail as hover and keyboard focus. */
 export function PartDetail(props: { readonly label: string; readonly children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<"pressed" | boolean>(false);
   return (
-    <Tooltip open={open} onOpenChange={setOpen}>
+    <Tooltip
+      open={Boolean(open)}
+      onOpenChange={(next, details) => {
+        // A tap also sends a mouse leave. Keep the detail until a second tap, blur or Escape.
+        if (open === "pressed" && details.reason === "trigger-hover") return details.cancel();
+        setOpen(next);
+      }}
+    >
       <TooltipTrigger
         closeOnClick={false}
         aria-label={props.label}
-        onClick={() => setOpen(true)}
+        onClick={() => setOpen(open === "pressed" ? false : "pressed")}
         render={
           <button
             type="button"

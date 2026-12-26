@@ -290,6 +290,7 @@ export function CadChangeList(props: {
                 render={
                   <span
                     role="img"
+                    tabIndex={look === null ? undefined : 0}
                     aria-label={gt`New part`}
                     className={cn("shrink-0", CAD_ADDED_CLASS)}
                   >
@@ -313,7 +314,9 @@ export function CadChangeList(props: {
             )}
             <span className={cn(DETAIL_CLASS, "flex items-center gap-1.5")}>
               {look === null ? (
-                <T>New part</T>
+                <span aria-hidden>
+                  <T>New part</T>
+                </span>
               ) : isGone ? (
                 <T>Not in the draft now</T>
               ) : name === undefined ? (

@@ -356,7 +356,11 @@ it("R5.1 finds the row of a clicked piece, and lights up what a row stands for",
   await app.click("arm gear motor");
   await expect.element(button("Motor. In Gearbox.")).toBeVisible();
   await button(linkedPart).click();
+  // Touch browsers send a mouse leave right after a tap.
+  await page.getByTestId("composer-editor").hover();
   await expect.element(page.getByRole("tooltip")).toHaveTextContent(linkedPart);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument();
   // All of the bolts, or all that is in a group.
   await list.getByRole("button", { name: "Bolt 4" }).click();
   expect(app.asked.lit).toEqual(["arm b1", "arm b2", "arm b3", "arm b4"]);
