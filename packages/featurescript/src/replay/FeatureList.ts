@@ -502,7 +502,11 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
   const parameters: unknown = entity.parameters ?? [];
   const isList = (list: unknown): list is readonly ParameterJson[] =>
     Array.isArray(list) &&
-    list.every((one) => typeof (one as ParameterJson | null)?.btType === "string");
+    list.every((one) =>
+      (["btType", "parameterId"] as const).every(
+        (field) => typeof (one as ParameterJson | null)?.[field] === "string",
+      ),
+    );
   if (!isList(parameters)) return unreplayable("A sketch spline with parameters written this way");
   const names = parameters.map(({ parameterId }) => parameterId);
   const twice = names.find((name, i) => names.indexOf(name) !== i);

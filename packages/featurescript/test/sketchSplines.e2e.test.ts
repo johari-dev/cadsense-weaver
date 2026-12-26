@@ -253,6 +253,12 @@ describe("splines through points", () => {
       ).toMatch(/splinePointParamCount written twice/);
     const { btType: _, ...typeless } = counted!;
     expect(saying(flagged!, typeless as never)).toMatch(/parameters written this way/);
+    // Nor can two without a name hide one that comes twice.
+    const { parameterId: _name, ...nameless } = counted!;
+    const twice = ["0", "4"].map((n) => amount("splinePointParamCount", n));
+    expect(saying(flagged!, counted!, nameless as never, nameless as never, ...twice)).toMatch(
+      /parameters written this way/,
+    );
     expect(why([wave({ startHandleX: "bad" }), base])).toMatch(/needs startHandleX/);
   });
 
