@@ -868,6 +868,41 @@ chapter("Signed out midway", async () => {
   });
 });
 
+chapter("Another Onshape account", async () => {
+  await step("Open the bracket", () => openBracket("Another account"));
+  await step("Bob signs in, and may not send what Ada opened", async (page) => {
+    await draftSize("width", "90 mm");
+    await page.evaluate(() => window.desktopBridge?.signOutOfOnshape());
+    onshape.sitDown("bob");
+    const asks = panel().getByRole("button", { name: "Sign in to Onshape" });
+    await asks.first().click();
+    await asks.first().waitFor({ state: "detached" });
+    await sendDraft();
+    await sees("This Part Studio was opened with another Onshape account.");
+    await sees("Signed in as bob");
+    return [
+      check("Branches", onshape.fake.branches().length, 0),
+      check("Tries that can only fail", await button("Try again").count(), 0),
+    ];
+  });
+  await step("Switch account leads back to Ada, and sending goes on", async () => {
+    onshape.sitDown("ada");
+    await button("Switch account").first().click();
+    await panel().getByText("Signed in as bob").first().waitFor({ state: "detached" });
+    await button(/^(Send to Onshape|Try again)$/)
+      .first()
+      .click();
+    await card("Ready to merge").waitFor();
+    return [check("Branches", onshape.fake.branches().length, 1)];
+  });
+  await step("Discard", async () => {
+    await button("Discard").click();
+    await confirm("Delete branch");
+    await button("Send to Onshape").waitFor();
+    return [check("Branches", onshape.fake.branches().length, 0)];
+  });
+});
+
 /** The changes that are applied in the thread on screen, as the app's server has them. */
 const currentBatch = async (page: Page) => {
   const threadId = await currentThread(page);
