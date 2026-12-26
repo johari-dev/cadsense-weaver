@@ -476,15 +476,13 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
 
       // One that fails by itself is told of, because the user can do something about it.
-      const base = named("Base");
+      const base = recorded.features.find(({ name }) => name === "Base")!;
       const nothing = decodeFeature({
         ...base,
         featureId: "mine-2",
         name: "Of nothing",
         parameters: base.parameters.map((one) =>
-          JSON.stringify(one).includes('"parameterId":"entities"')
-            ? { ...(one as object), queries: [] }
-            : one,
+          one.parameterId === "entities" ? { ...one, queries: [] } : one,
         ),
       });
       yield* world.edit(mine, [addLast(nothing, bracket.at(-1)!.featureId)]);

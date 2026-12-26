@@ -6,14 +6,10 @@ import { expect, it } from "vite-plus/test";
 import { joinParts, readShapeFile } from "../models/joinParts.ts";
 import { makeBuilder } from "./buildDraft.ts";
 
-// A part that this computer cannot rebuild as a whole, changed. Failures these guard against:
-// - a part that the change reaches stays as it was, and nobody says so: one that a feature which was left
-//   out works on, one that such a feature may work on now, or one that a new cut through everything meets;
-// - what this computer has otherwise than Onshape is shown as new, or something that was built on it;
-// - a part that nothing happened to is replaced, or called doubtful;
-// - a new part is beside the old one instead of in its place, or has lost its name and color;
-// - a part that was deleted is still there, or one that was added is missing without a word;
-// - the next change is compared with the last one and not with the original.
+// Failures these guard against: a part that the change reaches, or may reach through a feature that was left
+// out, stays as it was without a word; what is here otherwise than in Onshape, or stands on that, is shown as
+// new; an untouched part is replaced or called doubtful; a new one lies beside the old, or lost its name and
+// color; a deleted one stays, an added one is missing; a change is compared with the last one.
 
 const decodeFeatures = Schema.decodeUnknownSync(Schema.Array(OnshapeFeature));
 const runtime = await FeatureScriptRuntime.withGeometry();

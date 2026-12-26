@@ -1,5 +1,6 @@
 import type { CadPart, OnshapeFeature } from "@t3tools/contracts";
 import { type Changes, type Entity, isPart, type Rebuild } from "@t3tools/featurescript";
+import * as Predicate from "effect/Predicate";
 
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 import { measureModel, twinsOf } from "./shapeDifference.ts";
@@ -10,9 +11,15 @@ export type DoubtfulPart = Pick<CadPart, "partId" | "name">;
 export interface PartByPart {
   /** Onshape's shape with the parts that a change made others in their place. Null when nothing is left. */
   readonly file: Uint8Array | null;
-  /** They are in the file as Onshape last had them. */
+  /**
+   * The change reaches them, or that cannot be told, and what this computer has of them was never the same
+   * as Onshape's, or something that was left out may work on them. They are in the file as Onshape had them.
+   */
   readonly doubtful: ReadonlyArray<DoubtfulPart>;
-  /** The parts in the file that were built here, by their ids there. */
+  /**
+   * The parts in the file that were built here, by their ids there. Each was the same as in Onshape before
+   * the change, and so were all that the same features made, or it is new and made with nothing unknown.
+   */
   readonly made: ReadonlyArray<string>;
   /** The features that made a part which was built here, and may not be shown. */
   readonly withheld: ReadonlySet<string>;
@@ -38,13 +45,11 @@ export const knownParts = (ours: Uint8Array, onshape: Uint8Array): ReadonlyMap<s
 const SHAPELESS = new Set(["newSketch", "assignVariable", "cPlane", "mateConnector", "helix"]);
 const isShaping = ({ featureType, parameters }: OnshapeFeature) =>
   !SHAPELESS.has(featureType) &&
-  !parameters.some(
-    (one) =>
-      typeof one === "object" &&
-      one !== null &&
-      "parameterId" in one &&
+  !(Array.isArray(parameters) ? parameters : []).some(
+    (one: unknown) =>
+      Predicate.hasProperty(one, "parameterId") &&
       one.parameterId === "operationType" &&
-      "value" in one &&
+      Predicate.hasProperty(one, "value") &&
       one.value === "NEW",
   );
 
@@ -54,17 +59,9 @@ const meet = (one: Iterable<string>, others: ReadonlySet<string>) =>
   [...one].some((id) => others.has(id));
 
 /**
- * Onshape's last shape with what a change made of it, part by part. For a part that this computer cannot
- * rebuild as a whole: `base` and `draft` have left features out. Every part is one of three:
- * - not touched: nothing it is made of came out otherwise. It stays as Onshape has it, which is right.
- * - new: it was the same here as in Onshape before the change, and so were all others that the same
- *   features made. Then what this computer makes of it now takes its place.
- * - doubtful: the change reaches it, or that cannot be told, and what this computer has of it was never
- *   the same as Onshape's, or something that was left out may have worked on it. It stays, and is named.
- *
- * What a part is made of comes from Onshape's own shape. What is not known is whether a feature that was
- * left out, and did not work on a part before, does so now without naming it. So what is new here stays
- * something that Onshape has not checked.
+ * Onshape's last shape with what a change made of it, part by part. `base` and `draft` have left features out.
+ * What a part is made of comes from Onshape's own shape. Not known is whether a feature that was left out,
+ * and did not work on a part before, does so now without naming it. So nothing new here is as good as checked.
  */
 export const partByPart = ({
   onshape,

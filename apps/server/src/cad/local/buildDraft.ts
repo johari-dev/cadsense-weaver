@@ -297,7 +297,7 @@ export const makeBuilder = (
     return current.studio;
   };
   /** Of its own: the other one ends at the first stop, and would keep nothing after it for this one. */
-  let inParts: typeof current = null;
+  let inParts: { readonly draft: string; readonly studio: PartStudio } | null = null;
   const nameIn = (features: DraftToBuild["features"]) => {
     const names = new Map<string, string>(features.map((one) => [one.featureId, shownName(one)]));
     return (featureId: string) => names.get(featureId) ?? "Part";
