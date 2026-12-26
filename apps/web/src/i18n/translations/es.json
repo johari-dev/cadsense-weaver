@@ -623,14 +623,7 @@
   "cb0cedce492117a7": "En caché",
   "37c2334897cd002b": ["Fase ", ["number"]],
   "72e8fc8d28dc80c7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " completado"],
-        "other": [["count"], " completados"]
-      }
-    ]
+    ["count", "plural", { "one": [["count"], " completado"], "other": [["count"], " completados"] }]
   ],
   "9549028c19657d3b": "Flujo de trabajo",
   "8d8b53f61fcb4f53": [
@@ -4542,7 +4535,6 @@
   "7e9756c206a36d27": "Solo local",
   "c58dc54e828821d8": "Onshape · Rama temporal",
   "69ad56722096e4e5": "Principal de Onshape",
-  "b35fcc852e4093d2": "De antes de la última sincronización, solo para ver",
   "2e1718311bb9aea9": "Sin comprobar por Onshape",
   "0774304ed5b088ed": "Según la última sincronización",
   "e217dbc4deaaabfe": "Formas",
@@ -8030,5 +8022,6 @@
   ],
   "d0fb3b94229eff5a": "No se comprueba el encaje.",
   "4cf98795323ee1a4": "Este Part Studio está vacío. Dile al agente qué debe hacer.",
-  "a7dfb4038a3b8049": ["Weaver aún no puede generar «", ["name"], "» en este equipo."]
+  "a7dfb4038a3b8049": ["Weaver aún no puede generar «", ["name"], "» en este equipo."],
+  "b35fcc852e4093d2": "De antes de la última sincronización, solo para ver"
 }
