@@ -4986,11 +4986,11 @@ const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
  * Calls the plain path makes, except its final delete. Asserted below, so a longer path fails the test. The
  * other two are with a value for a Variable Studio as well, and with nothing but that.
  */
-const CALLS = 20;
+const CALLS = 21;
 const plans = [
   { what: "", calls: CALLS, prepare: undefined, edits: true, value: false },
-  { what: "values and features, ", calls: 28, prepare: withSizes, edits: true, value: true },
-  { what: "only a value, ", calls: 22, prepare: withSizes, edits: false, value: true },
+  { what: "values and features, ", calls: 29, prepare: withSizes, edits: true, value: true },
+  { what: "only a value, ", calls: 23, prepare: withSizes, edits: false, value: true },
 ] as const;
 const cutOffs = [
   ["its answer is lost", "answer", false],
@@ -8408,9 +8408,10 @@ const spacersLost = {
 };
 
 const listsParts = ({ path }: OnshapeCall) => path.startsWith("/parts/");
+const configuration = ({ path }: OnshapeCall) => path.endsWith("/configuration");
 
 for (const count of [1, 35]) {
-  scenario(`W1 changing a radius skips the assembly scan (${count} tabs)`, (world) =>
+  scenario(`W1 changing a radius skips the assembly scan (tabs: ${count})`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       for (let i = 0; i < count; i++) onshape.addAssembly(twoSpacers);
@@ -8420,9 +8421,12 @@ for (const count of [1, 35]) {
       assert.deepEqual(state, READY);
       assert.isFalse(onshape.calls.some(isAssemblyRead));
       assert.isFalse(onshape.calls.some(isTabsRead));
+      const versions = onshape.calls.filter(listsParts).map(({ path }) => path.split("/")[5]);
+      assert.deepEqual(versions, [checkedBranch!, checkedAgainst!]);
+      const { documentId, elementId } = world.draft().manifest!.source;
       assert.deepEqual(
-        onshape.calls.filter(listsParts).map(({ path }) => path.split("/")[5]),
-        [checkedBranch, checkedAgainst],
+        onshape.calls.filter(configuration).map(({ path }) => path),
+        [`/elements/d/${documentId}/m/${checkedAgainst}/e/${elementId}/configuration`],
       );
     }),
   );
@@ -8436,7 +8440,7 @@ scenario("W2 W4 a replacement on newer main still costs the assembly both copies
     world.change(all(remove("Boss"), addLast(extrude("new", "New", "Sketch", "5 mm"))));
     yield* world.apply;
     const { state } = yield* world.settled;
-    const shape = { _tag: "not-compared", reason: "newer-main" };
+    const shape = { _tag: "not-compared", reason: "newer-main" } satisfies CadShapeCheck;
     assert.deepEqual(state, { ...READY, shape, assemblies: spacersLost });
     assert.isTrue(
       onshape.calls
@@ -8448,6 +8452,7 @@ scenario("W2 W4 a replacement on newer main still costs the assembly both copies
 
 for (const [reason, change] of [
   ["a different identity", { partIdentity: "replacement" }],
+  ["no identity", { partIdentity: null }],
   ["a hidden sheet", { isHidden: true, bodyType: "sheet" }],
   ["a configuration", { configurationId: "large" }],
   ["an earlier version", { microversionId: "f".repeat(24) }],
@@ -8479,14 +8484,45 @@ for (const [reason, change] of [
   );
 }
 
-for (const status of [200, 404]) {
-  scenario(`W3 W6 an empty main response (${status}) cannot clear an unread assembly`, (world) =>
+for (const [reason, body] of [
+  ["a configured copy", { configurationParameters: [{ name: "Size" }] }],
+  ["an unknown configuration", {}],
+  ["a version mismatch", { configurationParameters: [], microversionSkew: true }],
+] as const) {
+  scenario(`W7 matching default parts still require a scan with ${reason}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const copy = {
+        id: "other size",
+        name: "Spacer <1>",
+        elementId: "e".repeat(24),
+        documentId: "d".repeat(24),
+        configuration: "large",
+      };
+      onshape.addAssembly({ name: "Robot", copies: [], others: [copy] });
+      onshape.interfere({ on: configuration, answer: { status: 200, body } });
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const lostParts = [{ assembly: "Robot", part: "Spacer", copies: 1 }];
+      assert.deepEqual((yield* world.settled).state, {
+        ...READY,
+        assemblies: { lostParts, isComplete: true },
+      });
+    }),
+  );
+}
+
+for (const [reason, on] of [
+  ["a refused configuration read", configuration],
+  ["a missing studio", listsParts],
+] as const) {
+  scenario(`W3 W6 ${reason} cannot clear an unread assembly`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       onshape.addAssembly(twoSpacers);
       onshape.interfere({
-        on: (call) => listsParts(call) && call.path.includes(onshape.main().microversion),
-        answer: { status, body: [] },
+        on: (call) => on(call) && call.path.includes(onshape.main().microversion),
+        answer: { status: 404, body: [] },
       });
       onshape.interfere({ on: isAssemblyRead, lose: "answer" });
       world.change(setValue("Fillet", "radius", "4 mm"));
@@ -8730,8 +8766,10 @@ scenario("shape: a block on the hole question comes too late to cost the shape",
     yield* world.apply;
     assert.deepEqual((yield* world.settled).state, READY);
     assert.isNotNull(world.shape());
-    const reads = onshape.calls.filter(isShapeRead);
-    assert.isTrue(isAskWhy(reads.at(-1)!), "something was read after the hole question");
+    // The assembly check can ask about main later. The branch shape must already be here.
+    const branch = onshape.branches()[0]!.microversion;
+    const reads = onshape.calls.filter((call) => isShapeRead(call) && call.path.includes(branch));
+    assert.isTrue(isAskWhy(reads.at(-1)!), "the shape was read after the hole question");
   }),
 );
 
@@ -10407,6 +10445,9 @@ emptyStudio("F3 F8 a new part goes in with its copies, in one send and one merge
     const { state, plan } = yield* world.settled;
     assert.strictEqual(placedIn(state)?.count, 2);
     assert.strictEqual(plan.placed?.count, 2);
+    // W9: main confirmed the studio was empty. Only the checks for the insert are needed.
+    assert.isTrue(onshape.calls.some(configuration));
+    assert.isFalse(onshape.calls.some(isTabsRead));
     assert.deepEqual(world.robotInMain(), []);
     yield* world.merge;
     assert.strictEqual((yield* world.landed).state._tag, "merged");

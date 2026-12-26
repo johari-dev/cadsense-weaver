@@ -592,6 +592,8 @@ export const makeFakeOnshape = (
     }
     if (call.path.endsWith("/workspaces")) return ok([...workspaces.values()]);
 
+    if (call.path.endsWith("/configuration"))
+      return ok({ configurationParameters: [], sourceMicroversion: call.path.split("/")[5] });
     if (isTabsRead(call))
       return ok([
         { id: "e".repeat(24), name: "Plate", elementType: "PARTSTUDIO" },
@@ -700,7 +702,10 @@ export const makeFakeOnshape = (
         return ok(
           ids.map((partId, index) => ({
             partId,
-            partIdentity: `identity of ${partId}`,
+            // A new part can have an id before Onshape gives it a persistent identity.
+            partIdentity: partsIn(workspaces.get(mainId)!.studio).includes(partId)
+              ? `identity of ${partId}`
+              : null,
             configurationId: "",
             microversionId: pinned,
             elementId: call.path.split("/").at(-1)!,
