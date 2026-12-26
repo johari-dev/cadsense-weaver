@@ -87,7 +87,7 @@ export interface CadEditSlotProps {
   readonly readVersion: (revision: number) => Promise<CadDraftVersion | null>;
   /** Edits made now would be lost, because a batch of this draft is on its way into Onshape. */
   readonly readOnly: boolean;
-  /** False while a batch is open for this part or the model is loading. */
+  /** False while there is no model to use it on. */
   readonly toolbar: boolean;
   /** For what it says at the bottom of the model, while a card is there. Null while that place is free. */
   readonly wordsPlace: HTMLElement | null;
