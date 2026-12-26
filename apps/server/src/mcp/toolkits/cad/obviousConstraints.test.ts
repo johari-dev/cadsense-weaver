@@ -138,7 +138,13 @@ describe("constraints a sketch shows by itself", () => {
       line("whole", [0, 0], [0.02, 0]),
     ]);
     const all = shown(feature);
-    expect(all.filter((one) => one.startsWith("COINCIDENT"))).toHaveLength(4);
+    // Each with the one before it, and not all with the first.
+    expect(all.filter((one) => one.startsWith("COINCIDENT"))).toEqual([
+      "COINCIDENT a.end b.start",
+      "COINCIDENT b.start c.start",
+      "COINCIDENT a.start whole.start",
+      "COINCIDENT b.end whole.end",
+    ]);
     expect(all.filter((one) => one.startsWith("HORIZONTAL"))).toEqual([
       "HORIZONTAL a",
       "HORIZONTAL b",
@@ -174,20 +180,45 @@ describe("constraints a sketch shows by itself", () => {
       expect(largestMove(entities)).toBeLessThanOrEqual(1e-8);
   });
 
-  it("never joins a curve to itself, and gives a point no direction", () => {
-    const feature = sketch([
-      { ...arc("ring", [0, 0], 0.01), endParam: 2 * Math.PI },
-      // Nor does one that is whole by its kind have an end that the line could meet.
-      {
-        ...arc("whole", [-0.02, 0], 0.01),
-        btType: "BTMSketchCurve-4",
-        endParam: 2 * Math.PI,
-      },
-      line("out", [-0.01, 0], [0.01, 0.01]),
-      { btType: "BTMSketchPoint-158", entityId: "point", x: 0.01, y: 0.01 },
-      line("dot", [0.05, 0], [0.050000001, 0]),
+  it("joins an arc only where it ends exactly, because its center moves further than its ends", () => {
+    const [x, y] = [0.01 * Math.cos(0.3), 0.01 * Math.sin(0.3)];
+    const bow = (off: number) => [
+      { ...arc("bow", [0, 0], 0.01), startParam: -0.3, endParam: 0.3 },
+      line("low", [x - off, -y], [0.02, -0.01]),
+      line("up", [x + off, y], [0.02, 0.01]),
+    ];
+    expect(shown(sketch(bow(7e-9)))).toEqual([]);
+    expect(shown(sketch(bow(0)))).toEqual([
+      "COINCIDENT bow.start low.start",
+      "COINCIDENT bow.end up.start",
     ]);
-    expect(shown(feature)).toEqual([]);
+    // Nor by a line that would pull its end level with one further off.
+    const pulled = [
+      ...bow(0),
+      line("side", [0.02, 0.01], [0.03, 0.01]),
+      line("flat", [-0.01, y + 5e-9], [x, y]),
+    ];
+    expect(shown(sketch(pulled)).filter((one) => one.startsWith("HORIZONTAL"))).toEqual([
+      "HORIZONTAL side",
+    ]);
+  });
+
+  it("leaves whole circles, points and curves with hardly a length as they are", () => {
+    const alone = [
+      { ...arc("ring", [0, 0], 0.01), endParam: 2 * Math.PI },
+      { ...arc("whole", [-0.02, 0], 0.01), btType: "BTMSketchCurve-4", endParam: 2 * Math.PI },
+      { ...arc("flat", [0, -1], 1), endParam: 1e-4 },
+      line("dot", [0.05, 0], [0.050000009, 0.000000006]),
+      { btType: "BTMSketchPoint-158", entityId: "point", x: 0.01, y: 0.01 },
+    ];
+    // It meets the ring, the circle and the point.
+    const out = line("out", [0.01, 0], [0.01, 0.01]);
+    const feature = withObviousConstraints(sketch([...alone, out]));
+    expect(shown(sketch([...alone, out]))).toEqual(["VERTICAL out"]);
+    expect(feature.entities).toEqual([
+      ...alone,
+      { ...out, startPointId: "out.start", endPointId: "out.end" },
+    ]);
   });
 
   it("does not touch a sketch with constraints, with names of its own, or with none to add", () => {
@@ -202,6 +233,10 @@ describe("constraints a sketch shows by itself", () => {
       // A name for two things, and things without a proper one.
       sketch([...rectangle(), line("bottom.end", [0.02, 0.03], [0.03, 0.03])]),
       sketch([...rectangle(), line("bottom", [0.02, 0.03], [0.03, 0.03])]),
+      sketch([
+        { ...arc("round", [0, 0], 0.01), centerId: "round.start" },
+        line("a", [0.01, 0], [0.02, 0]),
+      ]),
       sketch([...rectangle(), { btType: "BTMSketchCurveSegment-155" }]),
       sketch([...rectangle(), { entityId: { toString: null } }]),
       decode({ ...sketch(rectangle()), constraints: { entityId: "mine", constraintType: "FIX" } }),
@@ -209,60 +244,72 @@ describe("constraints a sketch shows by itself", () => {
       expect(withObviousConstraints(feature)).toBe(feature);
   });
 
-  it("takes back only its own when a sketch is drawn differently later", () => {
-    const own = { btType: "BTMSketchConstraint-2", entityId: "mine", constraintType: "LENGTH" };
-    const held = withObviousConstraints(sketch(rectangle()));
-    const constraints = [...(held.constraints as ReadonlyArray<object>), own];
-    const before = decode({ ...held, constraints });
-    expect(withoutOutdated(before, decode({ ...before, name: "New" })).constraints).toEqual(
-      constraints,
+  it("takes back only its own that the new drawing no longer shows", () => {
+    const own = (entityId: string, constraintType: string) => ({
+      btType: "BTMSketchConstraint-2",
+      entityId,
+      constraintType,
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId: "localFirst", value: "bottom" },
+      ],
+    });
+    const added = withObviousConstraints(sketch(rectangle())).constraints as ReadonlyArray<object>;
+    // Two that somebody else wrote, one of them just like Weaver.
+    const constraints = [...added, own("mine", "LENGTH"), own("held1", "HORIZONTAL")];
+    const before = sketch(rectangle(), constraints);
+    const change = (entities: ReadonlyArray<object>, next = constraints) => {
+      const after = sketch(entities, next);
+      const left = withoutOutdated(before, after);
+      return left === after ? "all" : left.constraints;
+    };
+    expect(change(rectangle())).toBe("all");
+    expect(
+      change(rectangle().map((one) => ({ ...one, nodeId: "new", isConstruction: true }))),
+    ).toBe("all");
+    expect(change([...rectangle(), arc("round", [0.03, 0.02], 0.005)])).toBe("all");
+    expect(change(rectangle(0.08))).toBe("all");
+    // The bottom rises to the right, so it is neither level nor does it meet the right side.
+    const [, ...rest] = rectangle();
+    const [, startsAtLeft, isLevel] = [added[0], added[3], added[4]];
+    expect(change([line("bottom", [0, 0], [0.06, 0.01]), ...rest])).toEqual(
+      constraints.filter((one) => one !== added[0] && one !== isLevel),
     );
-    const redrawn = decode({ ...before, entities: [line("bottom", [0, 0], [0.06, 0.01])] });
-    expect(withoutOutdated(before, redrawn).constraints).toEqual([own]);
+    expect(startsAtLeft).toMatchObject({ constraintType: "COINCIDENT" });
+    // One that was changed belongs to who changed it.
+    const changed = { ...isLevel, constraintType: "PARALLEL" };
+    expect(change([line("bottom", [0, 0], [0.06, 0.01])], [changed])).toBe("all");
   });
 
-  it("writes them as Onshape does, under ids that nothing else has", () => {
+  it("writes them as Onshape does, under ids that say who added them", () => {
     const feature = withObviousConstraints(
-      sketch([
-        line("held1", [0, 0], [0.01, 0]),
-        line("b", [0.01, 0], [0.01, 0.01]),
-        {
-          btType: "BTMSketchCurve-4",
-          entityId: "hole",
-          centerId: "held_1",
-          geometry: { ...arc("hole", [0.005, 0.005], 0.001).geometry },
-        },
-      ]),
+      sketch([line("a", [0, 0], [0.01, 0]), line("b", [0.01, 0], [0.01, 0.01])]),
     );
     expect(feature.constraints).toEqual([
       {
         btType: "BTMSketchConstraint-2",
-        entityId: "held__1",
+        entityId: "heldByWeaver1",
         constraintType: "COINCIDENT",
         parameters: [
-          { btType: "BTMParameterString-149", parameterId: "localFirst", value: "held1.end" },
+          { btType: "BTMParameterString-149", parameterId: "localFirst", value: "a.end" },
           { btType: "BTMParameterString-149", parameterId: "localSecond", value: "b.start" },
         ],
       },
       {
         btType: "BTMSketchConstraint-2",
-        entityId: "held__2",
+        entityId: "heldByWeaver2",
         constraintType: "HORIZONTAL",
-        parameters: [
-          { btType: "BTMParameterString-149", parameterId: "localFirst", value: "held1" },
-        ],
+        parameters: [{ btType: "BTMParameterString-149", parameterId: "localFirst", value: "a" }],
       },
       {
         btType: "BTMSketchConstraint-2",
-        entityId: "held__3",
+        entityId: "heldByWeaver3",
         constraintType: "VERTICAL",
         parameters: [{ btType: "BTMParameterString-149", parameterId: "localFirst", value: "b" }],
       },
     ]);
     expect(feature.entities).toMatchObject([
-      { startPointId: "held1.start", endPointId: "held1.end" },
+      { startPointId: "a.start", endPointId: "a.end" },
       { startPointId: "b.start", endPointId: "b.end" },
-      { entityId: "hole", centerId: "held_1" },
     ]);
   });
 });

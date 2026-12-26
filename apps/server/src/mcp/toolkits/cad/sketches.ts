@@ -1,7 +1,11 @@
 import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 
+import { firstFew } from "./describe.ts";
 import { inputsOf, isObject } from "./feature.ts";
+
+/** That many sketches with constraints from Weaver are named. */
+const MAX_HELD = 6;
 
 /** What keeps a person from changing this sketch by hand, or null. */
 const looseness = ({ entities, constraints }: OnshapeFeature) => {
@@ -39,11 +43,11 @@ export const heldSketches = (
     const kinds = new Set(
       sketch.constraints.filter(isObject).map(({ constraintType }) => String(constraintType)),
     );
-    return [`"${shownName(sketch)}" (${sketch.featureId}) got ${[...kinds].join(", ")}`];
+    return [`"${shownName(sketch)}" (${sketch.featureId}: ${[...kinds].join(", ")})`];
   });
   return lines.length === 0
     ? null
-    : `Weaver added constraints that already hold as drawn: ${lines.join("; ")}.`;
+    : `Weaver added constraints that already hold as drawn to ${firstFew(lines, MAX_HELD)}.`;
 };
 
 /**

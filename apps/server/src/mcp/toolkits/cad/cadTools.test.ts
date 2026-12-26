@@ -1122,7 +1122,7 @@ live("V8 says which new sketches a person can hardly change by hand", () =>
       edits: adding(loose!, rail!, plateSketch, undimensioned),
     });
     expect(first.sketches).toBe(
-      'Weaver added constraints that already hold as drawn: "Rail sketch" (railSketch) got COINCIDENT, HORIZONTAL, VERTICAL. 2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no dimension, "Square" (square) has no dimension.',
+      'Weaver added constraints that already hold as drawn to "Rail sketch" (railSketch: COINCIDENT, HORIZONTAL, VERTICAL). 2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no dimension, "Square" (square) has no dimension.',
     );
     // Only what this call draws counts: the rest may be the user's.
     const second = yield* call("cad_edit", {
@@ -1261,38 +1261,38 @@ live("V22 holds a new sketch as it is in the end, and lets go when it is drawn d
         change("own", { constraints: [own("HORIZONTAL")] }),
         { action: "delete", featureId: "gone" },
         { action: "delete", featureId: "again" },
-        ...adding(sketch("again", 0, [own("HORIZONTAL")])),
+        ...adding({ ...sketch("again", Math.PI / 2), name: "Again" }),
       ],
     });
     expect(yield* kinds).toEqual({
-      renamed: ["held1 HORIZONTAL"],
+      renamed: ["heldByWeaver1 HORIZONTAL"],
       redrawn: [],
       own: ["mine HORIZONTAL"],
-      again: ["mine HORIZONTAL"],
+      again: ["heldByWeaver1 VERTICAL"],
     });
     expect(first.sketches).toContain(
-      'Weaver added constraints that already hold as drawn: "Renamed" (renamed) got HORIZONTAL. 4 of 4',
+      'Weaver added constraints that already hold as drawn to "Renamed" (renamed: HORIZONTAL), "Again" (again: VERTICAL). 4 of 4',
     );
-    // In a later call the drawing changes, once to a slanted line and once to an upright one.
-    const history = mirror.readHistory({ threadId: mine });
-    const steps = (yield* history).length;
+    // One version for the drawing and what Weaver added to it, whose undo leads to the empty part.
+    const versions = yield* mirror.readHistory({ threadId: mine });
+    expect(versions.map((one) => one.revision)).toEqual([first.revision, revision]);
+    expect(versions[0]).toMatchObject({ undoTo: revision });
+    // In later calls a dimension leaves Weaver's constraint alone, and a slanted line takes only that away.
+    const dimension = {
+      ...own("LENGTH"),
+      parameters: [...own("LENGTH").parameters, quantity("length", "10 mm")],
+    };
     const second = yield* call("cad_edit", {
       revision: first.revision,
-      edits: [change("renamed", { entities: slanted })],
+      edits: [change("renamed", { constraints: [dimension] })],
     });
-    expect((yield* kinds).renamed).toEqual([]);
+    expect((yield* kinds).renamed).toEqual(["heldByWeaver1 HORIZONTAL", "mine LENGTH"]);
     const third = yield* call("cad_edit", {
       revision: second.revision,
-      edits: adding(sketch("upright", 0)),
+      edits: [change("renamed", { entities: slanted }), change("own", { entities: slanted })],
     });
-    const fourth = yield* call("cad_edit", {
-      revision: third.revision,
-      edits: [change("upright", { entities: sketch("upright", Math.PI / 2).entities })],
-    });
-    expect((yield* kinds).upright).toEqual(["held1 VERTICAL"]);
-    expect(fourth.sketches).toContain('"upright" (upright) got VERTICAL');
-    // One step for the drawing and what Weaver added to it.
-    expect(yield* history).toHaveLength(steps + 3);
+    expect(yield* kinds).toMatchObject({ renamed: ["mine LENGTH"], own: ["mine HORIZONTAL"] });
+    expect(third.sketches).toBeUndefined();
   }),
 );
 

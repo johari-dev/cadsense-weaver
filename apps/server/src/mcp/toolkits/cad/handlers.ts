@@ -143,8 +143,8 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   );
   const order = draft.workingFeatures.map(({ featureId }) => featureId);
   const operations: Array<CadOperation> = [];
-  /** What this call draws, or draws anew. */
-  const drawn = new Set<string>();
+  /** What this call adds. */
+  const fresh = new Set<string>();
   const existing = Effect.fnUntraced(function* (featureId: string) {
     return (
       current.get(featureId) ??
@@ -193,16 +193,14 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
             ? null
             : (yield* existing(after)).featureId;
       const feature = yield* complete(added);
-      drawn.add(featureId);
+      fresh.add(featureId);
       operations.push({ _tag: "add-feature", feature, afterFeatureId });
       order.splice(afterFeatureId === null ? 0 : order.indexOf(afterFeatureId) + 1, 0, featureId);
     } else if (edit.action === "update") {
       const before = yield* existing(edit.featureId);
       const merged = mergeFeature(before, edit.changes);
       if (Result.isFailure(merged)) return yield* invalid(`${merged.failure} Nothing was saved.`);
-      const sent = yield* decodeFeature(merged.success);
-      const next = withoutOutdated(before, sent);
-      if (next !== sent) drawn.add(before.featureId);
+      const next = withoutOutdated(before, yield* decodeFeature(merged.success));
       // Agents read the name as people do. Written back like that, it is no new one.
       const name = next.name === shownName(before) ? before.name : next.name;
       const feature = yield* complete({ ...next, name }, before);
@@ -210,14 +208,14 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     } else {
       const { featureId } = yield* existing(edit.featureId);
       current.delete(featureId);
-      drawn.delete(featureId);
+      fresh.delete(featureId);
       operations.push({ _tag: "delete-feature", featureId });
       order.splice(order.indexOf(featureId), 1);
     }
   }
   // Only now, because a later edit of the same call may change, finish or delete a sketch.
   const held = new Set<string>();
-  for (const featureId of drawn) {
+  for (const featureId of fresh) {
     const at = operations.findLastIndex(
       (one) => one._tag !== "delete-feature" && one.feature.featureId === featureId,
     );
