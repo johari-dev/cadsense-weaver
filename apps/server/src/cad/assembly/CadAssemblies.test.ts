@@ -1355,7 +1355,7 @@ robotTest("P1.13 a refusal between two that never come is an answer too", (world
     const assemblies = yield* world.start;
     const kinds = ["1", "2", "3", "4"].map((digit) => `f${digit}`.padEnd(24, "0"));
     onshape.assemblies[ROBOT] = kinds.map((tab) => ({ name: tab, tab }));
-    const gates = yield* Effect.all(kinds.map(() => Deferred.make<void>()));
+    const gates = yield* Effect.forEach(kinds, () => Deferred.make<void>());
     const at = (path: string) => kinds.findIndex((tab) => path.endsWith(`/e/${tab}/gltf`));
     onshape.before = (path) => (gates[at(path)] ? Deferred.await(gates[at(path)]!) : Effect.void);
     onshape.fails = (path) =>
