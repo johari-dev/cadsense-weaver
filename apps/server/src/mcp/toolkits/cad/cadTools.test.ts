@@ -146,6 +146,8 @@ const connect = Effect.fn("connect")(function* (
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
   /** As Onshape had it at the last sync. The real one shows it where this computer has no shape. */
   let isDiskFull = false;
+  /** The file of the last rebuild cannot be read. The real one only logs that. */
+  let isShapeLost = false;
   let synced: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
   /** Holds what a rebuild looks up before it starts, which nothing can interrupt. */
   let beforeStart: Effect.Effect<void> = Effect.void;
@@ -231,7 +233,7 @@ const connect = Effect.fn("connect")(function* (
           // Asks for a rebuild of its own, which can fail.
           bodiesAt: (input) => bodiesNow(input, () => (isDiskFull ? synced : (shape ?? synced))),
           bodiesIn: ({ result, ...input }) =>
-            result.modelId === null ? Effect.succeed([]) : bodiesNow(input),
+            result.modelId === null || isShapeLost ? Effect.succeed([]) : bodiesNow(input),
           bodies: () => Effect.die("unused"),
           inDraft: () => Effect.die("unused"),
           whereabouts: () => Effect.die("unused"),
@@ -321,6 +323,7 @@ const connect = Effect.fn("connect")(function* (
     /** From here on, Onshape has the shape that this computer made last. */
     syncShape: () => void (synced = shape),
     fillDisk: () => void (isDiskFull = true),
+    loseShape: (next: boolean) => void (isShapeLost = next),
     addStray: () => void (hasStray = true),
     /** Runs each time somebody asks which bodies there are. */
     beforeBodies: (next: Effect.Effect<void>) => void (beforeBodies = next),
@@ -1237,7 +1240,7 @@ live("a read waits also for an edit that begins while it waits for another", () 
 // to be, or a size is wrong.
 live("an edit answers how its rebuild went, and what came out and how large", () =>
   Effect.gen(function* () {
-    const { call, beforeBodies, holdRebuild, revision } = yield* emptyPart();
+    const { call, beforeBodies, holdRebuild, loseShape, revision } = yield* emptyPart();
     const first = yield* call("cad_edit", {
       revision,
       edits: adding(...blocks("rail", "Rail", [-0.2])),
@@ -1273,13 +1276,20 @@ live("an edit answers how its rebuild went, and what came out and how large", ()
       }),
     );
     expect(unseen.parts).toEqual([]);
-    expect(unseen.rebuilt.at(-1)).toContain("Which parts came out could not be seen now.");
+    expect(unseen.rebuilt[0]).toContain("Which parts came out could not be seen now.");
     beforeBodies(Effect.void);
+    loseShape(true);
+    const lost = yield* call("cad_edit", {
+      revision: unseen.revision,
+      edits: adding(...blocks("pad", "Pad", [0.95])),
+    });
+    expect(lost.rebuilt[0]).toContain("Which parts came out could not be seen now.");
+    loseShape(false);
     holdRebuild();
     const [slow, took] = yield* timed(
       call("cad_edit", {
-        revision: unseen.revision,
-        edits: adding(...blocks("lid", "Lid", [1])),
+        revision: lost.revision,
+        edits: adding(...blocks("lid", "Lid", [1.1])),
       }),
     );
     expect(slow.rebuilt).toEqual([expect.stringContaining("Still being rebuilt")]);
