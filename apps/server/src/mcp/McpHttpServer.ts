@@ -22,7 +22,6 @@ import * as CadBatches from "../cad/batch/CadBatches.ts";
 import { CAD_ENABLED, CAD_HOLDS_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
 import * as CadPartAndRobot from "../cad/assembly/CadPartAndRobot.ts";
 import * as CadLocalRebuilds from "../cad/local/CadLocalRebuilds.ts";
-import * as CadDrives from "../cad/mechanism/CadDrives.ts";
 import * as CadMirror from "../cad/mirror/CadMirror.ts";
 import * as CadModels from "../cad/models/CadModels.ts";
 import * as CadAssemblies from "../cad/assembly/CadAssemblies.ts";
@@ -1093,7 +1092,7 @@ export const layerTools = Layer.mergeAll(
     ? Layer.mergeAll(
         layerCadToolkit,
         layerCadMatesToolkit,
-        layerCadDriveToolkit.pipe(Layer.provide(CadDrives.layer)),
+        layerCadDriveToolkit,
         // One of them draws at a time, so both must share the service.
         Layer.merge(layerCadViewToolkit, layerCadRobotToolkit).pipe(
           Layer.provide(CadPictures.layer),

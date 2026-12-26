@@ -1,5 +1,7 @@
 import {
+  CadDrive,
   type CadLocalError,
+  type ThreadId,
   CadRequestError,
   type CadThreadInput,
   NonNegativeInt,
@@ -11,24 +13,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import { CadPlacedDrawing } from "../assembly/CadPlacedDrawing.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { makeDriveParts } from "./driveParts.ts";
 import { cited, positionGaps } from "./positionGaps.ts";
-import {
-  DriveError,
-  type Group,
-  Proposal,
-  type Study,
-  RecordedProposal,
-  GRIP_NOTE,
-  POSITION_NOTE,
-  STROKE_UNKNOWN,
-} from "./study.ts";
+import { checkDrive, type DriveCheck } from "./check.ts";
 
+const { DriveError, Proposal, RecordedProposal, GRIP_NOTE, POSITION_NOTE, STROKE_UNKNOWN } =
+  CadDrive;
 const PAGE_SIZE = 60;
 interface Read extends CadThreadInput {
   readonly localCursor?: number;
@@ -37,15 +34,22 @@ interface Seen extends CadThreadInput {
   readonly revision: string;
 }
 type Change =
-  | { readonly action: "propose"; readonly revision: string; readonly proposal: Proposal }
+  | { readonly action: "propose"; readonly revision: string; readonly proposal: CadDrive.Proposal }
   | { readonly action: "accept"; readonly revision: string };
-type Result = Effect.Effect<Study, CadLocalError | DriveError>;
+type Result = Effect.Effect<CadDrive.Study, CadLocalError | CadDrive.DriveError>;
 
 export class CadDrives extends Context.Service<
   CadDrives,
   {
     readonly read: (input: Read) => Result;
-    readonly propose: (input: Seen & { readonly proposal: Proposal }) => Result;
+    readonly check: (
+      input: CadThreadInput,
+      check: CadDrive.CheckInput,
+    ) => Effect.Effect<typeof DriveCheck.Type, CadLocalError | CadDrive.DriveError>;
+    readonly watch: (
+      input: CadThreadInput & { readonly drawing: CadDrive.Drawing },
+    ) => Stream.Stream<CadDrive.Panel | null, CadLocalError>;
+    readonly propose: (input: Seen & { readonly proposal: CadDrive.Proposal }) => Result;
     /** Only for a user action on the exact version they saw. Never exposed as an agent tool. */
     readonly accept: (input: Seen) => Result;
   }
@@ -90,7 +94,10 @@ function historyOf(copy: Copy | null) {
 }
 
 /** A changed input or carrier also changes what can be said about every group that follows it. */
-function dependents(groups: readonly Group[], changed: (group: Group, index: number) => boolean) {
+function dependents(
+  groups: readonly CadDrive.Group[],
+  changed: (group: CadDrive.Group, index: number) => boolean,
+) {
   const affected = new Set(groups.filter(changed).map((group) => group.key));
   const queue = [...affected];
   for (const key of queue) {
@@ -109,15 +116,24 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const lock = yield* KeyedLock.make<string>();
-  const { snapshot, hash } = yield* makeDriveParts;
+  const { snapshot, hash, keyOf } = yield* makeDriveParts;
   const drawing = yield* CadPlacedDrawing;
+  const changes = yield* PubSub.unbounded<ThreadId>();
+  const checks = new Map<ThreadId, CadDrive.CheckInput>();
+  const fileOf = (key: string) => path.join(stateDir, "cad-assemblies", "drives", key + ".json");
 
   const access = Effect.fn("CadDrives.access")(
-    function* ({ threadId, change, localCursor = 0 }: Read & { readonly change?: Change }) {
+    function* ({
+      threadId,
+      change,
+      view,
+      localCursor = 0,
+    }: Read & { readonly change?: Change; readonly view?: CadDrive.Drawing }) {
       const input = { threadId };
-      const { key, cad, parts, placements } = yield* snapshot(input, true);
-      const file = path.join(stateDir, "cad-assemblies", "drives", key + ".json");
-      const evidence = (proposal: Proposal) =>
+      const { key, cad, parts, placements, drawing: current } = yield* snapshot(input, !view);
+      if (view && !sameJson(view, current)) return yield* changed();
+      const file = fileOf(key);
+      const evidence = (proposal: CadDrive.Proposal) =>
         Effect.forEach(proposal.groups, (group) =>
           hash(cited(group).map((id) => [id, parts.get(id)])),
         );
@@ -190,6 +206,7 @@ const make = Effect.gen(function* () {
           Effect.provideService(Path.Path, path),
           Effect.mapError(storageFailed),
         );
+        yield* PubSub.publish(changes, threadId);
         // The rename succeeded. Only a fresh read can say which groups still match.
         const after = yield* snapshot(input).pipe(Effect.orElseSucceed(() => null));
         if (after?.cad !== cad)
@@ -279,7 +296,7 @@ const make = Effect.gen(function* () {
         proposal,
         ...(accepted && { confirmed }),
         notes,
-      } satisfies Study;
+      } satisfies CadDrive.Study;
     },
     (effect, { threadId }) =>
       lock
@@ -293,12 +310,48 @@ const make = Effect.gen(function* () {
         ),
   );
 
+  // The panel already follows the assembly and its placements. It subscribes for the
+  // displayed drawing only. A drive change can arrive even during the initial read.
+  const watch: CadDrives["Service"]["watch"] = ({ threadId, drawing: view }) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const announced = yield* PubSub.subscribe(changes);
+        const key = yield* keyOf(threadId, view.on);
+        const readPanel = Effect.gen(function* () {
+          // Do not build, draw or read parts just to discover there is no study.
+          if (!(yield* fs.exists(fileOf(key)).pipe(Effect.mapError(storageFailed)))) return null;
+          const study = yield* access({ threadId, view });
+          if (study.state === "empty") return null;
+          const check = checks.get(threadId);
+          return { study, check: check?.revision === study.revision ? check : null };
+        }).pipe(Effect.catchTag("DriveError", () => Effect.succeed(null)));
+        return Stream.make(threadId).pipe(
+          Stream.concat(Stream.fromSubscription(announced)),
+          Stream.filter((changed) => changed === threadId),
+          Stream.buffer({ capacity: 1, strategy: "sliding" }),
+          Stream.mapEffect(() => readPanel),
+          Stream.changesWith(sameJson),
+        );
+      }),
+    );
+
   return CadDrives.of({
+    watch,
+    check: Effect.fn("CadDrives.checkLatest")(function* (
+      { threadId }: CadThreadInput,
+      input: CadDrive.CheckInput,
+    ) {
+      const result = yield* checkDrive(yield* access({ threadId }), input);
+      // Checking is read-only. Keep just the inputs for this session, never a stored answer.
+      checks.set(threadId, input);
+      yield* PubSub.publish(changes, threadId);
+      return result;
+    }),
     read: Effect.fn("CadDrives.read")(({ threadId, localCursor = 0 }: Read) =>
       access({ threadId, localCursor }),
     ),
     propose: Effect.fn("CadDrives.propose")(
-      ({ threadId, revision, proposal }: Seen & { readonly proposal: Proposal }) =>
+      ({ threadId, revision, proposal }: Seen & { readonly proposal: CadDrive.Proposal }) =>
         access({ threadId, change: { action: "propose", revision, proposal } }),
     ),
     accept: Effect.fn("CadDrives.accept")(({ threadId, revision }: Seen) =>

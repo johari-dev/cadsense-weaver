@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type CadAssembly,
+  CadDrive,
   type CadAssemblyStatus,
   CadRequestError,
   OnshapeFeature,
@@ -19,6 +20,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
@@ -41,7 +43,6 @@ import * as CadModels from "../models/CadModels.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import * as CadDrives from "./CadDrives.ts";
 import { DriveCheck } from "./check.ts";
-import { Study } from "./study.ts";
 
 // Only the open robot is stood in for. Use the app's MCP registration, caller checks and disk store.
 const features = Schema.decodeSync(Schema.Array(OnshapeFeature))(bracket.features);
@@ -126,7 +127,7 @@ const call = (args?: Record<string, unknown>, threadId = mine) =>
     Effect.provideService(McpSchema.McpServerClient, client),
   );
 const invalidParams = Schema.is(McpSchema.InvalidParams);
-const decodeStudy = Schema.decodeUnknownEffect(Study);
+const decodeStudy = Schema.decodeUnknownEffect(CadDrive.Study);
 const decodeRecord = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 const read = (args?: Record<string, unknown>, threadId = mine) =>
   call(args, threadId).pipe(Effect.flatMap((result) => decodeStudy(result.structuredContent)));
@@ -1045,4 +1046,73 @@ it.effect("names other driven branches and requires their loads before predictin
     expect(complete.notes.join(" ")).toContain("second");
     expect(complete.secondsToSpeed).toBeGreaterThan(0);
   }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
+it.effect(
+  "shows only the open drawing's drive and the last successful check of that revision",
+  () =>
+    Effect.gen(function* () {
+      const { start, world } = yield* setup;
+      const app = yield* start;
+      const drives = Context.get(app, CadDrives.CadDrives);
+      const { microversionId: _, ...on } = ref;
+      const drawing = {
+        on,
+        assemblyRevision: 1,
+        modelId: "bench",
+        placingRevision: 0,
+        draftRevision: null,
+      };
+      const panel = (view = drawing, threadId = mine) => drives.watch({ threadId, drawing: view });
+      const first = (stream: ReturnType<typeof panel>) =>
+        stream.pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
+      world.onRead = () => {
+        throw Error("No study to inspect");
+      };
+      expect(yield* first(panel())).toBeNull();
+      world.onRead = () => {};
+      const { revision } = yield* read().pipe(Effect.provide(app));
+      const proposed = { groups: [bank, shaft], omissions: [] };
+      const pending = yield* read({ revision, proposal: proposed }).pipe(Effect.provide(app));
+      expect(yield* first(panel({ ...drawing, modelId: "older" }))).toBeNull();
+      expect(yield* first(panel({ ...drawing, placingRevision: 1 }))).toBeNull();
+      expect(yield* first(panel({ ...drawing, assemblyRevision: 2 }))).toBeNull();
+      expect(yield* first(panel(undefined, ThreadId.make("other")))).toBeNull();
+      expect((yield* first(panel()))?.study.proposal).toEqual(proposed);
+      const asked = { revision: pending.revision, output: "roller", mode, goal };
+      const seen = yield* panel().pipe(
+        Stream.take(3),
+        Stream.zipWithIndex,
+        Stream.mapEffect(([value, index]) =>
+          Effect.gen(function* () {
+            if (index === 0) yield* check(asked).pipe(Effect.provide(app));
+            if (index === 1) {
+              expect(
+                (yield* call({ ...asked, output: "absent" }).pipe(Effect.provide(app))).isError,
+              ).toBe(true);
+              expect((yield* first(panel()))?.check).toEqual(asked);
+              yield* drives.accept({ threadId: mine, revision: pending.revision });
+            }
+            return value;
+          }),
+        ),
+        Stream.runCollect,
+      );
+      expect(seen.map((v) => [v?.study.state, v?.check])).toEqual([
+        ["proposed", null],
+        ["proposed", asked],
+        ["confirmed", null],
+      ]);
+      const accepted = seen[2]!.study;
+      yield* Effect.flip(drives.accept({ threadId: mine, revision: pending.revision }));
+      expect(accepted.confirmed).toEqual(proposed);
+      world.assembly = movedShaft;
+      world.revision++;
+      expect(yield* first(panel())).toBeNull();
+      const stale = yield* first(panel({ ...drawing, assemblyRevision: 2 }));
+      expect(stale?.study.state).toBe("stale");
+      expect(stale?.study.review.reinspect).toEqual(["roller"]);
+      expect(stale?.check).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(base)),
 );

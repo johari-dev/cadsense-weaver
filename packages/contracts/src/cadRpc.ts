@@ -22,6 +22,7 @@ import {
   CadSeenBatch,
 } from "./cadBatch.ts";
 import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
+import * as CadDrive from "./cadDrive.ts";
 import { CadLocalRebuild, CadLocalResult } from "./cadLocalRebuild.ts";
 import {
   CadMilestone,
@@ -68,6 +69,8 @@ export const CAD_WS_METHODS = {
   readAssembly: "cad.readAssembly",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
+  subscribeDrive: "cad.subscribeDrive",
+  reviewDrive: "cad.reviewDrive",
   updatePlacing: "cad.updatePlacing",
   stepPlacing: "cad.stepPlacing",
   subscribePlacing: "cad.subscribePlacing",
@@ -767,6 +770,27 @@ const CadSubscribeAssemblyRpc = Rpc.make(CAD_WS_METHODS.subscribeAssembly, {
   stream: true,
 });
 
+/** Current proposal and check on the drawing the panel shows. Null without a matching study. */
+const CadSubscribeDriveRpc = Rpc.make(CAD_WS_METHODS.subscribeDrive, {
+  payload: Schema.Struct({ ...CadThreadInput.fields, drawing: CadDrive.Drawing }),
+  success: Schema.NullOr(CadDrive.Panel),
+  error: localError,
+  stream: true,
+});
+
+/** Editing makes a new proposal. Acceptance always concerns the exact, complete proposal seen. */
+const CadReviewDriveRpc = Rpc.make(CAD_WS_METHODS.reviewDrive, {
+  payload: Schema.Struct({
+    ...CadThreadInput.fields,
+    revision: Schema.String,
+    change: Schema.Union([
+      Schema.Struct({ action: Schema.Literal("propose"), proposal: CadDrive.Proposal }),
+      Schema.Struct({ action: Schema.Literal("accept") }),
+    ]),
+  }),
+  error: Schema.Union([localError, CadDrive.DriveError]),
+});
+
 /** The list that the client saw. Fails with `places-changed` when it is another one by now. */
 const SeenPlacing = {
   ...CadThreadInput.fields,
@@ -846,6 +870,8 @@ export const CadAssemblyRpcGroup = RpcGroup.make(
   CadReadAssemblyRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,
+  CadSubscribeDriveRpc,
+  CadReviewDriveRpc,
   CadUpdatePlacingRpc,
   CadStepPlacingRpc,
   CadSubscribePlacingRpc,
