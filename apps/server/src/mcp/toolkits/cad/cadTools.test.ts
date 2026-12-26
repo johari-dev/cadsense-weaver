@@ -353,6 +353,11 @@ live("reads and edits a part only as new as the robot, or says that it is older"
       expect(yield* agent.refusal("cad_edit", again)).toMatch(older);
     }
     expect(yield* agent.history).toEqual(before);
+    // The robot can also be synced while the edit is being prepared.
+    let looks = 0;
+    agent.stands(Effect.sync(() => ((looks += 1) === 1 ? null : "not-read")));
+    expect(yield* agent.refusal("cad_edit", again)).toMatch(older);
+    expect(yield* agent.history).toEqual(before);
     // Brought up to date first, it has another revision than the one the agent read.
     const rest = bracket.features.slice(0, -1);
     agent.stands(

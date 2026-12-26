@@ -324,6 +324,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           Effect.orElseSucceed(() => []),
         ),
       );
+      // Looking for the bodies can take long, and the robot can have been synced meanwhile.
+      const late = yield* partLag;
+      if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
       const saved = yield* mirror
         .updateDraft(
           {
@@ -350,7 +353,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         revision: saved.revision,
         changes: bounded([...lookLines(after), ...changeLines(after)]),
         problems: boundedProblems(checkDraft(after).problems),
-        ...(lag !== null && { warning: lag.words }),
+        ...(late !== null && { warning: late.words }),
       };
     }),
   ),

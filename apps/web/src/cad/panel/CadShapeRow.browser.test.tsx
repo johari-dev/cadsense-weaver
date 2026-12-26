@@ -1574,6 +1574,9 @@ it("says that the part is older than the robot, until a sync has brought it up t
   await expect.element(olderThanRobot).toBeVisible();
   await act(() => app.cad.set({ batch: batchOf({ _tag: "merged", mergedInto: null } as never) }));
   await expect.element(olderThanRobot).not.toBeInTheDocument();
+  // Its card can stay open long after the part has the merge, and somebody can change it again.
+  await act(() => app.cad.set({ draft: draftOf([], 3, MOVED) }));
+  await expect.element(olderThanRobot).toBeVisible();
   await act(() => app.cad.set({ batch: null, isOlderThanRobot: false }));
   await expect.element(note).not.toBeInTheDocument();
 });
