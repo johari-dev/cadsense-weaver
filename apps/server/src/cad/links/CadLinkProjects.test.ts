@@ -227,10 +227,20 @@ scenario(
       const open = links.open({ threadId: thread("one"), url: ROBOT, name });
       assert.deepStrictEqual(yield* Effect.flip(open), new OnshapeSignedOutError());
       assert.deepStrictEqual(yield* left, NOTHING);
-      cad.wait = Effect.sync(() => void (cad.session = before));
+      cad.session = before;
+      cad.wait = Effect.void;
       yield* open;
       assert.deepStrictEqual((yield* left).titles, [name]);
     }),
+);
+
+scenario("P2 opens it again for whoever has signed in meanwhile", ({ cad, links, left }) =>
+  Effect.gen(function* () {
+    cad.wait = Effect.sync(() => void (cad.session = { ...cad.session, accountId: id("b") }));
+    yield* links.open({ threadId: thread("one"), url: ROBOT, name });
+    assert.deepStrictEqual(cad.opened, ["robot in one", "robot in one"]);
+    assert.deepStrictEqual((yield* left).titles, [name]);
+  }),
 );
 
 scenario("P3 P9 has one project for a document, whatever links lead to it", (world) =>

@@ -4,6 +4,7 @@ import {
   CadRequestError,
   CommandId,
   type OnshapeDocumentId,
+  OnshapeWrongAccountError,
   ProjectId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -113,15 +114,12 @@ const make = Effect.gen(function* () {
     (effect, documentId) => documentLock.withLock(documentId, effect),
   );
 
-  const open: CadLinkProjects["Service"]["open"] = Effect.fn("CadLinkProjects.open")(function* ({
-    threadId,
-    url,
-    name,
-  }) {
+  const openOnce = Effect.fnUntraced(function* ({ threadId, url, name }: CadOpenLinkInput) {
     const { documentId, workspaceId, versionId, microversionId, elementId } = yield* parseLink(url);
     if (versionId !== undefined || microversionId !== undefined)
       return yield* refuse("saved-version");
     if (workspaceId === undefined || elementId === undefined) return yield* refuse("no-tab");
+    const expected = yield* OnshapeBridge.signedInAccount(bridge);
     const input = { threadId, url: linkOf(documentId, workspaceId, elementId) };
     const tabName = yield* together.openRobot(input).pipe(
       Effect.andThen(assemblies.read({ threadId })),
@@ -135,12 +133,20 @@ const make = Effect.gen(function* () {
           ),
       ),
     );
-    // What an assembly can do without is read last, and may be missing because the user signed out meanwhile. Then
-    // its shapes would not come either, so the link waits for the next sign-in.
-    yield* OnshapeBridge.signedInAccount(bridge);
+    // What an assembly can do without is read last, and may be missing because the user signed out or switched
+    // accounts meanwhile. Then its shapes would not come either.
+    const actual = yield* OnshapeBridge.signedInAccount(bridge);
+    if (actual !== expected) return yield* new OnshapeWrongAccountError({ expected, actual });
     const title = nameOf(name ?? "") ?? nameOf(tabName) ?? "Onshape project";
     return { projectId: yield* projectFor(documentId, title) };
   });
+
+  const open: CadLinkProjects["Service"]["open"] = Effect.fn("CadLinkProjects.open")((input) =>
+    openOnce(input).pipe(
+      // There is no project yet, so the link opens as well for whoever is signed in by now.
+      Effect.retry({ times: 1, while: ({ _tag }) => _tag === "OnshapeWrongAccountError" }),
+    ),
+  );
 
   return CadLinkProjects.of({ open });
 });
