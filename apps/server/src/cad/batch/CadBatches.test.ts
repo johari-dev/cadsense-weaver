@@ -11876,8 +11876,15 @@ for (const [title, answer] of [
             on: isHistoryRead,
             answer: () => ({ status: 200, body: answer(onshape.branches()[0]!.history) }),
           });
+          // Then it asks again before the very next write.
+          let writtenAtNext = 0;
+          onshape.interfere({
+            on: isHistoryRead,
+            before: Effect.sync(() => (writtenAtNext = onshape.calls.filter(isAdd).length)),
+          });
           if (!isTouched) {
             assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+            assert.strictEqual(writtenAtNext, 41);
             // Once more right after, and at the end.
             return assert.lengthOf(onshape.calls.filter(isHistoryRead), 3);
           }
@@ -11943,4 +11950,43 @@ scenario(
       yield* world.discard;
       assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
     }),
+);
+
+scenario(
+  "H10 a long batch that an older version called ready is built again before its merge",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      yield* world.apply;
+      yield* world.settled;
+      const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+      delete saved.historyRead;
+      NodeFS.writeFileSync(world.file, JSON.stringify(saved));
+      yield* world.restart;
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      assert.isFalse(onshape.calls.some(isMerge));
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+    }),
+);
+
+const manyTables = Array.from({ length: 51 }, (_, at) => at.toString(16).padStart(24, "c"));
+scenario(
+  "H11 values in more than fifty Variable Studios go in, and a feature after them",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      for (const tab of manyTables) world.changeVariable("width", "50 mm", tab);
+      world.change(addBrace);
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      // One for each table, and one at the end.
+      assert.lengthOf(onshape.calls.filter(isHistoryRead), manyTables.length + 1);
+    }),
+  undefined,
+  (onshape) => {
+    for (const tab of manyTables) onshape.editTable(onshape.main().id, tab, () => sizes);
+  },
 );

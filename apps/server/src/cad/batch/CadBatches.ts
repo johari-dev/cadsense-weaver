@@ -370,6 +370,16 @@ const decodeRecord = Schema.decodeUnknownOption(StepRecordJson);
 /** After so many of our writes the history is looked at. A step can take a few more before the next one. */
 const WRITES_PER_LOOK = BatchOnshape.HISTORY_LENGTH - 10;
 
+/** So many writes since the last look that the history could not show them all. An older version made no looks. */
+const isLookOverdue = ({ ownVersions = [], historyRead }: SavedBatch) =>
+  !ownVersions.includes(null) &&
+  ownVersions.length - (historyRead?.writes ?? 0) >= BatchOnshape.HISTORY_LENGTH;
+/** After a write of ours that the history showed right after the one before. */
+const lookedAt = (saved: SavedBatch, version: OnshapeMicroversionId | null): SavedBatch =>
+  version === null || saved.ownVersions === undefined
+    ? saved
+    : { ...saved, historyRead: { version, writes: saved.ownVersions.length } };
+
 /** The batch after a write of ours. */
 const wrote = (saved: SavedBatch, version: OnshapeMicroversionId | null): SavedBatch => ({
   ...saved,
@@ -1939,10 +1949,10 @@ const make = Effect.gen(function* () {
       if (own.length < group.length || own.at(-1)?.before !== after)
         return yield* stopped("branch-changed");
       after = history[0].microversionId;
-      yield* job.set({
-        ...own.toReversed().reduce((saved, one) => wrote(saved, one.microversionId), job.saved),
-        firstSeen: after,
-      });
+      const named = own
+        .toReversed()
+        .reduce((saved, one) => wrote(saved, one.microversionId), job.saved);
+      yield* job.set({ ...lookedAt(named, after), firstSeen: after });
     }
     yield* job.setState({ _tag: "checking" });
     const named = yield* job.onshape.parts(after, source.elementId).pipe(rejected("check"));
@@ -2241,7 +2251,7 @@ const make = Effect.gen(function* () {
       versionAfter = last.microversionId;
       written.push(versionAfter);
     }
-    yield* job.set({ ...written.reduce(wrote, job.saved), tables: sent });
+    yield* job.set({ ...lookedAt(written.reduce(wrote, job.saved), versionAfter), tables: sent });
   });
 
   /** Stops unless the branch's tables are main's with the draft's values. */
@@ -3186,7 +3196,7 @@ const make = Effect.gen(function* () {
       const mainNow = yield* job.onshape
         .microversion(job.mainId)
         .pipe(BatchOnshape.refusedMeansBlocked);
-      if (mainNow !== checkedAgainst) {
+      if (mainNow !== checkedAgainst || isLookOverdue(job.saved)) {
         if (!isOfThisApp(job.saved)) return yield* requestError("batch-of-other-app");
         // The lost merge may have landed only just now.
         if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
