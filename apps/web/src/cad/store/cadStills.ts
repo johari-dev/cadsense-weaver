@@ -8,6 +8,8 @@ export interface CadStill {
   readonly camera: CadCamera;
   /** Whether it was taken in the clay view, and not in the parts' own colors. */
   readonly isClay: boolean;
+  /** Whether all of the model was in it. */
+  readonly isWhole: boolean;
   /** Already painted, so putting it in the page shows it in that same frame. */
   readonly picture: HTMLCanvasElement;
 }
@@ -27,6 +29,8 @@ interface StoredStill {
   readonly tile?: Blob;
   /** Missing in stills from before the clay view, which are all in color. */
   readonly isClay?: boolean;
+  /** Missing in stills from before a part that grew was fitted. */
+  readonly isWhole?: boolean;
   readonly savedAt: number;
 }
 
@@ -139,6 +143,7 @@ export function createCadStills() {
       modelId: stored.modelId,
       camera: stored.camera,
       isClay: stored.isClay ?? false,
+      isWhole: stored.isWhole ?? false,
       picture: paint(await createImageBitmap(stored.image)),
     };
     // A newer view may have been captured while this one was decoding.
@@ -184,16 +189,17 @@ export function createCadStills() {
       );
     },
 
-    put: async (key: string, modelId: string, { camera, image, inColor }: CadCapture) => {
+    put: async (key: string, modelId: string, { camera, isWhole, image, inColor }: CadCapture) => {
       const isClay = inColor !== null;
-      const still: CadStill = { modelId, camera, isClay, picture: paint(image) };
+      const still: CadStill = { modelId, camera, isClay, isWhole, picture: paint(image) };
       memory.set(key, still, decodedBytes(still));
       const encoded = await attempt(encode(still.picture, inColor));
       // Newer views make this one pointless to keep.
       if (!encoded || memory.get(key) !== still) return;
       tiles.set(key, { modelId, tile: encoded.tile });
       for (const report of watchers.get(key) ?? []) report();
-      await attempt(write({ key, modelId, camera, isClay, ...encoded, savedAt: Date.now() }));
+      const savedAt = Date.now();
+      await attempt(write({ key, modelId, camera, isClay, isWhole, ...encoded, savedAt }));
     },
 
     /** Calls `report` after each new tile for this key, until the returned function is called. */

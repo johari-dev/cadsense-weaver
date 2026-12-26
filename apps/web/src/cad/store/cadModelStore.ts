@@ -367,7 +367,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // A cut belongs to the panel or thread that was here before, and the same model would keep it.
       // Not when that left, or the model would show whole until the page has painted without it.
       if (live === null) viewer.setSection(null);
-      await viewer.show(file.modelId, from);
+      // A robot is framed by its panel, and the same model was left the way it is.
+      const hasChanged = !hasStill && source._tag !== "assembly";
+      const wasInView = hasChanged && last !== null && from === last.camera && last.isWhole;
+      await viewer.show(file.modelId, from, wasInView);
       if (signal.aborted) {
         // Another one was asked for meanwhile, but this one is on the canvas by now.
         if (live?.viewer !== viewer) return;

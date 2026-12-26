@@ -134,8 +134,8 @@ let arriving: { readonly animate: boolean; readonly margin: FitMargin } | null =
 /** The corners of the one before, leaving out those that were only looked at. */
 let grewFrom: ReadonlyArray<Vec3> | null = null;
 
-/** A new model waiting to fit once the canvas has a size. */
-let fitFrom: { margin: FitMargin } | null = null;
+/** A new model waiting to fit once the canvas has a size, with `camera` only if it is not in view from there. */
+let fitFrom: { margin: FitMargin; camera: CadCamera | null } | null = null;
 
 const moving = () => goal !== null;
 const hasSize = () => size.width > 0 && size.height > 0;
@@ -158,10 +158,11 @@ function onFrame(now: number) {
 
   let settled = false;
   if (fitFrom) {
-    shown = {
-      ...shown,
-      camera: fitted(shown.model, STANDARD_VIEWS.isometric, shown.explode, fitFrom.margin),
-    };
+    const { margin, camera } = fitFrom;
+    if (!camera || !isInView(cornersOf(shown), camera)) {
+      const direction = camera ?? STANDARD_VIEWS.isometric;
+      shown = { ...shown, camera: fitted(shown.model, direction, shown.explode, margin) };
+    }
     fitFrom = null;
     dirty = true;
   }
@@ -295,16 +296,17 @@ function fitted(
 
 const cornersOf = ({ model, explode }: Shown) => [...partCorners(model.geometry, explode)];
 
+const isInView = (corners: ReadonlyArray<Vec3>, camera: CadCamera) =>
+  corners.every((corner) => {
+    const at = projectPoint(camera, corner, size.width, size.height);
+    return at !== null && at.x >= 0 && at.y >= 0 && at.x <= size.width && at.y <= size.height;
+  });
+
 /** Whether the version before was all in the picture that the camera is headed for, and this one is not. */
 function hasOutgrownView() {
   if (!shown || !grewFrom) return false;
   const camera = goal ?? shown.camera;
-  const isInView = (corners: ReadonlyArray<Vec3>) =>
-    corners.every((corner) => {
-      const at = projectPoint(camera, corner, size.width, size.height);
-      return at !== null && at.x >= 0 && at.y >= 0 && at.x <= size.width && at.y <= size.height;
-    });
-  return isInView(grewFrom) && !isInView(cornersOf(shown));
+  return isInView(grewFrom, camera) && !isInView(cornersOf(shown), camera);
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
@@ -422,7 +424,7 @@ function focused(
 }
 
 function show(input: CadViewerCalls["show"]["input"], call: number) {
-  const { modelId, camera: asked, animate, margin } = input;
+  const { modelId, camera: asked, wasInView, animate, margin } = input;
   const keeps = asked === "current" || asked === "in-view";
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
@@ -443,7 +445,7 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
     goal = kept ? (replaced?.goal ?? null) : null;
     nextView = kept ? (replaced?.nextView ?? null) : null;
     movedAt = null;
-    fitFrom = kept || camera ? null : { margin };
+    fitFrom = kept || (camera && !wasInView) ? null : { margin, camera };
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
@@ -539,8 +541,10 @@ function answer(message: CadViewerCall) {
       const { modelId, camera, highlights, section, places } = shown;
       const { hovered, selected, hint, looks } = highlights;
       const plain = { ...shown, section: null, highlights: NO_HIGHLIGHTS };
+      const model = models.get(modelId)!;
+      const isWhole = isInView(cornersOf({ ...shown, model }), camera);
       const taken = (clay ? [true, false] : [false]).map((clay) => {
-        renderer!.draw(models.get(modelId)!, { ...plain, clay }, size);
+        renderer!.draw(model, { ...plain, clay }, size);
         return createImageBitmap(canvas);
       });
       // Put the live picture back in the same task, so the one of the whole model never shows.
@@ -551,7 +555,8 @@ function answer(message: CadViewerCall) {
       if (suspended) renderer.freeTargets();
       return void Promise.all(taken).then((images) => {
         const [image, inColor] = images as [ImageBitmap, ImageBitmap?];
-        post({ type: "answer", call, output: { image, inColor: inColor ?? null, camera } }, images);
+        const output = { image, inColor: inColor ?? null, camera, isWhole };
+        post({ type: "answer", call, output }, images);
       }, fail(call));
     }
   }

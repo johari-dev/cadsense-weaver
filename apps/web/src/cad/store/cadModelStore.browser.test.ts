@@ -13,6 +13,7 @@ import {
   CadViewerError,
   type CadViewerFailure,
 } from "../viewer/cadViewerTypes";
+import type { CadShownSource } from "../panel/slots";
 import { type CadModelState, createCadModelStore, type OpenCadModel } from "./cadModelStore";
 import { createCadStills } from "./cadStills";
 import { CadServerLostError } from "./downloadModel";
@@ -33,6 +34,7 @@ type Color = keyof typeof COLORS;
 
 const synced: CadModelSource = { _tag: "synced", base: null };
 const batch = { _tag: "batch", batchId: "b" } as CadModelSource;
+const robot: CadShownSource = { _tag: "assembly" };
 const thread = (id: string) => ({
   environmentId: EnvironmentId.make("env"),
   threadId: ThreadId.make(id),
@@ -89,7 +91,10 @@ function createFakeViewer(
     shows: [] as Array<{
       readonly modelId: string;
       readonly camera: CadCamera | CadKeptCamera | null;
+      readonly wasInView?: true;
     }>,
+    /** Whether all of the model is in the picture. */
+    isWhole: true,
     orbit: (azimuth: number) => {
       camera = view(azimuth);
       for (const listener of settled) listener();
@@ -115,8 +120,8 @@ function createFakeViewer(
       fake.mostLoaded = Math.max(fake.mostLoaded, total);
       return { gpuBytes };
     },
-    show: async (modelId, next) => {
-      fake.shows.push({ modelId, camera: next });
+    show: async (modelId, next, wasInView) => {
+      fake.shows.push({ modelId, camera: next, ...(wasInView && { wasInView }) });
       await frame();
       const model = loaded.get(modelId);
       if (!model) throw new Error("not loaded");
@@ -130,15 +135,15 @@ function createFakeViewer(
     setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => {
       if (camera === null || color === null) return null;
-      const at = camera;
+      const [at, { isWhole }] = [camera, fake];
       const taken = (isClay ? [color, "clay" as const] : [color]).map((look) => {
         paint(look);
         return createImageBitmap(canvas);
       });
       const [first, second] = await Promise.all(taken);
       return second
-        ? { image: second, inColor: first!, camera: at }
-        : { image: first!, inColor: null, camera: at };
+        ? { image: second, inColor: first!, camera: at, isWhole }
+        : { image: first!, inColor: null, camera: at, isWhole };
     },
     setClay: (on) => {
       isClay = on;
@@ -207,6 +212,21 @@ function seenIn(host: HTMLElement): Color | null {
   )!;
 }
 
+/** Rewrites what the browser has saved of the threads' last views. */
+async function changeStills(change: (still: Record<string, unknown>) => Record<string, unknown>) {
+  const done = <T>(request: IDBRequest<T>) =>
+    new Promise<T>((resolve, reject) => {
+      request.addEventListener("success", () => resolve(request.result));
+      request.addEventListener("error", () => reject(request.error));
+    });
+  const database = await done(indexedDB.open("cadsense-weaver:cad-stills"));
+  const stills = database.transaction("stills", "readwrite").objectStore("stills");
+  const all: ReadonlyArray<Record<string, unknown>> = await done(stills.getAll());
+  expect(all).not.toHaveLength(0);
+  for (const still of all) await done(stills.put(change(still)));
+  database.close();
+}
+
 async function setUp(options: { readonly limit?: number } = {}) {
   await new Promise((resolve) => {
     const request = indexedDB.deleteDatabase("cadsense-weaver:cad-stills");
@@ -270,7 +290,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         ? (state.onScreen?.revision ?? null)
         : null;
   };
-  const show = (source: CadModelSource, revision: string, isHeld = false) => {
+  const show = (source: CadShownSource, revision: string, isHeld = false) => {
     told.asked = revision;
     opened!.show({ source, revision, isHeld });
   };
@@ -298,7 +318,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
     prepare: (id: string, source = synced, revision = "1") =>
       store.prepare(thread(id), source, revision),
     /** Opens a thread the way the panel does, within one task. */
-    open: (id: string, source = synced, revision = "1") => {
+    open: (id: string, source: CadShownSource = synced, revision = "1") => {
       // As the panel does when its thread changes.
       opened?.close();
       states.length = 0;
@@ -471,6 +491,58 @@ it("never shows the still of a model that has changed", async () => {
   app.open("a", synced, "3");
   expect(app.seen()).toBe(null);
   expect(await app.until("live")).toEqual([null, "black"]);
+});
+
+it.each(["open", "restarted"] as const)(
+  "G1 G3 G8 says that all of a part was in view before it changed, with the app %s",
+  async (state) => {
+    await using app = await setUp();
+    app.models.set("a", "red").set("b", "blue");
+    const leave = async () => {
+      await app.saved();
+      app.open("b");
+      await app.until("live");
+      if (state === "restarted") app.restart();
+    };
+    app.open("a");
+    await app.until("live");
+    app.fake.orbit(2);
+    await leave();
+    app.models.set("a", "green");
+    app.open("a", synced, "2");
+    await app.until("live");
+    expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(2), wasInView: true });
+
+    // Closer, so that not all of it is in view.
+    app.fake.isWhole = false;
+    app.fake.orbit(3);
+    await leave();
+    app.models.set("a", "black");
+    app.open("a", synced, "3");
+    await app.until("live");
+    expect(app.fake.shows.at(-1)).toEqual({ modelId: "black", camera: view(3) });
+  },
+);
+
+it("G5 G7 G9 leaves the view alone of the same model, of a robot, and where nobody knows", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  const visit = async (source: CadShownSource, revision: string) => {
+    app.restart();
+    app.open("a", source, revision);
+    await app.until("live");
+    await app.saved();
+    return app.fake.shows.at(-1);
+  };
+  await visit(synced, "1");
+  expect(await visit(synced, "1")).toEqual({ modelId: "red", camera: view(0) });
+  // As an earlier version of the app saved it.
+  await changeStills(({ isWhole: _isWhole, ...still }) => still);
+  app.models.set("a", "green");
+  expect(await visit(synced, "2")).toEqual({ modelId: "green", camera: view(0) });
+  await visit(robot, "1");
+  app.models.set("a", "blue");
+  expect(await visit(robot, "2")).toEqual({ modelId: "blue", camera: view(0) });
 });
 
 it("keeps stills across a restart and lines them up after a resize", async () => {

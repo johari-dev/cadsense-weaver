@@ -29,6 +29,7 @@ export interface CadViewerCalls {
     input: {
       modelId: string;
       camera: CadCamera | CadKeptCamera | null;
+      wasInView: boolean;
       animate: boolean;
       margin: FitMargin;
     };
