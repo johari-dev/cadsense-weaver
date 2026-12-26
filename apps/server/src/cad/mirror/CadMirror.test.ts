@@ -3744,6 +3744,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       const { revision } = yield* addFeature(mirror, "One");
       const linked = yield* world.setTarget(revision);
       const messages = Effect.map(requestsIn(mirror), (all) => all.map(([message]) => message));
+      // More versions since than the history keeps, so the one that was sent is not in it any more.
+      request.now = null;
+      for (let nth = 0; nth < 50; nth++) yield* addFeature(mirror, `More ${nth}`);
+      expect((yield* world.history).some((one) => one.revision === linked.revision)).toBe(false);
       onshape.edit([added("One")]);
       const merged = {
         threadId,

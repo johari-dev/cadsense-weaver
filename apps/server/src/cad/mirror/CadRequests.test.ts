@@ -114,13 +114,29 @@ it.effect("finds what was running when a file was saved, and nothing for a perso
 
 it.effect("finds the work under way behind any number of messages that wait", () =>
   Effect.gen(function* () {
-    const working = { status: "running", startedAt: DateTime.makeUnsafe(1_000), completedAt: null };
+    const working = {
+      status: "running",
+      startedAt: DateTime.makeUnsafe(1_000),
+      completedAt: null,
+    } as const;
     const waiting = { status: "queued", startedAt: null, completedAt: null } as const;
     const runs = [
-      run("one", 1, working as Partial<OrchestrationV2Run>),
+      run("one", 1, working),
       ...Array.from({ length: 60 }, (_, index) => run(`later ${index}`, index + 2, waiting)),
     ];
-    expect(yield* ask((requests) => requests.at(threadId, 1_500), null, runs)).toBe("asked one");
+    const at = (time: number, all: typeof runs) =>
+      ask((requests) => requests.at(threadId, time), null, all);
+    expect(yield* at(1_500, runs)).toBe("asked one");
+    // It can have ended, and the next one begun, before anybody looks at the file.
+    const [, , ...later] = runs;
+    const ended = [
+      run("one", 1, { ...working, status: "completed", completedAt: DateTime.makeUnsafe(1_600) }),
+      run("two", 2, { ...working, status: "running", startedAt: DateTime.makeUnsafe(1_700) }),
+      ...later,
+    ];
+    expect(yield* at(1_500, ended)).toBe("asked one");
+    expect(yield* at(1_650, ended)).toBeNull();
+    expect(yield* at(1_800, ended)).toBe("asked two");
   }),
 );
 

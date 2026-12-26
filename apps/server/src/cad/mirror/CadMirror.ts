@@ -706,8 +706,10 @@ const make = Effect.gen(function* () {
         openSynced(threadId).pipe(
           Effect.tap(({ history }) =>
             // After a merge of this very part. It is in Onshape by now, whether or not that can be read back.
+            // Its first version is always in the history, and the one that was merged may not be.
             expectedMicroversionId !== undefined &&
-            history.some(({ revision }) => revision === discardRevision)
+            discardRevision !== undefined &&
+            discardRevision >= (history.at(-1)?.revision ?? Infinity)
               ? copies.noteLanding(threadId)
               : Effect.void,
           ),
