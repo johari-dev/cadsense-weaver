@@ -197,7 +197,7 @@ export interface About {
 export const requestsIn = ({ history }: Pick<StoredCopy, "history">) => history[0]?.requests ?? [];
 
 /** Where a part has its place. Its version changes with every edit in Onshape. */
-const placeOf = (manifest: StoredCopy["manifest"]) => {
+const placeOf = (manifest: Pick<CadManifest, "source"> | null) => {
   if (manifest === null) return null;
   const { documentId, workspaceId, elementId } = manifest.source;
   return { documentId, workspaceId, elementId };
@@ -700,16 +700,23 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     return revision;
   }, Effect.uninterruptible);
 
-  /** Records that a part that was started here is in Onshape now. The draft stays as it is. */
-  const noteLanding = Effect.fn("LocalCopies.noteLanding")(function* (threadId: ThreadId) {
+  /**
+   * Records that `source` has this revision of a part that was started here. The draft stays as it is. Does
+   * nothing if the copy is of another part by now, or if there is nothing to record.
+   */
+  const noteLanding = Effect.fn("LocalCopies.noteLanding")(function* (
+    threadId: ThreadId,
+    source: CadManifest["source"],
+    revision: number,
+  ) {
     const paths = pathsOf(threadId);
-    const stored = yield* read(paths).pipe(
-      Effect.catchTags({
-        DamagedCopyError: () => Effect.fail(new CadRequestError({ reason: "storage-failed" })),
-      }),
-    );
+    const stored = yield* read(paths);
     const place = stored && placeOf(stored.manifest);
-    if (place) yield* store(paths, { ...stored, requests: landedAt(stored, place) });
+    if (!place || !sameJson(place, placeOf({ source }))) return;
+    // The first version of a part is always in its history. The one that was merged may not be any more.
+    if (revision < (stored.history.at(-1)?.revision ?? Infinity)) return;
+    const requests = landedAt(stored, place);
+    if (!sameJson(requests, stored.requests)) yield* store(paths, { ...stored, requests });
   }, Effect.uninterruptible);
 
   /** Records when main was last checked. The draft and its revision stay as they are. */

@@ -761,12 +761,7 @@ const make = Effect.gen(function* () {
   });
 
   const noteMerge: CadMirror["Service"]["noteMerge"] = Effect.fn("CadMirror.noteMerge")(
-    function* ({ threadId, draftRevision, source: { microversionId: _version, ...studio } }) {
-      const copy = yield* open(threadId);
-      // The first version of a part is always in its history. The one that was merged may not be any more.
-      if (isOf(copy, studio) && draftRevision >= (copy.history.at(-1)?.revision ?? Infinity))
-        yield* copies.noteLanding(threadId);
-    },
+    ({ threadId, draftRevision, source }) => copies.noteLanding(threadId, source, draftRevision),
     (note, { threadId }) => copyLock.withLock(threadId, note),
     Effect.catch((cause) =>
       Effect.logWarning("Could not note where a CAD part was merged.", { cause }),

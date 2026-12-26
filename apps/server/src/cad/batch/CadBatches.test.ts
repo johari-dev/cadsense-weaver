@@ -5808,6 +5808,27 @@ scenario("L10 R6 Discard after merging the branch by hand reports the merge", (w
   }),
 );
 
+scenario(
+  "U1 Apply finds a lost merge in main, and says so of the part before it refuses",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addLast(extrude("new-pocket", "Pocket", "Sketch", "2 mm")));
+      yield* world.apply;
+      const { plan } = yield* world.settled;
+      onshape.interfere({ on: isMerge, lose: "answer" });
+      yield* world.merge;
+      yield* world.settled;
+      // Neither before the branch goes nor after can main be read.
+      for (let read = 0; read < 2; read += 1)
+        onshape.interfere({ on: isListRead, answer: { status: 404, body: { message: "No" } } });
+      assert.deepEqual((yield* world.discard).state, { _tag: "discarded", mayBeInMain: true });
+      assert.deepEqual(world.merges, []);
+      assert.strictEqual(yield* reasonOf(world.apply), "already-merged");
+      assert.deepEqual(world.merges, [plan.draftRevision]);
+    }),
+);
+
 scenario("L10 R8 the branch is merged by hand and then deleted", (world) =>
   Effect.gen(function* () {
     world.change(everyKind);
