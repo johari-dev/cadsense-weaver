@@ -1,5 +1,9 @@
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+
+export class DriveError extends Schema.TaggedError<DriveError>()("DriveError", {
+  message: Schema.String,
+}) {}
 
 const Key = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 const Note = TrimmedNonEmptyString.check(Schema.isMaxLength(400));
@@ -40,7 +44,7 @@ const Group = Schema.Struct({
   kind: Schema.Literals(["fixed", "shaft", "slide", "motor"]),
   pieces: Schema.Array(Note).check(Schema.isMinLength(1), Schema.isMaxLength(50)).annotate({
     description:
-      "Representative part IDs from cad_read_robot. For motors give exactly one ID per motor in the bank. Search numbered names for copies omitted from a long list.",
+      "Cite exact part IDs from cad_read_robot or cad_read_drive, including all parts used to infer the drive. For motors give exactly one ID per motor in the bank. Search numbered names for copies omitted from a long list.",
   }),
   source: Source,
   carriedBy: Schema.optionalKey(Key),
@@ -135,6 +139,22 @@ export const Study = Schema.Struct({
     Schema.Struct({
       proposal: Schema.NullOr(Proposal),
       confirmed: Schema.NullOr(Proposal),
+    }),
+  ),
+  review: Schema.Struct({
+    confirmed: Schema.Array(Key),
+    reinspect: Schema.Array(Key),
+    unconfirmed: Schema.Array(Key),
+    removed: Schema.Array(Key),
+    omissionsChanged: Schema.Boolean,
+  }),
+  unlistedParts: NonNegativeInt,
+  local: Schema.optionalKey(
+    Schema.Struct({
+      parts: Schema.Array(
+        Schema.Struct({ id: Schema.String, name: Schema.String, available: Schema.Boolean }),
+      ),
+      nextCursor: Schema.NullOr(NonNegativeInt),
     }),
   ),
   notes: Schema.Array(Schema.String),

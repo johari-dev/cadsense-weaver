@@ -18,8 +18,11 @@ const RUNS_EVERYTHING = /^(packages\/shared\/|scripts\/lib\/(cached-tests|cli-te
 const EXTRA_OWNERS = [
   // Vite configs and tsconfigs of these apps import scripts/lib directly.
   [/^scripts\/lib\//, ["@t3tools/desktop", "@t3tools/web", "t3"]],
-  // The Build job launches the desktop app with these.
-  [/^scripts\/(smoke-desktop-app\.ts$|fixtures\/desktop-launch\/)/, ["@t3tools/desktop"]],
+  // The Build job launches the desktop app, and rebuilds a CAD part, with these.
+  [
+    /^scripts\/((smoke-desktop-app|verify-built-cad-rebuild)\.ts$|fixtures\/desktop-launch\/)/,
+    ["@t3tools/desktop"],
+  ],
   // The CAD Scenario job plays these in it.
   [/^scripts\/(e2e\.config\.ts$|scenarios\/((app|shell)\.ts$|cad-panel\/))/, ["@t3tools/desktop"]],
 ];
