@@ -1399,8 +1399,14 @@ it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (w
   });
   await app.panel.screenshot({ path: `__screenshots__/cad-panel/milestone-section-${width}.png` });
   // There is no editing layer here, which listens for Escape elsewhere.
-  if (width === 380) await userEvent.keyboard("{Escape}");
-  else await section.click();
+  if (width === 380) {
+    const measure = toolbar.getByRole("button", { name: "Measure" });
+    await measure.click();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(measure).toHaveAttribute("aria-pressed", "false");
+    await expect.element(bar).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  } else await section.click();
   await expect.element(bar).not.toBeInTheDocument();
 });
 

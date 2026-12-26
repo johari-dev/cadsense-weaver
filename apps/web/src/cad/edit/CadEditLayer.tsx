@@ -1,3 +1,4 @@
+import { useStableCallback } from "../../hooks/useStableCallback";
 import type {
   CadAssembly,
   CadBatch,
@@ -229,10 +230,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ? (draft.manifest?.source.microversionId ?? "none")
       : `this computer, ${shape.draftRevision}`;
   const modelVersion = versionOf(local);
-  const selection =
-    lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
-      ? null
-      : lastSelection;
+  // The pick can be something else on another model, and the feature can be gone from the list.
+  const isThere =
+    lastSelection?.from === "model"
+      ? lastSelection.modelVersion === modelVersion
+      : draft.workingFeatures.some(({ featureId }) => featureId === lastSelection?.featureId);
+  const selection = isThere ? lastSelection : null;
   const closeTool = () => {
     setOpen(null);
     if (open?.viewer === null) setMissed(open.modelVersion);
@@ -532,11 +535,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   /** At the bottom of the model. Without the toolbar, the panel has something else in that place, or is gone itself. */
   const notify = (problem: string) =>
     hasToolbar.current && root.current !== null ? setNotice(problem) : reportLost(problem);
+  /** Returns whether it was saved. */
   const editOrNotify = async (...input: Parameters<typeof edit>) => {
     setNotice(null);
     const problem = await edit(...input);
     // An earlier edit can finish after a later one was refused.
     if (problem !== null) notify(problem);
+    return problem === null;
   };
 
   const gone = () => ({
@@ -592,10 +597,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       };
     });
 
+  /** Its faces are still on the model, and would stay lit for a row that is gone. */
+  const letGoOf = useStableCallback((featureId: string) => {
+    // Another thread can have the viewer by now, and the user something else.
+    if (root.current === null) return;
+    if (lastSelection?.from !== "list" || lastSelection.featureId !== featureId) return;
+    setSelection(null);
+    // What is measured is lit too, and only the measuring knows it.
+    if (!props.measuring) viewer?.select(tool === null ? [] : pickedIds(tool));
+  });
   /** Deletes the feature, or asks first when that would affect others that the user has not accepted. */
-  const deleteFeature = (feature: OnshapeFeature, accepted: Deleting | null) =>
-    void editOrNotify(async ({ draft: latest }) => {
-      const { featureId } = feature;
+  const deleteFeature = async (feature: OnshapeFeature, accepted: Deleting | null) => {
+    const { featureId } = feature;
+    let isAsking = false;
+    const isSaved = await editOrNotify(async ({ draft: latest }) => {
       if (findIn(latest.workingFeatures, featureId) === undefined) return gone();
       const found = await dependentsOf(latest.workingFeatures, featureId);
       // Picks hold ids from the last sync, so none can come from features that are all newer.
@@ -615,9 +630,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           ],
         };
       }
+      isAsking = true;
       setDeleting({ feature, dependents: found.dependents, unreadable });
       return { operations: [] };
     });
+    if (isSaved && !isAsking) letGoOf(featureId);
+  };
 
   /** Why a feature added on Onshape's shape would be missing in a preview that could have it. */
   const doubtAboutPreview = (using: FeatureTool, latest: CadDraft) => {
@@ -745,9 +763,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       if (!readOnly) redo();
     },
     escape: () => {
-      if (tool === null && circling === null) return props.onEscape?.() ?? false;
-      closeTool();
-      setCircling(null);
+      if (tool !== null || circling !== null) {
+        closeTool();
+        setCircling(null);
+      } else if (selection !== null) select(null);
+      else return props.onEscape?.() ?? false;
       return true;
     },
   });
@@ -868,7 +888,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const actions = (feature: OnshapeFeature) => (
     <FeatureActions
       feature={feature}
-      onDelete={(target) => deleteFeature(target, null)}
+      onDelete={(target) => void deleteFeature(target, null)}
       onSuppress={suppress}
       readOnly={readOnly}
     />
@@ -1100,7 +1120,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       <DeleteDialog
         deleting={deleting}
         onClose={() => setDeleting(null)}
-        onConfirm={(accepted) => deleteFeature(accepted.feature, accepted)}
+        onConfirm={(accepted) => void deleteFeature(accepted.feature, accepted)}
       />
     </div>
   );
