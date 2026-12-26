@@ -1,4 +1,11 @@
-import type { CadOperation, CadPartLook, CadPlan, OnshapeFeature } from "@t3tools/contracts";
+import type {
+  CadDraft,
+  CadLocalResult,
+  CadOperation,
+  CadPartLook,
+  CadPlan,
+  OnshapeFeature,
+} from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -83,6 +90,62 @@ export const changedLooks = (
     ({ madeBy, nth }) => !now.some((one) => one.madeBy === madeBy && one.nth === nth),
   );
   return [...news, ...gone.map((look) => ({ ...look, isGone: true }) as const)];
+};
+
+/** The draft's own parts, which the user can rename. */
+export type OwnParts = NonNullable<CadLocalResult["ownParts"]>;
+export type OwnPart = OwnParts[number];
+
+const keyOf = ({ madeBy, nth }: Pick<CadPartLook, "madeBy" | "nth">) => `${madeBy} ${nth}`;
+/** Another part can have the number of the one that the look was for. */
+const isLookOf = (look: CadPartLook, part: OwnPart) =>
+  keyOf(look) === keyOf(part) &&
+  (Equal.equals(look.given, part.given) || Equal.equals(look.given, part.look?.given));
+/** Whether a later rebuild still has the part there. */
+export const isSamePart = (one: OwnPart, other: OwnPart) =>
+  Equal.equals(one.given, other.given) ||
+  (one.look !== undefined && Equal.equals(one.look.given, other.look?.given));
+
+/**
+ * The rows for parts: every look, with its part if that can be renamed, and then the parts without a look. One
+ * whose number a look for another part still has is left out, because its name would replace that look.
+ */
+export const partRows = (
+  looks: ReadonlyArray<LookChange> = [],
+  ownParts: OwnParts = [],
+): ReadonlyArray<{
+  readonly key: string;
+  readonly look: LookChange | null;
+  readonly part: OwnPart | undefined;
+}> => {
+  const byKey = new Map(ownParts.map((part) => [keyOf(part), part]));
+  const named = looks.map((look) => {
+    const key = keyOf(look);
+    const part = byKey.get(key);
+    byKey.delete(key);
+    return { key, look, part: part && isLookOf(look, part) ? part : undefined };
+  });
+  return [...named, ...[...byKey].map(([key, part]) => ({ key, look: null, part }))];
+};
+
+/** The draft's looks with another name for one of its parts. Null when that may be gone, or another one by now. */
+export const renamed = (
+  { workingFeatures, partLooks = [] }: Pick<CadDraft, "workingFeatures" | "partLooks">,
+  part: OwnPart,
+  name: string,
+): ReadonlyArray<CadPartLook> | null => {
+  const { madeBy, nth } = part;
+  const now = partLooks.find((one) => keyOf(one) === keyOf(part));
+  const isThere = workingFeatures.some(({ featureId }) => featureId === madeBy);
+  if (!isThere || (now !== undefined && !isLookOf(now, part))) return null;
+  // Its color is the draft's. An undo can have taken away the one that the rebuild has.
+  const color = now?.color;
+  // What found the part so far goes on finding it. The rebuild can be older than the last change of its size.
+  const given = now?.given ?? part.given;
+  return [
+    ...partLooks.filter((one) => one !== now),
+    { madeBy, nth, given, name, ...(color && { color }) },
+  ];
 };
 
 export interface CadChange {

@@ -1,13 +1,24 @@
 import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import { T, useGT } from "gt-react";
-import { PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { BoxIcon, PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
 import { textDirection } from "../../textDirection";
+import { changedElsewhere, type EditProblem } from "../edit/cadEditing";
 import type { ValueChange } from "../edit/sharedSizes";
-import { type CadChange, cadChanges, fieldLabel, type LookChange } from "./cadChanges";
+import {
+  type CadChange,
+  cadChanges,
+  fieldLabel,
+  type LookChange,
+  isSamePart,
+  type OwnPart,
+  type OwnParts,
+  partRows,
+} from "./cadChanges";
 
 const KIND_ICONS = { added: PlusIcon, edited: PencilIcon, deleted: Trash2Icon };
 
@@ -61,6 +72,141 @@ const FromTo = ({ from, to }: Pick<ValueChange, "from" | "to">) => {
   );
 };
 
+/** Says why the name was not saved, null when it was. */
+export type RenamePart = (part: OwnPart, name: string) => Promise<EditProblem>;
+
+interface Typed {
+  readonly text: string;
+  /** The name that the user was looking at. */
+  readonly seen: string;
+  /** The part they opened it for. The name is for no other, also when one takes its place in the row. */
+  readonly part: OwnPart;
+}
+
+/**
+ * A name that becomes a field on a click. Enter or leaving the field saves, Escape puts the old one back. What the
+ * user typed stays until it is saved.
+ */
+function PartName(props: {
+  readonly name: string;
+  /** The draft has it, and not only an older rebuild. */
+  readonly isSaved: boolean;
+  readonly part: OwnPart;
+  readonly onRename: RenamePart;
+  /** The row is gone, and with it a name that was not saved. */
+  readonly onLost: (problem: string) => void;
+}) {
+  const { name, part } = props;
+  const gt = useGT();
+  const problemId = useId();
+  const [typed, setTyped] = useState<Typed | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  /** The keyboard goes on where it was. */
+  const [isLeftByKey, setIsLeftByKey] = useState(false);
+  const isThere = useRef(true);
+  const input = useRef<HTMLInputElement>(null);
+  const lose = (text: string, reason: string) =>
+    props.onLost(gt`${{ size: text }} was not saved. ${{ reason }}`);
+  const leave = useEffectEvent(() => {
+    // One on its way to the draft reports for itself.
+    if (typed === null || isSaving || typed.text.trim() === typed.seen) return;
+    lose(typed.text, gt`Its field closed.`);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the part can go while its name is typed, and only unmounting tells the field
+  useEffect(() => {
+    isThere.current = true;
+    return () => {
+      isThere.current = false;
+      leave();
+    };
+  }, []);
+  const close = (by: "key" | "blur") => {
+    setIsLeftByKey(by === "key");
+    setTyped(null);
+    setProblem(null);
+  };
+  const save = async (by: "key" | "blur") => {
+    if (typed === null || isSaving) return;
+    const next = typed.text.trim();
+    if (next === "" || next === typed.seen) return close(by);
+    if (!isSamePart(part, typed.part)) return setProblem(changedElsewhere(gt));
+    if (next === name && props.isSaved) return close(by);
+    if (name !== typed.seen && name !== next) {
+      setTyped({ ...typed, seen: name });
+      return setProblem(
+        gt`This changed to ${{ value: name }} while you were typing. Press Enter to replace it.`,
+      );
+    }
+    setIsSaving(true);
+    const failure = await props.onRename(part, next);
+    if (!isThere.current) return failure === null ? undefined : lose(next, failure);
+    setIsSaving(false);
+    // The user can have gone on to something else meanwhile.
+    const isStillHere = input.current?.ownerDocument.activeElement === input.current;
+    if (failure === null) close(by === "key" && isStillHere ? "key" : "blur");
+    else setProblem(failure);
+  };
+  if (typed === null)
+    return (
+      <button
+        type="button"
+        autoFocus={isLeftByKey}
+        aria-label={gt`Rename ${{ name }}`}
+        dir={textDirection(name)}
+        onClick={() => setTyped({ text: name, seen: name, part })}
+        className="-mx-1 flex min-w-0 items-center gap-1 rounded px-1 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      >
+        <span className="truncate">{name}</span>
+        <PencilIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      </button>
+    );
+  return (
+    <span className="flex min-w-0 flex-1 flex-col">
+      <input
+        // The click that opened it is what asks for the focus.
+        autoFocus
+        ref={input}
+        aria-label={gt`Name of the part`}
+        aria-invalid={problem !== null}
+        aria-describedby={problem === null ? undefined : problemId}
+        // Nothing newer can be typed than what is being saved.
+        readOnly={isSaving}
+        value={typed.text}
+        maxLength={256}
+        dir={textDirection(typed.text)}
+        onFocus={(event) => event.target.select()}
+        onChange={(event) => {
+          setTyped({ ...typed, text: event.target.value });
+          setProblem(null);
+        }}
+        onBlur={() => {
+          // What was refused is not sent again until the user says so.
+          if (problem === null) void save("blur");
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          // Holding Enter must not answer the warning it just raised.
+          if (event.key === "Enter") {
+            // The button that takes the focus would open the field again with the same key.
+            event.preventDefault();
+            if (!event.repeat) void save("key");
+          }
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          if (!isSaving) close("key");
+        }}
+        className="h-6 w-full min-w-0 rounded border bg-background px-1.5 outline-none read-only:opacity-60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      />
+      {problem === null ? null : (
+        <span id={problemId} role="alert" className="py-0.5 text-warning-foreground">
+          {problem}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** Every change in the draft, in the order Apply sends them, whether a person or an agent made it. */
 export function CadChangeList(props: {
   readonly operations: ReadonlyArray<CadOperation>;
@@ -68,8 +214,14 @@ export function CadChangeList(props: {
   /** What it does to sizes in Variable Studios. */
   readonly values: ReadonlyArray<ValueChange>;
   readonly looks: ReadonlyArray<LookChange> | undefined;
+  /** With `onRename`, for the draft as it is now. Those without a name of their own are listed too. */
+  readonly ownParts?: OwnParts | undefined;
+  readonly onRename?: RenamePart;
+  /** Gets which name was not saved, and why, when its field is gone. */
+  readonly onLostName?: (problem: string) => void;
 }) {
   const gt = useGT();
+  const { onRename, onLostName } = props;
   const makers = new Map(
     [
       ...props.baseFeatures,
@@ -117,32 +269,55 @@ export function CadChangeList(props: {
           </li>
         );
       })}
-      {(props.looks ?? []).map(({ madeBy, nth, name, color, isGone }) => (
-        <li key={`look ${madeBy} ${nth}`} className={ROW_CLASS}>
-          <TagIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
-          <span className="min-w-0 truncate" dir={textDirection(name ?? "")}>
-            {name ?? makers.get(madeBy) ?? madeBy}
-          </span>
-          <span className={cn(DETAIL_CLASS, "flex items-center gap-1.5")}>
-            {isGone ? (
-              <T>Not in the draft now</T>
-            ) : name === undefined ? (
-              <T>New color</T>
-            ) : color === undefined ? (
-              <T>New name</T>
+      {partRows(props.looks, onRename && props.ownParts).map(({ key, look, part }) => {
+        const { madeBy, name, color, isGone } = look ?? {};
+        const shown = name ?? (look === null ? part?.label : makers.get(madeBy!)) ?? madeBy ?? "";
+        const Icon = look === null ? BoxIcon : TagIcon;
+        return (
+          <li key={`part ${key}`} className={ROW_CLASS}>
+            <Icon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0",
+                look === null ? "text-muted-foreground" : "text-info-foreground",
+              )}
+            />
+            {part === undefined || onRename === undefined ? (
+              <span className="min-w-0 truncate" dir={textDirection(shown)}>
+                {shown}
+              </span>
             ) : (
-              <T>New name and color</T>
-            )}
-            {color === undefined ? null : (
-              <span
-                aria-hidden
-                className="size-3 rounded-full border border-border"
-                style={{ backgroundColor: `rgb(${color.join(" ")})` }}
+              <PartName
+                name={shown}
+                part={part}
+                isSaved={look?.name !== undefined}
+                onRename={onRename}
+                onLost={(problem) => onLostName?.(problem)}
               />
             )}
-          </span>
-        </li>
-      ))}
+            <span className={cn(DETAIL_CLASS, "flex items-center gap-1.5")}>
+              {look === null ? (
+                <T>New part</T>
+              ) : isGone ? (
+                <T>Not in the draft now</T>
+              ) : name === undefined ? (
+                <T>New color</T>
+              ) : color === undefined ? (
+                <T>New name</T>
+              ) : (
+                <T>New name and color</T>
+              )}
+              {color === undefined ? null : (
+                <span
+                  aria-hidden
+                  className="size-3 rounded-full border border-border"
+                  style={{ backgroundColor: `rgb(${color.join(" ")})` }}
+                />
+              )}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
