@@ -286,9 +286,16 @@ const SavedBatch = Schema.Struct({
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
   /** The version after each of our writes to this branch, null where Onshape did not say. */
   ownVersions: Schema.optionalKey(Schema.Array(Schema.NullOr(OnshapeMicroversionId))),
-  /** Up to there only we had worked on the branch, by its history, after that many of our writes. */
+  /**
+   * Up to `version` only we had worked on the branch, by its history, with that many `writes`. `asked` is after
+   * how many of them we last looked, also when the answer said nothing.
+   */
   historyRead: Schema.optionalKey(
-    Schema.Struct({ version: OnshapeMicroversionId, writes: NonNegativeInt }),
+    Schema.Struct({
+      version: OnshapeMicroversionId,
+      writes: NonNegativeInt,
+      asked: NonNegativeInt,
+    }),
   ),
   /**
    * The branch as our last write left it, or at the first look after that if Onshape did not say. Absent
@@ -1301,20 +1308,26 @@ const make = Effect.gen(function* () {
     branchId: OnshapeWorkspaceId,
   ) {
     const { batch, historyRead, ownVersions: own = [] } = job.saved;
+    const { version: since = batch.checkedAgainst, writes = 0 } = historyRead ?? {};
     // An unnamed write of ours would look like somebody else's.
-    if (own.length === 0 || own.includes(null)) return null;
+    if (since === null || own.length === 0 || own.includes(null)) return null;
     const history = yield* job.onshape.history(branchId).pipe(rejected("check"));
-    const since = historyRead?.version ?? batch.checkedAgainst;
+    const [{ microversionId: version }] = history;
+    const asked = own.length;
+    if (version === since) return { version, writes: asked, asked };
     const first = history.findIndex(({ before }) => before === since);
-    // A full answer that does not go back that far is all from after it. A shorter one proves nothing.
     const isFull = history.length >= BatchOnshape.HISTORY_LENGTH;
+    // Each of our writes makes one entry. So few of them do not fill the answer without somebody else's.
+    if (first === -1 && isFull && asked - writes < BatchOnshape.HISTORY_LENGTH)
+      return yield* stopped("branch-changed");
+    // A full answer that does not go back that far is all from after it. A shorter one proves nothing.
     const entries = first === -1 && isFull ? history : history.slice(0, first + 1);
     const isOwn = ({ microversionId }: (typeof entries)[number]) => own.includes(microversionId);
     const ownTabs = new Set(entries.filter(isOwn).flatMap(({ tab }) => tab ?? []));
     const isForeign = (entry: (typeof entries)[number]) =>
       !isOwn(entry) && (entry.tab === null || !ownTabs.has(entry.tab));
     if (entries.some(isForeign)) return yield* stopped("branch-changed");
-    return { version: history[0].microversionId, writes: own.length };
+    return first === -1 ? { version: since, writes, asked } : { version, writes: asked, asked };
   });
 
   const sendSteps = Effect.fn("CadBatches.sendSteps")(function* (
@@ -1400,7 +1413,7 @@ const make = Effect.gen(function* () {
       if (index < first) continue;
       const { ownVersions = [], historyRead } = job.saved;
       // Later the history would no longer reach back to the last look at it.
-      if (ownVersions.length - (historyRead?.writes ?? 0) >= WRITES_PER_LOOK) {
+      if (ownVersions.length - (historyRead?.asked ?? 0) >= WRITES_PER_LOOK) {
         const read = yield* verifyHistory(job, branchId);
         if (read !== null) yield* job.set({ ...job.saved, historyRead: read });
       }

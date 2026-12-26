@@ -11820,24 +11820,86 @@ placing("H4 someone works on the branch between two groups of names", (world) =>
   Effect.gen(function* () {
     world.change(addMany);
     world.look(...manyParts.map(({ featureId }, at) => lookOf(featureId, { name: `Rib ${at}` })));
-    afterCall(world, isSetLook, 42);
+    // Right after the look at the first group.
+    const { onshape } = world;
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && onshape.calls.some(isSetLook),
+      after: workInAnotherTab(onshape),
+    });
+    yield* world.apply;
+    assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    // It was in the second group that Weaver noticed.
+    assert.isAbove(onshape.calls.filter(isSetLook).length, 40);
+  }),
+);
+
+for (const lose of ["request", "answer"] as const)
+  placing(`H5 a long send whose ${lose} is lost after a look in the middle is finished`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      onshape.interfere({
+        on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 48,
+        lose,
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      assert.lengthOf(onshape.calls.filter(isHistoryRead), 1);
+      yield* finish(world);
+      const added = onshape.main().studio.features.filter(({ name }) => /^Part \d+$/.test(name));
+      assert.lengthOf(added, manyParts.length);
+      // Only a write that may have landed needs a new branch.
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), lose === "request" ? 1 : 2);
+    }),
+  );
+
+scenario("H6 a history that says nothing in the middle hides nothing at the end", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change((features) => [...features, ...manyParts.slice(0, 45)]);
+    afterCall(world, isAdd, 3);
+    const entry = { microversionId: "a".repeat(24), nextMicroversionId: "b".repeat(24) };
+    onshape.interfere({ on: isHistoryRead, answer: { status: 200, body: [entry] } });
     yield* world.apply;
     assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
   }),
 );
 
-placing("H5 a long send that is cut off after a look in the middle is finished", (world) =>
+scenario(
+  "H7 work in another tab that later work pushes out of the history stops the send",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      onshape.interfere({
+        on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 3,
+        after: Effect.sync(() => {
+          const { id } = onshape.branches()[0]!;
+          onshape.editElsewhere(id);
+          for (let nth = 0; nth < 14; nth += 1) onshape.edit(id, "saves again", (now) => now);
+        }),
+      });
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    }),
+);
+
+scenario("H8 nothing new since the last look is nobody else's work", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
-    world.change(addMany);
+    for (let nth = 0; nth < 10; nth += 1) onshape.editElsewhere(onshape.mainId);
+    world.sync();
+    world.change((features) => [...features, ...manyParts.slice(0, 41)]);
     onshape.interfere({
-      on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 48,
-      lose: "answer",
+      on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 41,
+      answer: { status: 400, body: { message: "No.", status: 400 } },
     });
     yield* world.apply;
-    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
-    yield* finish(world);
-    const added = onshape.main().studio.features.filter(({ name }) => /^Part \d+$/.test(name));
-    assert.lengthOf(added, manyParts.length);
+    const { state } = yield* world.settled;
+    assert.notStrictEqual(state._tag === "failed" && state.failure._tag, "stopped");
+    assert.deepEqual(
+      problemsOf(state).map(({ name }) => name),
+      ["Part 40"],
+    );
   }),
 );
