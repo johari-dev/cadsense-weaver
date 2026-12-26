@@ -19,10 +19,12 @@ export interface Changes {
    * left other geometry or variables, and those left out that may have.
    */
   readonly features: ReadonlySet<string>;
-  /** The bodies there were before that are no longer there as they were. */
+  /** The solids and surfaces there were before that are no longer there as they were. */
   readonly gone: ReadonlySet<string>;
-  /** The bodies there are now that weren't there as they are. */
+  /** Those there are now that weren't there as they are. */
   readonly made: ReadonlySet<string>;
+  /** Which features each one refers to, by id, as they are now. Null for one that may use anything. */
+  readonly uses: ReadonlyMap<string, ReadonlySet<string> | null>;
 }
 
 type FeatureJson = FeatureListJson["features"][number];
@@ -116,7 +118,7 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
       [...from].flatMap(([id, one]) => (left.get(one)?.pop() === undefined ? [id] : [])),
     );
   };
-  return { features, gone: without(then, now), made: without(now, then) };
+  return { features, gone: without(then, now), made: without(now, then), uses };
 }
 
 /** The list as the rebuild went through it: without what's suppressed. */
@@ -168,8 +170,9 @@ const usedBy = (
   for (const [, packed] of text.matchAll(/qCompressed\([\d.]+,\s*\\"(.*?)\\"/g)) {
     try {
       for (const id of idsIn(readSavedPick(JSON.parse(`"${JSON.parse(`"${packed}"`)}"`)))) {
-        if (!ids.has(id)) return null;
-        used.add(id);
+        // An import's own picks are in the document that it's from.
+        if (ids.has(id)) used.add(id);
+        else if (featureType !== "importDerived") return null;
       }
     } catch (error) {
       if (error instanceof SavedPickError || error instanceof SyntaxError) return null;
@@ -227,15 +230,20 @@ const foundBy = (
   ]);
 };
 
+/** Whether it's a solid or a surface, and no sketch or plane. */
+export const isPart = ({ type, bodyType, construction, sketch }: Entity) =>
+  type === "BODY" &&
+  (bodyType === "SOLID" || bodyType === "SHEET") &&
+  !construction &&
+  sketch === null;
+
 /** Each solid and surface there is at the end, by its id. */
 const bodiesIn = ({ geometry }: Rebuild, print: Print) => {
   const parts = Map.groupBy((geometry as GeometryState).entities.values(), ({ body }) => body);
   return new Map(
     [...parts].flatMap(([id, own]) => {
       const body = own.find((one) => one.id === id);
-      return body?.bodyType === "SOLID" || body?.bodyType === "SHEET"
-        ? [[id, lines([body.bodyType, ...own.map(print)])] as const]
-        : [];
+      return body && isPart(body) ? [[id, lines([body.bodyType, ...own.map(print)])] as const] : [];
     }),
   );
 };
