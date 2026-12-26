@@ -155,8 +155,11 @@ export type LoadedTools<R> = Effect.Effect<
 >;
 const nothingLoaded: LoadedTools<never> = Effect.succeed(() => Effect.succeed(new Set()));
 
+/** Asking for the list takes a few hundred bytes. Larger requests are calls, and need not be read twice. */
+const MAX_LIST_REQUEST_BYTES = 10_000;
 const listsTools = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
-  if (request.method !== "POST") return false;
+  const length = Number(request.headers["content-length"] ?? 0);
+  if (request.method !== "POST" || length > MAX_LIST_REQUEST_BYTES) return false;
   const message = yield* Effect.orElseSucceed(request.json, () => undefined);
   return Predicate.isReadonlyObject(message) && message.method === "tools/list";
 });

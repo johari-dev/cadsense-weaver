@@ -19,10 +19,7 @@ export const loadedTools: LoadedTools<CadMirror.CadMirror> = Effect.gen(function
   const mirror = yield* CadMirror.CadMirror;
   return (threadId: ThreadId) =>
     inTime(
-      mirror.readDraft({ threadId }).pipe(
-        Effect.as(FOR_A_PART),
-        Effect.catchCause(() => Effect.succeed(NONE)),
-      ),
+      mirror.hasPart({ threadId }).pipe(Effect.catchCause(() => Effect.succeed(false))),
       ANSWERED_WITHIN_MS,
-    ).pipe(Effect.map((tools) => tools ?? NONE));
+    ).pipe(Effect.map((hasPart) => (hasPart === true ? FOR_A_PART : NONE)));
 });
