@@ -6,7 +6,7 @@ import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, FsTagged, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
 import { cross, dot, EdgeWalk, isReversed, minus, reversedInFace, scaled, unit } from "./edges.ts";
-import { kernel, magnitude, resolveFirst, vector } from "./geometryArgs.ts";
+import { kernel, magnitude, needPositions, resolveFirst, vector } from "./geometryArgs.ts";
 import { stdCoordSystem, stdTagged, stdType, stdValue, unitVector } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -142,6 +142,7 @@ export const CURVATURE_BUILTINS = {
   evFaceCurvatures: ([ctx, args], call) => {
     const input = open(call, ctx, args);
     const face = first(call, input, "face", "FACE");
+    needPositions(call, input.model, face);
     const { oc } = input;
     const bounds = oc.BRepTools.UVBounds(oc.TopoDS.Face(face.shape));
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);

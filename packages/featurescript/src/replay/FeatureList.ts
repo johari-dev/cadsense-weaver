@@ -530,11 +530,11 @@ export function featureListModule(
     let body: string;
     let problem: string | null = null;
     try {
-      if (feature.namespace) unreplayable("A custom feature from another document");
       // Neither function could be called, and which one others mean isn't certain.
       if (named.get(functionName(featureId))! > 1)
         unreplayable(`An id two features have (${literal(featureId)})`);
       const run = (one: FeatureJson): string => {
+        if (one.namespace) unreplayable("A custom feature from another document");
         checkEnums(std, one);
         return [
           ...(one.subFeatures ?? []).filter((sub) => !sub.suppressed).map(run),

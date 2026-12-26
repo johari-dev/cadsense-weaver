@@ -750,7 +750,8 @@ export const CURVE_BUILTINS = {
         "opEditCurve on a wire of several edges is not supported locally yet.",
       );
     const replacement = new oc.BRepBuilderAPI_MakeWire(
-      new oc.BRepBuilderAPI_MakeEdge(edgeSpline(oc, edge.shape)).Edge(),
+      // Which of the old ends each new one is goes by its way.
+      new oc.BRepBuilderAPI_MakeEdge(edgeSpline(oc, model.oriented(edge))).Edge(),
     ).Wire();
     const [newEdge] = subShapes(oc, replacement, "EDGE");
     const newEnds = endsOf(oc, newEdge!);

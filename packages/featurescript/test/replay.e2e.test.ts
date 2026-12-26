@@ -435,6 +435,18 @@ describe("replaying a feature list", () => {
     }
   });
 
+  it("runs no custom feature as std's of the same name, on its own or inside another", () => {
+    const custom = {
+      ...extrude("Own_1", wholeSketch("Plate_1"), "5 mm", "NEW"),
+      namespace: "d0::e0::m0",
+    };
+    for (const features of [[custom], [{ ...plate, subFeatures: [custom] }]]) {
+      const { last, volumes } = replay([plateSketch, ...features]);
+      expect(last.fault?.message).toMatch(/custom feature from another document/);
+      expect(volumes).toEqual([]);
+    }
+  });
+
   const rectangle = (
     id: string,
     plane: Saved,

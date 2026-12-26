@@ -1,6 +1,6 @@
 import { EdgeWalk, isReversed } from "../builtins/edges.ts";
 import { flatNormal, type Entity, type Frame } from "../geometry/Model.ts";
-import { surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
+import { surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import type { ModelContext } from "./ModelContext.ts";
 import { equals, FsMap, FsTagged, untag, type FsValue } from "./Value.ts";
@@ -100,9 +100,10 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
   const kind = surfaceKind(surface);
   // What reads a flat or round face's coordinate system goes by where OpenCascade put it, which where
-  // its parameters start tells.
+  // its parameters start tells. Which way they turn on a round one is `somewhereOn`'s.
   if (kind === "Plane" || kind === "Cylinder" || kind === "Cone")
-    numbers.push(...xyz(surface.Value(0, 0)), ...xyz(surface.Value(0.01, 0)));
+    numbers.push(...xyz(surface.Value(0, 0)));
+  if (kind === "Plane") numbers.push(...xyz(surface.Value(0.01, 0)));
   if (bodyType === "SOLID") return numbers;
   // A surface or plane has a side of its own.
   if (kind === "Plane") return [...numbers, ...flatNormal(oc, shape)!];
@@ -111,12 +112,22 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
   return [...numbers, Math.cbrt(signed.Mass())];
 }
 
+/** A position on a face that isn't the same from any other side, as its evaluators count. */
+function somewhereOn(oc: Oc, shape: Shape): Vec3 {
+  const face = oc.TopoDS.Face(shape);
+  const { UMin, UMax, VMin, VMax } = oc.BRepTools.UVBounds(face);
+  const [u, v] = [UMin + 0.25 * (UMax - UMin), VMin + 0.35 * (VMax - VMin)];
+  return xyz(new oc.BRepAdaptor_Surface(face, true).Value(u, v));
+}
+
 /** What a second run of a feature had the other way round, though it came out the same. */
 interface Same {
   /** Curves by themselves that ran the other way. */
   readonly turned: readonly string[];
   /** Mate connectors, body and point, that pointed another way, and how. */
   readonly frames: ReadonlyMap<string, Pick<Frame, "xAxis" | "zAxis">>;
+  /** Faces on which the same position is somewhere else. */
+  readonly faces: readonly string[];
   /** Operations that were given something else, by their key, like a full turn's axis. */
   readonly operations: readonly string[];
   /** Which attributes of an entity had another value. */
@@ -170,6 +181,7 @@ export function sameResult(
   const [a, b] = [changes(one), changes(other)];
   if (a.gone !== b.gone || a.named.size !== b.named.size) return null;
   const turned: string[] = [];
+  const faces: string[] = [];
   const notes = new Map<string, readonly number[]>();
   const frames = new Map<string, Pick<Frame, "xAxis" | "zAxis">>();
   for (const [name, mine] of a.named) {
@@ -185,6 +197,10 @@ export function sameResult(
         sameValue(value, match.entity.attributes[i]!.value) ? [] : [i],
       );
       if (differing.length) notes.set(entity.id, differing);
+      if (entity.type === "FACE") {
+        const [p, q] = [entity, match.entity].map(({ shape }) => somewhereOn(oc, shape));
+        if (p!.some((c, i) => Math.abs(c - q![i]!) > SAME)) faces.push(entity.id);
+      }
       const [mineAt, theirsAt] = [entity.frame, match.entity.frame];
       if (mineAt && theirsAt) {
         const isMoved = (axis: "xAxis" | "zAxis") =>
@@ -201,7 +217,7 @@ export function sameResult(
       if (p!.some((c, i) => Math.abs(c - q![i]!) > SAME)) turned.push(entity.id);
     }
   }
-  return { turned, frames, notes, operations };
+  return { turned, faces, frames, notes, operations };
 }
 
 /** Whether two entities have attributes of the same names, and the same properties like a color. */

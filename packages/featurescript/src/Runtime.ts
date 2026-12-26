@@ -421,6 +421,7 @@ export class FeatureScriptRuntime {
       if (!same || (same.frames.size && asked.size > 1)) return stop();
       model.noteUnknownWays(same.turned);
       model.noteUnsureOperations(same.operations);
+      model.noteUnsureFaces(same.faces);
       model.geometry = updateEntities(model.geometry, [...same.frames.keys()], (entity) => ({
         ...entity,
         frame: { ...entity.frame!, other: same.frames.get(entity.id)! },

@@ -21,6 +21,8 @@ export interface ContextState {
   readonly patternInstances: readonly PatternInstance[];
   /** Curves by themselves whose way isn't known, as they were made of a part's edges. */
   readonly unknownWays: ReadonlySet<string>;
+  /** Faces on which a position could count from the other side, like the wall of a full turn. */
+  readonly unsureFaces: ReadonlySet<string>;
   /** Operations, by `keyOf` their id, whose definition hangs on the way of an edge. */
   readonly unsureOperations: ReadonlySet<string>;
   /** The ids of everything that was moved after it was made. */
@@ -161,6 +163,7 @@ export class ModelContext {
     operations: new Map(),
     patternInstances: [],
     unknownWays: new Set(),
+    unsureFaces: new Set(),
     unsureOperations: new Set(),
     moved: new Set(),
     sketches: [],
@@ -381,10 +384,23 @@ export class ModelContext {
   knowsWay({ id, bodyType }: Entity): boolean {
     if (bodyType !== "WIRE") return false;
     // A copy runs like what it's a copy of.
+    return !this.comesFrom(id, this.state.unknownWays);
+  }
+  /** Whether positions on a face, as fractions of it, are known to count from where Onshape's do. */
+  knowsPositions({ id }: Entity): boolean {
+    return !this.exact || !this.comesFrom(id, this.state.unsureFaces);
+  }
+  noteUnsureFaces(ids: readonly string[]) {
+    if (ids.length)
+      this.state = { ...this.state, unsureFaces: new Set([...this.state.unsureFaces, ...ids]) };
+  }
+  /** Whether `id`, or anything it's a copy or piece of, is among `some`. */
+  private comesFrom(id: string, some: ReadonlySet<string>): boolean {
+    if (some.size === 0) return false;
     const from = new Set([id]);
     for (const one of from)
       for (const source of this.geometry.lineage.get(one) ?? []) from.add(source);
-    return ![...from].some((one) => this.state.unknownWays.has(one));
+    return [...from].some((one) => some.has(one));
   }
   /** A mate connector's axes: with their other way, if it's on an edge that could run either way. */
   frameOf({ body, frame }: Entity): Frame | undefined {

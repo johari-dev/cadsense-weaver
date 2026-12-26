@@ -43,7 +43,15 @@ import {
   scaled,
   unit,
 } from "./edges.ts";
-import { kernel, magnitude, normalized, resolve, resolveFirst, vector } from "./geometryArgs.ts";
+import {
+  kernel,
+  magnitude,
+  needPositions,
+  normalized,
+  resolve,
+  resolveFirst,
+  vector,
+} from "./geometryArgs.ts";
 import {
   length,
   lengthVector,
@@ -552,6 +560,7 @@ function distanceParameter(
   point: Vec3,
 ): FsValue {
   const { oc, model } = input;
+  if (entity?.type === "FACE") needPositions(call, model, entity);
   // Along an edge it counts from where the edge starts.
   const isTurned = entity?.type === "EDGE" && model.oriented(entity) !== entity.shape;
   const [shape, extension] = [item.shape, item.extends].map((one) =>
@@ -963,6 +972,7 @@ export const EVALUATOR_BUILTINS = {
     const input = open(call, ctx, args);
     const face = first(call, input, "face", "FACE");
     const { oc } = input;
+    needPositions(call, input.model, face);
     const bounds = oc.BRepTools.UVBounds(oc.TopoDS.Face(face.shape));
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);
     const region =

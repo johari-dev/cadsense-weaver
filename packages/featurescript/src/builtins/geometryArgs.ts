@@ -60,6 +60,11 @@ export const normalized = (v: Vec3): Vec3 => {
 export const readAttribute = (call: BuiltinCall, { value, unsure }: EntityAttribute): FsValue =>
   unsure ? call.unsupported(UNKNOWN_WAY) : value;
 
+/** Stops where positions on `face` might count from another side in Onshape. */
+export function needPositions(call: BuiltinCall, model: ModelContext, face: Entity) {
+  if (!model.knowsPositions(face)) call.unsupported(UNKNOWN_WAY);
+}
+
 /** A `Query` that names one entity. */
 export const transient = (call: BuiltinCall, entity: Entity) =>
   stdTagged(call, "query.fs", "Query", [

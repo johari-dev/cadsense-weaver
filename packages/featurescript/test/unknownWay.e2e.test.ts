@@ -120,6 +120,23 @@ const square = [
   ]),
   extrude("Box"),
 ];
+/** A full turn about the wedge's lower edge. */
+const disc = [
+  sketch("Disc_sketch", [
+    line("a", [0, 0], [20, 0]),
+    line("b", [20, 0], [20, 10]),
+    line("c", [20, 10], [0, 10]),
+    line("d", [0, 10], [0, 0]),
+  ]),
+  feature("Disc", "revolve", [
+    choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+    choice("operationType", "NewBodyOperationType", "NEW"),
+    regionsOf("Disc_sketch"),
+    written("axis", at(made("Wedge", "EDGE"), 30, 0, 0)),
+    flag("fullRevolve", true),
+    flag("defaultScope", false),
+  ]),
+];
 const wall = `qGeometry(${made("Rod", "FACE")}, GeometryType.CYLINDER)`;
 const corner = (x: number, y: number) => at(made("Wedge", "VERTEX"), x, y, 6);
 const connector = (type: string, pick: string, ...more: FeatureJson["parameters"]) =>
@@ -224,20 +241,7 @@ describe("a feature that goes by a part's edge", () => {
       ),
     ],
     "a pattern around the rim of a full turn about it": [
-      sketch("Disc_sketch", [
-        line("a", [0, 0], [20, 0]),
-        line("b", [20, 0], [20, 10]),
-        line("c", [20, 10], [0, 10]),
-        line("d", [0, 10], [0, 0]),
-      ]),
-      feature("Disc", "revolve", [
-        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
-        choice("operationType", "NewBodyOperationType", "NEW"),
-        regionsOf("Disc_sketch"),
-        written("axis", at(made("Wedge", "EDGE"), 30, 0, 0)),
-        flag("fullRevolve", true),
-        flag("defaultScope", false),
-      ]),
+      ...disc,
       row(at(made("Disc", "EDGE"), 0, 10, 0)),
     ],
     "a hole down to a connector that leans on it": [
@@ -407,7 +411,8 @@ describe("a feature that goes by a part's edge", () => {
     expect(why).toBe(
       "Which way Onshape takes an edge or axis this feature goes by isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.",
     );
-    expect(run.features.slice(0, -1).filter(({ status }) => status !== "OK")).toEqual([]);
+    // It's the last one that does, not one on the way there.
+    expect(run.features).toHaveLength(wedge.length + features.length);
     // Nothing of it stays.
     const last = features.at(-1)!.featureId;
     expect([...run.geometry!.entities.values()].filter((e) => e.createdBy[0] === last)).toEqual([]);
@@ -421,6 +426,11 @@ describe("a feature that goes by a part's edge", () => {
       // A plain array and a vector with the same numbers.
       byType: `const start = evVertexPoint(context, { "vertex" : qEdgeVertex(${edge}, true) });
         setVariable(context, "value", start[0] > 30 * millimeter ? vector(1, 2, 3) : [1, 2, 3]);`,
+      byEnd: `const sketch = newSketchOnPlane(context, id + "sketch", { "sketchPlane" : plane(vector(0, 0, 0) * millimeter, vector(0, 0, 1)) });
+        skLineSegment(sketch, "l", { "start" : vector(0, 0) * millimeter, "end" : vector(10, 0) * millimeter });
+        skSolve(sketch);
+        opEditCurve(context, id + "edit", { "wire" : sketchEntityQuery(id + "sketch" + "wireOp", EntityType.BODY, "l"), "edge" : ${edge} });
+        opPoint(context, id + "Point", { "point" : evVertexPoint(context, { "vertex" : sketchEntityQuery(id + "sketch" + "wireOp", EntityType.VERTEX, "l.start") }) });`,
       // Six ways at once, one of which decides together with all others.
       bySix: `var count = 0;
         for (var edge in [${[
@@ -469,6 +479,34 @@ describe("a feature that goes by a part's edge", () => {
       const why = run.features.at(-1)!.fault?.message ?? "";
       expect(why, name).toMatch(name === "byMiddle" ? /^$/ : /^Which way Onshape takes/);
     }
+  });
+
+  it("keeps a full turn about it, but takes no position on its wall", () => {
+    const { source, features } = runtime.readFeatureList({ features: [...wedge, ...disc] });
+    const on = (
+      point: string,
+    ) => `const wall = ${at(`qGeometry(${made("Disc", "FACE")}, GeometryType.CYLINDER)`, 10, 0, 10)};
+      const found = ${point};
+      opPoint(context, id + "Point", { "point" : found });`;
+    const module = runtime.load(
+      "ways/wall.fs",
+      `${source}
+export const position = function(context is Context, id is Id) { ${on('evFaceTangentPlane(context, { "face" : wall, "parameter" : vector(0.25, 0.5) }).origin')} };
+export const corner = function(context is Context, id is Id) { ${on('evBox3d(context, { "topology" : wall, "tight" : true }).maxCorner')} };`,
+    );
+    const steps = features.map(({ featureId }) => ({
+      module,
+      feature: functionName(featureId),
+      id: featureId,
+      isStd: true,
+    }));
+    const [taken, left] = ["position", "corner"].map((feature) =>
+      runtime
+        .runFeatures([...steps, { module, feature, id: "Own" }])
+        .features.map(({ fault, status }) => fault?.message ?? status),
+    );
+    expect(taken!.at(-1)).toMatch(/^Which way Onshape takes/);
+    expect(left).toEqual(left!.map(() => "OK"));
   });
 
   it("builds what is the same either way", () => {
