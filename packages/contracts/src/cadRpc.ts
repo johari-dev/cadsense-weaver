@@ -789,7 +789,11 @@ const CadReadAssemblyRpc = Rpc.make(CAD_WS_METHODS.readAssembly, {
 
 /** `CadAssemblyStatus.robot`, to draw, or `no-model`. Its parts are named by the ids of the pieces. */
 const CadReadAssemblyModelRpc = Rpc.make(CAD_WS_METHODS.readAssemblyModel, {
-  payload: CadThreadInput,
+  payload: Schema.Struct({
+    ...CadThreadInput.fields,
+    /** Only the draft drawing this thread has, never the synced file in its place. */
+    draftModelId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
   success: CadAssemblyModelFile,
   error: localError,
 });

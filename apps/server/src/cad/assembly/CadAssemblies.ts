@@ -166,9 +166,19 @@ export class CadAssemblies extends Context.Service<
     readonly expectShape: (
       input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
     ) => Effect.Effect<void, CadLocalError>;
+    /** A separate drawing for the panel. Only the occurrences named by the part id map change. */
+    readonly drawDraft: (
+      input: CadThreadInput & {
+        readonly baseModelId: string;
+        readonly tab: CadPartStudioRef;
+        readonly modelId: string;
+        /** Part id as last synced to the id of its replacement in the draft model. */
+        readonly partIds: ReadonlyMap<string, string>;
+      },
+    ) => Effect.Effect<string | null, CadLocalError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
-      input: CadThreadInput,
+      input: CadThreadInput & { readonly draftModelId?: string },
     ) => Effect.Effect<CadAssemblyModelFile, CadLocalError>;
     readonly status: (
       input: CadThreadInput,
@@ -575,6 +585,70 @@ const make = Effect.gen(function* () {
       if (opened.saved !== null) opened.saved = { ...opened.saved, ...next };
     }).pipe(Effect.andThen(announce(threadId)));
 
+  /** The pieces keep their paths and transforms, including the ones placed by hand. */
+  const withPlaced = (pieces: CadAssembly["pieces"], extra: ExtraPieces, offset: number) => [
+    ...pieces,
+    ...extra.pieces.map((piece) => ({
+      ...piece,
+      shape: piece.shape && { ...piece.shape, source: offset + piece.shape.source },
+    })),
+  ];
+
+  const drawDraft: CadAssemblies["Service"]["drawDraft"] = Effect.fn("CadAssemblies.drawDraft")(
+    function* ({ threadId, tab, baseModelId, modelId, partIds }) {
+      const opened = yield* find(threadId);
+      const { saved, extra } = opened;
+      if (
+        !saved?.robot ||
+        opened.isLoading ||
+        saved.robot.modelId !== baseModelId ||
+        saved.robot.revision !== saved.revision ||
+        saved.robot.isUnconfirmed ||
+        saved.isDrawingBroken ||
+        // After a restart the shape of a placed part can still be on its way.
+        saved.robot.placed.some(
+          ({ placedId }) => !extra.pieces.some(({ path }) => pieceId(path) === placedId),
+        ) ||
+        saved.assembly.ref.documentId !== tab.documentId ||
+        saved.assembly.ref.workspaceId !== tab.workspaceId ||
+        saved.assembly.ref.microversionId !== tab.microversionId
+      )
+        return null;
+      const { sources, pieces } = saved.assembly;
+      const source = sources.findIndex(
+        (one) =>
+          one.documentId === tab.documentId &&
+          one.elementId === tab.elementId &&
+          one.microversionId === tab.microversionId &&
+          one.versionId === null &&
+          one.configuration === "default",
+      );
+      if (source === -1) return null;
+      const shapes = [...saved.shapes.map((s) => s.modelId), ...extra.shapes];
+      let changed = false;
+      const shown = pieces.map((piece) => {
+        if (piece.shape?.source !== source || piece.state !== "shown") return piece;
+        const partId = partIds.get(piece.shape.partId);
+        if (!partId) return piece;
+        changed = true;
+        return { ...piece, shape: { source: shapes.length, partId } };
+      });
+      if (!changed) return null;
+      const answer = yield* models.saveAssembly({
+        threadId,
+        draftOf: baseModelId,
+        pieces: withPlaced(shown, extra, sources.length),
+        shapes: [...shapes, modelId],
+        movable: [],
+        isWhole: true,
+        whenSaved: () => Effect.void,
+      });
+      if (answer.missing.some((id) => !saved.robot!.missing.includes(id))) return null;
+      return answer.modelId;
+    },
+    (effect, { threadId }) => threadLock.withLock(threadId, effect),
+  );
+
   /** One file of what is here now, unless that is on screen already. */
   const drawOnce = Effect.fn("CadAssemblies.drawOnce")(function* (
     threadId: ThreadId,
@@ -599,13 +673,7 @@ const make = Effect.gen(function* () {
     if (sameJson(opened.drawn, wanted)) return;
     yield* models.saveAssembly({
       threadId,
-      pieces: [
-        ...assembly.pieces,
-        ...pieces.map((piece) => ({
-          ...piece,
-          shape: piece.shape && { ...piece.shape, source: own.length + piece.shape.source },
-        })),
-      ],
+      pieces: withPlaced(assembly.pieces, drawnExtra, own.length),
       shapes: [...own, ...extra],
       isWhole,
       isUnconfirmed,
@@ -986,10 +1054,11 @@ const make = Effect.gen(function* () {
   );
 
   const readModel: CadAssemblies["Service"]["readModel"] = Effect.fn("CadAssemblies.readModel")(
-    function* ({ threadId }) {
+    function* ({ threadId, draftModelId }) {
       const opened = yield* find(threadId);
       // The store can still have the file of the assembly before this one.
       if (!opened.saved?.robot) return yield* refuse("no-model");
+      if (draftModelId !== undefined) return yield* models.readAssembly({ threadId, draftModelId });
       return yield* models.readAssembly({ threadId }).pipe(
         Effect.filterOrFail(
           ({ modelId }) => modelId === opened.saved?.robot?.modelId,
@@ -1038,6 +1107,7 @@ const make = Effect.gen(function* () {
     learnTabVersions,
     studioFor,
     drawWith,
+    drawDraft,
     shapeOf,
     loadShape,
     expectShape,
