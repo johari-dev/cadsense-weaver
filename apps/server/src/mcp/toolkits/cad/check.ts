@@ -1,6 +1,7 @@
 import * as NodeZlib from "node:zlib";
 
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import { parseExpression } from "./expression.ts";
@@ -187,10 +188,10 @@ const problemsIn = (features: Features, draft: CadDraft): ReadonlyArray<CadProbl
                 ? `Variable #${name} does not exist.`
                 : position.has(maker.featureId)
                   ? `Variable #${name} is not set before this feature.`
-                  : `Variable #${name} was set by "${maker.name}", which the draft no longer has.`,
+                  : `Variable #${name} was set by "${shownName(maker)}", which the draft no longer has.`,
             fix:
               maker !== undefined && position.has(maker.featureId)
-                ? `Move this feature after "${maker.name}", or make sure that feature is not suppressed.`
+                ? `Move this feature after "${shownName(maker)}", or make sure that feature is not suppressed.`
                 : `Use an existing variable or a plain size, or add a variable feature named ${name} before this one.`,
           });
         }
@@ -200,7 +201,7 @@ const problemsIn = (features: Features, draft: CadDraft): ReadonlyArray<CadProbl
         if (BUILT_IN.has(id)) continue;
         const at = position.get(id);
         const target = at === undefined ? known.get(id) : features[at];
-        const name = target?.name ?? id;
+        const name = target === undefined ? id : shownName(target);
         if (at === undefined) {
           found.push(
             target === undefined
@@ -234,7 +235,7 @@ const problemsIn = (features: Features, draft: CadDraft): ReadonlyArray<CadProbl
     for (const name of definedBy(feature)) variables.add(name);
     return found.map((problem) => ({
       featureId: feature.featureId,
-      feature: feature.name,
+      feature: shownName(feature),
       ...problem,
     }));
   });

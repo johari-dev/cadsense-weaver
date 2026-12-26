@@ -43,6 +43,7 @@ import {
   type CadDraft,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { isNamedAfterVariable, shownName, templateOf } from "@t3tools/shared/cadNames";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
@@ -103,6 +104,7 @@ import {
   lacksIds,
   lostPicks,
   mayBeIgnored,
+  nameToSend,
   mayUndo,
   planBar,
   orderAfter,
@@ -633,13 +635,13 @@ const isBroken = (status: OnshapeFeatureStatus) => status === "ERROR" || status 
 
 /** Onshape drops a pick whose geometry is gone, builds the rest, and still reports `OK`. */
 const lostPickProblem = (
-  { featureId, name, featureType }: OnshapeFeature,
+  feature: OnshapeFeature,
   operationIndex: number | null,
   parameterId: string | null,
 ): CadFeatureProblem => ({
-  featureId,
-  name,
-  featureType,
+  featureId: feature.featureId,
+  name: shownName(feature),
+  featureType: feature.featureType,
   status: "ERROR",
   reason: "Onshape cannot find something this feature is attached to.",
   parameterId,
@@ -719,9 +721,9 @@ const notAppliedIn = (saved: SavedBatch): ReadonlyArray<CadFeatureProblem> => {
           ? step.to
           : baseFeatures.find(({ featureId }) => featureId === step.featureId);
     if (feature === undefined) return [];
-    const { featureId, name, featureType } = feature;
+    const { featureId, featureType } = feature;
     const { operationIndex } = step;
-    const problem = { featureId, name, featureType, reason, operationIndex };
+    const problem = { featureId, name: shownName(feature), featureType, reason, operationIndex };
     return [{ ...problem, status: "ERROR", parameterId: null, brokenBefore: false }];
   });
 };
@@ -772,8 +774,8 @@ const findDoubts = (
   const before = new Map(start.map((feature) => [feature.featureId, feature]));
   const synced = new Map(baseFeatures.map((feature) => [feature.featureId, feature]));
   const doubt = (feature: OnshapeFeature, operationIndex: number | null, reason: string) => {
-    const { featureId, name, featureType } = feature;
-    const problem = { featureId, name, featureType, operationIndex, reason };
+    const { featureId, featureType } = feature;
+    const problem = { featureId, name: shownName(feature), featureType, operationIndex, reason };
     return { ...problem, status: "WARNING", parameterId: null, brokenBefore: false } as const;
   };
   const isMainUnread = lacksIds(start);
@@ -826,15 +828,22 @@ const addedBefore = (
 ) => {
   const earlier = new Set(earlierFeatureIds);
   const known = new Set(idsOf(baseFeatures));
+  // A variable's feature is the same one whether or not it was sent with a `#`.
+  const labelOf = (feature: OnshapeFeature) =>
+    shownName(isNamedAfterVariable(feature) ? { ...feature, name: templateOf(feature) } : feature);
+  const labelAsSent = (feature: OnshapeFeature) =>
+    labelOf({ ...feature, name: nameToSend(feature, baseFeatures) });
   return main.flatMap((one): ReadonlyArray<CadFeatureProblem> => {
-    const { featureId, name, featureType } = one;
+    const { featureId, featureType } = one;
+    const name = shownName(one);
     if (!earlier.has(featureId) || known.has(featureId)) return [];
     // The name tells it when the draft was made anew. The draft's own id does when someone has renamed it
     // in Onshape.
     const operationIndex = operations.findIndex(
       (operation) =>
         operation._tag === "add-feature" &&
-        (operation.feature.name === name || operation.feature.featureId === madeFor[featureId]),
+        (labelAsSent(operation.feature) === labelOf(one) ||
+          operation.feature.featureId === madeFor[featureId]),
     );
     if (operationIndex === -1) return [];
     const reason = "An earlier send already put this into the main workspace.";
@@ -1125,7 +1134,8 @@ const make = Effect.gen(function* () {
     );
 
     const problems = now.features.flatMap((feature): Array<CadFeatureProblem> => {
-      const { featureId, name, featureType } = feature;
+      const { featureId, featureType } = feature;
+      const name = shownName(feature);
       const status = now.statuses[featureId] ?? "UNKNOWN";
       const operationIndex = operationIndexes.get(featureId) ?? null;
       const lost = stillLost.find((one) => one.featureId === featureId);
@@ -1358,7 +1368,7 @@ const make = Effect.gen(function* () {
       const feature = featureIn(step);
       const needed = feature && findNeeded(feature, missing, working);
       if (needed !== undefined) {
-        const reason = `Not sent, because it needs "${needed.name}".`;
+        const reason = `Not sent, because it needs "${shownName(needed)}".`;
         yield* leaveOut(index, step, reason).pipe(sent);
         continue;
       }
@@ -1635,16 +1645,16 @@ const make = Effect.gen(function* () {
         });
         if (news.length > 0) {
           const reasons = yield* Effect.option(onshape.failureReasons(branchId, idsOf(news)));
-          const problems = news.map(({ featureId, name, featureType }): CadFeatureProblem => ({
-            featureId,
-            name,
-            featureType,
+          const problems = news.map((feature): CadFeatureProblem => ({
+            featureId: feature.featureId,
+            name: shownName(feature),
+            featureType: feature.featureType,
             status: "ERROR",
             reason: null,
             parameterId: null,
             operationIndex: null,
             brokenBefore: false,
-            ...Option.getOrUndefined(reasons)?.get(featureId),
+            ...Option.getOrUndefined(reasons)?.get(feature.featureId),
           }));
           return yield* failed(name, problems);
         }
@@ -1865,7 +1875,7 @@ const make = Effect.gen(function* () {
     });
     const isFound = ({ madeBy, nth }: CadPartLook) =>
       found.some((one) => one.madeBy === madeBy && one.nth === nth);
-    const nameOf = new Map(job.saved.workingFeatures.map((one) => [one.featureId, one.name]));
+    const nameOf = new Map(job.saved.workingFeatures.map((one) => [one.featureId, shownName(one)]));
     const check = {
       count: found.length,
       missing: partLooks.flatMap((look) =>

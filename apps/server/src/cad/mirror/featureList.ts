@@ -8,6 +8,7 @@ import type {
   OnshapeFeature,
   OnshapeFeatureId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -223,9 +224,9 @@ export const misleadingProblem = (base: Features, working: Features): string | n
     const original = originals.get(feature.featureId);
     const repeated = repeatedParameters(feature);
     if (repeated.length > 0 && !(original && sameJson(repeatedParameters(original), repeated)))
-      return `"${feature.name}" has the parameter ${String((repeated[0] as JsonObject).parameterId)} more than once. Keep only one.`;
+      return `"${shownName(feature)}" has the parameter ${String((repeated[0] as JsonObject).parameterId)} more than once. Keep only one.`;
     if (original === undefined && BUILT_IN.has(feature.featureId))
-      return `"${feature.name}" has the id ${feature.featureId}, which Onshape uses itself. Give it an id of its own.`;
+      return `"${shownName(feature)}" has the id ${feature.featureId}, which Onshape uses itself. Give it an id of its own.`;
   }
   return null;
 };
@@ -236,7 +237,7 @@ export const workingListProblem = (base: Features, working: Features): string | 
   for (const feature of working) {
     const twin = byId.get(feature.featureId);
     if (twin)
-      return `"${twin.name}" and "${feature.name}" share the id ${feature.featureId}. Give the new one an id of its own.`;
+      return `"${shownName(twin)}" and "${shownName(feature)}" share the id ${feature.featureId}. Give the new one an id of its own.`;
     byId.set(feature.featureId, feature);
   }
   const position = new Map(base.map((feature, index) => [feature.featureId, index]));
@@ -245,7 +246,7 @@ export const workingListProblem = (base: Features, working: Features): string | 
     const index = position.get(feature.featureId);
     if (index === undefined) continue;
     if (index < last)
-      return `"${feature.name}" moved. Features that came from Onshape must stay in their original order.`;
+      return `"${shownName(feature)}" moved. Features that came from Onshape must stay in their original order.`;
     last = index;
   }
   return misleadingProblem(base, working);

@@ -7,6 +7,7 @@ import type {
   OnshapeFeatureId,
   OnshapeVariableTable,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
@@ -96,7 +97,7 @@ export function FeatureActions(props: {
 }) {
   const { feature, readOnly } = props;
   const gt = useGT();
-  const { name } = feature;
+  const name = shownName(feature);
   return (
     <>
       <IconButton
@@ -213,7 +214,7 @@ function Features(props: CardProps) {
                   added || resized ? "text-info" : "text-muted-foreground",
                 )}
               />
-              <span className="min-w-0 flex-1 truncate">{feature.name}</span>
+              <span className="min-w-0 flex-1 truncate">{shownName(feature)}</span>
               {props.problemIds.has(feature.featureId) ? (
                 <>
                   <TriangleAlertIcon className="size-3.5 shrink-0 text-destructive-foreground" />

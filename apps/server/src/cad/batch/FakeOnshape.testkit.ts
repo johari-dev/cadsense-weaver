@@ -10,6 +10,7 @@ import {
   OnshapeUnavailableError,
   OnshapeWorkspaceId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -277,6 +278,25 @@ export const isCreateBranch = (call: OnshapeCall) =>
   call.method === "POST" && call.path.endsWith("/workspaces");
 export const isDeleteBranch = (call: OnshapeCall) =>
   call.method === "DELETE" && /\/workspaces\/[0-9a-f]{24}$/.test(call.path);
+
+/** Seen on real Onshape: `##` is a `#`, and `#word` is the value of that parameter, or `?` without one. */
+const nameShown = (feature: OnshapeFeature) =>
+  feature.name.replaceAll(/##|#(\w+)/g, (text, id: string | undefined) => {
+    if (id === undefined) return text.slice(1);
+    // A variable's value stands in the parameter for its kind.
+    const kind = String(valueOf(feature, "variableType") ?? "LENGTH").toLowerCase();
+    const isValue = feature.featureType === "assignVariable" && id === "value";
+    const value = valueOf(feature, isValue ? `${kind}Value` : id);
+    return value === undefined ? "?" : String(value);
+  });
+
+const asRead = (workspace: Workspace): Workspace => ({
+  ...workspace,
+  studio: {
+    ...workspace.studio,
+    features: workspace.studio.features.map((one) => ({ ...one, name: shownName(one) })),
+  },
+});
 
 export const makeFakeOnshape = (
   initial: ReadonlyArray<OnshapeFeature>,
@@ -931,7 +951,8 @@ export const makeFakeOnshape = (
         ([, name]) => !variables.has(name),
       );
       if (unknown) return refuse(400, "A parameter does not match its feature spec");
-      const updated = stored(update) as OnshapeFeature;
+      const usual = stored(update) as OnshapeFeature;
+      const updated = storage.get(usual.name)?.(usual, studio.features) ?? usual;
       const next = {
         ...studio,
         features: studio.features.map((feature) =>
@@ -1133,8 +1154,12 @@ export const makeFakeOnshape = (
     },
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
-    workspace: (id: OnshapeWorkspaceId) => workspaces.get(id),
-    branches: () => [...workspaces.values()].filter(({ id }) => id !== mainId),
+    // These three have names as people read them. `namesShown` is what Onshape makes of the stored ones.
+    workspace: (id: OnshapeWorkspaceId) => {
+      const found = workspaces.get(id);
+      return found && asRead(found);
+    },
+    branches: () => [...workspaces.values()].filter(({ id }) => id !== mainId).map(asRead),
     addWorkspace: (name: string) => {
       const main = workspaces.get(mainId)!;
       return create(
@@ -1152,7 +1177,7 @@ export const makeFakeOnshape = (
       workspaces.delete(id);
       events.push("Someone else: deletes the temporary branch");
     },
-    main: () => workspaces.get(mainId)!,
+    main: () => asRead(workspaces.get(mainId)!),
     setRollback: (id: OnshapeWorkspaceId, rollbackIndex: number) => {
       const workspace = workspaces.get(id)!;
       save(workspace, { ...workspace.studio, rollbackIndex });
@@ -1195,7 +1220,7 @@ export const makeFakeOnshape = (
       goneGeometry.delete(geometry);
       events.push(`Onshape: ${geometry} is back`);
     },
-    /** Onshape stores and answers this instead when a feature of that name is added. */
+    /** Onshape stores and answers this instead when a feature is added or updated under that name. */
     storeAs: (
       name: string,
       change: (usual: OnshapeFeature, earlier: ReadonlyArray<OnshapeFeature>) => OnshapeFeature,
@@ -1215,6 +1240,8 @@ export const makeFakeOnshape = (
     leaveBarBeforeNew: () => void (barStaysBeforeNew = true),
     hideState: (id: string) => void hiddenStates.add(id),
     forceState: (name: string, status: OnshapeFeatureStatus) => void forcedStates.set(name, status),
+    /** The names in main as Onshape's own feature list shows them. */
+    namesShown: () => workspaces.get(mainId)!.studio.features.map(nameShown),
     /** Main as a sync reads it. */
     readMain: () =>
       workspaces.get(mainId)!.studio.features.map((one) => resolved(one, { inMain: true })),
