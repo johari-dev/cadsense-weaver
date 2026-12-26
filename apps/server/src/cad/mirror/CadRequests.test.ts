@@ -44,7 +44,7 @@ const subagent = (
   origin: OrchestrationV2Subagent["origin"] = "provider_native",
 ) => ({
   origin,
-  runId: runId && RunId.make(runId),
+  runId: runId === null ? null : RunId.make(runId),
   status: to === null ? ("running" as const) : ("completed" as const),
   startedAt: DateTime.makeUnsafe(from),
   completedAt: to === null ? null : DateTime.makeUnsafe(to),
