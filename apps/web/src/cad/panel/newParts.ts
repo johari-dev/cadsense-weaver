@@ -24,7 +24,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { CadPlaces } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 
-const NONE: CadPlacing["parts"] = [];
+const NONE: CadPlacing["movedTooLate"] = [];
 
 /** Whether something is about this robot. Right after another one is opened, the list is not. */
 export const isOn = (on: CadPlacing["on"] | undefined, { ref }: Pick<CadAssembly, "ref">) =>

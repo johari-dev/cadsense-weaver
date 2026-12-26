@@ -4558,6 +4558,11 @@
     ["names"],
     " se movió aquí después de enviarla. En Onshape sigue donde la enviaste. Muévela allí."
   ],
+  "b5a72fa2ccb9ba96": [
+    "Lo que sujeta ",
+    ["names"],
+    " se cambió aquí después de enviarlo. Ese cambio no está en Onshape. Hazlo allí."
+  ],
   "7f65a96032220666": "Deshacer colocación",
   "58166bcf8fb42af3": "Rehacer colocación",
   "3f43171afdb752a5": "Ahora no se dibuja. Aún se está construyendo, o tu pieza ya no la genera.",

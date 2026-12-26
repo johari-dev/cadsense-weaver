@@ -19,7 +19,7 @@ import { OrchestratorMcpFailure, PreviewAutomationError } from "@t3tools/contrac
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as CadBatches from "../cad/batch/CadBatches.ts";
-import { CAD_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
+import { CAD_ENABLED, CAD_HOLDS_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
 import * as CadPartAndRobot from "../cad/assembly/CadPartAndRobot.ts";
 import * as CadLocalRebuilds from "../cad/local/CadLocalRebuilds.ts";
 import * as CadDrives from "../cad/mechanism/CadDrives.ts";
@@ -1069,10 +1069,9 @@ export const layerCadMatesToolkit = servedToolkitRegistration(
   CadMates.layer,
 );
 
-export const layerCadPlaceToolkit = servedToolkitRegistration(
-  CadPlace.CadPlaceToolkit,
-  CadPlace.layer,
-);
+export const cadPlaceToolkitWith = (options: Parameters<typeof CadPlace.layerWith>[0]) =>
+  servedToolkitRegistration(CadPlace.cadPlaceToolkit(options), CadPlace.layerWith(options));
+const layerCadPlaceToolkit = cadPlaceToolkitWith({ canHold: CAD_HOLDS_ENABLED });
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({

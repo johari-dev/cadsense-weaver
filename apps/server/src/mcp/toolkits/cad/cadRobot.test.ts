@@ -39,6 +39,7 @@ import * as CadBoughtParts from "../../../cad/assembly/CadBoughtParts.ts";
 import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "../../../cad/assembly/CadPlacedParts.ts";
+import { CanHold } from "../../../cad/enabled.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as ServerConfig from "../../../config.ts";
@@ -178,6 +179,8 @@ const connect = Effect.fn("connect")(function* (
     readonly isBroughtUpToDate?: boolean;
     /** Why it is older than the open part. */
     readonly lag?: CadPartAndRobot.RobotLag;
+    /** Agents can say what a new part is held to. */
+    readonly canHold?: boolean;
     /** Asking about the open part can read Onshape. */
     readonly onLags?: () => void;
     /** The robot is synced while the draft is rebuilt. */
@@ -215,7 +218,10 @@ const connect = Effect.fn("connect")(function* (
     McpHttpServer.layerMcpTransport(
       Layer.merge(
         McpHttpServer.cadRobotToolkitWith({ canPlace: true }),
-        Layer.merge(McpHttpServer.layerCadPlaceToolkit, McpHttpServer.layerCadMatesToolkit),
+        Layer.merge(
+          McpHttpServer.cadPlaceToolkitWith({ canHold: world?.canHold === true }),
+          McpHttpServer.layerCadMatesToolkit,
+        ),
       ),
     ).pipe(
       Layer.provide(
@@ -280,7 +286,7 @@ const connect = Effect.fn("connect")(function* (
           ),
         ),
       ),
-      Layer.provide(CadPlacedParts.layer),
+      Layer.provide(CadPlacedParts.layer.pipe(Layer.provide(Layer.succeed(CanHold)(true)))),
       Layer.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "cad-robot-tools-test-" }).pipe(
           Layer.provideMerge(NodeCrypto.layer),
@@ -423,13 +429,22 @@ const connect = Effect.fn("connect")(function* (
     post("tools/call", { name, arguments: args }, session).pipe(
       Effect.flatMap((response) => response.json),
       Effect.map((body) => {
-        const { result } = body as unknown as {
-          readonly result: {
+        const { result, error } = body as unknown as {
+          readonly result?: {
             readonly isError: boolean;
             readonly structuredContent: Answer;
             readonly content: ReadonlyArray<{ readonly text: string }>;
           };
+          /** Of arguments that do not fit the tool. */
+          readonly error?: { readonly message: string };
         };
+        if (result === undefined)
+          return {
+            isError: true,
+            structuredContent: null as unknown as Answer,
+            content: [],
+            text: error?.message ?? "",
+          };
         return { ...result, text: result.content.map(({ text }) => text).join("\n") };
       }),
     );
@@ -445,7 +460,9 @@ const connect = Effect.fn("connect")(function* (
     place: (revision: number | string, ...edits: ReadonlyArray<object>) =>
       call("cad_place", {
         revision:
-          typeof revision === "string" ? revision : revisionOf({ on: assembly.ref, revision }),
+          typeof revision === "string"
+            ? revision
+            : revisionOf({ on: assembly.ref, revision }, assembly),
         edits,
       }),
     read: (args: object = {}) => call("cad_read_robot", args),
@@ -479,7 +496,7 @@ live("R7.2 R7.4 lists each part once, with its place, its copies and whose it is
       ],
       nextCursor: null,
       canPlace: [],
-      placed: { revision: revisionOf({ on: assembly.ref, revision: 0 }), parts: [] },
+      placed: { revision: revisionOf({ on: assembly.ref, revision: 0 }, assembly), parts: [] },
       notes: [LEFT_OUT],
     });
   }),
@@ -1140,7 +1157,7 @@ live("T5 an old list of another robot is refused, although both count from 0", (
     const { place, read } = yield* connect({ status, bodies: ["Tower brace"] });
     const other = { ...assembly.ref, elementId: OnshapeElementId.make(`${id("a").slice(0, -1)}b`) };
     const edit = { action: "place", part: "Tower brace", at: [0, 0, 0] };
-    const { isError, text } = yield* place(revisionOf({ on: other, revision: 0 }), edit);
+    const { isError, text } = yield* place(revisionOf({ on: other, revision: 0 }, assembly), edit);
     expect(isError).toBe(true);
     expect(text).toContain("The placed parts changed since you last read them.");
     const { placed } = (yield* read()).structuredContent;
@@ -1627,5 +1644,106 @@ live("says of an incomplete list that has only a group that it is incomplete, an
     );
     expect(summary.join(" ")).not.toMatch(/\b0 (mates|relations)/);
     expect(notes).toEqual([]);
+  }),
+);
+
+const nutTo = (id: string) => ({
+  action: "place",
+  part: "Nut <1>",
+  at: [0, 0, 10],
+  hold_to: { id },
+});
+const free = matesWith([mateOf("Pivot", "revolute", ["arm p1", "frame"])]);
+
+live("holds a new part in the same step that places it, and keeps that when it is moved", () =>
+  Effect.gen(function* () {
+    const { place, read } = yield* connect({ status, pieces: held, mates: free, canHold: true });
+    const { placed } = (yield* place(0, nutTo("frame"))).structuredContent;
+    expect(placed[0]).toMatch(
+      /origin at 0, 0, 10 mm; to be held together with "Frame <1>" \(frame\)$/,
+    );
+    const id = /id (placed-[^;]+)/.exec(placed[0]!)![1]!;
+    const move = { action: "move", id, at: [0, 0, 20] };
+    expect((yield* place(1, move)).structuredContent.placed[0]).toMatch(
+      /0, 0, 20 mm; to be held together with "Frame <1>" \(frame\)$/,
+    );
+    const said = (yield* read()).structuredContent.placed.parts[0]!;
+    expect(said).toContain('placed by the agent; to be held together with "Frame <1>"');
+    const loose = { action: "hold", id, hold_to: { nothing: "It only shows where it could go." } };
+    expect((yield* place(2, loose)).structuredContent.placed[0]).toMatch(/20 mm$/);
+  }),
+);
+
+live("says why a part cannot hold a new one, and then changes nothing", () =>
+  Effect.gen(function* () {
+    const pattern = { owner: [], id: "P", name: "P", isOff: false, state: "ok" } as const;
+    const mates = matesWith(
+      [
+        {
+          _tag: "group",
+          owner: [],
+          id: "G",
+          name: "Group 1",
+          isOff: true,
+          state: "ok",
+          members: [["both"], ["frame"]],
+        },
+        mateOf("Doubt", "fastened", ["doubt", "nut"], { state: "unknown" }),
+      ],
+      { patterns: [{ ...pattern, from: [{ seed: ["nut"], copies: [["copy"]] }] }] },
+    );
+    const more = ["both", "copy", "doubt"].map((one) => ({
+      ...piece(one, `Part ${one} <1>`, PLATE),
+      transform: UNMOVED,
+    }));
+    const hidden = { ...piece("away", "Cover <1>", PLATE, "hidden"), transform: UNMOVED };
+    const pieces = [...held, ...more, hidden];
+    const { place, read } = yield* connect({ status, pieces, mates, canHold: true });
+    for (const [id, why] of [
+      ["wheel", "no part of the robot"],
+      ["arm", "a group of parts"],
+      ["arm p1", "inside a group"],
+      ["away", "not shown"],
+      ["both", "in a group with other parts"],
+      ["copy", "a pattern made it"],
+      ["doubt", "did not say enough"],
+    ] as const) {
+      const refused = yield* place(0, nutTo(id));
+      expect(refused.isError, id).toBe(true);
+      expect(refused.text, id).toContain(why);
+      expect(refused.text, id).toContain("Nothing was changed.");
+    }
+    expect((yield* read()).structuredContent.placed.parts).toEqual([]);
+    const without = yield* place(0, { ...nutTo("frame"), hold_to: undefined });
+    expect(without.isError).toBe(true);
+  }),
+);
+
+live("holds nothing to a part of a robot that was synced since it was read", () =>
+  Effect.gen(function* () {
+    const { place } = yield* connect({ status, pieces: held, mates: free, canHold: true });
+    const before = { ...assembly.ref, microversionId: OnshapeMicroversionId.make(id("9")) };
+    const asRead = revisionOf({ on: assembly.ref, revision: 0 }, { ref: before });
+    const refused = yield* place(asRead, nutTo("frame"));
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("changed since you last read them");
+    const loose = { ...nutTo("frame"), hold_to: { nothing: "It only shows where it could go." } };
+    const { revision, placed } = (yield* place(asRead, loose)).structuredContent;
+    // Nor after another edit, which says nothing about the robot.
+    const nut = /id (placed-[^;]+)/.exec(placed[0]!)![1]!;
+    const late = yield* place(revision, { action: "hold", id: nut, hold_to: { id: "frame" } });
+    expect(late.text).toContain("changed since you last read them");
+  }),
+);
+
+live("agents cannot hold anything while that is switched off", () =>
+  Effect.gen(function* () {
+    const { place } = yield* connect({ status, pieces: held, mates: free });
+    const { hold_to: _, ...loose } = nutTo("frame");
+    const { placed } = (yield* place(0, loose)).structuredContent;
+    expect(placed[0]).toMatch(/10 mm$/);
+    const id = /id (placed-[^;]+)/.exec(placed[0]!)![1]!;
+    const hold = { action: "hold", id, hold_to: { id: "frame" } };
+    expect((yield* place(1, hold)).isError).toBe(true);
   }),
 );

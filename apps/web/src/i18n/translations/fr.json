@@ -4589,6 +4589,11 @@
     ["names"],
     " a été déplacée ici après l'envoi. Dans Onshape, elle est toujours là où vous l'avez envoyée. Déplacez-la là-bas."
   ],
+  "b5a72fa2ccb9ba96": [
+    "Ce qui tient ",
+    ["names"],
+    " a été modifié ici après l'envoi. Cette modification n'est pas dans Onshape. Faites-la là-bas."
+  ],
   "7f65a96032220666": "Annuler le placement",
   "58166bcf8fb42af3": "Rétablir le placement",
   "3f43171afdb752a5": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",

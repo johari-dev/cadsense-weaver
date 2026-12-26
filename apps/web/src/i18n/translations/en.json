@@ -4529,6 +4529,11 @@
     ["names"],
     " was moved here after you sent it. In Onshape it is still where you sent it. Move it there."
   ],
+  "b5a72fa2ccb9ba96": [
+    "What holds ",
+    ["names"],
+    " was changed here after you sent it. That change is not in Onshape. Make it there."
+  ],
   "7f65a96032220666": "Undo placing",
   "58166bcf8fb42af3": "Redo placing",
   "3f43171afdb752a5": "Not drawn now. It is still being built, or your part does not make it any more.",
