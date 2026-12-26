@@ -49,6 +49,7 @@ import {
   type ReadVersion,
   changedElsewhere,
   saveProblem,
+  type RunEdit,
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
@@ -132,9 +133,9 @@ export interface CadEditLayerProps {
   readonly onHoldModel: (isHeld: boolean) => void;
   /** A field has text that is not saved, until what this returns is called. */
   readonly onTyping: () => () => void;
-  /** An edit has begun. Answers with why it was not saved, null when it was. */
-  readonly onEditing?: (edit: Promise<string | null>) => void;
   readonly updateDraft: UpdateDraft;
+  /** For whoever has to know of an edit from its beginning. Without it, edits save with `updateDraft`. */
+  readonly runEdit?: RunEdit;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
   /** What this computer last made of the draft, whichever shape is on screen. */
@@ -535,18 +536,18 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     build: Parameters<DraftWriter["run"]>[1],
     options?: { readonly historyProblem: string },
   ) => {
-    const saving = writer.run(
-      {
-        threadId: props.threadRef.threadId,
-        updateDraft,
-        explain: (failure) => saveProblem(gt, failure),
-        ...options,
-      },
-      build,
-    );
+    const run = (updateDraft: UpdateDraft) =>
+      writer.run(
+        {
+          threadId: props.threadRef.threadId,
+          updateDraft,
+          explain: (failure) => saveProblem(gt, failure),
+          ...options,
+        },
+        build,
+      );
     // From the start on: an undo has to read the version before, and a Send right after it must not go without it.
-    props.onEditing?.(saving);
-    return saving;
+    return props.runEdit?.(run) ?? run(updateDraft);
   };
   // A toast, because the field is gone and maybe this whole layer with it.
   const reportLost = (problem: string) =>

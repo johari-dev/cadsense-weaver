@@ -841,16 +841,16 @@ it("marks what needs a look beside the count, and lights it up with a click", as
   const findings = page.getByRole("list", { name: "Mates that need a look" });
   await expect.element(findings.getByRole("button")).toHaveLength(3);
   await expect.element(findings).toMatchTextContent(/No mate: Cover.*Not known: 4 × Bolt/);
-  // It fades in.
-  await vi.waitFor(() =>
-    expect(
+  // It fades in, which takes longer than a second where the page stops drawing.
+  await expect
+    .poll(() =>
       findings
         .element()
         .closest("[data-slot=popover-popup]")
         ?.getAnimations({ subtree: true })
         .every(({ playState }) => playState === "finished"),
-    ).toBe(true),
-  );
+    )
+    .toBe(true);
   await shot("robot-mates-mark");
   await findings.getByRole("button", { name: "Broken: Motor slide" }).click();
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm gear motor", "bumper"]));
@@ -1643,6 +1643,31 @@ it("E8 does not go on with a send that an undo has just outdated", async () => {
   await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(512));
   await expect.element(button("Check and continue")).not.toBeInTheDocument();
   expect(sent(app, "apply")).toEqual([]);
+});
+
+it("E8 does not send an undo that came too late and that nobody sees yet", async () => {
+  await using app = await openRobot({ ...withNew([]), draft: partOf("4", 520) });
+  const arrives = Promise.withResolvers<void>();
+  app.cad.holdVersions(arrives.promise);
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  await userEvent.fill(sizesCard.getByRole("textbox", { name: /^Bore lead-in/ }), "0.05 in");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(521));
+  await sizesCard.getByRole("button", { name: /^Undo/ }).click();
+  const send = button(/^Send to Onshape/);
+  {
+    using _timers = fakeTimers();
+    await act(() => (send.element() as HTMLElement).click());
+    await act(() => vi.advanceTimersByTimeAsync(16_000));
+  }
+  await expect.element(page.getByText(/^A size or a name was not saved in time/)).toBeVisible();
+  await act(() => app.cad.set({ isSilent: true }));
+  arrives.resolve();
+  await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(522));
+  await send.click();
+  await vi.waitFor(() => expect(sent(app, "apply")).toHaveLength(1));
+  expect(sent(app, "apply")[0]?.input).toMatchObject({ revision: 521 });
 });
 
 it("E5 says when nobody knows of a last send, for which no other part is opened", async () => {

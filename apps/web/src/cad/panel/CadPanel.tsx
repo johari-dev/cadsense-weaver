@@ -1239,7 +1239,7 @@ function OpenedPartStudio(props: {
           onShowNow={props.onShowNow}
           updateDraft={openEdits.updateDraft}
           onTyping={openEdits.startTyping}
-          onEditing={openEdits.startEdit}
+          runEdit={openEdits.runEdit}
         />
       )}
       {viewer !== null && draft !== null && toolbar && measuring ? (

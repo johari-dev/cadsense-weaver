@@ -26,6 +26,8 @@ import { cadEnvironment } from "./cadEnvironment";
 const useAskedMerges = create<Readonly<Record<string, CadBatch | undefined>>>(() => ({}));
 const forgetMerge = (key: string, asked: CadBatch) =>
   useAskedMerges.setState((now) => (now[key] === asked ? { [key]: undefined } : now));
+const isAsAsked = (asked: CadBatch, now: CadBatch | null) =>
+  now?.batchId === asked.batchId && now.state._tag === asked.state._tag;
 /** The draft must not change under a merge, whose state comes from the server only later. */
 export const useIsMerging = (threadRef: ScopedThreadRef) => {
   const key = scopedThreadKey(threadRef);
@@ -38,14 +40,11 @@ export const useIsMerging = (threadRef: ScopedThreadRef) => {
 export function useEndsMerge(threadRef: ScopedThreadRef, batch: CadBatch | null | undefined) {
   const key = scopedThreadKey(threadRef);
   const asked = useAskedMerges((now) => now[key]);
-  const isAsAsked =
-    asked === undefined ||
-    batch === undefined ||
-    (batch?.batchId === asked.batchId && batch.state._tag === asked.state._tag);
+  const isEnded = asked !== undefined && batch !== undefined && !isAsAsked(asked, batch);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- kept outside React for all views, and only the server's news of the send ends it
   useEffect(() => {
-    if (!isAsAsked) forgetMerge(key, asked);
-  }, [isAsAsked, key, asked]);
+    if (isEnded) forgetMerge(key, asked);
+  }, [isEnded, key, asked]);
 }
 
 export type CadAction =
@@ -130,10 +129,17 @@ export function useCadActions(
     },
   });
 
-  const whileMerging = <Result>(asked: CadBatch, request: Promise<Result>) => {
+  const whileMerging = async <E>(
+    asked: CadBatch,
+    request: Promise<AtomCommandResult<CadBatch, E>>,
+  ) => {
     const key = scopedThreadKey(threadRef);
     useAskedMerges.setState({ [key]: asked });
-    return request.finally(() => forgetMerge(key, asked));
+    const result = await request;
+    // The answer can be here before that news, and then the news ends it.
+    const isUnderWay = result._tag === "Success" && !isAsAsked(asked, result.value);
+    if (!isUnderWay) forgetMerge(key, asked);
+    return result;
   };
   const run = async <Result extends AtomCommandResult<unknown, unknown>>(
     action: CadAction,

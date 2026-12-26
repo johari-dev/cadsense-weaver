@@ -170,7 +170,8 @@ export function PartSizes(props: {
         const result = await readDraftVersion({ environmentId, input: { threadId, revision } });
         return result._tag === "Success" ? result.value : null;
       }}
-      readOnly={own !== null && (props.isMerging || locksDraft(own, draft))}
+      // Also before the batch is known here, such as right after a change of chats.
+      readOnly={props.isMerging || (own !== null && locksDraft(own, draft))}
       toolbar={false}
       isBlank={false}
       card={props.card}
@@ -186,7 +187,7 @@ export function PartSizes(props: {
       onShowNow={null}
       updateDraft={openEdits.updateDraft}
       onTyping={openEdits.startTyping}
-      onEditing={openEdits.startEdit}
+      runEdit={openEdits.runEdit}
     />
   );
 }
