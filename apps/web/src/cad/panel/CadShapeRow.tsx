@@ -224,7 +224,7 @@ export function CadShapeRow(props: {
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
   /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
-  const level = floats ? "self-center" : "mt-1 pointer-coarse:mt-0.5";
+  const level = floats ? "self-center" : "mt-0.5 sm:mt-1 pointer-coarse:mt-0.5";
 
   return (
     <div
@@ -244,7 +244,7 @@ export function CadShapeRow(props: {
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col gap-2",
           // The compact strip scrolls sideways only. Its scrollbar can use the vertical padding.
-          floats ? "self-center" : "overflow-y-auto",
+          floats ? "h-8 self-center pointer-coarse:h-12" : "overflow-y-auto",
         )}
       >
         {folded ? null : (
@@ -348,7 +348,7 @@ export function CadShapeRow(props: {
             <p
               className={cn(
                 "font-medium",
-                folded && "truncate leading-6",
+                folded && "truncate leading-8 pointer-coarse:leading-12",
                 shownNews.isProblem && "text-warning-foreground",
               )}
             >

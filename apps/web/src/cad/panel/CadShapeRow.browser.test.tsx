@@ -17,7 +17,7 @@ import {
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -781,21 +781,44 @@ it.each([
   },
 );
 
+const middle = (element: Element) => {
+  const { top, height } = element.getBoundingClientRect();
+  return top + height / 2;
+};
+/** How far the icon of a button beside the shapes is from being level with `word`. */
+const offLevel = (name: string, word: Element) =>
+  Math.abs(middle(button(name).element().querySelector("svg")!) - middle(word));
+
 it("L1 L2 has its icons level with its words, also as a card", async () => {
   await using _app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
   await expect.element(now).toBeVisible();
-  const middle = ({ top, height }: DOMRect) => top + height / 2;
   const isLevel = () => {
-    const word = middle(now.element().getBoundingClientRect());
-    for (const name of ["Save milestone", "Hide shapes"]) {
-      const icon = button(name).element().querySelector("svg")!;
-      expect(Math.abs(middle(icon.getBoundingClientRect()) - word)).toBeLessThan(1);
-    }
+    for (const name of ["Save milestone", "Hide shapes"])
+      expect(offLevel(name, now.element())).toBeLessThan(1);
   };
   isLevel();
   await button("Save milestone").click();
   await expect.element(page.getByRole("textbox", { name: "Milestone name" })).toBeVisible();
   isLevel();
+});
+
+it("L5 has them level beside a folded warning, and beside a strip that has to scroll", async () => {
+  const missing = { draft, ...rebuilt(rebuiltHere(3, "bolts")) };
+  await using app = await openPanel(missing);
+  await button("Hide shapes").click();
+  const warning = page.getByText("3 features cannot be shown here");
+  await expect.element(warning).toBeVisible();
+  expect(offLevel("Show shapes", warning.element())).toBeLessThan(1);
+  await button("Show shapes").click();
+
+  // As on Windows, where a scrollbar takes room of its own.
+  const style = document.createElement("style");
+  style.textContent =
+    '[aria-label="Shapes"] { overflow-x: scroll !important; scrollbar-width: auto !important; }';
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+  await act(() => app.cad.set({ draft: later, ...rebuilt(rebuiltHere(30)) }));
+  await vi.waitFor(() => expect(offLevel("Save milestone", now.element())).toBeLessThan(1));
 });
 
 it("saves the draft on screen as a milestone, once", async () => {
