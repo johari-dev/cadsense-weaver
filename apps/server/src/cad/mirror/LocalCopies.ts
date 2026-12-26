@@ -437,12 +437,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     const held =
       wentBack?.requests ??
       (made ? [...new Set([...before, made.id])] : again ? (again.requests ?? []) : before);
-    const requests = (
+    const noted: ReadonlyArray<typeof Request.Type> =
       known === undefined
         ? [...next.requests, ...(made ? [made] : [])]
-        : next.requests.map((one) => (one === known && made ? made : one))
-    )
-      .map(({ keptIn, ...one }): typeof Request.Type => {
+        : next.requests.map((one) => (one === known && made ? made : one));
+    const requests = noted
+      .map(({ keptIn, ...one }) => {
         // What came back is not gone any more, also when the draft starts over later.
         if (held.includes(one.id)) return one;
         const now = wentBack && before.includes(one.id) ? wentBack.keptIn : keptIn;
