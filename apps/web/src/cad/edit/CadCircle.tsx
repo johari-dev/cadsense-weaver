@@ -49,7 +49,7 @@ export function CadCircle(props: {
   /** Puts the request in the chat box. False when it could not, and the request stays here. */
   readonly onAsk: (circled: CadCircled, request: string) => boolean;
   readonly onClose: () => void;
-  /** Where to say what to do, among the notes above the toolbar. */
+  /** Where to say what to do, among the notes at the bottom of the model. */
   readonly prompt: HTMLElement | null;
 }) {
   const { viewer } = props;

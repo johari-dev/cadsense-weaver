@@ -262,7 +262,13 @@ it("shows the model once the server is back when the panel opened without it", a
 /** The colors a person sees across the CAD panel, above the model's shadow, and its own background. */
 async function acrossPanel() {
   const panel = document.querySelector<HTMLElement>(`section[aria-label^="CAD"]`)!;
-  const { base64 } = await page.screenshot({ element: panel, base64: true });
+  const { base64 } = await page.screenshot({
+    element: panel,
+    base64: true,
+    // The rail and its shadow disappear when the viewer yields to a still. Compare the model
+    // and its background across the same full row, leaving the space for the rail intact.
+    style: 'section[aria-label^="CAD"] [role="toolbar"] { visibility: hidden; }',
+  });
   const picture = await createImageBitmap(
     await (await fetch(`data:image/png;base64,${base64}`)).blob(),
   );
