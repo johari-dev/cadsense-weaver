@@ -1030,7 +1030,10 @@ it("blames the connection only when Onshape gave no answer", async () => {
   await openLinkForm();
   await linkField.fill(LINK);
   for (const [answer, text] of [
-    [{ answer: "unreadable" }, /cannot read yet\. This is not your connection/],
+    [
+      { answer: "unreadable" },
+      /cannot read yet\. This is not your connection, and your draft stays as it is\./,
+    ],
     [{ answer: "failed" }, /answered with an error\. This is not your connection/],
     [{}, /could not reach Onshape\. Check your connection/],
   ] as const) {

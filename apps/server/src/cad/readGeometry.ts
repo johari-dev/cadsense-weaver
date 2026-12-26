@@ -13,7 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { OnshapeBridge } from "./OnshapeBridge.ts";
+import { type OnshapeBridge, unusableAnswer } from "./OnshapeBridge.ts";
 
 const PartColor = Schema.Struct({
   partId: Schema.String,
@@ -67,7 +67,7 @@ export const readBytes = Effect.fnUntraced(function* (
   const { status } = response;
   if (status === 400 || status === 404 || response.bytes?.length === 0) return null;
   if (response.bytes !== undefined) return response.bytes;
-  return yield* new OnshapeUnavailableError({ maybeSent: true, answer: "failed" });
+  return yield* unusableAnswer(status);
 });
 
 /**
@@ -129,7 +129,7 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
     if (status === 404 && lacksLevel(body)) return "no such level" as const;
     if (status === 400 || status === 404 || bytes?.length === 0) return "nothing" as const;
     if (bytes !== undefined) return bytes;
-    return yield* new OnshapeUnavailableError({ maybeSent: true, answer: "failed" });
+    return yield* unusableAnswer(status);
   });
   const readEdges = (detail: Detail) =>
     readBytes(bridge, {

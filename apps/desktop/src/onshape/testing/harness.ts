@@ -1248,8 +1248,12 @@ const play = async () => {
           site.json(response, 200, {});
         });
         const after = await write("after");
+        site.replies.set(SESSION_INFO, (_request, response) =>
+          site.json(response, 200, { new: "shape" }),
+        );
+        const unreadable = await write("unreadable");
         site.replies.delete(SESSION_INFO);
-        return { before, after, landed };
+        return { before, after, unreadable, landed };
       })();
       opening.window.close();
       await opening.result;

@@ -19,7 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { OnshapeBridge } from "../OnshapeBridge.ts";
+import { type OnshapeBridge, unusableAnswer } from "../OnshapeBridge.ts";
 
 /** Where something is defined. A piece that lost its place in Onshape can have anything in here. */
 const Reference = Schema.Struct({
@@ -209,7 +209,7 @@ const get = Effect.fnUntraced(function* ({ bridge, accountId }: AssemblyRead, pa
   // Missing, private and of another kind all mean that the link does not lead to an assembly.
   if (status >= 400 && status < 500)
     return yield* new CadRequestError({ reason: "not-an-assembly" });
-  return yield* new OnshapeUnavailableError({ maybeSent: true, answer: "failed" });
+  return yield* unusableAnswer(status);
 });
 
 /**

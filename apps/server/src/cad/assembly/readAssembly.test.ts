@@ -288,6 +288,7 @@ it.effect("R1.7 fails when there is no answer, or one that is no assembly", () =
     assert.deepEqual(yield* Effect.flip(readWith({}, 503)), failure);
     const unreadable = new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" });
     assert.deepEqual(yield* Effect.flip(readWith({ rootAssembly: null })), unreadable);
+    assert.deepEqual(yield* Effect.flip(readWith({}, 204)), unreadable);
     // Without its name it is still the robot.
     const definition = { rootAssembly: { ...own(ROBOT), instances: [], occurrences: [] } };
     const unnamed = yield* readWith({ ...definition, subAssemblies: [] }, 200, 503);

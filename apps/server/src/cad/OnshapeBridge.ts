@@ -59,6 +59,13 @@ const unavailable = (
     Effect.andThen(Effect.fail(new OnshapeUnavailableError(error))),
   );
 
+/** For an answer without what was asked for: a refusal, or a success that this app does not know. */
+export const unusableAnswer = (status: number) =>
+  new OnshapeUnavailableError({
+    maybeSent: true,
+    answer: status >= 200 && status < 300 ? "unreadable" : "failed",
+  });
+
 type ResponseEvent = Extract<DesktopOnshapeEvent, { readonly type: "response" }>;
 
 interface WaitingCall {

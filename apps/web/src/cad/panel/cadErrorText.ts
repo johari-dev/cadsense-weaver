@@ -191,13 +191,13 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
         case "failed":
           return resolve(
             msg(
-              "Onshape answered with an error. This is not your connection, and your changes here are safe. Try again in a few minutes.",
+              "Onshape answered with an error. This is not your connection, and your draft stays as it is. Try again in a few minutes.",
             ),
           );
         case "unreadable":
           return resolve(
             msg(
-              "Onshape sent something that Weaver cannot read yet. This is not your connection, and your changes here are safe.",
+              "Onshape sent something that Weaver cannot read yet. This is not your connection, and your draft stays as it is.",
             ),
           );
       }
