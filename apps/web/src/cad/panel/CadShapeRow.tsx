@@ -10,7 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
-import { part, plural, T, useGT } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -41,6 +41,7 @@ import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
 import { differs } from "./CadShapeCheck";
+import { stopText } from "./cadErrorText";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
 import { moveAlong } from "../moveAlong";
 import {
@@ -549,6 +550,7 @@ function useLocalNews(
   seen: Seen,
 ): LocalNews | null {
   const gt = useGT();
+  const messages = useMessages();
   if (copy.operationCount === 0) return null;
   if (result === null || (result.modelId === null && result.draftRevision !== copy.draftRevision)) {
     return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
@@ -583,7 +585,10 @@ function useLocalNews(
         : shown === "synced" && seen?.shape === "synced" && seen.isCurrent
           ? gt`So you see the part as it is in Onshape, without your changes.`
           : null;
-  const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;
+  const hint =
+    stop.reason === "failed"
+      ? null
+      : gt`Onshape may still build what is missing here. Send your changes to find out.`;
   const count = missingFeatures(result).length;
   return {
     title: hasModel
@@ -595,7 +600,7 @@ function useLocalNews(
           },
         )}`
       : gt`This computer cannot show your changes`,
-    text: [stop.message, instead, hasModel ? missing : null, hint]
+    text: [stopText(stop, messages), instead, hasModel ? missing : null, hint]
       .filter((each) => each !== null)
       .join(" "),
     isProblem: true,

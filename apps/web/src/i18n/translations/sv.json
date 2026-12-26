@@ -4473,6 +4473,7 @@
   "d31ce7ab812b2cf8": "Inget är byggt än. Berätta för agenten vad som ska göras. Modellen visas här så snart det finns något att se. Starta en ny tråd om du i stället vill öppna en Part Studio.",
   "fe5edd4e8448009a": "Det finns ingen modell att visa ännu.",
   "e92b456ab6eb61bd": "Agenten arbetar. Modellen visas här så snart det finns något att se.",
+  "4cf98795323ee1a4": "Den här Part Studion är tom. Berätta för agenten vad som ska göras.",
   "670722dfb01d3282": "Med ändringar",
   "2641e96ead74fb75": "Synkroniserad",
   "6bdd62873b488333": "Formen kunde inte läsas in. Synka för att försöka igen.",
@@ -4637,7 +4638,7 @@
   "b9cbc6a994f1468b": ["Dina ändringar som inte visas: ", ["names"], "."],
   "3c3ccc6412e2d530": "Därför finns det ingen form att visa.",
   "09ade70c08a168e3": "Därför ser du delen som den är i Onshape, utan dina ändringar.",
-  "edd8f3260c329af3": "Onshape kan kanske ändå bygga det som saknas här.",
+  "1fe28a745f32d2e5": "Onshape kan kanske ändå bygga det som saknas här. Skicka dina ändringar för att ta reda på det.",
   "a0eb78605adc58d5": [
     [
       "count",
@@ -4866,6 +4867,7 @@
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
+  "a7dfb4038a3b8049": ["Weaver kan inte bygga ”", ["name"], "” på den här datorn än."],
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "94fcfe065fec8fe7": "Inläsningen avbröts flera gånger.",
   "77ef5f81e93b858b": "3D-grafik (WebGL 2) fungerade inte på den här enheten.",

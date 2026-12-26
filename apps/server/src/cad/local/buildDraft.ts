@@ -299,6 +299,13 @@ export const makeBuilder = (
         parameterId: run?.faultyParameters[0] ?? null,
       };
     });
+    const names = new Map(features.map((one) => [one.featureId, shownName(one)]));
+    const fault = last?.fault?.message.replace(/^Uncaught: /, "");
+    const why = explained(
+      fault ??
+        last?.message ??
+        (last?.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
+    );
     const stop: CadLocalStop | null = failed
       ? {
           featureId: null,
@@ -309,14 +316,12 @@ export const makeBuilder = (
         ? {
             featureId: last.featureId as OnshapeFeatureId,
             reason: last.fault ? "not-supported" : "failed",
-            message: explained(
-              last.fault?.message.replace(/^Uncaught: /, "") ??
-                last.message ??
-                (last.statusEnum ? readable(last.statusEnum) : "This feature could not be built."),
-            ),
+            message: why,
+            ...(why === fault && {
+              unbuildable: names.get(last.featureId as OnshapeFeatureId) ?? last.name,
+            }),
           }
         : null;
-    const names = new Map(features.map((one) => [one.featureId, shownName(one)]));
     on.onDrawing();
     const model = modelOf(
       rebuild,

@@ -4752,6 +4752,7 @@
   "d31ce7ab812b2cf8": "Nic jeszcze nie zbudowano. Powiedz agentowi, co ma zrobić. Model pojawi się tutaj, gdy będzie co pokazać. Aby zamiast tego otworzyć Part Studio, rozpocznij nowy wątek.",
   "fe5edd4e8448009a": "Nie ma jeszcze modelu do wyświetlenia.",
   "e92b456ab6eb61bd": "Agent pracuje. Model pojawi się tutaj, gdy będzie co pokazać.",
+  "4cf98795323ee1a4": "To Part Studio jest puste. Powiedz agentowi, co ma zrobić.",
   "670722dfb01d3282": "Ze zmianami",
   "2641e96ead74fb75": "Zsynchronizowany",
   "6bdd62873b488333": "Nie udało się wczytać kształtu. Zsynchronizuj, aby spróbować ponownie.",
@@ -4924,7 +4925,7 @@
   "b9cbc6a994f1468b": ["Twoje zmiany, których nie widać: ", ["names"], "."],
   "3c3ccc6412e2d530": "Dlatego nie ma kształtu do pokazania.",
   "09ade70c08a168e3": "Dlatego widzisz część taką, jaka jest w Onshape, bez Twoich zmian.",
-  "edd8f3260c329af3": "Onshape może mimo to utworzyć to, czego tu brakuje.",
+  "1fe28a745f32d2e5": "Onshape może mimo to utworzyć to, czego tu brakuje. Wyślij swoje zmiany, aby to sprawdzić.",
   "a0eb78605adc58d5": [
     [
       "count",
@@ -5172,6 +5173,7 @@
   "09095266e0bbf81e": "Onshape się zmienił, a ta aplikacja jeszcze go nie obsługuje. Zaktualizuj aplikację.",
   "57888a4f9d4a1c33": "To Part Studio jest zbyt duże, aby Weaver mógł je wczytać.",
   "1af1121a289137bd": "Weaver nie mógł połączyć się z Onshape. Sprawdź połączenie.",
+  "a7dfb4038a3b8049": ["Weaver nie może jeszcze utworzyć „", ["name"], "” na tym komputerze."],
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
   "94fcfe065fec8fe7": "Wczytywanie kilka razy się przerwało.",
   "77ef5f81e93b858b": "Grafika 3D (WebGL 2) nie zadziałała na tym urządzeniu.",

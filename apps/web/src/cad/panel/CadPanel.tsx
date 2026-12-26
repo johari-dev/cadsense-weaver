@@ -930,9 +930,8 @@ function OpenedPartStudio(props: {
         failure={props.failure}
         source={source}
         partsWithoutShape={copy?.partsWithoutShape ?? 0}
-        isUnbuilt={
-          props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
-        }
+        isUnbuilt={props.milestone === null && draft?.workingFeatures.length === 0}
+        isInOnshape={props.syncedAt !== null}
       />
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
@@ -1323,8 +1322,9 @@ function ModelNote(props: {
   readonly source: CadModelSource;
   /** How many Onshape lists and gave no shape for, at the last sync. */
   readonly partsWithoutShape: number;
-  /** A new part without a single feature. */
+  /** A part without a single feature. */
   readonly isUnbuilt: boolean;
+  readonly isInOnshape: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1373,7 +1373,7 @@ function ModelNote(props: {
           {props.source._tag === "batch" ? (
             <T>There is no model of your changes to show. The check still counts.</T>
           ) : props.isUnbuilt ? (
-            <NothingBuilt threadRef={props.threadRef} />
+            <NothingBuilt threadRef={props.threadRef} isInOnshape={props.isInOnshape} />
           ) : (
             <T>There is no model to show yet.</T>
           )}
@@ -1392,10 +1392,15 @@ function isAtWork(shell: EnvironmentThreadShell | null): boolean {
   return status === "preparing" || status === "working";
 }
 
-function NothingBuilt(props: { readonly threadRef: ScopedThreadRef }) {
+function NothingBuilt(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly isInOnshape: boolean;
+}) {
   const isAgentWorking = useQuietThreadShellSelector(props.threadRef, isAtWork);
   return isAgentWorking ? (
     <T>The agent is working. The model appears here once there is something to see.</T>
+  ) : props.isInOnshape ? (
+    <T>This Part Studio is empty. Tell the agent what to make.</T>
   ) : (
     <T>
       Nothing built yet. Tell the agent what to make. The model appears here once there is something

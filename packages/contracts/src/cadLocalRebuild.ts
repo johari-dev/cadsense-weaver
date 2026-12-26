@@ -38,6 +38,11 @@ export const CadLocalStop = Schema.Struct({
   ]),
   /** Readable, for the user and for agents. */
   message: Schema.String,
+  /**
+   * The name of the feature, when this computer has no way to build it. `message` is then in the words of
+   * the engine, which tell an agent more than a person.
+   */
+  unbuildable: Schema.optionalKey(Schema.String),
 });
 export type CadLocalStop = typeof CadLocalStop.Type;
 

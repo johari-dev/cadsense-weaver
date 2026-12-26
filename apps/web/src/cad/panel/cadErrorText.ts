@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { CadError, type CadRequestError } from "@t3tools/contracts";
+import { CadError, type CadLocalStop, type CadRequestError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, part, plural } from "gt-react";
 
@@ -229,6 +229,15 @@ export const needsOnshapeOpened = (error: unknown): boolean =>
   isCadError(error) &&
   error._tag === "OnshapeBlockedError" &&
   (error.reason === "blocked" || error.retryAfterSeconds === undefined);
+
+/**
+ * Why this computer stopped building a shape, for people. What the engine says about a feature that it
+ * has no way to build is for programmers and agents, so here is its name instead.
+ */
+export const stopText = ({ message, unbuildable: name }: CadLocalStop, resolve: MessageResolver) =>
+  name === undefined
+    ? message
+    : resolve(msg`Weaver cannot build “${{ name }}” on this computer yet.`);
 
 /** Any failure of a CAD call, in the user's language. */
 export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>

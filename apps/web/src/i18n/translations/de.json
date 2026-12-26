@@ -4512,6 +4512,7 @@
   "d31ce7ab812b2cf8": "Noch nichts gebaut. Sag dem Agenten, was er bauen soll. Das Modell erscheint hier, sobald es etwas zu sehen gibt. Um stattdessen ein Part Studio zu öffnen, beginne einen neuen Thread.",
   "fe5edd4e8448009a": "Es gibt noch kein Modell zum Anzeigen.",
   "e92b456ab6eb61bd": "Der Agent arbeitet. Das Modell erscheint hier, sobald es etwas zu sehen gibt.",
+  "4cf98795323ee1a4": "Dieses Part Studio ist leer. Sag dem Agenten, was er bauen soll.",
   "670722dfb01d3282": "Mit Änderungen",
   "2641e96ead74fb75": "Synchronisiert",
   "6bdd62873b488333": "Seine Form konnte nicht geladen werden. Synchronisiere, um es noch einmal zu versuchen.",
@@ -4682,7 +4683,7 @@
   "b9cbc6a994f1468b": ["Deine Änderungen, die nicht angezeigt werden: ", ["names"], "."],
   "3c3ccc6412e2d530": "Deshalb gibt es keine Form zum Anzeigen.",
   "09ade70c08a168e3": "Du siehst das Teil deshalb so, wie es in Onshape ist, ohne deine Änderungen.",
-  "edd8f3260c329af3": "Onshape kann vielleicht trotzdem aufbauen, was hier fehlt.",
+  "1fe28a745f32d2e5": "Onshape kann vielleicht trotzdem aufbauen, was hier fehlt. Sende deine Änderungen, um es herauszufinden.",
   "a0eb78605adc58d5": [
     [
       "count",
@@ -4911,6 +4912,7 @@
   "09095266e0bbf81e": "Onshape hat sich geändert, und diese App unterstützt das noch nicht. Aktualisiere die App.",
   "57888a4f9d4a1c33": "Dieses Part Studio ist zu groß, um in Weaver geladen zu werden.",
   "1af1121a289137bd": "Weaver konnte Onshape nicht erreichen. Prüfe deine Verbindung.",
+  "a7dfb4038a3b8049": ["Weaver kann „", ["name"], "“ auf diesem Computer noch nicht aufbauen."],
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "94fcfe065fec8fe7": "Das Laden ist mehrmals abgebrochen.",
   "77ef5f81e93b858b": "3D-Grafik (WebGL 2) hat auf diesem Gerät nicht funktioniert.",

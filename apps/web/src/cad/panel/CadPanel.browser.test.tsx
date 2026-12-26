@@ -1485,6 +1485,22 @@ it("does not say that a branch has changes which were never sent", async () => {
   await expect.element(page.getByText(/has them until you discard it/)).toBeVisible();
 });
 
+// Failures: an empty Part Studio looks like one whose model is late; one with features is called empty.
+it("says that a Part Studio is empty, and what to do", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const nothing = { baseFeatures: [], workingFeatures: [] };
+  using cad = installFakeCad({ draft: { ...draftOf([], 1), ...nothing } });
+  usePhase.setState({ phase: "empty" });
+  await using _app = await openPanel(WIDE);
+  const isEmpty = page.getByText("This Part Studio is empty. Tell the agent what to make.");
+  await expect.element(isEmpty).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/empty-part-studio.png" });
+  await act(() => cad.set({ draft: draftOf([], 2) }));
+  await expect.element(page.getByText("There is no model to show yet.")).toBeVisible();
+  await expect.element(isEmpty).not.toBeInTheDocument();
+});
+
 it("asks before a sync drops what changed in the draft since the merge", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
