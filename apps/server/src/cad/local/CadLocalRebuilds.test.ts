@@ -416,6 +416,24 @@ it.live("W3 names Onshape's own faces, whatever the draft has done to them", () 
   ),
 );
 
+it.live(
+  "S2 a stop at someone's feature with a name that only Onshape can fill in says its type",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld();
+        const drive = { ...custom("mine-1"), featureType: "beltDrive" };
+        const stopAt = (name: string) =>
+          Effect.gen(function* () {
+            yield* world.edit(mine, [addLast({ ...drive, name }, named("Boss").featureId)]);
+            return (yield* world.rebuild()).stop?.unbuildable;
+          });
+        assert.strictEqual(yield* stopAt("#_name"), "beltDrive");
+        assert.strictEqual(yield* stopAt("Drive #teeth"), "Drive #teeth");
+      }),
+    ),
+);
+
 it.live("S2 S3 a stop names its feature, and every change that is not in the shape", () =>
   run(
     Effect.gen(function* () {

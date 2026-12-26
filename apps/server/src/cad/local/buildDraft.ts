@@ -275,6 +275,18 @@ const inputsOf = ({
   return { table, inputs, rows, list, references: sketchReferences };
 };
 
+/**
+ * What to call someone's own feature whose name is only a `#value`: Onshape fills that in from what the feature
+ * works out, which is not in any input here. Null when its name says something.
+ */
+const calledIn = (
+  features: DraftToBuild["features"],
+  { featureId }: Pick<RebuiltFeature, "featureId">,
+) => {
+  const feature = features.find((one) => one.featureId === featureId);
+  return feature?.namespace && /^#\w+$/.test(feature.name) ? feature.featureType : null;
+};
+
 /** Rebuilds one draft after another, keeping what the next one of the same draft can start from. */
 export const makeBuilder = (
   runtime: FeatureScriptRuntime,
@@ -436,7 +448,10 @@ export const makeBuilder = (
             reason: last.fault ? "not-supported" : "failed",
             message: why,
             ...(why === fault && {
-              unbuildable: names.get(last.featureId as OnshapeFeatureId) ?? last.name,
+              unbuildable:
+                calledIn(features, last) ??
+                names.get(last.featureId as OnshapeFeatureId) ??
+                last.name,
             }),
             ...(last.isFinal && { isFinal: true }),
           }
