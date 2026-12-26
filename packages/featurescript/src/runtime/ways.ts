@@ -1,4 +1,4 @@
-import { EdgeWalk, isReversed } from "../builtins/edges.ts";
+import { coneOf, EdgeWalk, isReversed } from "../builtins/edges.ts";
 import { flatNormal, type Entity, type Frame } from "../geometry/Model.ts";
 import { surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
@@ -99,11 +99,18 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
   if (type !== "FACE") return numbers;
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
   const kind = surfaceKind(surface);
-  // What reads a flat or round face's coordinate system goes by where OpenCascade put it, which where
-  // its parameters start tells. Which way they turn on a round one is `somewhereOn`'s.
-  if (kind === "Plane" || kind === "Cylinder" || kind === "Cone")
-    numbers.push(...xyz(surface.Value(0, 0)));
-  if (kind === "Plane") numbers.push(...xyz(surface.Value(0.01, 0)));
+  // What reads a flat or round face's coordinate system goes by where OpenCascade put it: compared as a
+  // direction, which tells a turn far too small to move anything. Which way a round one's positions
+  // turn is `somewhereOn`'s.
+  if (kind === "Plane" || kind === "Cylinder") {
+    const position = kind === "Plane" ? surface.Plane().Position() : surface.Cylinder().Position();
+    numbers.push(...xyz(position.Location()), ...xyz(position.XDirection()));
+  }
+  // The binding doesn't have a cone's.
+  if (kind === "Cone") {
+    const { apex, x } = coneOf(oc, shape);
+    numbers.push(...apex, ...x);
+  }
   if (bodyType === "SOLID") return numbers;
   // A surface or plane has a side of its own.
   if (kind === "Plane") return [...numbers, ...flatNormal(oc, shape)!];

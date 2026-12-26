@@ -334,6 +334,10 @@ describe("a feature that goes by a part's edge", () => {
       ...square,
       turned("Turn", "Box", at(made("Wedge", "EDGE"), 0, 0, 3), "90 deg"),
     ],
+    "a turn about it too small to see": [
+      ...square,
+      turned("Turn", "Box", at(made("Wedge", "EDGE"), 0, 0, 3), "0.0001 deg"),
+    ],
     "a scaled sweep from the middle of it": [
       feature("Middle", "cPlane", [
         choice("cplaneType", "CPlaneType", "OFFSET"),
