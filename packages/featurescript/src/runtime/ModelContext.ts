@@ -294,13 +294,9 @@ export class ModelContext {
   operation(id: readonly string[]): OperationRecord | undefined {
     return this.state.operations.get(keyOf(id));
   }
-  /** Notes that operation `id` moves `bodies` and all they have. */
-  noteMoved(id: readonly string[], bodies: readonly Entity[]) {
-    // An instance of a feature pattern puts what it made itself into place, which the instance tells.
-    const instances = this.instancesRun.filter((instance) => under(id, instance));
-    const placed = (maker: readonly string[]) =>
-      instances.some((instance) => under(maker, instance));
-    const ids = new Set(bodies.flatMap((body) => (placed(body.createdBy) ? [] : [body.id])));
+  /** Notes that `bodies` and all they have are moved, by a pattern's instance too. */
+  noteMoved(bodies: readonly Entity[]) {
+    const ids = new Set(bodies.map(({ id }) => id));
     this.noteMovedParts(
       [...this.geometry.entities.values()].filter(({ id, body }) => ids.has(id) || ids.has(body)),
     );

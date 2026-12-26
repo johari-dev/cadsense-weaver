@@ -168,6 +168,47 @@ describe("parts turned about a rod", () => {
     };
     expect(rebuild([...bored, flipped]).why).toBe("");
     expect(rebuild([...bored, flipped, ...about]).why).toMatch(unknown);
+    // The pattern's own rod, bored by a tool from outside and turned over in the pattern itself.
+    const tools = [
+      sketch("Tools_sketch", "Top", [circle("a", [0, 0], 2), circle("b", [60, 0], 2)]),
+      extrude("Tools", "25 mm"),
+    ];
+    const row = bored.at(parts.length)!;
+    const sleeve = (angle: string) => {
+      const { parameters: turning, ...over } = turned("Flip", "Rod", drawn, angle);
+      return [
+        ...parts,
+        ...tools,
+        feature("Cut", "booleanBodies", [
+          choice("operationType", "BooleanOperationType", "SUBTRACTION"),
+          written(
+            "tools",
+            'qClosestTo(qCreatedBy(makeId("Tools"), EntityType.BODY), vector(0, 0, 0) * millimeter)',
+          ),
+          written("targets", "qLargest(qAllSolidBodies())"),
+          flag("keepTools", false),
+        ]),
+        {
+          ...over,
+          parameters: [
+            written("entities", "qLargest(qAllSolidBodies())"),
+            ...turning.filter(({ parameterId }) => parameterId !== "entities"),
+          ],
+        },
+        {
+          ...row,
+          parameters: row.parameters.map((one) =>
+            one.parameterId === "instanceFunction"
+              ? { ...one, featureIds: ["Rod_sketch", "Rod", "Cut", "Flip"] }
+              : one,
+          ),
+        },
+      ];
+    };
+    const inner =
+      'qClosestTo(qGeometry(qCreatedBy(makeId("Tools"), EntityType.FACE), GeometryType.CYLINDER), vector(60, 0, 0) * millimeter)';
+    const last = rebuild([...sleeve("180 deg"), turned("Once", "Ramp", inner, "90 deg")]);
+    expect(last.why).toMatch(unknown);
   });
 
   it("still knows the axis of a rod made longer by its end", () => {
