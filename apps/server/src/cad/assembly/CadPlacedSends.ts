@@ -195,11 +195,15 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const expectShape: CadPlacedSends["Service"]["expectShape"] = Effect.fn(
+    "CadPlacedSends.expectShape",
+  )((input) => assemblies.expectShape(input), Effect.ignore({ log: true }));
+
   return CadPlacedSends.of({
     take,
     copiesOn,
     studioFor: assemblies.studioFor,
-    expectShape: (input) => assemblies.expectShape(input).pipe(Effect.ignore({ log: true })),
+    expectShape,
     whileAsSeen: placed.whileAsSeen,
     areAsTaken,
     whileAsTaken,
