@@ -2750,6 +2750,14 @@ chapter("A new part for the robot", async () => {
       page,
       new RegExp(`^The app told me: .*revision \\d+, ${NEW_FEATURES} features`),
     );
+    // When its context is shortened, it hears again what the user wrote: at once, and with the next message.
+    await sendMessage("Keep 12 mm free at the edge. Shorten your context, then look at the part");
+    await agentSaid(
+      page,
+      /^Weaver reminded me: [^]*Build written-bracket\.json[^]*Keep 12 mm free/,
+    );
+    await sendMessage("Now, what were you told?");
+    await agentSaid(page, /^The app told me: [^]*Keep 12 mm free[^]*revision \d+/);
     await page.getByText("What were you told?", { exact: true }).waitFor();
     // The user has another name for it, and the color stays.
     await button(`${NEW_FEATURES + 1} changes`).click();

@@ -25,6 +25,8 @@ const shared = {
 };
 
 const Lines = Schema.Array(Schema.String);
+/** What the user wrote earlier, once after the agent's context was shortened in the middle of a turn. */
+const userSaid = Schema.optional(Schema.String);
 const Problems = Schema.Array(
   Schema.Struct({
     featureId: Schema.String,
@@ -41,7 +43,7 @@ const Revision = NonNegativeInt.annotate({
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
-    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. For CAD-only inspections do not read or write project files. For design work, when file access is allowed, preserve requirements across context changes. Keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before planning or changing the design.",
+    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. CAD work needs no project files: do not look for any, and write no requirements, specs, plans or notes unless the user asks for one.",
   parameters: Schema.Struct({
     featureId: Schema.optional(Schema.String),
     search: Schema.optional(
@@ -60,6 +62,7 @@ const CadReadTool = Tool.make("cad_read", {
     feature: Schema.optional(Schema.Json),
     usedBy: Schema.optional(Lines),
     nextCursor: Schema.NullOr(NonNegativeInt),
+    userSaid,
     warning: Schema.optional(Schema.String),
   }),
 })
@@ -151,7 +154,7 @@ Each step has a name of its own, and later steps use it. "Text" at the end is wh
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
-    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature, or use set_variable if cad_read lists it in a Variable Studio. That also changes the other Part Studios that use it, so do it only when the user wants that, and tell them which ones. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can send it with Send to Onshape in the CAD panel. It is rebuilt on this computer at once: `rebuilt` says how that went, and `parts` what came out and how large. Compare the sizes with what the user asked for, and fix what is wrong. They are of a box around the drawn shape, so a round side can measure a little less, and a turned copy more, without being wrong. No cad_check is needed after it. When the change is done, tell the user in one or two sentences what is different now, and anything that looks wrong or could not be built here. Leave out what stayed the same and how you did it, unless they ask. The first time, add that it is only on this computer until they click Send in the CAD panel.',
+    'Add, update or delete features in the draft, all or none. When the user asks for a change, make it: no document or plan first. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature, or use set_variable if cad_read lists it in a Variable Studio. That also changes the other Part Studios that use it, so do it only when the user wants that, and tell them which ones. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can send it with Send to Onshape in the CAD panel. It is rebuilt on this computer at once: `rebuilt` says how that went, and `parts` what came out and how large. Compare the sizes with what the user asked for, and fix what is wrong. They are of a box around the drawn shape, so a round side can measure a little less, and a turned copy more, without being wrong. No cad_check is needed after it. When the change is done, tell the user in one or two sentences what is different now, and anything that looks wrong or could not be built here. Leave out what stayed the same and how you did it, unless they ask. The first time, add that it is only on this computer until they click Send in the CAD panel.',
   parameters: Schema.Struct({
     revision: Revision,
     steps: Schema.optional(Schema.String.annotate({ description: STEPS })),
@@ -170,6 +173,7 @@ const CadEditTool = Tool.make("cad_edit", {
     notNamed: Schema.optional(Lines),
     /** New sketches that a person can hardly change by hand. */
     sketches: Schema.optional(Schema.String),
+    userSaid,
     warning: Schema.optional(Schema.String),
   }),
 })
@@ -191,6 +195,7 @@ const CadCheckTool = Tool.make("cad_check", {
     /** Absent when nothing that was sent waits for a merge. */
     sent: Schema.optional(Lines),
     parts: Lines,
+    userSaid,
     notChecked: Schema.optional(Lines),
   }),
 })

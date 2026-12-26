@@ -110,7 +110,9 @@ const setSize = async (use, [, name, value]) => {
   return { changes, table };
 };
 
-const runTurn = async (threadId, turnId, prompt) => {
+const runTurn = async (threadId, turnId, input) => {
+  // What the app tells it can repeat what the user wrote earlier, which is nothing to do now.
+  const prompt = input.split("\n\nUser message:\n").at(-1);
   const turn = { id: turnId, items: [], itemsView: "notLoaded", error: null, startedAt: 1 };
   const notify = (method, params) => write({ jsonrpc: "2.0", method, params });
   const item = (phase, value) =>
@@ -164,7 +166,9 @@ const runTurn = async (threadId, turnId, prompt) => {
     // "What is the part called?"
     const isAsked = /what is the part called/i.test(prompt);
     // What the app put ahead of the user's words, if anything.
-    const told = /what were you told/i.test(prompt) && prompt.split("\n\nUser message:\n");
+    const told = /what were you told/i.test(prompt) && input.split("\n\nUser message:\n");
+    // "Shorten your context, then look at the part": as a long chat makes a provider do in the middle of a turn.
+    const isShortened = /shorten your context/i.test(prompt);
     // "Save the milestone Wider".
     const milestone = /save the milestone (.+)/i.exec(prompt);
     // "Look at the milestone Plate". The picture goes into the project's folder.
@@ -225,6 +229,12 @@ const runTurn = async (threadId, turnId, prompt) => {
           ? `The bracket is built on this computer. ${rebuilt[0]}`
           : `The check found: ${JSON.stringify(problems)}`,
       );
+    } else if (isShortened) {
+      const shortened = { type: "contextCompaction", id: NodeCrypto.randomUUID() };
+      item("started", shortened);
+      item("completed", shortened);
+      const { userSaid } = await use("cad_read", {});
+      await say(userSaid ? `Weaver reminded me: ${userSaid}` : "Weaver reminded me of nothing.");
     } else if (told) {
       await say(told.length === 2 ? `The app told me: ${told[0]}` : "The app told me nothing.");
     } else if (naming || isAsked) {

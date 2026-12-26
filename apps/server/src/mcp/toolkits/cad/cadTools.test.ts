@@ -42,6 +42,7 @@ import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
@@ -106,6 +107,7 @@ interface Result {
   readonly notChecked?: ReadonlyArray<string>;
   readonly notNamed?: ReadonlyArray<string>;
   readonly sketches?: string;
+  readonly userSaid?: string;
   readonly warning?: string;
 }
 
@@ -153,6 +155,8 @@ const connect = Effect.fn("connect")(function* (
   /** Holds what a rebuild looks up before it starts, which nothing can interrupt. */
   let beforeStart: Effect.Effect<void> = Effect.void;
   let beforeCaller: Effect.Effect<void> = Effect.void;
+  /** What is stored of the chat, null for what the store itself has. */
+  let stored: object | null = null;
   /** There is one more body, and nobody knows which feature made it. */
   let hasStray = false;
   let beforeBodies: Effect.Effect<void> = Effect.void;
@@ -263,7 +267,22 @@ const connect = Effect.fn("connect")(function* (
           partStatus: () => Stream.die("unused"),
         }),
       ),
-      Layer.provide(McpToolAccessTestkit.liveThreads(Effect.suspend(() => beforeCaller))),
+      Layer.provide(
+        Layer.effect(
+          ThreadManagementService.ThreadManagementService,
+          Effect.map(ThreadManagementService.ThreadManagementService, (real) =>
+            ThreadManagementService.ThreadManagementService.of({
+              ...real,
+              getThreadRecords: (...asked) =>
+                Effect.suspend(() =>
+                  stored === null
+                    ? real.getThreadRecords(...asked)
+                    : Effect.succeed(stored as never),
+                ),
+            }),
+          ),
+        ).pipe(Layer.provide(McpToolAccessTestkit.liveThreads(Effect.suspend(() => beforeCaller)))),
+      ),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.succeedContext(sessions)),
     ),
@@ -329,6 +348,8 @@ const connect = Effect.fn("connect")(function* (
     addStray: () => void (hasStray = true),
     /** Runs each time somebody asks which bodies there are. */
     beforeBodies: (next: Effect.Effect<void>) => void (beforeBodies = next),
+    /** The chat is stored like this from here on. */
+    store: (next: object) => void (stored = next),
     slowCaller: () => void (beforeCaller = TestClock.withLive(Effect.sleep("250 millis"))),
     /** The user sends something, or it gets further. */
     send: (next: CadBatch) => void (batch = next),
@@ -406,6 +427,54 @@ live("says that a part started here is not in Onshape, and works on it like any 
     expect(read.revision).toBe(revision);
     expect(read.features).toHaveLength(1);
     expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+// Failures this guards against: the context is shortened in the middle of a turn, and the agent goes on without what the
+// user wrote. It gets it with every answer. An edit that is saved looks failed, because the chat cannot be read.
+live("gives the user's earlier words once, after the context was shortened within a turn", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const chat = (shortened: string, latest: number) => ({
+      thread: { id: mine },
+      runs: [1, latest].map((ordinal) => ({ id: `run-${ordinal}`, ordinal, status: "running" })),
+      providerThreads: [{ id: "root", appThreadId: mine, ownerNodeId: null }],
+      turnItems: [
+        {
+          type: "user_message",
+          id: "said",
+          runId: "run-1",
+          ordinal: 1,
+          createdBy: "user",
+          attachments: [],
+          text: "Keep 1/2 in clear at the edge",
+        },
+        {
+          type: "compaction",
+          id: shortened,
+          status: "completed",
+          runId: "run-1",
+          ordinal: 2,
+          providerThreadId: "root",
+          providerTurnId: "turn",
+        },
+      ],
+    });
+    const { revision, userSaid } = yield* agent.call("cad_read");
+    expect(userSaid).toBeUndefined();
+    agent.store(chat("first", 1));
+    const edits = [{ action: "update", featureId: ids.thickness, changes: { suppressed: true } }];
+    const edited = yield* agent.call("cad_edit", { revision, edits });
+    expect(edited.userSaid).toContain("(1) Keep 1/2 in clear at the edge");
+    expect((yield* agent.call("cad_read")).userSaid).toBeUndefined();
+    agent.store(chat("second", 1));
+    expect((yield* agent.call("cad_check")).userSaid).toContain("Keep 1/2 in clear");
+    // In an earlier turn: the message since then has brought it.
+    agent.store(chat("third", 2));
+    expect((yield* agent.call("cad_read")).userSaid).toBeUndefined();
+    // Not as it should be stored.
+    agent.store({});
+    expect((yield* agent.call("cad_read")).revision).toBe(edited.revision);
   }),
 );
 

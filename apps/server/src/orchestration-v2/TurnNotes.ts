@@ -9,8 +9,14 @@ import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/serve
 
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 
+export interface Note {
+  readonly text: string;
+  /** Runs once the turn has started with it. Without that, the agent never got it. */
+  readonly sent?: Effect.Effect<void>;
+}
+
 /** What to tell the agent of a thread, or null for nothing. It is only read as the turn starts. */
-export type TurnNote = (threadId: ThreadId) => Effect.Effect<string | null>;
+export type TurnNote = (threadId: ThreadId) => Effect.Effect<Note | null>;
 
 /** So long a note may hold up the start of a turn. The turn is worth more than any note. */
 const WAIT_MS = 1_500;
@@ -23,7 +29,7 @@ export class TurnNotes extends Context.Service<
   TurnNotes,
   {
     readonly signUp: (note: TurnNote) => Effect.Effect<void>;
-    readonly of: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    readonly of: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<Note>>;
   }
 >()("t3/orchestration-v2/TurnNotes") {}
 
@@ -58,21 +64,24 @@ export const layer = Layer.sync(TurnNotes, () => {
  */
 export const sessionWith = (
   session: ProviderAdapterSessionRuntime,
-  notes: Effect.Effect<ReadonlyArray<string>>,
+  notes: Effect.Effect<ReadonlyArray<Note>>,
 ): ProviderAdapterSessionRuntime => {
   const startTurn: ProviderAdapterSessionRuntime["startTurn"] = (input) =>
     Effect.flatMap(notes, (all) => {
+      if (all.length === 0) return session.startTurn(input);
       const words = input.message.text;
-      const text = withInlineContext(all.join("\n\n"), words);
-      return session.startTurn(
-        all.length === 0
-          ? input
-          : {
-              ...input,
-              message: { ...input.message, text },
-              inlineContextLength: text.length - words.length,
-            },
-      );
+      const text = withInlineContext(all.map((note) => note.text).join("\n\n"), words);
+      return session
+        .startTurn({
+          ...input,
+          message: { ...input.message, text },
+          inlineContextLength: text.length - words.length,
+        })
+        .pipe(
+          Effect.tap(() =>
+            Effect.forEach(all, ({ sent }) => sent ?? Effect.void, { discard: true }),
+          ),
+        );
     });
   // Not a plain copy: some fields say how the session is at the moment they are read.
   return Object.defineProperties({} as ProviderAdapterSessionRuntime, {
