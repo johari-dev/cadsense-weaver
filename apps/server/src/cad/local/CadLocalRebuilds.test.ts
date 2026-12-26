@@ -422,13 +422,13 @@ it.live(
     run(
       Effect.gen(function* () {
         const world = yield* startWorld();
-        const drive = { ...custom("mine-1"), featureType: "beltDrive" };
-        yield* world.edit(mine, [addLast({ ...drive, name: "#_name" }, named("Boss").featureId)]);
-        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "beltDrive");
+        const drive = { ...custom("mine-1"), featureType: "wingRib" };
+        yield* world.edit(mine, [addLast({ ...drive, name: "#shownAs" }, named("Boss").featureId)]);
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "wingRib");
         yield* world.edit(mine, [
-          { _tag: "update-feature", feature: { ...drive, name: "Drive #teeth" } },
+          { _tag: "update-feature", feature: { ...drive, name: "Rib #count" } },
         ]);
-        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "Drive #teeth");
+        assert.strictEqual((yield* world.rebuild()).stop?.unbuildable, "Rib #count");
       }),
     ),
 );
