@@ -16,19 +16,14 @@ import {
 } from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
-  CircleIcon,
-  DiamondIcon,
   EyeIcon,
   EyeOffIcon,
   HistoryIcon,
   ListTreeIcon,
   LockIcon,
   type LucideIcon,
-  PencilIcon,
   PlusIcon,
   RefreshCwIcon,
-  Repeat2Icon,
-  SquareRoundCornerIcon,
   TablePropertiesIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -48,6 +43,7 @@ import { cn } from "~/lib/utils";
 import { CAD_ADDED_CLASS } from "../panel/surface";
 import type { ReadVersion, VersionCache } from "./cadEditing";
 import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
+import { featureIcon } from "./featureIcon";
 import { CadStepName } from "./CadStepName";
 import { SIZE_SYMBOLS } from "./CadSizeField";
 import { sharedSizes, valueChanges } from "./sharedSizes";
@@ -58,17 +54,6 @@ const TABS = [
   { id: "versions", label: msg("Versions"), icon: HistoryIcon },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
-
-const FEATURE_ICONS: Readonly<Record<string, LucideIcon>> = {
-  newSketch: PencilIcon,
-  extrude: BoxIcon,
-  hole: CircleIcon,
-  fillet: SquareRoundCornerIcon,
-  chamfer: DiamondIcon,
-  linearPattern: Repeat2Icon,
-  circularPattern: Repeat2Icon,
-  assignVariable: VariableIcon,
-};
 
 /** A button with only an icon, named by its tooltip. */
 export function IconButton(props: {
@@ -210,7 +195,7 @@ function Features(props: CardProps) {
     <ul>
       {props.draft.workingFeatures.map((feature) => {
         const selected = feature.featureId === props.selectedId;
-        const Icon = FEATURE_ICONS[feature.featureType] ?? BoxIcon;
+        const Icon = featureIcon(feature.featureType);
         const [size] = sizesOf(feature).sizes;
         const before = base.get(feature.featureId);
         const added = before === undefined;
