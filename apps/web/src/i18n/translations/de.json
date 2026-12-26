@@ -4747,6 +4747,7 @@
   "a28dff6e4d10f8e1": "Verstanden",
   "368eb73a01ecd1b4": "Synchronisieren",
   "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
+  "b2e58d249f1f2596": ["Synchronisiert ", ["time"], ". Zum erneuten Synchronisieren klicken"],
   "6fa2967345a7e558": [["name"], " wird geöffnet"],
   "2c8d0f5b208b8112": "Erscheint als Ganzes, sobald jedes Teil da ist.",
   "6c7a041009211754": "Teile werden geladen",
@@ -8210,7 +8211,6 @@
   "c97f58c893793b82": "Dieser Computer hat den neuesten Entwurf noch nicht gebaut, deshalb fehlt dies in der Vorschau. Warte einen Moment oder drücke die Eingabetaste, um es trotzdem hinzuzufügen.",
   "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal.",
   "0638c3d9493eae9b": "Die Konfiguration bestimmt einen Teil dieses Features. Ändere das in Onshape.",
-  "f6670a564a193815": "Von Onshape",
   "d90c48ca35069c18": "Verknüpfungen werden nicht geprüft",
   "7a7e8c7de220ab35": [
     [
@@ -8230,5 +8230,7 @@
   "b35fcc852e4093d2": "Von vor der letzten Synchronisierung, nur zum Ansehen",
   "ed9187c660c2eb41": "Dein Hauptarbeitsbereich wird geprüft",
   "ef44faa0cefa5a2c": "Das Panel wird aktualisiert",
-  "abe6076992deafa5": "Diese Form liegt auf einem temporären Branch, deshalb lässt sich ihr nichts hinzufügen. Wähle zuerst eine andere Form."
+  "abe6076992deafa5": "Diese Form liegt auf einem temporären Branch, deshalb lässt sich ihr nichts hinzufügen. Wähle zuerst eine andere Form.",
+  "a75ef400a26e60d9": "Es gibt noch keine Form, auf die sich das anwenden lässt.",
+  "52319068da5b6268": "Solange gesendet wird, lässt sich nichts hinzufügen."
 }

@@ -41,6 +41,8 @@ import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
 import { heldSketches, looseSketches } from "./sketches.ts";
+import { lengthsBefore } from "./sketchDimensions.ts";
+import { readSteps, type StepEdit } from "./steps.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -141,7 +143,7 @@ const decodeFeature = (json: unknown) =>
  */
 const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   draft: CadDraft,
-  edits: ReadonlyArray<CadEdit>,
+  edits: ReadonlyArray<StepEdit>,
 ) {
   const current = new Map<string, OnshapeFeature>(
     draft.workingFeatures.map((feature) => [feature.featureId, feature]),
@@ -209,6 +211,10 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
       // Agents read the name as people do. Written back like that, it is no new one.
       const name = next.name === shownName(before) ? before.name : next.name;
       const feature = yield* complete({ ...next, name }, before);
+      operations.push({ _tag: "update-feature", feature });
+    } else if (edit.action === "replace") {
+      const before = yield* existing(edit.featureId);
+      const feature = yield* complete(yield* decodeFeature(edit.feature), before);
       operations.push({ _tag: "update-feature", feature });
     } else {
       const { featureId } = yield* existing(edit.featureId);
@@ -371,7 +377,7 @@ const handlersWith = (
     }),
   ),
   cad_edit: McpToolAccess.actsAsCaller(
-    ({ revision, edits }) =>
+    ({ revision, edits: written, steps }) =>
       Effect.gen(function* () {
         const startedAt = yield* Clock.currentTimeMillis;
         const mirror = yield* CadMirror.CadMirror;
@@ -386,10 +392,20 @@ const handlersWith = (
           // Before its edits are looked at, which may name features that are gone since.
           if (draft.revision !== revision)
             return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
-          const { operations, held } = yield* operationsFor(draft, edits);
+          if ((steps === undefined) === (written === undefined))
+            return yield* invalid("Send either steps or edits. Nothing was saved.");
+          const read =
+            steps === undefined
+              ? Result.succeed(written ?? [])
+              : readSteps(steps, draft.workingFeatures, (features) =>
+                  lengthsBefore(draft, features),
+                );
+          if (Result.isFailure(read)) return yield* invalid(`${read.failure} Nothing was saved.`);
+          const { operations, held } = yield* operationsFor(draft, read.success);
+          const edits = read.success.flatMap((one) => (one.action === "replace" ? [] : [one]));
           const variableChanges = yield* valuesFor(draft, edits);
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-          const isOnlyNames = edits.every(({ action }) => action === "set_part");
+          const isOnlyNames = read.success.every(({ action }) => action === "set_part");
           const { meant, refused, bodies } = yield* partsMeant(
             draft,
             operations,

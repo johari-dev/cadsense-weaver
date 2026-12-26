@@ -126,10 +126,11 @@ function StandInModel({ source, facts, children }: CadModelSlotProps) {
 }
 
 /** Stands where the editing controls will be, and says whether they would work. */
-const StandInEditLayer = ({ readOnly, toolbar }: CadEditSlotProps) => (
+const StandInEditLayer = ({ readOnly, toolbar, isBlank }: CadEditSlotProps) => (
   <>
     <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
     {toolbar ? <p className="sr-only">Toolbar here</p> : null}
+    {isBlank ? <p className="sr-only">Nothing to list</p> : null}
   </>
 );
 
@@ -881,6 +882,15 @@ it("starts a part signed in or not", async () => {
   await act(() => cad.set({ draft: newPart(11, []) }));
   usePhase.setState({ phase: "empty" });
   await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
+  // S5: in the middle, and beside no tools that have nothing to work on.
+  const panel = page.getByRole("region", { name: /^CAD/ }).element().getBoundingClientRect();
+  const said = page
+    .getByText(/Nothing built yet/)
+    .element()
+    .getBoundingClientRect();
+  expect(Math.abs(said.y + said.height / 2 - (panel.y + panel.height / 2))).toBeLessThan(60);
+  await expect.element(page.getByText("Toolbar here")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Nothing to list")).toBeInTheDocument();
   await expect.element(page.getByText("This part is only on this computer.")).toBeVisible();
   await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
   await expect.element(button("Sign in to Onshape")).not.toBeInTheDocument();
@@ -891,6 +901,12 @@ it("starts a part signed in or not", async () => {
   await expect.element(page.getByText(/^The agent is working\./)).toBeVisible();
   await expect.element(page.getByText(/Nothing built yet/)).not.toBeInTheDocument();
   await page.screenshot({ path: "__screenshots__/cad-panel/new-part-agent-working.png" });
+  // S12: its shared sizes are in the list.
+  const sizes = { elementId: OnshapeElementId.make("c".repeat(24)), name: "Sizes", variables: [] };
+  await act(() => cad.set({ draft: { ...newPart(12, []), variableStudios: [sizes] } }));
+  await expect.element(page.getByText("Nothing to list")).not.toBeInTheDocument();
+  await act(() => cad.set({ draft: newPart(13, []) }));
+  await expect.element(page.getByText("Nothing to list")).toBeInTheDocument();
   for (const other of ["user_input", "command", "queued"] as const) {
     await act(() => noteAgent(thread.id, other));
     await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
