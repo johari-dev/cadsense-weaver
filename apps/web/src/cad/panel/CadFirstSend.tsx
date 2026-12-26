@@ -84,7 +84,12 @@ export function CadFirstSend(props: {
     const { current } = root;
     const focused = current?.ownerDocument.activeElement;
     const isHere = focused?.tagName === "BODY" || current?.parentElement?.contains(focused ?? null);
-    if (isHere) current?.querySelector<HTMLElement>("input, button")?.focus();
+    if (!isHere || !current) return;
+    // The Send tooltip mounts synchronously on keyboard focus, outside React's commit.
+    const next = current.querySelector<HTMLElement>("input, button");
+    queueMicrotask(() => {
+      if (current.ownerDocument.activeElement === focused) next?.focus();
+    });
   });
 
   if (!isAsking) {
