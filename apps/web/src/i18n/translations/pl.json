@@ -2186,6 +2186,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "Nie udało się otworzyć linku.",
+  "fca27cf2f3dfaccd": "Nie udało się anulować.",
   "8d870b2068d01d62": "Nie udało się otworzyć części.",
   "e0f68c2e11d6a0a1": "Ponowne uruchamianie…",
   "791034d8f578b489": "Skopiuj polecenie aktualizacji",
@@ -4902,6 +4903,8 @@
   "a28dff6e4d10f8e1": "Rozumiem",
   "368eb73a01ecd1b4": "Synchronizuj",
   "f2ae40a0adc330c1": ["Zsynchronizowano ", ["time"], ". Synchronizuj"],
+  "6fa2967345a7e558": ["Otwieranie: ", ["name"]],
+  "2c8d0f5b208b8112": "Pojawi się w całości, gdy będą tu wszystkie części.",
   "6c7a041009211754": "Wczytywanie części",
   "3a0664a2c7e03e17": [
     [
@@ -5084,6 +5087,8 @@
   "09095266e0bbf81e": "Onshape się zmienił, a ta aplikacja jeszcze go nie obsługuje. Zaktualizuj aplikację.",
   "57888a4f9d4a1c33": "To Part Studio jest zbyt duże, aby Weaver mógł je wczytać.",
   "1af1121a289137bd": "Weaver nie mógł połączyć się z Onshape. Sprawdź połączenie.",
+  "88803b0646be74d5": "Onshape odpowiedział błędem. To nie wina Twojego połączenia, a szkic pozostaje bez zmian. Spróbuj ponownie za kilka minut.",
+  "74cd82dcdb33621f": "Onshape wysłał coś, czego Weaver jeszcze nie potrafi odczytać. To nie wina Twojego połączenia, a szkic pozostaje bez zmian.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
   "94fcfe065fec8fe7": "Wczytywanie kilka razy się przerwało.",
   "77ef5f81e93b858b": "Grafika 3D (WebGL 2) nie zadziałała na tym urządzeniu.",

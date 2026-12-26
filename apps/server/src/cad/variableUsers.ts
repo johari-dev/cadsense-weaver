@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { OnshapeBridge } from "./OnshapeBridge.ts";
+import { type OnshapeBridge, unusableAnswer } from "./OnshapeBridge.ts";
 
 const Tab = Schema.Struct({
   id: OnshapeElementId,
@@ -82,9 +82,11 @@ export const readUses = Effect.fn("readUses")(function* (input: {
     bridge.call({ route: "read", method: "GET", path, accountId, ...(query && { query }) });
 
   const listed = yield* get(`/documents/d/${documentId}/m/${microversionId}/elements`);
+  if (listed.status >= 300) return yield* unusableAnswer(listed.status);
   const tabs = yield* decodeTabs(listed.body).pipe(
     Effect.catchTags({
-      SchemaError: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+      SchemaError: () =>
+        Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
     }),
   );
   const uses: Uses = yield* Effect.forEach(

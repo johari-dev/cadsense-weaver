@@ -156,6 +156,7 @@ const setup = Effect.gen(function* () {
       }),
     learnTabVersions: unused,
     studioFor: unused,
+    cancel: unused,
     drawWith: ({ extra }) =>
       Effect.sync(() => {
         world.drawn = extra.pieces.map(({ path }) => path[0]!);

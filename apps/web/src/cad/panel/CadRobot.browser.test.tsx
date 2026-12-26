@@ -82,6 +82,8 @@ const buyer = threadWithHistory("thread-buyer", 1);
 const saver = threadWithHistory("thread-saver", 1);
 /** The same for what a message changed. */
 const asker = threadWithHistory("thread-asker", 1);
+/** The same for the list of its pieces. */
+const waiter = threadWithHistory("thread-waiter", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -412,6 +414,94 @@ it("R5.3 R5.7 says how far the loading is, and keeps what is lit up in every new
   await expect.element(page.getByText("Mates are not checked")).toBeVisible();
 });
 
+// Ways this can go wrong: parts can be picked, or listed as if they were there, before the robot is; it
+// says nothing of how far it is or offers no way out; the wait comes back over a robot that is on screen
+// during a sync; or it stays after the last part because the browser is still loading the file.
+it("P1.1 shows nothing of a robot before all of it is here, and can be cancelled", async () => {
+  const { status, pieces } = robot({
+    isLoading: true,
+    shapes: ["ready", "waiting", "waiting"],
+    robot: null,
+  });
+  await using app = await openRobot({ assembly: { status, pieces } });
+  const waiting = page.getByRole("heading", { name: "Opening Practice robot" });
+  await expect.element(waiting).toBeVisible();
+  await expect.element(page.getByText("1 of 3 kinds")).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
+  await expect.element(page.getByRole("toolbar", { name: "Model tools" })).not.toBeInTheDocument();
+  await expect.element(button(/Sync/)).not.toBeInTheDocument();
+  await shot("robot-first-load");
+  await button("Cancel").click();
+  const { revision } = status;
+  expect(app.cad.calls).toEqual([
+    { method: "cancelAssembly", input: { threadId: thread.id, revision } },
+  ]);
+
+  // All of it is here, and only the browser still has to load the file.
+  const shapes = ["ready", "ready", "ready"] as const;
+  const made = robot({ revision }).status.robot;
+  await act(() => useLate.setState({ late: made!.modelId }));
+  const whole = { ...status, shapes, isLoading: false, robot: made };
+  await act(() => app.cad.set({ assembly: { pieces, status: whole } }));
+  await expect.element(waiting).toBeVisible();
+  await expect.element(button("Cancel")).not.toBeInTheDocument();
+  await expect.element(list).not.toBeInTheDocument();
+  await act(() => useLate.setState({ late: null }));
+  await expect.element(list).toBeVisible();
+  await expect.element(waiting).not.toBeInTheDocument();
+
+  // A sync leaves it in use, also while the browser loads the next one.
+  const next = robot();
+  await act(() => app.cad.set({ assembly: { pieces, status: { ...whole, isLoading: true } } }));
+  await expect.element(page.getByRole("progressbar", { name: "Loading parts" })).toBeVisible();
+  await act(() => useLate.setState({ late: next.status.robot!.modelId }));
+  await act(() => app.cad.set({ assembly: next }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(list).toBeVisible();
+  await expect.element(waiting).not.toBeInTheDocument();
+});
+
+it("P1.1 a robot that was here before opens without that wait", async () => {
+  const known = robot();
+  useLate.setState({ late: null });
+  await using app = await openRobot({});
+  await act(() => useLate.setState({ late: known.status.robot!.modelId }));
+  await act(() => app.cad.set({ assembly: known }));
+  await expect.element(page.getByText("Loading the newest model")).toBeVisible();
+  await expect.element(list).toBeVisible();
+  await expect.element(page.getByText(/^Opening/)).not.toBeInTheDocument();
+});
+
+it("P1.1 a robot that was read before its list was here waits too", async () => {
+  const { status, pieces } = robot({ isLoading: true, robot: null });
+  const made = robot({ revision: status.revision }).status;
+  // The list the test gives is older than the status, so the panel waits for it.
+  const older = { ...pieces, revision: status.revision - 1 };
+  await using app = await openRobot({ assembly: { status, pieces: older } }, 760, waiter);
+  await expect.element(page.getByRole("heading", { name: "Loading" })).toBeVisible();
+  await act(() => useLate.setState({ late: made.robot!.modelId }));
+  await act(() => app.cad.set({ assembly: { status: made, pieces } }));
+  await expect.element(page.getByRole("heading", { name: "Opening Practice robot" })).toBeVisible();
+  await expect.element(list).not.toBeInTheDocument();
+  await act(() => useLate.setState({ late: null }));
+  await expect.element(list).toBeVisible();
+});
+
+it("P1.1 the wait fits a narrow panel, and leaves the way to the open part", async () => {
+  const first = robot({ isLoading: true, shapes: ["ready", "waiting", "waiting"], robot: null });
+  await using _app = await openRobot({ assembly: first, draft: partOf("7", 321, []) }, 360);
+  const cancel = button("Cancel");
+  await expect.element(cancel).toBeVisible();
+  const panel = cancel.element().closest("section")!.getBoundingClientRect();
+  for (const one of [cancel, page.getByRole("progressbar", { name: "Loading parts" })]) {
+    const { left, right } = one.element().getBoundingClientRect();
+    expect(left).toBeGreaterThanOrEqual(panel.left);
+    expect(right).toBeLessThanOrEqual(panel.right);
+  }
+  await expect.element(button(/^Back to/)).toBeVisible();
+  await shot("robot-first-load-narrow");
+});
+
 it("R5.2 R5.3 says why the loading ended, and goes on with a click", async () => {
   const stoppedBy = new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 60 });
   const shapes = ["ready", "failed", "waiting"] as const;
@@ -539,6 +629,20 @@ it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps
   await act(() => app.cad.set({ assembly: robot(after.status, after.pieces.assembly.pieces) }));
   await vi.waitFor(() => expect(rows().some((row) => row?.startsWith("Bumper"))).toBe(false));
   expect(app.asked.lit).toEqual([]);
+});
+
+it("P1.4 a link that takes long to open can be cancelled, and is still there to correct", async () => {
+  await using app = await openRobot({});
+  const link = page.getByRole("textbox", { name: "Onshape link" });
+  app.cad.loseAnswers(true);
+  await link.fill("https://cad.onshape.com/robot");
+  await button("Open").click();
+  await expect.element(page.getByText("Opening the link")).toBeVisible();
+  await button("Cancel").click();
+  await expect.element(button("Open")).toBeEnabled();
+  await expect.element(link).toHaveValue("https://cad.onshape.com/robot");
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  await expect.element(button("Cancel")).not.toBeInTheDocument();
 });
 
 it("R5.8 one field opens the link of an assembly or of a Part Studio", async () => {

@@ -2045,6 +2045,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "Länken kunde inte öppnas.",
+  "fca27cf2f3dfaccd": "Det gick inte att avbryta.",
   "8d870b2068d01d62": "Delen kunde inte öppnas.",
   "e0f68c2e11d6a0a1": "Startar om…",
   "791034d8f578b489": "Kopiera uppdateringskommando",
@@ -4604,6 +4605,8 @@
   "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "6fa2967345a7e558": ["Öppnar ", ["name"]],
+  "2c8d0f5b208b8112": "Visas som helhet när alla delar är här.",
   "6c7a041009211754": "Läser in delar",
   "3a0664a2c7e03e17": [
     [
@@ -4774,6 +4777,8 @@
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
+  "88803b0646be74d5": "Onshape svarade med ett fel. Det beror inte på din anslutning, och ditt utkast förblir som det är. Försök igen om några minuter.",
+  "74cd82dcdb33621f": "Onshape skickade något som Weaver inte kan läsa ännu. Det beror inte på din anslutning, och ditt utkast förblir som det är.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "94fcfe065fec8fe7": "Inläsningen avbröts flera gånger.",
   "77ef5f81e93b858b": "3D-grafik (WebGL 2) fungerade inte på den här enheten.",

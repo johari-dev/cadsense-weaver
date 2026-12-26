@@ -227,7 +227,22 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
     case "OnshapeTooLargeError":
       return resolve(msg("This Part Studio is too large for Weaver to load."));
     case "OnshapeUnavailableError":
-      return resolve(msg("Weaver could not reach Onshape. Check your connection."));
+      if (error.answer === undefined)
+        return resolve(msg("Weaver could not reach Onshape. Check your connection."));
+      switch (error.answer) {
+        case "failed":
+          return resolve(
+            msg(
+              "Onshape answered with an error. This is not your connection, and your draft stays as it is. Try again in a few minutes.",
+            ),
+          );
+        case "unreadable":
+          return resolve(
+            msg(
+              "Onshape sent something that Weaver cannot read yet. This is not your connection, and your draft stays as it is.",
+            ),
+          );
+      }
   }
 }
 

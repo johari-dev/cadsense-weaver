@@ -2046,6 +2046,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "Could not open the link.",
+  "fca27cf2f3dfaccd": "Could not cancel.",
   "8d870b2068d01d62": "Could not open the part.",
   "e0f68c2e11d6a0a1": "Restarting…",
   "791034d8f578b489": "Copy update command",
@@ -4576,6 +4577,8 @@
   "a28dff6e4d10f8e1": "Got it",
   "368eb73a01ecd1b4": "Sync",
   "f2ae40a0adc330c1": ["Synced ", ["time"], ". Sync"],
+  "6fa2967345a7e558": ["Opening ", ["name"]],
+  "2c8d0f5b208b8112": "It appears as a whole once every part is here.",
   "6c7a041009211754": "Loading parts",
   "3a0664a2c7e03e17": [
     [
@@ -4742,6 +4745,8 @@
   "09095266e0bbf81e": "Onshape has changed and this app does not support it yet. Update the app.",
   "57888a4f9d4a1c33": "This Part Studio is too large for Weaver to load.",
   "1af1121a289137bd": "Weaver could not reach Onshape. Check your connection.",
+  "88803b0646be74d5": "Onshape answered with an error. This is not your connection, and your draft stays as it is. Try again in a few minutes.",
+  "74cd82dcdb33621f": "Onshape sent something that Weaver cannot read yet. This is not your connection, and your draft stays as it is.",
   "0f6d03b1323bca27": "Something went wrong. Try again.",
   "94fcfe065fec8fe7": "Loading it broke off several times.",
   "77ef5f81e93b858b": "3D graphics (WebGL 2) did not work on this device.",
