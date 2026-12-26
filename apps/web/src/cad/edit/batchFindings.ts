@@ -59,14 +59,17 @@ export const problemsByFeature = (
 type HoleSpot = Pick<CadEditPick, "point"> & {
   readonly normal: CadEditPick["point"];
   /**
-   * For a face with a name, which other changes can move or cut away: a digest of the draft that it was
-   * picked on. Only while nothing but the hole was added to that, the face is where it was.
+   * For a face of this computer's own shape, which other changes can move or cut away: a digest of the draft
+   * that it was picked on. Only while nothing but the hole was added to that, the face is where it was.
    */
   readonly pickedOn?: string;
+  /** The face, where the hole was saved with its name although it was clicked on Onshape's shape. */
+  readonly savedOn?: { readonly id: string; readonly name: string };
 };
 
 const STORAGE_KEY = "t3code:cad-hole-spots";
-const KEPT_SPOTS = 200;
+/** Of all drafts in this browser. One takes about a hundred bytes. */
+const KEPT_SPOTS = 1_000;
 
 const readSpots = (): Readonly<Record<string, HoleSpot>> => {
   try {
@@ -89,18 +92,31 @@ export const rememberHole = (
   featureId: string,
   pick: CadEditPick,
   draft: Pick<CadDraft, "operations" | "variableChanges">,
+  /** The name that the hole was saved with, for a face picked by Onshape's id. */
+  savedName?: string,
 ) => {
   if (!pick.normal) return;
-  const { point, normal, named } = pick;
-  const pickedOn =
-    named === undefined ? {} : { pickedOn: digestOf(draft.operations, draft.variableChanges) };
-  const spots = { ...readSpots(), [featureId]: { point, normal, ...pickedOn } };
+  const { id, point, normal, named } = pick;
+  const face =
+    named === undefined
+      ? savedName !== undefined && { savedOn: { id, name: savedName } }
+      : { pickedOn: digestOf(draft.operations, draft.variableChanges) };
+  const spots = { ...readSpots(), [featureId]: { point, normal, ...face } };
   try {
     const kept = Object.fromEntries(Object.entries(spots).slice(-KEPT_SPOTS));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(kept));
   } catch {
     // The check is an extra. The hole is saved without it.
   }
+};
+
+/** The names that these holes, added in this browser, were saved with for this face of Onshape's shape. */
+export const savedNamesOf = (faceId: string, holes: ReadonlyArray<string>) => {
+  const spots = readSpots();
+  return holes.flatMap((featureId) => {
+    const face = spots[featureId]?.savedOn;
+    return face?.id === faceId ? [face.name] : [];
+  });
 };
 
 /** Boxes around curved faces come from triangles, which cut the corners off a circle. */

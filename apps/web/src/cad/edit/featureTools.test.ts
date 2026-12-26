@@ -12,6 +12,7 @@ import {
   positionText,
   startTool,
   unitOf,
+  withSyncedName,
 } from "./featureTools";
 import recordedBracket from "./fixtures/bracket-features.json";
 
@@ -262,5 +263,44 @@ describe("feature tools", () => {
     });
     // No id of this computer's shape is in any of them.
     expect(JSON.stringify([sketch, hole, push])).not.toMatch(/JXK|JHD/);
+  });
+
+  describe("on Onshape's shape", () => {
+    const top = face([0.02, 0.01, 0.012], [0, 0, 1]);
+    const name = {
+      faceId: top.id,
+      face: 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)',
+      part: 'qCreatedBy(makeId("Base"), EntityType.BODY)',
+    };
+    const built = { draftRevision: 4, syncedFaces: [name] };
+    const unchanged = { revision: 4, operations: [], variableChanges: [] };
+    const hole = { ...pick(startTool("hole", bracket), top), size: "5 mm" } as FeatureTool;
+    const push = { ...pick(startTool("extrude", bracket), top), size: "3 mm" } as FeatureTool;
+
+    it("names the face of a hole only while the draft is that very shape", () => {
+      const saved = (
+        ...[of, from]: [Partial<Parameters<typeof withSyncedName>[1]>, typeof built]
+      ) => JSON.stringify(added(withSyncedName(hole, { ...unchanged, ...of }, from)));
+      expect(saved({}, built)).toContain(JSON.stringify(`query=${name.face};`));
+      expect(saved({}, built)).not.toMatch(/JXK|JHD/);
+
+      const isLeft = (tool: FeatureTool, ...rest: [typeof unchanged | object, object | null]) =>
+        expect(withSyncedName(tool, { ...unchanged, ...rest[0] }, rest[1] as typeof built)).toBe(
+          tool,
+        );
+      const [operation] = added(hole);
+      // Any change can leave another face there, or none.
+      isLeft(hole, { operations: [operation] }, built);
+      isLeft(hole, { variableChanges: [{ name: "thk" }] }, built);
+      // The names are those of another draft, as before a sync.
+      isLeft(hole, { revision: 5 }, built);
+      // Nothing is built yet, this computer builds the part differently, or this face has no name.
+      isLeft(hole, {}, null);
+      isLeft(hole, {}, { draftRevision: 4 });
+      isLeft(hole, {}, { ...built, syncedFaces: [{ ...name, faceId: "JXO" }] });
+      // A push takes along all that its name finds later, and a fillet's edges have none.
+      isLeft(push, {}, built);
+      isLeft(pick(startTool("fillet", bracket), edge(top.id)), {}, built);
+    });
   });
 });

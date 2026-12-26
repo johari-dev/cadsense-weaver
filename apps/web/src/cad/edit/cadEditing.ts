@@ -18,7 +18,7 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import type { useGT } from "gt-react";
 
-import { applyOperations, type DraftStep, draftStep } from "./cadFeatures";
+import { applyOperations, draftOperations, type DraftStep, draftStep } from "./cadFeatures";
 import { valueChanges } from "./sharedSizes";
 
 export type Vec3 = readonly [number, number, number];
@@ -38,8 +38,8 @@ export interface CadEditPick {
    */
   readonly featureIds?: ReadonlyArray<string>;
   /**
-   * On this computer's own shape: how a feature names the face and its part, because Onshape does not
-   * know the ids.
+   * How a feature names the face and its part, so that this computer can build it too: on its own shape,
+   * whose ids Onshape does not know, and for a hole on Onshape's shape where the name is certain.
    */
   readonly named?: Omit<CadNamedFace, "faceId">;
 }
@@ -243,10 +243,12 @@ export class DraftWriter {
       if (saved._tag === "Failure") return input.explain(saved);
       this.#own.add(saved.value.revision);
       if (saved.value.revision > this.#latest.revision) {
+        const workingFeatures = applyOperations(draft.workingFeatures, operations);
         this.#latest = {
           ...draft,
           revision: saved.value.revision,
-          workingFeatures: applyOperations(draft.workingFeatures, operations),
+          workingFeatures,
+          operations: draftOperations(draft.baseFeatures, workingFeatures),
           variableChanges,
           partLooks,
         };

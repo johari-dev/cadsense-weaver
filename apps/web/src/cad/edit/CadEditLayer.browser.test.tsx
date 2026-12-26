@@ -358,6 +358,7 @@ function Panel(props: {
   shows?: CadEditLayerProps["shows"];
   thread?: string;
   robot?: CadAssembly;
+  built?: CadLocalResult | null;
   /** The chat box. Without one there is nowhere to ask. */
   composer?: Pick<ChatComposerHandle, "addContextAtEnd">;
 }) {
@@ -389,6 +390,7 @@ function Panel(props: {
               readOnly={props.readOnly ?? false}
               readVersion={server.readVersion}
               robot={props.robot ?? null}
+              built={props.built ?? null}
               toolbar
               updateDraft={server.updateDraft}
               viewer={viewer}
@@ -980,6 +982,31 @@ it("builds on its own last save while the screen is still behind", async () => {
   const bore = panel.server.features.find(({ featureId }) => featureId === BORE);
   expect(bore?.suppressed).toBe(true);
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+});
+
+it("does not name a face on its own last change while the screen is still behind", async () => {
+  await using panel = await openWithChat();
+  const { screen, server, viewer } = panel;
+  server.late = true;
+  await viewer.clickFace([BORE]);
+  await screen.getByRole("button", { name: "Suppress Bore" }).click();
+  await expect.poll(() => server.revision).toBe(2);
+  // The rebuild of it is here before the draft is.
+  const name = { face: "the top", part: "the plate" };
+  const built: CadLocalResult = {
+    ...rebuiltHere(server),
+    draftRevision: 2,
+    syncedFaces: [{ faceId: "JXK", ...name }],
+  };
+  await screen.rerender(panel.panel({ built }));
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await viewer.click({ id: "JXK", normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.revision).toBe(3);
+  const saved = JSON.stringify(server.features.slice(-2));
+  expect(saved).toContain('"deterministicIds":["JXK"]');
+  expect(saved).not.toContain(name.face);
 });
 
 it("undoes only once the version list has caught up, then keeps focus for the next undo", async () => {
@@ -2351,6 +2378,70 @@ it("adds a hole on this computer's shape by the face's name, and only where that
   const saved = JSON.stringify(server.features.slice(-2));
   expect(saved).toContain(JSON.stringify(`query=${whole.namedFaces![0]!.face};`).slice(1, -1));
   expect(saved).not.toMatch(/T65|JHD/);
+});
+
+it("adds a hole on Onshape's shape by the face's name once this computer knows it", async () => {
+  await using panel = await openWithChat();
+  const { screen, server, viewer } = panel;
+  const face = `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`;
+  const part = `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`;
+  const builtOf = (draftRevision: number): CadLocalResult => ({
+    ...rebuiltHere(server),
+    draftRevision,
+    syncedFaces: [{ faceId: "JXK", face, part }],
+  });
+  const addHole = async () => {
+    const before = server.features;
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await viewer.click({ id: "JXK", normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
+    await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBe(before.length + 2);
+    return JSON.stringify(server.features.filter((feature) => !before.includes(feature)));
+  };
+  await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
+  const named = await addHole();
+  expect(named).toContain(JSON.stringify(`query=${face};`));
+  expect(named).not.toMatch(/JXK|JHD/);
+  // A push would close that hole, also where the names of the faces are not known.
+  await screen.rerender(panel.panel({ built: null }));
+  const count = server.features.length;
+  await screen.getByRole("button", { name: "Extrude a face" }).click();
+  await viewer.click({ id: "JXK", normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
+  await screen.getByRole("textbox", { name: "Depth" }).fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByText(/^Another new feature already uses this face/))
+    .toBeVisible();
+  expect(server.features).toHaveLength(count);
+  // Once an agent has moved the hole to another face, nothing holds this one any more.
+  const before = server.features;
+  const moved = JSON.stringify(before).replace("CapType.END", "CapType.START");
+  await act(() => server.save("agent", JSON.parse(moved) as Features));
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.features.length).toBe(count + 1);
+  await act(() => server.save("user", before));
+
+  // The draft has a change now, so what is clicked on Onshape's shape can be otherwise in it.
+  await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
+  expect(await addHole()).toContain('"deterministicIds":["JXK"]');
+
+  // Onshape has sealed the first hole. The second one does not take the check of its depth away.
+  const holes = server.features.filter(
+    ({ featureId, featureType }) => featureType === "hole" && featureId !== BORE,
+  );
+  const [first, second] = holes.map(({ featureId }) => String(featureId));
+  const top = { min: [0.0175, 0.0075, 0], max: [0.0225, 0.0125, 0.012] } as const;
+  viewer.boxes = { FFirst: { ...top, max: [0.0225, 0.0125, 0.009] }, FSecond: top };
+  const batch = batchOf(
+    server,
+    { _tag: "ready-to-merge", problems: [] },
+    { [first!]: "FFirst", [second!]: "FSecond" },
+  );
+  await screen.rerender(<Checks batch={batch} model={viewer} />);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Not where you clicked: Hole 1. Check before merging.");
 });
 
 it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {

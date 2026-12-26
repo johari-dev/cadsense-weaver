@@ -374,6 +374,30 @@ it.live("D1 D5 S4 rebuilds an edited draft without touching the draft or Onshape
   ),
 );
 
+it.live("W3 names Onshape's own faces, whatever the draft has done to them", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      const { featureId } = named("Base");
+      const { syncedFaces = [], namedFaces = [] } = yield* world.rebuild();
+      const cap = (end: string) =>
+        `qCapEntity(makeId("${featureId}"), CapType.${end}, EntityType.FACE)`;
+      assert.sameMembers(
+        syncedFaces.map(({ face }) => face),
+        [cap("START"), cap("END")],
+      );
+      for (const { part } of syncedFaces)
+        assert.strictEqual(part, `qCreatedBy(makeId("${featureId}"), EntityType.BODY)`);
+      assert.lengthOf(namedFaces, 2);
+      // Without the base there is nothing of it left here, and Onshape's shape is as it was.
+      yield* world.edit(mine, [
+        { _tag: "update-feature", feature: { ...named("Base"), suppressed: true } },
+      ]);
+      assert.deepEqual((yield* world.rebuild()).syncedFaces, syncedFaces);
+    }),
+  ),
+);
+
 it.live("S2 S3 a stop names its feature, and every change that is not in the shape", () =>
   run(
     Effect.gen(function* () {
@@ -409,6 +433,7 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { featureId: null, reason: "differs-from-onshape" });
       assert.isNull(result.modelId);
+      assert.notProperty(result, "syncedFaces");
       assert.isFalse(world.saved.has(mine));
       // The change was built, and that is no less true.
       assert.deepEqual(result.leftOut, []);

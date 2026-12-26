@@ -101,6 +101,8 @@ export interface CadEditSlotProps {
   readonly onHoldModel: (isHeld: boolean) => void;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
+  /** What this computer last made of the draft, whichever shape is on screen. */
+  readonly built: CadLocalResult | null;
   readonly updateDraft: (
     input: CadUpdateDraftInput,
   ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;

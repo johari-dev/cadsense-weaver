@@ -431,6 +431,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
               ),
             ),
           );
+    const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
     const resultOf = (isTrusted: boolean) => {
       const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
       const inShape = new Set(
@@ -447,6 +448,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         modelId: isTrusted ? modelId : null,
         ...(isTrusted && ownParts !== null && ownParts.length > 0 && { ownParts }),
         ...(isTrusted && modelId !== null && { namedFaces: built.namedFaces }),
+        ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
       } satisfies CadLocalResult;
     };
     if (modelId === null) yield* models.dropLocal(threadId, of);

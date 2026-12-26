@@ -1,4 +1,4 @@
-import type { OnshapeFeatureId } from "@t3tools/contracts";
+import type { CadNamedFace, OnshapeFeatureId } from "@t3tools/contracts";
 
 import type { BuiltDraft, DraftToBuild } from "./buildDraft.ts";
 import type { Differs } from "./differingPlaces.ts";
@@ -23,7 +23,15 @@ export interface BuildRequest extends Omit<DraftToBuild, "references"> {
 
 /** The shape against Onshape's. Only one that was built and drawn to its end is compared. */
 export type Comparison =
-  | { readonly result: "same" | "not-compared" }
+  | {
+      readonly result: "same";
+      /**
+       * Our names for Onshape's faces, by its ids. Absent where nothing was compared face by face, as for a
+       * part without a shape.
+       */
+      readonly names?: ReadonlyArray<CadNamedFace>;
+    }
+  | { readonly result: "not-compared" }
   | {
       readonly result: "differs";
       readonly how: string;

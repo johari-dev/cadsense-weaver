@@ -1047,6 +1047,7 @@ function OpenedPartStudio(props: {
           }}
           onHoldModel={props.onHoldModel}
           robot={props.robot}
+          built={props.lastRebuild}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
       )}
