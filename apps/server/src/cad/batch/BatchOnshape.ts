@@ -75,7 +75,9 @@ const FailureReasons = Schema.Struct({
 const decodeNames = Schema.decodeUnknownOption(
   Schema.Array(Schema.Struct({ value: Schema.String })),
 );
-/** The newest fifty, newest first. `nextMicroversionId` is of the one before, and empty in the document's first. */
+/** How many entries of a history Onshape gives, the newest ones. */
+export const HISTORY_LENGTH = 50;
+/** Newest first. `nextMicroversionId` is of the one before, and empty in the document's first. */
 const decodeHistory = Schema.decodeUnknownOption(
   Schema.NonEmptyArray(
     Schema.Struct({

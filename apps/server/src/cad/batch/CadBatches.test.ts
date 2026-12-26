@@ -11774,3 +11774,228 @@ placing(
       assert.isFalse(world.onshape.calls.some(isSetLook));
     }),
 );
+
+// Onshape gives only the newest fifty entries of a history. The failures (H1 to H5) are in the lane's list.
+
+const manyParts = Array.from({ length: 55 }, (_, at) =>
+  extrude(`part-${at}`, `Part ${at}`, "Sketch", "8 mm"),
+);
+const addMany: Change = (features) => [...features, ...manyParts];
+/** Something happens right after that many of these calls. */
+const afterCall = (world: World, isOne: (call: OnshapeCall) => boolean, count: number) => {
+  const { onshape } = world;
+  onshape.interfere({
+    on: (call) => isOne(call) && onshape.calls.filter(isOne).length === count,
+    after: workInAnotherTab(onshape),
+  });
+};
+
+for (const [when, count] of [
+  ["near the start", 3],
+  ["between two looks at the history", 45],
+] as const)
+  scenario(`H1 someone works in another tab ${when} of a send of more than 50 writes`, (world) =>
+    Effect.gen(function* () {
+      world.change(addMany);
+      afterCall(world, isAdd, count);
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    }),
+  );
+
+placing("H2 H3 more than 50 parts and their names go in, with few looks at the history", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addMany);
+    world.look(...manyParts.map(({ featureId }, at) => lookOf(featureId, { name: `Rib ${at}` })));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    const names = Object.values(looksInMain(world)).map(({ name }) => name);
+    assert.deepEqual(names.toSorted(), manyParts.map((_, at) => `Rib ${at}`).toSorted());
+    // One in the middle of the features, one at their end, and one for each forty names.
+    assert.strictEqual(onshape.calls.filter(isHistoryRead).length, 4);
+  }),
+);
+
+placing("H4 someone works on the branch between two groups of names", (world) =>
+  Effect.gen(function* () {
+    world.change(addMany);
+    world.look(...manyParts.map(({ featureId }, at) => lookOf(featureId, { name: `Rib ${at}` })));
+    // Right after the look at the first group.
+    const { onshape } = world;
+    let namedBefore = 0;
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && onshape.calls.some(isSetLook),
+      after: Effect.suspend(() => {
+        namedBefore = onshape.calls.filter(isSetLook).length;
+        return workInAnotherTab(onshape);
+      }),
+    });
+    yield* world.apply;
+    assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    assert.strictEqual(namedBefore, 40);
+  }),
+);
+
+for (const lose of ["request", "answer"] as const)
+  placing(`H5 a long send whose ${lose} is lost after a look in the middle is finished`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      onshape.interfere({
+        on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 48,
+        lose,
+      });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      assert.lengthOf(onshape.calls.filter(isHistoryRead), 1);
+      yield* finish(world);
+      const added = onshape.main().studio.features.filter(({ name }) => /^Part \d+$/.test(name));
+      assert.lengthOf(added, manyParts.length);
+      // Only a write that may have landed needs a new branch.
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), lose === "request" ? 1 : 2);
+    }),
+  );
+
+for (const [title, answer] of [
+  ["says nothing", () => [{ microversionId: "a".repeat(24), nextMicroversionId: "b".repeat(24) }]],
+  ["is cut short", (now) => now.slice(0, 39)],
+  ["is from before our writes", (now) => now.slice(-1)],
+  ["is from before our last writes", (now) => now.slice(30)],
+] satisfies ReadonlyArray<
+  [string, (now: ReadonlyArray<Schema.Json>) => ReadonlyArray<Schema.Json>]
+>)
+  for (const isTouched of [true, false])
+    scenario(
+      `H6 a history that ${title} in the middle ${isTouched ? "hides nobody's work" : "stops nothing"}`,
+      (world) =>
+        Effect.gen(function* () {
+          const { onshape } = world;
+          world.change(addMany);
+          if (isTouched) afterCall(world, isAdd, 3);
+          onshape.interfere({
+            on: isHistoryRead,
+            answer: () => ({ status: 200, body: answer(onshape.branches()[0]!.history) }),
+          });
+          // Then it asks again before the very next write.
+          let writtenAtNext = 0;
+          onshape.interfere({
+            on: isHistoryRead,
+            before: Effect.sync(() => (writtenAtNext = onshape.calls.filter(isAdd).length)),
+          });
+          if (!isTouched) {
+            assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+            assert.strictEqual(writtenAtNext, 41);
+            // Once more right after, and at the end.
+            return assert.lengthOf(onshape.calls.filter(isHistoryRead), 3);
+          }
+          yield* world.apply;
+          assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+        }),
+    );
+
+scenario(
+  "H7 work in another tab that later work pushes out of the history stops the send",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      onshape.interfere({
+        on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 3,
+        after: Effect.sync(() => {
+          const { id } = onshape.branches()[0]!;
+          onshape.editElsewhere(id);
+          for (let nth = 0; nth < 14; nth += 1) onshape.edit(id, "saves again", (now) => now);
+        }),
+      });
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    }),
+);
+
+scenario("H8 nothing new since the last look is nobody else's work", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    for (let nth = 0; nth < 10; nth += 1) onshape.editElsewhere(onshape.mainId);
+    world.sync();
+    world.change((features) => [...features, ...manyParts.slice(0, 41)]);
+    onshape.interfere({
+      on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 41,
+      answer: { status: 400, body: { message: "No.", status: 400 } },
+    });
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.notStrictEqual(state._tag === "failed" && state.failure._tag, "stopped");
+    assert.deepEqual(
+      problemsOf(state).map(({ name }) => name),
+      ["Part 40"],
+    );
+  }),
+);
+
+scenario(
+  "H9 more than fifty writes that nobody could look at are never offered for merge",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      // As for a batch that an older version began, which did not look before the end.
+      for (let nth = 0; nth < 12; nth += 1)
+        onshape.interfere({
+          on: isHistoryRead,
+          answer: () => ({ status: 200, body: onshape.branches()[0]!.history.slice(0, 5) }),
+        });
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+      // The next one looks in time.
+      yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
+);
+
+scenario(
+  "H10 a long batch that an older version called ready is built again before its merge",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      yield* world.apply;
+      yield* world.settled;
+      const first = onshape.branches()[0]!.id;
+      const saved = JSON.parse(NodeFS.readFileSync(world.file, "utf8"));
+      delete saved.historyRead;
+      NodeFS.writeFileSync(world.file, JSON.stringify(saved));
+      yield* world.restart;
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+      assert.isFalse(onshape.calls.some(isMerge));
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      // Somebody's work may be on the first one, so it stays until the user says so.
+      assert.deepEqual(
+        onshape.branches().map(({ id }) => id),
+        [first],
+      );
+      yield* world.discard;
+      assert.lengthOf(onshape.branches(), 0);
+    }),
+);
+
+const manyTables = Array.from({ length: 51 }, (_, at) => at.toString(16).padStart(24, "c"));
+scenario(
+  "H11 values in more than fifty Variable Studios go in, and a feature after them",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      for (const tab of manyTables) world.changeVariable("width", "50 mm", tab);
+      world.change(addBrace);
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      // One for each table, and one at the end.
+      assert.lengthOf(onshape.calls.filter(isHistoryRead), manyTables.length + 1);
+    }),
+  undefined,
+  (onshape) => {
+    for (const tab of manyTables) onshape.editTable(onshape.main().id, tab, () => sizes);
+  },
+);
