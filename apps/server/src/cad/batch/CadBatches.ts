@@ -1820,15 +1820,17 @@ const make = Effect.gen(function* () {
     models
       .dropBatch({ threadId, batchId })
       .pipe(logOnly("Could not drop the shape of a CAD batch"));
-  /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
-  const dropShape = Effect.fnUntraced(function* (job: Job) {
-    // First, so that nobody is told to look at one that is gone.
-    if (job.saved.checked?.modelId !== undefined)
-      yield* job
-        .set(withoutModel(job.saved))
-        .pipe(logOnly("Could not note that the shape of a CAD batch is gone"));
-    yield* dropModel(job.threadId, job.saved);
-  });
+  /**
+   * The rebuilt shape no longer stands for this batch. A model that lingers does no harm, so it goes only once
+   * nobody is told to look at it any more.
+   */
+  const dropShape = (job: Job) =>
+    Effect.suspend(() =>
+      job.saved.checked?.modelId === undefined ? Effect.void : job.set(withoutModel(job.saved)),
+    ).pipe(
+      Effect.andThen(Effect.suspend(() => dropModel(job.threadId, job.saved))),
+      logOnly("Could not note that the shape of a CAD batch is gone"),
+    );
 
   /** Reads the branch, with the microversion it had just before, so that a later edit shows. */
   const readBranch = Effect.fn("CadBatches.readBranch")(function* (

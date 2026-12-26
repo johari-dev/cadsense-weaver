@@ -186,7 +186,6 @@ const setup = Effect.gen(function* () {
         : SubscriptionRef.changes(world.loading).pipe(
             Stream.map((isLoading): CadAssemblyStatus => ({
               ref: world.assembly.ref,
-              revision: 1,
               name: "Bench",
               revision: world.revision,
               url: "local",
