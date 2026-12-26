@@ -222,7 +222,7 @@ export function CadShapeRow(props: {
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
   const { partly } = rebuild.result ?? {};
-  const isAllShown = partly?.doubtful.length === 0 && rebuild.result?.leftOut.length === 0;
+  const isAllShown = partly?.doubtful.length === 0 && partly.leftOut.length === 0;
   const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
     rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview && !isAllShown;
@@ -607,7 +607,8 @@ function useLocalNews(
       isProblem: false,
     };
   }
-  if (result === null || (result.modelId === null && result.draftRevision !== copy.draftRevision)) {
+  const hasShape = Boolean(result?.modelId ?? result?.partly);
+  if (result === null || (!hasShape && result.draftRevision !== copy.draftRevision)) {
     return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
   }
   const { stop } = result;
@@ -620,7 +621,7 @@ function useLocalNews(
       isProblem: false,
     };
   }
-  const names = result.leftOut.map(({ name }) => name);
+  const names = (result.partly ?? result).leftOut.map(({ name }) => name);
   const listed = names.slice(0, NAMES_SHOWN).join(", ");
   const more = names.length - NAMES_SHOWN;
   const missing =
@@ -724,11 +725,7 @@ export function CadShapeLabel(props: {
           : CloudIcon;
   const doubtful = isLocal ? (result?.partly?.doubtful.length ?? 0) : 0;
   const count =
-    isLocal && result !== null
-      ? result.partly === undefined
-        ? missingFeatures(result).length
-        : result.leftOut.length
-      : 0;
+    isLocal && result !== null ? (result.partly?.leftOut ?? missingFeatures(result)).length : 0;
   const isOlder = isDraft && shown.draftRevision !== copy.draftRevision;
   const leavesOut = [
     shown._tag === "synced" && copy.operationCount > 0 ? gt`Without your changes` : null,

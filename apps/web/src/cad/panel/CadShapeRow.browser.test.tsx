@@ -505,9 +505,12 @@ it("still warns of a feature that failed in a part without a preview", async () 
 it("shows a part of which only some solids are built here, and names those that may be others", async () => {
   const inParts = (names: ReadonlyArray<string>, leftOut: CadLocalResult["leftOut"] = []) =>
     withoutPreview(3, {
-      modelId: "shape-3-in-parts",
-      leftOut,
-      partly: { made: ["here-1"], doubtful: names.map((name) => ({ partId: name, name })) },
+      partly: {
+        modelId: "shape-3-in-parts",
+        made: ["here-1"],
+        doubtful: names.map((name) => ({ partId: name, name })),
+        leftOut,
+      },
     });
   await using app = await openPanel({ draft, ...rebuilt(inParts(["Belt", "Gear"])) });
   await expect.element(now, SLOW).toHaveAttribute("aria-pressed", "true");

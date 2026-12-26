@@ -150,9 +150,14 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
 }
 
 /** Everything a feature is given to find geometry with. A pick that can't be read is null. */
-function picksOf(feature: FeatureJson, references: SketchReferences | undefined) {
+function picksOf(
+  feature: FeatureJson,
+  references: SketchReferences | undefined,
+  ids: ReadonlySet<string>,
+) {
   const picks: (string | null)[] = [];
-  const repeated: string[] = [];
+  /** Features it's given as such: a pattern's, or one whose id a custom feature takes as a text. */
+  const given: string[] = [];
   const visit = (
     parameters: readonly ParameterJson[],
     reference?: (id: string) => string | undefined,
@@ -161,7 +166,9 @@ function picksOf(feature: FeatureJson, references: SketchReferences | undefined)
       const known = reference?.(parameter.parameterId);
       if (known !== undefined) picks.push(known);
       else picks.push(...(parameter.queries ?? []).map(queryText));
-      repeated.push(...(parameter.featureIds ?? []));
+      given.push(...(parameter.featureIds ?? []));
+      if (typeof parameter.value === "string" && parameter.enumName === undefined)
+        given.push(...[parameter.value].filter((value) => ids.has(value)));
       for (const item of parameter.items ?? []) visit(item.parameters);
     }
   };
@@ -171,7 +178,7 @@ function picksOf(feature: FeatureJson, references: SketchReferences | undefined)
     for (const { entityId, parameters } of one.constraints ?? [])
       visit(parameters, (id) => references?.get(referenceKey(one.featureId, entityId, id)));
   }
-  return { picks, repeated };
+  return { picks, given };
 }
 
 /** Queries that find nothing but what the features named in them made. */
@@ -199,12 +206,13 @@ function namedIn(pick: string, ids: ReadonlySet<string>): readonly string[] | nu
   for (const [, name] of pick.matchAll(/\b(q[A-Z]\w*|make\w+|sketchEntityQuery)\s*\(/g))
     if (!NAMING.has(name!)) return null;
   const found: string[] = [];
+  let isRead = true;
   const rest = pick.replaceAll(/qCompressed\s*\([^"]*("(?:[^"\\]|\\.)*")/g, (_, packed: string) => {
     try {
       found.push(...idsIn(readSavedPick(JSON.parse(packed))));
     } catch (error) {
       if (!(error instanceof SavedPickError || error instanceof SyntaxError)) throw error;
-      found.push("");
+      isRead = false;
     }
     return "";
   });
@@ -213,7 +221,9 @@ function namedIn(pick: string, ids: ReadonlySet<string>): readonly string[] | nu
     const id = [...ids].find((one) => text === one || text!.startsWith(`${one}.`));
     if (id !== undefined) found.push(id);
   }
-  return found.length > 0 && found.every((id) => ids.has(id)) ? found : null;
+  // What it was made with can be deleted since. The rest still says which part it's on.
+  const known = found.filter((id) => ids.has(id));
+  return isRead && known.length > 0 ? known : null;
 }
 
 /** What the comparison needs of a feature. */
@@ -238,7 +248,7 @@ function read(
   const before: { one: Read; parts: ReadonlySet<string> }[] = [];
   const features = rebuild.features.map(({ featureId: id }, index): Read => {
     const { name: _, ...feature } = byId.get(id)!;
-    const { picks, repeated } = picksOf(byId.get(id)!, references);
+    const { picks, given: features } = picksOf(byId.get(id)!, references, ids);
     const text = JSON.stringify([feature, picks]);
     const valueOf = (key: string) =>
       feature.parameters.find((one) => one.parameterId === key)?.value;
@@ -246,7 +256,7 @@ function read(
     const takesAll = valueOf("defaultScope") === true && valueOf("operationType") !== "NEW";
     const named = picks.map((pick) => (pick === null ? null : namedIn(pick, ids)));
     const isKnown = !takesAll && named.every((one) => one !== null);
-    const uses = isKnown ? new Set([...named.flatMap((one) => one!), ...repeated]) : null;
+    const uses = isKnown ? new Set([...named.flatMap((one) => one!), ...features]) : null;
     uses?.delete(id);
     const isOut = leftOut.has(id);
     if (!isOut) return { id, text, isOut, uses, found: "" };
@@ -266,18 +276,19 @@ function read(
       if (rebuild.oc !== null && entity.type === "FACE")
         for (const edge of subShapes(rebuild.oc, entity.shape, "EDGE")) edges.set(edge, true);
     };
+    const madeBy = (makers: ReadonlySet<string>) =>
+      [...entities.values()].filter(({ createdBy, alsoCreatedBy = [] }) =>
+        [createdBy, ...alsoCreatedBy].some(([maker]) => maker !== undefined && makers.has(maker)),
+      );
     if (uses === null || isSilent) for (const entity of entities.values()) add(entity);
-    else
+    else {
+      for (const entity of madeBy(new Set(features))) add(entity);
       for (const pick of picks) {
-        const found = rebuild.find(index, pick!);
-        const of = new Set(namedIn(pick!, ids));
+        const found = rebuild.find(index, pick!)?.map((one) => entities.get(one)!);
         // Of one that finds nothing certain, all that the features it names have made.
-        for (const entity of found?.map((one) => entities.get(one)!) ??
-          [...entities.values()].filter(({ createdBy, alsoCreatedBy = [] }) =>
-            [createdBy, ...alsoCreatedBy].some(([maker]) => maker !== undefined && of.has(maker)),
-          ))
-          add(entity);
+        for (const entity of found ?? madeBy(new Set(namedIn(pick!, ids)))) add(entity);
       }
+    }
     const all = [...entities.values()].filter(
       (one) =>
         given.has(one) || parts.has(one.body) || (one.type === "EDGE" && edges.has(one.shape)),

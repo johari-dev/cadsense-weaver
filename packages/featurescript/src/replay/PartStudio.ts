@@ -119,7 +119,7 @@ const withoutOne = (missing: string): FeatureRun => ({
   variables: FsMap.empty,
   console: [],
   fault: {
-    reason: "unsupported",
+    reason: "unsupported-builtin",
     message: `It repeats "${missing}", which was left out.`,
     stack: [],
   },

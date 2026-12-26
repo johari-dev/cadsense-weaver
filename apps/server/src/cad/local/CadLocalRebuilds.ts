@@ -471,7 +471,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       of._tag === "local" && originalStopOf(base, null) !== null
         ? yield* buildInParts(wanted, base)
         : null;
-    let isTrusted = isWhole || inParts !== null;
+    /** Whether what was built is saved, to be looked at. */
+    let isThere = isWhole || inParts !== null;
     const modelId = isWhole ? built.modelId : (inParts?.modelId ?? null);
     // Before the file is given away. Without them only their names cannot be changed, so nothing fails for it.
     const ownParts =
@@ -488,24 +489,17 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           );
     const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
     const originalStop = originalStopOf(base, built.stop);
-    const resultOf = (isTrusted: boolean): CadLocalResult => {
-      const stop = isTrusted && isWhole ? built.stop : withoutShape(base, built.stop);
-      if (isTrusted && inParts !== null) {
-        const { features, made, doubtful, modelId } = inParts;
-        const there = new Set(
-          features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
-        );
-        return {
-          draftRevision: draft.revision,
-          features,
-          stop,
-          ...(originalStop !== null && { originalStop }),
-          // What a deleted feature did to a part that is not built here is told by that part.
-          leftOut: leftOutOf(draft, there, true).filter(({ change }) => change !== "deleted"),
-          modelId,
-          partly: { made, doubtful },
-        };
-      }
+    const partlyOf = ({ features, made, doubtful, modelId }: NonNullable<typeof inParts>) => {
+      const there = new Set(
+        features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
+      );
+      // What a deleted feature did to a part that is not built here is told by that part.
+      const leftOut = leftOutOf(draft, there, true).filter(({ change }) => change !== "deleted");
+      return { modelId, made, doubtful, leftOut };
+    };
+    const resultOf = (isThere: boolean): CadLocalResult => {
+      const isTrusted = isThere && isWhole;
+      const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
       const inShape = new Set(
         built.features.flatMap(({ featureId, status }) =>
           status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
@@ -522,6 +516,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(isTrusted && ownParts !== null && ownParts.length > 0 && { ownParts }),
         ...(isTrusted && modelId !== null && { namedFaces: built.namedFaces }),
         ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
+        ...(isThere && inParts !== null && { partly: partlyOf(inParts) }),
       } satisfies CadLocalResult;
     };
     /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
@@ -545,14 +540,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             keep: { madeOf: madeOf ?? "", result: resultOf(true) },
           }),
       });
-      isTrusted = (yield* inPlace(save)) ?? false;
+      isThere = (yield* inPlace(save)) ?? false;
       // Parts without a base are compared with the same nothing, so that cannot tell them apart.
-      if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
+      if (isThere && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
         yield* models.dropLocal(threadId, of);
-        isTrusted = false;
+        isThere = false;
       }
     }
-    return resultOf(isTrusted);
+    return resultOf(isThere);
   });
 
   const baseRequest = Effect.fnUntraced(function* (

@@ -62,6 +62,12 @@ export const CadNamedFace = Schema.Struct({
 });
 export type CadNamedFace = typeof CadNamedFace.Type;
 
+const CadLeftOut = Schema.Struct({
+  featureId: OnshapeFeatureId,
+  name: Schema.String,
+  change: Schema.Literals(["added", "edited", "deleted"]),
+});
+
 /**
  * One version of the draft, rebuilt on this computer. Never show it as Onshape's: only the check on a
  * temporary branch says what Onshape makes of the draft.
@@ -80,16 +86,20 @@ export const CadLocalResult = Schema.Struct({
    */
   originalStop: Schema.optionalKey(CadLocalStop),
   /**
-   * For a part that this computer does not rebuild as a whole, but some of its solids. The shape is then
-   * Onshape's last one, with what the draft made of those solids in their place. `features` has gaps, and
-   * `stop` still says why it is not all.
+   * For a part that this computer does not rebuild as a whole, but some of its solids: Onshape's last shape
+   * with what the draft made of those in their place. Only to look at, beside `doubtful`. All else here says
+   * what it would without it, so whoever needs a shape that can be relied on finds none.
    */
   partly: Schema.optionalKey(
     Schema.Struct({
-      /** The parts in the shape that were built here, by its ids. All others are as Onshape had them. */
+      /** For `readModel`. */
+      modelId: TrimmedNonEmptyString,
+      /** The parts in it that were built here, by its ids. All others are as Onshape had them. */
       made: Schema.Array(Schema.String),
       /** Of those others, the ones that the draft may have made different. */
       doubtful: Schema.Array(Schema.Struct({ partId: Schema.String, name: Schema.String })),
+      /** Of the draft's changes, the ones that nothing in it shows and no doubtful part tells of. */
+      leftOut: Schema.Array(CadLeftOut),
     }),
   ),
   /**
@@ -97,13 +107,7 @@ export const CadLocalResult = Schema.Struct({
    * in the draft, so its place before the edits counts: it is one of them when a feature that stood
    * before it is still in the draft and was not built.
    */
-  leftOut: Schema.Array(
-    Schema.Struct({
-      featureId: OnshapeFeatureId,
-      name: Schema.String,
-      change: Schema.Literals(["added", "edited", "deleted"]),
-    }),
-  ),
+  leftOut: Schema.Array(CadLeftOut),
   /**
    * The shape these features are in, for `readModel`. It holds everything up to the stop. Null when
    * nothing solid came out, or when the part without the draft's edits was not found to be the same
@@ -134,8 +138,8 @@ export const CadLocalResult = Schema.Struct({
   syncedFaces: Schema.optionalKey(Schema.Array(CadNamedFace)),
 }).check(
   Schema.makeFilter(({ features, stop, leftOut, modelId, partly }) => {
-    if (partly !== undefined) {
-      return (modelId !== null && stop !== null) || "A shape in parts is there, and is not all.";
+    if (partly !== undefined && (modelId !== null || stop === null)) {
+      return "A shape in parts is only for a part that has none as a whole.";
     }
     // What is built is the start of the list, so the first feature that is not ends it.
     const firstNotBuilt = features.findIndex(({ status }) => status === "NOT_BUILT");

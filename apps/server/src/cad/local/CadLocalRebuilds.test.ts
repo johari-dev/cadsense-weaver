@@ -508,23 +508,21 @@ it.live("W3 S1 a part that is not built here as a whole is shown part by part", 
       yield* world.edit(mine, [thickness("20 mm")]);
       const result = yield* world.rebuild();
       assert.isTrue(isResult(result));
-      assert.isNotNull(result.modelId);
-      // It never passes for all of it.
+      // It never passes for all of it: whoever needs a shape to rely on finds none.
+      assert.isNull(result.modelId);
       assert.deepInclude(result.stop, { featureId: unknown.featureId, reason: "not-supported" });
       assert.strictEqual(result.originalStop?.featureId, unknown.featureId);
       assert.deepEqual(result.partly?.doubtful, []);
       assert.lengthOf(result.partly!.made, 1);
-      assert.deepEqual(result.leftOut, []);
-      assert.deepEqual(
-        result.features
-          .filter(({ status }) => status === "NOT_BUILT")
-          .map(({ featureId }) => featureId),
-        [unknown.featureId],
-      );
+      assert.deepEqual(result.partly?.leftOut, []);
       assert.notStrictEqual(world.saved.get(mine)!.bytes, as);
       // What the user adds and nobody here can build is said.
       yield* world.edit(mine, [addLast(custom("mine-1"), unknown.featureId)]);
-      assert.deepEqual(changesOf(yield* world.rebuild()), ["added Someone's feature"]);
+      const { partly } = yield* world.rebuild();
+      assert.deepEqual(
+        partly?.leftOut.map(({ name, change }) => `${change} ${name}`),
+        ["added Someone's feature"],
+      );
     }),
   ),
 );
@@ -875,7 +873,8 @@ it.live("W6 text that cannot be read counts as none", () =>
       const result = yield* world.rebuild();
       assert.strictEqual(result.stop?.featureId, holePoint.featureId);
       // Without a change it is Onshape's own shape, and nothing in it is from here.
-      assert.deepEqual(result.partly, { made: [], doubtful: [] });
+      assert.isNull(result.modelId);
+      assert.deepInclude(result.partly, { made: [], doubtful: [], leftOut: [] });
     }),
   ),
 );

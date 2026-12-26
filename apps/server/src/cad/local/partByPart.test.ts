@@ -205,6 +205,56 @@ it("counts a cut through everything for every part", () => {
   expect(through.doubtful).toEqual(["Part C"]);
 });
 
+it("shows no part without the work of a cut that cannot be built any more", () => {
+  const cut = disc("Bore", 30, "50 mm", { cuts: "all", radius: 2 });
+  const before = [...here, ...cut];
+  const of = asOnshape([...original, ...hole, ...cut]);
+  const now = before.map((one) =>
+    "featureId" in one && one.featureId === "Bore"
+      ? disc("Bore", 30, "#nothing", { cuts: "all", radius: 2 })[1]!
+      : one,
+  );
+  expect(shown(now, { before, of })).toMatchObject({
+    parts: { "Part A": 10, "Part B": 20, "Part C": 30 },
+    doubtful: ["Part A", "Part B", "Part C"],
+  });
+});
+
+it("follows someone's feature to another part, and what stands on a doubtful one", () => {
+  const onB = here.map((one) =>
+    "featureId" in one && one.featureId === "Hole"
+      ? custom(disc("Hole", 60, "3 mm", { cuts: "B", radius: 2 })[1]!)
+      : one,
+  );
+  expect(shown(onB)!.doubtful).toEqual(["Part B", "Part C"]);
+  const onA = [...here, custom({ ...hole[1]!, featureId: "Mark", name: "Mark" })].map((one) =>
+    "name" in one && one.name === "Mark"
+      ? { ...one, parameters: [query("part", bodyOf("A"))] }
+      : one,
+  );
+  const top = 'qCapEntity(makeId("A"), CapType.END, EntityType.FACE)';
+  const stacked = shown([...changed("A", "12 mm", onA), ...disc("D", 0, "5 mm", { on: top })], {
+    before: onA,
+  })!;
+  expect(stacked.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(stacked.doubtful).toEqual(["Part A"]);
+  expect(stacked.missing).toContain("D");
+});
+
+it("does not trust a part of which Onshape did not say what made it", () => {
+  const from = readShapeFile(onshape);
+  const of = joinParts(
+    from.header.parts.map((part) => ({
+      from,
+      part: { ...part, faceFeatureIds: part.faceIds.map(() => []) },
+    })),
+  )!;
+  const without = here.filter((one) => !("featureId" in one && one.featureId === "Hole"));
+  expect(shown(without, { of })!.doubtful).toEqual(["Part C"]);
+  expect(shown(here, { of })!.doubtful).toEqual([]);
+  expect(shown(changed("A", "12 mm"), { of })!.parts["new Part A"]).toBe(12);
+});
+
 it("compares every change with the original, whatever was built before", () => {
   const on = builder();
   for (const depth of ["12 mm", "14 mm"])

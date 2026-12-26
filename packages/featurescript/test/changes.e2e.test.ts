@@ -301,7 +301,9 @@ describe("what a change made different", () => {
     const swept = made("SWEPT_BODY", "BODY", "Rod_1/opExtrude", from(curve("One", "one")));
     const spaced = packed(swept).replace("qCompressed(1.0,", "qCompressed( 1.0, ");
     expect(reach(custom("X", more, written("rest", spaced)))).toBe(true);
-    // The text of a feature can hold another one's id without being a pick of it.
+    // Someone's feature can take another one's id as a text. A choice that is called like one isn't that.
+    const text = { btType: "BTMParameterString-149", parameterId: "target", value: "Rod_1" };
+    expect(reach(custom("X", more, text))).toBe(true);
     expect(reach(custom("X", more, { ...choice("note", "Text", "Rod_1") }))).toBe(false);
   });
 
