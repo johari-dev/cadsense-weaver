@@ -160,7 +160,9 @@ const make = Effect.gen(function* () {
           OnshapeSignedOutError: Effect.fnUntraced(function* (error) {
             yield* profile.recheck(signIn);
             if (!(yield* profile.isCurrent(signIn))) return yield* error;
-            return yield* unavailable(true, "Onshape refused the call but not the sign-in.");
+            return yield* unavailable(true, "Onshape refused the call but not the sign-in.", {
+              answer: "failed",
+            });
           }),
         }),
       );
@@ -211,7 +213,7 @@ const make = Effect.gen(function* () {
         });
         return run.pipe(
           Effect.catchDefect((cause) =>
-            unavailable(maybeSent, "The call failed unexpectedly.", cause),
+            unavailable(maybeSent, "The call failed unexpectedly.", { cause }),
           ),
           Effect.catch((error) => Queue.offer(outbox, { type: "error", id: id.value.id, error })),
           Effect.forkIn(scope),

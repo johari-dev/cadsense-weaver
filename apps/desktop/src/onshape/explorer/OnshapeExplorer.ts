@@ -66,9 +66,13 @@ export interface OnshapeExplorer {
 }
 
 /** The error itself says only whether the call may have landed, so the reason goes to the log. */
-const unavailable = (maybeSent: boolean, reason: string) =>
+const unavailable = (
+  maybeSent: boolean,
+  reason: string,
+  about: Pick<OnshapeUnavailableError, "answer"> = {},
+) =>
   Effect.logWarning(`Onshape Explorer: ${reason}`).pipe(
-    Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent }))),
+    Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent, ...about }))),
   );
 
 /** The functions run inside the page, so they travel as source and their input as JSON. */
@@ -135,7 +139,7 @@ const pageRefusal = (status: number): Effect.Effect<void, OnshapeError> => {
   if (status === 401) return Effect.fail(new OnshapeSignedOutError());
   if (status === 402 || status === 429) return limited(status);
   return status >= 500 || status === 404 || status === 410
-    ? unavailable(false, `The page did not load (status ${status}).`)
+    ? unavailable(false, `The page did not load (status ${status}).`, { answer: "failed" })
     : Effect.fail(new OnshapeBlockedError({ reason: "blocked" }));
 };
 
@@ -156,7 +160,9 @@ const interpret = ({
     return Effect.fail(new OnshapeBlockedError({ reason: "blocked" }));
   }
   if (status >= 500 || (status < 300 && text !== "" && Option.isNone(body))) {
-    return unavailable(true, `Onshape gave no usable answer (status ${status}).`);
+    return unavailable(true, `Onshape gave no usable answer (status ${status}).`, {
+      answer: status >= 500 ? "failed" : "unreadable",
+    });
   }
   return Effect.succeed({
     status,

@@ -335,7 +335,7 @@ describe.skipIf(platform === "win32")("Onshape profile and calls", () => {
         forbidden: { status: 403, body: { message: "No access" } },
         missing: { status: 404 },
         badRequestPage: { status: 400 },
-        serverError: maybeSent,
+        serverError: { ...maybeSent, answer: "failed" },
         otherVersion: { ...versionError, actual: "v18" },
         noVersion: { ...versionError, actual: "unknown" },
         brokenJson: maybeSent,

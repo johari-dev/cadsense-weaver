@@ -84,7 +84,8 @@ export const readUses = Effect.fn("readUses")(function* (input: {
   const listed = yield* get(`/documents/d/${documentId}/m/${microversionId}/elements`);
   const tabs = yield* decodeTabs(listed.body).pipe(
     Effect.catchTags({
-      SchemaError: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+      SchemaError: () =>
+        Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
     }),
   );
   const uses: Uses = yield* Effect.forEach(

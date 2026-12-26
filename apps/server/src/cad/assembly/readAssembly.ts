@@ -197,7 +197,11 @@ interface AssemblyRead {
 const notUnderstood = (cause: Schema.SchemaError) =>
   Effect.logError("Onshape described an assembly in a way we do not understand.", {
     cause,
-  }).pipe(Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))));
+  }).pipe(
+    Effect.andThen(
+      Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
+    ),
+  );
 
 const get = Effect.fnUntraced(function* ({ bridge, accountId }: AssemblyRead, path: string) {
   const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
@@ -205,7 +209,7 @@ const get = Effect.fnUntraced(function* ({ bridge, accountId }: AssemblyRead, pa
   // Missing, private and of another kind all mean that the link does not lead to an assembly.
   if (status >= 400 && status < 500)
     return yield* new CadRequestError({ reason: "not-an-assembly" });
-  return yield* new OnshapeUnavailableError({ maybeSent: true });
+  return yield* new OnshapeUnavailableError({ maybeSent: true, answer: "failed" });
 });
 
 /**

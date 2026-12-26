@@ -1022,6 +1022,26 @@ it("asks for the link when the discard is known, however its answer goes", async
   await expect.element(linkField).toBeVisible();
 });
 
+it("blames the connection only when Onshape gave no answer", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({ draft: newPart(53) });
+  await using _app = await openPanel(WIDE);
+  await openLinkForm();
+  await linkField.fill(LINK);
+  for (const [answer, text] of [
+    [{ answer: "unreadable" }, /cannot read yet\. This is not your connection/],
+    [{ answer: "failed" }, /answered with an error\. This is not your connection/],
+    [{}, /could not reach Onshape\. Check your connection/],
+  ] as const) {
+    using _refused = answerRpc(CAD_WS_METHODS.apply, () =>
+      Effect.fail(new OnshapeUnavailableError({ maybeSent: false, ...answer })),
+    );
+    await button("Send to Onshape").click();
+    await expect.element(page.getByRole("alert")).toMatchTextContent(text);
+  }
+});
+
 it("sends to the link in the field and to no other", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
