@@ -1703,6 +1703,8 @@
   "1559aff73eae2b24": "Não foi possível carregar as configurações salvas do navegador.",
   "34c59c18996e6305": "O navegador integrado não está disponível neste runtime.",
   "1045cbe6ba1ca0f2": "Não é possível abrir links.",
+  "3b5a674d249468b7": "Mostrando o estado anterior",
+  "fa595ac672a91d24": "Mostrar o estado anterior",
   "b90d44e32dabca12": [
     [
       "count",
@@ -1715,8 +1717,6 @@
   ],
   "3ed65f8364905f82": "Fora do modelo agora",
   "badb843fbdb6feec": "Alterou o modelo",
-  "9e9e1b1069264af4": "Mostrando o estado anterior",
-  "1c8799fe40eac97a": "Mostrar o estado anterior",
   "4abd05ee656548e0": "Mostrar o que havia",
   "34cb3a8a7b97f460": "O painel de CAD parou de funcionar",
   "71c09eeb13367433": "Seu rascunho está seguro, e o chat continua como antes.",

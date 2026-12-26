@@ -1686,6 +1686,8 @@
   "1559aff73eae2b24": "Gespeicherte Browsereinstellungen konnten nicht geladen werden.",
   "34c59c18996e6305": "Der integrierte Browser ist in dieser Laufzeitumgebung nicht verfügbar.",
   "1045cbe6ba1ca0f2": "Links können nicht geöffnet werden.",
+  "3b5a674d249468b7": "Stand davor wird gezeigt",
+  "fa595ac672a91d24": "Stand davor zeigen",
   "b90d44e32dabca12": [
     [
       "count",
@@ -1698,8 +1700,6 @@
   ],
   "3ed65f8364905f82": "Jetzt nicht im Modell",
   "badb843fbdb6feec": "Hat das Modell geändert",
-  "9e9e1b1069264af4": "Stand davor wird gezeigt",
-  "1c8799fe40eac97a": "Stand davor zeigen",
   "4abd05ee656548e0": "Zeigen, was da war",
   "34cb3a8a7b97f460": "Der CAD-Bereich funktioniert nicht mehr",
   "71c09eeb13367433": "Dein Entwurf ist sicher, und der Chat läuft weiter wie bisher.",
