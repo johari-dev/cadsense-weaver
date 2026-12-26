@@ -2354,13 +2354,13 @@ it("adds a hole on Onshape's shape by the face's name once this computer knows i
     syncedFaces: [{ faceId: "JXK", face, part, isInDraft: true }],
   });
   const addHole = async () => {
-    const before = server.features.length;
+    const before = server.features;
     await screen.getByRole("button", { name: "Add hole" }).click();
     await viewer.click({ id: "JXK", normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
     await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
     await userEvent.keyboard("{Enter}");
-    await expect.poll(() => server.features.length).toBe(before + 2);
-    return JSON.stringify(server.features.slice(-2));
+    await expect.poll(() => server.features.length).toBe(before.length + 2);
+    return JSON.stringify(server.features.filter((feature) => !before.includes(feature)));
   };
   await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
   const named = await addHole();
