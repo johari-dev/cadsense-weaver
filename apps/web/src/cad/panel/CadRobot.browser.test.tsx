@@ -1373,6 +1373,38 @@ it.each([
   expect(sent(app, "merge")).toEqual([]);
 });
 
+it("E8 sends what an undo leaves, and nothing when the undo is refused", async () => {
+  await using app = await openRobot({ ...withNew([]), draft: partOf("4", 501, []) });
+  const arrives = Promise.withResolvers<void>();
+  app.cad.holdVersions(arrives.promise);
+  await app.click("arm p1");
+  await sizesCard.getByRole("button", { name: /^Bore lead-in/ }).click();
+  const radius = sizesCard.getByRole("textbox", { name: /^Bore lead-in/ });
+  for (const [size, revision] of [
+    ["0.05 in", 502],
+    ["0.06 in", 503],
+  ] as const) {
+    await userEvent.fill(radius, size);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(app.cad.draft()?.revision).toBe(revision));
+  }
+  const undo = sizesCard.getByRole("button", { name: /^Undo/ });
+  await undo.click();
+  await button(/^Send to Onshape/).click();
+  await expect.element(button(/^Send to Onshape/)).toBeDisabled();
+  expect(sent(app, "apply")).toEqual([]);
+  arrives.resolve();
+  await vi.waitFor(() => expect(sent(app, "apply")).toHaveLength(1));
+  expect(sent(app, "apply")[0]?.input).toMatchObject({ revision: 504 });
+  expect(JSON.stringify(app.cad.draft()?.workingFeatures)).toContain("0.05 in");
+
+  app.cad.refuseSaves(true);
+  await undo.click();
+  await button(/^Send to Onshape/).click();
+  await expect.element(page.getByText(/^A size or a name was not saved in time/)).toBeVisible();
+  expect(sent(app, "apply")).toHaveLength(1);
+});
+
 it("E9 keeps the sizes locked while a merge is asked for, whichever view is open", async () => {
   const draft = partOf("4", 495);
   const { source } = draft.manifest!;

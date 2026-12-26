@@ -186,6 +186,7 @@ export function PartSizes(props: {
       onShowNow={null}
       updateDraft={openEdits.updateDraft}
       onTyping={openEdits.startTyping}
+      onEditing={openEdits.startEdit}
     />
   );
 }

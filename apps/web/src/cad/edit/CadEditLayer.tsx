@@ -132,6 +132,8 @@ export interface CadEditLayerProps {
   readonly onHoldModel: (isHeld: boolean) => void;
   /** A field has text that is not saved, until what this returns is called. */
   readonly onTyping: () => () => void;
+  /** An edit has begun. Answers with why it was not saved, null when it was. */
+  readonly onEditing?: (edit: Promise<string | null>) => void;
   readonly updateDraft: UpdateDraft;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
@@ -532,8 +534,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const edit = (
     build: Parameters<DraftWriter["run"]>[1],
     options?: { readonly historyProblem: string },
-  ) =>
-    writer.run(
+  ) => {
+    const saving = writer.run(
       {
         threadId: props.threadRef.threadId,
         updateDraft,
@@ -542,6 +544,10 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       },
       build,
     );
+    // From the start on: an undo has to read the version before, and a Send right after it must not go without it.
+    props.onEditing?.(saving);
+    return saving;
+  };
   // A toast, because the field is gone and maybe this whole layer with it.
   const reportLost = (problem: string) =>
     void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));

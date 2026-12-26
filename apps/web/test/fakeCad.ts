@@ -387,6 +387,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let draftAnswers = Promise.resolve();
   let importAnswers = Promise.resolve();
   let mergeAnswers = Promise.resolve();
+  let versionAnswers = Promise.resolve();
   const importsLeft: Array<string> = [];
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
@@ -645,7 +646,8 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(CAD_WS_METHODS.readHistory, () => Effect.sync(() => versions.toReversed())),
     answerRpc(CAD_WS_METHODS.readDraftVersion, ({ revision }: CadReadDraftVersionInput) =>
-      Effect.sync(() => versions.find((version) => version.revision === revision)).pipe(
+      Effect.promise(() => versionAnswers).pipe(
+        Effect.map(() => versions.find((version) => version.revision === revision)),
         Effect.filterOrFail(
           (version) => version !== undefined,
           () => new CadRequestError({ reason: "unknown-version" }),
@@ -850,6 +852,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     placingEdits: () => placingEdits,
     /** Edits of the placed parts get their answers only once `until` is over. */
     /** The draft is on its way for so long, while the rest is there. */
+    /** Earlier versions of the draft are on their way for so long. */
+    holdVersions: (until: Promise<void>) => {
+      versionAnswers = until;
+    },
     /** Merges are on their way for so long. */
     holdMerges: (until: Promise<void>) => {
       mergeAnswers = until;

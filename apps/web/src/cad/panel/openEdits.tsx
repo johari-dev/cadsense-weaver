@@ -13,6 +13,10 @@ interface Edits {
   /** How many fields have text that is not saved. */
   typing: number;
   last: Promise<unknown>;
+  /** How many edits have begun and are not through. One can have something to read before it is saved. */
+  running: number;
+  /** How many were refused, such as an undo. */
+  refused: number;
   /** The revisions that the user's saves here made. */
   readonly saved: Set<number>;
 }
@@ -27,7 +31,13 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
   const editsHere = () => {
     const known = all.current.get(threadKey);
     if (known) return known;
-    const edits: Edits = { typing: 0, last: Promise.resolve(), saved: new Set() };
+    const edits: Edits = {
+      typing: 0,
+      last: Promise.resolve(),
+      running: 0,
+      refused: 0,
+      saved: new Set(),
+    };
     all.current.set(threadKey, edits);
     return edits;
   };
@@ -44,6 +54,20 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
       edits.last = saving;
       return saving;
     }) satisfies UpdateDraft,
+    /** For every edit, once it has begun. */
+    startEdit: (edit: Promise<string | null>) => {
+      const edits = editsHere();
+      edits.running += 1;
+      void edit
+        .then(
+          (problem) => problem !== null,
+          () => true,
+        )
+        .then((isRefused) => {
+          edits.running -= 1;
+          if (isRefused) edits.refused += 1;
+        });
+    },
     /** For a field while it has text that is not saved. Call what it returns once that is over. */
     startTyping: () => {
       const edits = editsHere();
@@ -58,6 +82,7 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
      */
     settle: async (shown: number, page: Document) => {
       const edits = editsHere();
+      const { refused } = edits;
       setStoppedIn(null);
       let hasGoneOn = false;
       const goOn = () => void (hasGoneOn = true);
@@ -72,14 +97,22 @@ export function useOpenEdits(threadKey: string, updateDraft: UpdateDraft) {
         saving = edits.last;
         let isDone = false;
         void saving.finally(() => (isDone = true));
-        while (!isDone && !hasGoneOn && !isLate()) await frame();
+        while ((!isDone || edits.running > 0) && !hasGoneOn && !isLate()) await frame();
         // The next click need not wait for it again. It sends what is on screen then.
         if (!isDone && isLate()) edits.last = saving = Promise.resolve();
         await frame();
       } while (saving !== edits.last && !hasGoneOn && !isLate());
       for (let nth = 0; edits.typing > 0 && nth < FRAMES_TO_CLOSE; nth += 1) await frame();
       for (const event of events) page.removeEventListener(event, goOn, true);
-      if (hasGoneOn || isLate() || saving !== edits.last || edits.typing > 0) {
+      if (
+        hasGoneOn ||
+        isLate() ||
+        saving !== edits.last ||
+        edits.running > 0 ||
+        edits.typing > 0 ||
+        // What it was to take out or put in is not what goes to Onshape then.
+        edits.refused !== refused
+      ) {
         setStoppedIn(threadKey);
         return null;
       }

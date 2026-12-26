@@ -117,6 +117,8 @@ export interface CadEditSlotProps {
   readonly onHoldModel: (isHeld: boolean) => void;
   /** A field has text that is not saved, until what this returns is called. */
   readonly onTyping: () => () => void;
+  /** An edit has begun. Answers with why it was not saved, null when it was. */
+  readonly onEditing?: (edit: Promise<string | null>) => void;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
   /** What this computer last made of the draft, whichever shape is on screen. */

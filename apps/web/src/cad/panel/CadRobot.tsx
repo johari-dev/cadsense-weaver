@@ -410,7 +410,7 @@ function OpenedRobot(props: {
       Boolean(batch.finishing) ||
       !(
         batch.state._tag === "merged" ||
-        (batch.state._tag === "merged-broken" && !hasBranches(batch))
+        (["merged-broken", "merged-unverified"].includes(batch.state._tag) && !hasBranches(batch))
       ) ||
       (copy?.onshape != null && isFromSameBase(batch, copy.onshape.source)));
   const canLoad =
