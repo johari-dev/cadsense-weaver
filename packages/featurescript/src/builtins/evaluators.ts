@@ -131,7 +131,8 @@ function axisOf(
   { model, oc }: Definition,
   entity: Entity,
 ): { origin: Vec3; direction: Vec3 } {
-  if (entity.frame) return { origin: [...entity.frame.origin], direction: [...entity.frame.zAxis] };
+  const frame = model.frameOf(entity);
+  if (frame) return { origin: [...frame.origin], direction: [...frame.zAxis] };
   if (entity.type === "EDGE") {
     const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
     const kind = curveKind(curve);
@@ -182,6 +183,7 @@ type DistanceItem = {
   readonly kind: "POINT" | "LINE" | "PLANE" | EntityType;
   readonly index: number;
   readonly shape?: Shape;
+  readonly entity?: Entity | undefined;
   readonly cut?: (corners: readonly Vec3[]) => Shape;
   readonly flat?: Flat;
   readonly reference?: Vec3;
@@ -262,7 +264,8 @@ function distanceSide(call: BuiltinCall, input: Definition, field: string): Dist
   if (isFlat(value)) return [flatItem(v as FsMap, 0)];
   if (!Array.isArray(v))
     return resolve(call, input.model, oc, value).map((entity, index) => ({
-      shape: entity.type === "EDGE" ? input.model.oriented(entity) : entity.shape,
+      shape: entity.shape,
+      entity,
       kind: entity.type,
       index,
     }));
@@ -313,6 +316,7 @@ function extendSide(
           return {
             kind: item.kind,
             index: item.index,
+            entity: item.entity,
             flat: { type: "line", origin, direction },
             reference: xyz(curve.Value((first + last) / 2)),
             cut: lineCut(oc, origin, direction),
@@ -541,10 +545,15 @@ function closestPair(
 function distanceParameter(
   call: BuiltinCall,
   input: Definition,
-  { shape, kind, flat, extends: extension }: DistanceItem,
+  { kind, flat, entity, ...item }: DistanceItem,
   point: Vec3,
 ): FsValue {
-  const { oc } = input;
+  const { oc, model } = input;
+  // Along an edge it counts from where the edge starts.
+  const isTurned = entity?.type === "EDGE" && model.oriented(entity) !== entity.shape;
+  const [shape, extension] = [item.shape, item.extends].map((one) =>
+    isTurned ? one?.Reversed() : one,
+  );
   if (extension) return extendedParameter(call, input, kind, extension, point);
   if (flat?.type === "line" && kind === "LINE")
     return length(call, dot(minus(point, flat.origin), flat.direction));
@@ -1013,8 +1022,13 @@ export const EVALUATOR_BUILTINS = {
     }
     if (kind === "Cylinder") {
       const cylinder = surface.Cylinder();
+      const position = cylinder.Position();
+      const axis = roundAxis(call, input.oc, input.model, face, xyz(position.Direction()));
       return stdTagged(call, "surfaceGeometry.fs", "Cylinder", [
-        ["coordSystem", frame(cylinder.Position())],
+        [
+          "coordSystem",
+          stdCoordSystem(call, xyz(position.Location()), xyz(position.XDirection()), axis),
+        ],
         ["radius", length(call, cylinder.Radius())],
       ]);
     }

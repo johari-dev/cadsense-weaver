@@ -216,11 +216,7 @@ function addWires(
   );
   model.geometry = state;
   // The kernel found these, so it had a say in how they run.
-  model.noteUnknownWays(
-    [...state.entities.values()]
-      .filter(({ type, body }) => type === "EDGE" && ids.includes(body))
-      .map((edge) => edge.id),
-  );
+  model.noteMadeOf(ids);
 }
 
 /** The faces a query names, with every face of the bodies it names. */
@@ -659,7 +655,7 @@ export const CURVE_BUILTINS = {
     if (edges.length === 0) return regenError(call, "SPLINE_THROUGH_EDGES_SELECT_EDGES");
     const chains = chainsOf(
       oc,
-      edges.map((e) => model.oriented(e)),
+      edges.map((e) => e.shape),
     );
     if (!chains || chains.length !== 1)
       return regenError(call, "SPLINE_THROUGH_EDGES_SELECTED_EDGES_DONT_FORM_CHAIN");
@@ -723,13 +719,15 @@ export const CURVE_BUILTINS = {
     if (corners.length === 1)
       pieces = [...pieces.slice(corners[0]), ...pieces.slice(0, corners[0])];
     const curve = pieces.length === 1 ? pieces[0]! : occtCurve(call, oc, joined(call, pieces));
-    model.geometry = addBodies(oc, model.geometry, [
+    const { state, ids } = addBodies(oc, model.geometry, [
       {
         shape: requireValid(call, oc, wireOf(oc, curve), "SPLINE_THROUGH_EDGES_CANNOT_FIT_SPLINE"),
         bodyType: "WIRE",
         createdBy: idOf(id),
       },
-    ]).state;
+    ]);
+    model.geometry = state;
+    model.noteMadeOf(ids, edges);
     return undefined;
   },
   /**

@@ -95,10 +95,11 @@ function inferred(
       const kind = curveKind(curve);
       if (kind !== "Circle" && kind !== "Ellipse") return failed();
       const position = kind === "Circle" ? curve.Circle().Position() : curve.Ellipse().Position();
+      const z = xyz(position.Direction());
       return {
         origin: xyz(position.Location()),
         x: xyz(position.XDirection()),
-        z: xyz(position.Direction()),
+        z: !model.knowsWay(entity) && model.isTurned(entity.id) ? scaled(z, -1) : z,
       };
     }
     if (entity.type === "FACE") {
@@ -125,14 +126,13 @@ function inferred(
       );
     // A cylinder's V parameter is the distance along its axis from the axis' location.
     const position = surface.Cylinder().Position();
-    const axis = xyz(position.Direction());
-    const bounds = oc.BRepTools.UVBounds(face);
+    const { VMin, VMax } = oc.BRepTools.UVBounds(face);
+    // Which end is the top goes by the axis.
+    const turned = model.isTurned(entity.id);
+    const axis = scaled(xyz(position.Direction()), turned ? -1 : 1);
+    const [bottom, top] = turned ? [-VMax, -VMin] : [VMin, VMax];
     const along =
-      type === "TOP_AXIS_POINT"
-        ? bounds.VMax
-        : type === "BOTTOM_AXIS_POINT"
-          ? bounds.VMin
-          : (bounds.VMin + bounds.VMax) / 2;
+      type === "TOP_AXIS_POINT" ? top : type === "BOTTOM_AXIS_POINT" ? bottom : (bottom + top) / 2;
     return {
       origin: plus(xyz(position.Location()), scaled(axis, along)),
       x: xyz(position.XDirection()),

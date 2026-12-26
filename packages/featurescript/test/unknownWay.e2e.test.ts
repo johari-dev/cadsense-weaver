@@ -104,6 +104,38 @@ const plane = (type: string, pick: string) =>
     amount("offset", "6 mm"),
     flag("oppositeDirection", false),
   ]);
+/** A square block that a quarter turn about the wedge's upright edge brings back to its place. */
+const square = [
+  sketch("Box_sketch", [
+    line("s", [-8, -8], [8, -8]),
+    line("e", [8, -8], [8, 8]),
+    line("n", [8, 8], [-8, 8]),
+    line("w", [-8, 8], [-8, -8]),
+  ]),
+  extrude("Box"),
+];
+const wall = `qGeometry(${made("Rod", "FACE")}, GeometryType.CYLINDER)`;
+const corner = (x: number, y: number) => at(made("Wedge", "VERTEX"), x, y, 6);
+const connector = (type: string, pick: string, ...more: FeatureJson["parameters"]) =>
+  feature("Mate", "mateConnector", [
+    choice("originType", "OriginCreationType", "ON_ENTITY"),
+    written("originQuery", pick),
+    choice("entityInferenceType", "EntityInferenceType", type),
+    flag("requireOwnerPart", false),
+    ...more,
+  ]);
+const mate = made("Mate", "BODY");
+const up = [flag("transform", true), amount("translationZ", "10 mm")];
+const text = (parameterId: string, value: string) => ({
+  btType: "BTMParameterString-149",
+  parameterId,
+  value,
+});
+const list = (parameterId: string, ...items: FeatureJson["parameters"][]) => ({
+  btType: "BTMParameterArray-2025",
+  parameterId,
+  items: items.map((parameters) => ({ parameters })),
+});
 const composite = feature("Copy", "compositeCurve", [written("edges", edge)]);
 const copy = made("Copy", "EDGE");
 
@@ -157,12 +189,113 @@ describe("a feature that goes by a part's edge", () => {
         { btType: "BTMParameterArray-2025", parameterId: "skippedInstances", items: [] },
       ]),
     ],
-    "a connector in its middle": [
-      feature("Mate", "mateConnector", [
-        choice("originType", "OriginCreationType", "ON_ENTITY"),
-        written("originQuery", edge),
-        choice("entityInferenceType", "EntityInferenceType", "MID_POINT"),
-        flag("requireOwnerPart", false),
+    "a pattern along a connector in its middle": [connector("MID_POINT", edge), row(mate)],
+    "a connector up from its middle": [connector("MID_POINT", edge, ...up)],
+    "a connector up from a rim": [...rod, connector("CENTER", rim, ...up)],
+    "a connector at a rod's top": [...rod, connector("TOP_AXIS_POINT", wall)],
+    "a pattern along a copy of a curve made of it": [
+      composite,
+      sketch("Along", [line("l", [0, 0], [20, 0])]),
+      feature("Second", "linearPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", made("Copy", "BODY")),
+        written("directionOne", 'sketchEntityQuery(makeId("Along"), EntityType.EDGE, "l")'),
+        amount("distance", "80 mm"),
+        amount("instanceCount", "2"),
+      ]),
+      row(made("Second", "EDGE")),
+    ],
+    "a corner that two edges only have in common one way": [
+      connector(
+        "POINT",
+        `qNthElement(qSubtraction(qUnion([${corner(60, 0)}, ${corner(0, 40)}]), qIntersection([qEdgeVertex(${edge}, true), qEdgeVertex(${at(made("Wedge", "EDGE"), 30, 0, 6)}, false)])), 0)`,
+      ),
+    ],
+    "a remembered corner": [
+      feature("Corner", "queryVariable", [
+        text("name", "corner"),
+        text("description", ""),
+        choice("selectionType", "SelectionType", "SELECTION"),
+        written("selectionQuery", `qEdgeVertex(${edge}, true)`),
+        flag("evaluateOnUse", false),
+        flag("showSelection", false),
+        flag("addAdditionalQueries", false),
+      ]),
+    ],
+    "a distance that differs by less than a ten-thousandth of a millimeter": [
+      sketch("Near", [point("r", 30.00004, 20)]),
+      feature("Distance", "assignVariable", [
+        choice("mode", "VariableMode", "MEASURED"),
+        choice("measurementMode", "VariableMeasurementMode", "DISTANCE"),
+        text("name", "d"),
+        written(
+          "entityCouple",
+          `qEdgeVertex(${edge}, true)`,
+          'sketchEntityQuery(makeId("Near"), EntityType.VERTEX, "r")',
+        ),
+      ]),
+    ],
+    "a quarter turn that only swaps a square's sides": [
+      ...square,
+      turned("Turn", "Box", at(made("Wedge", "EDGE"), 0, 0, 3), "90 deg"),
+    ],
+    "a scaled sweep from the middle of it": [
+      feature("Middle", "cPlane", [
+        choice("cplaneType", "CPlaneType", "OFFSET"),
+        written("entities", TOP),
+        amount("offset", "3 mm"),
+        flag("oppositeDirection", false),
+      ]),
+      {
+        ...sketch("Profile", [circle("c", [0, 0], 1)]),
+        parameters: [written("sketchPlane", made("Middle", "FACE"))],
+      },
+      feature("Sweep", "sweep", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        written("profiles", 'qSketchRegion(makeId("Profile"))'),
+        written("path", at(made("Wedge", "EDGE"), 0, 0, 3)),
+        flag("extendToFullPath", true),
+        flag("hasScale", true),
+        amount("scaleFactor", "2"),
+      ]),
+    ],
+    "a lifted end of an arc": [
+      sketch("Arc_sketch", [
+        {
+          ...circle("bow", [0, 100], 10),
+          btType: "BTMSketchCurveSegment-155",
+          startParam: 0,
+          endParam: Math.PI,
+        },
+        line("chord", [-10, 100], [10, 100]),
+      ]),
+      extrude("Arc"),
+      feature("Edit", "editCurve", [
+        written("wire", at(made("Arc", "EDGE"), 0, 110, 6)),
+        flag("editControlPoints", true),
+        choice("editPointMode", "EditPointMode", "XYZ"),
+        list("selectedIndices", [amount("indexValue", "0")]),
+        list("controlPointEdits", [
+          amount("index", "0"),
+          written("reference"),
+          amount("x", "0 mm"),
+          amount("y", "0 mm"),
+          amount("z", "10 mm"),
+          amount("weight", "1"),
+        ]),
+      ]),
+    ],
+    "a helix around a rod": [
+      ...rod,
+      feature("Helix", "helix", [
+        choice("axisType", "AxisType", "SURFACE"),
+        written("entities", wall),
+        choice("pathType", "PathType", "TURNS"),
+        amount("startAngle", "0 deg"),
+        amount("revolutions", "1.25"),
+        choice("handedness", "Direction", "CW"),
+        flag("oppositeDirection", false),
       ]),
     ],
     "a pattern along a curve made of it": [composite, row(copy)],
@@ -198,7 +331,16 @@ describe("a feature that goes by a part's edge", () => {
   });
 
   it("builds what is the same either way", () => {
-    for (const same of [[pointAt("0.5")], [composite], [turned("Turn", "Wedge", edge, "180 deg")]])
+    for (const same of [
+      [pointAt("0.5")],
+      [composite],
+      [turned("Turn", "Wedge", edge, "180 deg")],
+      // Where it points is only the way it's drawn, until something goes by it.
+      [connector("MID_POINT", edge)],
+      [...rod, connector("CENTER", rim)],
+      // And half a turn about it is the same either way.
+      [connector("MID_POINT", edge), turned("Turn", "Wedge", mate, "180 deg")],
+    ])
       expect(rebuild([...wedge, ...same]).why).toBe("");
     // Half a turn about the edge puts the far corner as far on the other side of it.
     const { run } = rebuild([...wedge, turned("Turn", "Wedge", edge, "180 deg")]);

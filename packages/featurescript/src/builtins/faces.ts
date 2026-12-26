@@ -471,7 +471,7 @@ export const FACE_BUILTINS = {
         oc,
         compoundOf(
           oc,
-          edges.map((edge) => model.oriented(edge)),
+          edges.map((edge) => edge.shape),
         ),
       ),
       "EDGE",
@@ -484,11 +484,13 @@ export const FACE_BUILTINS = {
       for (const edge of chain) wire.Add(oc.TopoDS.Edge(edge));
       return wire.IsDone() ? wire.Wire() : regenError(call, "EXTRACT_WIRES_NON_MANIFOLD");
     });
-    model.geometry = addBodies(
+    const { state, ids } = addBodies(
       oc,
       model.geometry,
       wires.map((shape) => ({ shape, bodyType: "WIRE" as const, createdBy: idOf(id) })),
-    ).state;
+    );
+    model.geometry = state;
+    model.noteMadeOf(ids, edges);
     return undefined;
   },
 

@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import { featureDisplay } from "./builtins/display.ts";
 import { createBuiltins } from "./builtins/index.ts";
-import type { Entity, GeometryState } from "./geometry/Model.ts";
+import { updateEntities, type Entity, type GeometryState } from "./geometry/Model.ts";
 import { loadOcct, wasmMemoryBytes, type Oc } from "./geometry/occt.ts";
 import { addConnectors } from "./geometry/Connectors.ts";
 import { importStep } from "./geometry/Step.ts";
@@ -375,29 +375,44 @@ export class FeatureScriptRuntime {
       this.interpreter.console.length,
       this.interpreter.notices.length,
     ];
+    const stop = (): never => {
+      throw new FsFault(
+        "unsupported-builtin",
+        "Which way Onshape takes an edge or axis this feature goes by isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.",
+        [],
+      );
+    };
     const outcome = (one: ModelContext) => untag(one.status(id).getField("statusType"));
-    for (const turned of turnings([...model.waysAsked])) {
+    /** What it comes to with some of them turned round; null when that's something else. */
+    const comesTo = (turned: ReadonlySet<string>) => {
       const again = forked(start);
       const other = modelOf(again);
       other.turned = turned;
-      let same: ReturnType<typeof sameResult> = null;
       try {
         run(again);
-        if (outcome(other) === outcome(model))
-          same = sameResult(model.oc!, modelOf(start), model, other);
+        return outcome(other) === outcome(model)
+          ? sameResult(model.oc!, modelOf(start), model, other)
+          : null;
       } catch (error) {
         if (!(error instanceof FsFault || error instanceof FsThrow)) throw error;
+        return null;
+      } finally {
+        this.interpreter.console.length = consoleEnd;
+        this.interpreter.notices.length = noticesEnd;
       }
-      this.interpreter.console.length = consoleEnd;
-      this.interpreter.notices.length = noticesEnd;
-      if (!same)
-        throw new FsFault(
-          "unsupported-builtin",
-          "Which way Onshape takes an edge or axis this feature goes by isn't known here, and each way gives another result. So its shape can't be shown here; Onshape will build it.",
-          [],
-        );
+    };
+    const turned = turnings(model.waysAsked);
+    for (const some of turned ?? []) {
+      const same = comesTo(some);
+      // A connector may have two ways to point, but no more.
+      if (!same || (same.frames.size && turned!.length > 1)) return stop();
       model.noteUnknownWays(same.turned);
+      model.geometry = updateEntities(model.geometry, [...same.frames.keys()], (entity) => ({
+        ...entity,
+        frame: { ...entity.frame!, other: same.frames.get(entity.id)! },
+      }));
     }
+    if (!turned) stop();
   }
 
   /**

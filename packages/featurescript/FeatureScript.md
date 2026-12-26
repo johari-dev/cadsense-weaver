@@ -83,7 +83,9 @@ off in area: it fits those through a few exact points, and recorded chamfers str
 Which way an edge of a part runs is up to Onshape's kernel, and so is a round axis no recorded rule
 covers (`axisSense.ts`). Code that reads one asks `ModelContext.oriented` or `isTurned`. A feature that
 asked runs again with those turned round (`Runtime.checkWays`), and stops if it comes out differently
-(`runtime/ways.ts`). A curve made of such an edge comes out the same, but its way stays unknown.
+(`runtime/ways.ts`). A curve made of such an
+edge comes out the same, but its way stays unknown, and so does where a mate connector on one points
+(`frameOf`).
 
 ## Layout
 

@@ -69,7 +69,7 @@ const queryEnv = (call: BuiltinCall, model: ModelContext, oc: Oc): QueryEnv => (
   unsupported: call.unsupported,
   locate: (id) => model.locate(id),
   named: (id) => model.named(id),
-  oriented: (edge) => model.oriented(edge),
+  oriented: (edge, inPick) => model.oriented(edge, inPick),
   picked: (pick, found, key = pick) => {
     if (!model.picked(key, found))
       // The message goes with its feature, so it leaves the feature's id out.

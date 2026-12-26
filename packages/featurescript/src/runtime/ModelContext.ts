@@ -1,4 +1,4 @@
-import { emptyGeometry, type Entity, type GeometryState } from "../geometry/Model.ts";
+import { emptyGeometry, type Entity, type Frame, type GeometryState } from "../geometry/Model.ts";
 import type { Oc, Shape, ShapeSet } from "../geometry/occt.ts";
 import type { SketchPlane } from "../geometry/Sketch.ts";
 import type { NamedOperations } from "../geometry/Query.ts";
@@ -187,9 +187,10 @@ export class ModelContext {
   /**
    * What the running feature asked the way of, though Onshape's isn't known: edges of parts,
    * surfaces and sketch regions, and round axes. {@link turned} are the ones taken the other way
-   * round this time, to see if the feature comes out the same (see `checkWays`).
+   * round this time, to see if the feature comes out the same (see `checkWays`). True for what a pick
+   * asked.
    */
-  readonly waysAsked = new Set<string>();
+  readonly waysAsked = new Map<string, boolean>();
   turned: ReadonlySet<string> = new Set();
   /** Id of the most recently started top-level feature. */
   lastActiveId: FsValue = [];
@@ -337,9 +338,12 @@ export class ModelContext {
     }
     return false;
   }
-  /** Whether to take something the other way round, whose way Onshape's kernel decides. */
-  isTurned(id: string): boolean {
-    if (this.exact) this.waysAsked.add(id);
+  /**
+   * Whether to take something the other way round, whose way Onshape's kernel decides. `inPick` says a
+   * feature's pick asks, where a query can make anything hang on several at once.
+   */
+  isTurned(id: string, inPick = false): boolean {
+    if (this.exact) this.waysAsked.set(id, inPick || this.waysAsked.get(id) === true);
     return this.turned.has(id);
   }
   /**
@@ -347,19 +351,39 @@ export class ModelContext {
    * was made, but for an arc drawn clockwise; any other goes the way its kernel has it, and
    * OpenCascade's isn't Onshape's.
    */
-  oriented(edge: Entity): Shape {
-    return !this.knowsWay(edge) && this.isTurned(edge.id) ? edge.shape.Reversed() : edge.shape;
+  oriented(edge: Entity, inPick = false): Shape {
+    return !this.knowsWay(edge) && this.isTurned(edge.id, inPick)
+      ? edge.shape.Reversed()
+      : edge.shape;
   }
   knowsWay({ id, bodyType, sketch }: Entity): boolean {
-    return bodyType === "WIRE" && !sketch?.clockwise && !this.state.unknownWays.has(id);
+    if (bodyType !== "WIRE" || sketch?.clockwise) return false;
+    // A copy runs like what it's a copy of.
+    const from = new Set([id]);
+    for (const one of from)
+      for (const source of this.geometry.lineage.get(one) ?? []) from.add(source);
+    return ![...from].some((one) => this.state.unknownWays.has(one));
   }
-  /** Notes curves this feature made that run either way, going by the edges it took. */
+  /** A mate connector's axes: with their other way, if it's on an edge that could run either way. */
+  frameOf({ body, frame }: Entity): Frame | undefined {
+    return frame?.other && this.isTurned(body) ? { ...frame, ...frame.other } : frame;
+  }
+  /** Notes curves that run either way, going by the edges they were made of. */
   noteUnknownWays(ids: readonly string[]) {
     if (ids.length)
       this.state = {
         ...this.state,
         unknownWays: new Set([...this.state.unknownWays, ...ids]),
       };
+  }
+  /** The same for all curves of the new `bodies`, unless every edge they come `from` is known. */
+  noteMadeOf(bodies: readonly string[], from: readonly Entity[] = []) {
+    if (from.length && from.every((edge) => this.knowsWay(edge))) return;
+    this.noteUnknownWays(
+      [...this.geometry.entities.values()]
+        .filter(({ type, body }) => type === "EDGE" && bodies.includes(body))
+        .map(({ id }) => id),
+    );
   }
   /** Leaves the instance `id` and any inside it. */
   leavePatternInstance(id: readonly string[]) {
@@ -550,6 +574,11 @@ export class ModelContext {
         ]),
       ),
     };
+  }
+
+  /** Name to `{ value, description }`, of query variables. */
+  queryVariables(): FsMap {
+    return this.state.queryVariables;
   }
 
   /** Name to value. */

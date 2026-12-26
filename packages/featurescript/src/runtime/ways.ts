@@ -1,5 +1,5 @@
 import { EdgeWalk, isReversed } from "../builtins/edges.ts";
-import { flatNormal, type Entity } from "../geometry/Model.ts";
+import { flatNormal, type Entity, type Frame } from "../geometry/Model.ts";
 import { surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import type { ModelContext } from "./ModelContext.ts";
@@ -11,24 +11,42 @@ import { equals, FsMap, untag, type FsValue } from "./Value.ts";
  */
 
 /**
- * The sets of `ids` to turn round: all of them, and enough others that any two are taken opposite ways
- * once, so what hangs on one against another shows as well.
+ * The sets of what was `asked` to turn round. Std's own code reads each edge for itself, so up to eight
+ * are tried so that whatever hangs on any three of them shows, and more so that whatever hangs on two
+ * does. A pick is a query, which can make anything hang on all it asks: those go through every
+ * combination. Null when that's too many.
  */
-export function turnings(ids: readonly string[]): ReadonlySet<string>[] {
-  const bits = Math.ceil(Math.log2(ids.length));
-  return [
-    new Set(ids),
-    ...Array.from({ length: bits }, (_, bit) => new Set(ids.filter((_id, i) => (i >> bit) & 1))),
-  ];
+export function turnings(asked: ReadonlyMap<string, boolean>): ReadonlySet<string>[] | null {
+  const ids = [...asked.keys()];
+  const picked = ids.filter((id) => asked.get(id));
+  const read = ids.filter((id) => !asked.get(id));
+  if (picked.length > 4) return null;
+  const sets = combinations(picked).flatMap((some) =>
+    samples(read).map((others) => new Set([...others, ...some])),
+  );
+  return sets.length > 64 ? null : sets.filter(({ size }) => size > 0);
+}
+/** Every set of `ids`, the whole first. */
+const combinations = (ids: readonly string[]): string[][] =>
+  Array.from({ length: 2 ** ids.length }, (_, set) => ids.filter((_id, i) => !((set >> i) & 1)));
+function samples(ids: readonly string[]): string[][] {
+  if (ids.length <= 4) return combinations(ids);
+  const halves =
+    ids.length <= 8
+      ? ids.map((id) => ids.filter((other) => other === id))
+      : Array.from({ length: Math.ceil(Math.log2(ids.length)) }, (_, bit) =>
+          ids.filter((_id, i) => (i >> bit) & 1),
+        );
+  return [[...ids], [], ...halves, ...halves.map((half) => ids.filter((id) => !half.includes(id)))];
 }
 
-/** How near two results are to be the same: lengths in meters, and the roots of areas and volumes. */
+/** How near two shapes are to be the same: lengths in meters, and the roots of areas and volumes. */
 const SAME = 1e-7;
-/** Whether two values are the same, but for rounding in their numbers. */
+/** Whether two values are the same, but for the last digits. What reads one could make much of less. */
 function sameValue(one: FsValue, other: FsValue): boolean {
   const [a, b] = [untag(one), untag(other)];
   if (typeof a === "number" && typeof b === "number")
-    return a === b || Math.abs(a - b) <= SAME * Math.max(1, Math.abs(a));
+    return a === b || Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a));
   if (Array.isArray(a) && Array.isArray(b))
     return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
   if (a instanceof FsMap && b instanceof FsMap) {
@@ -52,12 +70,8 @@ const AXES: readonly Vec3[] = [
 ];
 /** What an entity is, by numbers that don't mind how OpenCascade built it, and which way it faces. */
 function measured(oc: Oc, entity: Entity): readonly number[] {
-  const { type, shape, frame, bodyType } = entity;
-  if (type === "VERTEX")
-    return [
-      ...xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape))),
-      ...(frame ? [...frame.xAxis, ...frame.zAxis] : []),
-    ];
+  const { type, shape, bodyType } = entity;
+  if (type === "VERTEX") return [...xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape)))];
   const props = new oc.GProp_GProps();
   const root = type === "EDGE" ? 1 : type === "FACE" || bodyType === "SHEET" ? 1 / 2 : 1 / 3;
   if (type === "EDGE" || bodyType === "WIRE")
@@ -88,48 +102,82 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
   return [...numbers, Math.cbrt(signed.Mass())];
 }
 
+/** What a second run of a feature had the other way round, though it came out the same. */
+interface Same {
+  /** Curves by themselves that ran the other way. */
+  readonly turned: readonly string[];
+  /** Mate connectors, body and point, that pointed another way, and how. */
+  readonly frames: ReadonlyMap<string, Pick<Frame, "xAxis" | "zAxis">>;
+}
+
 /**
- * Whether two runs of a feature from `before` came out the same: what it made or changed, by which
- * operation, and the variables it set. If so, the curves in `one` that run the other way in `other`.
+ * Whether two runs of a feature from `before` came out the same, null if not: the shapes and names of
+ * what it made or changed, what each came from, and the variables it set.
  */
 export function sameResult(
   oc: Oc,
   before: ModelContext,
   one: ModelContext,
   other: ModelContext,
-): { readonly turned: readonly string[] } | null {
+): Same | null {
+  if (!sameValue(one.variables(), other.variables())) return null;
+  if (!sameValue(one.queryVariables(), other.queryVariables())) return null;
+  const known = before.geometry.entities;
+  /** What a later pick could tell it by: a thing that was there by its id, a new one by its makers. */
+  const nameOf = (model: ModelContext, { id, type, bodyType, construction, ...entity }: Entity) =>
+    JSON.stringify([
+      known.has(id) ? id : null,
+      [type, bodyType, construction, entity.createdBy, entity.alsoCreatedBy, entity.cap],
+      model.geometry.origins.get(id) ?? null,
+    ]);
   const changes = (model: ModelContext) => {
-    const groups = new Map<string, { entity: Entity; numbers: readonly number[] }[]>();
+    const named = new Map<string, { entity: Entity; numbers: readonly number[] }[]>();
     for (const [id, entity] of model.geometry.entities) {
-      if (before.geometry.entities.get(id) === entity) continue;
-      const key = [entity.type, entity.bodyType, entity.construction, ...entity.createdBy].join();
-      groups.set(key, [...(groups.get(key) ?? []), { entity, numbers: measured(oc, entity) }]);
+      if (known.get(id) === entity) continue;
+      const name = nameOf(model, entity);
+      named.set(name, [...(named.get(name) ?? []), { entity, numbers: measured(oc, entity) }]);
     }
-    const gone = [...before.geometry.entities.keys()].filter(
-      (id) => !model.geometry.entities.has(id),
-    );
-    return { groups, gone };
+    const gone = [...known.keys()].filter((id) => !model.geometry.entities.has(id));
+    return { named, gone: gone.join() };
   };
   const [a, b] = [changes(one), changes(other)];
-  if (a.gone.join() !== b.gone.join() || a.groups.size !== b.groups.size) return null;
-  if (!sameValue(one.variables(), other.variables())) return null;
+  if (a.gone !== b.gone || a.named.size !== b.named.size) return null;
   const turned: string[] = [];
-  for (const [key, mine] of a.groups) {
-    const theirs = [...(b.groups.get(key) ?? [])];
+  const frames = new Map<string, Pick<Frame, "xAxis" | "zAxis">>();
+  for (const [name, mine] of a.named) {
+    const theirs = [...(b.named.get(name) ?? [])];
     if (theirs.length !== mine.length) return null;
     for (const { entity, numbers } of mine) {
       const at = theirs.findIndex(({ numbers: found }) =>
         numbers.every((n, i) => Math.abs(n - found[i]!) < SAME),
       );
-      if (at < 0) return null;
-      const [match] = theirs.splice(at, 1);
+      const [match] = at < 0 ? [] : theirs.splice(at, 1);
+      if (!match || !sameNotes(entity, match.entity)) return null;
+      const [mineAt, theirsAt] = [entity.frame, match.entity.frame];
+      if (mineAt && theirsAt) {
+        const isMoved = (axis: "xAxis" | "zAxis") =>
+          mineAt[axis].some((c, i) => Math.abs(c - theirsAt[axis][i]!) > SAME);
+        if (mineAt.origin.some((c, i) => Math.abs(c - theirsAt.origin[i]!) > SAME)) return null;
+        if (isMoved("xAxis") || isMoved("zAxis"))
+          frames.set(entity.id, { xAxis: theirsAt.xAxis, zAxis: theirsAt.zAxis });
+      }
       if (entity.type !== "EDGE" || entity.bodyType !== "WIRE") continue;
-      const [p, q] = [entity, match!.entity].map(({ shape }) => {
+      const [p, q] = [entity, match.entity].map(({ shape }) => {
         const walk = new EdgeWalk(oc, shape, isReversed(shape));
         return walk.at(walk.parameter(1 / 4, false)).point;
       });
       if (p!.some((c, i) => Math.abs(c - q![i]!) > SAME)) turned.push(entity.id);
     }
   }
-  return { turned };
+  return { turned, frames };
 }
+
+/** Whether two entities have the same attributes, and the same properties like a name or color. */
+const sameNotes = (one: Entity, other: Entity) =>
+  one.attributes.length === other.attributes.length &&
+  one.attributes.every(
+    ({ name, value }, i) =>
+      name === other.attributes[i]!.name && sameValue(value, other.attributes[i]!.value),
+  ) &&
+  one.properties.size === other.properties.size &&
+  [...one.properties].every(([key, value]) => sameValue(value, other.properties.get(key)));

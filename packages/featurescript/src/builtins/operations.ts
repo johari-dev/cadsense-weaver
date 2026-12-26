@@ -126,10 +126,14 @@ export function movedFrame(oc: Oc, trsf: InstanceType<Oc["gp_Trsf"]>, frame: Fra
     const moved = new oc.gp_Dir(...direction).Transformed(trsf);
     return [moved.X(), moved.Y(), moved.Z()] as const;
   };
+  const axes = ({ xAxis, zAxis }: Pick<Frame, "xAxis" | "zAxis">) => ({
+    xAxis: axis(xAxis),
+    zAxis: axis(zAxis),
+  });
   return {
     origin: [origin.X(), origin.Y(), origin.Z()],
-    xAxis: axis(frame.xAxis),
-    zAxis: axis(frame.zAxis),
+    ...axes(frame),
+    ...(frame.other ? { other: axes(frame.other) } : {}),
   };
 }
 
@@ -1864,7 +1868,11 @@ export const OPERATION_BUILTINS = {
         "opSweep along a path with a sharp corner (where its curve comes to rest and turns) is not supported locally yet.",
       );
     const [startGap, endGap] = [gap(along.FirstParameter()), gap(along.LastParameter())];
-    const spine = endGap < startGap - 1e-9 ? oc.TopoDS.Wire(chained.Reversed()) : chained;
+    // As far from both ends, it goes the path's own way, which only a drawn one is known to have.
+    const [firstEdge] = path as [Entity];
+    const isTie = Math.abs(endGap - startGap) <= 1e-9 && !model.knowsWay(firstEdge);
+    const backward = isTie ? model.isTurned(firstEdge.id) : endGap < startGap - 1e-9;
+    const spine = backward ? oc.TopoDS.Wire(chained.Reversed()) : chained;
     // Sweeping only one way from a profile partway along the path needs the path cut there.
     if (
       untag(definition.getField("extendToFullPath")) === false &&

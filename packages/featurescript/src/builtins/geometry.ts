@@ -575,8 +575,8 @@ export const GEOMETRY_BUILTINS = {
       plane: true,
     });
     // A mate connector's body and vertex carry its coordinate system; std's `plane(cSys)`.
-    if (entity?.frame)
-      return stdPlane(call, entity.frame.origin, entity.frame.zAxis, entity.frame.xAxis);
+    const frame = entity && model.frameOf(entity);
+    if (frame) return stdPlane(call, frame.origin, frame.zAxis, frame.xAxis);
     if (entity?.type !== "FACE")
       return call.fail("CANNOT_RESOLVE_PLANE: no planar face or mate connector to evaluate.");
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(entity.shape), true);
