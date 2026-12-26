@@ -553,6 +553,18 @@ chapter("A part before the first message", async () => {
     await row().waitFor({ state: "detached" });
     return [check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1)];
   });
+  await step("Another CAD opens in a new thread, and this one keeps its part", async (page) => {
+    await button("Open another CAD in a new thread").click();
+    const link = panel().getByLabel("Onshape link");
+    await until("the cursor in the link field", () =>
+      link.evaluate((field) => field === document.activeElement),
+    );
+    const isNew = await isDraft(page);
+    await page.goBack();
+    await button("14 features").waitFor();
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+    return [check("The field was in a new thread", isNew, true)];
+  });
 });
 
 chapter("Two threads", async () => {

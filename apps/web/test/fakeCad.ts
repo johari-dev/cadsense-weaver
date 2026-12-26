@@ -53,6 +53,7 @@ import {
   OnshapeVersionId,
   OnshapeWorkspaceId,
   type CadRequestState,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -240,6 +241,10 @@ export const milestoneOf = (
 });
 
 export interface CadWorld {
+  /** The only thread that has the part and the robot. Null when every one has them. */
+  readonly onlyIn: ThreadId | null;
+  /** Nobody hears of parts and robots, as on a slow connection. */
+  readonly isSilent: boolean;
   readonly session: OnshapeSession;
   readonly draft: CadDraft | null;
   /** When an agent last changed the draft. */
@@ -309,6 +314,8 @@ type OnshapeWork =
   | { readonly method: "checkMerge"; readonly input: CadBatchInput }
   | { readonly method: "discard"; readonly input: CadDiscardInput };
 
+const isIn = (threadId: ThreadId, { onlyIn }: CadWorld) => onlyIn === null || onlyIn === threadId;
+
 const statusOf = ({
   draft,
   draftEditedAt,
@@ -337,6 +344,8 @@ const statusOf = ({
 });
 
 const EMPTY: CadWorld = {
+  onlyIn: null,
+  isSilent: false,
   session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
   draft: null,
   draftEditedAt: null,
@@ -372,7 +381,11 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
-    SubscriptionRef.changes(world).pipe(Stream.map(select), Stream.changes);
+    SubscriptionRef.changes(world).pipe(
+      Stream.filter(({ isSilent }) => !isSilent),
+      Stream.map(select),
+      Stream.changes,
+    );
   const work = <A>(call: OnshapeWork, answer: Effect.Effect<A>) =>
     Effect.suspend((): Effect.Effect<A, CadError | CadLocalError> => {
       calls.push(call);
@@ -445,9 +458,11 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   const milestonesLeft: string[] = [];
   const answers = [
     answerRpc(CAD_WS_METHODS.subscribeSession, () => pick(({ session }) => session)),
-    answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
-    answerRpc(CAD_WS_METHODS.subscribeAssembly, () =>
-      pick(({ assembly }) => assembly?.status ?? null),
+    answerRpc(CAD_WS_METHODS.subscribeLocalCopy, ({ threadId }: CadThreadInput) =>
+      pick((state) => (isIn(threadId, state) ? statusOf(state) : { copy: null, syncing: false })),
+    ),
+    answerRpc(CAD_WS_METHODS.subscribeAssembly, ({ threadId }: CadThreadInput) =>
+      pick((state) => (isIn(threadId, state) ? (state.assembly?.status ?? null) : null)),
     ),
     answerRpc(CAD_WS_METHODS.readAssembly, () =>
       // Late, as long as the list a test gives is older than the status.

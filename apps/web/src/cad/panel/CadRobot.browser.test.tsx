@@ -930,7 +930,8 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   const back = button("Back to Practice robot");
   const changes = button("3 changes");
   const send = button("Send to Onshape");
-  for (const control of [back, changes, send]) {
+  const another = button("Open another CAD in a new thread");
+  for (const control of [back, another, changes, send]) {
     await expect.element(control).toBeInViewport({ ratio: 1 });
     await vi.waitFor(() =>
       expect(control.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44),
@@ -939,6 +940,8 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   await expect
     .element(page.getByRole("img", { name: "3 pieces in it" }))
     .toBeInViewport({ ratio: 1 });
+  const topOf = (control: typeof send) => control.element().getBoundingClientRect().top;
+  expect(topOf(another)).toBe(topOf(send));
   await shot("robot-part-touch");
   await changes.click();
   await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
@@ -2114,12 +2117,16 @@ it("keeps the send and the parts list usable in a narrow touch panel", async ({
     badge(2),
     button("Show the robot"),
     send,
+    button("Open another CAD in a new thread"),
   ]) {
     await expect.element(control).toBeInViewport({ ratio: 1 });
     await vi.waitFor(() =>
       expect(control.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44),
     );
   }
+  // Beside the way back, however much is there.
+  const topOf = (control: typeof send) => control.element().getBoundingClientRect().top;
+  expect(topOf(send)).toBe(topOf(button("Back to Gearbox plate")));
   await panel.screenshot({ path: "__screenshots__/cad-panel/robot-bar-touch.png" });
   await expect.element(send).toHaveAccessibleDescription(/3 changes, 2 new parts/);
   await parts.click();
