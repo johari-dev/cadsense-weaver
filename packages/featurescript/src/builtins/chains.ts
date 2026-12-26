@@ -15,7 +15,7 @@ export interface Segment {
   readonly arc: { readonly center: Vec2; readonly turn: 1 | -1 } | null;
 }
 /** Ends nearer than this meet, in meters; nearer than {@link APART} it isn't known if they do. */
-export const MEET = 1e-8;
+const MEET = 1e-8;
 export const APART = 1e-6;
 /** The sine of the angle between two ways that are the same. */
 export const SAME_WAY = 1e-7;
@@ -25,7 +25,7 @@ export const plus = (a: Vec2, b: Vec2, by = 1): Vec2 => [a[0] + by * b[0], a[1] 
 export const size = (a: Vec2) => Math.hypot(a[0], a[1]);
 export const cross = (a: Vec2, b: Vec2) => a[0] * b[1] - a[1] * b[0];
 export const dot = (a: Vec2, b: Vec2) => a[0] * b[0] + a[1] * b[1];
-export const unit = (a: Vec2): Vec2 => [a[0] / size(a), a[1] / size(a)];
+const unit = (a: Vec2): Vec2 => [a[0] / size(a), a[1] / size(a)];
 export const rightOf = (way: Vec2): Vec2 => [way[1], -way[0]];
 
 export const turned = ({ from, to, arc }: Segment): Segment => ({
@@ -40,7 +40,7 @@ export const wayAt = ({ from, to, arc }: Segment, end: "from" | "to"): Vec2 => {
   return [-out[1] * arc.turn, out[0] * arc.turn];
 };
 /** How far an arc turns, in radians. */
-export const angleOf = ({ from, to, arc }: Segment) => {
+const angleOf = ({ from, to, arc }: Segment) => {
   if (!arc) return 0;
   const [a, b] = [minus(from, arc.center), minus(to, arc.center)];
   const angle = Math.atan2(cross(a, b) * arc.turn, dot(a, b));
