@@ -782,7 +782,10 @@ it.each([
 );
 
 // Whether anybody sees it. For a screen reader it is there in any case.
-const isSeen = (locator: typeof label) => locator.element().getBoundingClientRect().width > 1;
+const isSeen = (locator: typeof label) => {
+  const { x, y, width, height } = locator.element().getBoundingClientRect();
+  return locator.element().contains(document.elementFromPoint(x + width / 2, y + height / 2));
+};
 it("S1 to S4 names the shape above the model only where the row does not, and warns in any case", async () => {
   await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
   await expect.poll(app.model, SLOW).toBe("local");
@@ -799,6 +802,30 @@ it("S1 to S4 names the shape above the model only where the row does not, and wa
   const warning = page.getByText("Without your latest changes");
   await expect.element(warning).toBeVisible();
   expect(isSeen(warning)).toBe(true);
+  expect(isSeen(source)).toBe(false);
+});
+
+it("S11 keeps the model where it is when the shape's name has a line of its own", async () => {
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  await using app = await openPanel(
+    { draft: { ...later, revision: 32 }, ...rebuilt(rebuiltHere(32)) },
+    { width: 380 },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const source = page.getByRole("img", { name: "Local only. Not checked by Onshape" });
+  await vi.waitFor(() => expect(isSeen(source)).toBe(true));
+  const top = () =>
+    app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().top;
+  const before = top();
+  await button("Hide shapes").click();
+  await expect.element(button("Show shapes")).toBeVisible();
+  expect(top()).toBe(before);
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/said-once-touch.png" });
 });
 
 const middle = (element: Element) => {

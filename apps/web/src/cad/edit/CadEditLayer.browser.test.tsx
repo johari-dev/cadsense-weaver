@@ -378,6 +378,7 @@ function Panel(props: {
   const state = useSyncExternalStore(server.subscribe, () => server.state);
   const [chat, setChat] = useState("");
   const [isNow, setNow] = useState(false);
+  const [wordsPlace, setWordsPlace] = useState<HTMLElement | null>(null);
   const section = useRef<HTMLElement>(null);
   const { keys, noteFocus, notePress } = usePanelKeysIn(section);
   return (
@@ -393,6 +394,10 @@ function Panel(props: {
           <button type="button" className="absolute inset-0">
             Model
           </button>
+          <div
+            ref={setWordsPlace}
+            className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-20"
+          />
           <ComposerHandleContext
             value={composer === undefined ? null : { current: composer as ChatComposerHandle }}
           >
@@ -407,7 +412,6 @@ function Panel(props: {
               shows={isNow && props.now ? props.now : (props.shows ?? "synced")}
               onHoldModel={props.onHoldModel ?? (() => {})}
               onTyping={() => () => {}}
-              notes={null}
               onStopMeasuring={() => {}}
               readOnly={props.readOnly ?? false}
               readVersion={server.readVersion}
@@ -417,6 +421,8 @@ function Panel(props: {
               newestRevision={props.newestRevision ?? state.draft.revision}
               onShowNow={props.now === undefined || isNow ? null : () => setNow(true)}
               toolbar
+              isBlank={false}
+              wordsPlace={wordsPlace}
               updateDraft={server.updateDraft}
               viewer={isNow && props.isLoaded === false ? null : viewer}
               viewTools={null}
@@ -2414,6 +2420,23 @@ const rebuiltHere = (server: StandInServer): CadLocalResult => ({
   stop: { featureId: null, reason: "not-supported", message: "Not supported." },
   leftOut: [],
   modelId: "rebuilt-here",
+});
+
+it("S9 S13 says why a tool is gray, also while there is no shape at all", async () => {
+  await using panel = await openWithChat();
+  const { screen, server } = panel;
+  const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent;
+  const hole = screen.getByRole("button", { name: "Add hole" });
+  const fillet = screen.getByRole("button", { name: "Add fillet" });
+  await screen.rerender(panel.panel({ shows: rebuiltHere(server) }));
+  await fillet.hover({ force: true });
+  await expect.poll(tooltip).toMatch(/^Add fillet.*Choose Main in the row of shapes/);
+  await screen.rerender(<Panel server={server} viewer={null} />);
+  await hole.hover({ force: true });
+  await expect.poll(tooltip).toMatch(/^Add hole.*There is no shape to use this on yet/);
+  await hole.click({ force: true });
+  await expect.element(hole).toHaveAttribute("aria-pressed", "false");
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(/no shape to use this on/);
 });
 
 it("edits sizes on this computer's shape, and lets none of its ids out", async () => {

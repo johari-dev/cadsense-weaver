@@ -622,10 +622,16 @@ it.each([
   },
 );
 
-it.each([380, 580, 760])(
-  "keeps the batch card and the feature list usable, %i px",
-  async (width) => {
+it.each([
+  [380, 700],
+  [580, 700],
+  [760, 700],
+  [760, 480],
+])(
+  "T11 T12 keeps the batch card and the feature list usable, %i by %i px",
+  async (width, height) => {
     await using app = await openBlock(width, 51);
+    await page.viewport(1500, height);
     await act(() =>
       app.cad.set({
         draft: draftOf(CHANGES, 51),
@@ -636,19 +642,31 @@ it.each([380, 580, 760])(
     await button("5 features").click(REACH);
     const card = page.getByRole("region", { name: "Features and variables" });
     await button("Synced").click(REACH);
-    await app.panel.screenshot({ path: `__screenshots__/cad-panel/ready-card-${width}.png` });
+    await app.panel.screenshot({
+      path: `__screenshots__/cad-panel/ready-card-${width}-${height}.png`,
+    });
     await card.getByRole("button", { name: "Close" }).click(REACH);
     await button("Merge 3 changes").click(REACH);
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(REACH);
 
-    // The draft can still be edited here, but the editing tools are hidden.
+    // The draft can still be edited here, and what goes wrong is said beside the card.
     app.cad.refuseSaves(true);
     await button("5 features").click(REACH);
     await card.getByRole("button", { name: /^Bolt holes/ }).click(REACH);
     await card.getByRole("button", { name: "Suppress Bolt holes" }).click(REACH);
     const refused = page.getByText(/The draft just changed somewhere else/);
     await expect.element(refused).toBeVisible();
-    expect(app.panel.element().contains(refused.element())).toBe(false);
+    await vi.waitFor(() => expect(isOnTop(refused)).toBe(true));
+    const dismiss = button("Dismiss");
+    await vi.waitFor(() => expect(isOnTop(dismiss)).toBe(true));
+    await app.panel.screenshot({
+      path: `__screenshots__/cad-panel/ready-refused-${width}-${height}.png`,
+    });
+    // The keyboard stays where it is when the card goes.
+    dismiss.element().focus();
+    await act(() => app.cad.set({ batch: null }));
+    await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
+    await expect.element(dismiss).toHaveFocus();
   },
 );
 
@@ -726,30 +744,97 @@ it("warns before Merge about a new hole that is not where the user clicked", asy
   await expect.element(held).not.toBeInTheDocument();
 });
 
-it("stops measuring while the toolbar is away", async () => {
-  await using app = await openBlock(760);
+// The tools during and after a send. The failures (T1 to T12) are in the lane's list.
+const EDITING = ["Add hole", "Extrude a face"];
+it("T2 T3 T4 T8 T9 looks at the part during a send, and edits nothing", async () => {
+  await using app = await openBlock(760, 55);
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  await userEvent.keyboard("0.25{Enter}");
+  await expect.element(button(/^Undo/)).toBeEnabled();
+  await app.clickBesideModel();
+  const { revision } = app.cad.draft()!;
   const measured = page.getByRole("status").filter({ hasText: "Area" });
+  for (const name of EDITING) await expect.element(button(name)).toBeEnabled();
   await button("Measure").click();
   await app.clickModel();
   await expect.element(measured, SLOW).toBeVisible();
 
-  await act(() =>
-    app.cad.set({ draft: draftOf(CHANGES, 3), batch: batchOf({ _tag: "checking" }) }),
-  );
-  await expect.element(button("Measure")).not.toBeInTheDocument();
-  await expect.element(measured).not.toBeInTheDocument();
-  // It waits to go on, so Escape is not for it.
+  // Once checked, it is ready for a moment before the merge that was agreed to begins.
+  for (const state of [
+    { _tag: "checking" },
+    { _tag: "ready-to-merge", problems: [] },
+    { _tag: "merging" },
+  ] as const) {
+    await act(() => app.cad.set({ batch: batchOf(state, { agreed: {} }) }));
+    await expect.element(button("Stop")).toBeVisible();
+    await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
+    for (const name of [...EDITING, /^Undo/, /^Redo/])
+      await expect.element(button(name)).toBeDisabled();
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+    for (const name of ["Section", "Views"]) await expect.element(button(name), SLOW).toBeEnabled();
+  }
+  expect(app.cad.draft()?.revision).toBe(revision);
+
+  // It is on, so Escape is for it and does not stop the agent.
   const used: Array<boolean> = [];
   const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
   window.addEventListener("keydown", listen);
   onTestFinished(() => window.removeEventListener("keydown", listen));
   await userEvent.keyboard("{Escape}");
-  expect(used).toEqual([false]);
-
-  await act(() => app.cad.set({ draft: draftOf([], 4), batch: null }));
-  await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
-  await expect.element(measured).not.toBeInTheDocument();
+  expect(used).toEqual([true]);
+  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "false");
 });
+
+it("T10 adds nothing to the shape of a temporary branch", async () => {
+  await using app = await openBlock(760, 61);
+  await act(() =>
+    app.cad.set({
+      draft: draftOf(CHANGES, 62),
+      batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
+    }),
+  );
+  await expect.element(button("With changes")).toHaveAttribute("aria-pressed", "true");
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await button("Add hole").click();
+  await expect.element(page.getByText(/^This shape is on a temporary branch/)).toBeVisible();
+  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "false");
+  await button("Synced").click();
+  await expect.element(button("Measure"), SLOW).toBeEnabled();
+  await button("Add hole").click();
+  await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "true");
+});
+
+it.each([
+  ["narrow", 380, 21],
+  ["wide", 760, 24],
+] as const)(
+  "T1 T5 T6 has every tool back once a send is over, %s",
+  async (label, width, revision) => {
+    await using app = await openBlock(width, revision);
+    await act(() =>
+      app.cad.set({
+        draft: draftOf([], revision + 1, MOVED),
+        batch: batchOf(
+          { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
+          { branchWorkspaceId: null },
+        ),
+      }),
+    );
+    await expect.element(button("Done")).toBeVisible();
+    for (const name of EDITING) await expect.element(button(name), SLOW).toBeEnabled();
+    await expect.element(button("Measure")).toBeEnabled();
+    await button("Add hole").click();
+    // What to do next is said beside the card and not under it.
+    const next = page.getByRole("status").filter({ hasText: /^Click a flat face/ });
+    await expect.element(next).toBeVisible();
+    await vi.waitFor(() => expect(isOnTop(next)).toBe(true));
+    await vi.waitFor(() => expect(isOnTop(button("Done"))).toBe(true));
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/tools-after-send-${label}.png` });
+  },
+);
 
 it.each([
   ["narrow", 380, 31],
@@ -942,7 +1027,7 @@ it.each([
     await expect.element(bar).toMatchTextContent(/Cut 0\.05 in/);
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/section-hollow-${label}.png` });
 
-    // The card of a batch takes the toolbar's place, and the way to end the cut must stay.
+    // The card of a batch comes to the same place, and the way to end the cut must stay.
     // All tests here share one viewer, and with it an earlier test's spy.
     const cutAgain = vi.spyOn(app.shown.viewer!, "setSection").mockClear();
     await act(() =>
@@ -952,7 +1037,7 @@ it.each([
       }),
     );
     await expect.element(button("With changes")).toHaveAttribute("aria-pressed", "true");
-    await expect.element(button("Section")).not.toBeInTheDocument();
+    await expect.element(button("Section")).toHaveAttribute("aria-pressed", "true");
     await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
     await expect.element(bar).toMatchTextContent(/Cut 0\.05 in/);
     await vi.waitFor(() => expect(cutAgain).toHaveBeenCalled(), SLOW);

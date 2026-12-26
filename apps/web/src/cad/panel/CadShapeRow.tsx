@@ -694,7 +694,7 @@ export function CadShapeLabel(props: {
             tabIndex={isSaidBelow ? undefined : 0}
             aria-label={label}
             className={
-              isSaidBelow
+              isSaidBelow && leavesOut.length > 0
                 ? "sr-only"
                 : "flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
             }
