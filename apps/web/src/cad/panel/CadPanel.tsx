@@ -477,6 +477,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             viewer={viewer}
             source={source}
             isFlipped={isFlipped}
+            isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
             localResult={result}
             lastRebuild={rebuild?.result ?? null}
@@ -727,6 +728,8 @@ function OpenedPartStudio(props: {
   readonly onGone: () => void;
   /** It shows this model only while a button is held. */
   readonly isFlipped: boolean;
+  /** The user has gone to a milestone, whatever a button shows meanwhile. */
+  readonly isMilestoneChosen: boolean;
 }) {
   const { threadRef, syncing, localCopy, batchQuery, phase, viewer, source } = props;
   const { environmentId, threadId } = threadRef;
@@ -1052,32 +1055,32 @@ function OpenedPartStudio(props: {
         {batch !== null ||
         draft === null ||
         batchQuery.error !== null ||
-        // Apply sends the draft, and must not seem to send the milestone on screen. Nor may it come up
-        // under the pointer for as long as something is held.
-        props.isFlipped ||
-        props.milestone !== null ||
-        onScreen?.milestone ? null : (
-          <DraftControls
-            draft={draft}
-            syncing={syncing}
-            syncedAt={props.syncedAt}
-            signedOut={signedOut}
-            canApply={!props.link.isAsking && !props.leavesCopies}
-            onAskBeforeSync={askBeforeSync}
-            onAskForLink={() => props.link.ask()}
-            unreadableEdits={unreadableEdits}
-            actions={actions}
-            newOnRobot={props.newOnRobot}
-            ownParts={props.lastRebuild?.ownParts}
-            onRename={async (part, name) => {
-              const partLooks = renamed(draft, part, name);
-              if (partLooks === null) return changedElsewhere(gt);
-              const input = { threadId, revision: draft.revision, operations: [], partLooks };
-              const saved = await updateDraft({ environmentId, input });
-              return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
-            }}
-            onLostName={(problem) => setLostNames((others) => [...others, problem])}
-          />
+        props.isMilestoneChosen ? null : (
+          // Apply sends the draft, and must not seem to send the milestone on screen. While that is only held,
+          // or still there, this keeps what the user has open or types in it.
+          <div className={cn("contents", (props.isFlipped || onScreen?.milestone) && "invisible")}>
+            <DraftControls
+              draft={draft}
+              syncing={syncing}
+              syncedAt={props.syncedAt}
+              signedOut={signedOut}
+              canApply={!props.link.isAsking && !props.leavesCopies}
+              onAskBeforeSync={askBeforeSync}
+              onAskForLink={() => props.link.ask()}
+              unreadableEdits={unreadableEdits}
+              actions={actions}
+              newOnRobot={props.newOnRobot}
+              ownParts={props.lastRebuild?.ownParts}
+              onRename={async (part, name) => {
+                const partLooks = renamed(draft, part, name);
+                if (partLooks === null) return changedElsewhere(gt);
+                const input = { threadId, revision: draft.revision, operations: [], partLooks };
+                const saved = await updateDraft({ environmentId, input });
+                return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
+              }}
+              onLostName={(problem) => setLostNames((others) => [...others, problem])}
+            />
+          </div>
         )}
         {card === null || isOther ? lost : null}
         {batch === null && hasNotices ? (

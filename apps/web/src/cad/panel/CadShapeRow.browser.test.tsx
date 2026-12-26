@@ -1142,9 +1142,10 @@ it("H4 H6 a shape that is gone comes back or takes the button along, each time",
     await vi.waitFor(() =>
       expect(app.cad.milestonesBuilding.filter((one) => one === "milestone-2")).toHaveLength(count),
     );
-    await letGo("b");
-    await expect.element(hold).toBeVisible();
+    // That can take minutes, so it does not come up by itself although the key is still down.
+    await expect.element(hold).toHaveAttribute("aria-pressed", "false");
     await expect.poll(app.model, SLOW).toBe("local");
+    await letGo("b");
   }
 
   // A newer rebuild has replaced the draft's shape, which says nothing about Onshape's.
@@ -1859,6 +1860,47 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-lost.png" });
   await button("Got it").click();
   await expect.element(alert).not.toBeInTheDocument();
+});
+
+it("H5 holding saves a name that is being typed, and leaves the list of changes open", async () => {
+  const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+  const spacer = { madeBy: OnshapeFeatureId.make("spacer"), nth: 0, given };
+  const add = { _tag: "add-feature", feature: feature("spacer", "extrude", "spacer") } as const;
+  const operations = [...CHANGES, { ...add, afterFeatureId: null }];
+  const changed = draftOf(operations, 30);
+  const workingFeatures = applyOperations(changed.baseFeatures, operations);
+  await using app = await openPanel(
+    {
+      ...compared,
+      draft: { ...changed, workingFeatures },
+      ...rebuilt(rebuiltHere(30, null, { ownParts: [{ label: "Part 1", ...spacer }] })),
+    },
+    { on: threadWithHistory("thread-rename-hold", 1) },
+  );
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await now.click();
+  await expect.poll(app.model, SLOW).toBe("local");
+  await button("4 changes").click();
+  await button("Rename Part 1").click();
+  await page.getByRole("textbox", { name: "Name of the part" }).fill("Mine");
+  await hold.hover();
+  const pointer = (type: string) => {
+    const event = new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1 });
+    hold.element().dispatchEvent(event);
+  };
+  // As a real press: the pointer first, and then the focus leaves the field.
+  await act(() => {
+    pointer("pointerdown");
+    (hold.element() as HTMLElement).focus();
+  });
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await act(() => pointer("pointerup"));
+  await expect.poll(app.model, SLOW).toBe("local");
+  await expect.element(button("Rename Mine")).toBeVisible();
+  await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
+  expect(app.cad.draft()?.partLooks).toEqual([{ ...spacer, name: "Mine" }]);
 });
 
 it("keeps what the user types for a part that the agent names, moves or deletes meanwhile", async () => {
