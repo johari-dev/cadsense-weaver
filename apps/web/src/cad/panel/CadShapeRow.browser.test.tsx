@@ -1568,17 +1568,22 @@ it("says that the part is older than the robot, until a sync has brought it up t
   await expect.element(note).not.toBeInTheDocument();
   await act(() => app.cad.set({ syncing: false }));
   await expect.element(note).toBeVisible();
-  // A send that waits for the user has the old sizes in it too. One that is merged has made the new ones.
-  const olderThanRobot = page.getByText("This part is older than the robot.");
-  await act(() => app.cad.set({ batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }));
-  await expect.element(olderThanRobot).toBeVisible();
-  await act(() => app.cad.set({ batch: batchOf({ _tag: "merged", mergedInto: null } as never) }));
-  await expect.element(olderThanRobot).not.toBeInTheDocument();
-  // Its card can stay open long after the part has the merge, and somebody can change it again.
-  await act(() => app.cad.set({ draft: draftOf([], 3, MOVED) }));
-  await expect.element(olderThanRobot).toBeVisible();
-  await act(() => app.cad.set({ batch: null, isOlderThanRobot: false }));
+  await act(() => app.cad.set({ isOlderThanRobot: false }));
   await expect.element(note).not.toBeInTheDocument();
+});
+
+it("says so beside a send too, but not while main is newer because of that send", async () => {
+  const note = page.getByText("This part is older than the robot. Sync to bring it up to date.");
+  await using app = await openPanel({ draft, batch: ready, isOlderThanRobot: true });
+  await expect.element(note).toBeVisible();
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merged", ...merge }) }));
+  await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  // The card can stay open long after the part has the merge, and somebody can change it again.
+  await act(() => app.cad.set({ draft: draftOf([], 4, MOVED) }));
+  await expect.element(note).toBeVisible();
 });
 
 it("P6 offers to apply nothing while a milestone is still on screen", async () => {
