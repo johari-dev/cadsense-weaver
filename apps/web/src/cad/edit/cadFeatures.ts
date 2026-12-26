@@ -6,7 +6,12 @@ import type {
   OnshapeFeatureId,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
+import {
+  changeableStudioOf,
+  expressionOf,
+  knownValueOf,
+  uncertainNames,
+} from "@t3tools/shared/cadVariables";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import type * as Schema from "effect/Schema";
@@ -468,6 +473,8 @@ export type VariableSource = Pick<
 export interface CadVariable {
   readonly name: string;
   readonly expression: string;
+  /** What to calculate with. Null when a new size may have changed it, and only Onshape knows. */
+  readonly evaluated: string | null;
   /** Null for a variable that no feature in this Part Studio defines. */
   readonly featureId: OnshapeFeatureId | null;
   /** Null when the variable is measured or read from a table, so there is nothing to type. */
@@ -479,7 +486,8 @@ export const variablesOf = (draft: VariableSource): ReadonlyArray<CadVariable> =
     const name = variableName(feature);
     if (name === null) return [];
     const size = sizesOf(feature).sizes[0] ?? null;
-    return [{ name, expression: size?.expression ?? "", featureId: feature.featureId, size }];
+    const expression = size?.expression ?? "";
+    return [{ name, expression, evaluated: expression, featureId: feature.featureId, size }];
   });
   // The tables are as old as the last sync, so they still list variables the draft has deleted.
   const seen = new Set([
@@ -491,15 +499,18 @@ export const variablesOf = (draft: VariableSource): ReadonlyArray<CadVariable> =
     const uncertain = uncertainNames(draft, table);
     return table.variables
       .filter(({ name }) => !seen.has(name))
-      .map((row): CadVariable => ({
-        name: row.name,
-        expression:
-          (elementId && sharedValue(draft, elementId, row.name)) ??
-          (uncertain.has(row.name) ? null : expressionOf(row)) ??
-          "",
-        featureId: null,
-        size: null,
-      }));
+      .map((row): CadVariable => {
+        const shared = elementId && sharedValue(draft, elementId, row.name);
+        // Of the part's own ones, the draft's features may have changed the value since.
+        const known = table.variableStudioReference ? knownValueOf(row) : row.expression;
+        return {
+          name: row.name,
+          expression: shared ?? expressionOf(row) ?? "–",
+          evaluated: shared ?? (uncertain.has(row.name) ? null : known),
+          featureId: null,
+          size: null,
+        };
+      });
   });
   return [...own, ...others];
 };

@@ -413,26 +413,29 @@ function Variables(props: CardProps) {
           {ownRows}
         </VariableGroup>
       )}
-      {fixed.map((table, index) => (
-        <VariableGroup
-          // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
-          key={index}
-          icon={LockIcon}
-          kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
-          name={gt`Variable Studio`}
-          note={gt`These can only be changed in Onshape.`}
-        >
-          {table.variables.map((row) => (
-            <VariableRow
-              key={row.name}
-              name={row.name}
-              note={overridden(row.name, uncertainNames(draft, table).has(row.name))}
-            >
-              <PlainValue expression={expressionOf(row) ?? "–"} />
-            </VariableRow>
-          ))}
-        </VariableGroup>
-      ))}
+      {fixed.map((table, index) => {
+        const uncertain = uncertainNames(draft, table);
+        return (
+          <VariableGroup
+            // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
+            key={index}
+            icon={LockIcon}
+            kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
+            name={gt`Variable Studio`}
+            note={gt`These can only be changed in Onshape.`}
+          >
+            {table.variables.map((row) => (
+              <VariableRow
+                key={row.name}
+                name={row.name}
+                note={overridden(row.name, uncertain.has(row.name))}
+              >
+                <PlainValue expression={expressionOf(row) ?? "–"} />
+              </VariableRow>
+            ))}
+          </VariableGroup>
+        );
+      })}
       {isChanged ? (
         <p className="px-2.5 pb-2 text-muted-foreground text-xs leading-snug">
           <T>The model still shows the old shape. It updates after you send.</T>

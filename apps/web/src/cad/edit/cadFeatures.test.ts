@@ -15,6 +15,7 @@ import {
   type VariableSource,
   variablesOf,
 } from "./cadFeatures";
+import { evaluateSize } from "./evaluateSize";
 import recordedBracket from "./fixtures/bracket-features.json";
 import recordedDrawn from "./fixtures/drawn-features.json";
 
@@ -244,6 +245,8 @@ describe("variables", () => {
             listed("turn", null, "0.5235987755982988 radian"),
             listed("odd", null, null),
             listed("double", "#wall * 2", "0.006 meter"),
+            // As a copy from an older version has it.
+            listed("blank", " ", "0.007 meter"),
             listed("plain", "5 mm", "0.005 meter"),
             listed("half", "#plain / 2", "0.0025 meter"),
           ],
@@ -252,23 +255,69 @@ describe("variables", () => {
     };
     const shown = (source: VariableSource) =>
       variablesOf(source).map(({ name, expression }) => `${name} ${expression}`);
-    const certain = ["plain 5 mm", "half #plain / 2"];
-    expect(shown(nested)).toEqual([
+    const known = (source: VariableSource) =>
+      variablesOf(source).map(({ name, evaluated }) => `${name} ${evaluated}`);
+    const list = [
       "wall 3 mm",
       "turn 30 deg",
-      "odd ",
+      "odd –",
       "double #wall * 2",
+      "blank 7 mm",
+      "plain 5 mm",
+      "half #plain / 2",
+    ];
+    expect(shown(nested)).toEqual(list);
+    const certain = ["plain 0.005 meter", "half 0.0025 meter"];
+    expect(known(nested)).toEqual([
+      "wall 0.003 meter",
+      "turn 0.5235987755982988 radian",
+      "odd null",
+      "double 0.006 meter",
+      "blank 0.007 meter",
       ...certain,
     ]);
     const variableChanges = [{ elementId: SIZES, name: "wall", expression: "4 mm" }];
     // Onshape does not say what a row without an expression needs, so any of them may change.
-    expect(shown({ ...nested, variableChanges })).toEqual([
-      "wall ",
-      "turn ",
-      "odd ",
-      "double ",
+    const edited = { ...nested, variableChanges };
+    expect(known(edited)).toEqual([
+      "wall null",
+      "turn null",
+      "odd null",
+      "double null",
+      "blank null",
       ...certain,
     ]);
+    // The list goes on showing what was synced.
+    expect(shown(edited)).toEqual(list);
+  });
+
+  it("does not calculate a fixed table's size with one of the same name from elsewhere", () => {
+    const SIZES = OnshapeElementId.make("a".repeat(24));
+    const width = { name: "width", type: "LENGTH", expression: "80 mm", value: "0.08 meter" };
+    const source = {
+      ...draft,
+      workingFeatures: [],
+      baseFeatures: [],
+      variableStudios: [{ elementId: SIZES, name: "Sizes", variables: [width] }],
+      variableTables: [
+        { variableStudioReference: { referenceElementId: SIZES }, variables: [width] },
+        {
+          variableStudioReference: {
+            referenceElementId: "b".repeat(24),
+            referenceVersionId: "c".repeat(24),
+          },
+          variables: [
+            { name: "thk", type: "LENGTH", expression: "#width * 0.15", value: "0.012 meter" },
+          ],
+        },
+      ],
+    };
+    const lengthOf = (expression: string, from: VariableSource) =>
+      evaluateSize(expression, from, 0, "length");
+    expect(lengthOf("#thk", source)).toBeCloseTo(0.012);
+    const variableChanges = [{ elementId: SIZES, name: "width", expression: "90 mm" }];
+    expect(lengthOf("#thk", { ...source, variableChanges })).toBeCloseTo(0.012);
+    expect(lengthOf("#width", { ...source, variableChanges })).toBeCloseTo(0.09);
   });
 
   it("names a variable that is deleted or defined further down", () => {

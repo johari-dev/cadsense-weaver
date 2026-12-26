@@ -30,6 +30,11 @@ export const changeableStudioOf = ({
 const FINISHED = /^(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?) (meter|radian)$/;
 const PER_UNIT = { meter: [1000, "mm"], radian: [180 / Math.PI, "deg"] } as const;
 
+/** Copies from an older version of Weaver can have an empty one where Onshape gave none. */
+const hasExpression = <Row extends { readonly expression: string | null }>(
+  row: Row,
+): row is Row & { readonly expression: string } => (row.expression ?? "").trim() !== "";
+
 /**
  * What a listed variable is, as people type it. One without an expression is its value, such as `70 mm`.
  * Null when Onshape gives neither.
@@ -38,7 +43,8 @@ export const expressionOf = ({
   expression,
   value,
 }: Pick<OnshapeListedVariable, "expression" | "value">): string | null => {
-  if (expression !== null || value === null) return expression;
+  if (hasExpression({ expression })) return expression;
+  if (value === null) return null;
   const [, amount, unit] = FINISHED.exec(value) ?? [];
   if (unit !== "meter" && unit !== "radian") return value;
   const [factor, name] = PER_UNIT[unit];
@@ -75,9 +81,16 @@ export const uncertainNames = (
   )
     return new Set();
   const certain = new Set<string>();
-  for (const { name, expression } of table.variables)
-    if (expression !== null && namesIn(expression).every((used) => certain.has(used)))
-      certain.add(name);
-    else certain.delete(name);
+  for (const row of table.variables)
+    if (hasExpression(row) && namesIn(row.expression).every((used) => certain.has(used)))
+      certain.add(row.name);
+    else certain.delete(row.name);
   return new Set(table.variables.map(({ name }) => name).filter((name) => !certain.has(name)));
 };
+
+/**
+ * What to calculate with for a listed variable. Its formula may use a row that the part does not have, or
+ * that is called like something else in the part, so the value Onshape worked out comes first.
+ */
+export const knownValueOf = (row: OnshapeListedVariable): string | null =>
+  row.value ?? (hasExpression(row) && namesIn(row.expression).length === 0 ? row.expression : null);

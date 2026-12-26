@@ -131,7 +131,8 @@ const quantityOf = (expression: string, draft: VariableSource, above: number): Q
         (each) => each.name === name && each.featureId === null,
       );
       // With nothing above it, a table's variable can only use plain numbers here.
-      return shared.length === 1 ? quantityOf(shared[0]!.expression, draft, 0) : null;
+      const evaluated = shared.length === 1 ? shared[0]!.evaluated : null;
+      return evaluated === null ? null : quantityOf(evaluated, draft, 0);
     })
   );
 };
