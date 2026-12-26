@@ -100,7 +100,7 @@ const summaryOf = ({ mates }: WithMates, holds: Holds) => {
   const { active, bodies, joints, unnamed, resting, unsure } = holds;
   const { features, fixed, notKnown } = mates;
   const many = (tag: CadMateFeature["_tag"]) => features.filter(({ _tag }) => _tag === tag).length;
-  const others = many("other") + notKnown.unread;
+  const others = many("other");
   const nameAll = (some: ReadonlyArray<{ readonly name: string }>) =>
     firstOf(some.map(({ name }) => quotedName(name)));
   const broken = features.filter(({ state }) => state === "broken");
@@ -130,17 +130,24 @@ const summaryOf = ({ mates }: WithMates, holds: Holds) => {
           `Only mates that are off, broken or at rest name ${resting.length}: ${nameAll(resting)}.`,
         ]),
   ].join(" ");
-  const counts = `${count(many("mate"), "mate")}, ${count(many("group"), "group")} and ${count(many("relation"), "relation")}`;
   const isIncomplete = notKnown.owners.length > 0;
-  const soFar =
-    features.length > 0
-      ? `so far ${counts}${others > 0 ? `, and ${others} that Weaver cannot read` : ""}`
-      : `no mates could be read${notKnown.unread > 0 ? `, though ${notKnown.unread} are listed` : ""}`;
+  /** Whoever reads "0 mates" says that there are none, so nothing is counted that may be there. */
+  const isSureOfNone = !isIncomplete && others === 0;
+  const listed = [
+    [many("mate"), "mate"],
+    [many("group"), "group"],
+    [many("relation"), "relation"],
+  ] as const;
+  const counts = [
+    ...listed.flatMap(([many, what]) => (many > 0 || isSureOfNone ? [count(many, what)] : [])),
+    ...(others > 0 ? [`${others} of a kind that Weaver does not know`] : []),
+  ].join(", ");
+  const unread =
+    notKnown.unread > 0 ? ` ${count(notKnown.unread, "entry", "entries")} could not be read.` : "";
   return [
-    // First of all, because whoever reads "0 mates" stops there and says that there are none.
     isIncomplete
-      ? `NOT KNOWN COMPLETELY: ${soFar}. There can be more, so never say that the robot has no mates. Limits were not read.`
-      : `${counts}, as Onshape lists them${others > 0 ? `, and ${others} that Weaver cannot read` : ""}. Limits were not read.`,
+      ? `NOT KNOWN COMPLETELY: ${counts === "" ? "nothing that holds the parts could be read" : `so far ${counts}`}.${unread} There can be more, so never say that the robot has no mates. Limits were not read.`
+      : `${counts}, as Onshape lists them. Limits were not read.`,
     ...(isIncomplete && rigid === 0 && joints.length === 0
       ? []
       : [
@@ -439,12 +446,22 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
       const asked = of && [...new Set(of.flatMap(isMeant))];
       const lines = linesOf(robot, holds, asked ?? null, only);
       const end = cursor + LINES_PER_PAGE;
+      const page = lines.slice(cursor, end).map((line) => line());
+      const isIncomplete = mates.notKnown.owners.length > 0;
+      // An empty list would look like an answer.
+      const nothingSaid =
+        lines.length > 0
+          ? ["There are no more lines."]
+          : !isIncomplete
+            ? []
+            : mates.features.length > 0
+              ? [
+                  "Of what could be read, nothing is about this. There can be more that was not read.",
+                ]
+              : ["Nothing could be read about this. That does not mean that there are no mates."];
       return {
         summary: summaryOf(robot, holds),
-        lines:
-          lines.length === 0 && mates.notKnown.owners.length > 0
-            ? ["Nothing could be read about this. That does not mean that there are no mates."]
-            : lines.slice(cursor, end).map((line) => line()),
+        lines: page.length > 0 ? page : nothingSaid,
         nextCursor: end < lines.length ? end : null,
         notes: [
           ...older,
@@ -452,11 +469,6 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
             ? []
             : [
                 `The robot has no part or group ${unknown.map(quotedName).join(", ")}. New parts that are not in Onshape have no mates.`,
-              ]),
-          ...(mates.notKnown.owners.length === 0
-            ? []
-            : [
-                "Onshape did not list all mates, or Weaver could not read some, so there can be more.",
               ]),
         ],
       };

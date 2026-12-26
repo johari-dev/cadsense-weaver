@@ -1293,7 +1293,7 @@ live("A3 A4 says what each mate allows, where, and what is broken, and never tha
     const { structuredContent } = yield* mates();
     expect(structuredContent).toEqual({
       summary: [
-        "4 mates, 0 groups and 0 relations, as Onshape lists them. Limits were not read.",
+        "4 mates, 0 groups, 0 relations, as Onshape lists them. Limits were not read.",
         "1 body of several parts that are fastened or grouped. Mates let sides turn (1).",
         '1 broken: "Stop". 1 switched off.',
         "1 piece fixed in place.",
@@ -1370,12 +1370,11 @@ live("H1 says what it does not know instead of that there is none", () =>
   Effect.gen(function* () {
     const unsaid = matesWith([], { notKnown: { owners: [[]], fixed: [], unread: 2 } });
     const { mates } = yield* connect({ status, pieces: held, mates: unsaid });
-    const { summary, notes } = (yield* mates()).structuredContent;
+    const { summary } = (yield* mates()).structuredContent;
     expect(summary).toContain("Weaver does not know whether anything is fixed in place.");
     expect(summary.join(" ")).not.toContain("No mate or group names");
-    expect(notes.join(" ")).toContain("there can be more");
     expect(summary[0]).toMatch(
-      /^NOT KNOWN COMPLETELY: no mates could be read, though 2 are listed\. There can be more/,
+      /^NOT KNOWN COMPLETELY: nothing that holds the parts could be read\. 2 entries could not be read\. There can be more/,
     );
     const { lines } = (yield* mates({ only: "unnamed" })).structuredContent;
     expect(lines).toContain('"Nut <1>" (nut): Weaver could not determine what holds it');
@@ -1531,7 +1530,9 @@ live("an answer without a list of mates never looks like a robot without mates",
     const { mates, read } = yield* connect({ status, pieces: held, mates: unsaid });
     for (const args of [{}, { of: ["arm p1"] }, { only: "joints" }, { only: "broken" }]) {
       const { summary, lines } = (yield* mates(args)).structuredContent;
-      expect(summary[0]).toMatch(/^NOT KNOWN COMPLETELY: no mates could be read/);
+      expect(summary[0]).toMatch(
+        /^NOT KNOWN COMPLETELY: nothing that holds the parts could be read\./,
+      );
       expect(lines.length).toBeGreaterThan(0);
       // The count of nothing was what agents took for the answer.
       expect([...summary, ...lines].join(" ")).not.toMatch(/\b0 (mates|bodies|groups)/);
@@ -1545,7 +1546,60 @@ live("an incomplete list with some mates says so before it counts them", () =>
     const some = { ...heldMates, notKnown: { owners: [["arm"]], fixed: [], unread: 0 } };
     const { mates } = yield* connect({ status, pieces: held, mates: some });
     const { summary, lines } = (yield* mates()).structuredContent;
-    expect(summary[0]).toMatch(/^NOT KNOWN COMPLETELY: so far 4 mates, 0 groups and 0 relations\./);
+    expect(summary[0]).toMatch(/^NOT KNOWN COMPLETELY: so far 4 mates\. There can be more/);
     expect(lines.join(" ")).toContain('"Pivot" lets turn');
+    const nut = (yield* mates({ of: ["nut"], only: "joints" })).structuredContent.lines;
+    expect(nut).toEqual([
+      "Of what could be read, nothing is about this. There can be more that was not read.",
+    ]);
+    expect((yield* mates({ cursor: 60 })).structuredContent.lines).toEqual([
+      "There are no more lines.",
+    ]);
+  }),
+);
+
+live("never counts no mates while there are some it does not know", () =>
+  Effect.gen(function* () {
+    const common = { owner: [], isOff: false, state: "ok" } as const;
+    const features: ReadonlyArray<CadMateFeature> = [
+      { _tag: "group", ...common, id: "G", name: "Group 1", members: [["frame"], ["nut"]] },
+      {
+        _tag: "other",
+        ...common,
+        id: "T",
+        name: "Tangent 1",
+        type: "geometryMate",
+        names: [["nut"]],
+      },
+    ];
+    const { mates } = yield* connect({ status, pieces: held, mates: matesWith(features) });
+    expect((yield* mates()).structuredContent.summary[0]).toBe(
+      "1 group, 1 of a kind that Weaver does not know, as Onshape lists them. Limits were not read.",
+    );
+  }),
+);
+
+live("says of an incomplete list that has only a group that it is incomplete, and no zero", () =>
+  Effect.gen(function* () {
+    const only: CadMateFeature = {
+      _tag: "group",
+      owner: [],
+      id: "G",
+      name: "Group 1",
+      isOff: false,
+      state: "ok",
+      members: [["frame"], ["nut"]],
+    };
+    const { mates } = yield* connect({
+      status,
+      pieces: held,
+      mates: matesWith([only], { notKnown: { owners: [["arm"]], fixed: [], unread: 1 } }),
+    });
+    const { summary, notes } = (yield* mates()).structuredContent;
+    expect(summary[0]).toMatch(
+      /^NOT KNOWN COMPLETELY: so far 1 group\. 1 entry could not be read\./,
+    );
+    expect(summary.join(" ")).not.toMatch(/\b0 (mates|relations)/);
+    expect(notes).toEqual([]);
   }),
 );
