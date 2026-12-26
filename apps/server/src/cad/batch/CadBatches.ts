@@ -1102,6 +1102,14 @@ const make = Effect.gen(function* () {
     });
     const set = (next: SavedBatch) =>
       save(threadId, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
+    /**
+     * For whoever has proof that main holds this batch: Onshape's own answer to the merge, or features in main
+     * that it made. Said at once, because nothing after that is sure to happen. A state is no proof.
+     */
+    const noteInMain = Effect.suspend(() => {
+      const { draftRevision, source } = current.batch.plan;
+      return mirror.noteMerge({ threadId, draftRevision, source });
+    });
     return {
       threadId,
       ref,
@@ -1111,6 +1119,7 @@ const make = Effect.gen(function* () {
         return current;
       },
       set,
+      noteInMain,
       setState: (state: CadBatchState) => set(withState(current, state)),
       progress: (appliedOperations: number) =>
         Effect.suspend(() => {
@@ -1774,6 +1783,7 @@ const make = Effect.gen(function* () {
     if (microversionId !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
     if (presentIn(start, places.inserted).size > 0) {
       const merged = { mergedInto: null, microversionId, unchecked: true };
+      yield* job.noteInMain;
       yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
       return false;
     }
@@ -2168,6 +2178,8 @@ const make = Effect.gen(function* () {
     const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
     // The batch was merged after all, late or by hand. Going on would add its features a second time.
     if (holdsCreatedFeature(job.saved, now.features)) {
+      // The branch says so of main only as it was made. Someone can have put them into the branch alone.
+      if (now.microversionId === batch.checkedAgainst) yield* job.noteInMain;
       yield* job.setState({
         _tag: "merged-unverified",
         mergedInto: null,
@@ -2584,6 +2596,7 @@ const make = Effect.gen(function* () {
       microversionId,
       unchecked: mergedInto !== batch.checkedAgainst || mergedFrom !== checked?.microversionId,
     };
+    yield* job.noteInMain;
     yield* job.setState({ _tag: "merged-unverified", ...result, ...looksInDoubt(job.saved) });
     const main = yield* job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked);
     return yield* finishMerge(job, main, result);
@@ -2604,6 +2617,7 @@ const make = Effect.gen(function* () {
     const { state } = batch;
     if (state._tag === "merged-unverified") {
       const main = yield* job.onshape.features(job.mainId);
+      if (holdsCreatedFeature(job.saved, main.features)) yield* job.noteInMain;
       return { mayRefresh: yield* finishMerge(job, main, state), isUnknown: false };
     }
     // An unchanged main holds no merge, and that costs no feature list to find out.
@@ -2614,6 +2628,7 @@ const make = Effect.gen(function* () {
     if (mergeSentAt !== null && now !== mergeSentAt) yield* rememberDoubt(job);
     if (hasMoved) {
       const main = yield* job.onshape.features(job.mainId);
+      if (holdsCreatedFeature(job.saved, main.features)) yield* job.noteInMain;
       const [values, looks] = [
         yield* hasValuesInMain(job),
         yield* hasLooksInMain(job, main, false),
@@ -2964,8 +2979,11 @@ const make = Effect.gen(function* () {
           const isIn = (main: Features) =>
             addedBefore({ ...earlier, baseFeatures }, operations, main).length > 0;
           // Which of several batches main has, and so whether it has all of the draft, nobody knows.
-          if (mayAddAgain && !isAsked && (yield* holdsNew(job, source.microversionId, isIn)))
+          if (mayAddAgain && !isAsked && (yield* holdsNew(job, source.microversionId, isIn))) {
+            // Else it can be an earlier batch's, made for another part in the same place.
+            if (isOnlyOne) yield* job.noteInMain;
             return yield* requestError(isOnlyOne ? landed : "edited-since-merge");
+          }
         }
       }
 

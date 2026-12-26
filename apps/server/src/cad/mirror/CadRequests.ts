@@ -1,10 +1,16 @@
-import type { MessageId, OrchestrationV2Run, ThreadId } from "@t3tools/contracts";
+import {
+  type MessageId,
+  type OrchestrationV2Run,
+  OrchestrationV2RunStatus,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { ACTIVE_RUN_STATUSES } from "../../orchestration-v2/ThreadManagementService.ts";
 
 /** The run that this one only goes on with, after a restart or a usage limit, or because the user said so. */
 const continuedRun = (run: OrchestrationV2Run) =>
@@ -14,6 +20,8 @@ const continuedRun = (run: OrchestrationV2Run) =>
 
 /** A file is looked at soon after it was saved. More only wait for their turn. */
 const RECENT_RUNS = 50;
+/** All but those that still wait for their turn. */
+const BEGUN = OrchestrationV2RunStatus.literals.filter((status) => status !== "queued");
 
 interface Requests {
   /**
@@ -97,15 +105,23 @@ export const layer = Layer.effect(
       return run === undefined ? null : yield* messageOf(threadId, run);
     }, orNobody);
     const at = Effect.fn("CadRequests.at")(function* (threadId: ThreadId, time: number) {
-      const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+      const began = (run: OrchestrationV2Run) =>
+        run.startedAt !== null && DateTime.toEpochMillis(run.startedAt) <= time;
+      const recent = yield* store.getThreadRecords(threadId, ["runs"], {
         latestRunLimit: RECENT_RUNS,
+        // However many messages wait behind it.
+        runStatuses: ACTIVE_RUN_STATUSES,
       });
+      // With that many waiting, what ran then can have ended by now and be further back.
+      const { runs } =
+        recent.runs.length < RECENT_RUNS || recent.runs.some(began)
+          ? recent
+          : yield* store.getThreadRecords(threadId, ["runs"], { runStatuses: BEGUN });
       const running = runs
         .filter(
-          ({ startedAt, completedAt }) =>
-            startedAt !== null &&
-            DateTime.toEpochMillis(startedAt) <= time &&
-            (completedAt === null || DateTime.toEpochMillis(completedAt) >= time),
+          (run) =>
+            began(run) &&
+            (run.completedAt === null || DateTime.toEpochMillis(run.completedAt) >= time),
         )
         .toSorted((a, b) => a.ordinal - b.ordinal)
         .at(-1);
