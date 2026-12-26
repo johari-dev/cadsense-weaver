@@ -295,6 +295,46 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("unarchiving after upgrade does not resume work that had a longer delay", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const events = yield* EventSink.EventSinkV2;
+    const now = DateTime.makeUnsafe("2026-02-01T00:00:00.000Z");
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    yield* seedLegacyThreads;
+    yield* importer.reconcileShells;
+    const id = ThreadId.make("thread:first");
+    const archivedAt = "2026-01-08T00:00:00.000Z";
+    yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${archivedAt},
+      payload_json = json_set(payload_json,
+        '$.archivedAt', ${archivedAt},
+        '$.snoozedUntil', '9999-12-31T23:59:59.000Z',
+        '$.limitRecovery', json('{"autoResume":true,"runId":"limited","resetAt":"2026-01-15T00:00:00.000Z"}'))
+      WHERE thread_id = ${id}`;
+    yield* importer.reconcileShells;
+    const archived = yield* projections.getThread(id);
+    assert.deepStrictEqual(archived.archivedAt, DateTime.makeUnsafe(archivedAt));
+    yield* events.write({
+      events: [
+        {
+          id: EventId.make("event:restore-archived"),
+          type: "thread.unarchived",
+          threadId: id,
+          providerInstanceId: archived.providerInstanceId,
+          occurredAt: now,
+          payload: { ...archived, archivedAt: null, updatedAt: now },
+        },
+      ],
+    });
+    const restored = yield* projections.getThread(id);
+    assert.isNull(restored.archivedAt);
+    assert.isFalse(restored.limitRecovery?.autoResume);
+    assert.deepStrictEqual(restored.lastSnoozeWakeAt, now);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
   it.effect("imports lightweight shells, hydrates transcripts, and remains idempotent", () =>
     Effect.gen(function* () {

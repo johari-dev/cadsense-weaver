@@ -424,13 +424,13 @@ const make = Effect.gen(function* () {
 
   const reconcileShellsBase = Effect.gen(function* () {
     const now = yield* DateTime.now;
-    // Before recovery and the first inactivity sweep, retire old V2 timers. The active-shell
-    // index covers the filter. The metadata event omits the old field, so replay and restarts
-    // keep the same wake time. A longer manual delay must never turn into an early auto-resume.
+    // Retire timers before recovery, including on archived threads that can be restored later.
+    // The metadata event omits the old field, so replay and restarts keep the same wake time.
+    // Skip parsing payloads without the legacy key.
     const parked = yield* sql<{ readonly payload_json: string; readonly until: string }>`
       SELECT payload_json, json_extract(payload_json, '$.snoozedUntil') AS until
-      FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_active_shell_idx
-      WHERE deleted_at IS NULL AND archived_at IS NULL
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND instr(payload_json, '"snoozedUntil"') > 0
         AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
     for (const row of parked) {
