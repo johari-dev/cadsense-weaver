@@ -276,6 +276,15 @@ export function CompareMilestone(props: {
             ? gt`Saved by an agent ${{ time: time ?? "" }}.`
             : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}
         {text()}
+        {result?.modelId && draft !== null && draft.variableStudios.length > 0 ? (
+          <>
+            {" "}
+            <T>
+              Values from Variable Studios are the current ones, except where this version changed
+              them.
+            </T>
+          </>
+        ) : null}
       </p>
       {content.error === null ? null : (
         <p role="alert" className="text-destructive-foreground">

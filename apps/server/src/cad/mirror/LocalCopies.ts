@@ -8,6 +8,7 @@ import {
   CadMilestoneId,
   type CadPartLook,
   CadManifest,
+  CadPartStudioRef,
   MessageId,
   CadRequestError,
   NonNegativeInt,
@@ -34,6 +35,10 @@ import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureL
 
 const noneYet = Effect.succeed([]);
 
+const { documentId, workspaceId, elementId } = CadPartStudioRef.fields;
+/** A Part Studio, at whichever version. */
+const PlaceInOnshape = Schema.Struct({ documentId, workspaceId, elementId });
+
 /** A message that the agent changed the draft for. */
 const Request = Schema.Struct({
   /** Versions and milestones name it by this, because there can be many. */
@@ -48,6 +53,8 @@ const Request = Schema.Struct({
    * can bring it back and take it out again, so it says nothing of whether the draft holds it.
    */
   keptIn: Schema.optionalKey(CadMilestoneId),
+  /** The Part Studio that its part went to, for a part that was started here. */
+  landedIn: Schema.optionalKey(PlaceInOnshape),
 });
 const MAX_REQUESTS = 200;
 
@@ -79,11 +86,6 @@ const StoredCopy = Schema.Struct({
   history: Schema.Array(StoredVersion),
   /** Oldest first. Not only those in the draft: the user can bring back what was taken out. */
   requests: Schema.Array(Request).pipe(Schema.withDecodingDefault(noneYet)),
-  /**
-   * The revision at which this part began, for one that was started here and is in Onshape by now. Drafts
-   * from nothing since then are of this part, and older ones are of a part that made way for it.
-   */
-  startedAt: Schema.optionalKey(NonNegativeInt),
   /** Where the user went back to, while nobody has edited the draft since. */
   wentBack: Schema.optionalKey(Schema.Struct({ to: CadMilestoneId, keptIn: CadMilestoneId })),
   /** Digest of the working file this revision replaces. Its edits are in the draft, so it may be dropped. */
@@ -145,7 +147,6 @@ export interface OpenCopy extends Pick<
   | "faceMakersKnown"
   | "history"
   | "requests"
-  | "startedAt"
   | "wentBack"
 > {
   /** Why the working files say something the draft does not, or null when they agree. */
@@ -195,21 +196,23 @@ export interface About {
 /** The messages whose work is in the draft. */
 export const requestsIn = ({ history }: Pick<StoredCopy, "history">) => history[0]?.requests ?? [];
 
-/** At which revision the part of a new copy was started here, given the copy it replaces. */
-const startOf = (previous: OpenCopy | null, { manifest }: Pick<StoredCopy, "manifest">) => {
-  const [then, now] = [previous?.manifest?.source, manifest?.source];
-  const isSamePart =
-    then !== undefined &&
-    then.documentId === now?.documentId &&
-    then.workspaceId === now.workspaceId &&
-    then.elementId === now.elementId;
-  if (previous === null || !isSamePart) return undefined;
-  // Its first version is always in the history, until it has landed in Onshape.
-  return (
-    previous.startedAt ??
-    (previous.baseFeatures.length === 0 ? previous.history.at(-1)?.revision : undefined)
-  );
+/** Where a part has its place. Its version changes with every edit in Onshape. */
+const placeOf = (manifest: StoredCopy["manifest"]) => {
+  if (manifest === null) return null;
+  const { documentId, workspaceId, elementId } = manifest.source;
+  return { documentId, workspaceId, elementId };
 };
+/** The first version of a part that was started here, which its history keeps until it lands in Onshape. */
+const startOf = ({ baseFeatures, history }: Pick<StoredCopy, "baseFeatures" | "history">) =>
+  baseFeatures.length === 0 ? (history.at(-1)?.revision ?? 0) : Infinity;
+
+/** Whether a message changed the part that is open, for one that was made for a part started here. */
+export const isForPart = (
+  { before, landedIn }: typeof Request.Type,
+  copy: Pick<StoredCopy, "manifest" | "baseFeatures" | "history">,
+) =>
+  (before !== null && before >= startOf(copy)) ||
+  (landedIn !== undefined && sameJson(landedIn, placeOf(copy.manifest)));
 
 const WORKING_FILE = "features.json";
 /** Text that could not join the draft is kept beside the working file under this name, never dropped. */
@@ -654,8 +657,14 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
           ? // Unreadable, so its revision is unknown. Seconds since 1970 are past any count of edits.
             Math.floor((yield* Clock.currentTimeMillis) / 1000)
           : 1;
-    const startedAt = startOf(previous, next);
     const inDraft = previous === null ? [] : requestsIn(previous);
+    const place = placeOf(next.manifest);
+    // From here on its history no longer says that it was started here.
+    const lands =
+      previous !== null &&
+      place !== null &&
+      history === "start over" &&
+      sameJson(place, placeOf(previous.manifest));
     const copy: StoredCopy = {
       manifest: next.manifest,
       baseFeatures: next.baseFeatures,
@@ -669,12 +678,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       history: history === "continue" ? (previous?.history ?? []) : [],
       // Work that was in the draft when it started over was not taken out by going back, but merged or
       // dropped, also if it had been taken out and brought back before.
-      requests: (previous?.requests ?? []).map(({ keptIn, ...one }) =>
-        keptIn === undefined || (history === "start over" && inDraft.includes(one.id))
-          ? one
-          : { ...one, keptIn },
-      ),
-      ...(startedAt !== undefined && { startedAt }),
+      requests: (previous?.requests ?? []).map(({ keptIn, ...one }) => ({
+        ...one,
+        ...(keptIn !== undefined &&
+          !(history === "start over" && inDraft.includes(one.id)) && { keptIn }),
+        ...(lands && one.before !== null && one.before >= startOf(previous) && { landedIn: place }),
+      })),
       revision,
       replacedText: previous?.absorbed ?? null,
     };

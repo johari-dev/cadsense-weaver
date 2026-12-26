@@ -3718,11 +3718,18 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       request.now = MessageId.make("third");
       const dropped = yield* addFeature(mirror, "Three");
       const messages = Effect.map(requestsIn(mirror), (all) => all.map(([message]) => message));
-      expect(yield* messages).toContain("third");
-      // Opening another part instead, that work has nothing left to be compared with.
+      // The second one's says itself which Part Studio it is of.
+      expect(yield* messages).toEqual(["second", "third"]);
+      // The first part again, and the new one has nothing left to be compared with.
       yield* world.import(dropped.revision);
+      expect(yield* messages).toEqual(["first", "second"]);
+      expect(yield* requestsIn(yield* world.restart)).toEqual([
+        ["first", 1, false],
+        ["second", 1, false],
+      ]);
+      // Another one that is started here is not the first one either.
+      yield* world.startPart();
       expect(yield* messages).toEqual(["second"]);
-      expect(yield* requestsIn(yield* world.restart)).toEqual([["second", 1, false]]);
     }),
   );
 

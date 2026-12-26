@@ -343,9 +343,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const lookAt = (next: CadMilestoneId | null) => {
       if (next === null) return setLookingAt(null);
       const isSame = choice?.milestoneId === next;
-      // The same id keeps the answer. If the shape is gone by now, it may be built again once more. A
-      // failure is no answer to keep: whoever asks again wants another try.
-      const id = isSame && milestoneShape.failure === null ? choice.id : Symbol();
+      // The same id keeps the answer. If the shape is gone by now, it may be built again once more. An
+      // answer without a shape is none to keep: whoever asks again wants another try.
+      const isInVain =
+        milestoneShape.failure !== null ||
+        (milestoneShape.result !== null && milestoneModelId === null);
+      const id = isSame && !isInVain ? choice.id : Symbol();
       const wantedChoice = { id, milestoneId: next, isRepeat: false };
       setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.

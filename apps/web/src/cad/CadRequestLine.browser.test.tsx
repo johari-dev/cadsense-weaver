@@ -173,6 +173,13 @@ it("tries a shape that could not be built again when it is asked for again", asy
   await show.first().click();
   const card = page.getByRole("region", { name: /^Before “thread-asked: question 0” compared/ });
   await expect.element(card).toMatchTextContent(/The model does not show this milestone/);
+  // This time the server answers, but it took too long to build.
+  const stop = { featureId: null, reason: "out-of-time", message: "This took too long." } as const;
+  await act(() =>
+    app.cad.set({ milestoneShapes: { "request-0": { ...rebuiltHere(1), modelId: null, stop } } }),
+  );
+  await show.first().click();
+  await expect.element(card).toMatchTextContent(/This took too long/);
   await act(() => app.cad.set({ milestoneShapes: { "request-0": rebuiltHere(1) } }));
   await expect.element(shapeOf("request-0")).not.toBeInTheDocument();
   await show.first().click();
