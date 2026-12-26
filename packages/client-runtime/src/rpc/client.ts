@@ -82,6 +82,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof CAD_WS_METHODS.subscribeRequests
   | typeof CAD_WS_METHODS.subscribeBatch
   | typeof CAD_WS_METHODS.subscribeAssembly
+  | typeof CAD_WS_METHODS.subscribeDrive
   | typeof CAD_WS_METHODS.subscribePlacing
   | typeof CAD_WS_METHODS.subscribeBoughtParts;
 

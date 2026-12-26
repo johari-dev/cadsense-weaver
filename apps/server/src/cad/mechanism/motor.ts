@@ -1,57 +1,7 @@
+import { CadDrive } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { driveInput, Positive, Source, type Group } from "./study.ts";
-
-export const Mode = Schema.Struct({
-  value: Schema.Literals(["standard", "FOC"]),
-  source: Source,
-}).annotate({
-  description:
-    "Operating mode for this scenario. CAD alone cannot tell. Mark a hypothetical choice as an assumption.",
-});
-
-export const Goal = driveInput({
-  speed: Positive.annotate({ description: "Target output speed magnitude." }),
-  unit: Schema.Literals(["rpm", "mm/s"]),
-  source: Source,
-  includesBranches: Schema.optionalKey(
-    Schema.Boolean.annotate({
-      description:
-        "Set true only if resistance and any inertia include all other groups driven from this path, reflected to the requested output.",
-    }),
-  ),
-  load: Schema.optionalKey(
-    Schema.Struct({
-      resistance: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-      unit: Schema.Literals(["N m", "N"]),
-      source: Source,
-    }).annotate({
-      description:
-        "Total constant opposing torque or force referred to this output. Include every driven branch. Omit if unknown.",
-    }),
-  ),
-  efficiency: Schema.optionalKey(
-    Schema.Struct({ value: Positive.check(Schema.isLessThanOrEqualTo(1)), source: Source }),
-  ),
-  statorLimit: Schema.optionalKey(
-    Schema.Struct({ amps: Positive, source: Source }).annotate({
-      description:
-        "Stator current cap on each motor. A battery or supply limit does not specify it.",
-    }),
-  ),
-  inertia: Schema.optionalKey(
-    Schema.Struct({
-      value: Positive,
-      unit: Schema.Literals(["kg m^2", "kg"]),
-      source: Source,
-    }).annotate({
-      description:
-        "Total effective inertia or mass at this output, including reflected loads, branches and rotors.",
-    }),
-  ),
-});
-export type Goal = typeof Goal.Type;
-
+const { Source, Positive } = CadDrive;
 export const MotorTable = Schema.Struct({
   source: Source,
   volts: Positive,
@@ -68,8 +18,8 @@ const reference = {
 } as const;
 
 export function tableFor(
-  motor: Group["motor"],
-  mode: typeof Mode.Type | undefined,
+  motor: CadDrive.Group["motor"],
+  mode: typeof CadDrive.Mode.Type | undefined,
 ): MotorTable | null {
   if (!mode) return null;
   const rated = { source: reference, volts: 12, freeA: 2 };
@@ -105,7 +55,7 @@ export function underLoad(
   table: MotorTable,
   count: number,
   unloadedSpeed: number,
-  goal: Goal,
+  goal: CadDrive.Goal,
   findings: Findings,
 ) {
   const { ruledOut, unknowns, notes } = findings;

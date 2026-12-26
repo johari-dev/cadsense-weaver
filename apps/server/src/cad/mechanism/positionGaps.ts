@@ -1,10 +1,10 @@
+import { CadDrive } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import type { Whereabouts } from "../assembly/CadPlacedDrawing.ts";
 import type { Box } from "../assembly/draftBodies.ts";
-import { DriveError, type Group } from "./study.ts";
 
-export function cited(group: Group) {
+export function cited(group: CadDrive.Group) {
   return [...group.pieces, ...(group.gaps ?? []).map(({ to }) => to)];
 }
 
@@ -14,11 +14,11 @@ function distance(a: Box, b: Box) {
   return Math.hypot(...a.min.map((low, i) => Math.max(0, low - b.max[i]!, b.min[i]! - a.max[i]!)));
 }
 
-export function positionGaps(groups: readonly Group[], locations: readonly Whereabouts[]) {
+export function positionGaps(groups: readonly CadDrive.Group[], locations: readonly Whereabouts[]) {
   const boxes = new Map(locations.map((box) => [box.id, box]));
   if (groups.some((group) => cited(group).some((id) => !boxes.has(id))))
     return Effect.fail(
-      new DriveError({
+      new CadDrive.DriveError({
         message: "A comparison part is missing from the drawing. Read the assembly again.",
       }),
     );

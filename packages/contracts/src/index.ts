@@ -44,6 +44,7 @@ export * from "./cadAssembly.ts";
 export * from "./cadPlacing.ts";
 export * from "./cadShapeCheck.ts";
 export * from "./cadDocument.ts";
+export * as CadDrive from "./cadDrive.ts";
 export * from "./cadLocalRebuild.ts";
 export * from "./cadMates.ts";
 export * from "./cadMilestone.ts";
