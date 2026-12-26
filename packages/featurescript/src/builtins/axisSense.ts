@@ -19,7 +19,8 @@ import { normalized, vector } from "./geometryArgs.ts";
  * - where a boolean took an extruded or turned wall through another body's flat face, joining the two
  *   or cutting with the wall's: the wall's profile edge's, or along the axis it turned about;
  * - an edge a fillet or chamfer made: the edge's it replaced;
- * - an extruded wall: against the extrude; a cone: the way it widens; both turned round in a cut.
+ * - an extruded wall: against the extrude; a cone: the way it widens; both turned round in a cut;
+ * - the wall of a hole its profile had, extruded the way the sketch faces: along the extrude.
  */
 export function axisSense(
   call: BuiltinCall,
@@ -167,9 +168,14 @@ function faceSense(
     const { normal } = normalNear(oc, shape, inside);
     return normal.reduce((sum, n, i) => sum + n * (inside[i]! - at[i]! - along * uncut[i]!), 0) > 0;
   };
-  // A hole is only known where a cut turned a post's wall round, not where the profile had it.
   const [then, now] = [outside(whole.shape), outside(face.shape)];
-  return then !== true || now === null ? null : now ? uncut : negated(uncut);
+  if (then === null || now === null) return null;
+  if (then) return now ? uncut : negated(uncut);
+  // A hole from the start: recorded for an extruded profile's, and there only the way it's drawn.
+  const [edge] = origin.from;
+  const drawn = kind === "Cylinder" && edge ? edgeSense(call, oc, state, model, edge) : null;
+  const way = negated(uncut);
+  return !now && drawn && drawn.reduce((sum, c, i) => sum + c * way[i]!, 0) > 0 ? way : null;
 }
 
 /** The entity of `then`, an earlier state, that face or edge `id` is or came from. */
