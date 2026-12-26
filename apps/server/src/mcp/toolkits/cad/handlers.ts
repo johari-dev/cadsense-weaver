@@ -20,7 +20,15 @@ import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { lookLines, looksWith, nameAfter, notNamedLines, partLines, partsMeant } from "./looks.ts";
+import {
+  isSetAlready,
+  lookLines,
+  looksWith,
+  nameAfter,
+  notNamedLines,
+  partLines,
+  partsMeant,
+} from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
@@ -29,7 +37,7 @@ import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
-import { rebuildLines } from "./rebuilt.ts";
+import { rebuildDraft } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
 import { heldSketches, looseSketches } from "./sketches.ts";
@@ -55,7 +63,7 @@ const PREPARED_BY_MS = 45_000;
 const ANSWERED_BY_MS = 50_000;
 /** So long it waits for the rebuild that its answer tells of. Large parts can take longer. */
 const TOLD_BY_MS = 35_000;
-/** Of the parts in its answer. cad_check lists them all. */
+/** Of the parts in its answer. cad_check lists more. */
 const MAX_PARTS_TOLD = 8;
 
 /** The caller's own thread is the only one these tools can name. */
@@ -431,89 +439,92 @@ const handlersWith = (
           return yield* invalid(
             "Saving takes very long on this computer, and nobody knows yet whether this edit is saved. Use cad_read before you send it again.",
           );
-        // The edit is saved, so nothing after this may look like a failed edit.
-        const named =
-          looks !== null || meant.length === 0
-            ? { ...drawn, refused: [], bodies: looks === null ? [] : bodies, isUnsure: false }
-            : yield* nameAfter(thread, drawn.revision, operations, meant, {
-                forShape: yield* left(NAMED_BY_MS),
-                forAll: yield* left(ANSWERED_BY_MS),
-              });
-        const notNamed = bounded(notNamedLines([...refused, ...named.refused]));
-        const after = yield* inTime(readDraft.pipe(Effect.orElseSucceed(() => null)), 4_000);
-        if (named.isUnsure)
-          return {
-            // The last one that is sure. A later one may hold somebody else's edits.
-            revision: named.revision,
-            changes: [],
-            problems: [],
-            ...(notNamed.length > 0 && { notNamed }),
-            warning:
-              "The features are saved. Saving the names takes very long, and nobody knows yet whether they are set. Use cad_read, then cad_check.",
-          };
-        if (after?.revision !== named.revision)
-          return {
-            revision: named.revision,
-            changes: [],
-            problems: [],
-            ...(notNamed.length > 0 && { notNamed }),
-            warning: `Saved, but not checked: ${
-              after === null
-                ? "the draft could not be read again"
-                : "the draft changed again right after"
-            }. Use cad_read, then cad_check.`,
-          };
-        const changes = bounded([...lookLines(after, named.bodies), ...changeLines(after)]);
-        told.set(yield* session, { revision: named.revision, changes });
-        const sketches = [
-          heldSketches(held, after.workingFeatures),
-          looseSketches(operations, after.workingFeatures),
-        ].flatMap((line) => (line === null ? [] : [clip(line)]));
-        const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-        const [tellBy, lookFor] = [yield* left(TOLD_BY_MS), yield* left(ANSWERED_BY_MS)];
-        // It is saved, so even a defect in here must not look like a failed edit.
-        const outcome = yield* Effect.gen(function* () {
-          const rebuilt = yield* rebuildLines(thread, after, tellBy);
-          // Those that were named are of this very rebuild. Otherwise it is done by now, or took too long.
+        // The edit is saved, so nothing after this may look like a failed edit, not even a defect.
+        return yield* Effect.gen(function* () {
+          const named =
+            looks !== null || meant.length === 0
+              ? { ...drawn, refused: [], bodies: looks === null ? [] : bodies, isUnsure: false }
+              : yield* nameAfter(thread, drawn.revision, operations, meant, {
+                  forShape: yield* left(NAMED_BY_MS),
+                  forAll: yield* left(ANSWERED_BY_MS),
+                });
+          const allRefused = [...refused, ...named.refused];
+          const notNamed = bounded(notNamedLines(allRefused));
+          const after = yield* inTime(readDraft.pipe(Effect.orElseSucceed(() => null)), 4_000);
+          if (named.isUnsure)
+            return {
+              // The last one that is sure. A later one may hold somebody else's edits.
+              revision: named.revision,
+              changes: [],
+              problems: [],
+              ...(notNamed.length > 0 && { notNamed }),
+              warning:
+                "The features are saved. Saving the names takes very long, and nobody knows yet whether they are set. Use cad_read, then cad_check.",
+            };
+          if (after?.revision !== named.revision)
+            return {
+              revision: named.revision,
+              changes: [],
+              problems: [],
+              ...(notNamed.length > 0 && { notNamed }),
+              warning: `Saved, but not checked: ${
+                after === null
+                  ? "the draft could not be read again"
+                  : "the draft changed again right after"
+              }. Use cad_read, then cad_check.`,
+            };
+          const { lines: rebuilt, result } = yield* rebuildDraft(
+            thread,
+            after,
+            yield* left(TOLD_BY_MS),
+          );
+          const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const made =
-            named.bodies.length > 0
-              ? named.bodies
-              : ((yield* inTime(
-                  drawing
-                    .bodiesAt({ threadId: thread, draftRevision: after.revision })
-                    .pipe(Effect.orElseSucceed(() => [])),
-                  Math.min(3_000, lookFor),
-                )) ?? []);
-          const { parts, lost } = partLines(after, made);
+            result &&
+            (yield* inTime(
+              drawing.bodiesIn({ threadId: thread, result }).pipe(Effect.orElseSucceed(() => null)),
+              Math.min(3_000, yield* left(ANSWERED_BY_MS)),
+            ));
+          // Those that were named, if it takes too long now.
+          const seen = made ?? named.bodies;
+          const { parts, lost } = partLines(after, seen, made !== null);
+          const changes = bounded([...lookLines(after, seen), ...changeLines(after)]);
+          told.set(yield* session, { revision: named.revision, changes });
+          const sketches = [
+            heldSketches(held, after.workingFeatures),
+            looseSketches(operations, after.workingFeatures),
+          ].flatMap((line) => (line === null ? [] : [clip(line)]));
+          const stillNotNamed = allRefused.filter((one) => !isSetAlready(after, seen, one));
           return {
+            revision: named.revision,
+            changes,
+            problems: boundedProblems(checkDraft(after).problems),
             rebuilt: bounded(rebuilt),
             parts: bounded([
               // Without any, nobody knows where the names go.
-              ...(made.length === 0 ? [] : lost),
+              ...(seen.length === 0 ? [] : lost),
               ...parts.slice(0, MAX_PARTS_TOLD),
               ...(parts.length > MAX_PARTS_TOLD
-                ? [`${parts.length - MAX_PARTS_TOLD} more. cad_check lists them.`]
+                ? [`${parts.length - MAX_PARTS_TOLD} more. cad_check lists more of them.`]
                 : []),
             ]),
+            ...(stillNotNamed.length > 0 && { notNamed: bounded(notNamedLines(stillNotNamed)) }),
+            ...(sketches.length > 0 && { sketches: sketches.join(" ") }),
+            ...(late !== null && { warning: late.words }),
           };
         }).pipe(
           Effect.catchDefect((defect) =>
             Effect.logWarning("Could not tell what an edit came to.", { defect }).pipe(
               Effect.as({
-                rebuilt: ["Saved, but this computer cannot say what came of it. Use cad_check."],
+                revision: drawn.revision,
+                changes: [],
+                problems: [],
+                warning:
+                  "Saved, but this computer could not look at what came of it, and names of parts may not be set. Use cad_read, then cad_check.",
               }),
             ),
           ),
         );
-        return {
-          revision: named.revision,
-          changes,
-          problems: boundedProblems(checkDraft(after).problems),
-          ...outcome,
-          ...(notNamed.length > 0 && { notNamed }),
-          ...(sketches.length > 0 && { sketches: sketches.join(" ") }),
-          ...(late !== null && { warning: late.words }),
-        };
       }),
     // From the first moment, because agents ask for the result in the same one.
     (call) =>
@@ -530,7 +541,7 @@ const handlersWith = (
       const { problems, withoutRules, untraceable } = checkDraft(draft);
       const sent = yield* sentLines(yield* threadId, draft);
       const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
-      const rebuilt = yield* rebuildLines(
+      const { lines: rebuilt, result } = yield* rebuildDraft(
         yield* threadId,
         draft,
         Math.max(0, REBUILT_BY_MS - spentMs),
@@ -543,7 +554,9 @@ const handlersWith = (
           Effect.timeout("5 seconds"),
           Effect.orElseSucceed(() => []),
         );
-      const { parts, lost } = partLines(draft, bodies);
+      // Where this computer built nothing, they are as Onshape had them at the last sync.
+      const areOfDraft = result !== null && result.modelId !== null;
+      const { parts, lost } = partLines(draft, bodies, areOfDraft);
       const notChecked = [
         ...(early === null ? [] : [early]),
         ...(lag === null ? [] : [lag.words]),

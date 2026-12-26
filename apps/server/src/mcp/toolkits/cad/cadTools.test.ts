@@ -144,18 +144,23 @@ const connect = Effect.fn("connect")(function* (
   let batch: CadBatch | null = null;
   /** Of the last shape that this computer made. */
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
+  /** As Onshape had it at the last sync. The real one shows it where this computer has no shape. */
+  let synced: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
+  /** Holds what a rebuild looks up before it starts, which nothing can interrupt. */
+  let beforeStart: Effect.Effect<void> = Effect.void;
   let beforeCaller: Effect.Effect<void> = Effect.void;
   /** There is one more body, and nobody knows which feature made it. */
   let hasStray = false;
   let beforeBodies: Effect.Effect<void> = Effect.void;
   /** Has one for each time that a call looks for edits that still run. */
   const looksForEdits = yield* Queue.unbounded<void>();
-  const bodiesNow = ({ threadId }: { readonly threadId: ThreadId }) =>
+  const bodiesNow = ({ threadId }: { readonly threadId: ThreadId }, from = () => shape) =>
     Effect.suspend(() => beforeBodies).pipe(
       Effect.andThen(mirror.readDraft({ threadId })),
       Effect.map(({ workingFeatures, historySince }) => {
         const order = workingFeatures.map(({ featureId }) => featureId);
-        const bodies = shape === null ? [] : draftBodies(shape, order, historySince);
+        const header = from();
+        const bodies = header === null ? [] : draftBodies(header, order, historySince);
         const stray = bodies.slice(0, 1).map((body) => ({ ...body, name: "Stray", part: null }));
         return hasStray ? [...bodies, ...stray] : bodies;
       }),
@@ -189,14 +194,20 @@ const connect = Effect.fn("connect")(function* (
               // Without a solid there is no shape any more, as in the real one.
               dropLocal: () => Effect.sync(() => void (shape = null)),
               shapesOf: (threadId) =>
-                Effect.map(onshapeShape(threadId), (onshapePath) => ({
-                  onshapePath,
-                  synced: "same",
-                  storedAt: null,
-                  partsWithoutShape: 0,
-                  localRevision,
-                  milestoneId: null,
-                })),
+                Effect.map(
+                  Effect.andThen(
+                    Effect.suspend(() => beforeStart),
+                    onshapeShape(threadId),
+                  ),
+                  (onshapePath) => ({
+                    onshapePath,
+                    synced: "same",
+                    storedAt: null,
+                    partsWithoutShape: 0,
+                    localRevision,
+                    milestoneId: null,
+                  }),
+                ),
             }),
           ),
           Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-cad-tools-" })),
@@ -216,7 +227,7 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.provide(
         Layer.succeed(CadPlacedDrawing.CadPlacedDrawing)({
-          bodiesAt: bodiesNow,
+          bodiesAt: (input) => bodiesNow(input, () => shape ?? synced),
           bodiesIn: ({ result, ...input }) =>
             result.modelId === null ? Effect.succeed([]) : bodiesNow(input),
           bodies: () => Effect.die("unused"),
@@ -304,6 +315,9 @@ const connect = Effect.fn("connect")(function* (
     looksForEdits,
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
+    holdStart: (next: Effect.Effect<void>) => void (beforeStart = next),
+    /** From here on, Onshape has the shape that this computer made last. */
+    syncShape: () => void (synced = shape),
     addStray: () => void (hasStray = true),
     /** Runs each time somebody asks which bodies there are. */
     beforeBodies: (next: Effect.Effect<void>) => void (beforeBodies = next),
@@ -1215,14 +1229,20 @@ live("a read waits also for an edit that begins while it waits for another", () 
   }),
 );
 
+// An edit answers what came of it. Ways to fail: a saved edit looks like a failed one because the rebuild is slow,
+// hangs or has a defect of Weaver's own, an older shape passes for the new one, a name is said to be set and not
+// to be, or a size is wrong.
 live("an edit answers how its rebuild went, and what came out and how large", () =>
   Effect.gen(function* () {
-    const { call, beforeBodies, holdRebuild, revision, now } = yield* emptyPart();
-    const first = yield* call("cad_edit", { revision, edits: adding(...plate.slice(0, 2)) });
+    const { call, holdRebuild, revision } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [-0.2])),
+    });
     expect(first.rebuilt[0]).toBe("The whole draft was rebuilt on this computer.");
     expect(first.parts).toEqual([
       expect.stringMatching(
-        /^"Plate"; part 1 of feature \S+; [\d.]+ x [\d.]+ x 6 mm along X, Y, Z, from [-\d.]+, [-\d.]+, 0$/,
+        /; part 1 of feature rail; 60 x 40 x 6 mm along X, Y, Z, from -200, 0, 0$/,
       ),
     ]);
     // What cannot be built is said right here, without another call.
@@ -1231,24 +1251,120 @@ live("an edit answers how its rebuild went, and what came out and how large", ()
       edits: adding(unbuilt("special")),
     });
     expect(second.rebuilt[0]).toContain('"Special" (special)');
-    // A mistake of Weaver's own, or a slow rebuild, leaves a saved edit saved.
-    beforeBodies(Effect.die("broken"));
-    const third = yield* call("cad_edit", {
+    const many = yield* call("cad_edit", {
       revision: second.revision,
-      edits: [{ action: "delete", featureId: "special" }],
+      edits: [
+        { action: "delete", featureId: "special" },
+        ...adding(...blocks("feet", "Feet", [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8])),
+      ],
     });
-    expect(third.rebuilt).toEqual([expect.stringContaining("Saved, but")]);
-    expect(third.revision).toBe((yield* now).revision);
-    beforeBodies(Effect.void);
+    expect(many.parts).toHaveLength(9);
+    expect(many.parts.at(-1)).toBe("2 more. cad_check lists more of them.");
+    expect((yield* call("cad_check")).parts).toHaveLength(10);
     holdRebuild();
-    const [fourth, took] = yield* timed(
+    const [slow, took] = yield* timed(
       call("cad_edit", {
-        revision: third.revision,
-        edits: adding(...blocks("rail", "Rail", [0.2])),
+        revision: many.revision,
+        edits: adding(...blocks("lid", "Lid", [1])),
       }),
     );
-    expect(fourth.rebuilt).toEqual([expect.stringContaining("Still being rebuilt")]);
+    expect(slow.rebuilt).toEqual([expect.stringContaining("Still being rebuilt")]);
+    expect(slow.parts).toEqual([]);
     expect(took).toBeLessThan(50_000);
+  }),
+);
+
+live("a saved edit never looks failed when looking at what came of it breaks or hangs", () =>
+  Effect.gen(function* () {
+    const { call, beforeBodies, holdStart, revision, now } = yield* emptyPart();
+    beforeBodies(Effect.die("broken"));
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    expect(first.warning).toContain("Saved, but");
+    expect(first.revision).toBe((yield* now).revision);
+    // Also when it breaks while a part is named.
+    const second = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [...adding(...blocks("lid", "Lid", [0.1])), naming("lid", "Cover")],
+    });
+    expect(second.warning).toContain("Saved, but");
+    expect((yield* now).workingFeatures).toHaveLength(4);
+    beforeBodies(Effect.void);
+    // A disk that hangs where a rebuild cannot be interrupted.
+    holdStart(Effect.sleep("3 minutes"));
+    const [third, took] = yield* timed(
+      call("cad_edit", {
+        revision: second.revision,
+        edits: adding(...blocks("foot", "Foot", [0.2])),
+      }),
+    );
+    expect(third.rebuilt).toEqual([expect.stringContaining("Still being rebuilt")]);
+    expect(took).toBeLessThan(56_000);
+  }),
+);
+
+live("never gives the sizes of an older shape for those of the edit", () =>
+  Effect.gen(function* () {
+    const { call, refusal, syncShape, revision } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    syncShape();
+    const second = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [{ action: "delete", featureId: "rail" }, ...adding(unbuilt("special"))],
+    });
+    expect(second.rebuilt[0]).toContain('"Special" (special)');
+    expect(second.parts).toEqual([]);
+    // The check still lists what there is to name, but not how large it was.
+    const { parts } = yield* call("cad_check");
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).not.toContain(" mm");
+    const { revision: empty } = yield* call("cad_edit", {
+      revision: second.revision,
+      edits: [{ action: "delete", featureId: "railSketch" }],
+    });
+    expect(
+      yield* refusal("cad_edit", { revision: empty, edits: [naming("special", "Cover")] }),
+    ).toContain("Nothing was saved.");
+  }),
+);
+
+live("refuses a name alone while there is no shape, and does not take back one that is set", () =>
+  Effect.gen(function* () {
+    const { call, refusal, revision } = yield* emptyPart();
+    const first = yield* call("cad_edit", { revision, edits: adding(unbuilt("special")) });
+    expect(
+      yield* refusal("cad_edit", {
+        revision: first.revision,
+        edits: [naming("special", "Cover")],
+      }),
+    ).toContain("no shape of the draft now");
+    const name = naming("rail", "Side rail", { color: "#336699" });
+    const second = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [
+        { action: "delete", featureId: "special" },
+        ...adding(...blocks("rail", "Rail", [0])),
+        name,
+      ],
+    });
+    expect(second.notNamed).toBeUndefined();
+    // Not built to its end, so no name can be set, but this one is there.
+    const third = yield* call("cad_edit", {
+      revision: second.revision,
+      edits: [...adding(unbuilt("special")), name],
+    });
+    expect(unsized(third.parts)).toEqual(['"Side rail"; part 1 of feature rail; #336699']);
+    expect(third.notNamed).toBeUndefined();
+    const fourth = yield* call("cad_edit", {
+      revision: third.revision,
+      edits: [...adding(unbuilt("other")), naming("rail", "Top rail")],
+    });
+    expect(fourth.notNamed).toEqual([expect.stringContaining('"Top rail"')]);
   }),
 );
 

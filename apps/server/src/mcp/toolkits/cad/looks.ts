@@ -193,6 +193,23 @@ export const looksWith = (
   bodies: Bodies,
 ) => setOn(partLooks, meant, bodies);
 
+/** Whether the part has just that name and color already, from before, so that nothing is missing. */
+export const isSetAlready = (
+  { partLooks = [] }: CadDraft,
+  bodies: Bodies,
+  { wanted: { featureId, number, name, color } }: Refused,
+) => {
+  if (number === undefined && madeBy(bodies, featureId).length > 1) return false;
+  const own = partLooks.find(
+    (one) => one.madeBy === featureId && one.nth === (number ?? 1) - 1 && bodyFor(one, bodies),
+  );
+  return (
+    own !== undefined &&
+    (name === undefined || own.name === name.trim()) &&
+    (color === undefined || (own.color && hexOf(own.color)) === color.toLowerCase())
+  );
+};
+
 /** What agents hear of names and colors that went to no part. */
 export const notNamedLines = (refused: ReadonlyArray<Refused>) =>
   refused.map(({ wanted: { featureId, name, color }, why }) => {
@@ -298,17 +315,24 @@ export const lookLines = (
 };
 
 const inMm = (meters: number) => Number((meters * 1000).toPrecision(4));
-/** How large a body is and where, to compare with what was asked for. Round sides come out a little smaller. */
+/** How large a body is and where: the box around what is drawn, so round sides come out a little smaller. */
 const sizeLine = ({ min, max }: DraftBody["box"]) =>
   `${max.map((to, axis) => inMm(to - min[axis]!)).join(" x ")} mm along X, Y, Z, from ${min.map(inMm).join(", ")}`;
 
-/** What the draft makes, and which of its names reach no part. `bodies` are those of the last rebuild. */
-export const partLines = ({ partLooks = [] }: CadDraft, bodies: ReadonlyArray<DraftBody>) => {
+/**
+ * What the draft makes, and which of its names reach no part. Without sizes unless the bodies are of a rebuild of
+ * this very draft: those of an older shape would pass for what came of the last edit.
+ */
+export const partLines = (
+  { partLooks = [] }: CadDraft,
+  bodies: ReadonlyArray<DraftBody>,
+  areOfDraft: boolean,
+) => {
   const looks = new Map(partLooks.map((one) => [`${one.nth} ${one.madeBy}`, one]));
   const found = new Set<string>();
   const parts = bodies.map(({ name, part, box }) => {
-    if (part === null)
-      return `${quotedName(name)}; nobody knows which feature made it; ${sizeLine(box)}`;
+    const size = areOfDraft ? `; ${sizeLine(box)}` : "";
+    if (part === null) return `${quotedName(name)}; nobody knows which feature made it${size}`;
     const key = `${part.nth} ${part.madeBy}`;
     const own = looks.get(key);
     const isFor = own !== undefined && bodyFor(own, bodies) !== null;
@@ -316,7 +340,7 @@ export const partLines = ({ partLooks = [] }: CadDraft, bodies: ReadonlyArray<Dr
     const color = isFor ? own.color : undefined;
     // The shape can be from just before it was named.
     const shown = isFor ? (own.name ?? name) : name;
-    return `${quotedName(shown)}; part ${part.nth + 1} of feature ${part.madeBy}${color ? `; ${hexOf(color)}` : ""}; ${sizeLine(box)}`;
+    return `${quotedName(shown)}; part ${part.nth + 1} of feature ${part.madeBy}${color ? `; ${hexOf(color)}` : ""}${size}`;
   });
   const lost = [...looks].flatMap(([key, one]) =>
     found.has(key)
