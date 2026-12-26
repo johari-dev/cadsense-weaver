@@ -46,7 +46,7 @@ import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { lengthOf, parseExpression } from "./expression.ts";
 import { inputsOf } from "./feature.ts";
 import { importParts } from "./localCopies.testkit.ts";
-import { packedPick, plate, plateIds, plateSketch } from "./plate.testkit.ts";
+import { blocks, packedPick, plate, plateIds, plateSketch, unbuilt } from "./plate.testkit.ts";
 import bracket from "./fixtures/bracket.json" with { type: "json" };
 
 // Every call goes through the MCP server's HTTP route with an issued credential.
@@ -100,6 +100,7 @@ interface Result {
   readonly sent?: ReadonlyArray<string>;
   readonly parts: ReadonlyArray<string>;
   readonly notChecked: ReadonlyArray<string>;
+  readonly notNamed?: ReadonlyArray<string>;
   readonly warning?: string;
 }
 
@@ -135,12 +136,16 @@ const connect = Effect.fn("connect")(function* (
   let batch: CadBatch | null = null;
   /** Of the last shape that this computer made. */
   let shape: Pick<CadModelHeader, "parts" | "meshes"> | null = null;
+  /** There is one more body, and nobody knows which feature made it. */
+  let hasStray = false;
   const drawing: Pick<CadPlacedDrawing.CadPlacedDrawing["Service"], "bodiesAt"> = {
     bodiesAt: ({ threadId }) =>
       mirror.readDraft({ threadId }).pipe(
         Effect.map(({ workingFeatures, historySince }) => {
           const order = workingFeatures.map(({ featureId }) => featureId);
-          return shape === null ? [] : draftBodies(shape, order, historySince);
+          const bodies = shape === null ? [] : draftBodies(shape, order, historySince);
+          const stray = bodies.slice(0, 1).map((body) => ({ ...body, name: "Stray", part: null }));
+          return hasStray ? [...bodies, ...stray] : bodies;
         }),
       ),
   };
@@ -264,6 +269,7 @@ const connect = Effect.fn("connect")(function* (
     copies,
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
+    addStray: () => void (hasStray = true),
     /** The user sends something, or it gets further. */
     send: (next: CadBatch) => void (batch = next),
     history: mirror.readHistory({ threadId: mine }),
@@ -286,10 +292,11 @@ const connect = Effect.fn("connect")(function* (
   };
 });
 
-const live = <A, E>(
-  name: string,
-  test: () => Effect.Effect<A, E, Effect.Services<ReturnType<typeof connect>>>,
-) => it.effect(name, () => Effect.scoped(test()).pipe(Effect.provide(NodeHttpServer.layerTest)));
+type Services = Effect.Services<ReturnType<typeof connect>>;
+const inScope = <A, E>(test: Effect.Effect<A, E, Services>) =>
+  Effect.scoped(test).pipe(Effect.provide(NodeHttpServer.layerTest));
+const live = <A, E>(name: string, test: () => Effect.Effect<A, E, Services>) =>
+  it.effect(name, () => inScope(test()));
 
 const featureIn = (drafts: ReadonlyMap<ThreadId, CadDraft>, featureId: string): OnshapeFeature => {
   const feature = drafts.get(mine)?.workingFeatures.find((item) => item.featureId === featureId);
@@ -467,10 +474,7 @@ live("names a part once it is drawn, and it keeps the name through a new size", 
     const { featureId } = drawn.at(-1)!;
     const add = drawn.map((feature) => ({ action: "add", feature }));
     const name = { action: "set_part", featureId, name: "Side plate" };
-    const both = { revision, edits: [...add, name] };
-    expect(yield* agent.refusal("cad_edit", both)).toContain("look at the parts in cad_check");
     const looksNow = Effect.map(mirror.readDraft({ threadId: mine }), (draft) => draft.partLooks);
-    expect((yield* mirror.readDraft({ threadId: mine })).workingFeatures).toEqual([]);
 
     const first = yield* agent.call("cad_edit", { revision, edits: add });
     // Nothing has been built yet, so there is no part to name.
@@ -491,10 +495,6 @@ live("names a part once it is drawn, and it keeps the name through a new size", 
     expect((yield* looksNow)?.[0]?.given).not.toEqual(before);
 
     const { revision: last } = yield* agent.call("cad_read");
-    const remove = { action: "delete", featureId };
-    expect(yield* agent.refusal("cad_edit", { revision: last, edits: [remove, name] })).toContain(
-      "deleted in the same call",
-    );
     // So thin, it is not surely the same part, and the agent hears that its name goes to none.
     const thin = update(ids.thickness, quantity("lengthValue", "2 mm"));
     yield* agent.call("cad_edit", { revision: last, edits: [thin] });
@@ -502,6 +502,231 @@ live("names a part once it is drawn, and it keeps the name through a new size", 
       expect.stringMatching(/^NO PART is surely number 1 .*"Side plate" goes to none/),
       expect.stringContaining(part),
     ]);
+  }),
+);
+
+// Drawing a part and naming it in one call. Ways to fail: the shape is refused or drawn twice because of the
+// name, a wrong body gets it, the agent is told of a name that is not there, or undo needs two steps.
+
+/** An empty part, and what an agent does to it. */
+const emptyPart = Effect.fn("emptyPart")(function* () {
+  const agent = yield* connect(bracket.features);
+  const { mirror } = agent.copies;
+  yield* mirror.startPart({ threadId: mine }, "user");
+  const { revision } = yield* agent.call("cad_read");
+  const now = mirror.readDraft({ threadId: mine });
+  return { ...agent, mirror, revision, now };
+});
+const adding = (...features: ReadonlyArray<object>) =>
+  features.map((feature) => ({ action: "add", feature }));
+const naming = (featureId: string, name: string, more: object = {}) => ({
+  action: "set_part",
+  featureId,
+  name,
+  ...more,
+});
+
+live("V1 draws a part and names it in one call, and one undo takes back both", () =>
+  Effect.gen(function* () {
+    const { call, mirror, revision, now } = yield* emptyPart();
+    const history = mirror.readHistory({ threadId: mine });
+    const [start] = yield* history;
+    const edits = [
+      ...adding(...blocks("rail", "Rail", [0]), ...blocks("lid", "Lid", [0.1])),
+      naming("rail", "Side rail", { color: "#336699" }),
+      naming("lid", "Lid plate"),
+    ];
+    const saved = yield* call("cad_edit", { revision, edits });
+    expect(saved.notNamed).toBeUndefined();
+    expect(saved.changes.slice(0, 2)).toEqual([
+      'Part 1 of "Rail" (rail): "Side rail", #336699',
+      'Part 1 of "Lid" (lid): "Lid plate"',
+    ]);
+    expect(saved.revision).toBe((yield* now).revision);
+    expect((yield* call("cad_check")).parts.toSorted()).toEqual([
+      '"Lid plate"; part 1 of feature lid',
+      '"Side rail"; part 1 of feature rail; #336699',
+    ]);
+    // One version for all of it, whose undo leads to the empty part.
+    const versions = yield* history;
+    expect(versions.map((one) => one.revision)).toEqual([saved.revision, start!.revision]);
+    expect(versions[0]).toMatchObject({ undoTo: start!.revision, redoTo: null, author: "agent" });
+    const undone = yield* mirror.updateDraft(
+      {
+        threadId: mine,
+        revision: saved.revision,
+        operations: (yield* now).workingFeatures.map(({ featureId }) => ({
+          _tag: "delete-feature",
+          featureId,
+        })),
+        partLooks: [],
+      },
+      "user",
+    );
+    expect((yield* history)[0]).toMatchObject({
+      revision: undone.revision,
+      undoTo: null,
+      redoTo: saved.revision,
+    });
+  }),
+);
+
+it.effect.each<{
+  readonly title: string;
+  readonly features: ReadonlyArray<object>;
+  readonly name: ReturnType<typeof naming>;
+  readonly why: RegExp;
+  readonly parts: ReadonlyArray<string>;
+  readonly hasStray?: true;
+}>([
+  {
+    title: "its feature makes two",
+    features: blocks("rail", "Rail", [0, 0.1]),
+    name: naming("rail", "Side rail"),
+    why: /before you have seen their numbers/,
+    parts: ["part 1 of feature rail", "part 2 of feature rail"],
+  },
+  {
+    title: "it asks for a number that nobody has seen yet",
+    features: blocks("rail", "Rail", [0]),
+    name: naming("rail", "Side rail", { number: 2 }),
+    why: /before you have seen their numbers/,
+    parts: ["part 1 of feature rail"],
+  },
+  {
+    title: "its feature joins another part",
+    features: [...blocks("rail", "Rail", [0]), ...blocks("lid", "Lid", [0.03], "ADD")],
+    name: naming("lid", "Lid plate"),
+    why: /belongs to the earliest feature/,
+    parts: ["part 1 of feature rail"],
+  },
+  {
+    title: "a later feature was not built",
+    features: [...blocks("rail", "Rail", [0]), unbuilt("special")],
+    name: naming("rail", "Side rail"),
+    why: /did not build the shape to its end/,
+    parts: [],
+  },
+  {
+    title: "nobody knows which feature made one of the parts",
+    features: blocks("rail", "Rail", [0]),
+    name: naming("rail", "Side rail"),
+    why: /before you have seen their numbers/,
+    parts: ["part 1 of feature rail", "nobody knows which feature made it"],
+    hasStray: true,
+  },
+])("V2 saves the shape and does not guess the part when $title", (one) =>
+  inScope(
+    Effect.gen(function* () {
+      const { call, addStray, revision, now } = yield* emptyPart();
+      if (one.hasStray) addStray();
+      const edits = [...adding(...one.features), one.name];
+      const saved = yield* call("cad_edit", { revision, edits });
+      expect(saved.notNamed).toEqual([expect.stringMatching(one.why)]);
+      expect(saved.notNamed?.[0]).toContain(`"${one.name.name}"`);
+      expect(saved.parts).toHaveLength(one.parts.length);
+      for (const part of one.parts) expect(saved.parts.join("\n")).toContain(part);
+      const draft = yield* now;
+      expect(draft.workingFeatures).toHaveLength(one.features.length);
+      expect(draft.partLooks).toBeUndefined();
+      expect(saved.revision).toBe(draft.revision);
+    }),
+  ),
+);
+
+live("V3 names the parts it can, and says which it cannot", () =>
+  Effect.gen(function* () {
+    const { call, revision } = yield* emptyPart();
+    const edits = [
+      ...adding(...blocks("rail", "Rail", [0]), ...blocks("feet", "Feet", [0.1, 0.2])),
+      naming("rail", "Side rail"),
+      naming("feet", "Foot"),
+    ];
+    const saved = yield* call("cad_edit", { revision, edits });
+    expect(saved.notNamed).toEqual([expect.stringContaining('feature feet: "Foot"')]);
+    expect(saved.parts).toContain('"Side rail"; part 1 of feature rail');
+    expect(saved.changes[0]).toContain('"Side rail"');
+  }),
+);
+
+live("V4 keeps the features when a name for a part that was there cannot be set", () =>
+  Effect.gen(function* () {
+    const { call, refusal, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    yield* call("cad_check");
+    const more = adding(...blocks("lid", "Lid", [0.1]));
+    const edits = [...more, naming("gone", "Nothing"), naming("rail", "Side rail")];
+    const saved = yield* call("cad_edit", { revision: first.revision, edits });
+    expect(saved.notNamed).toEqual([expect.stringContaining("no feature gone")]);
+    expect((yield* now).partLooks).toMatchObject([{ madeBy: "rail", name: "Side rail" }]);
+    const remove = { action: "delete", featureId: "rail" };
+    const { notNamed } = yield* call("cad_edit", {
+      revision: saved.revision,
+      edits: [remove, { action: "delete", featureId: "railSketch" }, naming("rail", "Again")],
+    });
+    expect(notNamed).toEqual([expect.stringContaining("deleted in the same call")]);
+    // Alone, a name that goes nowhere is a refused edit.
+    const { revision: last } = yield* now;
+    expect(
+      yield* refusal("cad_edit", { revision: last, edits: [naming("gone", "Nothing")] }),
+    ).toContain("Nothing was saved.");
+    expect((yield* now).revision).toBe(last);
+  }),
+);
+
+live("V5 drops the names when the user edits before the shape is there", () =>
+  Effect.gen(function* () {
+    const { call, copies, revision, now } = yield* emptyPart();
+    const variable = bracket.features.find(({ featureId }) => featureId === ids.thickness)!;
+    const theirs = { ...variable, featureId: "theirs" } as unknown as OnshapeFeature;
+    copies.afterAgentSaves(
+      copies
+        .editAsUser(mine, [{ _tag: "add-feature", feature: theirs, afterFeatureId: null }])
+        .pipe(Effect.asVoid),
+    );
+    const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+    const saved = yield* call("cad_edit", { revision, edits });
+    expect(saved.notNamed).toEqual([expect.stringContaining("The draft changed right after")]);
+    expect(saved.warning).toContain("the draft changed again right after");
+    const draft = yield* now;
+    expect(draft.workingFeatures).toHaveLength(3);
+    expect(draft.partLooks).toBeUndefined();
+  }),
+);
+
+live("V6 answers in time when the shape never comes, and the features are saved once", () =>
+  Effect.gen(function* () {
+    const { call, holdRebuild, revision, now } = yield* emptyPart();
+    holdRebuild();
+    const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+    const saved = yield* Effect.raceFirst(
+      call("cad_edit", { revision, edits }),
+      TestClock.adjust("250 millis").pipe(
+        Effect.andThen(TestClock.withLive(Effect.sleep("20 millis"))),
+        Effect.forever,
+      ),
+    );
+    expect(yield* Clock.currentTimeMillis).toBeLessThan(50_000);
+    expect(saved.notNamed).toEqual([expect.stringContaining("still building the shape")]);
+    expect(saved.revision).toBe((yield* now).revision);
+    expect((yield* now).workingFeatures).toHaveLength(2);
+  }),
+);
+
+live("V7 a check and a read in the same moment as the edit are of the draft after it", () =>
+  Effect.gen(function* () {
+    const { call, revision } = yield* emptyPart();
+    const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+    const [saved, checked, read] = yield* Effect.all(
+      [call("cad_edit", { revision, edits }), call("cad_check"), call("cad_read")],
+      { concurrency: "unbounded" },
+    );
+    expect(checked.revision).toBe(saved.revision);
+    expect(checked.parts).toEqual(['"Side rail"; part 1 of feature rail']);
+    expect(read.revision).toBe(saved.revision);
   }),
 );
 

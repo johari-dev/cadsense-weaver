@@ -123,7 +123,7 @@ const CadEdit = Schema.Union([
     number: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1_000 })).annotate({
         description:
-          "Which one, if the feature makes several, as cad_check lists them. Default: 1.",
+          "Which one, if the feature makes several, as cad_check lists them. Default: the only one.",
       }),
     ),
     name: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
@@ -140,7 +140,7 @@ export type CadEdit = typeof CadEdit.Type;
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
   description:
-    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature, or use set_variable if cad_read lists it in a Variable Studio. That also changes the other Part Studios that use it, so do it only when the user wants that, and tell them which ones. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Once the parts of your own are drawn and cad_check lists them, give each a telling name with set_part, and a color if the user wants one. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can send it with Send to Onshape in the CAD panel. Use cad_check to rebuild it on this computer.',
+    'Add, update or delete features in the draft, all or none. The user edits the same draft, so an old `revision` is refused: read again. If a size is a variable such as #width, edit the variable\'s feature, or use set_variable if cad_read lists it in a Variable Studio. That also changes the other Part Studios that use it, so do it only when the user wants that, and tell them which ones. For a hole, sketch a point on the flat face it enters, never on Top, Front or Right, because the hole starts there and cuts one way. Then add a `hole` feature on that point with startStyle SKETCH and oppositeDirection false, not a circle and a cut. Draw only points in that sketch and pick them as `qBodyType(qCreatedBy(makeId(id), EntityType.VERTEX), BodyType.POINT)`: a sketch on a face holds the outline of that face too, so without qBodyType the hole is also drilled at every corner of the part. Dimension the point from the geometry it relates to, with an existing variable where one fits, such as #width / 2. Give each part you draw a telling name with set_part in the same call, by the feature that begins it, and a color if the user wants one. The shape is saved also when a name cannot be set, which `notNamed` says. Do not change features you were not asked about, not even to add a variable. Pick geometry with queries that survive a size change: a whole sketch, `qCreatedBy(makeId("Top"), EntityType.FACE)`, the end face of an extrude that adds material as `qCapEntity(makeId(id), CapType.END, EntityType.FACE)`, or what a feature made narrowed by `qGeometry` or `qParallelEdges`. Never use qClosestTo, qContainsPoint, ids like JHC, or `makeId(id) + "..."`. Only the draft changes: nothing is sent to Onshape, and only the user can send it with Send to Onshape in the CAD panel. Use cad_check to rebuild it on this computer.',
   parameters: Schema.Struct({
     revision: Revision,
     edits: Schema.Array(CadEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
@@ -149,6 +149,9 @@ const CadEditTool = Tool.make("cad_edit", {
     revision: NonNegativeInt,
     changes: Lines,
     problems: Problems,
+    /** Names and colors that went to no part, with the parts there are. The rest of the edit is saved. */
+    notNamed: Schema.optional(Lines),
+    parts: Schema.optional(Lines),
     warning: Schema.optional(Schema.String),
   }),
 })

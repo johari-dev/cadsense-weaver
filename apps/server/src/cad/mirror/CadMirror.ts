@@ -142,10 +142,22 @@ export class CadMirror extends Context.Service<
     /** Finds out the version of the tab for a copy from before that was kept. One read, and only once. */
     readonly learnTabVersion: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     readonly readDraft: (input: CadThreadInput) => Effect.Effect<CadDraft, CadLocalError>;
+    /**
+     * With `joinsLast`, it belongs to the edit that made `revision`, and one undo takes back both. That one
+     * has to be the caller's own.
+     */
     readonly updateDraft: (
       input: CadUpdateDraftInput,
       author: CadDraftAuthor,
+      about?: Pick<LocalCopies.About, "joinsLast">,
     ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
+    /** Runs an agent's edit that is saved in more than one step. Nobody is kept from editing meanwhile. */
+    readonly inSteps: <A, E, R>(
+      threadId: ThreadId,
+      edit: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
+    /** Waits for the edits that run in steps now. An agent asks for the result in the same moment. */
+    readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
     readonly readHistory: (
       input: CadThreadInput,
     ) => Effect.Effect<ReadonlyArray<CadDraftVersionSummary>, CadLocalError>;
@@ -332,6 +344,8 @@ const make = Effect.gen(function* () {
   const copyLock = yield* KeyedLock.make<ThreadId>();
   /** Held for a whole import or sync, so an older read of main cannot land after a newer one. */
   const syncLock = yield* KeyedLock.make<ThreadId>();
+  /** Held for a whole edit of an agent. Never taken while one of the others is held. */
+  const stepsLock = yield* KeyedLock.make<ThreadId>();
   const changes = yield* PubSub.unbounded<ThreadId>();
   const syncing = new Map<ThreadId, number>();
   const scope = yield* Effect.scope;
@@ -812,8 +826,17 @@ const make = Effect.gen(function* () {
     return draftOf(yield* copyLock.withLock(threadId, openExisting(threadId)));
   });
 
+  const inSteps: CadMirror["Service"]["inSteps"] = (threadId, edit) =>
+    stepsLock.withLock(threadId, edit);
+  const settled: CadMirror["Service"]["settled"] = ({ threadId }) =>
+    stepsLock.withLock(threadId, Effect.void);
+
   const updateDraft: CadMirror["Service"]["updateDraft"] = Effect.fn("CadMirror.updateDraft")(
-    function* ({ threadId, revision, operations, variableChanges: wanted, partLooks }, author) {
+    function* (
+      { threadId, revision, operations, variableChanges: wanted, partLooks },
+      author,
+      about,
+    ) {
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openExisting(threadId);
         if (copy.revision !== revision) return yield* refuse("draft-changed");
@@ -836,7 +859,12 @@ const make = Effect.gen(function* () {
           author === "agent"
             ? yield* noteRequest(threadId, copy, next, yield* asked.current(threadId))
             : null;
-        return yield* copies.save(threadId, copy, next, { author, history: "continue", request });
+        return yield* copies.save(threadId, copy, next, {
+          author,
+          history: "continue",
+          request,
+          ...about,
+        });
       }).pipe((edit) => copyLock.withLock(threadId, edit));
       yield* announce(threadId);
       return { revision: saved };
@@ -1330,6 +1358,8 @@ const make = Effect.gen(function* () {
     learnTabVersion,
     readDraft,
     updateDraft,
+    inSteps,
+    settled,
     readHistory,
     readDraftVersion,
     status,

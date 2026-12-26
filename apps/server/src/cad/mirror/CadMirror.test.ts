@@ -3477,6 +3477,49 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     yield* mirror.restoreMilestone({ threadId, milestoneId, revision });
   });
 
+  it.effect(
+    "Q13 a step that joins the edit before it is the same version and the same message",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { mirror, request } = world;
+        yield* world.import();
+        const earlier = yield* world.history;
+        request.now = MessageId.make("first");
+        const drawn = yield* addFeature(mirror, "One");
+        const look = {
+          madeBy: id("One"),
+          nth: 0,
+          name: "Plate",
+          given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
+        } as const;
+        const named = yield* mirror.updateDraft(
+          { threadId, revision: drawn.revision, operations: [], partLooks: [look] },
+          "agent",
+          { joinsLast: true },
+        );
+        expect(named.revision).toBe(drawn.revision + 1);
+        const restarted = yield* world.restart;
+        const history = yield* restarted.readHistory({ threadId });
+        expect(history.slice(1)).toEqual(earlier);
+        expect(history[0]).toMatchObject({
+          revision: named.revision,
+          undoTo: earlier[0]!.revision,
+          redoTo: null,
+        });
+        expect(yield* requestsIn(restarted)).toEqual([["first", 2, true]]);
+        expect((yield* restarted.readDraft({ threadId })).partLooks).toEqual([look]);
+        // Somebody's edit in between keeps its own version, and the step is refused.
+        const late = { threadId, revision: drawn.revision, operations: [], partLooks: [] };
+        expect(
+          yield* Effect.flip(restarted.updateDraft(late, "agent", { joinsLast: true })),
+        ).toEqual(requestError("draft-changed"));
+        yield* goBackTo(restarted, before("first").milestoneId);
+        expect(yield* requestsIn(restarted)).toEqual([["first", 2, false]]);
+        expect((yield* restarted.readDraft({ threadId })).partLooks).toBeUndefined();
+      }),
+  );
+
   // Failures these guard against: a message that changed nothing gets a line; a number counts another
   // message's work; work that was taken out, or that came back, is told wrong, also after a restart.
   it.effect("Q4 tells what came of each message, and what of it is still in the draft", () =>

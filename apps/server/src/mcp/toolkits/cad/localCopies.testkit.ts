@@ -153,8 +153,10 @@ export const importParts = Effect.fn("importParts")(function* (
   let afterAgentStarts: Effect.Effect<void> = Effect.void;
   const mirror = CadMirror.CadMirror.of({
     ...real,
-    updateDraft: (input, author) =>
-      real.updateDraft(input, author).pipe(Effect.tap(() => afterAgentSaves.pipe(Effect.orDie))),
+    updateDraft: (input, author, about) =>
+      real
+        .updateDraft(input, author, about)
+        .pipe(Effect.tap(() => afterAgentSaves.pipe(Effect.orDie))),
     startPart: (input, author) =>
       real.startPart(input, author).pipe(Effect.tap(() => afterAgentStarts)),
   });

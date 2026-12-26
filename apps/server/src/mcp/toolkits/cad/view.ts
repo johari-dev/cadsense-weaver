@@ -147,6 +147,7 @@ const linesFor = (
  * a sync to save its model, the shape for a rebuild, and the first picture for the browser's install.
  */
 const CALL_TIMEOUT_MS = 55_000;
+const SETTLED_BY = "46 seconds";
 
 const TITLES = {
   synced: ({ manifest }) =>
@@ -276,6 +277,9 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
         const { threadId } = thread;
+        const mirror = yield* CadMirror.CadMirror;
+        // Asked for in the same moment as an edit, the picture is meant to show what came of it.
+        yield* mirror.settled({ threadId }).pipe(Effect.timeoutOption(SETTLED_BY));
         const lag = yield* partLag;
         const { draft, shape, reasons, milestone }: Shown =
           wanted === undefined

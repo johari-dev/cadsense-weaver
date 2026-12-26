@@ -337,6 +337,7 @@ const connect = Effect.fn("connect")(function* (
       yield* copies.mirror.restoreMilestone({ threadId: mine, milestoneId, revision });
     }),
     startPart: copies.mirror.startPart({ threadId: mine }, "user"),
+    mirror: copies.mirror,
   };
 });
 
@@ -983,6 +984,45 @@ live("shows nothing of the last Part Studio for a part that was started here", (
     const result = yield* call();
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("this is a new part, only on this computer");
+  }),
+);
+
+live("waits for an edit that was asked for in the same moment, and not forever", () =>
+  Effect.gen(function* () {
+    const { look, draft, mirror } = yield* connect();
+    const [running, first, second] = [
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>(),
+    ];
+    /** An edit whose second step waits for `until`. */
+    const editing = (until: Deferred.Deferred<void>) =>
+      mirror.inSteps(
+        mine,
+        Deferred.succeed(running, undefined).pipe(
+          Effect.andThen(Deferred.await(until)),
+          Effect.andThen(draft),
+          Effect.flatMap(({ revision }) =>
+            mirror.updateDraft(
+              { threadId: mine, revision, operations: [remove(plateIds.loft)] },
+              "agent",
+            ),
+          ),
+        ),
+      );
+    const edit = yield* Effect.forkChild(editing(first));
+    yield* Deferred.await(running);
+    const looking = yield* Effect.forkChild(look());
+    yield* TestClock.adjust("10 seconds");
+    yield* Deferred.succeed(first, undefined);
+    const { revision } = yield* Fiber.join(edit);
+    expect((yield* Fiber.join(looking)).draftRevision).toBe(revision);
+
+    yield* Effect.forkChild(editing(second));
+    const waiting = yield* Effect.forkChild(look());
+    yield* TestClock.withLive(Effect.sleep("300 millis"));
+    yield* TestClock.adjust("46 seconds");
+    expect((yield* Fiber.join(waiting)).draftRevision).toBe(revision);
   }),
 );
 
