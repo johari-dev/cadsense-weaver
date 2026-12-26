@@ -189,6 +189,10 @@ describe("feature tools", () => {
     expect(finishTool(hole, draft(after(extrude)))).toEqual({ problem: "face-in-use" });
     expect(finishTool(extrude, draft(after(extrude)))).toEqual({ problem: "face-in-use" });
     expect(added(hole, after(hole))).toHaveLength(2);
+    // An agent can put the hole's point further up, between the features that Onshape has.
+    const [point, drilled] = added(hole).map(({ feature }) => feature);
+    const between = [...bracket.slice(0, -1), point!, bracket.at(-1)!, drilled!];
+    expect(finishTool(extrude, draft(between))).toEqual({ problem: "face-in-use" });
     // The extrude would take the face away from a fillet that was picked on it.
     const fillet = pick(startTool("fillet", bracket), top);
     expect(finishTool(extrude, draft(after(fillet)))).toEqual({ problem: "face-in-use" });
