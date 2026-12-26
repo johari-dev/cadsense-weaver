@@ -2967,6 +2967,7 @@
       }
     ]
   ],
+  "7510dc5e4c8ddc99": "Se enviará cuando el CAD esté abierto",
   "1f7eedafdb6423d7": "Enviando mensaje",
   "25c5ce0cd564a6eb": [["option"], " activado"],
   "e124560813bfaf77": [["option"], " desactivado"],
@@ -4903,6 +4904,7 @@
   "26b505531753470b": "Abre primero un Part Studio en este hilo.",
   "7706c6c8066799f4": "Esta pieza solo está en este equipo. Aún no está en Onshape.",
   "71044d3530edb4e1": "Esta pieza ya pertenece a un Part Studio de Onshape.",
+  "0a887117e35c2fd9": "Este chat ya tiene un CAD, y ese se queda. El enlace no se abrió.",
   "618565bc477744cc": "El borrador tiene cambios que se perderían.",
   "e8abd55ae337cb96": "El borrador acaba de cambiar. Revisa los cambios e inténtalo de nuevo.",
   "197c19b16bd8486d": "Esta edición es de una operación que ya no está en el borrador.",
@@ -7932,6 +7934,12 @@
   "7617d40445b3d64c": "Usar el mismo ancho del panel derecho en todos los hilos",
   "1774ab1bf4f8947d": "Ancho de panel compartido",
   "9d55c447b94c16b5": "Herramientas del modelo",
+  "127a1409cd27494f": "El enlace se abre junto a este chat",
+  "0668e57f3fdc0c10": "Un enlace de Onshape",
+  "9f99b24cca0f3059": "Ocultar esto. El enlace se queda.",
+  "4a48bee4cdb7a769": "Dejarlo como texto",
+  "2d0a65a3a914e82f": "Abrir junto a este chat",
+  "2c9b54aa2eb84af9": "Abrir en un proyecto nuevo",
   "962ebe2c3cf5aa8c": ["Creado por ", ["name"], ", que el borrador elimina"],
   "7ac83c5d3de4625e": [["names"], " y ", ["count"], " más"],
   "54cc409f4767ddae": ["¿Eliminar ", ["name"], "?"],

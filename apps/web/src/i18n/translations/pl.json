@@ -3154,6 +3154,7 @@
       }
     ]
   ],
+  "7510dc5e4c8ddc99": "Wysyłanie po otwarciu CAD",
   "1f7eedafdb6423d7": "Wysyłanie wiadomości",
   "25c5ce0cd564a6eb": [["option"], ": Włączone"],
   "e124560813bfaf77": [["option"], ": Wyłączone"],
@@ -5203,6 +5204,7 @@
   "26b505531753470b": "Najpierw otwórz Part Studio w tym wątku.",
   "7706c6c8066799f4": "Ta część jest tylko na tym komputerze. Nie ma jej jeszcze w Onshape.",
   "71044d3530edb4e1": "Ta część należy już do Part Studio w Onshape.",
+  "0a887117e35c2fd9": "Ten czat ma już CAD, który zostaje. Link nie został otwarty.",
   "618565bc477744cc": "Wersja robocza zawiera zmiany, które zostałyby utracone.",
   "e8abd55ae337cb96": "Wersja robocza przed chwilą się zmieniła. Sprawdź zmiany i spróbuj ponownie.",
   "197c19b16bd8486d": "Ta zmiana dotyczy operacji, której nie ma już w wersji roboczej.",
@@ -8377,6 +8379,12 @@
   "7617d40445b3d64c": "Używaj tej samej szerokości prawego panelu w każdym wątku",
   "1774ab1bf4f8947d": "Wspólna szerokość panelu",
   "9d55c447b94c16b5": "Narzędzia modelu",
+  "127a1409cd27494f": "Link otwiera się obok tego czatu",
+  "0668e57f3fdc0c10": "To link Onshape",
+  "9f99b24cca0f3059": "Ukryj to. Link zostaje.",
+  "4a48bee4cdb7a769": "Zostaw jako tekst",
+  "2d0a65a3a914e82f": "Otwórz obok tego czatu",
+  "2c9b54aa2eb84af9": "Otwórz w nowym projekcie",
   "962ebe2c3cf5aa8c": ["Utworzone przez ", ["name"], ", usunięte w wersji roboczej"],
   "7ac83c5d3de4625e": [["names"], " i jeszcze ", ["count"]],
   "54cc409f4767ddae": ["Usunąć ", ["name"], "?"],

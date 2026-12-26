@@ -135,8 +135,11 @@ export function useCadActions(
     threadRef,
     pending: state.pending,
     failed: stillApplies ? failed : null,
-    /** Opens whatever the link leads to: an assembly, or else a Part Studio. */
-    open: (url: string) => {
+    /**
+     * Opens whatever the link leads to in a thread without a CAD: an assembly, or else a Part Studio. With
+     * `untilShown`, an assembly is only open once there is something to show, and `stopOpening` ends it until then.
+     */
+    open: (url: string, untilShown = false) => {
       const { signal } = (opening.current = new AbortController());
       const openEither = async () => {
         const link = await readLink({ environmentId, input: { url } }, { signal });
@@ -145,8 +148,14 @@ export function useCadActions(
           const reason = link.value._tag === "version" ? "saved-version" : "no-tab";
           return AsyncResult.failure(Cause.fail(new CadRequestError({ reason })));
         }
-        const input = { environmentId, input: { threadId, url: link.value.url } };
-        const opened = await openAssembly(input, { signal });
+        const input = {
+          environmentId,
+          input: { threadId, url: link.value.url, onlyIfEmpty: true },
+        };
+        const opened = await openAssembly(
+          untilShown ? { ...input, input: { ...input.input, untilShown } } : input,
+          { signal },
+        );
         return isRefusedFor(opened, "not-an-assembly")
           ? importPartStudio(input, { signal })
           : opened;
