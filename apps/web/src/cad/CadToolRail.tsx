@@ -61,9 +61,11 @@ export function HeaderButton(props: {
 export function CadModelArea({
   children,
   back,
+  comparing,
 }: {
   readonly children: ReactNode;
   readonly back?: ReactNode;
+  readonly comparing?: boolean;
 }) {
   const [start, setStart] = useState<HTMLDivElement | null>(null);
   const [source, setSource] = useState<HTMLDivElement | null>(null);
@@ -79,6 +81,9 @@ export function CadModelArea({
           className={cn(
             "flex min-h-8 min-w-0 flex-1 justify-center empty:hidden pointer-coarse:@max-[460px]:order-last pointer-coarse:@max-[460px]:basis-full",
             back && "@max-[460px]:order-last @max-[460px]:basis-full",
+            // A draft can be both older and incomplete. Keep room for the source and both
+            // warnings even when holding a complete milestone in its place.
+            comparing && "@max-xl:min-h-12",
           )}
         />
         <div ref={setEnd} className="flex items-center gap-1" />

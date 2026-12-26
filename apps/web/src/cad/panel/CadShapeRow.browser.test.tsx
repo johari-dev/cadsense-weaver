@@ -1130,12 +1130,20 @@ it.each([
   },
 );
 
-it.each([360, 540])(
-  "keeps a long milestone aligned with the draft while holding B, %i px",
-  async (width) => {
+it.each([
+  [360, "complete"],
+  [540, "complete"],
+  [360, "behind and incomplete"],
+] as const)(
+  "keeps a long milestone aligned while holding B, %i px, %s draft",
+  async (width, state) => {
     const name = "Gears with the longer shafts and the small clearance behind the bearing plate";
     await using app = await openPanel(
-      { ...compared, milestones: [milestoneOf(name, 2)] },
+      {
+        ...compared,
+        milestones: [milestoneOf(name, 2)],
+        ...rebuilt(state === "complete" ? rebuiltHere(30) : rebuiltHere(29, "bolts")),
+      },
       { width },
     );
     await expect.poll(app.model, SLOW).toBe("local");
@@ -1153,6 +1161,12 @@ it.each([360, 540])(
       return { top, left, width, height };
     };
     const draftRect = await liveRect();
+    if (state !== "complete") {
+      await expect
+        .element(label)
+        .toHaveTextContent("Local onlyWithout your latest changes3 features not shown");
+      await app.panel.screenshot({ path: "__screenshots__/cad-panel/hold-behind.png" });
+    }
     for (const control of [
       button("6 features"),
       label,
@@ -1168,7 +1182,9 @@ it.each([360, 540])(
       .element(page.getByRole("status").filter({ hasText: name }))
       .toMatchTextContent(/ · Local only/);
     expect(await liveRect()).toEqual(draftRect);
-    await app.panel.screenshot({ path: `__screenshots__/cad-panel/hold-long-${width}.png` });
+    await app.panel.screenshot({
+      path: `__screenshots__/cad-panel/hold-long-${width}-${state}.png`,
+    });
     await letGo("b");
     await expect.poll(app.model, SLOW).toBe("local");
     expect(await liveRect()).toEqual(draftRect);

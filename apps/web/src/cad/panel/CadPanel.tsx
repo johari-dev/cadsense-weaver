@@ -514,6 +514,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         className="flex h-full flex-col"
       >
         <CadModelArea
+          comparing={canFlip}
           back={
             assembly === null ? null : (
               <CadRobotBar
