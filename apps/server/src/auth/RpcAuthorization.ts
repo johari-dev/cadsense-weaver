@@ -144,6 +144,7 @@ export const RPC_REQUIRED_SCOPES = {
   [CAD_WS_METHODS.readMilestone]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.restoreMilestone]: AuthOrchestrationOperateScope,
   [CAD_WS_METHODS.subscribeMilestones]: AuthOrchestrationReadScope,
+  [CAD_WS_METHODS.subscribeRequests]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.subscribeLocalCopy]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.subscribeLocalRebuild]: AuthOrchestrationReadScope,
   [CAD_WS_METHODS.rebuildMilestone]: AuthOrchestrationReadScope,

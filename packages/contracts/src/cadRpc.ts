@@ -22,6 +22,7 @@ import {
   CadMilestoneDraft,
   CadMilestoneId,
   CadMilestoneName,
+  CadRequestState,
 } from "./cadMilestone.ts";
 import { CadAssembly, CadAssemblyStatus } from "./cadAssembly.ts";
 import { CadAssemblyModelFile, CadModelFile, CadModelSource } from "./cadModel.ts";
@@ -42,6 +43,7 @@ export const CAD_WS_METHODS = {
   readMilestone: "cad.readMilestone",
   restoreMilestone: "cad.restoreMilestone",
   subscribeMilestones: "cad.subscribeMilestones",
+  subscribeRequests: "cad.subscribeRequests",
   subscribeLocalCopy: "cad.subscribeLocalCopy",
   subscribeLocalRebuild: "cad.subscribeLocalRebuild",
   rebuildMilestone: "cad.rebuildMilestone",
@@ -490,6 +492,14 @@ const CadSubscribeMilestonesRpc = Rpc.make(CAD_WS_METHODS.subscribeMilestones, {
   stream: true,
 });
 
+/** The messages that changed the draft, oldest first, then again after every change. */
+const CadSubscribeRequestsRpc = Rpc.make(CAD_WS_METHODS.subscribeRequests, {
+  payload: CadThreadInput,
+  success: Schema.Array(CadRequestState),
+  error: localError,
+  stream: true,
+});
+
 /** Import, sync and the draft. Served by `apps/server/src/cad/mirror`. */
 export const CadMirrorRpcGroup = RpcGroup.make(
   CadImportPartStudioRpc,
@@ -503,6 +513,7 @@ export const CadMirrorRpcGroup = RpcGroup.make(
   CadReadMilestoneRpc,
   CadRestoreMilestoneRpc,
   CadSubscribeMilestonesRpc,
+  CadSubscribeRequestsRpc,
   CadSubscribeLocalCopyRpc,
 );
 
