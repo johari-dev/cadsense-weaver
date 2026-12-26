@@ -8017,5 +8017,6 @@
   ],
   "d0fb3b94229eff5a": "Fit isn't checked.",
   "4cf98795323ee1a4": "This Part Studio is empty. Tell the agent what to make.",
-  "a7dfb4038a3b8049": ["Weaver cannot build “", ["name"], "” on this computer yet."]
+  "a7dfb4038a3b8049": ["Weaver cannot build “", ["name"], "” on this computer yet."],
+  "b35fcc852e4093d2": "From before the last sync, to look at only"
 }
