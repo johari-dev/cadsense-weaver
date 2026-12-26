@@ -134,7 +134,7 @@ const summaryOf = ({ mates }: WithMates, holds: Holds) => {
     `${count(many("mate"), "mate")}, ${count(many("group"), "group")} and ${count(many("relation"), "relation")}, as Onshape lists them${
       others > 0 ? `, and ${others} that Weaver cannot read` : ""
     }. Limits were not read.${
-      notKnown.owners.length > 0 ? " Onshape did not list all of them, so there can be more." : ""
+      notKnown.owners.length > 0 ? " The mate list may be incomplete." : ""
     }`,
     `${rigid === 1 ? "1 body" : `${rigid} bodies`} of several parts that are fastened or grouped.${
       joints.length === 0
@@ -384,7 +384,7 @@ const linesOf = (
               [
                 `The pattern ${quotedName(pattern.name)} copies ${nameOf(seed)} to ${listOf(copies)}`,
                 ...statesOf(pattern),
-                "what holds the copies is not known",
+                "the pattern alone does not say what holds the copies",
               ].join("; "),
         ),
     );

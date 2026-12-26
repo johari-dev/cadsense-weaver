@@ -1375,7 +1375,7 @@ live("H1 says what it does not know instead of that there is none", () =>
     expect(summary.join(" ")).not.toContain("No mate or group names");
     expect(notes.join(" ")).toContain("there can be more");
     expect(summary[0]).toContain("2 that Weaver cannot read");
-    expect(summary[0]).toContain("Onshape did not list all of them");
+    expect(summary[0]).toContain("The mate list may be incomplete");
     const { lines } = (yield* mates({ only: "unnamed" })).structuredContent;
     expect(lines).toContain('"Nut <1>" (nut): Weaver could not determine what holds it');
     expect(lines.join(" ")).not.toContain("no mate");
@@ -1468,7 +1468,7 @@ live("tells apart mates of one name, and says when a joint cannot do what it all
     expect(left).toContain("but both sides are fastened or grouped together as well");
     expect(right).not.toContain("but both sides");
     expect(lines.at(-1)).toBe(
-      'The pattern "Linear 1" copies "Module <left>" (left) to "Module <right>" (right); what holds the copies is not known',
+      'The pattern "Linear 1" copies "Module <left>" (left) to "Module <right>" (right); the pattern alone does not say what holds the copies',
     );
     // What holds the module says something about the shaft in it, and is not said to hold that.
     const shaft = (yield* mates({ of: ["left shaft"] })).structuredContent.lines;
@@ -1513,7 +1513,7 @@ live("says of a part in a fixed or patterned module what is said of the module",
       }),
     });
     const copied =
-      'The pattern "Linear 1" copies "Module <left>" (left) to "Module <right>" (right); BROKEN in Onshape; what holds the copies is not known';
+      'The pattern "Linear 1" copies "Module <left>" (left) to "Module <right>" (right); BROKEN in Onshape; the pattern alone does not say what holds the copies';
     expect((yield* mates({ of: ["left shaft"] })).structuredContent.lines).toEqual([
       '"Shaft <1>" (left shaft): a group around it is fixed in place, and of the part itself no mate was found that leads to anything fixed',
       'Names a group around what you asked about: "Old" fastens "Module <left>" (left) and the assembly\'s origin; SWITCHED OFF; id id-Old',
