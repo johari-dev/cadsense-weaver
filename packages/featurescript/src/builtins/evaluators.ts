@@ -2,7 +2,7 @@ import { axisSense } from "./axisSense.ts";
 import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
-import { flatNormal, ofOutline } from "../geometry/Model.ts";
+import { flatNormal } from "../geometry/Model.ts";
 import type { Entity, EntityType } from "../geometry/Model.ts";
 import {
   alike,
@@ -149,12 +149,26 @@ function axisOf(call: BuiltinCall, oc: Oc, entity: Entity): { origin: Vec3; dire
   );
 }
 
-/** A solid's cylinder, cone or circle, whose axis Onshape's kernel gives a way (see `axisSense`). */
-function isRoundOnSolid(oc: Oc, entity: Entity): boolean {
-  if (entity.bodyType !== "SOLID") return false;
+/**
+ * A part's, surface's or sketch region's cylinder, cone or circle, whose axis Onshape's kernel gives a
+ * way (see `axisSense`). Only a curve by itself is known to run the way it was drawn.
+ */
+function isRoundOnFace(oc: Oc, entity: Entity): boolean {
+  if (entity.bodyType === "WIRE" || entity.frame) return false;
   if (entity.type === "EDGE")
     return curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape))) === "Circle";
   return entity.type === "FACE";
+}
+
+/**
+ * Stops at an edge whose way isn't known. The edge of a part, a surface or a sketch's region
+ * runs the way its kernel has it, and OpenCascade's isn't Onshape's.
+ */
+function stopAtUnknownWay(call: BuiltinCall, { model }: Definition, edge: Entity) {
+  if (model.exact && edge.bodyType !== "WIRE")
+    call.unsupported(
+      "Which way Onshape takes this edge isn't known locally; what turns about it or runs along it could go the wrong way.",
+    );
 }
 
 const isStraight = (oc: Oc, entity: Entity) =>
@@ -759,17 +773,11 @@ export const EVALUATOR_BUILTINS = {
         );
     }
     const { origin, direction } = axisOf(call, input.oc, entity);
-    // A solid's straight edge runs the way its kernel has it, and OpenCascade's isn't Onshape's. In a
-    // sketch on a face, the edges of that face are such edges too.
-    const ofPart = entity.bodyType === "SOLID" || ofOutline(input.model.geometry, entity.id);
-    if (input.model.exact && ofPart && isStraight(input.oc, entity))
-      return call.unsupported(
-        "Which way Onshape takes this straight edge isn't known locally; what turns about it or runs along it could go the wrong way.",
-      );
+    if (isStraight(input.oc, entity)) stopAtUnknownWay(call, input, entity);
     // A line's axis starts in its middle, as a recorded plane turned about one shows.
     if (!entity.frame && isStraight(input.oc, entity))
       return stdLine(call, edgeTangent(input.oc, entity.shape, 0.5).point, direction);
-    if (!isRoundOnSolid(input.oc, entity) && !entity.sketch?.clockwise)
+    if (!isRoundOnFace(input.oc, entity) && !entity.sketch?.clockwise)
       return stdLine(call, origin, direction);
     const sense = axisSense(call, input.oc, input.model, entity);
     // The rules say which of the axis's two ways; off the axis they don't apply after all.
@@ -923,6 +931,10 @@ export const EVALUATOR_BUILTINS = {
     const edge = first(call, input, "edge", "EDGE");
     const face =
       input.definition.getField("face") === undefined ? null : first(call, input, "face", "FACE");
+    // Most of std uses the points, or either way alike. These make a plane or a move of the way.
+    const callers = call.interpreter.frames(call.module.path, call.span);
+    if (!face && callers.some(({ file }) => /\/(cplane|transformCopy)\.fs$/.test(file)))
+      stopAtUnknownWay(call, input, edge);
     const walk = edgeWalk(call, input, edge, face);
     const byLength = arcLength(input.definition);
     return array(call, input.definition.getField("parameters"), "parameters").map((t) => {
