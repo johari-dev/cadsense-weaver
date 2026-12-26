@@ -2530,9 +2530,10 @@
       }
     ]
   ],
-  "45bb38e28898916b": [
-    "Vissa ändringar i den öppna delens arbetsfiler kunde inte läsas. Rätta dem. ",
-    ["problem"]
+  "0fb6f4582dda7991": [
+    "Weaver kunde inte använda vissa ändringar i CAD-arbetsfilerna. ",
+    ["problem"],
+    " Ta först reda på vilken del de gjordes för. Återställ dem bara om det är den del som är öppen nu. Annars ska du inte ändra eller ta bort något, utan säga till mig."
   ],
   "0d494bf97c2838c0": ["Andra funktioner som gick sönder på grund av dem: ", ["count"], "."],
   "3fc5c982f4e884b2": "Ta bort den tillfälliga grenen?",

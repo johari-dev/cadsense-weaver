@@ -35,6 +35,9 @@ import { create } from "zustand";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
+import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
+import { toastManager } from "~/components/ui/toast";
+import { ComposerHandleContext } from "~/composerHandleContext";
 // Its first transform is slow; importing it here keeps that out of the tests' timeout.
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -70,6 +73,7 @@ import {
 } from "../viewer/cadViewerTypes";
 import { isStepInPanel } from "../panelKeys";
 import { __forgetKeptViews } from "./robotOrPart";
+import { AskAgent } from "./CadBatchCard";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
 // The failures (R5.1 to R5.11) are in the lane's list for the panel.
@@ -2662,8 +2666,44 @@ it("asks the agent to fix working files that keep the parts from being sent", as
   await expect
     .element(page.getByTestId("composer-editor"))
     .toMatchTextContent(
-      /^Some edits to the working files .* Fix them\. working\/features\.json is not/,
+      /^Weaver could not use some edits .* working\/features\.json is not valid JSON\. First find out which part/,
     );
+});
+
+it("does not write a request for the agent into the answer to its question", async () => {
+  using toast = vi.spyOn(toastManager, "add");
+  const chat = { isAnswering: true, text: "" };
+  const composer = {
+    getSendContext: () => ({ answeringPendingUserInput: chat.isAnswering }),
+    insertTextAtEnd: (text: string) => {
+      chat.text = text;
+      return true;
+    },
+    focusAtEnd: () => {},
+  } as unknown as ChatComposerHandle;
+  const ref = { current: composer as ChatComposerHandle | null };
+  await using _screen = await render(
+    <ComposerHandleContext value={ref}>
+      <AskAgent
+        threadRef={scopeThreadRef(ENVIRONMENT_ID, thread.id)}
+        isOfOtherPart={false}
+        text="Fix it."
+      />
+    </ComposerHandleContext>,
+  );
+  await button("Ask agent").click();
+  expect(chat.text).toBe("");
+  // The chat of a helper has no box.
+  ref.current = null;
+  await button("Ask agent").click();
+  expect(toast.mock.calls.map(([{ title }]) => title)).toEqual([
+    "Unable to add to chat",
+    "Unable to add to chat",
+  ]);
+  ref.current = composer;
+  chat.isAnswering = false;
+  await button("Ask agent").click();
+  expect(chat.text).toBe("Fix it.");
 });
 
 it("P6 a send for another robot says so, hides nothing of this one, and is not one click away", async () => {

@@ -165,7 +165,9 @@ export function RobotSend(props: {
         </div>
       )}
       {!copy?.workingFilesProblem ? null : (
-        <UnreadableEdits problem={copy.workingFilesProblem}>{showPart}</UnreadableEdits>
+        <UnreadableEdits threadRef={props.threadRef} problem={copy.workingFilesProblem}>
+          {showPart}
+        </UnreadableEdits>
       )}
     </>
   );

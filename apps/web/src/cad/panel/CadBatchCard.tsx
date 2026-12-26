@@ -11,6 +11,7 @@ import type {
   CadDraft,
   CadFeatureProblem,
   CadShapeCheck,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
@@ -25,7 +26,7 @@ import {
 import { type ReactNode, useState } from "react";
 
 import { Button } from "../../components/ui/button";
-import { useComposerHandleContext } from "../../composerHandleContext";
+import { useWriteInChat } from "../edit/useAskInChat";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { valueChanges } from "../edit/sharedSizes";
@@ -540,18 +541,27 @@ function ConflictText({ conflict }: { readonly conflict: CadConflict }) {
 }
 
 /** Writes the problem into the chat. The user still sends it. */
-export function AskAgent(props: { readonly isOfOtherPart: boolean; readonly text: string }) {
-  const composerRef = useComposerHandleContext();
+export function AskAgent(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly isOfOtherPart: boolean;
+  readonly text: string;
+}) {
+  const write = useWriteInChat(props.threadRef);
   // The agent of this chat can only change the part that is open.
-  if (composerRef === null || props.isOfOtherPart) return null;
+  if (write === null || props.isOfOtherPart) return null;
   return (
     <Button
       size="xs"
       variant="outline"
-      onClick={() => {
-        composerRef.current?.insertTextAtEnd(props.text, { ensureLeadingBoundary: true });
-        composerRef.current?.focusAtEnd();
-      }}
+      onClick={() =>
+        write((composer) => {
+          // It would be the answer to what the agent asks just now.
+          if (composer.getSendContext().answeringPendingUserInput) return false;
+          const isAdded = composer.insertTextAtEnd(props.text, { ensureLeadingBoundary: true });
+          if (isAdded) composer.focusAtEnd();
+          return isAdded;
+        })
+      }
     >
       <T>Ask agent</T>
     </Button>
@@ -560,6 +570,7 @@ export function AskAgent(props: { readonly isOfOtherPart: boolean; readonly text
 
 /** Nothing can be sent while they are there, and only the agent of this chat works in those files. */
 export function UnreadableEdits(props: {
+  readonly threadRef: ScopedThreadRef;
   /** In the words of the server, which say what to do in which file. */
   readonly problem: string;
   readonly children?: ReactNode;
@@ -577,8 +588,10 @@ export function UnreadableEdits(props: {
       <p className="wrap-anywhere text-muted-foreground">{problem}</p>
       <div className="flex flex-wrap gap-1.5">
         <AskAgent
+          threadRef={props.threadRef}
           isOfOtherPart={false}
-          text={gt`Some edits to the working files of the open part could not be read. Fix them. ${{ problem }}`}
+          // The server also keeps the edits to a part that was open before, and says how to restore them.
+          text={gt`Weaver could not use some edits to the CAD working files. ${{ problem }} First find out which part they were made for. Restore them only if that is the part that is open now. Otherwise change and delete nothing, and tell me.`}
         />
         {props.children}
       </div>
@@ -837,6 +850,7 @@ function ReadyToMerge(
         <>
           {another && !props.leavesCopies ? (
             <AskAgent
+              threadRef={props.actions.threadRef}
               isOfOtherPart={props.isOfOtherPart}
               text={[
                 gt`Onshape built another shape than the preview.`,
@@ -1428,6 +1442,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
           buttons={
             <>
               <AskAgent
+                threadRef={props.actions.threadRef}
                 isOfOtherPart={props.isOfOtherPart}
                 text={[
                   gt`These features do not work in Onshape after the draft's changes: ${{ names: names.join(", ") }}. Find out why and fix the draft.`,
@@ -1537,6 +1552,7 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
                 <ResumeButton {...props} label={gt`Try again`} />
               ) : (
                 <AskAgent
+                  threadRef={props.actions.threadRef}
                   isOfOtherPart={props.isOfOtherPart}
                   text={gt`The draft's new values in a Variable Studio break these features of another Part Studio, ${{ name }}: ${{ names: problems.map(problemName).join(", ") }}. Find values that work for both.`}
                 />
@@ -1859,6 +1875,7 @@ export function CadBatchCard(props: BatchCardProps) {
           buttons={
             <>
               <AskAgent
+                threadRef={props.actions.threadRef}
                 isOfOtherPart={props.isOfOtherPart}
                 text={gt`The draft conflicts with newer edits in Onshape on these features: ${{ names: state.conflicts.map(conflictName).join(", ") }}. Help me resolve it.`}
               />
@@ -1996,6 +2013,7 @@ export function CadBatchCard(props: BatchCardProps) {
               {/* A fix made in a draft from before the merge could not be applied. */}
               {isCopyBehind(batch, draft) ? null : (
                 <AskAgent
+                  threadRef={props.actions.threadRef}
                   isOfOtherPart={props.isOfOtherPart}
                   text={[
                     gt`After merging, these features broke in Onshape's main workspace: ${{ names: names.join(", ") }}. Check whether they still are, find out why and fix them in the draft.`,

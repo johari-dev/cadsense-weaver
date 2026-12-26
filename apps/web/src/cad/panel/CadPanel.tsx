@@ -958,7 +958,7 @@ function OpenedPartStudio(props: {
         </div>
       )}
       {props.workingFilesProblem === null ? null : (
-        <UnreadableEdits problem={props.workingFilesProblem} />
+        <UnreadableEdits threadRef={actions.threadRef} problem={props.workingFilesProblem} />
       )}
     </>
   );

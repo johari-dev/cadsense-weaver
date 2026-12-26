@@ -511,6 +511,7 @@ function OpenedRobot(props: {
       )}
       {bought === null || pickedBought === null ? null : (
         <BoughtPartCard
+          threadRef={props.threadRef}
           part={pickedBought}
           canPlace={canPlaceBought}
           failure={bought.forgetFailureOf(pickedBought)}

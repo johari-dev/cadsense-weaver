@@ -2535,9 +2535,10 @@
       }
     ]
   ],
-  "45bb38e28898916b": [
-    "No se pudieron leer algunas ediciones de los archivos de trabajo de la pieza abierta. Corrígelas. ",
-    ["problem"]
+  "0fb6f4582dda7991": [
+    "Weaver no pudo usar algunas ediciones de los archivos de trabajo CAD. ",
+    ["problem"],
+    " Averigua primero para qué pieza se hicieron. Restáuralas solo si es la pieza que está abierta ahora. Si no, no cambies ni borres nada y avísame."
   ],
   "0d494bf97c2838c0": ["Otras operaciones que fallaron por su causa: ", ["count"], "."],
   "3fc5c982f4e884b2": "¿Eliminar la rama temporal?",
