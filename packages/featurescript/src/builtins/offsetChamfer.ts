@@ -1,3 +1,4 @@
+import { turnedOut } from "./edges.ts";
 import type { History } from "../geometry/Model.ts";
 import { chainHistory, imagesOf } from "../geometry/Model.ts";
 import { ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
@@ -105,9 +106,7 @@ function offsetChamfer(oc: Oc, solid: Shape, edge: Shape, width: number): Made |
   const [shell, ...more] = subShapes(oc, sewing.SewedShape(), "SHELL");
   if (!shell || more.length || !oc.BRep_Tool.IsClosed(shell)) return null;
   const ring = new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(shell)).Solid();
-  const props = new oc.GProp_GProps();
-  oc.BRepGProp.VolumeProperties(ring, props, false, false, false);
-  const cut = fillAndCut(oc, solid, [], [props.Mass() < 0 ? ring.Reversed() : ring]);
+  const cut = fillAndCut(oc, solid, [], [turnedOut(oc, ring).solid]);
   if (!cut || subShapes(oc, cut.shape, "SOLID").length !== 1) return null;
   // One face more than before, on the ring's long side, and every other still there: a cut that
   // missed, or took a neighbour away, leaves something else.
