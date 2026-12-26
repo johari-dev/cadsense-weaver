@@ -145,9 +145,9 @@ it("shows the part from before a message, and goes back there on request", async
   await expect.element(count.getByText("3", { exact: true })).toBeVisible();
   await page.screenshot({ path: "__screenshots__/cad-panel/request-lines.png" });
   await count.hover();
-  await expect.element(page.getByRole("tooltip")).toHaveTextContent("3 changes to the model");
+  await expect.element(count).toHaveAccessibleDescription("3 changes to the model");
   await show.last().hover();
-  await expect.element(page.getByRole("tooltip")).toHaveTextContent("Show before this");
+  await expect.element(show.last()).toHaveAccessibleDescription("Show before this");
   await show.last().click();
   await expect.element(shapeOf("request-2")).toBeInTheDocument();
   await expect.element(showing).toHaveAttribute("aria-pressed", "true");
