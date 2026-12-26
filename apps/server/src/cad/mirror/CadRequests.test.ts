@@ -35,6 +35,17 @@ const steer = (name: string, runId: string, sentAt: number, readAt: number | nul
   completedAt: readAt === null ? null : DateTime.makeUnsafe(readAt),
 });
 
+/** As the store does: the latest ones, and all with one of these statuses. */
+const selected = (
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  filter: Parameters<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>[2],
+) => {
+  const latest = runs
+    .toSorted((a, b) => b.ordinal - a.ordinal)
+    .slice(0, filter?.latestRunLimit ?? runs.length);
+  return runs.filter((one) => latest.includes(one) || filter?.runStatuses?.includes(one.status));
+};
+
 const ask = <A>(
   question: (requests: Effect.Success<typeof CadRequests.CadRequests>) => Effect.Effect<A>,
   activeRunId: string | null,
@@ -53,7 +64,7 @@ const ask = <A>(
             getThreadRecords: (_threadId, [field], filter) =>
               Effect.succeed(
                 (field === "runs"
-                  ? { runs }
+                  ? { runs: selected(runs, filter) }
                   : field === "messages"
                     ? {
                         messages: steers.filter(({ runId }) =>
@@ -98,6 +109,18 @@ it.effect("finds what was running when a file was saved, and nothing for a perso
     expect(yield* at(9_000)).toBe("asked three");
     expect(yield* at(500)).toBeNull();
     expect(yield* at(3_500)).toBeNull();
+  }),
+);
+
+it.effect("finds the work under way behind any number of messages that wait", () =>
+  Effect.gen(function* () {
+    const working = { status: "running", startedAt: DateTime.makeUnsafe(1_000), completedAt: null };
+    const waiting = { status: "queued", startedAt: null, completedAt: null } as const;
+    const runs = [
+      run("one", 1, working as Partial<OrchestrationV2Run>),
+      ...Array.from({ length: 60 }, (_, index) => run(`later ${index}`, index + 2, waiting)),
+    ];
+    expect(yield* ask((requests) => requests.at(threadId, 1_500), null, runs)).toBe("asked one");
   }),
 );
 
