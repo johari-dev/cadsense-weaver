@@ -482,8 +482,8 @@ const outlineAs = (id: string, drawn: Drawn): Outline => {
 };
 /** The same outline for made-up lengths that it can surely be drawn with, to see what a step would write for it. */
 const withAnyLengths = (drawn: Drawn): Drawn => {
-  // No number that somebody draws with.
-  let next = 123_456.789_123;
+  // Ten kilometers, further than Onshape's space goes, so no number that somebody draws with.
+  let next = 10_000_000;
   const any = (one: Formula): Formula => (one.isPlain ? one : { ...one, mm: (next *= 1.37) });
   /** A size is only ever itself, while plain places tell which of them are level. */
   const anySize = (one: Formula): Formula => ({ ...any(one), ...(one.isPlain && { mm: 1 }) });
@@ -1084,7 +1084,9 @@ export const readSteps = (
     /** Whether it could not be drawn before this call either, which is not for this call to mend. */
     const wasBroken = (id: string, outline: string) => {
       const at = before.findIndex((one) => one.featureId === id);
-      const old = readOutline(before[at]!, outline, lengthsOf(before.slice(0, at)));
+      const sketch = before[at];
+      if (sketch === undefined) return false;
+      const old = readOutline(sketch, outline, lengthsOf(before.slice(0, at)));
       return old !== null && Result.isFailure(Result.try(() => outlineAs(outline, old)));
     };
     for (const feature of features.values()) {
@@ -1109,7 +1111,7 @@ export const readSteps = (
         if (drawn === null) continue;
         const drawing = Result.try(() => outlineAs(outline, drawn));
         if (Result.isFailure(drawing)) {
-          if (!isOfThisCall.has(id) && wasBroken(id, outline)) continue;
+          if (wasBroken(id, outline)) continue;
           throw drawing.failure;
         }
         const now = drawing.success;

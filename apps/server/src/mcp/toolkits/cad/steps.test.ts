@@ -580,14 +580,18 @@ describe("the shape that comes out", async () => {
     const flat = inPanel(after(steps), "c.diameter", "length", "0 mm");
     expect(solid(after("set s c.diameter 4", flat))).toEqual(solid(after(steps)));
     expect(edits("#k = 2", flat, new Map())).toHaveLength(1);
+    expect(edits("#k = 2\nset s g.width 6", flat, new Map())).toHaveLength(2);
     const together = inPanel(after(steps), "g.x", "length", "0 mm");
     expect(edits("#k = 2", together, new Map())).toHaveLength(1);
   });
 
-  it.each([1370, 2740, 169_135.8])("can end a slot at %d", (end) => {
+  it.each([1370, 169_135.8011, 999_999])("can end a slot at %d", (end) => {
     const steps = `#w = 10\nsketch s on Top\n  slot g #w,0 ${end},0 w 2\nextrude p s 5`;
     expect(edits(steps, [], new Map())).toHaveLength(3);
     expect(edits("#w = 12", after(steps), new Map())).toHaveLength(1);
+    expect(refusal(`#w = ${end}`, after(steps), new Map())).toContain(
+      "both ends of g are the same",
+    );
   });
 
   it("still knows a pattern in which somebody changed one circle", () => {
