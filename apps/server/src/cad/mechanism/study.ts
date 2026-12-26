@@ -5,14 +5,14 @@ export class DriveError extends Schema.TaggedError<DriveError>()("DriveError", {
   message: Schema.String,
 }) {}
 
-const Key = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
+export const Key = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 const Note = TrimmedNonEmptyString.check(Schema.isMaxLength(400));
-const Source = Schema.Struct({
+export const Source = Schema.Struct({
   kind: Schema.Literals(["cad", "maker", "table", "measurement", "assumption"]),
   detail: Note.annotate({ description: "Which part, document, measurement or assumption." }),
 });
 const Vector = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+export const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Drive = Schema.Union([
   Schema.Struct({
     from: Key,
@@ -39,7 +39,7 @@ const Drive = Schema.Union([
   }),
 ]);
 
-const Group = Schema.Struct({
+export const Group = Schema.Struct({
   key: Key,
   kind: Schema.Literals(["fixed", "shaft", "slide", "motor"]),
   pieces: Schema.Array(Note).check(Schema.isMinLength(1), Schema.isMaxLength(50)).annotate({
@@ -59,7 +59,12 @@ const Group = Schema.Struct({
   ),
   motor: Schema.optionalKey(
     Schema.Struct({
-      model: Schema.optionalKey(Key),
+      model: Schema.optionalKey(
+        Key.annotate({
+          description:
+            "Use the maker's model name. The built-in 12 V table covers Kraken X60 and Kraken X44. Do not infer operating mode from appearance.",
+        }),
+      ),
       facing: Schema.Array(Schema.Literals(["along", "against", "unknown"])).annotate({
         description:
           "One shaft per motor ID, in order, relative to the bank axis. Wiring is unknown.",
