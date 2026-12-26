@@ -6,6 +6,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ChatAttachment,
 } from "./chatAttachment.ts";
+import { McpServerName as AgentMcpServerName } from "./agentTools.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode } from "./providerPolicy.ts";
 import { SignInUrl } from "./providerSetup.ts";
@@ -133,12 +134,12 @@ export const McpGatewayServerInput = Schema.Struct({
 });
 export type McpGatewayServerInput = typeof McpGatewayServerInput.Type;
 
-export const McpGatewaySignOutInput = Schema.Struct({
-  ...McpGatewayServerInput.fields,
-  /** When removing a config, keep grants shared with other configs. Null means the environment. */
-  removingFrom: Schema.optionalKey(Schema.NullOr(ProjectId)),
+export const McpGatewayRemoveServerInput = Schema.Struct({
+  server: AgentMcpServerName,
+  /** The project whose own server or switch it is, null for a server every project gets. */
+  projectId: Schema.NullOr(ProjectId),
 });
-export type McpGatewaySignOutInput = typeof McpGatewaySignOutInput.Type;
+export type McpGatewayRemoveServerInput = typeof McpGatewayRemoveServerInput.Type;
 
 export const McpGatewaySignInStartResult = Schema.Struct({ authorizationUrl: SignInUrl });
 export type McpGatewaySignInStartResult = typeof McpGatewaySignInStartResult.Type;

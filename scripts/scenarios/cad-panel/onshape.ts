@@ -470,7 +470,14 @@ export const start = async (options: {
           const delay = robotDelay + robot.delayOf(path);
           await new Promise((resolve) => setTimeout(resolve, delay).unref());
           reads.push(path.split("/").at(-1)!);
-          if ("json" in found) return site.json(response, found.status ?? 200, found.json, headers);
+          if ("json" in found) {
+            const workspaceId = /\/w\/([0-9a-f]{24})\//.exec(path)?.[1];
+            const at = workspaceId && path.endsWith("/features") && documents[documentId]?.fake;
+            const version = at && at.workspace(OnshapeWorkspaceId.make(workspaceId))?.microversion;
+            // As for the bracket's own tab, a list from a workspace says which version it is of.
+            const json = version ? { ...found.json, sourceMicroversion: version } : found.json;
+            return site.json(response, found.status ?? 200, json, headers);
+          }
           const type = { "content-type": "model/gltf-binary", "x-api-version": "v17" };
           response.writeHead(200, { ...type, ...headers });
           return void response.end(found.glb);

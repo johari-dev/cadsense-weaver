@@ -858,28 +858,15 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }
           expect(dispatched).toEqual([]);
 
-          const asRef = yield* service
+          const both = yield* service
             .requestSecret(makeScope(), {
-              label: "Pixel PIN",
-              reason: "Unlocks the test phone.",
-              value: "482916",
-              delivery: "secretRef",
+              label: "Staging login",
+              reason: "Signs in the QA account.",
+              fields,
+              value: "pw",
             })
             .pipe(Effect.flip);
-          expect(asRef.code).toBe("invalid_request");
-          expect(asRef.message).not.toContain("482916");
-
-          for (const conflicting of [{ delivery: "secretRef" as const }, { value: "pw" }]) {
-            const refused = yield* service
-              .requestSecret(makeScope(), {
-                label: "Staging login",
-                reason: "Signs in the QA account.",
-                fields,
-                ...conflicting,
-              })
-              .pipe(Effect.flip);
-            expect(refused.code).toBe("invalid_request");
-          }
+          expect(both.code).toBe("invalid_request");
           expect(dispatched).toEqual([]);
 
           yield* service.requestSecret(makeScope(), {
@@ -944,7 +931,6 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
               .requestSecret(makeScope(), {
                 label: "Staging password",
                 reason: "Signs in the QA account.",
-                delivery: "file",
                 timeoutMs: 1_000,
               })
               .pipe(Effect.forkChild({ startImmediately: true }));

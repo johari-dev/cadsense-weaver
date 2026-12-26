@@ -189,6 +189,22 @@ export function useCadActions(
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (revision: number, placing?: SeenPlacing) =>
       run("apply", apply(inputOf(revision, placing))),
+    /**
+     * Sends the new parts on the robot without an open part of its document. `closes` is the draft of an open
+     * part of another one, which the user agreed to close.
+     */
+    applyPlaces: ({ on, revision }: SeenPlacing, closes?: number) =>
+      run(
+        "apply",
+        apply({
+          environmentId,
+          input: {
+            threadId,
+            placing: { on, revision },
+            ...(closes === undefined ? {} : { closes }),
+          },
+        }),
+      ),
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
     merge: ({ batchId, checkedBranch }: CadBatch) =>
       checkedBranch === null

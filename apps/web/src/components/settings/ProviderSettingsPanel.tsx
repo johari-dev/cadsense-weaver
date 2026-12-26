@@ -88,6 +88,7 @@ import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSectio
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { getProviderReinstallCommand } from "./providerStatus";
 import { providerClients } from "./providerDriverMeta";
+import { RememberedToolApprovalsSection, SavedMcpServersSection } from "./SavedToolSettings";
 import { useSearchableSetting } from "./settingsSearch";
 import {
   BackgroundCompactionRow,
@@ -247,13 +248,17 @@ export function ProviderSettingsPanel({
   return (
     <SettingsPageContainer className="@container/providers gap-8">
       {access.kind === "editable" || access.kind === "read-only" ? (
-        <EnvironmentProviderSettings
-          key={instanceId ?? ""}
-          environmentId={environment.environmentId}
-          readOnly={access.kind === "read-only"}
-          targetInstanceId={instanceId}
-          projectIds={projectIds}
-        />
+        <>
+          <EnvironmentProviderSettings
+            key={instanceId ?? ""}
+            environmentId={environment.environmentId}
+            readOnly={access.kind === "read-only"}
+            targetInstanceId={instanceId}
+            projectIds={projectIds}
+          />
+          <SavedMcpServersSection environmentId={environment.environmentId} />
+          <RememberedToolApprovalsSection environmentId={environment.environmentId} />
+        </>
       ) : (
         <ProvidersUnavailable environment={environment} />
       )}

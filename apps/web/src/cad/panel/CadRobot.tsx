@@ -176,12 +176,13 @@ function OpenedRobot(props: {
   if (isReading ? !isOpening : isOpening && phase !== "loading") setOpening(isReading);
 
   const newParts = useNewParts(props.threadRef, assembly);
-  usePanelKeys({
-    undo: () => void newParts.step("undo"),
-    redo: () => void newParts.step("redo"),
-  });
   const bought = useBoughtParts(props.threadRef, assembly);
   const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
+  const letGo = () => {
+    setSelected([]);
+    setClicked(null);
+    setPickedBoughtId(null);
+  };
   const pickedBought = bought?.parts.find((part) => boughtId(part) === pickedBoughtId) ?? null;
   const [isPlacing, setPlacing] = useState(false);
   /** Something that is still there. The ids of what was taken back stay in `selected`. */
@@ -316,6 +317,19 @@ function OpenedRobot(props: {
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
   const lit = measuring ? [] : selected.filter((id) => known.has(id));
+  const hasPick = lit.length > 0 || pickedBought !== null;
+  usePanelKeys({
+    undo: () => void newParts.step("undo"),
+    redo: () => void newParts.step("redo"),
+    escape: () => {
+      if (hasPick) letGo();
+      // Without a robot it only waits to go on.
+      else if (measuring && viewer !== null) setMeasuring(false);
+      else if (cutting) setCutting(false);
+      else return false;
+      return true;
+    },
+  });
   const showLit = useEffectEvent(() => viewer?.select(lit));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
   useEffect(() => {
@@ -485,13 +499,6 @@ function OpenedRobot(props: {
           showsRobot={showsRobot}
           isNoneDrawn={drawnNew.length === 0}
           mayBeSent={mayBeSent}
-          hint={
-            isInRobotDocument || needsLink ? null : copy === null ? (
-              <T>To send them, open one of your parts of this robot.</T>
-            ) : (
-              <T>Your open part is not in the robot's document, so they cannot be sent with it.</T>
-            )
-          }
           onShowRobot={show}
         />
       ) : null}
@@ -604,24 +611,23 @@ function OpenedRobot(props: {
         {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
         <SyncRobot status={status} actions={actions} />
       </div>
-      {copy === null || !(isInRobotDocument || needsLink) ? null : (
-        <div
-          data-robot-send
-          className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
-        >
-          <RobotSend
-            threadRef={props.threadRef}
-            assembly={assembly}
-            copy={copy}
-            syncing={props.syncing}
-            batchQuery={batchQuery}
-            newParts={newParts}
-            needsLink={needsLink}
-            link={props.link}
-            showsChanges={marked.length > 0 && marked.length === changed.length}
-          />
-        </div>
-      )}
+      <div
+        data-robot-send
+        className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
+      >
+        <RobotSend
+          threadRef={props.threadRef}
+          assembly={assembly}
+          copy={copy}
+          onShowPart={onShowPart}
+          syncing={props.syncing}
+          batchQuery={batchQuery}
+          newParts={newParts}
+          needsLink={needsLink}
+          link={props.link}
+          showsChanges={marked.length > 0 && marked.length === changed.length}
+        />
+      </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
       </div>

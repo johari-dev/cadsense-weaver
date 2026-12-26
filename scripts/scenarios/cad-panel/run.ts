@@ -2264,9 +2264,14 @@ chapter("New parts on the robot", async () => {
       const offer = page.getByText("Ctrl+Z to undo").first();
       await until("the other thread to be settled", async () => {
         if (await offer.isVisible()) return true;
-        // Refused for as long as its agent still works, so it is asked again.
-        await thread.hover({ timeout: 1_000 });
-        await thread.getByRole("button", { name: "Settle thread" }).click({ timeout: 1_000 });
+        // Refused for as long as its agent still works, and the row may move or be gone by now. So a try
+        // that fails is no reason to stop.
+        await thread
+          .hover({ timeout: 1_000 })
+          .then(() =>
+            thread.getByRole("button", { name: "Settle thread" }).click({ timeout: 1_000 }),
+          )
+          .catch(() => undefined);
         await page.waitForTimeout(300);
         return offer.isVisible();
       });
@@ -2361,6 +2366,39 @@ chapter("New parts on the robot", async () => {
         "JHD at 60, 60, 410 | JHD at -140, 60, 350 | PART at 0, 60, 500",
       ),
     ];
+  });
+});
+
+chapter("New parts with no part open", async () => {
+  const { robot } = onshape;
+  // Other chapters may have put parts there already.
+  const before = robot.placed();
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  await step("The robot is open, and the agent places one part", async (page) => {
+    await openThread("Second motor");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+    await button("Open").click();
+    await sees("Mates are not checked");
+    await sendMessage("Place Drive motor on the robot at 0, 60, 420");
+    await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
+    await sees("1 new part, not in Onshape.");
+    return [check("Parts open", await button(/^Back to /).count(), 0)];
+  });
+  await step("Send is there, and one click brings it to a temporary branch", async (page) => {
+    await sendDraft();
+    await card("Ready to merge").waitFor();
+    await sees("The new part is where you placed it.");
+    await seesLiveModel(page);
+    return [check("On the robot in main before the merge", robot.placed(), before)];
+  });
+  await step("It is merged, and the panel is still at the robot", async () => {
+    await button("Merge 1 new part").click();
+    await confirm("Merge 1 new part");
+    await card("Merged").waitFor();
+    await button("Done").click();
+    await parts().waitFor();
+    return [check("On the robot in main", robot.placed(), [...before, "PART at 0, 60, 420"])];
   });
 });
 

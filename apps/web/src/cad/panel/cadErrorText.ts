@@ -49,6 +49,12 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("This link does not open an Onshape Part Studio."));
     case "not-an-assembly":
       return resolve(msg("This link does not open an Onshape assembly."));
+    case "no-part-studio":
+      return resolve(
+        msg(
+          "The robot's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
+        ),
+      );
     case "no-assembly":
       return resolve(msg("Open an assembly in this thread first."));
     case "places-changed":

@@ -4,7 +4,7 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -392,12 +392,42 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     mock.refresh = { status: 401, body: { error: "invalid_client" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isTrue(yield* oauth.holdsToken(server));
+    assert.isFalse(yield* oauth.hasEnded(server));
 
     // The issuer says the grant is gone for good: it is forgotten.
     mock.refresh = { status: 400, body: { error: "invalid_grant" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isFalse(yield* oauth.holdsToken(server));
+    assert.isTrue(yield* oauth.hasEnded(server));
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("doesn't call a sign-in ended while the secret store can't be read", () =>
+  Effect.gen(function* () {
+    const oauth = yield* McpClientOAuth.McpClientOAuth;
+    const server: ResolvedMcpServer = {
+      name: "unreadable",
+      transport: { type: "http", url: "https://unreadable.example/mcp", headers: [] },
+    };
+    assert.isUndefined(yield* oauth.accessToken(server));
+    assert.isFalse(yield* oauth.hasEnded(server));
+  }).pipe(
+    Effect.provide(
+      McpClientOAuth.layer.pipe(
+        Layer.provide(
+          Layer.effect(
+            ServerSecretStore.ServerSecretStore,
+            Effect.map(ServerSecretStore.ServerSecretStore, (store) => ({
+              ...store,
+              get: () => store.get("\u0000/not/a/name"),
+            })),
+          ).pipe(Layer.provide(ServerSecretStore.layer)),
+        ),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-oauth-test-" })),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+      ),
+    ),
+  ),
 );
 
 it.effect("keeps a rotated grant when the request that started its refresh is cancelled", () =>
@@ -466,18 +496,25 @@ it.effect("refreshes an idle sign-in ahead of its expiry", () =>
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("keeps one grant per server address, even when two share a name", () =>
+it.effect("signs out of every address one name was signed in at, and no other name", () =>
   Effect.gen(function* () {
     const first = yield* oauthServer();
     const second = yield* oauthServer();
-    const named = (url: string): ResolvedMcpServer => ({
-      name: "notes",
+    const named = (name: string, url: string): ResolvedMcpServer => ({
+      name,
       transport: { type: "http", url, headers: [] },
     });
-    const oauth = yield* signedIn(named(first.url));
-    yield* signedIn(named(second.url));
-    assert.isTrue(yield* oauth.holdsToken(named(first.url)));
-    assert.isTrue(yield* oauth.holdsToken(named(second.url)));
+    // Two projects can each have one, or a variable in the address changed since.
+    const notes = [named("notes", first.url), named("notes", second.url)];
+    const other = named("other", first.url);
+    const oauth = yield* signedIn(notes[0]!);
+    yield* signedIn(notes[1]!);
+    yield* signedIn(other);
+    for (const server of notes) assert.isTrue(yield* oauth.holdsToken(server));
+
+    yield* oauth.signOutOf(McpServerName.make("notes"));
+    for (const server of notes) assert.isFalse(yield* oauth.holdsToken(server));
+    assert.isTrue(yield* oauth.holdsToken(other));
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

@@ -17,7 +17,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -258,6 +260,30 @@ live("K4 undo and redo go one step at a time, whoever made it", (service) =>
     // Nor is an edit that changes nothing a step of its own.
     const same = { _tag: "move", placedId: three.parts[0]!.placedId, place: at(0) } as const;
     expect(yield* edit(service, three.revision, [same])).toEqual(three);
+  }),
+);
+
+// W6 of the send from the robot, which closes a part for them.
+live("nobody changes them while something is done for them as they were seen", (service) =>
+  Effect.gen(function* () {
+    const one = yield* edit(service, 0, [place(0, "One")]);
+    const seen = { threadId, on: one.on, revision: one.revision };
+    const started = yield* Deferred.make<void>();
+    const done = yield* Deferred.make<void>();
+    const work = Deferred.succeed(started, undefined).pipe(
+      Effect.andThen(Deferred.await(done)),
+      Effect.as("closed"),
+    );
+    const working = yield* Effect.forkChild(service.whileAsSeen(seen, work));
+    yield* Deferred.await(started);
+    const undoing = yield* Effect.forkChild(service.step({ ...seen, step: "undo" }));
+    yield* Effect.yieldNow;
+    expect(undoing.pollUnsafe()).toBeUndefined();
+    yield* Deferred.succeed(done, undefined);
+    expect(yield* Fiber.join(working)).toBe("closed");
+    expect(namesIn(yield* Fiber.join(undoing))).toEqual([]);
+    const late = service.whileAsSeen(seen, Effect.die("They have changed since."));
+    expect(yield* reasonOf(late)).toBe("places-changed");
   }),
 );
 
