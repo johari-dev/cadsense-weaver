@@ -600,8 +600,8 @@ interface ComposerDraftStoreState {
       interactionMode?: ProviderInteractionMode;
     },
   ) => void;
-  /** Notes what the CAD tab has open. Does nothing for a thread that has had its first message. */
-  setDraftCad: (threadRef: ScopedThreadRef, cad: DraftCad) => void;
+  /** Notes what the CAD tab has open, null for nothing. Only for a thread that waits for its first message. */
+  setDraftCad: (threadRef: ScopedThreadRef, cad: DraftCad | null) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
   clearProjectDraftThreadById: (
     projectRef: ScopedProjectRef,
@@ -2741,11 +2741,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set((state) => {
             const draftId = state.getDraftIdByRef(threadRef);
             const existing = draftId && state.draftThreadsByThreadKey[draftId];
-            if (!draftId || !existing || existing.cad?.name === cad.name) return state;
+            if (!draftId || !existing || existing.cad?.name === cad?.name) return state;
+            const { cad: _before, ...rest } = existing;
             return {
               draftThreadsByThreadKey: {
                 ...state.draftThreadsByThreadKey,
-                [draftId]: { ...existing, cad },
+                [draftId]: { ...rest, ...(cad && { cad }) },
               },
             };
           });
@@ -4127,17 +4128,23 @@ export function restoreFailedDraftThread(
   draftThread: DraftThreadState,
   threadId: ThreadId,
 ): void {
-  useComposerDraftStore.setState((state) => ({
-    draftThreadsByThreadKey: {
-      ...state.draftThreadsByThreadKey,
-      [draftId]: {
-        ...(state.draftThreadsByThreadKey[draftId] ?? draftThread),
-        threadId,
-        ...(threadId !== draftThread.threadId ? { createdAt: new Date().toISOString() } : {}),
-        promotedTo: null,
+  useComposerDraftStore.setState((state) => {
+    const { cad, ...session } = state.draftThreadsByThreadKey[draftId] ?? draftThread;
+    const isSameThread = threadId === draftThread.threadId;
+    return {
+      draftThreadsByThreadKey: {
+        ...state.draftThreadsByThreadKey,
+        [draftId]: {
+          ...session,
+          threadId,
+          ...(isSameThread ? {} : { createdAt: new Date().toISOString() }),
+          // Another id is for when a thread with the first one was made. The part is in that thread.
+          ...(isSameThread && cad && { cad }),
+          promotedTo: null,
+        },
       },
-    },
-  }));
+    };
+  });
 }
 
 export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {

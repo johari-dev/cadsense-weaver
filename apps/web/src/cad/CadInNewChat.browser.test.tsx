@@ -13,6 +13,7 @@ import "~/components/ChatView";
 import {
   DraftId,
   partializeComposerDraftStoreState,
+  restoreFailedDraftThread,
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -117,6 +118,41 @@ it("E3 E5 E6 E7 keeps a part that was opened before the first message, and lists
   await expect.poll(app.isOpen).toBe(true);
   await expect.element(panel).toBeVisible();
   expect(app.session()?.threadId).toBe(app.threadId);
+});
+
+it("E3 E6 keeps one that still loads while another chat is open, and forgets one that never came", async () => {
+  await using app = await openEmptyChat("draft-loading");
+  await expect.element(page.getByLabelText("Onshape link")).toBeVisible();
+  await act(() => app.cad.set({ syncing: true }));
+  await expect.element(row).toHaveAccessibleName(/^CAD part, Unsent draft/);
+  await page.getByRole("button", { name: "New thread in render" }).last().click();
+  await expect.poll(app.isOpen).toBe(false);
+  // Nobody has it on screen when it is there.
+  await act(() => app.cad.set({ syncing: false, draft: draftOf(CHANGES, 3) }));
+  await expect.element(row).toHaveAccessibleName(/^Gearbox plate, Unsent draft/);
+
+  await act(() => app.cad.set({ draft: null }));
+  await expect.element(row).not.toBeInTheDocument();
+  expect(app.session()?.cad).toBeUndefined();
+});
+
+it("E3 a new part counts before anything is in it", async () => {
+  await using app = await openEmptyChat("draft-new-part");
+  const nothing = { baseFeatures: [], workingFeatures: [], manifest: null };
+  await act(() => app.cad.set({ draft: { ...draftOf([], 1), ...nothing } }));
+  await expect.element(row).toHaveAccessibleName(/^CAD part, Unsent draft/);
+});
+
+it("E2 a chat that gets another id does not say that it still has the part", async () => {
+  await using app = await openEmptyChat("draft-id-taken");
+  await app.openPart();
+  await expect.poll(() => app.session()?.cad).toEqual({ name: "Gearbox plate" });
+  const session = app.session()!;
+  await act(() => restoreFailedDraftThread(app.draftId, session, session.threadId));
+  expect(app.session()?.cad).toEqual({ name: "Gearbox plate" });
+  await act(() => restoreFailedDraftThread(app.draftId, session, ThreadId.make("another")));
+  expect(app.session()).toMatchObject({ threadId: "another" });
+  await expect.element(row).not.toBeInTheDocument();
 });
 
 it("E4 takes the part along to another project, or to none", async () => {
