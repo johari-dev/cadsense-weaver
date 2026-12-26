@@ -46,7 +46,6 @@ import {
 
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
-import { pastedUrl } from "@t3tools/shared/oauthCallback";
 import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
@@ -148,7 +147,6 @@ import {
   type OrchestrationV2WebSearchResult,
   type ProviderApprovalDecision,
   type ProviderApprovalFullAccessOverride,
-  ProviderMcpSignInError,
   type ProviderApprovalOption,
   type ProviderInstanceId,
   type ProviderRuntimeModeLimitReason,
@@ -1003,12 +1001,7 @@ function closeClaudeQuery(queryRuntime: ClaudeQuery) {
 async function sendClaudeControlRequest(
   queryRuntime: ClaudeQuery,
   request: {
-    readonly subtype:
-      | "mcp_call"
-      | "list_permission_rules"
-      | "rename_session"
-      | "mcp_authenticate"
-      | "mcp_oauth_callback_url";
+    readonly subtype: "mcp_call" | "list_permission_rules" | "rename_session";
     readonly [key: string]: unknown;
   },
 ): Promise<unknown> {
@@ -1019,13 +1012,6 @@ async function sendClaudeControlRequest(
   const reply: unknown = await Reflect.apply(send, queryRuntime, [request]);
   return Predicate.isObject(reply) ? reply.response : undefined;
 }
-
-const decodeClaudeMcpAuthenticateReply = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    authUrl: Schema.optional(Schema.String),
-    requiresUserAction: Schema.optional(Schema.Boolean),
-  }),
-);
 
 const ClaudePermissionRules = Schema.Struct({
   state: Schema.Struct({
@@ -2214,38 +2200,6 @@ export const makeClaudeQueryRunner = (
           Effect.tryPromise({
             try: () => queryRuntime.readMcpResource(server, uri),
             catch: (cause) => queryRunnerError(cause, "readMcpResource"),
-          }),
-        mcpAuthenticate: (server) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "mcp_authenticate",
-                serverName: server,
-              }),
-            catch: (cause) => queryRunnerError(cause, "mcpAuthenticate"),
-          }).pipe(
-            Effect.flatMap(decodeClaudeMcpAuthenticateReply),
-            Effect.map((reply) =>
-              reply.requiresUserAction === true && reply.authUrl !== undefined
-                ? reply.authUrl
-                : null,
-            ),
-            Effect.mapError((cause) => queryRunnerError(cause, "mcpAuthenticate")),
-          ),
-        mcpSubmitOAuthCallbackUrl: ({ server, callbackUrl }) =>
-          Effect.tryPromise({
-            try: () =>
-              sendClaudeControlRequest(queryRuntime, {
-                subtype: "mcp_oauth_callback_url",
-                serverName: server,
-                callbackUrl,
-              }),
-            catch: (cause) => queryRunnerError(cause, "mcpSubmitOAuthCallbackUrl"),
-          }).pipe(Effect.asVoid),
-        reconnectMcpServer: (server) =>
-          Effect.tryPromise({
-            try: () => queryRuntime.reconnectMcpServer(server),
-            catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
           }),
         callMcpTool: (call) =>
           Effect.tryPromise({
@@ -17348,78 +17302,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (live === undefined) return;
             yield* applySessionTitle(live.query, live.nativeThreadId, title);
           }),
-          mcpSignIn: {
-            start: Effect.fn("ClaudeAdapter.mcpSignIn.start")(function* ({
-              providerThread,
-              server,
-            }) {
-              const liveQuery = yield* liveQueryForThread(providerThread);
-              const authorizationUrl = yield* liveQuery.query.mcpAuthenticate(server).pipe(
-                Effect.mapError(
-                  () =>
-                    // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
-                    new ProviderMcpSignInError({
-                      server,
-                      detail: `Claude couldn't start the sign-in to ${server}.`,
-                    }),
-                ),
-              );
-              return { authorizationUrl };
-            }),
-            reconnect: Effect.fn("ClaudeAdapter.mcpSignIn.reconnect")(function* ({
-              providerThread,
-              server,
-            }) {
-              const liveQuery = yield* liveQueryForThread(providerThread);
-              yield* liveQuery.query.reconnectMcpServer(server).pipe(
-                Effect.mapError(
-                  () =>
-                    // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
-                    new ProviderMcpSignInError({
-                      server,
-                      detail: `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,
-                    }),
-                ),
-              );
-            }),
-            complete: Effect.fn("ClaudeAdapter.mcpSignIn.complete")(function* ({
-              providerThread,
-              server,
-              callbackUrl,
-            }) {
-              const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
-              const liveQuery = yield* liveQueryForThread(providerThread);
-              const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
-                Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
-              );
-              // A browser on this machine may already have finished it on Claude's own page.
-              if (statuses.find((status) => status.name === server)?.status === "connected") return;
-              const pasted = yield* Effect.try({
-                try: () => pastedUrl(callbackUrl).toString(),
-                catch: () =>
-                  fail("That isn't an address. Paste the whole address from your browser."),
-              });
-              yield* liveQuery.query
-                .mcpSubmitOAuthCallbackUrl({ server, callbackUrl: pasted })
-                .pipe(
-                  Effect.mapError(() =>
-                    fail(
-                      "Claude didn't accept that address. Paste the address your browser went to after you approved, or start again.",
-                    ),
-                  ),
-                );
-              // The CLI reconnects after its own callback page, but not after a pasted address.
-              yield* liveQuery.query
-                .reconnectMcpServer(server)
-                .pipe(
-                  Effect.mapError(() =>
-                    fail(
-                      `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,
-                    ),
-                  ),
-                );
-            }),
-          },
           stopTask: Effect.fn("ClaudeAdapter.stopTask")(function* ({ providerThread, taskId }) {
             const liveQuery = Option.getOrUndefined(
               yield* liveQueryForThread(providerThread).pipe(Effect.option),
