@@ -3486,19 +3486,22 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* world.import();
         const earlier = yield* world.history;
         request.now = MessageId.make("first");
-        const drawn = yield* addFeature(mirror, "One");
         const look = {
           madeBy: id("One"),
           nth: 0,
           name: "Plate",
           given: { count: 1, min: [0, 0, 0], max: [1, 1, 1] },
         } as const;
-        // The user's next message is there before the second step.
-        request.now = MessageId.make("second");
-        const named = yield* mirror.updateDraft(
-          { threadId, revision: drawn.revision, operations: [], partLooks: [look] },
-          "agent",
-          { joinsLast: true },
+        const [drawn, named] = yield* mirror.inSteps(
+          threadId,
+          Effect.gen(function* () {
+            const drawn = yield* addFeature(mirror, "One");
+            // The user's next message is there before the second step.
+            request.now = MessageId.make("second");
+            const { revision } = drawn;
+            const step = { threadId, revision, operations: [], partLooks: [look] };
+            return [drawn, yield* mirror.updateDraft(step, "agent", { joinsLast: true })] as const;
+          }),
         );
         expect(named.revision).toBe(drawn.revision + 1);
         const restarted = yield* world.restart;

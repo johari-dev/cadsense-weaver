@@ -9,7 +9,9 @@ import {
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import { quotedName } from "@t3tools/shared/cadAssembly";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
@@ -106,7 +108,9 @@ const findNow = ({ wanted, madeBy: maker, was }: Meant, bodies: Bodies): DraftBo
     return "No part is this feature's own: a part belongs to the earliest feature that made any of its faces.";
   // One that nobody knows the maker of can be a second one of this feature.
   const isUnclear = bodies.some(({ part }) => part === null);
-  return own.length > 1 || isUnclear || (wanted.number ?? 1) > 1
+  if (own.length > 1)
+    return `It makes ${own.length} parts. Use set_part for each, with featureId ${wanted.featureId} and number 1 to ${own.length}, as \`parts\` lists them.`;
+  return isUnclear || (wanted.number ?? 1) > 1
     ? "Nobody can tell which part is meant before you have seen their numbers."
     : own[0]!;
 };
@@ -205,7 +209,7 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   revision: number,
   operations: ReadonlyArray<CadOperation>,
   meant: ReadonlyArray<Meant>,
-  waitMs: number,
+  waitMs: { readonly forShape: number; readonly forAll: number },
 ) {
   const mirror = yield* CadMirror.CadMirror;
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
@@ -215,7 +219,9 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
     refused: meant.map(({ wanted }): Refused => ({ wanted, why })),
     bodies,
     looks: null,
+    isUnsure: false,
   });
+  const startedAt = yield* Clock.currentTimeMillis;
   const failed = (error: CadLocalError) =>
     none(
       error._tag === "CadRequestError" && error.reason === "draft-changed"
@@ -239,14 +245,16 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
       );
     if (!isWhole)
       return none(
-        "This computer did not build the shape to its end, so its parts can still change. cad_check says why. Name it when it is built.",
+        "This computer did not build the shape to its end, so its parts can still change. cad_check says why. What it lists can still be named, in a call with names alone.",
       );
-    const bodies = yield* drawing.bodiesAt({ threadId, draftRevision: revision });
-    return { ...setOn(draft.partLooks ?? [], meant, bodies), revision, bodies };
+    // Of this very rebuild: another one could fail, and older bodies would pass for these.
+    const bodies = yield* drawing.bodiesIn({ threadId, result });
+    const set = setOn(draft.partLooks ?? [], meant, bodies);
+    return { ...set, revision, bodies, isUnsure: false };
   }).pipe(
     Effect.catch((error) => Effect.succeed(failed(error))),
     Effect.timeoutOrElse({
-      duration: waitMs,
+      duration: waitMs.forShape,
       orElse: () =>
         Effect.succeed(
           none("This computer is still building the shape. Name it once cad_check lists it."),
@@ -255,15 +263,36 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   );
   const { looks, bodies, refused } = ready;
   if (looks === null || refused.length === meant.length) return ready;
-  // Not under the time limit: once it has begun, only its end says whether the names are set.
-  return yield* mirror
-    .updateDraft({ threadId, revision, operations: [], partLooks: looks }, "agent", {
-      joinsLast: true,
-    })
-    .pipe(
-      Effect.map((saved) => ({ revision: saved.revision, refused, bodies })),
-      Effect.catch((error) => Effect.succeed(failed(error))),
-    );
+  const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
+  const named = yield* toItsEnd(
+    mirror
+      .updateDraft({ threadId, revision, operations: [], partLooks: looks }, "agent", {
+        joinsLast: true,
+      })
+      .pipe(
+        Effect.map((saved) => ({ revision: saved.revision, refused, bodies, isUnsure: false })),
+        Effect.catch((error) => Effect.succeed(failed(error))),
+      ),
+    waitMs.forAll - spentMs,
+  );
+  return named ?? { revision, refused, bodies, isUnsure: true };
+});
+
+/**
+ * Runs a save that nobody may cut off, because only its end says what is saved. Null when it takes longer than
+ * that. It goes on then.
+ */
+export const toItsEnd = Effect.fnUntraced(function* <A, E, R>(
+  save: Effect.Effect<A, E, R>,
+  waitMs: number,
+) {
+  const saving = yield* Effect.forkDetach(save);
+  return yield* Fiber.join(saving).pipe(
+    Effect.timeoutOrElse({
+      duration: Math.max(0, waitMs),
+      orElse: () => Effect.succeed(null),
+    }),
+  );
 });
 
 /** One line for each name and color that is new in the draft. */

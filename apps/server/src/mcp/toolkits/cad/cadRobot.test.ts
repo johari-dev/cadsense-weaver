@@ -229,6 +229,7 @@ const connect = Effect.fn("connect")(function* (
             (placed) => ({
               inDraft: ({ parts }) => Effect.succeed({ parts, bodies: [], isWhole: true }),
               bodiesAt: () => Effect.die("unused"),
+              bodiesIn: () => Effect.die("unused"),
               bodies: () =>
                 world?.isRebuilding?.()
                   ? Effect.never

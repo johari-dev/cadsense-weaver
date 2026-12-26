@@ -18,7 +18,15 @@ import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { lookLines, looksWith, nameAfter, notNamedLines, partLines, partsMeant } from "./looks.ts";
+import {
+  lookLines,
+  looksWith,
+  nameAfter,
+  notNamedLines,
+  partLines,
+  partsMeant,
+  toItsEnd,
+} from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
@@ -38,6 +46,8 @@ const REBUILT_BY_MS = 50_000;
  * failed edit, and would be sent again.
  */
 const NAMED_BY_MS = 30_000;
+/** By then an edit has an answer, also when the disk has none. */
+const ANSWERED_BY_MS = 50_000;
 /** After this, a tool goes on with the draft as it is. It can still have to wait for the robot after it. */
 const SETTLED_BY = "35 seconds";
 
@@ -352,32 +362,49 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         // Looking for the bodies can take long, and the robot can have been synced meanwhile.
         const late = yield* partLag;
         if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
-        const drawn = yield* mirror
-          .updateDraft(
-            {
-              threadId: thread,
-              revision,
-              operations,
-              ...(variableChanges && { variableChanges }),
-              ...(isOnlyNames && { partLooks: looksWith(draft, meant, bodies).looks }),
-            },
-            "agent",
-          )
-          .pipe(Effect.catch(refusal));
+        const left = (byMs: number) =>
+          Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
+        const drawn = yield* toItsEnd(
+          mirror
+            .updateDraft(
+              {
+                threadId: thread,
+                revision,
+                operations,
+                ...(variableChanges && { variableChanges }),
+                ...(isOnlyNames && { partLooks: looksWith(draft, meant, bodies).looks }),
+              },
+              "agent",
+            )
+            .pipe(Effect.catch(refusal)),
+          yield* left(ANSWERED_BY_MS),
+        );
+        if (drawn === null)
+          return yield* invalid(
+            "Saving takes very long on this computer, and nobody knows yet whether this edit is saved. Use cad_read before you send it again.",
+          );
         // The edit is saved, so nothing after this may look like a failed edit.
-        const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
         const named =
           isOnlyNames || meant.length === 0
-            ? { ...drawn, refused: [], bodies: [] }
-            : yield* nameAfter(
-                thread,
-                drawn.revision,
-                operations,
-                meant,
-                Math.max(0, NAMED_BY_MS - spentMs),
-              );
+            ? { ...drawn, refused: [], bodies: [], isUnsure: false }
+            : yield* nameAfter(thread, drawn.revision, operations, meant, {
+                forShape: yield* left(NAMED_BY_MS),
+                forAll: yield* left(ANSWERED_BY_MS),
+              });
         const notNamed = bounded(notNamedLines([...refused, ...named.refused]));
-        const after = yield* readDraft.pipe(Effect.orElseSucceed(() => null));
+        const after = yield* readDraft.pipe(
+          Effect.timeout("4 seconds"),
+          Effect.orElseSucceed(() => null),
+        );
+        if (named.isUnsure)
+          return {
+            revision: after?.revision ?? named.revision,
+            changes: [],
+            problems: [],
+            ...(notNamed.length > 0 && { notNamed }),
+            warning:
+              "The features are saved. Saving the names takes very long, and nobody knows yet whether they are set. Use cad_read, then cad_check.",
+          };
         if (after?.revision !== named.revision)
           return {
             revision: named.revision,

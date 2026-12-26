@@ -139,17 +139,15 @@ const connect = Effect.fn("connect")(function* (
   let beforeCaller: Effect.Effect<void> = Effect.void;
   /** There is one more body, and nobody knows which feature made it. */
   let hasStray = false;
-  const drawing: Pick<CadPlacedDrawing.CadPlacedDrawing["Service"], "bodiesAt"> = {
-    bodiesAt: ({ threadId }) =>
-      mirror.readDraft({ threadId }).pipe(
-        Effect.map(({ workingFeatures, historySince }) => {
-          const order = workingFeatures.map(({ featureId }) => featureId);
-          const bodies = shape === null ? [] : draftBodies(shape, order, historySince);
-          const stray = bodies.slice(0, 1).map((body) => ({ ...body, name: "Stray", part: null }));
-          return hasStray ? [...bodies, ...stray] : bodies;
-        }),
-      ),
-  };
+  const bodiesNow = ({ threadId }: { readonly threadId: ThreadId }) =>
+    mirror.readDraft({ threadId }).pipe(
+      Effect.map(({ workingFeatures, historySince }) => {
+        const order = workingFeatures.map(({ featureId }) => featureId);
+        const bodies = shape === null ? [] : draftBodies(shape, order, historySince);
+        const stray = bodies.slice(0, 1).map((body) => ({ ...body, name: "Stray", part: null }));
+        return hasStray ? [...bodies, ...stray] : bodies;
+      }),
+    );
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.layerCadToolkit).pipe(
       Layer.provide(
@@ -201,7 +199,9 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.provide(
         Layer.succeed(CadPlacedDrawing.CadPlacedDrawing)({
-          ...drawing,
+          bodiesAt: bodiesNow,
+          bodiesIn: ({ result, ...input }) =>
+            result.modelId === null ? Effect.succeed([]) : bodiesNow(input),
           bodies: () => Effect.die("unused"),
           inDraft: () => Effect.die("unused"),
           whereabouts: () => Effect.die("unused"),
@@ -585,7 +585,7 @@ it.effect.each<{
     title: "its feature makes two",
     features: blocks("rail", "Rail", [0, 0.1]),
     name: naming("rail", "Side rail"),
-    why: /before you have seen their numbers/,
+    why: /makes 2 parts\. .* featureId rail and number 1 to 2/,
     parts: ["part 1 of feature rail", "part 2 of feature rail"],
   },
   {
@@ -744,6 +744,51 @@ live("V9 tells of a name that is set, also when saving it takes long", () =>
     expect(saved.notNamed).toBeUndefined();
     expect(saved.revision).toBe((yield* now).revision);
     expect((yield* now).partLooks).toMatchObject([{ name: "Side rail" }]);
+  }),
+);
+
+live("V14 answers in time when the disk hangs, and does not say more than it knows", () =>
+  Effect.gen(function* () {
+    const { call, refusal, copies, revision, now } = yield* emptyPart();
+    const waits = ["12 seconds", "49 seconds", "70 seconds"] as const;
+    let saves = 0;
+    copies.afterAgentSaves(Effect.suspend(() => Effect.sleep(waits[saves++] ?? "0 seconds")));
+    const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+    const [saved, named] = yield* timed(call("cad_edit", { revision, edits }));
+    expect(named).toBeLessThan(56_000);
+    expect(saved.warning).toContain("nobody knows yet whether they are set");
+    expect(saved.notNamed).toBeUndefined();
+
+    const draft = yield* now;
+    const more = { revision: draft.revision, edits: adding(...blocks("lid", "Lid", [0.1])) };
+    const [why, refused] = yield* timed(refusal("cad_edit", more));
+    expect(refused).toBeLessThan(56_000);
+    expect(why).toContain("nobody knows yet whether this edit is saved");
+  }),
+);
+
+live("V15 a part drawn again under an old id does not get the old part's name", () =>
+  Effect.gen(function* () {
+    const { call, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: [
+        ...adding(...blocks("rail", "Rail", [0])),
+        naming("rail", "Old rail", { color: "#ff0000" }),
+      ],
+    });
+    expect((yield* now).partLooks).toHaveLength(1);
+    // It is around where the old one was.
+    yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [
+        { action: "delete", featureId: "rail" },
+        { action: "delete", featureId: "railSketch" },
+        ...adding(...blocks("rail", "Rail", [0.02])),
+      ],
+    });
+    expect((yield* now).partLooks).toBeUndefined();
+    expect((yield* call("cad_check")).parts).toEqual(['"Rail"; part 1 of feature rail']);
   }),
 );
 

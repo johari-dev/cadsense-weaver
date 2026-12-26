@@ -350,7 +350,7 @@ const make = Effect.gen(function* () {
   const syncLock = yield* KeyedLock.make<ThreadId>();
   /** The edits of agents that have not ended yet. */
   const running = new Map<ThreadId, ReadonlyArray<Deferred.Deferred<void>>>();
-  /** The last edit of an agent, and the message it was for. A step that joins it is for the same one. */
+  /** While one runs, what was saved last, and the message it was for. A step that joins it is for the same one. */
   const lastByAgent = new Map<
     ThreadId,
     { readonly revision: number; readonly messageId: MessageId | null }
@@ -845,7 +845,10 @@ const make = Effect.gen(function* () {
       (ended) => {
         const others = (running.get(threadId) ?? []).filter((one) => one !== ended);
         if (others.length > 0) running.set(threadId, others);
-        else running.delete(threadId);
+        else {
+          running.delete(threadId);
+          lastByAgent.delete(threadId);
+        }
         return Deferred.succeed(ended, undefined);
       },
     );
@@ -874,11 +877,23 @@ const make = Effect.gen(function* () {
           wanted ?? copy.variableChanges,
         );
         if (variableChanges === null) return yield* refuse("invalid-edit");
+        const idsIn = (tag: "add-feature" | "delete-feature") =>
+          operations.flatMap((one) =>
+            one._tag !== tag
+              ? []
+              : one._tag === "add-feature"
+                ? one.feature.featureId
+                : one.featureId,
+          );
+        const added = new Set(idsIn("add-feature"));
+        const drawnAgain = new Set(idsIn("delete-feature").filter((id) => added.has(id)));
+        // Another feature with the id of a deleted one is not the part that had the name.
+        const inherited = looksOf(copy).filter(({ madeBy }) => !drawnAgain.has(madeBy));
         const next = {
           ...copy,
           workingFeatures: workingFeatures.success,
           variableChanges,
-          partLooks: looksOn(workingFeatures.success, partLooks ?? looksOf(copy)),
+          partLooks: looksOn(workingFeatures.success, partLooks ?? inherited),
         };
         const last = lastByAgent.get(threadId);
         const messageId =
@@ -895,7 +910,8 @@ const make = Effect.gen(function* () {
           request,
           ...about,
         });
-        if (author === "agent") lastByAgent.set(threadId, { revision: now, messageId });
+        if (author === "agent" && running.has(threadId))
+          lastByAgent.set(threadId, { revision: now, messageId });
         return now;
       }).pipe((edit) => copyLock.withLock(threadId, edit));
       yield* announce(threadId);
