@@ -38,6 +38,8 @@ export interface SketchArc extends EntityBase {
   readonly end: Vec2;
   /** Drawn clockwise (only an initial guess says so): its `"<id>.start"` is `end` here, and back. */
   readonly clockwise?: boolean;
+  /** Drawn clockwise through three points, which names its ends the other way round. */
+  readonly swapped?: boolean;
 }
 export interface SketchEllipse extends EntityBase {
   readonly kind: "ellipse";
@@ -689,7 +691,7 @@ export function addSketch(
         const { sketch: origin } = named(
           type === "VERTEX" ? `${entity.id}.${end(shape)}` : entity.id,
         );
-        const turned = entity.kind === "arc" && entity.clockwise;
+        const turned = entity.kind === "arc" && (entity.clockwise || entity.swapped);
         return { ...drawn, sketch: turned ? { ...origin, clockwise: true } : origin };
       },
     };
