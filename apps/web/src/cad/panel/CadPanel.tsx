@@ -488,6 +488,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             failure={failure}
             viewer={viewer}
             source={source}
+            isComparing={canFlip}
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
@@ -824,6 +825,8 @@ function OpenedPartStudio(props: {
   /** The server has built one again since, as for someone in another window. */
   readonly onGone: () => void;
   /** It shows this model only while a button is held. */
+  /** Another shape is a key away, whichever is on screen. */
+  readonly isComparing: boolean;
   readonly isFlipped: boolean;
   /** The user has gone to a milestone, whatever a button shows meanwhile. */
   readonly isMilestoneChosen: boolean;
@@ -1186,7 +1189,8 @@ function OpenedPartStudio(props: {
             isSaidBelow={
               props.hasRow &&
               !isRowFolded &&
-              !props.isFlipped &&
+              // Then it has to say which one is on screen, and to keep its place, or the model would jump.
+              !props.isComparing &&
               labelled.milestone === null &&
               labelled.source._tag === source._tag
             }

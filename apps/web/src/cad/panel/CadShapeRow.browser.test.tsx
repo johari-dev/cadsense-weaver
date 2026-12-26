@@ -295,7 +295,7 @@ it.each([
     const changes = button("3 changes");
     await expect.element(features).toHaveTextContent("5");
     await expect.element(changes).toHaveTextContent("3");
-    for (const control of [features, label, changes, button(/^Send to Onshape/)]) {
+    for (const control of [features, changes, button(/^Send to Onshape/)]) {
       await expect.element(control).toBeInViewport({ ratio: 1 });
       expect(control.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
         app.panel.element().querySelector("canvas:not([aria-hidden])")!.getBoundingClientRect()
