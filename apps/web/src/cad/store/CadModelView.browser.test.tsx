@@ -262,6 +262,9 @@ it("shows the model once the server is back when the panel opened without it", a
 /** The colors a person sees across the CAD panel, above the model's shadow, and its own background. */
 async function acrossPanel() {
   const panel = document.querySelector<HTMLElement>(`section[aria-label^="CAD"]`)!;
+  // A model that is new on screen fades in, and is pale until then.
+  const fades = () => [...panel.querySelectorAll("canvas")].flatMap((one) => one.getAnimations());
+  await vi.waitFor(() => expect(fades()).toEqual([]), SLOW);
   const { base64 } = await page.screenshot({
     element: panel,
     base64: true,
