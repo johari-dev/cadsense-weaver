@@ -8757,6 +8757,41 @@ for (const count of [1, 35]) {
   );
 }
 
+for (const [title, change, isScanned] of [
+  ["is not looked for on any", setValue("Fillet", "radius", "4 mm"), false],
+  ["is looked for when it goes", remove("Boss"), true],
+] as const)
+  scenario(`W10 a part that never was on an assembly ${title}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly({ name: "Robot", copies: [] });
+      // As Onshape lists a part before anybody has put it on an assembly.
+      for (let read = 0; read < 2; read += 1)
+        onshape.interfere({
+          on: listsParts,
+          answer: ({ path }) => ({
+            status: 200,
+            body: ["Extrude/1+0", "Boss"]
+              .filter(
+                (id) => !isScanned || path.includes(onshape.main().microversion) || id !== "Boss",
+              )
+              .map((partId) => ({
+                partId,
+                partIdentity: null,
+                bodyType: "solid",
+                configurationId: "",
+                microversionId: path.split("/")[5]!,
+                elementId: path.split("/")[7]!,
+              })),
+          }),
+        });
+      world.change(change);
+      yield* world.apply;
+      assert.deepEqual((yield* world.settled).state, READY);
+      assert.strictEqual(onshape.calls.some(isAssemblyRead), isScanned);
+    }),
+  );
+
 scenario("W2 W4 a replacement on newer main still costs the assembly both copies", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -8787,6 +8822,7 @@ for (const [reason, change] of [
     Effect.gen(function* () {
       const { onshape } = world;
       onshape.addAssembly(twoSpacers);
+      const isOfMain = (path: string) => path.includes(onshape.main().microversion);
       onshape.interfere({
         on: listsParts,
         answer: ({ path }) => ({
@@ -8798,7 +8834,8 @@ for (const [reason, change] of [
             configurationId: "",
             microversionId: path.split("/")[5]!,
             elementId: path.split("/")[7]!,
-            ...(partId === "Boss" && change),
+            // Main has one for every part on an assembly.
+            ...(partId === "Boss" && !(reason === "no identity" && isOfMain(path)) && change),
           })),
         }),
       });
@@ -10670,6 +10707,10 @@ const placedIn = (state: CadBatchState) => {
 /** Onshape's own id for the brace on the branch, once it is there. */
 const braceIn = ({ onshape }: World) =>
   onshape.main().studio.features.find(({ name }) => name === "Brace")!.featureId;
+const isReadOnBranch =
+  ({ onshape }: World) =>
+  (call: OnshapeCall) =>
+    isAssemblyRead(call) && !call.path.includes(onshape.mainId);
 const stopReason = (state: CadBatchState) =>
   state._tag === "failed" && state.failure._tag === "stopped" ? state.failure.reason : state;
 
@@ -10684,8 +10725,8 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
     );
     yield* world.apply;
     const ready = yield* world.settled;
-    // W5: inserting changed the version since the shape, so the warning still checks the tabs.
-    assert.isTrue(onshape.calls.some(isTabsRead));
+    // W5: only Weaver's own insert came since the parts were listed, and all of main's are still there.
+    assert.isFalse(onshape.calls.some(isTabsRead));
     const nothing = { changedSinceSync: [], alsoChanged: [], maybeDifferent: [] };
     // The draft is of the Part Studio that the wheel is from, and may change it.
     const maybeDifferent = ["Spare wheel"];
@@ -10718,6 +10759,43 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
     ]);
     assert.deepEqual(world.placing.parts, []);
     assert.deepEqual(onshape.branches(), []);
+  }),
+);
+
+placing(
+  "W11 a changed part goes in with a new copy, and no other assembly is read for it",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.notProperty(state, "assemblies");
+      assert.isTrue(onshape.calls.some(configuration));
+      assert.isFalse(onshape.calls.some(isTabsRead));
+      // As main had it, after the change to the part, and after the insert.
+      assert.lengthOf(onshape.calls.filter(isReadOnBranch(world)), 3);
+    }),
+);
+
+placing("W5 a part that an assembly loses is named beside a new copy too", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addAssembly({
+      name: "Gearbox",
+      copies: [{ name: "Spacer <1>", madeBy: OnshapeFeatureId.make("Boss") }],
+    });
+    world.change(remove("Boss"));
+    yield* world.place(placedAt("Base 2", known("Extrude/1+0"), 0.4));
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.deepInclude(state, { _tag: "ready-to-merge" });
+    if (state._tag !== "ready-to-merge") return;
+    assert.deepInclude(
+      state.assemblies?.lostParts.find(({ assembly }) => assembly === "Gearbox"),
+      { part: "Spacer", copies: 1 },
+    );
   }),
 );
 
@@ -12471,9 +12549,12 @@ placing("W1 W8 without an open part, Send opens one and brings the new parts int
     assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
     assert.deepEqual(world.openedTabs, ["e".repeat(24)]);
     assert.deepEqual(plan.operations, []);
-    // Nothing was changed in the part, so its shape is no question.
+    // Nothing was changed in the part, so its shape is no question, nor whether an assembly has lost a part.
     assert.notProperty(state, "shape");
     assert.deepEqual(world.comparing.asked, []);
+    assert.isFalse(world.onshape.calls.some((call) => isTabsRead(call) || configuration(call)));
+    // The assembly before the insert and after it, once each.
+    assert.lengthOf(world.onshape.calls.filter(isReadOnBranch(world)), 2);
     yield* world.merge;
     assert.strictEqual((yield* world.landed).state._tag, "merged");
     assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
