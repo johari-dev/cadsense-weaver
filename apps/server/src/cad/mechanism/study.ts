@@ -1,4 +1,5 @@
 import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export class DriveError extends Schema.TaggedError<DriveError>()("DriveError", {
@@ -75,10 +76,22 @@ export const Group = Schema.Struct({
   drive: Schema.optionalKey(Drive),
   limits: Schema.optionalKey(
     Schema.Struct({
+      // Older studies contain plain distances. They never established clearance either.
+      status: Schema.Literal("estimated").pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("estimated" as const)),
+      ),
       unit: Schema.Literals(["deg", "mm"]),
       min: Schema.Finite,
       max: Schema.Finite,
       source: Source,
+      compared: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ id: Note, name: Schema.optionalKey(Schema.String) }))
+          .check(Schema.isMinLength(2), Schema.isMaxLength(20))
+          .annotate({
+            description:
+              "For a CAD estimate give the IDs of all parts compared at the stops. Names are filled in from the robot. Check projecting hardware on both sides. Omit limits if unsure.",
+          }),
+      ),
     }),
   ),
   mass: Schema.optionalKey(Schema.Struct({ kg: Positive, source: Source })),
@@ -139,17 +152,17 @@ export const Study = Schema.Struct({
   revision: Schema.String,
   state: Schema.Literals(["empty", "proposed", "confirmed", "stale"]),
   proposal: Schema.NullOr(Proposal),
-  confirmed: Schema.NullOr(Proposal),
+  confirmed: Schema.optionalKey(Schema.NullOr(Proposal)),
   history: Schema.NullOr(
     Schema.Struct({
       proposal: Schema.NullOr(Proposal),
-      confirmed: Schema.NullOr(Proposal),
+      confirmed: Schema.optionalKey(Schema.NullOr(Proposal)),
     }),
   ),
   review: Schema.Struct({
-    confirmed: Schema.Array(Key),
+    confirmed: Schema.optionalKey(Schema.Array(Key)),
     reinspect: Schema.Array(Key),
-    unconfirmed: Schema.Array(Key),
+    unconfirmed: Schema.optionalKey(Schema.Array(Key)),
     removed: Schema.Array(Key),
     omissionsChanged: Schema.Boolean,
   }),

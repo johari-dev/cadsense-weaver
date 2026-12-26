@@ -231,7 +231,7 @@ it.effect("keeps confirmation separate from a corrected proposal even after rest
     const saved = yield* read({ revision: empty.revision, proposal }).pipe(Effect.provide(app));
     expect(saved.state).toBe("proposed");
     expect(saved.proposal).toEqual(proposal);
-    expect(saved.confirmed).toBeNull();
+    expect(JSON.stringify(saved)).not.toMatch(/confirm/iu);
     // An agent can describe an assumption as confirmed in text. It cannot set the server's flag.
     const rejected = yield* Effect.flip(
       call({ revision: saved.revision, proposal, confirmed: true }).pipe(Effect.provide(app)),
@@ -698,6 +698,85 @@ it.effect("separates motor current, load margin and time to speed on the actual 
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 
+it.effect("keeps a proposed 1,278 mm stroke tied to the parts compared, even after restart", () =>
+  Effect.gen(function* () {
+    const { start, world } = yield* setup;
+    world.assembly = {
+      ...assembly,
+      pieces: assembly.pieces.map((piece, i) => ({
+        ...piece,
+        name: ["Motor", "Stop pad", "Tube"][i]!,
+      })),
+    };
+    const app = yield* start;
+    const { revision } = yield* read().pipe(Effect.provide(app));
+    const cad = { kind: "cad", detail: "Tube to pad, scaled by the cascade ratio" };
+    const range = { unit: "mm", min: -768, max: 510, source: cad };
+    const compared = [{ id: "b" }, { id: "a" }];
+    const save = (limits: object) => ({
+      revision,
+      proposal: {
+        groups: [
+          { key: "carriage", kind: "slide", axis: shaft.axis, pieces: ["b"], source, limits },
+        ],
+        omissions: [],
+      },
+    });
+    for (const limits of [
+      range,
+      { ...range, compared: [{ id: "b" }, { id: "b" }] },
+      { ...range, compared: [{ id: "b" }, { id: "missing" }] },
+      { ...range, compared, status: "verified" },
+    ]) {
+      expect(
+        yield* call(save(limits)).pipe(
+          Effect.provide(app),
+          Effect.match({ onFailure: invalidParams, onSuccess: (answer) => answer.isError }),
+        ),
+      ).toBe(true);
+    }
+    const saved = yield* read(
+      save({ ...range, compared: [{ id: "b", name: "Other" }, { id: "a" }] }),
+    ).pipe(Effect.provide(app));
+    const expected = {
+      ...range,
+      status: "estimated",
+      compared: [
+        { id: "b", name: "Tube" },
+        { id: "a", name: "Stop pad" },
+      ],
+    };
+    expect(saved.proposal?.groups[0]?.limits).toEqual(expected);
+    expect(JSON.stringify(saved)).not.toMatch(/confirm/iu);
+    const restarted = yield* start;
+    expect(yield* read().pipe(Effect.provide(restarted))).toEqual(saved);
+    const args = { revision: saved.revision, output: "carriage" };
+    const estimate = yield* check(args).pipe(Effect.provide(restarted));
+    expect(estimate.path[0]?.limits).toEqual(expected);
+    expect(estimate.notes.join(" ")).toContain("estimated");
+    const fs = yield* FileSystem.FileSystem;
+    const folder = (yield* ServerConfig.ServerConfig).stateDir + "/cad-assemblies/drives";
+    const file = folder + "/" + (yield* fs.readDirectory(folder))[0];
+    const record = yield* fs.readFileString(file);
+    expect(record).toContain('"status":"estimated"');
+    expect(JSON.stringify(estimate)).not.toMatch(/confirm/iu);
+    // The pad isn't a member of the carriage. Its position still matters to the estimate.
+    world.assembly = {
+      ...world.assembly,
+      pieces: world.assembly.pieces.map((piece) =>
+        piece.path[0] === "a" ? { ...piece, transform: moved } : piece,
+      ),
+    };
+    const stale = yield* read().pipe(Effect.provide(restarted));
+    expect(stale.review.reinspect).toEqual(["carriage"]);
+    expect(stale.state).toBe("stale");
+    expect(
+      (yield* call({ ...args, revision: stale.revision }).pipe(Effect.provide(restarted))).isError,
+    ).toBe(true);
+    expect(JSON.stringify(stale)).not.toMatch(/confirm/iu);
+  }).pipe(Effect.scoped, Effect.provide(base)),
+);
+
 it.effect("composes absolute stage travel once and checks stroke and force limits", () =>
   Effect.gen(function* () {
     const { start } = yield* setup;
@@ -782,7 +861,7 @@ it.effect("composes absolute stage travel once and checks stroke and force limit
       }).pipe(Effect.provide(app));
     expect
       .soft((yield* stroke("carriage", 122.4)).ruledOut)
-      .toEqual(["Requested travel exceeds the range of carriage."]);
+      .toEqual(["Requested travel exceeds the estimated range of carriage."]);
     expect((yield* stroke("stage", 102)).ruledOut.join(" ")).toContain("carriage");
     expect((yield* stroke("stage", 100)).ruledOut).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(base)),
