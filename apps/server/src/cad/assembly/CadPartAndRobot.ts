@@ -47,6 +47,13 @@ export class CadPartAndRobot extends Context.Service<
     readonly openPart: CadMirror.CadMirror["Service"]["importPartStudio"];
     readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
+     * For a merge that was not read into the open part, such as one with newer work. Brings the robot up to
+     * `source`, as main has it now, if that is on it. Without the caller waiting.
+     */
+    readonly followMerge: (
+      input: CadThreadInput & { readonly source: CadPartStudioRef },
+    ) => Effect.Effect<void>;
+    /**
      * For an agent that is about to read or edit the part. Brings it up to date first if it is older than the
      * robot, waits a while for that, and says why it is older all the same. Null when it is not.
      */
@@ -59,6 +66,14 @@ export class CadPartAndRobot extends Context.Service<
     readonly robotStatus: CadAssemblies.CadAssemblies["Service"]["status"];
   }
 >()("t3/cad/assembly/CadPartAndRobot") {}
+
+const isOn = (
+  {
+    ref,
+    tabs,
+  }: Effect.Success<ReturnType<CadAssemblies.CadAssemblies["Service"]["readFrom"]>> & {},
+  { documentId, workspaceId, elementId }: Omit<CadPartStudioRef, "microversionId">,
+) => documentId === ref.documentId && workspaceId === ref.workspaceId && tabs.has(elementId);
 
 const NOTHING: Lags = { part: null, robot: null };
 /** Each time only if Onshape or the other one has changed meanwhile, so this ends long before. */
@@ -93,11 +108,7 @@ const make = Effect.gen(function* () {
     if (!draft?.manifest) return null;
     const { source, tabVersion, syncedAt, mainAt = syncedAt } = draft.manifest;
     const { microversionId, ...studio } = source;
-    const isOnIt =
-      studio.documentId === robot.ref.documentId &&
-      studio.workspaceId === robot.ref.workspaceId &&
-      robot.tabs.has(studio.elementId);
-    if (!isOnIt || microversionId === robot.ref.microversionId) return null;
+    if (!isOn(robot, studio) || microversionId === robot.ref.microversionId) return null;
     const onRobot = robot.tabs.get(studio.elementId) ?? null;
     // Without one of the two either can be older, and then it says so rather than not.
     const isChanged = tabVersion === undefined || onRobot === null || tabVersion !== onRobot;
@@ -250,6 +261,23 @@ const make = Effect.gen(function* () {
         }),
       );
 
+  const syncRobot = andThenRefresh(assemblies.sync);
+  const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
+    "CadPartAndRobot.followMerge",
+  )(function* ({ threadId, source }) {
+    yield* assemblies.readFrom({ threadId }).pipe(
+      Effect.flatMap((robot) =>
+        robot !== null && isOn(robot, source) && robot.ref.microversionId !== source.microversionId
+          ? syncRobot({ threadId })
+          : Effect.void,
+      ),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not bring a CAD robot up to a merge.", { error }),
+      ),
+      Effect.forkIn(scope),
+    );
+  });
+
   /** `status` with a word about which one is older, again whenever `other` has been read anew. */
   const saying = <Status, E>(
     threadId: ThreadId,
@@ -300,9 +328,10 @@ const make = Effect.gen(function* () {
 
   return CadPartAndRobot.of({
     openRobot: andThenRefresh(assemblies.open),
-    syncRobot: andThenRefresh(assemblies.sync),
+    syncRobot,
     openPart: andThenRefresh(mirror.importPartStudio),
     syncPart: andThenRefresh(mirror.sync),
+    followMerge,
     partLag,
     lags,
     partStatus,

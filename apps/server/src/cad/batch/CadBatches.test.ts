@@ -464,6 +464,13 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(
       Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
         syncPart,
+        followMerge: ({ source }) =>
+          Effect.sync(() => {
+            const isMain = source.microversionId === places[place].onshape.main().microversion;
+            onshape.events.push(
+              `Weaver: brings the robot up to ${isMain ? "main" : "another state"}`,
+            );
+          }),
         openPart: () => Effect.die("A batch opens nothing."),
         openRobot: () => Effect.die("A batch opens nothing."),
         syncRobot: () => Effect.die("unused"),
@@ -5982,6 +5989,23 @@ for (const [title, prepare] of [
       }),
   );
 }
+
+scenario("L10 newer edits stay after a merge, and the robot gets what was merged", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(pocket);
+    yield* world.apply;
+    yield* world.settled;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    const newer = world.draft();
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    yield* turnsForWeaver(world);
+    assert.deepEqual(world.draft(), newer);
+    assert.notInclude(onshape.events, "Weaver: refreshes the draft from main");
+    assert.include(onshape.events, "Weaver: brings the robot up to main");
+  }),
+);
 
 scenario("U1 L10 another workspace of the document never got what was merged into main", (world) =>
   Effect.gen(function* () {

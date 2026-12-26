@@ -285,6 +285,7 @@ const connect = Effect.fn("connect")(function* (
             syncRobot: () => Effect.die("An agent syncs nothing."),
             openPart: () => Effect.die("An agent opens nothing."),
             syncPart: () => Effect.die("An agent syncs nothing."),
+            followMerge: () => Effect.die("An agent merges nothing."),
             partLag: () =>
               Effect.sleep(world?.partLagTakes ?? 0).pipe(
                 Effect.andThen(bringUpToDate),

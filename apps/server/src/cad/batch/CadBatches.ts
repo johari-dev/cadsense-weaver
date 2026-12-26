@@ -2545,8 +2545,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Brings the merged result into the local copy, and then the robot it is on up to that, unless the draft has newer edits or is another part by
-   * now, then removes the branches. Runs only when main holds the whole draft; otherwise both stay for the user to decide.
+   * Brings the merged result into the local copy, unless the draft has newer edits or is another part by now,
+   * and into the robot it is on in any case. Then removes the branches. Runs only when main holds the whole
+   * draft; otherwise both stay for the user to decide.
    */
   const afterMerge = Effect.fn("CadBatches.afterMerge")(
     function* (input: CadBatchInput) {
@@ -2563,6 +2564,9 @@ const make = Effect.gen(function* () {
           expectedMicroversionId: microversionId,
         })
         .pipe(
+          Effect.tapError(() =>
+            together.followMerge({ threadId, source: { ...plan.source, microversionId } }),
+          ),
           // Then the draft stays. Anything else also keeps the branches.
           Effect.catchIf(
             (error) =>

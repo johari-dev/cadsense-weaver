@@ -6,7 +6,9 @@ import {
   OnshapeBlockedError,
   type OnshapeCall,
   type OnshapeError,
+  OnshapeElementId,
   OnshapeFeature,
+  OnshapeMicroversionId,
   OnshapeUnavailableError,
   OnshapeUserId,
   ThreadId,
@@ -1022,6 +1024,35 @@ scenario("H nothing is said when only the last of many reads brings them togethe
     assert.isNull(yield* world.robotLag);
     assert.strictEqual(reads, 4);
     assert.strictEqual(yield* world.robotShows, onshape.now);
+  }),
+);
+
+scenario("H the robot follows a merge that newer work kept out of the part", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    yield* world.edit(95);
+    const edited = yield* world.draft;
+    const { microversionId: _old, ...studio } = edited.manifest!.source;
+    const merged = { ...studio, microversionId: OnshapeMicroversionId.make(onshape.now) };
+    const robots = () => onshape.calls.filter(({ path }) => path.startsWith("/assemblies/"));
+    // Not on this robot.
+    const elsewhere = { ...merged, elementId: OnshapeElementId.make(LOOSE) };
+    yield* together.followMerge({ threadId, source: elsewhere });
+    yield* TestClock.adjust("1 minute");
+    yield* together.followMerge({ threadId, source: merged });
+    yield* together.robotStatus({ threadId }).pipe(
+      Stream.filter((now) => (now?.ref.microversionId as string) === onshape.now),
+      Stream.runHead,
+      passTime,
+    );
+    assert.lengthOf(robots(), 1);
+    assert.deepEqual(yield* world.draft, edited);
+    assert.strictEqual(yield* together.partLag({ threadId }), "has-work");
+    // It has it by now.
+    yield* together.followMerge({ threadId, source: merged });
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    assert.lengthOf(robots(), 1);
   }),
 );
 
