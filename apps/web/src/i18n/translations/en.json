@@ -4248,7 +4248,7 @@
     { "i": 1, "v": "v" },
     "."
   ],
-  "502ae449888e4e77": "To get something of theirs back, open Versions and history in Onshape. The entry right before the merge has the document as they left it.",
+  "5d02503e84aaec21": "To get something of theirs back, open Versions and history in Onshape. The entry right before your merge has the document as they left it. If your merge is there twice, look before the first one.",
   "dc7085f821f6e022": "Your main workspace may have more or less than what was checked. Look it over in Onshape.",
   "fb1122d05169b5ac": "Delete the temporary branch before you send again.",
   "0da81292839ee215": "Your local copy is from before the merge. Sync to catch it up.",

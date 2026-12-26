@@ -2171,7 +2171,8 @@ function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
       <p>
         <T>
           To get something of theirs back, open Versions and history in Onshape. The entry right
-          before the merge has the document as they left it.
+          before your merge has the document as they left it. If your merge is there twice, look
+          before the first one.
         </T>
       </p>
       <OpenTabInOnshape tab={plan.source} />

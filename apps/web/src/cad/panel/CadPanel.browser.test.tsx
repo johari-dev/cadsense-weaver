@@ -1705,7 +1705,9 @@ it("O8 says where the document is as somebody else left it right before the merg
   using _slots = fillSlots();
   using cad = installFakeCad(during({ _tag: "merged", ...raced }));
   await using _app = await openPanel(WIDE);
-  const where = page.getByText(/open Versions and history in Onshape\. The entry right before/);
+  const where = page.getByText(
+    /open Versions and history in Onshape\. The entry right before your merge .* before the first one\./,
+  );
   await expect.element(where).toBeVisible();
   const { documentId, workspaceId, elementId } = draft.manifest!.source;
   await expect

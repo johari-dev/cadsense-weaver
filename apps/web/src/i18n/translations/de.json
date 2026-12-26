@@ -4317,7 +4317,7 @@
     { "i": 1, "v": "v" },
     "."
   ],
-  "502ae449888e4e77": "Um etwas davon zurückzuholen, öffne in Onshape „Versionen und Verlauf“. Der Eintrag direkt vor dem Zusammenführen enthält das Dokument, wie es vorher war.",
+  "5d02503e84aaec21": "Um etwas davon zurückzuholen, öffne in Onshape „Versionen und Verlauf“. Der Eintrag direkt vor dem Zusammenführen enthält das Dokument, wie es vorher war. Falls das Zusammenführen dort zweimal steht, nimm den Eintrag vor dem ersten.",
   "dc7085f821f6e022": "Dein Hauptarbeitsbereich enthält möglicherweise mehr oder weniger, als geprüft wurde. Sieh es dir in Onshape an.",
   "fb1122d05169b5ac": "Lösche den temporären Branch, bevor du erneut sendest.",
   "0da81292839ee215": "Deine lokale Kopie stammt von vor dem Zusammenführen. Synchronisiere, um sie zu aktualisieren.",

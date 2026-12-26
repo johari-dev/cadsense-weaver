@@ -2842,17 +2842,15 @@ const make = Effect.gen(function* () {
         [tabsAt(checkedAgainst), tabsAt(mergedInto), tabsAt(mergedAs)],
         { concurrency: 3 },
       );
-      const versionIn = (tabs: typeof checked, tab: OnshapeElementId) =>
-        tabs.find(({ id }) => id === tab)?.microversionId;
-      const tabs = checked.filter(({ id, microversionId }) => {
-        const theirVersion = versionIn(saved, id);
-        return (
-          written.has(id) &&
-          theirVersion !== microversionId &&
-          theirVersion !== versionIn(merged, id)
-        );
+      const tabs = checked.flatMap(({ id, name, microversionId }) => {
+        const theirs = saved.find((tab) => tab.id === id);
+        const after = merged.find((tab) => tab.id === id);
+        const isTheirs = theirs?.microversionId !== microversionId;
+        const isOverwritten = isTheirs && theirs?.microversionId !== after?.microversionId;
+        // By the name that they see in that entry of the history.
+        return written.has(id) && isOverwritten ? (theirs?.name ?? name) : [];
       });
-      return [...features, ...tabs.map(({ name }) => name)];
+      return [...features, ...tabs];
     },
     Effect.timeout("30 seconds"),
     Effect.catch((error) =>
