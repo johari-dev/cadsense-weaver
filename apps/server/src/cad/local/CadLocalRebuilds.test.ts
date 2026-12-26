@@ -1169,17 +1169,38 @@ it.live("shows a milestone from before a sync as it was, and builds nothing for 
       assert.isNull(modelId);
       assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
       assert.lengthOf(world.milestoneSaves, saves);
-      // A sync right after a shape was stored leaves it to look at.
-      const late = yield* world.keep("Late");
-      world.aroundMilestone(Effect.void, world.importInto(mine, 0).pipe(Effect.orDie));
-      assert.isNotNull((yield* world.rebuildMilestone(late)).modelId);
-      assert.isTrue(world.kept.has(late.milestoneId));
-      world.aroundMilestone(Effect.void, Effect.void);
       // One of another draft is of what the same message stood for earlier.
       const { shape, ...keep } = world.kept.get(seen.milestoneId)!;
       const earlier = { ...built, draftRevision: built.draftRevision + 1 };
       world.kept.set(seen.milestoneId, { ...keep, shape, result: earlier });
       assert.isNull((yield* world.rebuildMilestone(seen)).modelId);
+      // A sync right after a shape was stored leaves it to look at.
+      const late = yield* world.keep("Late");
+      world.aroundMilestone(Effect.void, world.importInto(mine, 0).pipe(Effect.orDie));
+      assert.isNotNull((yield* world.rebuildMilestone(late)).modelId);
+      assert.isTrue(world.kept.has(late.milestoneId));
+    }),
+  ),
+);
+
+it.live("leaves a milestone the shape it had when a rebuild fails after a sync", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, []],
+        [other, plate],
+      ]);
+      const milestone = yield* world.keep("Empty");
+      const { milestoneId, draftRevision } = milestone;
+      // An older engine got a shape from it, and this one does not.
+      const modelId = "a".repeat(64);
+      const feature = { status: "OK", message: null, parameterId: null } as const;
+      const features = [{ ...feature, featureId: plate[0]!.featureId }];
+      const old = { draftRevision, features, stop: null, leftOut: [], modelId };
+      const shape = { milestoneId, modelId, bytes: "" };
+      world.kept.set(milestoneId, { madeOf: "an older engine", result: old, shape });
+      world.aroundMilestone(world.importInto(mine, 1).pipe(Effect.orDie), Effect.void);
+      assert.deepEqual(yield* world.rebuildMilestone(milestone), old);
     }),
   ),
 );
