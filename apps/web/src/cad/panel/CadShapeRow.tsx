@@ -306,6 +306,7 @@ export function CadShapeRow(props: {
                   gt`Now, from this computer`,
                   isBehind ? gt`Without your latest changes` : null,
                   isIncomplete ? gt`Incomplete` : null,
+                  gt`Not checked by Onshape`,
                 ]
                   .filter((each) => each !== null)
                   .join(". "),
@@ -687,10 +688,10 @@ export function CadShapeLabel(props: {
     >
       <SharedTooltipTrigger
         label={label}
-        disabled={isSaidBelow}
         render={
           <span
             role="img"
+            // Then the keyboard finds the same on the button below.
             tabIndex={isSaidBelow ? undefined : 0}
             aria-label={label}
             className={

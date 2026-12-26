@@ -792,6 +792,7 @@ it("S1 to S4 names the shape above the model only where the row does not, and wa
   const source = page.getByRole("img", { name: "Local only. Not checked by Onshape" });
   await expect.element(source).toBeInTheDocument();
   expect(isSeen(source)).toBe(false);
+  await expect.element(now).toHaveAccessibleName(/Not checked by Onshape$/);
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/said-once.png" });
   await button("Hide shapes").click();
   await vi.waitFor(() => expect(isSeen(source)).toBe(true));

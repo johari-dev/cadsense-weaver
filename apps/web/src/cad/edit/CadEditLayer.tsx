@@ -352,6 +352,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   };
   /** Why a tool cannot be used on the shape on screen, null when it can. */
   const refusalOf = (kind: FeatureToolKind) => {
+    if (readOnly) return gt`Nothing can be added until this send is over.`;
     if (viewer === null) return gt`There is no shape to use this on yet.`;
     // Its ids are not the draft's, and what they name can be made by a feature further down.
     if (shows === "batch")
@@ -1106,7 +1107,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             <ToolButton
               key={kind}
               active={tool?.kind === kind}
-              disabled={readOnly}
               whyOff={refusalOf(kind)}
               icon={icon}
               label={m(TOOL_NAMES[kind])}
