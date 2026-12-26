@@ -135,7 +135,8 @@ function createFakeViewer(
     setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => {
       if (camera === null || color === null) return null;
-      const [at, { isWhole }] = [camera, fake];
+      // A copy, as from the real viewer's worker.
+      const [at, { isWhole }] = [structuredClone(camera), fake];
       const taken = (isClay ? [color, "clay" as const] : [color]).map((look) => {
         paint(look);
         return createImageBitmap(canvas);
@@ -842,6 +843,8 @@ it("gives the viewer to the panel opened last and back when that closes", async 
   popout.close();
   await app.until("live");
   expect(app.seen()).toBe("green");
+  // G14: it may have grown.
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "green", camera: view(0), wasInView: true });
 });
 
 it("comes back at the last view after another panel had the viewer", async () => {
