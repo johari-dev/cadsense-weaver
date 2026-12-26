@@ -44,7 +44,7 @@ import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import * as CadLoaded from "./loaded.ts";
-import { importParts, type TestTable } from "./localCopies.testkit.ts";
+import { noAssembly, importParts, type TestTable } from "./localCopies.testkit.ts";
 import { plate, plateIds } from "./plate.testkit.ts";
 
 // Every call goes through the MCP server's HTTP route with an issued credential, and the drafts are the
@@ -144,6 +144,7 @@ const connect = Effect.fn("connect")(function* (
   });
   yield* HttpRouter.serve(
     McpHttpServer.layerMcpTransport(McpHttpServer.layerCadViewToolkit, CadLoaded.loadedTools).pipe(
+      Layer.provide(noAssembly),
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(CadMirror.CadMirror)({
@@ -229,6 +230,7 @@ const connect = Effect.fn("connect")(function* (
           }),
           Layer.succeed(CadBatches.CadBatches)({
             watchDraft: () => Stream.never,
+            betweenActions: (_, work) => work,
             latest: () => Stream.make(world.batch),
             setTarget: () => Effect.die("Looking links nothing."),
             apply: () => Effect.die("Looking applies nothing."),
@@ -1084,7 +1086,7 @@ live("tells a thread without a Part Studio what to do", () =>
     const { call } = yield* connect(empty);
     const result = yield* call();
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain("Only the user can import one");
+    expect(result.content[0]?.text).toContain("cad_read with part or variable");
   }),
 );
 

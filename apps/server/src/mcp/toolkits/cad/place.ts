@@ -261,9 +261,9 @@ const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts
   if (source?.documentId === on.documentId && source.workspaceId === on.workspaceId) return [];
   return [
     draft.baseFeatures.length === 0
-      ? `Your part has no place in the assembly's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the assembly's document in Onshape, then click Send in the CAD panel and paste its link. That sends your part and what is placed together, and merges both into main if nothing has to be decided.`
+      ? `This new part needs an empty tab in the assembly's document as its destination. Send the part and its copies together with Send to Onshape.`
       : parts.some(({ part }) => part._tag === "draft")
-        ? `Your open part is in another ${source?.documentId === on.documentId ? "workspace of the assembly's document" : "Onshape document than the assembly"}, so its copies cannot be sent. Tell the user: take them back, then ${source?.documentId === on.documentId ? "open the part from the assembly's own workspace" : 'paste the link of the part under "Add a bought part" in the CAD panel'}, and place it from there.`
+        ? `Your open part is in another ${source?.documentId === on.documentId ? "workspace of the assembly's document" : "Onshape document than the assembly"}, so its copies cannot be sent. Tell the user: take them back, then ${source?.documentId === on.documentId ? "use the copy from the assembly's own workspace" : 'paste the link of the part under "Add a bought part" in the CAD panel'}, and place it from there.`
         : "Only the user can send them, with Send at the assembly in the CAD panel, which also merges them into main if nothing has to be decided. It asks before it closes your open part, which is in another document.",
   ];
 });
@@ -412,9 +412,7 @@ export const layerWith = (options: { readonly canHold: boolean }) =>
           CadRequestError: (error) =>
             Effect.fail(
               error.reason === "no-assembly"
-                ? invalid(
-                    "This thread has no assembly. Only the user can open one: by pasting its Onshape link into the CAD panel of a new thread.",
-                  )
+                ? invalid("No assembly is available. Use cad_read for the current draft.")
                 : error.reason === "not-placeable"
                   ? invalid(
                       "Nothing was changed. A part has to be from the assembly's own document or at a fixed version, a place at most 100 m away, and there is room for 1000 new parts. A part with configurations cannot be placed yet.",

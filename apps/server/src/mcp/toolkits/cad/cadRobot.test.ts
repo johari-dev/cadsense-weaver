@@ -619,7 +619,7 @@ live("R7.7 without a robot, says what the user can do", () =>
     const { read, look } = yield* connect(null);
     for (const result of [yield* read(), yield* look()]) {
       expect(result.isError).toBe(true);
-      expect(result.text).toContain("Only the user can open one");
+      expect(result.text).toContain("No assembly is available");
     }
   }),
 );
@@ -1227,7 +1227,7 @@ live("T5 a chat never places on the robot of another one", () =>
     const { place } = yield* connect(null);
     const { isError, text } = yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] });
     expect(isError).toBe(true);
-    expect(text).toContain("Only the user can open one");
+    expect(text).toContain("No assembly is available");
   }),
 );
 
@@ -1288,7 +1288,7 @@ const draftIn = (
     historySince: 1,
   };
 };
-const LINK_NOTE = /empty Part Studio to the assembly's document.*click Send.*together.*merges/;
+const LINK_NOTE = /empty tab in the assembly's document.*together.*Send to Onshape/;
 
 for (const [title, draft, note] of [
   ["drawn from nothing", draftIn(null, false), LINK_NOTE],
@@ -1301,7 +1301,7 @@ for (const [title, draft, note] of [
   [
     "of another workspace of the robot's document",
     draftIn(DOCUMENT, true, id("8")),
-    /another workspace of the assembly's document.*take them back, then open the part from the assembly's/,
+    /another workspace of the assembly's document.*take them back, then use the copy from the assembly's/,
   ],
   ["of the robot's document", draftIn(DOCUMENT, true), null],
   ["missing", undefined, /Only the user can send them.*No part has to be open/],

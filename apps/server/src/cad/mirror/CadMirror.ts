@@ -103,6 +103,8 @@ const TABLE_USERS_TIMEOUT = "8 seconds";
  * here, because a send waits for it that only needs those. The shape follows, and who else uses a Variable Studio is not asked.
  */
 export interface OnlyInPlaceOf {
+  /** An edit of a named assembly part may only activate the version the agent inspected. */
+  readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
   /**
    * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
    * edits to its files that are not in the draft, which have no revision.
@@ -797,7 +799,10 @@ const make = Effect.gen(function* () {
         onlyIfEmpty: input.onlyIfEmpty,
         studio: studio.value,
         accountId,
-        current: yield* PartStudioReads.make(bridge, studio.value, accountId).microversion,
+        expectedMicroversionId: only?.expectedMicroversionId,
+        current:
+          only?.expectedMicroversionId ??
+          (yield* PartStudioReads.make(bridge, studio.value, accountId).microversion),
         opened,
         discardRevision,
       });

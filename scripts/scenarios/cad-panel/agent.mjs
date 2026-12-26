@@ -184,7 +184,64 @@ const runTurn = async (threadId, turnId, input) => {
       ? /^on (?:a )?(?:face|cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
       : null;
     const long = /write for (\d+) seconds/i.exec(prompt);
-    if (isForHelper) {
+    if (prompt === "What width do we have now?") {
+      const note = input.split("\n\nUser message:\n")[0];
+      const width = /^#plate_width = (\d+ mm)/m.exec(note)?.[1];
+      const changed = /Since your last turn: ([^.]+)/.exec(note)?.[1];
+      if (!width || !changed)
+        throw new Error("Missing current width or changes in turn context: " + note);
+      await say(`Width now ${width} after ${changed}.`);
+    } else if (
+      prompt === "Widen the base plate by 10 mm" ||
+      prompt === "Add another 5 mm to that width"
+    ) {
+      const revision = /Assembly revision ([\w.-]+)/.exec(input)?.[1];
+      if (
+        !revision ||
+        !input.includes("Width across the base plate") ||
+        !input.includes("#plate_width")
+      ) {
+        throw new Error("Missing shared sizes ahead of the first message");
+      }
+      const { changes } = await use("cad_edit", {
+        revision,
+        edits: [
+          {
+            action: "set_variable",
+            name: "plate_width",
+            expression: prompt.startsWith("Add") ? "95 mm" : "90 mm",
+          },
+        ],
+      });
+      await say(changes.join("\n"));
+    } else if (prompt === "Make just the arm plate on the left thicker") {
+      const { parts } = await use("cad_read_robot", { search: "Arm plate" });
+      if (!parts[0]?.includes('2 x "Arm plate"')) throw new Error("Expected two copies");
+      const ids = parts[0].split("; id ").at(-1).split(", ");
+      const { where } = await use("cad_read_robot", { ids });
+      const left = where.find((line) => line.includes("box X -"));
+      if (!left || where.length !== 2) throw new Error("Missing plate positions");
+      await say("Both plates share one design. Should I change both?");
+    } else if (prompt === "Make the bracket 16 mm thick") {
+      const { revision, features } = await use("cad_read", { part: "Bracket", search: "#thk" });
+      const featureId = /F\w+_\d/.exec(features.join("\n"))?.[0];
+      const { changes } = await use("cad_edit", {
+        revision,
+        part: "Bracket",
+        edits: [
+          {
+            action: "update",
+            featureId,
+            changes: { parameters: [{ parameterId: "lengthValue", expression: "16 mm" }] },
+          },
+        ],
+      });
+      await say(changes.join("\n"));
+    } else if (prompt === "Make the lost flange wider") {
+      const result = await call("cad_read", { part: "Lost flange" });
+      if (!result.isError) throw new Error("A missing part matched");
+      await say(JSON.parse(result.content[0].text).message);
+    } else if (isForHelper) {
       const helper = NodeCrypto.randomUUID();
       const tell = (tool, status) =>
         item("completed", {

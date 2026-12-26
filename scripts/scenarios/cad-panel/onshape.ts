@@ -34,6 +34,8 @@ const EMPTY = { first: "1".repeat(24), second: "2".repeat(24) } as const;
 /** Of a document that this account cannot open. */
 export const PRIVATE_LINK = linkTo("9".repeat(24));
 export const EMPTY_LINKS = { first: linkTo(EMPTY.first), second: linkTo(EMPTY.second) } as const;
+const SIZED_ROBOT = "6".repeat(24);
+export const SIZED_ROBOT_LINK = linkTo(SIZED_ROBOT, ROBOT_TAB.id);
 const SHARED = "3".repeat(24);
 export const SHARED_LINK = linkTo(SHARED);
 const ROBOT = "4".repeat(24);
@@ -376,7 +378,7 @@ const sharedDocument = () => {
     ),
   );
   fake.editTable(fake.mainId, SIZES.tab, () => [
-    length(PLATE_WIDTH, "80 mm"),
+    { ...length(PLATE_WIDTH, "80 mm"), description: "Width across the base plate" },
     length("half_width", `#${PLATE_WIDTH} / 2`),
   ]);
   fake.addStudio({
@@ -399,6 +401,7 @@ export const start = async (options: {
     [DID]: { name: "Bracket", fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures)) },
     [EMPTY.first]: { name: "First place", fake: Fake.makeFakeOnshape([]) },
     [EMPTY.second]: { name: "Second place", fake: Fake.makeFakeOnshape([]) },
+    [SIZED_ROBOT]: { name: "Bracket", fake: sharedDocument() },
     [SHARED]: { name: "Shared bracket", fake: sharedDocument() },
     [ROBOT]: {
       name: "Bracket",
@@ -413,6 +416,7 @@ export const start = async (options: {
     makeRobot({ documentId, tab: EID, partId: bracket.body }, options.bolts, hasBracket);
   const robot = robotIn(ROBOT, true);
   const robots: Readonly<Record<string, typeof robot>> = {
+    [SIZED_ROBOT]: robotIn(SIZED_ROBOT, true),
     [ROBOT]: robot,
     [NEW_ROBOT]: robotIn(NEW_ROBOT, false),
   };
@@ -524,7 +528,7 @@ export const start = async (options: {
               elementType: "PARTSTUDIO",
               microversionId: versionOf([features, looks.get(`${documentId} ${pinned}`)]),
             },
-            ...(documentId === SHARED
+            ...(documentId === SHARED || documentId === SIZED_ROBOT
               ? [
                   { id: SIZES.tab, name: SIZES.name, elementType: "VARIABLESTUDIO" },
                   { id: SIDE_PLATE.tab, name: SIDE_PLATE.name, elementType: "PARTSTUDIO" },
@@ -583,7 +587,8 @@ export const start = async (options: {
         if (tab === SIZES.tab)
           return answer([{ variableStudioReference: null, variables: shared }]);
         const features = withSharedSizes(studio.features, tables);
-        const hasBracket = documentId === DID || documentId === SHARED;
+        const hasBracket =
+          documentId === DID || documentId === SHARED || documentId === SIZED_ROBOT;
         const variables = (hasBracket ? (["width", "thickness"] as const) : []).map((name) => ({
           name: name === "width" ? "width" : "thk",
           type: "LENGTH",
@@ -650,6 +655,12 @@ export const start = async (options: {
   return {
     site,
     fake,
+    changeOtherTab: () => {
+      const { fake } = documents[SIZED_ROBOT]!;
+      fake.editElsewhere(fake.mainId);
+      remember();
+    },
+    assemblyWidth: () => sharedSize(documents[SIZED_ROBOT]!.fake.main().tables, PLATE_WIDTH),
     /** The two documents that start with an empty Part Studio. */
     empty: { first: documents[EMPTY.first]!.fake, second: documents[EMPTY.second]!.fake },
     /** The document whose bracket gets its width from a Variable Studio. */

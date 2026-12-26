@@ -484,9 +484,7 @@ export const layer = McpToolAccess.toLayer(CadMatesToolkit, {
         CadRequestError: (error) =>
           Effect.fail(
             error.reason === "no-assembly"
-              ? invalid(
-                  "This thread has no assembly. Only the user can open one: by pasting its Onshape link into the CAD panel of a new thread.",
-                )
+              ? invalid("No assembly is available. Use cad_read for the current draft.")
               : toFailure(error),
           ),
         CadNotAvailableError: (error) => Effect.fail(toFailure(error)),
