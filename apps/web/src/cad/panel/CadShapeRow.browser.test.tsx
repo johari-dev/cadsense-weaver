@@ -1518,7 +1518,7 @@ it("shows a milestone from before a sync to look at only, and says so", async ()
     name: "Gears. From before the last sync, to look at only",
   });
   await expect.element(shown).toBeVisible();
-  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+  await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
   await expect.element(button("Add hole")).not.toBeInTheDocument();
   await expect
     .element(comparison.getByRole("button", { name: "Continue from Gears" }))

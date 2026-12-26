@@ -1980,7 +1980,7 @@ chapter("A helper works on after its agent", async () => {
     const old = panel().getByRole("img", { name: /From before the last sync, to look at only$/ });
     await old.waitFor();
     await until("the shape from before the merge", isAsBefore);
-    const sends = await button("Send to Onshape").count();
+    const sends = await button(/^Send to Onshape/).count();
     await page.keyboard.down("b");
     await sees("Onshape Main");
     await until("the wider one of now", async () => (await widthOnScreen(page)) > was + 1);
