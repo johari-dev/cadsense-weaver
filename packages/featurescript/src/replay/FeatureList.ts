@@ -382,9 +382,13 @@ function parameterValue(
         ? unreplayable("An input from another document")
         : `${identifier(parameter.enumName)}.${identifier(parameter.value)}`;
     case "ParameterBoolean":
-      return String(parameter.value === true);
+      return typeof parameter.value === "boolean"
+        ? String(parameter.value)
+        : unreplayable(`An input that says neither true nor false (${parameter.parameterId})`);
     case "ParameterString":
-      return literal(String(parameter.value));
+      return typeof parameter.value === "string"
+        ? literal(parameter.value)
+        : unreplayable(`A text input without text (${parameter.parameterId})`);
     case "ParameterQuantity": {
       // The sketcher leaves out the expression of a count, such as a Bézier curve's degree.
       const { value: count, units } = parameter;

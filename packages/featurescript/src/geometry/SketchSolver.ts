@@ -451,6 +451,14 @@ function compile(
 
   if (constraint.type === "CIRCULAR_PATTERN" || constraint.type === "LINEAR_PATTERN")
     return patterned(layout, constraint, x0);
+  if (
+    (constraint.type === "MIDDLE" || constraint.type === "OFFSETS") &&
+    constraint.alignment !== "UNSPECIFIED"
+  )
+    return {
+      unsupported:
+        "A sketch middle or double offset with an alignment is not supported locally yet.",
+    };
   if (constraint.type === "MIDDLE") {
     const [p, q] = constraint.ends.map((end) => layout.resolve(end));
     if (a?.kind !== "point" || p?.kind !== "point" || q?.kind !== "point")

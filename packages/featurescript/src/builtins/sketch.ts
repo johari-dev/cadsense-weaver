@@ -148,6 +148,8 @@ function ellipseOf(call: BuiltinCall, value: FsMap) {
   };
 }
 
+/** Whether a name is an entity's own, or could be one of its points'. */
+const isNameIn = (name: string, entity: string) => name === entity || name.startsWith(`${entity}.`);
 const twoNamed = (id: string) =>
   `Two things in a sketch have the name ${id}, or that of one of its points. Give one another.`;
 
@@ -371,7 +373,8 @@ function externalRef(
       `A sketch ${type} constraint on this outside ${entity.type.toLowerCase()} is not supported locally yet.`,
     );
   const id = `external ${sketch.externals.length}`;
-  if (sketch.entities.some((entity) => entity.id === id)) return call.unsupported(twoNamed(id));
+  if (sketch.entities.some((entity) => isNameIn(entity.id, id)))
+    return call.unsupported(twoNamed(id));
   sketch.externals.push({ ...seen, id, construction: true });
   sketch.constraints.push({
     id,
@@ -422,6 +425,11 @@ function patternOf(
       )
     );
   };
+  const isPlain = ["alignment", "direction"].every((field) => !definition.getField(field));
+  if (!isPlain)
+    return call.unsupported("A sketch pattern with an alignment is not supported locally yet.");
+  // How many of its copies each thing names, the deleted ones among them.
+  const listed = new Map<string, number>();
   const things = new Map<
     number,
     { readonly at: readonly [number, number]; readonly ref: SketchRef }[]
@@ -441,6 +449,7 @@ function patternOf(
       );
     const at = [Number(found[2]), Number(found[3] ?? 0)] as const;
     [most[0], most[1]] = [Math.max(most[0], at[0]), Math.max(most[1], at[1])];
+    listed.set(found[1]!, (listed.get(found[1]!) ?? 0) + 1);
     const ref = named(field);
     if (ref) things.set(Number(found[1]), [...(things.get(Number(found[1])) ?? []), { at, ref }]);
   }
@@ -457,6 +466,12 @@ function patternOf(
   )
     return call.unsupported(
       "A sketch pattern with another number of copies than are drawn is not supported locally yet.",
+    );
+  const each = (most[0] + 1) * (most[1] + 1);
+  const number = untag(definition.getField("patterng")) ?? listed.size;
+  if (number !== listed.size || [...listed.values()].some((names) => names !== each))
+    return call.unsupported(
+      "A sketch pattern that doesn't list every copy of everything in it is not supported locally yet.",
     );
   // All its copies were deleted.
   if ([...things.values()].every((all) => all.length < 2)) return null;
@@ -568,6 +583,15 @@ function constraintOf(
     return { ...fields, first: middle, second: null, type: "MIDDLE", ends };
   }
   const offset = given === "OFFSET" ? ref("localSecondOffset") : null;
+  const originals = ["localMaster", "externalMaster", "localSecond", "externalSecond"];
+  if (
+    given === "OFFSET" &&
+    originals.filter((field) => definition.getField(field) !== undefined).length !==
+      (offset ? 2 : 1)
+  )
+    return call.unsupported(
+      "A sketch offset with another number of originals than offset curves is not supported locally yet.",
+    );
   if (offset) {
     const pairs = [
       both(ref("localOffset"), ref("localMaster") ?? outside(["externalMaster"], null)),
@@ -748,7 +772,7 @@ export const SKETCH_BUILTINS = {
       if (guess && target.isNamedBy(placed)) return call.unsupported(twoNamed(placed.id));
       return placed;
     });
-    const taken = entities.find(({ id }) => target.externals.some((seen) => seen.id === id));
+    const taken = entities.find(({ id }) => target.externals.some((seen) => isNameIn(id, seen.id)));
     if (taken) return call.unsupported(twoNamed(taken.id));
     const solve = (constraints: readonly SketchConstraint[]) =>
       solveConstraints([...entities, ...target.externals], constraints, call.unsupported);

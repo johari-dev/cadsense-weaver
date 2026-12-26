@@ -422,6 +422,12 @@ describe("patterns", () => {
         own.parameterId === parameterId ? { ...own, ...parameter } : own,
       ),
     });
+    expect(said(wrong("openPattern", { value: "true" })).why).toMatch(/neither true nor false/);
+    expect(said(wrong("localInstance0,1", { value: 7 })).why).toMatch(/text input without text/);
+    // A copy that isn't listed isn't one that was deleted.
+    expect(said(wrong("localInstance0,1", { parameterId: "localInstance2,1" })).why).toMatch(
+      /doesn't list every copy/,
+    );
     expect(said(change("patternc1", "4 mm")).why).toMatch(/patternc1 has to be a plain number/);
     expect(said(wrong("localInstance0,1", { parameterId: "localInstance0,1,0" })).why).toMatch(
       /localInstance0,1,0 is not supported locally yet for a CIRCULAR_PATTERN/,
@@ -498,7 +504,20 @@ describe("offsets of two curves at once", () => {
     const right = run("wall");
     expect(curvesOf(right).at(-1)!.end[1]).toBeCloseTo(3, 6);
     // The name the outside line goes by here.
-    expect(run("external 0").why).toMatch(/external 0/);
+    expect(run("external 0").why).toMatch(/Two things in a sketch have the name external 0/);
+    // Or one of its ends does.
+    expect(run("external 0.start").why).toMatch(/Two things in a sketch have the name external 0/);
+  });
+
+  it("stops at offsets that say too little, or more than is known", () => {
+    const drawn = [base, wall, circle("bend", [0, -20], 5), circle("round", [0, -20], 7)];
+    const said = (fields: Readonly<Record<string, string>>) =>
+      solve(drawn, [tie("OFFSET", { localMaster: "base", localOffset: "wall", ...fields })]).why;
+    expect(said({ localSecond: "bend" })).toMatch(/another number of originals/);
+    expect(said({ localSecondOffset: "round" })).toMatch(/another number of originals/);
+    expect(
+      said({ localSecond: "bend", localSecondOffset: "round", alignment: "ANTI_ALIGNED" }),
+    ).toMatch(/double offset with an alignment/);
   });
 
   it("stops at two that are drawn at different distances", () => {
