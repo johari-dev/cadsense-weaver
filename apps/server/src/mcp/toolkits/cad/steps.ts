@@ -1,4 +1,5 @@
 import type { OnshapeFeature } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -1052,8 +1053,13 @@ export const readSteps = (
         const drawn = readOutline(sketch, outline, there);
         if (drawn === null || (!isOfThisCall.has(id) && wasBroken(id, outline))) continue;
         const now = outlineAs(outline, drawn);
-        if (isOfThisCall.has(id) || isTurned(sketch, outline, now))
-          sketch = withOutline(sketch, outline, now);
+        const isStale =
+          isOfThisCall.has(id) &&
+          !Equal.equals(
+            partsOf(sketch, outline).entities,
+            now.entities as ReadonlyArray<JsonObject>,
+          );
+        if (isStale || isTurned(sketch, outline, now)) sketch = withOutline(sketch, outline, now);
       }
       if (sketch !== feature) write(sketch);
     }
