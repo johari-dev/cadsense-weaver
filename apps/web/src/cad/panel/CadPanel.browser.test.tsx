@@ -37,6 +37,7 @@ import {
   type CadWorld,
   CHANGES,
   draftOf,
+  feature,
   installFakeCad,
   MOVED,
   problem,
@@ -1347,6 +1348,35 @@ it("does not take an unfinished batch of another part for this one's", async () 
   expect(cad.calls).toEqual([]);
 });
 
+it("lists every added feature in the merge question", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const operations = Array.from({ length: 33 }, (_, n) => ({
+    _tag: "add-feature" as const,
+    feature: feature(`rib-${n}`, "extrude", `Rib ${n + 1}`),
+    afterFeatureId: null,
+  }));
+  const batch = batchOf({ _tag: "ready-to-merge", problems: [] });
+  using cad = installFakeCad({
+    draft: draftOf(operations, 3),
+    batch: { ...batch, plan: { ...batch.plan, operations } },
+  });
+  await using _app = await openPanel(WIDE);
+  await button("Merge 33 changes").click();
+  const dialog = page.getByRole("alertdialog");
+  const changes = dialog.getByRole("list", { name: "Changes" });
+  await expect.element(changes.getByText("Rib 1", { exact: true })).toBeInViewport();
+  expect(changes.getByRole("listitem").elements()).toHaveLength(33);
+  await expect.element(changes.getByText("33", { exact: true })).toBeInViewport();
+  await dialog.screenshot({ path: "__screenshots__/cad-panel/merge-additions.png" });
+  changes.element().focus();
+  await userEvent.keyboard("{End}");
+  await expect.element(changes.getByText("Rib 33")).toBeInViewport();
+  await expect.element(changes.getByText("Added", { exact: false })).toBeInViewport();
+  await userEvent.keyboard("{Escape}");
+  expect(cad.calls).toEqual([]);
+});
+
 it("merges and discards only after a second, deliberate step", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
@@ -1361,6 +1391,7 @@ it("merges and discards only after a second, deliberate step", async () => {
   await userEvent.keyboard("{Enter}");
   const dialog = page.getByRole("alertdialog");
   await expect.element(dialog).toMatchTextContent(/Hole 4/);
+  await dialog.screenshot({ path: "__screenshots__/cad-panel/merge-review.png" });
   // Pressing Enter again backs out.
   await cancelWithEnter();
   await button("Discard").click();
