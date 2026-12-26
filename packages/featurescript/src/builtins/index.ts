@@ -58,7 +58,6 @@ export const UNSUPPORTED = [
   "opMoveCurveBoundary",
   "opNameEntity",
   "opOffsetCurveOnFace",
-  "opOffsetWire",
   "opSMFlatOperation",
   "opSplitByIsocline",
   "opSplitBySelfShadow",

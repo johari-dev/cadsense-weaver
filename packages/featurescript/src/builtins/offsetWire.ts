@@ -1,5 +1,5 @@
 import { addBodies, type Entity } from "../geometry/Model.ts";
-import { curveKind, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import { curveKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { untag } from "../runtime/Value.ts";

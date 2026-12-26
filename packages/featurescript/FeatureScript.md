@@ -444,7 +444,10 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   300-turn spring's volume matches area times path length to 2e-8.
 - `opLoft` takes one vertex connection. `opFitSpline` spaces points centripetally, per
   `std/fitSpline.fs`.
-- Still stopping in this area: `opOffsetWire`, `opOffsetCurveOnFace`, `opCreateCurvesOnFace`,
+- `opOffsetWire` makes thin walls of lines and arcs as recorded: the first thickness to the right of
+  the first picked line, outward around a loop, corners run on to a point, ends cut square. Arcs at a
+  corner, walls that run over themselves or another, and too thick ones stop.
+- Still stopping in this area: `opOffsetCurveOnFace`, `opCreateCurvesOnFace`,
   `opMoveCurveBoundary`, `opBoundarySurface`, `opConstrainedSurface`, `opWrap`, `opCreateIsocline`,
   `opSplitByIsocline`; periodic targets, derivatives and `interpolateIndices` in
   `approximateSpline`; non-planar analytic faces in `evApproximateBSplineSurface`; `makeSolid` in
