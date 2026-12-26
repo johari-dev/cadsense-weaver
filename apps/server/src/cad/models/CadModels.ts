@@ -35,9 +35,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -95,6 +97,8 @@ export class CadModels extends Context.Service<
         readonly microversionId: OnshapeMicroversionId;
         /** By face id, the features that made the face, earliest first. Unknown faces are left out. */
         readonly faceFeatureIds: ReadonlyMap<string, ReadonlyArray<OnshapeFeatureId>>;
+        /** For a synced model of the part that was open already: the shapes of milestones stay to look at. */
+        readonly isSamePart?: boolean;
       },
     ) => Effect.Effect<CadModelFile | null, CadLocalError>;
     /**
@@ -108,18 +112,21 @@ export class CadModels extends Context.Service<
     ) => Effect.Effect<string | null, CadLocalError>;
     /**
      * For a copy that Onshape has no model of: of `base`, or of a part that was started here.
-     * `partsWithoutShape` is how many parts it lists all the same, null when that is not known.
+     * `partsWithoutShape` is how many parts it lists all the same, null when that is not known. The
+     * shapes of milestones stay to look at when it is the part that was open already.
      */
     readonly dropSynced: (
       input: CadThreadInput & {
         readonly base: CadModelBase | null;
         readonly partsWithoutShape: number | null;
+        readonly isSamePart: boolean;
       },
     ) => Effect.Effect<void, CadLocalError>;
     /**
      * Takes over the file at `modelPath`, whose hash is the source's `modelId`, as the thread's model
      * of the draft or of a milestone. Says false, and keeps nothing, when `comparedWith` is no longer
-     * Onshape's shape of `base` in `shapesOf`. For the same reason both go when a synced one is saved or dropped.
+     * Onshape's shape of `base` in `shapesOf`. For the same reason both go when a synced one is saved or dropped,
+     * and then a milestone's stays only for `keptMilestone`.
      */
     readonly saveLocal: (input: {
       readonly threadId: ThreadId;
@@ -165,6 +172,8 @@ export class CadModels extends Context.Service<
     readonly keptMilestones: (
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlySet<CadMilestoneId>, CadLocalError>;
+    /** The threads for which `keptMilestones` has another answer now. */
+    readonly keptChanges: Stream.Stream<ThreadId>;
     /** The draft's shape, or that of this milestone, which is looked at from now on without one. */
     readonly dropLocal: (
       threadId: ThreadId,
@@ -339,16 +348,11 @@ const lookedAt = (
   }: { readonly modelId: string | null; readonly milestoneId: CadMilestoneId },
   keep: Kept[number] | null,
 ): ThreadModels => {
+  const others = milestones.filter((one) => one.milestoneId !== milestoneId);
   return {
     ...models,
     milestone: modelId === null ? null : { modelId, milestoneId },
-    milestones: [
-      ...fittingBeside(
-        keep,
-        milestones.filter((one) => one.milestoneId !== milestoneId),
-      ),
-      ...(keep === null ? [] : [keep]),
-    ],
+    milestones: [...fittingBeside(keep, others), ...(keep === null ? [] : [keep])],
   };
 };
 
@@ -371,15 +375,12 @@ const modelsOf = ({
 const usedBy = (models: ThreadModels) => modelsOf({ ...models, milestones: [] });
 /**
  * What goes when the thread has another synced model, with which nothing that is here was compared. Of the
- * same part, or one that has only now come to Onshape, the shapes of milestones stay to look at.
+ * same part, the shapes of milestones stay to look at.
  */
-const outdatedBy = ({ syncedBase, milestones = [] }: ThreadModels, base: CadModelBase | null) => ({
+const withoutCompared = ({ milestones = [] }: ThreadModels, isSamePart: boolean) => ({
   local: null,
   milestone: null,
-  milestones:
-    syncedBase === null || (syncedBase && syncedBase.elementId === base?.elementId)
-      ? milestones
-      : [],
+  milestones: isSamePart ? fittingBeside(null, milestones) : [],
 });
 const isOfBase = ({ syncedBase }: ThreadModels, base: CadModelBase | null) =>
   syncedBase?.elementId === base?.elementId && syncedBase?.microversionId === base?.microversionId;
@@ -462,6 +463,7 @@ const make = Effect.gen(function* () {
       yield* fs.utimes(modelPath(modelId), now, now).pipe(Effect.ignore);
   });
 
+  const keptChanges = yield* PubSub.unbounded<ThreadId>();
   /** Changes which models a thread uses. The file of one it stops using stays for a while. */
   const update = Effect.fn("CadModels.update")(
     function* (threadId: ThreadId, change: (models: ThreadModels) => ThreadModels) {
@@ -475,6 +477,10 @@ const make = Effect.gen(function* () {
         filePath: recordPath,
         contents: yield* encodeThreadModels(after),
       });
+      const [had, has] = [before, after].map(({ milestones = [] }) =>
+        milestones.map(({ milestoneId }) => milestoneId).toSorted(),
+      ) as [ReadonlyArray<string>, ReadonlyArray<string>];
+      if (had.join() !== has.join()) yield* PubSub.publish(keptChanges, threadId);
       const [needed, used] = [new Set(modelsOf(after)), new Set(usedBy(after))];
       yield* startUnusedAge([
         ...modelsOf(before).filter((modelId) => !needed.has(modelId)),
@@ -691,7 +697,7 @@ const make = Effect.gen(function* () {
                 syncedStoredAt,
                 // An empty list can also be one that Onshape did not give.
                 partsWithoutShape: saved ? 0 : input.solidParts.size || null,
-                ...outdatedBy(models, source.base),
+                ...withoutCompared(models, input.isSamePart ?? false),
               }
             : { ...models, batch: saved && { ...saved, batchId: source.batchId } },
         );
@@ -752,7 +758,7 @@ const make = Effect.gen(function* () {
     );
 
   const dropSynced: CadModels["Service"]["dropSynced"] = Effect.fn("CadModels.dropSynced")(
-    function* ({ threadId, base, partsWithoutShape }) {
+    function* ({ threadId, base, partsWithoutShape, isSamePart }) {
       const syncedBase = base && {
         elementId: base.elementId,
         microversionId: base.microversionId,
@@ -771,7 +777,7 @@ const make = Effect.gen(function* () {
               syncedBase,
               syncedStoredAt,
               partsWithoutShape,
-              ...outdatedBy(models, base),
+              ...withoutCompared(models, isSamePart),
             },
       ).pipe(files.withPermit);
       yield* cleanUp;
@@ -895,12 +901,17 @@ const make = Effect.gen(function* () {
       const byteLength = Number((yield* fs.stat(modelPath(found.modelId))).size);
       // Nobody has asked for this one, so it must not cost all the others their place.
       if (byteLength > MAX_KEPT_BYTES) return;
-      // One that somebody looks at stays, and so does its shape, which was built for it.
-      if (models.milestones?.some((one) => one.milestoneId === milestoneId)) return;
       const note = { ...found, milestoneId, madeOf: NOTED, byteLength };
       yield* update(threadId, ({ milestones = [], ...others }) => ({
         ...others,
-        milestones: [...fittingBeside(note, milestones), note],
+        // One of the same id is from an edit that was never saved.
+        milestones: [
+          ...fittingBeside(
+            note,
+            milestones.filter((one) => one.milestoneId !== milestoneId),
+          ),
+          note,
+        ],
       }));
     },
     files.withPermit,
@@ -915,7 +926,8 @@ const make = Effect.gen(function* () {
     const recordPath = yield* threadPath(threadId);
     if (!(yield* fs.exists(recordPath))) return new Set<CadMilestoneId>();
     const { milestones = [] } = yield* readThreadModels(recordPath);
-    return new Set(milestones.map(({ milestoneId }) => milestoneId));
+    const here = yield* Effect.filter(milestones, ({ modelId }) => fs.exists(modelPath(modelId)));
+    return new Set(here.map(({ milestoneId }) => milestoneId));
   }, Effect.catch(localFailed));
 
   const dropLocal: CadModels["Service"]["dropLocal"] = Effect.fn("CadModels.dropLocal")(function* (
@@ -1108,6 +1120,7 @@ const make = Effect.gen(function* () {
       keptMilestone,
       noteDraftShape,
       keptMilestones,
+      keptChanges: Stream.fromPubSub(keptChanges),
       shapesOf,
       dropSynced,
       dropBatch,

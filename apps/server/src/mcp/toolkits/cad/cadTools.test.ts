@@ -177,6 +177,7 @@ const connect = Effect.fn("connect")(function* (
                 }),
               keptMilestone: () => Effect.succeed(null),
               noteDraftShape: () => Effect.void,
+              keptChanges: Stream.empty,
               keptMilestones: () => Effect.succeed(new Set()),
               // Without a solid there is no shape any more, as in the real one.
               dropLocal: () => Effect.sync(() => void (shape = null)),

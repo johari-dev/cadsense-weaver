@@ -698,6 +698,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         saveLocal: () => Effect.succeed(true),
         keptMilestone: () => Effect.succeed(null),
         noteDraftShape: () => Effect.void,
+        keptChanges: Stream.empty,
         keptMilestones: () => Effect.succeed(new Set()),
         dropLocal: () => Effect.void,
         shapesOf: () =>

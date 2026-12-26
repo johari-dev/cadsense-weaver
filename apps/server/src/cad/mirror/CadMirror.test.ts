@@ -33,6 +33,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -296,6 +297,9 @@ const makeOnshape = () => {
 const makeModels = () => {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
+  /** For each synced model: whether the shapes of milestones stay. */
+  const stays: Array<boolean> = [];
+  const keptChanges = Effect.runSync(PubSub.unbounded<ThreadId>());
   /** What the synced model is of, as `CadModels` keeps it. */
   const stored: {
     base: CadModelBase | null;
@@ -322,6 +326,8 @@ const makeModels = () => {
   return {
     saves,
     drops,
+    stays,
+    keptChanges,
     stored,
     hooks,
     layer: Layer.succeed(CadModels.CadModels)({
@@ -329,19 +335,23 @@ const makeModels = () => {
       save: (input) =>
         Effect.sync(() => {
           saves.push(input);
-          if (input.source._tag === "synced")
+          if (input.source._tag === "synced") {
+            stays.push(input.isSamePart ?? false);
             Object.assign(stored, { base: input.source.base, partsWithoutShape: 0 });
+          }
           return file(input.microversionId);
         }),
-      dropSynced: ({ threadId, base, partsWithoutShape }) =>
+      dropSynced: ({ threadId, base, partsWithoutShape, isSamePart }) =>
         Effect.sync(() => {
           drops.push(threadId);
+          stays.push(isSamePart);
           Object.assign(stored, { base, partsWithoutShape });
         }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       keptMilestone: () => Effect.succeed(null),
       noteDraftShape: (input) => hooks.noteDraftShape(input),
       keptMilestones: () => Effect.sync(() => new Set(stored.milestones)),
+      keptChanges: Stream.fromPubSub(keptChanges),
       dropLocal: () => Effect.void,
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
@@ -3583,6 +3593,53 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       expect(yield* shapeless).toEqual([true, true]);
       models.stored.milestones = [before("second").milestoneId];
       expect(yield* shapeless).toEqual([true, false]);
+
+      // A chat that stays open hears of one that goes.
+      const seen = yield* Queue.unbounded<ReadonlyArray<boolean>>();
+      yield* mirror.requests({ threadId }).pipe(
+        Stream.runForEach((all) =>
+          Queue.offer(
+            seen,
+            all.map(({ hasNoShape = false }) => hasNoShape),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(seen)).toEqual([true, false]);
+      models.stored.milestones = [];
+      yield* PubSub.publish(models.keptChanges, threadId);
+      yield* TestClock.adjust("50 millis");
+      expect(yield* Queue.take(seen)).toEqual([true, true]);
+    }),
+  );
+
+  it.effect("S1 S2 keeps the shapes of milestones for the part that was open, and no other", () =>
+    Effect.gen(function* () {
+      const { mirror, models, onshape, ...world } = yield* makeWorld;
+      const { stays } = models;
+      const open = (url: string) => mirror.importPartStudio({ threadId, url });
+      yield* world.import();
+      onshape.edit([...base, added("From Onshape")]);
+      yield* world.sync();
+      onshape.edit(base);
+      yield* world.import();
+      expect(stays.splice(0)).toEqual([false, true, true]);
+      yield* open(URL.replace(ELEMENT, OTHER_TAB));
+      // A copy of the document has tabs with the same ids.
+      yield* open(URL.replace(ELEMENT, OTHER_TAB).replace(DOCUMENT, "f".repeat(24)));
+      expect(stays.splice(0)).toEqual([false, false]);
+
+      // One that was started here goes on wherever the user puts it, and makes way for another.
+      onshape.edit([]);
+      yield* world.startPart();
+      const { revision } = yield* world.setTarget((yield* world.draft).revision);
+      yield* world.setTarget(revision, URL.replace(ELEMENT, OTHER_TAB));
+      yield* world.sync();
+      expect(stays.splice(0)).toEqual([false, true]);
+      yield* world.startPart();
+      onshape.edit(base);
+      yield* world.import();
+      expect(stays.splice(0)).toEqual([false, false]);
     }),
   );
 

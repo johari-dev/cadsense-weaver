@@ -469,8 +469,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           }),
       });
       // Parts without a base are compared with the same nothing, so that cannot tell them apart.
-      if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
-        yield* models.dropLocal(threadId, of);
+      const isStillOf =
+        of._tag === "local"
+          ? isCurrent(threadId, draft)
+          : Effect.map(mirror.milestoneDraft({ threadId, ...of }), ({ canRestore }) => canRestore);
+      const drop = models.dropLocal(threadId, of);
+      if (isTrusted && !(yield* isStillOf.pipe(Effect.onInterrupt(() => Effect.ignore(drop))))) {
+        yield* drop;
         isTrusted = false;
       }
     }
@@ -653,7 +658,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ? { ...known.value, draftRevision: draft.revision }
         : yield* rebuildAs(threadId, source, modelPath, base, draft, madeOf);
 
-    // A sync or an import meanwhile can put it on another base or on none, and drops its shape.
+    // A sync or an import meanwhile can put it on another base or on none.
     const now = yield* mirror.milestoneDraft(input);
     const { source: nowOf = null } = now.draft.manifest ?? {};
     const shapes = yield* models.shapesOf(threadId, nowOf);
