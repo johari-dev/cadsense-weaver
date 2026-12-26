@@ -88,6 +88,8 @@ interface Typed {
  */
 function PartName(props: {
   readonly name: string;
+  /** The draft has it, and not only an older rebuild. */
+  readonly isSaved: boolean;
   readonly part: OwnPart;
   readonly onRename: RenamePart;
   /** The row is gone, and with it a name that was not saved. */
@@ -108,7 +110,7 @@ function PartName(props: {
   const leave = useEffectEvent(() => {
     // One on its way to the draft reports for itself.
     if (typed === null || isSaving || typed.text.trim() === typed.seen) return;
-    lose(typed.text, problem ?? gt`The field closed before you pressed Enter.`);
+    lose(typed.text, gt`The field closed before you pressed Enter.`);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the part can go while its name is typed, and only unmounting tells the field
   useEffect(() => {
@@ -128,8 +130,8 @@ function PartName(props: {
     const next = typed.text.trim();
     if (next === "" || next === typed.seen) return close(by);
     if (!isSamePart(part, typed.part)) return setProblem(changedElsewhere(gt));
-    if (next === name) return close(by);
-    if (name !== typed.seen) {
+    if (next === name && props.isSaved) return close(by);
+    if (name !== typed.seen && name !== next) {
       setTyped({ ...typed, seen: name });
       return setProblem(
         gt`This changed to ${{ value: name }} while you were typing. Press Enter to replace it.`,
@@ -214,8 +216,8 @@ export function CadChangeList(props: {
   /** With `onRename`, for the draft as it is now. Those without a name of their own are listed too. */
   readonly ownParts?: OwnParts | undefined;
   readonly onRename?: RenamePart;
-  /** Gets why a name was not saved whose field is gone, and null once the user renames another. */
-  readonly onLostName?: (problem: string | null) => void;
+  /** Gets which name was not saved, and why, when its field is gone. */
+  readonly onLostName?: (problem: string) => void;
 }) {
   const gt = useGT();
   const { onRename, onLostName } = props;
@@ -287,10 +289,8 @@ export function CadChangeList(props: {
               <PartName
                 name={shown}
                 part={part}
-                onRename={(renaming, next) => {
-                  onLostName?.(null);
-                  return onRename(renaming, next);
-                }}
+                isSaved={look?.name !== undefined}
+                onRename={onRename}
                 onLost={(problem) => onLostName?.(problem)}
               />
             )}

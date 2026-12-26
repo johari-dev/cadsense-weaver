@@ -663,8 +663,8 @@ function OpenedPartStudio(props: {
   );
   /** Stays while the dialog closes, which still shows it. */
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
-  /** Which name was not saved. The list can close with the field in it, also when a batch takes its place. */
-  const [lostName, setLostName] = useState<string | null>(null);
+  /** Which names were not saved. The list can close with their fields in it, also when a batch takes its place. */
+  const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
   const { onMerging } = props;
   const isMerging = actions.pending === "merge";
@@ -866,6 +866,26 @@ function OpenedPartStudio(props: {
       />
     );
 
+  /** Beside whatever is in the corner, never under it. */
+  const lost =
+    lostNames.length === 0 ? null : (
+      <div
+        className={cn(
+          CAD_SURFACE_CLASS,
+          "z-20 flex w-75 max-w-full shrink-0 items-center gap-3 px-3 py-2",
+        )}
+      >
+        <div role="alert" className="min-w-0 flex-1 wrap-anywhere text-warning-foreground">
+          {lostNames.map((problem, at) => (
+            // oxlint-disable-next-line react/no-array-index-key -- they are only added at the end, and all go at once
+            <p key={at}>{problem}</p>
+          ))}
+        </div>
+        <Button size="xs" variant="outline" onClick={() => setLostNames([])}>
+          <T>Got it</T>
+        </Button>
+      </div>
+    );
   return (
     <div
       ref={root}
@@ -951,24 +971,10 @@ function OpenedPartStudio(props: {
               const saved = await updateDraft({ environmentId, input });
               return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
             }}
-            onLostName={setLostName}
+            onLostName={(problem) => setLostNames((others) => [...others, problem])}
           />
         )}
-        {lostName === null ? null : (
-          <div
-            className={cn(
-              CAD_SURFACE_CLASS,
-              "z-20 flex w-75 max-w-full items-center gap-3 px-3 py-2",
-            )}
-          >
-            <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-warning-foreground">
-              {lostName}
-            </p>
-            <Button size="xs" variant="outline" onClick={() => setLostName(null)}>
-              <T>Got it</T>
-            </Button>
-          </div>
-        )}
+        {card === null || isOther ? lost : null}
         {batch === null && hasNotices ? (
           <div
             className={cn(
@@ -1006,8 +1012,9 @@ function OpenedPartStudio(props: {
           )}
         </div>
         {card === null || isOther ? null : (
-          <div className="pointer-events-auto z-20 flex min-h-0 w-full @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
-            {card}
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
+            {lost}
+            <div className="flex min-h-0 w-full">{card}</div>
           </div>
         )}
       </div>
@@ -1033,7 +1040,7 @@ function DraftControls(props: {
   readonly newOnRobot: number;
   readonly ownParts: OwnParts | undefined;
   readonly onRename: RenamePart;
-  readonly onLostName: (problem: string | null) => void;
+  readonly onLostName: (problem: string) => void;
 }) {
   const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
   const gt = useGT();

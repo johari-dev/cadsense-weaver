@@ -1534,7 +1534,31 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await expect.element(button("Rename Wide spacer")).toBeVisible();
   await expect.element(field).toHaveValue("Unfinished");
   await expect.element(field).toHaveFocus();
-  expect(saved()).toEqual([plate, gusset, { ...spacer, name: "Wide spacer", color }]);
+  const wide = { ...spacer, name: "Wide spacer", color };
+  expect(saved()).toEqual([plate, gusset, wide]);
+
+  // Two unfinished names at once, and then a batch takes the list away. Both are said, where they can be read.
+  const theirs = {
+    ...drawn,
+    revision: 60,
+    partLooks: [plate, { ...gusset, name: "Theirs" }, wide],
+  };
+  await act(() => cad.set({ draft: theirs }));
+  await userEvent.keyboard("{Enter}");
+  const alert = page.getByRole("alert");
+  await expect.element(alert).toMatchTextContent(/^This changed to Theirs while you were typing\./);
+  await button("Rename Wide spacer").click();
+  await field.last().fill("Also typed");
+  await act(() => cad.set({ batch: batchOf({ _tag: "applying", appliedOperations: 0 }) }));
+  await expect.element(changes).not.toBeInTheDocument();
+  await expect
+    .element(alert)
+    .toMatchTextContent(
+      /^Unfinished was not saved\. The field closed.*Also typed was not saved\. The field closed/,
+    );
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-lost.png" });
+  await button("Got it").click();
+  await expect.element(alert).not.toBeInTheDocument();
 });
 
 it("keeps what the user types for a part that the agent names, moves or deletes meanwhile", async () => {
@@ -1585,13 +1609,24 @@ it("keeps what the user types for a part that the agent names, moves or deletes 
   await expect.element(button("Rename Mine")).toBeVisible();
   expect(saved()).toEqual([{ ...spacer, name: "Mine" }]);
 
+  // Somebody gave the name that the user is typing, and took it back. Only the rebuild still has it.
+  const bare = { label: "Part 1", ...spacer };
+  await act(() => cad.set({ ...draftWith(34), ...rebuildWith(34, bare) }));
+  await button("Rename Part 1").click();
+  await field.fill("Mine");
+  const once = { label: "Mine", ...spacer, look: { ...spacer, name: "Mine" } };
+  await act(() => cad.set({ ...draftWith(35), ...rebuildWith(34, once) }));
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).not.toBeInTheDocument();
+  expect(saved()).toEqual([{ ...spacer, name: "Mine" }]);
+
   // Its size has changed since it was named. What was noted then goes on finding it, also at once again.
   const mine = { ...spacer, name: "Mine", color };
   const larger = { ...spacer, given: { ...at(0), max: [4, 1, 1] } as const };
   await act(() =>
     cad.set({
-      ...draftWith(35, mine),
-      ...rebuildWith(34, { label: "Mine", ...larger, look: mine }),
+      ...draftWith(37, mine),
+      ...rebuildWith(36, { label: "Mine", ...larger, look: mine }),
     }),
   );
   for (const [from, to] of [
@@ -1672,6 +1707,8 @@ it("keeps what the user types for a part that the agent names, moves or deletes 
   await act(() => cad.set({ batch: applying }));
   await expect.element(changes).not.toBeInTheDocument();
   await expect.element(page.getByText(/^Half typed was not saved\./)).toBeVisible();
+  await button("Got it").click();
+  await expect.element(page.getByText(/^Half typed was not saved\./)).not.toBeInTheDocument();
 });
 
 // Last, because the app keeps a failed list until the user tries again, also for the threads before.
