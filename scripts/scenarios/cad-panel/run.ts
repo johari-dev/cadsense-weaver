@@ -20,6 +20,7 @@ import {
   OnshapeFeatureId,
   type ProjectId,
   ThreadId,
+  type DesktopBridge,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
@@ -899,6 +900,51 @@ chapter("Signed out midway", async () => {
       .first()
       .click();
     await card("Ready to merge").waitFor();
+  });
+  await step("Discard", async () => {
+    await button("Discard").click();
+    await confirm("Delete branch");
+    await button("Send to Onshape").waitFor();
+    return [check("Branches", onshape.fake.branches().length, 0)];
+  });
+});
+
+chapter("Another Onshape account", async () => {
+  await step("Open the bracket", () => openBracket("Another account"));
+  await step("Bob signs in, and may not send what Ada opened", async (page) => {
+    await draftSize("width", "90 mm");
+    await page.evaluate(() =>
+      (window as Window & { desktopBridge?: DesktopBridge }).desktopBridge?.signOutOfOnshape(),
+    );
+    onshape.sitDown("bob");
+    const asks = panel().getByRole("button", { name: "Sign in to Onshape" });
+    await asks.first().click();
+    await asks.first().waitFor({ state: "detached" });
+    await sendDraft();
+    await sees("This Part Studio was opened with another Onshape account.");
+    await sees("Signed in as bob");
+    return [
+      check("Branches", onshape.fake.branches().length, 0),
+      check("Tries that can only fail", await button("Try again").count(), 0),
+    ];
+  });
+  await step("Switch account leads back to Ada, and sending goes on", async (page) => {
+    onshape.sitDown("ada");
+    await button("Switch account").first().click();
+    // While nobody is signed in, trying again would be refused too.
+    await until("Ada to be signed in", async () => {
+      const session = await ask(page, (client) =>
+        client["cad.subscribeSession"]({}).pipe(Stream.runHead),
+      );
+      const user = Option.getOrThrow(session);
+      return user._tag === "signed-in" && user.name === "ada";
+    });
+    check("Nothing was sent by itself", onshape.fake.branches().length, 0);
+    await button(/^(Send to Onshape|Try again)$/)
+      .first()
+      .click();
+    await card("Ready to merge").waitFor();
+    return [check("Branches", onshape.fake.branches().length, 1)];
   });
   await step("Discard", async () => {
     await button("Discard").click();

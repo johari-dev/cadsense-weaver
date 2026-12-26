@@ -256,6 +256,16 @@ export const needsOnshapeOpened = (error: unknown): boolean =>
   (error.reason === "blocked" || error.retryAfterSeconds === undefined);
 
 /**
+ * Whether another Onshape account could end this error than the one that is signed in now, `accountId`. For a
+ * document that this one may not open, nobody knows which.
+ */
+export const needsOtherAccount = (error: unknown, accountId: string): boolean =>
+  isCadError(error) &&
+  (error._tag === "OnshapeWrongAccountError"
+    ? error.expected !== accountId
+    : error._tag === "CadRequestError" && error.reason === "no-access");
+
+/**
  * Why this computer stopped building a shape, for people. What the engine says about a feature that it
  * has no way to build is for programmers and agents, so here is its name instead.
  */

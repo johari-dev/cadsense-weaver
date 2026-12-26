@@ -588,9 +588,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
 function NewPart({
   actions,
   syncing,
+  onStart,
 }: {
   readonly actions: CadActions;
   readonly syncing: boolean;
+  readonly onStart: () => void;
 }) {
   return (
     <>
@@ -602,7 +604,10 @@ function NewPart({
           size="sm"
           variant="outline"
           disabled={syncing || actions.pending !== null}
-          onClick={() => void actions.startPart()}
+          onClick={() => {
+            onStart();
+            void actions.startPart();
+          }}
         >
           <PlusIcon aria-hidden />
           <T>New part</T>
@@ -618,10 +623,31 @@ function NewPart({
 /** Before there is a part: sign in and paste a link, or start a new one. */
 function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly syncing: boolean }) {
   const session = useOnshapeSession(props.threadRef);
-  const actions = useCadActions(props.threadRef, session.data?._tag ?? "");
+  // Not in the form, which is gone while nobody is signed in.
+  const [url, setUrl] = useState("");
+  // With the link, because what is said about one is not true of the next.
+  const actions = useCadActions(props.threadRef, `${session.data?._tag}:${url}`);
+  /** The account switch that still opens its link. Whatever else the user does ends that. */
+  const goingOn = useRef<symbol | null>(null);
+  const stopGoingOn = () => {
+    goingOn.current = null;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a part can be open here by the time somebody has signed in, and the link would replace it
+  useEffect(
+    () => () => {
+      goingOn.current = null;
+    },
+    [],
+  );
+  const switchAccount = () => {
+    const mine = (goingOn.current = Symbol());
+    return () => {
+      if (goingOn.current === mine) void actions.open(url.trim());
+    };
+  };
   const gt = useGT();
   const messages = useMessages();
-  const newPart = <NewPart actions={actions} syncing={props.syncing} />;
+  const newPart = <NewPart actions={actions} syncing={props.syncing} onStart={stopGoingOn} />;
   if (session.data === null) {
     return session.error === null ? (
       <Centered title={gt`Loading`} />
@@ -650,7 +676,20 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
       );
     case "signed-in":
       return (
-        <ImportForm syncing={props.syncing} actions={actions}>
+        <ImportForm
+          url={url}
+          onChange={(next) => {
+            stopGoingOn();
+            setUrl(next);
+          }}
+          onOpen={() => {
+            stopGoingOn();
+            void actions.open(url.trim());
+          }}
+          onSwitchAccount={switchAccount}
+          syncing={props.syncing}
+          actions={actions}
+        >
           {newPart}
         </ImportForm>
       );
@@ -658,13 +697,16 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
 }
 
 function ImportForm(props: {
+  readonly url: string;
+  readonly onChange: (url: string) => void;
+  readonly onOpen: () => void;
+  readonly onSwitchAccount: () => () => void;
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly children: ReactNode;
 }) {
-  const { actions } = props;
+  const { actions, url } = props;
   const gt = useGT();
-  const [url, setUrl] = useState("");
   const errorId = useId();
   const busy = props.syncing || actions.pending !== null;
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
@@ -683,12 +725,12 @@ function ImportForm(props: {
         className="flex w-full gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && url.trim() !== "") void actions.open(url.trim());
+          if (!busy && url.trim() !== "") props.onOpen();
         }}
       >
         <CadLinkField
           url={url}
-          onChange={setUrl}
+          onChange={props.onChange}
           readOnly={busy}
           errorId={actions.failed === null ? null : errorId}
           label={gt`Onshape link`}
@@ -698,7 +740,7 @@ function ImportForm(props: {
           <T>Open</T>
         </Button>
       </form>
-      <ActionFailure id={errorId} actions={actions} />
+      <ActionFailure id={errorId} actions={actions} onSwitchAccount={props.onSwitchAccount} />
       {actions.pending === "import" ? (
         <Button size="xs" variant="outline" onClick={actions.stopOpening}>
           <T>Cancel</T>
