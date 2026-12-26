@@ -100,6 +100,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "places-changed",
     "unknown-placed-part",
     "not-placeable",
+    "not-holdable",
     "placed-part-gone",
     "no-version",
     "tab-not-in-version",
@@ -165,6 +166,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "No placed part has this id. It may have been taken back, or it is in Onshape already.";
       case "not-placeable":
         return "This cannot be placed. A part is of the assembly's own document or at a fixed version, without configurations, and a place only turns and moves it.";
+      case "not-holdable":
+        return "A new part can only be held to one part of the open assembly itself that is shown, and that no group or pattern has.";
       case "placed-part-gone":
         return "The draft no longer makes a part that is placed on the assembly. Take it back, or bring the part back.";
 
@@ -758,7 +761,15 @@ const SeenPlacing = {
 };
 /** Places, moves and takes back parts on this computer only: all of the edits, or none. */
 const CadUpdatePlacingRpc = Rpc.make(CAD_WS_METHODS.updatePlacing, {
-  payload: Schema.Struct({ ...SeenPlacing, edits: Schema.Array(CadPlacingEdit) }),
+  payload: Schema.Struct({
+    ...SeenPlacing,
+    /**
+     * The robot as the client saw it. Needed to hold a part to one of it, because after a sync another part can
+     * have that one's place.
+     */
+    robotAt: Schema.optionalKey(OnshapeMicroversionId),
+    edits: Schema.Array(CadPlacingEdit),
+  }),
   success: CadPlacing,
   error: localError,
 });

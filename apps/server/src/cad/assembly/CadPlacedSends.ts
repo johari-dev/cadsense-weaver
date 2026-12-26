@@ -62,7 +62,7 @@ export class CadPlacedSends extends Context.Service<
     readonly studioFor: CadAssemblies.CadAssemblies["Service"]["studioFor"];
     /** As in `CadPlacedParts`. */
     readonly whileAsSeen: CadPlacedParts.CadPlacedParts["Service"]["whileAsSeen"];
-    /** Whether they are all still placed, where they were. */
+    /** Whether they are all still placed, where they were, and held to the same. */
     readonly areAsTaken: (
       input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
     ) => Effect.Effect<boolean, CadLocalError>;
@@ -145,7 +145,10 @@ const make = Effect.gen(function* () {
     const now = new Map(
       (yield* placed.partsOn(onRobot)).map((part) => [part.placedId, part] as const),
     );
-    return parts.every(({ placedId, place }) => sameJson(now.get(placedId)?.place ?? null, place));
+    return parts.every(({ placedId, place, hold = null }) => {
+      const part = now.get(placedId);
+      return part !== undefined && sameJson(part.place, place) && sameJson(part.hold ?? null, hold);
+    });
   });
 
   const bodiesOfDraft: CadPlacedSends["Service"]["draftBodies"] = (input) =>

@@ -30,6 +30,7 @@ import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { CanHold } from "../enabled.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
@@ -74,14 +75,38 @@ const place = (x: number, name = "Plate", part: CadPlaceablePart = plate()) =>
   ({ _tag: "place", name, part, place: at(x) }) satisfies CadPlacingEdit;
 
 const makeWorld = Effect.gen(function* () {
-  const onshape = { now: id("1") };
+  const onshape = {
+    now: id("1"),
+    /** What is on each robot, by its id. */
+    pieces: [] as ReadonlyArray<{ readonly id: string; readonly partId: string }>,
+  };
   const bridge = OnshapeBridge.OnshapeBridge.of({
     call: ({ path }) =>
       Effect.sync(() => {
         const elementId = /\/e\/([0-9a-f]{24})/.exec(path)?.[1];
         const ref = { documentId: DOCUMENT, documentMicroversion: onshape.now, elementId };
         const body = path.startsWith("/assemblies/")
-          ? { rootAssembly: { ...ref, instances: [], occurrences: [] }, subAssemblies: [] }
+          ? {
+              rootAssembly: {
+                ...ref,
+                features: [],
+                patterns: [],
+                instances: onshape.pieces.map((one) => ({
+                  ...ref,
+                  ...one,
+                  elementId: id("4"),
+                  name: `${one.id} <1>`,
+                  type: "Part",
+                  suppressed: false,
+                })),
+                occurrences: onshape.pieces.map((one) => ({
+                  path: [one.id],
+                  transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                  fixed: false,
+                })),
+              },
+              subAssemblies: [],
+            }
           : ["a", "b"].map((tab) => ({ id: id(tab), name: `Robot ${tab}` }));
         return { status: 200, headers: {}, body };
       }),
@@ -96,6 +121,12 @@ const makeWorld = Effect.gen(function* () {
   const context = yield* Effect.context<Layer.Services<typeof CadPlacedParts.layer>>().pipe(
     Effect.provideService(CadAssemblies.CadAssemblies, assemblies),
   );
+  const startWith = ({ canHold }: { readonly canHold: boolean }) =>
+    Layer.build(Layer.fresh(CadPlacedParts.layer)).pipe(
+      Effect.map(Context.get(CadPlacedParts.CadPlacedParts)),
+      Effect.provideService(CanHold, canHold),
+      Effect.provide(context),
+    );
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const folder = `${stateDir}/cad-assemblies/placed`;
@@ -104,10 +135,8 @@ const makeWorld = Effect.gen(function* () {
     onshape,
     assemblies,
     /** Starts the service. A second time is as after a restart. */
-    start: Layer.build(Layer.fresh(CadPlacedParts.layer)).pipe(
-      Effect.map(Context.get(CadPlacedParts.CadPlacedParts)),
-      Effect.provide(context),
-    ),
+    start: startWith({ canHold: true }),
+    startWithoutHolds: startWith({ canHold: false }),
     open: (url: string, thread = threadId) => assemblies.open({ threadId: thread, url }),
     files: fs
       .readDirectory(folder)
@@ -152,7 +181,18 @@ const edit = (
   revision: number,
   edits: ReadonlyArray<CadPlacingEdit>,
   author: "user" | "agent" = "agent",
-) => service.edit({ threadId, on: onTab("a"), revision, edits }, author);
+  robotAt = id("1"),
+) =>
+  service.edit(
+    {
+      threadId,
+      on: onTab("a"),
+      revision,
+      robotAt: OnshapeMicroversionId.make(robotAt),
+      edits,
+    },
+    author,
+  );
 const namesIn = ({ parts }: { readonly parts: ReadonlyArray<{ readonly name: string }> }) =>
   parts.map(({ name }) => name);
 
@@ -505,7 +545,9 @@ live(
       const now = yield* again.read({ threadId });
       expect(now.parts).toEqual([{ ...stays, place: at(6) }]);
       // Its move came too late, and somebody has to hear of it.
-      expect(now.movedTooLate).toEqual([{ ...sent, place: at(5) }]);
+      expect(now.movedTooLate).toEqual([
+        { ...sent, place: at(5), sent: { place: sent!.place, hold: null } },
+      ]);
       // A second look at the same merge changes nothing, so nobody's edit is refused for it.
       yield* again.settle({ threadId, on, sent: [sent!] });
       expect((yield* again.read({ threadId })).revision).toBe(now.revision);
@@ -555,4 +597,100 @@ live("K10 tells of a change once it is saved, and of another robot", (service, w
     yield* world.open(ROBOT, other);
     expect(yield* Queue.take(seen)).toEqual(["One"]);
   }),
+);
+
+live(
+  "placing a part and holding it is one step, and a hold outlives a sync and a restart",
+  (_, world) =>
+    Effect.gen(function* () {
+      const { onshape, assemblies } = world;
+      onshape.pieces = [
+        { id: "Frame", partId: "JHD" },
+        { id: "Tower", partId: "JHH" },
+      ];
+      yield* assemblies.sync({ threadId });
+      const service = yield* world.start;
+      const step = (revision: number, step: "undo" | "redo") =>
+        service.step({ threadId, on: onTab("a"), revision, step });
+      const one = yield* edit(service, 0, [{ ...place(0), holdTo: "Frame" }]);
+      const [{ placedId, hold }] = one.parts as [CadPlacing["parts"][number]];
+      expect(hold).toEqual({
+        to: "Frame",
+        what: {
+          documentId: DOCUMENT,
+          elementId: id("4"),
+          versionId: null,
+          configuration: "default",
+          partId: "JHD",
+        },
+      });
+      const undone = yield* step(one.revision, "undo");
+      expect(undone.parts).toEqual([]);
+      const redone = yield* step(undone.revision, "redo");
+      expect(redone.parts).toEqual(one.parts);
+
+      const moved = yield* edit(service, redone.revision, [
+        { _tag: "move", placedId, place: at(2) },
+      ]);
+      expect(moved.parts[0]?.hold).toEqual(hold);
+      const other = yield* edit(service, moved.revision, [{ _tag: "hold", placedId, to: "Tower" }]);
+      expect(other.parts[0]?.hold?.to).toBe("Tower");
+      const back = yield* step(other.revision, "undo");
+      expect(back.parts[0]?.hold).toEqual(hold);
+
+      // A Weaver that holds nothing takes no new hold.
+      const without = yield* world.startWithoutHolds;
+      const tried = edit(without, back.revision, [{ _tag: "hold", placedId, to: "Tower" }]);
+      expect(yield* reasonOf(tried)).toBe("not-holdable");
+
+      // Another part has its place now, and the hold still says which one was meant.
+      onshape.now = id("2");
+      onshape.pieces = [{ id: "Frame", partId: "OTHER" }];
+      yield* assemblies.sync({ threadId });
+      const restarted = yield* world.start;
+      const kept = yield* restarted.read({ threadId });
+      expect(kept.parts[0]?.hold).toEqual(hold);
+      // Whoever saw the robot before that sync meant the part that was there then.
+      const late = edit(restarted, kept.revision, [{ _tag: "hold", placedId, to: "Frame" }]);
+      expect(yield* reasonOf(late)).toBe("places-changed");
+      const loose = yield* edit(restarted, kept.revision, [{ _tag: "hold", placedId, to: null }]);
+      expect(loose.parts[0]).not.toHaveProperty("hold");
+      const gone = [{ _tag: "hold", placedId, to: "Tower" }] as const;
+      expect(yield* reasonOf(edit(restarted, loose.revision, gone, "agent", onshape.now))).toBe(
+        "not-holdable",
+      );
+      const none = edit(
+        restarted,
+        loose.revision,
+        [{ ...place(0), holdTo: "Tower" }],
+        "agent",
+        onshape.now,
+      );
+      expect(yield* reasonOf(none)).toBe("not-holdable");
+      expect((yield* restarted.read({ threadId })).parts).toEqual(loose.parts);
+    }),
+);
+
+live(
+  "a hold that was changed after the part was sent is not lost without a word",
+  (service, world) =>
+    Effect.gen(function* () {
+      const { onshape, assemblies } = world;
+      onshape.pieces = [
+        { id: "Frame", partId: "JHD" },
+        { id: "Tower", partId: "JHD" },
+      ];
+      yield* assemblies.sync({ threadId });
+      const on = onTab("a");
+      const { parts, revision } = yield* edit(service, 0, [{ ...place(0), holdTo: "Frame" }]);
+      const [sent] = parts;
+      const { placedId } = sent!;
+      const now = yield* edit(service, revision, [{ _tag: "hold", placedId, to: "Tower" }]);
+      yield* service.settle({ threadId, on, sent: [sent!] });
+      const left = yield* service.read({ threadId });
+      expect(left.parts).toEqual([]);
+      expect(left.movedTooLate).toEqual([
+        { ...now.parts[0], sent: { place: sent!.place, hold: sent!.hold } },
+      ]);
+    }),
 );

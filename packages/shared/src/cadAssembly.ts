@@ -1,4 +1,4 @@
-import type { CadAssemblyPiece, CadBoughtPart } from "@t3tools/contracts";
+import type { CadAssemblyPiece, CadBoughtPart, CadMovedTooLate } from "@t3tools/contracts";
 
 /** Names one piece of an assembly, also as the part of a robot's model file. Onshape's ids have no spaces. */
 export const pieceId = (path: CadAssemblyPiece["path"]) => path.join(" ");
@@ -50,3 +50,10 @@ export const quotedName = (name: string) =>
     // Line breaks too, and JSON leaves them as they are.
     .replaceAll("\u2028", "\\u2028")
     .replaceAll("\u2029", "\\u2029");
+
+/** Somebody moved it here after it was sent. Older notes are all of such parts. */
+export const isMovedLate = ({ place, sent }: CadMovedTooLate) =>
+  sent === undefined || place.some((value, at) => value !== sent.place[at]);
+/** Somebody changed what it is held to after it was sent. */
+export const isHeldLate = ({ hold, sent }: CadMovedTooLate) =>
+  sent !== undefined && JSON.stringify(hold ?? null) !== JSON.stringify(sent.hold);

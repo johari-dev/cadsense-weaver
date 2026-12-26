@@ -579,6 +579,12 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     expect(yield* sends.areAsTaken({ threadId, on, parts })).toBe(true);
     const moved = [{ ...parts[0]!, place: parts[0]!.place.with(12, 0.7) }];
     expect(yield* sends.areAsTaken({ threadId, on, parts: moved })).toBe(false);
+    // Held to something since, and where it was.
+    const { source, partId } = plate();
+    const { documentId, elementId, versionId, configuration } = source;
+    const hold = { to: "Left", what: { documentId, elementId, versionId, configuration, partId } };
+    const held = [{ ...parts[0]!, hold }];
+    expect(yield* sends.areAsTaken({ threadId, on, parts: held })).toBe(false);
 
     onshape.now = id("2");
 
