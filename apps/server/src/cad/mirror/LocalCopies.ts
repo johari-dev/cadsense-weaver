@@ -27,7 +27,6 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Struct from "effect/Struct";
 import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 
 import * as ServerConfig from "../../config.ts";
@@ -443,14 +442,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         ? [...next.requests, ...(made ? [made] : [])]
         : next.requests.map((one) => (one === known && made ? made : one))
     )
-      .map((one) =>
-        wentBack && before.includes(one.id) && !held.includes(one.id)
-          ? { ...one, keptIn: wentBack.keptIn }
-          : one.keptIn !== undefined && held.includes(one.id)
-            ? // It is back, and a new start later is no going back.
-              Struct.omit(one, ["keptIn"])
-            : one,
-      )
+      .map(({ keptIn, ...one }): typeof Request.Type => {
+        // What came back is not gone any more, also when the draft starts over later.
+        if (held.includes(one.id)) return one;
+        const now = wentBack && before.includes(one.id) ? wentBack.keptIn : keptIn;
+        return now === undefined ? one : { ...one, keptIn: now };
+      })
       .slice(-MAX_REQUESTS);
     const ids = new Set(requests.map(({ id }) => id));
     const isKnown = (id: number) => ids.has(id);
