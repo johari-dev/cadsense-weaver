@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   type CadModelFile,
@@ -538,26 +539,31 @@ it.each(["open", "restarted"] as const)(
   },
 );
 
-it("G5 G7 G9 leaves the view alone of the same model, of a robot, and where nobody knows", async () => {
-  await using app = await setUp();
-  app.models.set("a", "red");
-  const visit = async (source: CadShownSource, revision: string) => {
-    app.restart();
-    app.open("a", source, revision);
+it.each([
+  { reason: "the same model", source: synced, modelId: "red" },
+  { reason: "a robot", source: robot, modelId: "blue" },
+  { reason: "an older still", source: synced, modelId: "green" },
+] as const)(
+  "G5 G7 G9 leaves the saved view alone for $reason",
+  async ({ reason, source, modelId }) => {
+    await using app = await setUp();
+    // Finish the save before opening a panel. A live panel can capture its size again and
+    // replace the older still with one that says the whole model was in view.
+    await createCadStills().put(`${scopedThreadKey(thread("a"))}:${source._tag}`, "red", {
+      camera: view(2),
+      isWhole: true,
+      image: await createImageBitmap(new ImageData(40, 30)),
+      inColor: null,
+    });
+    if (reason === "an older still") {
+      await changeStills(({ isWhole: _isWhole, ...still }) => still);
+    }
+    app.models.set("a", modelId);
+    app.open("a", source, modelId);
     await app.until("live");
-    await app.saved();
-    return app.fake.shows.at(-1);
-  };
-  await visit(synced, "1");
-  expect(await visit(synced, "1")).toEqual({ modelId: "red", camera: view(0) });
-  // As an earlier version of the app saved it.
-  await changeStills(({ isWhole: _isWhole, ...still }) => still);
-  app.models.set("a", "green");
-  expect(await visit(synced, "2")).toEqual({ modelId: "green", camera: view(0) });
-  await visit(robot, "green");
-  app.models.set("a", "blue");
-  expect(await visit(robot, "blue")).toEqual({ modelId: "blue", camera: view(0) });
-});
+    expect(app.fake.shows.at(-1)).toEqual({ modelId, camera: view(2) });
+  },
+);
 
 it("shows no newer assembly before the panel has heard of it", async () => {
   await using app = await setUp();
