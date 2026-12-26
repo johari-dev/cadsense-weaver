@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ordered } from "../src/geometry/Model.ts";
 import type { FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
-import { amount, choice, circle, feature, flag, line, picks, TOP } from "./featureJson.ts";
+import { amount, choice, circle, feature, flag, line, picks, TOP, written } from "./featureJson.ts";
 
 /**
  * Sketch constraints Onshape's own tools write. Each sketch here is drawn at one size and tied at
@@ -59,10 +59,14 @@ const solve = (entities: readonly Entity[], constraints: readonly Constraint[]) 
 };
 /** Where the sketch's lines and circles end up, in millimeters, in the order they're drawn. */
 const solved = (entities: readonly Entity[], constraints: readonly Constraint[]) => {
-  const { run, why } = solve(entities, constraints);
+  const curves = curvesOf(solve(entities, constraints));
+  expect(curves).toHaveLength(entities.filter(({ geometry }) => geometry).length);
+  return curves;
+};
+const curvesOf = ({ run, why }: ReturnType<typeof solve>) => {
   expect(run.complete, why).toBe(true);
   const oc = run.oc!;
-  const curves = ordered(
+  return ordered(
     run.geometry!,
     ({ type, bodyType, sketch }) => type === "EDGE" && bodyType === "WIRE" && sketch !== null,
   ).map(({ shape }) => {
@@ -77,8 +81,6 @@ const solved = (entities: readonly Entity[], constraints: readonly Constraint[])
     const at: Spot = [center.X() * 1000, center.Y() * 1000];
     return { start, end, center: at, radius: circ.Radius() * 1000 };
   });
-  expect(curves).toHaveLength(entities.filter(({ geometry }) => geometry).length);
-  return curves;
 };
 const near = ([x, y]: Spot) => [expect.closeTo(x, 6), expect.closeTo(y, 6)];
 const around = (reach: number, degrees: number): Spot => {
@@ -88,9 +90,9 @@ const around = (reach: number, degrees: number): Spot => {
 
 describe("points and dimensions", () => {
   it("keeps a point in the middle of two others", () => {
-    // The line shows where the points are.
+    // The line shows where the points are, and it isn't drawn in the middle yet.
     const [side, half] = solved(
-      [line("side", [0, 0], [20, 10]), line("half", [10, 5], [10, 30])],
+      [line("side", [0, 0], [20, 10]), line("half", [11, 7], [10, 30])],
       [
         fix("side.start"),
         distance("40 mm", "side.start", "side.end", { direction: "HORIZONTAL" }),
@@ -101,8 +103,9 @@ describe("points and dimensions", () => {
         }),
       ],
     );
-    expect(side!.end).toEqual(near([40, 10]));
-    expect(half!.start).toEqual(near([20, 5]));
+    const [x, y] = side!.end;
+    expect(x).toBeCloseTo(40, 6);
+    expect(half!.start).toEqual(near([20, y / 2]));
   });
 
   it("lets a dimension that only shows a size set none", () => {
@@ -225,6 +228,63 @@ describe("patterns", () => {
         tie("LINEAR_PATTERN", { localDirection1: "across", ...instances }),
       ],
     ] as const;
+
+  it("turns arcs around the pivot by where they end", () => {
+    const arc = (id: string, from: number): Entity => ({
+      ...circle(id, [0, 0], 10),
+      btType: "BTMSketchCurveSegment-155",
+      startParam: (from * Math.PI) / 180,
+      endParam: ((from + 45) * Math.PI) / 180,
+    });
+    const [, second] = solved(
+      [arc("a0", 0), arc("a1", 80), dot("pivot", [0, 0])],
+      [
+        ...["pivot", "a0", "a0.start", "a0.end"].map(fix),
+        tie("VERTICAL", { localFirst: "pivot", localSecond: "a1.start" }),
+        tie("CIRCULAR_PATTERN", {
+          patternc1: "2.0",
+          openPattern: true,
+          localPivot: "pivot",
+          "localInstance0,0": "a0",
+          "localInstance0,1": "a1",
+        }),
+      ],
+    );
+    expect(second!.start).toEqual(near([0, 10]));
+    expect(second!.end).toEqual(near(around(10, 135)));
+  });
+
+  it("tells copies apart whose names run together", () => {
+    const [entities, ties] = row(
+      {
+        "localInstance0,0,0": "a b",
+        "localInstance0,1,0": "c",
+        "localInstance1,0,0": "a.center",
+        "localInstance1,1,0": "b c.center",
+      },
+      [
+        circle("a b", [0, 0], 2),
+        circle("c", [10, 0], 2),
+        circle("a", [0, 20], 2),
+        circle("b c", [10, 20], 2),
+      ],
+    );
+    const holes = solved(entities, [fix("a b"), fix("a"), ...ties]);
+    expect([holes[1]!.center, holes[3]!.center]).toEqual([near([15, 0]), near([15, 20])]);
+  });
+
+  it("stops at a pattern too big to move, and keeps one that's right as drawn", () => {
+    const count = 3000;
+    const points = Array.from({ length: count }, (_, i) => dot(`p${i}`, [i, 0]));
+    const instances = Object.fromEntries(
+      points.map(({ entityId }, i) => [`localInstance0,${i},0`, entityId]),
+    );
+    const pattern = tie("LINEAR_PATTERN", { localDirection1: "step", ...instances });
+    const step = line("step", [0, 0], [1, 0]);
+    expect(solve([...points, step], [pattern]).run.complete).toBe(true);
+    const longer = tie("LENGTH", { localFirst: "step", length: "2 mm" });
+    expect(solve([...points, step], [pattern, longer]).why).toMatch(/too big to search/);
+  });
 
   it("moves a point whose curve isn't copied", () => {
     const [entities, ties] = row(
@@ -355,6 +415,20 @@ describe("patterns", () => {
     expect(said({ ...pattern, parameters: [away, ...others] }).why).toMatch(
       /field externalInstance0,0 is not supported/,
     );
+    // Neither is told by a length, a second step or something that isn't a name.
+    const wrong = (parameterId: string, parameter: object) => ({
+      ...pattern,
+      parameters: pattern.parameters!.map((own) =>
+        own.parameterId === parameterId ? { ...own, ...parameter } : own,
+      ),
+    });
+    expect(said(change("patternc1", "4 mm")).why).toMatch(/patternc1 has to be a plain number/);
+    expect(said(wrong("localInstance0,1", { parameterId: "localInstance0,1,0" })).why).toMatch(
+      /localInstance0,1,0 is not supported locally yet for a CIRCULAR_PATTERN/,
+    );
+    expect(said(wrong("localInstance0,1", flag("localInstance0,1", false))).why).toMatch(
+      /localInstance0,1 has to be a name/,
+    );
     const none = {
       ...pattern,
       parameters: pattern.parameters!.map((parameter) =>
@@ -391,6 +465,40 @@ describe("offsets of two curves at once", () => {
     expect(built[1]!.start[1]).toBeCloseTo(3, 6);
     expect(built[1]!.end[1]).toBeCloseTo(3, 6);
     expect(built[3]).toMatchObject({ center: near([0, -20]), radius: expect.closeTo(expected, 6) });
+  });
+
+  it("takes an original from outside the sketch", () => {
+    const outside = feature("Given", "newSketch", [picks("sketchPlane", TOP)], {
+      btType: "BTMSketch-151",
+      entities: [line("master", [0, 0], [20, 0])],
+      constraints: [],
+    });
+    const run = (name: string) => {
+      const held = tie("OFFSET", { localOffset: name });
+      const drawn = feature("Drawn", "newSketch", [picks("sketchPlane", TOP)], {
+        btType: "BTMSketch-151",
+        entities: [line(name, [0, 3], [30, 5])],
+        constraints: [
+          fix(`${name}.start`),
+          {
+            ...held,
+            parameters: [
+              ...held.parameters!,
+              written(
+                "externalMaster",
+                'qBodyType(qCreatedBy(makeId("Given"), EntityType.EDGE), BodyType.WIRE)',
+              ),
+            ],
+          },
+        ],
+      });
+      const built = runtime.partStudio().rebuild({ features: [outside, drawn] });
+      return { run: built, why: built.features.at(-1)!.fault?.message ?? "" };
+    };
+    const right = run("wall");
+    expect(curvesOf(right).at(-1)!.end[1]).toBeCloseTo(3, 6);
+    // The name the outside line goes by here.
+    expect(run("external 0").why).toMatch(/external 0/);
   });
 
   it("stops at two that are drawn at different distances", () => {

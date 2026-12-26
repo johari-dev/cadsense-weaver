@@ -389,7 +389,7 @@ class Layout {
   /** Counts one step on so many equations, and stops the solve past MOST_EFFORT. */
   spend(equations: number) {
     this.effort += equations ** 2;
-    if (this.effort > MOST_EFFORT) this.onTooMuch?.();
+    if (this.effort > MOST_EFFORT || equations > MOST_EQUATIONS) this.onTooMuch?.();
   }
 
   resolve(ref: SketchRef): Geometry | undefined {
@@ -908,7 +908,7 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
   });
   // A line's or arc's own ends and center say again what it says as a whole.
   const named = (copy: SketchCopy, part = copy.of.part) =>
-    [copy.of.entity, copy.is.entity, ...copy.steps, part].join(" ");
+    JSON.stringify([copy.of.entity, copy.is.entity, copy.steps, part]);
   const whole = new Set(
     pattern.copies.filter(({ of, is }) => !of.part && !is.part).map((copy) => named(copy)),
   );
@@ -1012,7 +1012,15 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
               [pair.of.start, pair.is.start],
               [pair.of.end, pair.is.end],
             ]
-          : [[pair.of.center, pair.is.center]],
+          : [
+              [pair.of.center, pair.is.center],
+              ...(pair.of.ends && pair.is.ends
+                ? ([
+                    [pair.of.ends[0], pair.is.ends[0]],
+                    [pair.of.ends[1], pair.is.ends[1]],
+                  ] as const)
+                : []),
+            ],
     )
     .map(([p, q]) => ({ p, q, reach: norm(sub(p.at(x0), center.at(x0))) }))
     .sort((one, other) => other.reach - one.reach)[0];
@@ -1782,6 +1790,8 @@ const SEEDS = 4;
  * stops there, always at the same place whatever the computer.
  */
 const MOST_EFFORT = 5e8;
+/** The most equations one step takes: it holds a few matrices of their number squared, 200 MB each. */
+const MOST_EQUATIONS = 5000;
 
 /** Equations that share no free unknowns with any other group's. */
 interface Group {
@@ -1796,8 +1806,13 @@ interface Group {
 function groups(residuals: readonly Residual[], fixed: ReadonlySet<number>): Group[] {
   const parent = new Map<number, number>();
   const root = (index: number): number => {
-    const up = parent.get(index) ?? index;
-    return up === index ? index : root(up);
+    let at = index;
+    // Halves the way there as it goes, so that a long chain is walked once.
+    for (let up = parent.get(at) ?? at; up !== at; up = parent.get(at) ?? at) {
+      parent.set(at, parent.get(up) ?? up);
+      at = up;
+    }
+    return at;
   };
   const free = (r: Residual) => r.deps.filter((dep) => !fixed.has(dep));
   for (const deps of residuals.map(free)) {

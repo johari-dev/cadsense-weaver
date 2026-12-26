@@ -371,6 +371,7 @@ function externalRef(
       `A sketch ${type} constraint on this outside ${entity.type.toLowerCase()} is not supported locally yet.`,
     );
   const id = `external ${sketch.externals.length}`;
+  if (sketch.entities.some((entity) => entity.id === id)) return call.unsupported(twoNamed(id));
   sketch.externals.push({ ...seen, id, construction: true });
   sketch.constraints.push({
     id,
@@ -411,7 +412,9 @@ function patternOf(
 ): SketchConstraint | null {
   const named = (field: string) => {
     const name = untag(definition.getField(field));
-    if (typeof name !== "string" || name === "") return null;
+    if (name === undefined || name === "") return null;
+    if (typeof name !== "string")
+      return call.unsupported(`The sketch pattern field ${field} has to be a name.`);
     return (
       sketch.ref(name) ??
       call.unsupported(
@@ -432,6 +435,10 @@ function patternOf(
         return call.unsupported(`The sketch pattern field ${field} is not supported locally yet.`);
       continue;
     }
+    if ((found[3] === undefined) !== (type === "CIRCULAR_PATTERN"))
+      return call.unsupported(
+        `The sketch pattern field ${field} is not supported locally yet for a ${type}.`,
+      );
     const at = [Number(found[2]), Number(found[3] ?? 0)] as const;
     [most[0], most[1]] = [Math.max(most[0], at[0]), Math.max(most[1], at[1])];
     const ref = named(field);
@@ -440,7 +447,10 @@ function patternOf(
   // The copies are entities of their own, so another number of them would have to be drawn anew.
   const counts = ["patternc1", "patternc2"].map((field, i) => {
     const count = untag(definition.getField(field));
-    return typeof count === "number" ? count : most[i]! + 1;
+    if (count === undefined) return most[i]! + 1;
+    return typeof count === "number"
+      ? count
+      : call.unsupported(`The sketch pattern field ${field} has to be a plain number.`);
   });
   if (
     counts.some((count, i) => count !== most[i]! + 1 && !(i === 1 && type === "CIRCULAR_PATTERN"))
@@ -472,7 +482,11 @@ function patternOf(
   const pivot = named("localPivot");
   if (!pivot)
     return call.unsupported("A sketch pattern without a pivot is not supported locally yet.");
-  const open = untag(definition.getField("openPattern")) === true;
+  const open = untag(definition.getField("openPattern"));
+  if (typeof open !== "boolean")
+    return call.unsupported(
+      "A sketch pattern that doesn't say whether it's open is not supported locally yet.",
+    );
   return { ...rest, type, pivot, open, count: counts[0]! };
 }
 
@@ -734,6 +748,8 @@ export const SKETCH_BUILTINS = {
       if (guess && target.isNamedBy(placed)) return call.unsupported(twoNamed(placed.id));
       return placed;
     });
+    const taken = entities.find(({ id }) => target.externals.some((seen) => seen.id === id));
+    if (taken) return call.unsupported(twoNamed(taken.id));
     const solve = (constraints: readonly SketchConstraint[]) =>
       solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
     const settled = solve(target.constraints);
