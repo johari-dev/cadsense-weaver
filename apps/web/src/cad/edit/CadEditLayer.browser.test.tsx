@@ -358,7 +358,7 @@ function Panel(props: {
   shows?: CadEditLayerProps["shows"];
   thread?: string;
   robot?: CadAssembly;
-  built?: CadLocalResult;
+  built?: CadLocalResult | null;
   /** The chat box. Without one there is nowhere to ask. */
   composer?: Pick<ChatComposerHandle, "addContextAtEnd">;
 }) {
