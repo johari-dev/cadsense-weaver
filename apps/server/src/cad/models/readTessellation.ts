@@ -263,9 +263,9 @@ export function readEdges(path: string): Map<string, TessellatedEdges> {
   );
 }
 
-/** Points closer than this, in meters, are the same one. A float near 1 m is rounded to 6e-8. */
-const SAME = 1e-7;
-/** Far larger than `SAME`, so that nearly every point is well inside one cell. */
+/** How far apart two numbers for the same place can be: Onshape's own rounding, and that of a float. */
+const roundingOf = (value: number) => 1e-9 + Math.abs(value) * 1.5e-7;
+/** Far larger than that, so that nearly every point is well inside one cell. */
 const CELL = 1e-5;
 /**
  * The first vertex at the same place, for each vertex. Onshape repeats a point for every face it is in,
@@ -274,8 +274,11 @@ const CELL = 1e-5;
 function joinedPoints(positions: ReadonlyArray<number>): Array<number> {
   /** The points in or next to each cell. */
   const cells = new Map<string, Array<number>>();
-  const cell = (value: number) => Math.floor(value / CELL);
-  const cellsNear = (value: number) => new Set([cell(value - SAME), cell(value + SAME)]);
+  // Round sizes are in the middle of a cell.
+  const cell = (value: number) => Math.round(value / CELL);
+  const cellsNear = (value: number) =>
+    new Set([cell(value - roundingOf(value)), cell(value + roundingOf(value))]);
+  const isSame = (one: number, other: number) => Math.abs(one - other) < roundingOf(one);
   return Array.from({ length: positions.length / 3 }, (_, vertex) => {
     const x = positions[vertex * 3]!;
     const y = positions[vertex * 3 + 1]!;
@@ -284,9 +287,9 @@ function joinedPoints(positions: ReadonlyArray<number>): Array<number> {
       .get(`${cell(x)},${cell(y)},${cell(z)}`)
       ?.find(
         (other) =>
-          Math.abs(positions[other * 3]! - x) < SAME &&
-          Math.abs(positions[other * 3 + 1]! - y) < SAME &&
-          Math.abs(positions[other * 3 + 2]! - z) < SAME,
+          isSame(positions[other * 3]!, x) &&
+          isSame(positions[other * 3 + 1]!, y) &&
+          isSame(positions[other * 3 + 2]!, z),
       );
     if (known !== undefined) return known;
     for (const i of cellsNear(x))

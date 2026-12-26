@@ -547,6 +547,14 @@ it.layer(layerTest)("CadModels", (it) => {
       steps + 1,
       steps + 1,
     ]);
+    // Five meters away, where the next number that a file can hold is half a micrometer on.
+    const far = cup.positions.map((value, at) =>
+      Math.fround(value + 5 + (at < wall.length ? 0 : 2 ** -21)),
+    );
+    expect(edgesOf({ ...cup, positions: far }, [ofWall.length])).toHaveLength(2);
+    // Yet something that thin at the origin keeps both of its sides.
+    const thin = sheet.positions.map((value, at) => (at % 3 === 1 ? value * 5e-8 : value));
+    expect(edgesOf({ ...sheet, positions: thin })).toHaveLength(4);
   });
 
   it.effect("does not trust a shape that parts were missing from, or that nobody counted", () =>
