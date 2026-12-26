@@ -2194,7 +2194,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
         )!;
-        const arm = limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now), false);
+        const arm = limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now));
         assert(arm?.type === "thread.metadata.update" && arm.limitRecovery != null);
         const automaticArm = {
           commandId: arm.commandId,

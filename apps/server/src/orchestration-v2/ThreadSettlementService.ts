@@ -38,6 +38,8 @@ function latestMillis(values: ReadonlyArray<number | null>): number | null {
 function threadActivityAtMs(thread: ProjectionStore.ProjectionSettlementCandidate): number {
   return (
     latestMillis([
+      // Upgraded threads get the same inactivity window as a recent message.
+      toMillis(thread.lastSnoozeWakeAt),
       toMillis(thread.latestUserMessageAt),
       toMillis(thread.latestRunRequestedAt),
       toMillis(thread.latestRunStartedAt),

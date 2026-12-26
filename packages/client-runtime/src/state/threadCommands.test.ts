@@ -612,6 +612,18 @@ describe("settle while the environment is offline", () => {
       yield* Effect.exit(before.commands.settle.run(before.registry, target));
       const [entry] = yield* queued(before);
 
+      // Older clients queued timer actions in the same file and included both timer
+      // timestamps in the comparison, even when the timer had already expired.
+      const seen: unknown = JSON.parse(entry!.seen);
+      if (!Array.isArray(seen)) throw new Error("Expected an offline thread snapshot");
+      seen.splice(7, 2, 12345, 1234);
+      storage.value = JSON.stringify({
+        entries: [
+          { ...entry, action: { type: "snooze", snoozedUntil: "2099-01-01T00:00:00Z" } },
+          { ...entry, seen: JSON.stringify(seen) },
+        ],
+      });
+
       const h = yield* makeHarness({ connected: false, storage });
       yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
       expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBe("settled");

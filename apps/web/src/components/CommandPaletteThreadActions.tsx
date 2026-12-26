@@ -3,7 +3,6 @@ import {
   ArchiveIcon,
   CheckIcon,
   CircleCheckIcon,
-  ClockIcon,
   CopyIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -32,7 +31,6 @@ import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadAction
 const ICONS: Record<string, LucideIcon> = {
   archive: ArchiveIcon,
   "circle-check": CircleCheckIcon,
-  clock: ClockIcon,
   copy: CopyIcon,
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,

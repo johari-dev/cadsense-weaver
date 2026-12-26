@@ -75,7 +75,7 @@ test("Hover cards and context submenus stay open when the pointer moves diagonal
     );
     return null;
   }, rowSelector);
-  const copy = browser.locator('[data-context-menu="true"] button:has-text("Copy")');
+  const copy = browser.locator('[data-context-menu="true"] button:has-text("Copy other")');
   await copy.waitFor();
   const copyCentre = centre((await copy.boundingBox())!);
   await browser.mouse.move(copyCentre.x, copyCentre.y);

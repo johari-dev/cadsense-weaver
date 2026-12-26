@@ -1399,13 +1399,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               <span
                 className={cn(
                   // With no controls to swap in, the label stays put and hover cannot reflow the title.
-                  !hasStatusSlotControls
-                    ? undefined
-                    : cn(
-                        "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
-                        // The open menu takes the row's hover, so it holds the label where hover
-                        // put it.
-                      ),
+                  hasStatusSlotControls &&
+                    "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
                   "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                 )}
               >
@@ -1416,13 +1411,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
               {hasStatusSlotControls ? (
-                <span
-                  className={cn(
-                    // Mouse clicks leave Settle focused; focus-within would pin controls over
-                    // the status label after the pointer leaves. Use focus-visible instead.
-                    "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
-                  )}
-                >
+                // A mouse click leaves the button focused. Only keyboard focus keeps the controls visible.
+                <span className="pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100">
                   {hasUnsentDraft ? (
                     <SharedTooltipTrigger
                       render={

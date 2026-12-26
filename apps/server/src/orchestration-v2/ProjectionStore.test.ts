@@ -9236,14 +9236,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isDefined(wakeQuery);
       const wakePlan = (yield* sql.unsafe<{ readonly detail: string }>(
         `EXPLAIN QUERY PLAN ${wakeQuery}`,
-        [DateTime.formatIso(now), DateTime.formatIso(now)],
+        [DateTime.formatIso(now)],
       ))
         .map((row) => row.detail)
         .join("\n");
       assert.include(wakePlan, "orchestration_v2_projection_threads_limit_recovery_wake_idx");
       const wakeBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
         `EXPLAIN ${wakeQuery}`,
-        [DateTime.formatIso(now), DateTime.formatIso(now)],
+        [DateTime.formatIso(now)],
       );
       assert.isFalse(
         wakeBytecode.some(

@@ -18,6 +18,7 @@ import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
 import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
+import { resolveAutoSettlementAt } from "../ThreadSettlementService.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 
 import { layerReaderDatabase } from "../../persistence/testkit/SqliteRouting.ts";
@@ -247,6 +248,51 @@ it.effect("imports legacy rows with malformed timestamps and keeps the archive m
       ["Question"],
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "restores parked threads before the first inactivity sweep and preserves the result on replay",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const importer = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const maintenance = yield* ProjectionReplay.ProjectionReplay;
+      const now = DateTime.makeUnsafe("2026-02-01T00:00:00.000Z");
+      yield* TestClock.setTime(DateTime.toEpochMillis(now));
+      yield* seedLegacyThreads;
+      yield* importer.reconcileShells;
+      const id = ThreadId.make("thread:first");
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+      json_set(payload_json,
+        '$.snoozedUntil', '9999-12-31T23:59:59.000Z',
+        '$.limitRecovery', json('{"autoResume":true,"runId":"limited","resetAt":"2026-01-15T00:00:00.000Z"}'))
+      WHERE thread_id = ${id}`;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET payload_json =
+      json_set(payload_json,
+        '$.snoozedUntil', '2026-02-02T00:00:00.000Z',
+        '$.limitRecovery', json('{"autoResume":true,"runId":"limited","resetAt":"2026-02-02T00:00:00.000Z"}'))
+      WHERE thread_id = 'thread:later'`;
+      yield* importer.reconcileShells;
+      const [thread] = yield* projections.getSettlementCandidates(id);
+      assert.isDefined(thread);
+      const afterDays = (days: number) =>
+        resolveAutoSettlementAt({
+          thread,
+          autoSettleAfterDays: 7,
+          nowMs: DateTime.toEpochMillis(DateTime.add(now, { days })),
+        });
+      assert.isNull(afterDays(0));
+      assert.deepStrictEqual(afterDays(8), now);
+      assert.isFalse((yield* projections.getThread(id)).limitRecovery?.autoResume);
+      assert.isTrue(
+        (yield* projections.getThread(ThreadId.make("thread:later"))).limitRecovery?.autoResume,
+      );
+      yield* TestClock.adjust("1 day");
+      yield* importer.reconcileShells;
+      assert.isTrue((yield* maintenance.rebuild).valid);
+      assert.deepStrictEqual((yield* projections.getSettlementCandidates(id))[0], thread);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {

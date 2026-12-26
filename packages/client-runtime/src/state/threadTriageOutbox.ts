@@ -62,6 +62,18 @@ function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
   ]);
 }
 
+// Older clients included two timer timestamps. Ignore only those slots, preserving
+// every other conflict check, including ordering when the client recorded it.
+const decodeSeen = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
+function matchesSeen(thread: OrchestrationV2ThreadShell, seen: string) {
+  const snapshot = decodeSeen(seen);
+  if (Option.isNone(snapshot)) return false;
+  const fields = snapshot.value;
+  return (
+    JSON.stringify(fields.toSpliced(7, 2, null, null)) === seenState(thread, fields.length === 11)
+  );
+}
+
 const sameEntries = (a: PendingThreadTriages, b: PendingThreadTriages) =>
   a.length === b.length && a.every((entry, index) => entry.commandId === b[index]!.commandId);
 
@@ -185,8 +197,7 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           const thread = find(family?.value ?? current);
           if (
             thread !== undefined &&
-            // A change stored before order keys were compared has none, so it matches without them.
-            (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
+            matchesSeen(thread, entry.seen) &&
             ThreadShellUpdates.settle(thread, yield* DateTime.now, false) !== thread
           ) {
             const sent = yield* Effect.exit(input.send(entry));
