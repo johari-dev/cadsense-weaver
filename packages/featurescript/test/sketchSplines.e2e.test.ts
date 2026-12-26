@@ -196,7 +196,7 @@ describe("splines through points", () => {
     const said = why([bare, base]);
     expect(said).toMatch(/Onshape may draw nothing for the sketch spline wave/);
     expect(said).toMatch(/splinePointCount.*"4".*geometryIsPeriodic.*startHandleX.*endHandleX/);
-    // With what it asks for, at the places it names, it's the sketcher's.
+    // With what it asks for, at the places it names, it's drawn.
     const named = [...said!.matchAll(/\((-?[\d.e-]+), (-?[\d.e-]+)\) meters/g)].map(([, x, y]) => [
       Number(x),
       Number(y),
@@ -204,15 +204,56 @@ describe("splines through points", () => {
     expect(named).toHaveLength(2);
     const [[startHandleX, startHandleY], [endHandleX, endHandleY]] = named as [Point, Point];
     const handles = { startHandleX, startHandleY, endHandleX, endHandleY };
-    expect(area([wave(handles), base])).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+    const mended = segment(through(WAVE, [20, 50], [15, -45], handles), {
+      parameters: [amount("splinePointCount", "4"), flag("geometryIsPeriodic", false)],
+    });
+    expect(area([mended, base])).toEqual([expect.closeTo(WAVE_AREA, 5)]);
     // Each part on its own.
     const [flagged, counted] = sketched(4);
     const geometry = wave().geometry!;
     expect(why([segment(geometry, { parameters: [flagged!] }), base])).toMatch(/splinePointCount/);
     expect(why([segment(geometry, { parameters: [counted!] }), base])).toMatch(/IsPeriodic/);
     expect(why([wave({ endHandleX: 0, endHandleY: 0 }), base])).toMatch(/endHandleX/);
-    const five = [flagged!, amount("splinePointCount", "5")];
-    expect(why([segment(geometry, { parameters: five }), base])).toMatch(/splinePointCount/);
+    const saying = (...parameters: ParameterJson[]) =>
+      rebuilt([segment(geometry, { parameters }), base]).features[0]!.fault?.message ?? "";
+    const text = (parameterId: string, value: unknown) => ({
+      btType: "BTMParameterString-149",
+      parameterId,
+      value: value as never,
+    });
+    for (const count of [
+      amount("splinePointCount", "5"),
+      { ...amount("splinePointCount", "5"), value: 4 },
+      { ...amount("splinePointCount", "4"), value: 5 },
+      { ...amount("splinePointCount", "xyz"), value: 4 },
+      text("splinePointCount", "4"),
+    ])
+      expect(saying(flagged!, count)).toMatch(
+        /needs the parameter splinePointCount, once, saying 4/,
+      );
+    expect(saying(flagged!, counted!, amount("splinePointCount", "5"))).toMatch(/written twice/);
+    expect(saying(text("geometryIsPeriodic", false), counted!)).toMatch(/IsPeriodic, once/);
+    // As the sketcher writes a count: in the value, or in the expression with a value of 0.
+    for (const count of [
+      { ...amount("splinePointCount", ""), value: 4 },
+      { ...amount("splinePointCount", "4.0"), value: 0 },
+    ])
+      expect(saying(flagged!, count)).toBe("");
+    expect(why([wave({ startHandleX: "bad" }), base])).toMatch(/needs startHandleX/);
+  });
+
+  it("knows a handle at the sketch's origin from none", () => {
+    const by: Point = [-HANDLES.startHandleX * 1000, -HANDLES.startHandleY * 1000];
+    const moved = WAVE.map(([x, y]): Point => [x + by[0], y + by[1]]);
+    const ends = handlesOf(moved, [20, 50], [15, -45]);
+    const at = (handles: object) => [
+      segment(through(moved, [20, 50], [15, -45], handles), { parameters: sketched(4) }),
+      line("base", [...moved[3]!], [...moved[0]!]),
+    ];
+    const zero = { ...ends, startHandleX: 0, startHandleY: 0 };
+    expect(area(at(zero))).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+    const { startHandleX: _x, startHandleY: _y, ...none } = zero;
+    expect(why(at(none))).toMatch(/needs startHandleX and startHandleY/);
   });
 
   it("closes without a corner", () => {

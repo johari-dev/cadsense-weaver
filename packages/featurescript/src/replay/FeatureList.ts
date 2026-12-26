@@ -549,17 +549,30 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
     ].join("\n    ");
   // Onshape takes a spline with only its points and end directions, but draws nothing: recorded, as a
   // sketch with a warning. Its own sketcher always writes these, in 3,500 public splines.
-  const isCounted = countsIn("splinePointCount").includes(points.length);
+  const once = (name: string) => {
+    const [first = null, ...others] = parameters.filter(({ parameterId }) => parameterId === name);
+    return others.length ? unreplayable(`A sketch spline with ${name} written twice`) : first;
+  };
+  const [counting, flagging] = [once("splinePointCount"), once("geometryIsPeriodic")];
+  // An expression says it all, and the value beside it is 0 or the same.
+  const [stating, repeating = 0] = countsIn("splinePointCount");
+  const isCounted =
+    counting !== null &&
+    kindOf(counting) === "ParameterQuantity" &&
+    stating === points.length &&
+    [0, points.length].includes(repeating);
+  const isFlagged =
+    flagging !== null && kindOf(flagging) === "ParameterBoolean" && flagging.value === false;
   const undrawnWithout = (missing: readonly string[]) => {
     if (missing.length > 0)
       throw new UnreplayableError(
-        `Onshape may draw nothing for the sketch spline ${entity.entityId}, because it doesn't have all that Onshape's sketcher writes. Add ${missing.join(", and ")}.`,
+        `Onshape may draw nothing for the sketch spline ${entity.entityId}, because it isn't written the way Onshape's sketcher does it. It needs ${missing.join(", and ")}.`,
       );
   };
   const counted = isCounted
     ? []
     : [
-        `the parameter splinePointCount (BTMParameterQuantity-147, "expression" : "${points.length}")`,
+        `the parameter splinePointCount, once, saying ${points.length} (BTMParameterQuantity-147, "expression" : "${points.length}")`,
       ];
   if (closed) {
     undrawnWithout(counted);
@@ -588,22 +601,29 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
         `The sketch spline ${entity.entityId} doesn't say how it runs at its ${name}. Set ${name}DerivativeX and ${name}DerivativeY: its derivative there in meters, over a parameter from 0 to 1.`,
       );
     const handle: Point = [point[0] + x * share, point[1] + y * share];
-    const drawn = pair(`${name}Handle`);
-    if (Math.hypot(...drawn) === 0 && Math.hypot(...handle) > 1e-7)
+    const [x0, y0] = [geometry[`${name}HandleX`], geometry[`${name}HandleY`]];
+    const isGiven =
+      typeof x0 === "number" &&
+      typeof y0 === "number" &&
+      Number.isFinite(x0) &&
+      Number.isFinite(y0);
+    if (!isGiven || Math.hypot(x0 - handle[0], y0 - handle[1]) > 1e-7) {
+      // Onshape fills in zeros where there are none.
+      if (isGiven && (x0 !== 0 || y0 !== 0))
+        throw new UnreplayableError(
+          `The sketch spline ${entity.entityId} says two things about how it runs at its ${name}: its ${name}Handle isn't where its ${name}Derivative puts it, at (${handle.join(", ")}) meters. Make ${name}HandleX and ${name}HandleY that.`,
+        );
       unhandled.push(
         `${name}HandleX and ${name}HandleY in its geometry, (${handle.join(", ")}) meters`,
       );
-    if (Math.hypot(...drawn) > 0 && Math.hypot(drawn[0] - handle[0], drawn[1] - handle[1]) > 1e-7)
-      throw new UnreplayableError(
-        `The sketch spline ${entity.entityId} says two things about how it runs at its ${name}: its ${name}Handle isn't where its ${name}Derivative puts it, at (${handle.join(", ")}) meters. Leave out ${name}HandleX and ${name}HandleY, or make them that.`,
-      );
+    }
     return { derivative: `"${name}Derivative" : ${at(x, y)}, `, point, handle };
   });
   undrawnWithout([
     ...counted,
-    ...(says("geometryIsPeriodic") === false
+    ...(isFlagged
       ? []
-      : ["the parameter geometryIsPeriodic (BTMParameterBoolean-144, false)"]),
+      : ["the parameter geometryIsPeriodic, once, saying false (BTMParameterBoolean-144)"]),
     ...unhandled,
   ]);
   const isDrawn = (i: number) =>
