@@ -45,6 +45,7 @@ import {
   ask,
   launch,
   makeTemporaryFolder,
+  openAgentsPage,
   prepareHome,
   type RunningApp,
   startThread,
@@ -382,20 +383,50 @@ const isBorePicked = async (page: Page) => {
 };
 
 chapter("The ordinary way", async () => {
-  await step("Welcome offers the Onshape sign-in", (page) =>
-    page.getByRole("button", { name: "Sign in to Onshape" }).waitFor({ timeout: STARTUP_MS }),
+  /** With nothing focused. The machine's own clipboard is not touched. */
+  const pasteAnywhere = (text: string) =>
+    running.page.evaluate((pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      const event = { clipboardData, bubbles: true, cancelable: true };
+      document.body.dispatchEvent(new ClipboardEvent("paste", event));
+    }, text);
+  const startLink = () => running.page.getByRole("textbox", { name: "Onshape link" });
+  await step("The first screen asks for a link", () =>
+    startLink().waitFor({ timeout: STARTUP_MS }),
   );
   await step("The app waits while Onshape's page is open", async (page) => {
-    await page.getByRole("button", { name: "Sign in to Onshape" }).click();
+    // Not the robot, whose parts another chapter watches as they come for the first time.
+    await pasteAnywhere(Onshape.SHARED_LINK);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByText("Waiting for you to sign in").waitFor();
   });
-  await step("Signed in", async (page) => {
+  await step("Signed in, it goes on to a project with the part and a chat", async (page) => {
     onshape.sitDown("ada");
-    await page.getByText("Signed in as ada").waitFor();
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await page.getByRole("button", { name: /^New thread in Shared bracket/ }).waitFor();
+    await page.getByTestId("composer-editor").waitFor();
+    await button("Measure").waitFor();
+  });
+  await step("The first message makes it a thread of that project", async (page) => {
+    await sendMessage("Hello");
+    await until("the thread", () => page.evaluate(() => !location.hash.startsWith("#/draft/")));
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await page.getByTestId("sidebar-draft-row").waitFor({ state: "detached" });
+  });
+  await step("A link without access says so, and makes no project", async (page) => {
+    await page.keyboard.press("ControlOrMeta+K");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("> new project");
+    await palette.getByRole("option", { name: "New project" }).click();
+    await startLink().fill(Onshape.PRIVATE_LINK);
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "ada can't open this link" }).waitFor();
+    const folders = NodeFS.readdirSync(NodePath.join(home.data, "projects"));
+    return [check("Folders of projects", folders, ["shared-bracket"])];
   });
   await step("The right panel offers CAD", async (page) => {
     ({ id: projectId } = await addProject(page, "Bracket", home.project));
-    await page.getByRole("button", { name: "Start", exact: true }).click();
     await openThread("The ordinary way");
     await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("button", { name: /^CAD/ }).waitFor();
@@ -2711,8 +2742,10 @@ chapter("A bought part on the robot", async () => {
 /** What the first chapter leaves behind for the others. */
 const setUp = async () => {
   await running.page
-    .getByRole("button", { name: "Sign in to Onshape" })
+    .getByRole("textbox", { name: "Onshape link" })
     .waitFor({ timeout: STARTUP_MS });
+  await openAgentsPage(running.page);
+  await running.page.getByRole("button", { name: "Sign in to Onshape" }).waitFor();
   await signIn();
   await running.page.getByText("Signed in as ada").waitFor();
   ({ id: projectId } = await addProject(running.page, "Bracket", home.project));
