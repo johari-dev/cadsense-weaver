@@ -219,6 +219,8 @@ const make = Effect.gen(function* () {
     const { modelId } = yield* assemblies.readModel({ threadId });
     // During a sync the file is still of the robot before it, whose pieces were in other places.
     if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return [];
+    // It can have parts as they were, with another size by now, though their new shape may be here already.
+    if (status.robot.isUnconfirmed) return [];
     const { parts: drawn, meshes } = yield* readModelHeader(
       cadModelPath(path, stateDir, modelId),
     ).pipe(
