@@ -4659,6 +4659,7 @@
   "a28dff6e4d10f8e1": "Got it",
   "368eb73a01ecd1b4": "Sync",
   "f2ae40a0adc330c1": ["Synced ", ["time"], ". Sync"],
+  "b2e58d249f1f2596": ["Synced ", ["time"], ". Click to sync again"],
   "6fa2967345a7e558": ["Opening ", ["name"]],
   "2c8d0f5b208b8112": "It appears as a whole once every part is here.",
   "6c7a041009211754": "Loading parts",

@@ -275,12 +275,12 @@ it("A1 A2 A4 says at Sync and at Send who is signed in, and nothing about it sig
   await button("3 changes").click();
   const sync = page.getByRole("button", { name: /^Synced .*\. Sync$/ });
   await sync.hover();
-  await expect.poll(tooltip).toMatch(/^Synced .*\. Sync\nSigned in as Other user$/);
+  await expect.poll(tooltip).toMatch(/^Synced .*\. Click to sync again\nSigned in as Other user$/);
 
   await act(() => cad.set({ draft: draftOf([], 61) }));
   await expect.element(button("3 changes")).not.toBeInTheDocument();
   await sync.hover();
-  await expect.poll(tooltip).toMatch(/^Synced .*\. Sync\nSigned in as Other user$/);
+  await expect.poll(tooltip).toMatch(/^Synced .*\. Click to sync again\nSigned in as Other user$/);
   await act(() => cad.set({ session: { _tag: "signed-out" } }));
   await expect.poll(() => tooltip() ?? "").not.toContain("Signed in as");
 });

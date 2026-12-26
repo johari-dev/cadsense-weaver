@@ -765,7 +765,10 @@ function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions
   const time = synced.status === "relative" ? synced.label : null;
   const isBusy = actions.pending !== null;
   const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
-  const tooltip = useTooltipWithAccount(actions.threadRef, label);
+  const tooltip = useTooltipWithAccount(
+    actions.threadRef,
+    time === null ? label : gt`Synced ${{ time }}. Click to sync again`,
+  );
   return (
     <HeaderButton
       icon={RefreshCwIcon}

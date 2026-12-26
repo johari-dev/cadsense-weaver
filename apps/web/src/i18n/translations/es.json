@@ -4700,6 +4700,7 @@
   "a28dff6e4d10f8e1": "Entendido",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "b2e58d249f1f2596": ["Sincronizado ", ["time"], ". Haz clic para volver a sincronizar"],
   "6fa2967345a7e558": ["Abriendo ", ["name"]],
   "2c8d0f5b208b8112": "Aparece entero cuando están todas las piezas.",
   "6c7a041009211754": "Cargando piezas",

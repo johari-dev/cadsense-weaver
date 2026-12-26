@@ -4694,6 +4694,7 @@
   "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "b2e58d249f1f2596": ["Synkroniserad ", ["time"], ". Klicka för att synkronisera igen"],
   "6fa2967345a7e558": ["Öppnar ", ["name"]],
   "2c8d0f5b208b8112": "Visas som helhet när alla delar är här.",
   "6c7a041009211754": "Läser in delar",

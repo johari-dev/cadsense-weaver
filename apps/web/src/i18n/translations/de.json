@@ -4728,6 +4728,7 @@
   "a28dff6e4d10f8e1": "Verstanden",
   "368eb73a01ecd1b4": "Synchronisieren",
   "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
+  "b2e58d249f1f2596": ["Synchronisiert ", ["time"], ". Zum erneuten Synchronisieren klicken"],
   "6fa2967345a7e558": [["name"], " wird geöffnet"],
   "2c8d0f5b208b8112": "Erscheint als Ganzes, sobald jedes Teil da ist.",
   "6c7a041009211754": "Teile werden geladen",

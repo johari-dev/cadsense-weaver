@@ -4730,6 +4730,7 @@
   "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
+  "b2e58d249f1f2596": ["Synchronisé ", ["time"], ". Cliquez pour synchroniser à nouveau"],
   "6fa2967345a7e558": ["Ouverture de ", ["name"]],
   "2c8d0f5b208b8112": "Tout s'affiche d'un coup dès que chaque pièce est là.",
   "6c7a041009211754": "Chargement des pièces",
