@@ -55,6 +55,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly revision: string;
   /** Of `source`. */
   readonly facts: Facts;
+  /** It is there only while a button is held, so the view stays as it is. */
+  readonly isHeld?: boolean;
   /**
    * Everything that floats over the model. `viewer` is there while exactly this model is live.
    * `onScreen` is what can be seen, which is the model before this one while this one loads.
@@ -99,6 +101,8 @@ export interface CadEditSlotProps {
   readonly onEscape?: () => boolean;
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
+  /** A field has text that is not saved, until what this returns is called. */
+  readonly onTyping: () => () => void;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
   /** What this computer last made of the draft, whichever shape is on screen. */

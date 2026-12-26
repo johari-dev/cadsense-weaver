@@ -496,7 +496,8 @@ To confirm against Onshape:
 - A failed sketch solve throws `SKETCH_SOLVE_FAILED` and leaves no geometry; Onshape might keep the
   geometry with an error status. A free line given HORIZONTAL moves both ends halfway.
 - FIX on a line keeps its infinite line and lets its ends slide; FIX on an arc fixes its center and
-  radius. DISTANCE to a circle measures to the curve. Missing dimension values give
+  radius. DISTANCE to a circle measures to the side of it that its `halfSpace` names (LEFT the far one, RIGHT
+  the near one), as in public sketches, and to the near one where none is named. Missing dimension values give
   `SKETCH_DIMENSION_DIST_ERROR` (lengths) or `SKETCH_DIMENSION_FAILED` (angles); a NONE constraint
   gives `SKETCH_CONSTRAINT_UNKNOWN`; collinear `skArc` points give `SKETCH_ARC_FAILED`.
 - Sketch return values: `skPoint` gives `{ pointId }`, lines and arcs `{ startId, endId }`, circles

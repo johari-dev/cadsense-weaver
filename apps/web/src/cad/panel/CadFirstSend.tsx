@@ -11,11 +11,12 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { CadLinkField } from "./CadLinkField";
 import type { InUse } from "./followAgent";
+import { type OpenEdits, OpenEditNote } from "./openEdits";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { cadPanelSlots } from "./slots";
-import { useCadActions } from "./useCadActions";
+import { type SendWay, useCadActions } from "./useCadActions";
 
 /** The new parts on the open robot, which go with the part that is sent. */
 interface PlacesToSend {
@@ -43,6 +44,8 @@ export function CadFirstSend(props: {
   readonly onClose: () => void;
   /** Null when no robot is open. */
   readonly places: PlacesToSend | null;
+  /** Absent where nothing of the part can be edited. */
+  readonly openEdits?: OpenEdits;
   readonly className?: string;
 }) {
   const { threadRef, copy, places, syncing, showsMilestone, isHeld, isAsking, onAsk, onClose } =
@@ -61,6 +64,7 @@ export function CadFirstSend(props: {
   const [url, setUrl] = useState("");
   /** The connection was lost before the answer came. */
   const [isUnsure, setUnsure] = useState(false);
+  const [isSettling, setSettling] = useState(false);
   const errorId = useId();
   const linkHint = useId();
   const wasAsking = useRef(false);
@@ -74,6 +78,7 @@ export function CadFirstSend(props: {
     !showsMilestone &&
     !isHeld &&
     !isBusy &&
+    !isSettling &&
     !syncing &&
     copy.workingFilesProblem === null &&
     url.trim() !== "";
@@ -111,14 +116,20 @@ export function CadFirstSend(props: {
     );
   }
 
-  const send = async () => {
-    if (draft === null) return;
+  const send = async (way: SendWay) => {
+    if (draft === null || root.current === null) return;
     setUnsure(false);
+    setSettling(true);
+    const revision = props.openEdits
+      ? await props.openEdits.settle(draft.revision, root.current.ownerDocument)
+      : draft.revision;
+    setSettling(false);
+    if (revision === null) return;
     const hasPlaces = places !== null && places.count > 0;
     const placing = hasPlaces ? await places.asSeen() : null;
     if (hasPlaces && placing === null) return;
     // The place can be saved and the sending refused. Then the form stays, and says why.
-    const result = await actions.sendTo(url.trim(), draft.revision, placing ?? undefined);
+    const result = await actions.sendTo(way, url.trim(), revision, placing ?? undefined);
     if (result._tag === "Success") onClose();
     else setUnsure(isAtomCommandOutcomeUnknown(result));
   };
@@ -138,18 +149,19 @@ export function CadFirstSend(props: {
           {places === null ? (
             <T>
               Make a new document in Onshape. Copy the link of the empty Part Studio in it and paste
-              it here. Your main workspace does not change until you merge.
+              it here. If Onshape finds nothing wrong, the part goes into its main workspace.
             </T>
           ) : places.count === 0 ? (
             <T>
               To use the part on the robot, add an empty Part Studio to the robot's document in
-              Onshape and paste its link here. Your main workspace does not change until you merge.
+              Onshape and paste its link here. If Onshape finds nothing wrong, the part goes into
+              its main workspace.
             </T>
           ) : (
             <T>
               Add an empty Part Studio to the robot's document in Onshape and paste its link here.
-              Your part and the new parts on the robot go together. Your main workspace does not
-              change until you merge.
+              Your part and the new parts on the robot go together. If Onshape finds nothing wrong,
+              they go into its main workspace.
             </T>
           )}
         </p>
@@ -166,7 +178,7 @@ export function CadFirstSend(props: {
           className="flex gap-1.5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (canSend) void send();
+            if (canSend) void send("merge");
           }}
         >
           <CadLinkField
@@ -177,7 +189,12 @@ export function CadFirstSend(props: {
             label={gt`Onshape Part Studio link`}
             placeholder={gt`Paste an Onshape Part Studio link`}
           />
-          <CadSendButton type="submit" disabled={!canSend} onPointerDown={places?.onPress} />
+          <CadSendButton
+            type="submit"
+            disabled={!canSend}
+            onPointerDown={places?.onPress}
+            onCheckFirst={() => void send("check")}
+          />
         </form>
       )}
       {showsMilestone ? (
@@ -186,6 +203,7 @@ export function CadFirstSend(props: {
           <T>The model shows a milestone. Choose Now to send your draft.</T>
         </p>
       ) : null}
+      {props.openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
       {failed === null ? null : (
         <p id={errorId} role="alert" className="text-destructive-foreground">
           {cadFailureText(failed.error, messages)}

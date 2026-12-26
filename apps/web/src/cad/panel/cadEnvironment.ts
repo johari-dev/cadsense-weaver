@@ -183,6 +183,10 @@ export const cadEnvironment = {
     label: "environment-command:cad:check-merge",
     tag: CAD_WS_METHODS.checkMerge,
   }),
+  stopSend: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:stop-send",
+    tag: CAD_WS_METHODS.stopSend,
+  }),
   discard: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:discard",
     tag: CAD_WS_METHODS.discard,

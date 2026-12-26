@@ -2508,6 +2508,7 @@
   "cd5ecc149906cb2e": "Bereit zum Zusammenführen",
   "f76849bae0544ee1": "Wird in deinen Hauptarbeitsbereich zusammengeführt",
   "dfad555b47820975": "Zusammengeführt, noch nicht geprüft",
+  "4fb84bbc758546a4": "In Onshapes Hauptarbeitsbereich",
   "d60b6b409d88cae5": "Zusammengeführt",
   "51a09c6115f261a1": ["Zusammengeführt, aber ", ["name"], " ist dabei kaputtgegangen"],
   "e008b7edc93ed7e8": "Zusammengeführt, aber einige Features sind dabei kaputtgegangen",
@@ -2542,6 +2543,25 @@
   "77e61803c4ce2d69": "Änderungen, die in Onshape am temporären Branch gemacht wurden, werden mit ihm gelöscht.",
   "24894c6827082fb9": "Branch löschen",
   "2fbd421139ce3c29": "Zurück",
+  "e9b9d7bf4a30c577": "Jemand hat dieses Dokument seit deiner letzten Synchronisierung geändert, und niemand konnte die Form vergleichen. Prüfe, ob sie stimmt, und sende sie dann.",
+  "990c232559db2f25": [
+    "Jemand hat ",
+    ["names"],
+    " in diesem Part Studio seit deiner letzten Synchronisierung geändert. Prüfe, ob beides zusammen stimmt, und sende es dann."
+  ],
+  "998b12ef8f4ac4e3": "Das wartet auf dich, weil jemand seit deiner letzten Synchronisierung in diesem Dokument war und dasselbe Teil benannt haben kann.",
+  "93cd8756106eee02": "Das wartet auf dich, weil eine Baugruppe ein Teil verlieren kann.",
+  "a110c19ecbe9f596": "Dies wartet auf dich, weil niemand vergleichen konnte, wo das neue Loch gelandet ist.",
+  "9eb2967f4680b7f4": "Das wartet auf dich, weil ein Feature ein Problem hat.",
+  "ec96c7aa19db0e94": "Das wartet auf dich, weil sich am Roboter noch etwas anderes geändert hat.",
+  "88b830a73c704a40": "Das wartet auf dich, weil ein neues Teil in Onshape anders aussehen kann.",
+  "f184884dca4a9698": "Das wartet auf dich, weil ein Name oder eine Farbe kein Teil gefunden hat.",
+  "8a73d062c30c28bd": "Das wartet auf dich, weil es auch andere Tabs ändert, die Weaver nicht zeigt.",
+  "5741fa0c068c10ab": "Das wartet auf dich, weil jemand anderes auf dem temporären Branch gearbeitet haben kann.",
+  "90ace12df0126b96": "Das wartet auf dich, weil niemand weiß, was aus einer früheren Zusammenführung geworden ist.",
+  "a44f8200ea6f8dfd": "Das wartet auf dich, weil andere das Dokument ständig ändern, während Weaver prüft.",
+  "7c19e71f8069f8b2": "Das wartet auf dich, weil die neuen Teile nach deinem Klick bewegt wurden.",
+  "c2df9503b9c24435": "Das wartet auf dich, weil Weaver es nicht allein abschließen konnte.",
   "165278edef959fdd": "Onshape hat eine andere Form gebaut als die Vorschau.",
   "48d8e14612b787f8": "Sieh dir die Unterschiede mit cad_check an, finde die Ursache und korrigiere den Entwurf.",
   "7f592dbf86d985e5": [
@@ -2587,6 +2607,7 @@
   ],
   "e1609479ef833e4e": "Konflikte",
   "8da2cb2319c96a81": "Verwerfen",
+  "5321b48ece7d7074": ["Das ist für ", ["name"], ", nicht für den geöffneten Roboter."],
   "c763aefecc91d3ab": [
     "In Onshapes Neuaufbau gibt es kein Teil für diesen Namen oder diese Farbe, oder Weaver konnte nicht erkennen, welches es ist: ",
     ["names"],
@@ -2621,6 +2642,7 @@
       }
     ]
   ],
+  "3058fe0a55a8d1c4": "Senden und zusammenführen",
   "5bb2d5d1f7629d44": [
     "Nach dem Zusammenführen sind diese Features im Hauptarbeitsbereich von Onshape kaputtgegangen: ",
     ["names"],
@@ -2693,6 +2715,8 @@
   "a3aa4296b9b06940": "Onshape hat sich seit deiner letzten Synchronisierung geändert, und deine Änderungen wurden auf eine neuere Version angewendet.",
   "7bfd4f28bf44e3bc": "Onshape hat sich seit deiner letzten Synchronisierung geändert, daher wurden deine Änderungen auf eine neuere Version angewendet. Sieh es dir vor dem Zusammenführen an.",
   "a9505767ae7b5201": "Der Entwurf wurde nach dieser Prüfung geändert. Beim Zusammenführen fehlen diese neueren Änderungen, und deine nächste Synchronisierung verwirft sie. Um sie zu behalten, verwirf und sende erneut.",
+  "9f063fde7a099177": "Teil zeigen",
+  "d8ff1e402733d544": "Das neu aufgebaute Modell ist nicht hier. Sieh dir deshalb den temporären Branch in Onshape an.",
   "4980b06457cbc3b8": "Prüfen, was passiert ist",
   "5c2718d4f7ef8bb4": "Authentifizierung fehlgeschlagen.",
   "4ece402ab42212cd": [["seconds"], " s"],
@@ -2942,6 +2966,19 @@
   "3e6dabf84db3ba18": "Antworten senden",
   "2e34de0062311a6e": "Antwort senden",
   "3f3fb47cac945d51": "Wird gestoppt",
+  "9054f861ada4acbf": ["Senden, ", ["sent"], " von ", ["total"]],
+  "09a06c1aad2f09ef": "Wird an Onshape gesendet",
+  "2a10d75ff2e63d92": "An Onshape senden und zusammenführen",
+  "adbcb90b1ff997c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Feature hat dasselbe Problem wie vorher."],
+        "other": [["count"], " Features haben dieselben Probleme wie vorher."]
+      }
+    ]
+  ],
   "e7bc4bcbd3a22324": "Generierung stoppen",
   "5274e0fdc6fa45c5": "Wird gestoppt…",
   "54ecd49e45235577": "Unterbrechen",
@@ -4211,6 +4248,9 @@
   "6be0ba08a9c11595": "Alle Änderungen sind auf dem temporären Branch, und ein neuer Versuch macht dort weiter.",
   "b17654c8ef0d2da0": "Sie können von hier aus nicht zusammengeführt werden.",
   "319f3e14499b8c5b": "Der temporäre Branch in Onshape behält sie, bis du ihn verwirfst.",
+  "0be6b2546df12f66": "Stopp",
+  "2006b2e85991d03b": "In Onshape öffnen",
+  "82a976a5a4560d1e": "Onshape hat alles ohne neue Fehler neu aufgebaut. Niemand konnte seine Form mit der hier vergleichen, sieh sie dir also einmal an.",
   "ebdad1f4c4b54fc9": "Du kannst diese Änderungen verwerfen, sobald das abgeschlossen ist.",
   "9f22ff07f313d901": "Dieselben Dinge haben sich seit deiner letzten Synchronisierung in Onshape geändert.",
   "f6ec3e9a3cf1a591": "Geh zurück zu deinem Entwurf, nimm diese Änderungen heraus und sende ihn dann erneut.",
@@ -4262,9 +4302,9 @@
   "3e1ecb1efc3eab30": "Wohin in Onshape soll es?",
   "47b0de79ca805980": "Dieses Teil ist nur auf diesem Computer.",
   "26911b31e7e63bce": "Wohin in Onshape soll es?",
-  "1d541a773de75fa1": "Erstelle in Onshape ein neues Dokument. Kopiere den Link des leeren Part Studios darin und füge ihn hier ein. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
-  "c0ff62decee7c5a2": "Um das Teil am Roboter zu verwenden, füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
-  "2b549e34842c0f6f": "Füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Dein Teil und die neuen Teile am Roboter werden zusammen gesendet. Dein Hauptarbeitsbereich ändert sich erst, wenn du zusammenführst.",
+  "c27edf9262fcbdc1": "Erstelle in Onshape ein neues Dokument. Kopiere den Link des leeren Part Studios darin und füge ihn hier ein. Wenn Onshape nichts zu beanstanden hat, kommt das Teil in den Hauptarbeitsbereich.",
+  "d96c8ffbea545f8b": "Um das Teil am Roboter zu verwenden, füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Wenn Onshape nichts zu beanstanden hat, kommt das Teil in den Hauptarbeitsbereich.",
+  "d7e44a5bc14ffe7c": "Füge dem Dokument des Roboters in Onshape ein leeres Part Studio hinzu und füge dessen Link hier ein. Dein Teil und die neuen Teile am Roboter werden zusammen gesendet. Wenn Onshape nichts zu beanstanden hat, kommen sie in den Hauptarbeitsbereich.",
   "ef346793fac22db1": "Vor dem Zurückgehen",
   "11c5d341050badf9": "Name des Meilensteins",
   "3accdf33d2f98e59": "Meilenstein benennen",
@@ -4290,6 +4330,7 @@
   "2028f15e75068ed8": "Senden nicht möglich.",
   "1649c97966fd5933": "Synchronisieren fehlgeschlagen.",
   "ce0f9fc4dc271bdf": "Zusammenführen fehlgeschlagen.",
+  "df81d501e6bbaeb4": "Stoppen nicht möglich.",
   "a5ead274d8d5e7cd": "Das Zusammenführen konnte nicht geprüft werden.",
   "1b943196d2ee29f8": "Der temporäre Branch konnte nicht gelöscht werden.",
   "d78d65583d67ebf9": "Dieser Link öffnet weder ein Onshape Part Studio noch eine Baugruppe.",
@@ -4308,6 +4349,16 @@
   "eac3fdbd54f6745c": "Weaver liest es aus Onshape.",
   "1123f9a860b453e3": "Füge den Link eines Part Studios oder einer Baugruppe ein. Änderungen an einem Teil bleiben hier, bis du sie sendest.",
   "4c889dc7c72a6eb9": "Onshape-Link",
+  "50db873df071e7a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sendet auch ", ["count"], " neues Teil am Roboter."],
+        "other": ["Sendet auch ", ["count"], " neue Teile am Roboter."]
+      }
+    ]
+  ],
   "cda3af470671b6cc": [
     [
       "count",
@@ -4362,13 +4413,13 @@
   "460f7efebeba46e8": "Einige Änderungen an den Arbeitsdateien konnten nicht gelesen werden und sind daher nicht im Entwurf. Korrigiere sie vor dem Senden.",
   "f528505b2ec9ed59": "Du bist bei Onshape abgemeldet.",
   "653405e4ed498d9f": "Senden",
+  "b3b14823e76c27c2": "Erst auf einem Branch prüfen",
   "8c1629ae36ada2af": "Das Modell zeigt einen Meilenstein. Wähle „Jetzt“, um deinen Entwurf zu senden.",
   "6257e1619f2da931": "Die Verbindung ist abgebrochen, deshalb weiß Weaver noch nicht, ob das gesendet wurde. Wenn das Senden hier nicht erscheint, sende es noch einmal.",
   "10d206989e48a115": "Dieses Teil ist älter als der Roboter. Synchronisiere, um es zu aktualisieren.",
   "85ba4f77abf56770": "Dieses Teil ist älter als der Roboter. Schließe diese Sendung ab und synchronisiere dann.",
   "a4e9d446f2be169e": "Klicke auf eine oder zwei Flächen oder Kanten. Kurven sind Näherungswerte.",
   "5e4bd493da5d7ffe": "Das Modell zeigt deine Änderungen noch nicht.",
-  "d758ecc183cbac82": "Das sendet nur das Teil. Um auch die neuen Teile auf dem Roboter zu senden, sende aus der Roboteransicht.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Modell wird geladen",
   "59943ef3d2b22064": "Modell wird geladen. Das ist deine letzte Ansicht davon.",
@@ -4443,11 +4494,11 @@
   "1f40c29145ca5402": "Wird geöffnet",
   "5e40b66f7fcd5a6d": "Teil öffnen",
   "0856e7e2cfcf77fc": ["Zu ", ["name"], " gehen"],
+  "efc2a6d700f1e004": [["name"], " synchronisieren"],
   "b44688e6a17c9737": "Öffne es aus dem Arbeitsbereich des Roboters und platziere es noch einmal, um es auf dem Roboter zu behalten.",
   "d1935a6dc01cf516": "Füge seinen Link bei „Gekauftes Teil hinzufügen“ ein, um es auf dem Roboter zu behalten.",
-  "f5249b8515931c8c": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
-  "87b633905aebaa42": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
-  "d51bd7d003017ff4": "Schließe zuerst das letzte Senden ab und sende dann diese.",
+  "546fd5e2ecb98932": "Das kann nach dem Senden oben folgen.",
+  "31657036f3235480": "Schließe zuerst das letzte Senden ab und sende dann dies.",
   "3f316aebdcbb27c2": [
     [
       "count",
@@ -4489,6 +4540,7 @@
   "b819d267c8cdffcc": "Schnitt schließen",
   "925dceca29b713ad": "Teile sehen bis zur nächsten Änderung aus Onshape hohl aus.",
   "aabd3c397265cc8b": "An Onshape senden",
+  "86729bc15c0095cc": "Weitere Arten zu senden",
   "869ab53d4a74c824": "Wähle zuerst ein leeres Part Studio aus.",
   "03ac87dc8fd83f1c": [
     "Onshape hat bei ",
@@ -4804,6 +4856,7 @@
   "14177e7eaeee7838": "Weaver konnte die Datei nicht lesen.",
   "9cc69ca98d524133": "Die Grafikkarte hat dafür nicht genug freien Speicher.",
   "343cf84cd607cfe5": "Die 3D-Grafik ist mehr als einmal ausgefallen.",
+  "5dba33a8ad82f740": "Eine Größe oder ein Name wurde nicht rechtzeitig gespeichert, daher wurde nichts gesendet. Schließe die Eingabe ab und sende dann.",
   "bc0912a081524a59": "Melde dich bei Onshape an, um ihn zu öffnen",
   "4f612bf1873cfdc6": "Neuer Versuch…",
   "fe07417ad744e88c": "Agentenzugriff",
@@ -8045,6 +8098,7 @@
   "e5f25997aa2f70c4": "Was du oder ein Agent darin geändert und nicht zusammengeführt habt, geht verloren, samt Verlauf. Um es zu behalten, brich ab und sende es zuerst neben dem Teil.",
   "ad606abaa225a0f1": "Seine Schritte zum Rückgängigmachen und Wiederholen gehen verloren.",
   "1d1423f4354e1006": "Schließen und senden",
+  "c210878da8127b31": "Wenn Onshape nichts zu beanstanden hat, kommen die neuen Teile in deinen Hauptarbeitsbereich.",
   "2732556a7815630e": "Änderungen verwerfen und senden",
   "77f25281e8e28c98": "Der Roboter ist älter als das geöffnete Teil. Synchronisiere, um ihn zu aktualisieren.",
   "a4245f5eb5270bca": "Ein Schnitt durch das Teil",

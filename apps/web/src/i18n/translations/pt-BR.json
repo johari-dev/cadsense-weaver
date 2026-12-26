@@ -2513,6 +2513,7 @@
   "cd5ecc149906cb2e": "Pronto para mesclar",
   "f76849bae0544ee1": "Mesclando no seu espaço de trabalho principal",
   "dfad555b47820975": "Mesclado, ainda não verificado",
+  "4fb84bbc758546a4": "No espaço principal do Onshape",
   "d60b6b409d88cae5": "Mesclado",
   "51a09c6115f261a1": ["Mesclado, mas ", ["name"], " quebrou"],
   "e008b7edc93ed7e8": "Mesclado, mas alguns recursos quebraram",
@@ -2547,6 +2548,25 @@
   "77e61803c4ce2d69": "As edições feitas na ramificação temporária no Onshape são excluídas junto com ela.",
   "24894c6827082fb9": "Excluir ramificação",
   "2fbd421139ce3c29": "Voltar",
+  "e9b9d7bf4a30c577": "Alguém alterou este documento desde sua última sincronização e ninguém pôde comparar a forma. Veja se está certa e depois envie.",
+  "990c232559db2f25": [
+    "Alguém alterou ",
+    ["names"],
+    " neste Part Studio desde sua última sincronização. Veja se as duas coisas juntas estão certas e depois envie."
+  ],
+  "998b12ef8f4ac4e3": "Isto espera por você porque alguém esteve neste documento desde sua última sincronização e pode ter nomeado a mesma peça.",
+  "93cd8756106eee02": "Isto espera por você porque uma montagem pode perder uma peça.",
+  "a110c19ecbe9f596": "Isto espera por você porque ninguém pôde comparar onde o novo furo ficou.",
+  "9eb2967f4680b7f4": "Isto espera por você porque um recurso tem um problema.",
+  "ec96c7aa19db0e94": "Isto espera por você porque algo mais mudou no robô.",
+  "88b830a73c704a40": "Isto espera por você porque uma peça nova pode ficar diferente no Onshape.",
+  "f184884dca4a9698": "Isto espera por você porque um nome ou uma cor não encontrou nenhuma peça.",
+  "8a73d062c30c28bd": "Isto espera por você porque também altera outras abas, que o Weaver não mostra.",
+  "5741fa0c068c10ab": "Isto espera por você porque outra pessoa pode ter trabalhado no branch temporário.",
+  "90ace12df0126b96": "Isto espera por você porque ninguém sabe o que aconteceu com uma mesclagem anterior.",
+  "a44f8200ea6f8dfd": "Isto espera por você porque outras pessoas continuam alterando o documento enquanto o Weaver verifica.",
+  "7c19e71f8069f8b2": "Isto espera por você porque as peças novas foram movidas depois do seu clique.",
+  "c2df9503b9c24435": "Isto espera por você porque o Weaver não conseguiu terminar sozinho.",
   "165278edef959fdd": "O Onshape construiu uma forma diferente da prévia.",
   "48d8e14612b787f8": "Veja as diferenças com cad_check, descubra o motivo e corrija o rascunho.",
   "7f592dbf86d985e5": [
@@ -2592,6 +2612,7 @@
   ],
   "e1609479ef833e4e": "Conflitos",
   "8da2cb2319c96a81": "Descartar",
+  "5321b48ece7d7074": ["Isto é para ", ["name"], ", não para o robô que você abriu."],
   "c763aefecc91d3ab": [
     "Na reconstrução do Onshape não há peça para este nome ou cor, ou o Weaver não conseguiu saber qual é: ",
     ["names"],
@@ -2626,6 +2647,7 @@
       }
     ]
   ],
+  "3058fe0a55a8d1c4": "Enviar e mesclar",
   "5bb2d5d1f7629d44": [
     "Após a mesclagem, estes recursos quebraram no espaço de trabalho principal do Onshape: ",
     ["names"],
@@ -2698,6 +2720,8 @@
   "a3aa4296b9b06940": "O Onshape mudou desde a sua última sincronização, e suas alterações foram aplicadas a uma versão mais recente.",
   "7bfd4f28bf44e3bc": "O Onshape mudou desde a sua última sincronização, então suas alterações foram aplicadas a uma versão mais recente. Confira antes de mesclar.",
   "a9505767ae7b5201": "O rascunho mudou depois desta verificação. A mesclagem não inclui essas alterações mais recentes, e sua próxima sincronização as descarta. Para mantê-las, descarte e envie de novo.",
+  "9f063fde7a099177": "Mostrar a peça",
+  "d8ff1e402733d544": "O modelo reconstruído não está aqui, então veja o branch temporário no Onshape.",
   "4980b06457cbc3b8": "Verificar o que aconteceu",
   "5c2718d4f7ef8bb4": "Falha na autenticação.",
   "4ece402ab42212cd": [["seconds"], "s"],
@@ -2947,6 +2971,19 @@
   "3e6dabf84db3ba18": "Enviar respostas",
   "2e34de0062311a6e": "Enviar resposta",
   "3f3fb47cac945d51": "Parando",
+  "9054f861ada4acbf": ["Enviando, ", ["sent"], " de ", ["total"]],
+  "09a06c1aad2f09ef": "Enviando ao Onshape",
+  "2a10d75ff2e63d92": "Enviar ao Onshape e mesclar",
+  "adbcb90b1ff997c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " recurso tem o mesmo problema de antes."],
+        "other": [["count"], " recursos têm os mesmos problemas de antes."]
+      }
+    ]
+  ],
   "e7bc4bcbd3a22324": "Parar a geração",
   "5274e0fdc6fa45c5": "Parando…",
   "54ecd49e45235577": "Interromper",
@@ -4203,6 +4240,9 @@
   "6be0ba08a9c11595": "Todas as alterações estão na ramificação temporária, e tentar novamente continua a partir daí.",
   "b17654c8ef0d2da0": "Elas não podem ser mescladas daqui.",
   "319f3e14499b8c5b": "A ramificação temporária no Onshape as mantém até você descartá-la.",
+  "0be6b2546df12f66": "Parar",
+  "2006b2e85991d03b": "Abrir no Onshape",
+  "82a976a5a4560d1e": "O Onshape reconstruiu tudo sem novos erros. Ninguém pôde comparar a forma dele com a daqui, então dê uma olhada.",
   "ebdad1f4c4b54fc9": "Você poderá descartar estas alterações quando isto terminar.",
   "9f22ff07f313d901": "As mesmas coisas mudaram no Onshape desde a sua última sincronização.",
   "f6ec3e9a3cf1a591": "Volte ao seu rascunho, retire essas alterações e envie de novo.",
@@ -4254,9 +4294,9 @@
   "3e1ecb1efc3eab30": "Para onde deve ir no Onshape?",
   "47b0de79ca805980": "Esta peça está apenas neste computador.",
   "26911b31e7e63bce": "Para onde deve ir no Onshape?",
-  "1d541a773de75fa1": "Crie um novo documento no Onshape. Copie o link do Part Studio vazio dentro dele e cole aqui. Seu espaço de trabalho principal não muda até você mesclar.",
-  "c0ff62decee7c5a2": "Para usar a peça no robô, adicione um Part Studio vazio ao documento do robô no Onshape e cole o link dele aqui. Seu espaço de trabalho principal não muda até você mesclar.",
-  "2b549e34842c0f6f": "Adicione um Part Studio vazio ao documento do robô no Onshape e cole o link dele aqui. Sua peça e as peças novas no robô são enviadas juntas. Seu espaço de trabalho principal não muda até você mesclar.",
+  "c27edf9262fcbdc1": "Crie um novo documento no Onshape. Copie o link do Part Studio vazio dentro dele e cole aqui. Se o Onshape não encontrar nada errado, a peça vai para o espaço de trabalho principal dele.",
+  "d96c8ffbea545f8b": "Para usar a peça no robô, adicione um Part Studio vazio ao documento do robô no Onshape e cole o link dele aqui. Se o Onshape não encontrar nada errado, a peça vai para o espaço de trabalho principal dele.",
+  "d7e44a5bc14ffe7c": "Adicione um Part Studio vazio ao documento do robô no Onshape e cole o link dele aqui. Sua peça e as peças novas no robô são enviadas juntas. Se o Onshape não encontrar nada errado, elas vão para o espaço de trabalho principal dele.",
   "ef346793fac22db1": "Antes de voltar",
   "11c5d341050badf9": "Nome do marco",
   "3accdf33d2f98e59": "Dê um nome a este marco",
@@ -4282,6 +4322,7 @@
   "2028f15e75068ed8": "Não foi possível enviar.",
   "1649c97966fd5933": "Não foi possível sincronizar.",
   "ce0f9fc4dc271bdf": "Não foi possível mesclar.",
+  "df81d501e6bbaeb4": "Não foi possível parar.",
   "a5ead274d8d5e7cd": "Não foi possível verificar a mesclagem.",
   "1b943196d2ee29f8": "Não foi possível excluir a ramificação temporária.",
   "d78d65583d67ebf9": "Este link não abre um Part Studio nem uma montagem do Onshape.",
@@ -4300,6 +4341,16 @@
   "eac3fdbd54f6745c": "O Weaver está lendo do Onshape.",
   "1123f9a860b453e3": "Cole o link de um Part Studio ou de uma montagem. As alterações em uma peça ficam aqui até você enviá-las.",
   "4c889dc7c72a6eb9": "Link do Onshape",
+  "50db873df071e7a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Também envia ", ["count"], " peça nova do robô."],
+        "other": ["Também envia ", ["count"], " peças novas do robô."]
+      }
+    ]
+  ],
   "cda3af470671b6cc": [
     [
       "count",
@@ -4350,13 +4401,13 @@
   "460f7efebeba46e8": "Algumas edições nos arquivos de trabalho não puderam ser lidas, então não estão no rascunho. Corrija-as antes de enviar.",
   "f528505b2ec9ed59": "Você saiu do Onshape.",
   "653405e4ed498d9f": "Enviar",
+  "b3b14823e76c27c2": "Verificar primeiro em um branch",
   "8c1629ae36ada2af": "O modelo mostra um marco. Escolha Agora para enviar seu rascunho.",
   "6257e1619f2da931": "A conexão caiu, então o Weaver ainda não sabe se isto foi enviado. Se o envio não aparecer aqui, envie de novo.",
   "10d206989e48a115": "Esta peça é mais antiga que o robô. Sincronize para atualizá-la.",
   "85ba4f77abf56770": "Esta peça é mais antiga que o robô. Conclua este envio e depois sincronize.",
   "a4e9d446f2be169e": "Clique em uma ou duas faces ou arestas. Curvas são aproximadas.",
   "5e4bd493da5d7ffe": "O modelo ainda não mostra suas alterações.",
-  "d758ecc183cbac82": "Isso envia apenas a peça. Para incluir as novas peças do robô, envie pela vista do robô.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Carregando o modelo",
   "59943ef3d2b22064": "Carregando o modelo. Esta é a sua última visualização dele.",
@@ -4431,11 +4482,11 @@
   "1f40c29145ca5402": "Abrindo",
   "5e40b66f7fcd5a6d": "Abrir peça",
   "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
+  "efc2a6d700f1e004": ["Sincronizar ", ["name"]],
   "b44688e6a17c9737": "Para mantê-la no robô, abra-a no espaço de trabalho do robô e posicione-a de novo.",
   "d1935a6dc01cf516": "Para mantê-la no robô, cole o link dela em “Adicionar peça comprada”.",
-  "f5249b8515931c8c": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
-  "87b633905aebaa42": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
-  "d51bd7d003017ff4": "Conclua primeiro o último envio e depois envie estas.",
+  "546fd5e2ecb98932": "Isto pode ir depois do envio acima.",
+  "31657036f3235480": "Conclua primeiro o último envio e depois envie isto.",
   "3f316aebdcbb27c2": [
     [
       "count",
@@ -4477,6 +4528,7 @@
   "b819d267c8cdffcc": "Fechar seção",
   "925dceca29b713ad": "As peças parecem ocas até a próxima alteração vinda do Onshape.",
   "aabd3c397265cc8b": "Enviar ao Onshape",
+  "86729bc15c0095cc": "Mais formas de enviar",
   "869ab53d4a74c824": "Escolha primeiro um Part Studio vazio.",
   "03ac87dc8fd83f1c": [
     "O Onshape tem menos material perto de ",
@@ -4783,6 +4835,7 @@
   "14177e7eaeee7838": "O Weaver não conseguiu ler o arquivo dele.",
   "9cc69ca98d524133": "A placa de vídeo não tem memória livre suficiente para ele.",
   "343cf84cd607cfe5": "Os gráficos 3D pararam mais de uma vez.",
+  "5dba33a8ad82f740": "Uma medida ou um nome não foi salvo a tempo, então nada foi enviado. Termine e depois envie.",
   "bc0912a081524a59": "Entre no Onshape para abri-lo",
   "4f612bf1873cfdc6": "Tentando novamente…",
   "fe07417ad744e88c": "Acesso dos agentes",
@@ -8029,6 +8082,7 @@
   "e5f25997aa2f70c4": "O que você ou um agente mudou nele e não mesclou será perdido, junto com o histórico. Para manter, cancele e envie primeiro ao lado da peça.",
   "ad606abaa225a0f1": "Os passos de desfazer e refazer dela se perdem.",
   "1d1423f4354e1006": "Fechar e enviar",
+  "c210878da8127b31": "Se o Onshape não encontrar nada errado, as peças novas vão para o seu espaço de trabalho principal.",
   "2732556a7815630e": "Descartar mudanças e enviar",
   "77f25281e8e28c98": "O robô é mais antigo que a peça aberta. Sincronize para atualizá-lo.",
   "a4245f5eb5270bca": "Um corte através da peça",

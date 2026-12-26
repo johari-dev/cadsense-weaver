@@ -96,6 +96,12 @@ export function shownBatch(
   }
 }
 
+/** The last send is in main and has nothing more to say, so the next one can go, also while its card is there. */
+export const isOver = (batch: CadBatch | null, draft: CadDraft | null) =>
+  batch?.state._tag === "merged" &&
+  !isMixedMerge(batch) &&
+  shownBatch(batch, draft, dismissalOf(batch)) === null;
+
 /** Edits made now would be left out of what Onshape has, and the next sync would drop them. */
 export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
   switch (batch.state._tag) {

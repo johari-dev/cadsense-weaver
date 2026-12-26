@@ -210,6 +210,7 @@ const connect = Effect.fn("connect")(function* (
           apply: () => Effect.die("An agent never sends anything."),
           merge: () => Effect.die("An agent never merges."),
           checkMerge: () => Effect.die("unused"),
+          stopSend: () => Effect.die("unused"),
           discard: () => Effect.die("unused"),
         }),
       ),
