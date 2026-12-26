@@ -259,10 +259,16 @@ it("shows the model once the server is back when the panel opened without it", a
   expect(seen()).toBe("green");
 });
 
-/** The colors a person sees across the CAD panel, above the rail and the model's shadow, and its own background. */
+/** The colors a person sees across the CAD panel, above the model's shadow, and its own background. */
 async function acrossPanel() {
   const panel = document.querySelector<HTMLElement>(`section[aria-label^="CAD"]`)!;
-  const { base64 } = await page.screenshot({ element: panel, base64: true });
+  const { base64 } = await page.screenshot({
+    element: panel,
+    base64: true,
+    // The rail and its shadow disappear when the viewer yields to a still. Compare the model
+    // and its background across the same full row, leaving the space for the rail intact.
+    style: 'section[aria-label^="CAD"] [role="toolbar"] { visibility: hidden; }',
+  });
   const picture = await createImageBitmap(
     await (await fetch(`data:image/png;base64,${base64}`)).blob(),
   );
@@ -271,7 +277,7 @@ async function acrossPanel() {
   context.fillRect(0, 0, 1, 1);
   const background = context.getImageData(0, 0, 1, 1).data.join();
   context.drawImage(picture, 0, 0);
-  const { data } = context.getImageData(0, Math.round(picture.height * 0.16), picture.width, 1);
+  const { data } = context.getImageData(0, Math.round(picture.height * 0.35), picture.width, 1);
   const row = Array.from({ length: picture.width }, (_, x) => data.slice(x * 4, x * 4 + 4));
   return { background, row };
 }
