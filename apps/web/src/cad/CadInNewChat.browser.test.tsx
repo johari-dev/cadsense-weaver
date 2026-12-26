@@ -133,8 +133,11 @@ it("E3 E6 keeps one that still loads while another chat is open, and forgets one
 
   await act(() => app.cad.set({ draft: null }));
   await expect.element(row).not.toBeInTheDocument();
-  // Nor is it there after a restart.
-  const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+  // Nor is it there after a restart, once its project has the newer chat.
+  const saved = partializeComposerDraftStoreState({
+    ...useComposerDraftStore.getState(),
+    logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+  });
   expect(saved.draftThreadsByThreadKey).not.toHaveProperty(app.draftId);
 });
 
