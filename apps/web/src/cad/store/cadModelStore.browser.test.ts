@@ -97,6 +97,8 @@ function createFakeViewer(
     isWhole: true,
     /** How often it was told that the canvas has kept a new size. */
     sizesKept: 0,
+    /** Where it moves the camera to then. */
+    refitsTo: null as number | null,
     orbit: (azimuth: number) => {
       camera = view(azimuth);
       for (const listener of settled) listener();
@@ -136,8 +138,7 @@ function createFakeViewer(
     },
     followSize: () => {
       fake.sizesKept += 1;
-      // Somebody whose part fits it again.
-      if (fake.isWhole) fake.orbit(7);
+      if (fake.refitsTo !== null) fake.orbit(fake.refitsTo);
     },
     setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => {
@@ -581,6 +582,7 @@ it("W1 W3 W8 tells the viewer once that the panel has kept its size, and saves w
   await app.until("live");
   await app.saved();
   const { sizesKept } = app.fake;
+  app.fake.refitsTo = 7;
   for (const width of ["180px", "150px", "120px"]) {
     app.host.style.width = width;
     await frame();

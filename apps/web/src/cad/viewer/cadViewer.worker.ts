@@ -179,14 +179,7 @@ function onFrame(now: number) {
     arriving = null;
     if (!nextView && hasOutgrownView()) receive({ type: "view", view: "fit", animate, margin });
   }
-  if (resized && !showing) {
-    const { from, animate, margin } = resized;
-    resized = null;
-    const [corners, camera] = [cornersOf(shown), goal ?? shown.camera];
-    // A fit for a new version may have it in view already.
-    if (!nextView && isInView(corners, camera, from) && !isInView(corners, camera))
-      receive({ type: "view", view: "fit", animate, margin });
-  }
+  if (!showing) judgeSize();
   if (nextView && !showing) {
     const view = nextView;
     nextView = null;
@@ -322,6 +315,16 @@ const isInView = (
     const at = projectPoint(camera, corner, width, height);
     return at !== null && at.x >= 0 && at.y >= 0 && at.x <= width && at.y <= height;
   });
+
+/** Fits what a new size has cut off, if all of it was in the picture at the one before. */
+function judgeSize() {
+  if (!resized || !shown) return;
+  const { from, animate, margin } = resized;
+  resized = null;
+  const [corners, camera] = [cornersOf(shown), goal ?? shown.camera];
+  if (!nextView && isInView(corners, camera, from) && !isInView(corners, camera))
+    receive({ type: "view", view: "fit", animate, margin });
+}
 
 /** Whether the version before was all in the picture that the camera is headed for, and this one is not. */
 function hasOutgrownView() {
@@ -630,7 +633,9 @@ function receive(message: CadViewerMessage) {
         ? null
         : { from: keptSize, animate: message.animate, margin: message.margin };
       keptSize = size;
-      return requestFrame(false);
+      // At once, so that whoever takes a picture next gets none of before. A new version is fitted first.
+      if (showing || arriving) return requestFrame(false);
+      return judgeSize();
     case "suspend":
       suspended = true;
       cancelAnimationFrame(frame);
