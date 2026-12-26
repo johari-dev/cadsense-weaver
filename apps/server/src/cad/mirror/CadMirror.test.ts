@@ -1110,7 +1110,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(yield* statusUntil(world, false)).toMatchObject({ faceMakersKnown: true });
         expect(models.saves).toHaveLength(1);
         yield* Deferred.succeed(answer, undefined);
-        yield* Effect.sleep("100 millis");
+        for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
         expect(models.saves).toHaveLength(1);
         expect(models.drops).toHaveLength(1);
       }).pipe(Effect.scoped),
@@ -1129,7 +1129,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           Effect.sync(() => {
             if (target.endsWith("local-copy.json")) syncing.interruptUnsafe();
           });
-        yield* Fiber.await(syncing);
+        expect(Exit.hasInterrupts(yield* Fiber.await(syncing))).toBe(true);
         expect((yield* world.draft).manifest?.source.microversionId).toBe(version(2));
         yield* statusUntil(world, false).pipe(Effect.timeout("5 seconds"));
       }).pipe(Effect.scoped),
