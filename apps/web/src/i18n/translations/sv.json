@@ -8249,6 +8249,15 @@
   "9bed2e42144cccc5": ["Visas som före dina ändringar: ", ["names"], " och ", ["count"], " till."],
   "7f82bf3ff3ec8601": ["Visas som före dina ändringar: ", ["names"], "."],
   "3feb3116800873f0": "Vissa av dina ändringar visas inte",
-  "38a593840ccc8ebb": [["count", "plural", {"one": [["count"], " del kan vara inaktuell"], "other": [["count"], " delar kan vara inaktuella"]}]],
+  "38a593840ccc8ebb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " del kan vara inaktuell"],
+        "other": [["count"], " delar kan vara inaktuella"]
+      }
+    ]
+  ],
   "c5e293804b6df582": "När du skickar dina ändringar kontrolleras de i Onshape."
 }

@@ -8300,9 +8300,24 @@
   "5ce624b5f7b1f649": "Sem prévia das alterações desta peça",
   "c35722467ff7a304": "Por isso você vê a peça sem as suas alterações.",
   "5a1fe631be0350ce": "Suas alterações foram mantidas. Ao enviá-las, elas são verificadas no Onshape.",
-  "9bed2e42144cccc5": ["Mostradas como antes das suas alterações: ", ["names"], " e mais ", ["count"], "."],
+  "9bed2e42144cccc5": [
+    "Mostradas como antes das suas alterações: ",
+    ["names"],
+    " e mais ",
+    ["count"],
+    "."
+  ],
   "7f82bf3ff3ec8601": ["Mostradas como antes das suas alterações: ", ["names"], "."],
   "3feb3116800873f0": "Algumas das suas alterações não são mostradas",
-  "38a593840ccc8ebb": [["count", "plural", {"one": [["count"], " peça pode estar desatualizada"], "other": [["count"], " peças podem estar desatualizadas"]}]],
+  "38a593840ccc8ebb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça pode estar desatualizada"],
+        "other": [["count"], " peças podem estar desatualizadas"]
+      }
+    ]
+  ],
   "c5e293804b6df582": "Ao enviar suas alterações, elas são verificadas no Onshape."
 }

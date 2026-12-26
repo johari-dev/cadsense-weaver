@@ -8303,9 +8303,24 @@
   "5ce624b5f7b1f649": "Keine Vorschau der Änderungen für dieses Teil",
   "c35722467ff7a304": "Du siehst das Teil deshalb ohne deine Änderungen.",
   "5a1fe631be0350ce": "Deine Änderungen bleiben erhalten. Beim Senden werden sie in Onshape geprüft.",
-  "9bed2e42144cccc5": ["So wie vor deinen Änderungen gezeigt: ", ["names"], " und ", ["count"], " weitere."],
+  "9bed2e42144cccc5": [
+    "So wie vor deinen Änderungen gezeigt: ",
+    ["names"],
+    " und ",
+    ["count"],
+    " weitere."
+  ],
   "7f82bf3ff3ec8601": ["So wie vor deinen Änderungen gezeigt: ", ["names"], "."],
   "3feb3116800873f0": "Einige deiner Änderungen werden nicht angezeigt",
-  "38a593840ccc8ebb": [["count", "plural", {"one": [["count"], " Teil ist vielleicht nicht mehr aktuell"], "other": [["count"], " Teile sind vielleicht nicht mehr aktuell"]}]],
+  "38a593840ccc8ebb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Teil ist vielleicht nicht mehr aktuell"],
+        "other": [["count"], " Teile sind vielleicht nicht mehr aktuell"]
+      }
+    ]
+  ],
   "c5e293804b6df582": "Beim Senden werden deine Änderungen in Onshape geprüft."
 }
