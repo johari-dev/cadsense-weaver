@@ -5291,14 +5291,14 @@ for (const { what, calls, prepare, edits, value } of plans)
 
 const conflicting = setValue("Fillet", "radius", "6 mm");
 for (const [title, saveCount, prepare] of [
-  ["a batch that merges", 19, () => undefined],
+  ["a batch that merges", 20, () => undefined],
   [
     "a batch that conflicts",
     6,
     ({ onshape }: World) => onshape.edit(onshape.mainId, "fillet radius to 6 mm", conflicting),
   ],
 ] as const) {
-  const change = saveCount === 19 ? everyKind : setValue("Fillet", "radius", "4 mm");
+  const change = saveCount === 20 ? everyKind : setValue("Fillet", "radius", "4 mm");
   for (let nth = 1; nth <= saveCount; nth += 1) {
     scenario(
       `L11 R14 M6 Weaver dies right after save ${nth} of ${saveCount} of ${title}`,
@@ -5315,7 +5315,7 @@ for (const [title, saveCount, prepare] of [
           });
           yield* Effect.raceFirst(died, drive);
           yield* world.restart;
-          if (saveCount === 19) {
+          if (saveCount === 20) {
             yield* finish(world);
             assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
             return;
@@ -11258,7 +11258,7 @@ placing("B7 a send that was cut off does not go on with a part that was moved si
   }),
 );
 
-const PLACING_SAVES = 17;
+const PLACING_SAVES = 18;
 for (let nth = 1; nth <= PLACING_SAVES; nth += 1) {
   placing(`B2 B8 Weaver dies right after save ${nth} of ${PLACING_SAVES}`, (world) =>
     Effect.gen(function* () {
@@ -12393,7 +12393,7 @@ placing("N7 a merge that leaves the names behind is not called done", (world) =>
   }),
 );
 
-const NAMING_SAVES = 15;
+const NAMING_SAVES = 16;
 for (let nth = 1; nth <= NAMING_SAVES; nth += 1)
   placing(`N3 Weaver dies right after save ${nth} of ${NAMING_SAVES} of a name`, (world) =>
     Effect.gen(function* () {
@@ -14211,7 +14211,7 @@ scenario(
   (onshape) => onshape.addAssembly({ name: "Robot", copies: [] }),
 );
 
-const HOLDING_SAVES = 20;
+const HOLDING_SAVES = 21;
 for (let nth = 1; nth <= HOLDING_SAVES; nth += 1) {
   placing(`Weaver dies right after save ${nth} of ${HOLDING_SAVES} with a hold`, (world) =>
     Effect.gen(function* () {

@@ -1242,7 +1242,7 @@ const make = Effect.gen(function* () {
         const isDone =
           saved !== null &&
           ["merged", "merged-broken", "discarded"].includes(saved.batch.state._tag);
-        if (isDone) yield* dropModel(threadId, saved);
+        if (isDone) yield* dropModel({ threadId, saved });
         const ref: Ref = yield* SubscriptionRef.make(isDone ? withoutModel(saved) : saved);
         refs.set(threadId, ref);
         return ref;
@@ -1816,19 +1816,17 @@ const make = Effect.gen(function* () {
     return { ...check, places };
   });
 
-  const dropModel = (threadId: ThreadId, { batch: { batchId } }: SavedBatch) =>
+  /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
+  const dropModel = ({ threadId, saved }: Pick<Job, "threadId" | "saved">) =>
     models
-      .dropBatch({ threadId, batchId })
+      .dropBatch({ threadId, batchId: saved.batch.batchId })
       .pipe(logOnly("Could not drop the shape of a CAD batch"));
-  /**
-   * The rebuilt shape no longer stands for this batch. A model that lingers does no harm, so it goes only once
-   * nobody is told to look at it any more.
-   */
+  /** After a merge. It goes only once nobody is told to look at it any more. */
   const dropShape = (job: Job) =>
     Effect.suspend(() =>
       job.saved.checked?.modelId === undefined ? Effect.void : job.set(withoutModel(job.saved)),
     ).pipe(
-      Effect.andThen(Effect.suspend(() => dropModel(job.threadId, job.saved))),
+      Effect.andThen(dropModel(job)),
       logOnly("Could not note that the shape of a CAD batch is gone"),
     );
 
@@ -3898,7 +3896,7 @@ const make = Effect.gen(function* () {
       if (!isOfThisApp(job.saved)) return yield* requestError("batch-of-other-app");
       // The lost merge may have landed only just now.
       if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);
-      yield* dropShape(job);
+      yield* dropModel(job);
       const { agreed, ...again } = startedOver(job.saved);
       return yield* startApply(job, {
         ...again,
@@ -4066,7 +4064,7 @@ const make = Effect.gen(function* () {
       yield* removeBranches(job, { onlyUnchanged: false });
       const isLost = job.saved.mergeSentAt !== null;
       yield* job.setState({ _tag: "discarded", mayBeInMain: mayBeInMain || isLost });
-      if (!isLost) return yield* dropShape(job);
+      if (!isLost) return yield* dropModel(job);
       // A lost merge may have landed until its branch was gone. Now it cannot any more. Without an answer
       // the user is told that main may hold it.
       const { isUnknown } = yield* settleIfThere(job, input).pipe(
@@ -4074,7 +4072,7 @@ const make = Effect.gen(function* () {
       );
       // Then its shape is looked at until main's is here.
       if (hasLanded(job.saved.batch.state)) return;
-      yield* dropShape(job);
+      yield* dropModel(job);
       yield* job.setState({ _tag: "discarded", mayBeInMain: isUnknown });
     }).pipe(
       rejected("discard"),
