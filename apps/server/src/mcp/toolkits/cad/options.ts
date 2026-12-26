@@ -23,11 +23,14 @@ import { checkDraft } from "./check.ts";
 import { invalid, toFailure } from "./failures.ts";
 import type { CadEdit, OptionsInput } from "./tools.ts";
 
+const volumeText = (mm3: number | null) =>
+  mm3 === null ? "volume unavailable" : `${Number((mm3 / 1000).toPrecision(5))} cm³`;
+
 const lines = (items: ReadonlyArray<CadMilestone>) =>
   items.flatMap(({ milestoneId, name, option, canRestore }) =>
     option
       ? [
-          `${option.letter}. ${name} (${milestoneId}), ${(option.volumeMm3 / 1000).toFixed(2)} cm³. ${option.tradeoff}${option.isCurrent ? " In the draft." : canRestore ? "" : " Draft changed. Cannot choose."}`,
+          `${option.letter}. ${name} (${milestoneId}), ${volumeText(option.volumeMm3)}. ${option.tradeoff}${option.isCurrent ? " In the draft." : canRestore ? "" : " Draft changed. Cannot choose."}`,
         ]
       : [],
   );
@@ -158,6 +161,6 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
     revision,
     choices: lines(saved),
     problems,
-    status: `Local previews only. Draft unchanged (${(base.volumeMm3 / 1000).toFixed(2)} cm³). Wait for the user to choose.`,
+    status: `Local previews only. Draft unchanged (${volumeText(base.volumeMm3)}). Wait for the user to choose.`,
   };
 });

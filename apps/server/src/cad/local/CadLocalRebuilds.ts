@@ -66,7 +66,7 @@ export class CadLocalRebuilds extends Context.Service<
       threadId: ThreadId,
       features: CadDraft["workingFeatures"],
     ) => Effect.Effect<
-      { readonly problem: string } | { readonly volumeMm3: number; readonly shape: string },
+      { readonly problem: string } | { readonly volumeMm3: number | null; readonly shape: string },
       CadLocalError
     >;
     /** Of the draft that going back to it would give. Ending the call ends the rebuild. */

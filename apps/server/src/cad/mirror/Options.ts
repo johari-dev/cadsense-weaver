@@ -17,7 +17,7 @@ import { StoredMilestone } from "./Milestones.ts";
 export interface Proposal {
   readonly name: string;
   readonly tradeoff: string;
-  readonly volumeMm3: number;
+  readonly volumeMm3: number | null;
   readonly shape: string;
   readonly workingFeatures: CadDraft["workingFeatures"];
 }

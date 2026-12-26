@@ -12,7 +12,7 @@ export const CadMilestoneName = TrimmedNonEmptyString.check(Schema.isMaxLength(8
 export const CadOption = Schema.Struct({
   letter: Schema.Literals(["A", "B", "C", "D"]),
   tradeoff: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
-  volumeMm3: Schema.Finite.check(Schema.isGreaterThan(0)),
+  volumeMm3: Schema.NullOr(Schema.Finite.check(Schema.isGreaterThan(0))),
   isCurrent: Schema.Boolean,
 });
 
