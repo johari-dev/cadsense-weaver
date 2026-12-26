@@ -284,9 +284,11 @@ it.effect("R1.8 ends for a group that contains itself, and reads thousands of pi
 
 it.effect("R1.7 fails when there is no answer, or one that is no assembly", () =>
   Effect.gen(function* () {
-    const failure = new OnshapeUnavailableError({ maybeSent: true });
+    const failure = new OnshapeUnavailableError({ maybeSent: true, answer: "failed" });
     assert.deepEqual(yield* Effect.flip(readWith({}, 503)), failure);
-    assert.deepEqual(yield* Effect.flip(readWith({ rootAssembly: null })), failure);
+    const unreadable = new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" });
+    assert.deepEqual(yield* Effect.flip(readWith({ rootAssembly: null })), unreadable);
+    assert.deepEqual(yield* Effect.flip(readWith({}, 204)), unreadable);
     // Without its name it is still the robot.
     const definition = { rootAssembly: { ...own(ROBOT), instances: [], occurrences: [] } };
     const unnamed = yield* readWith({ ...definition, subAssemblies: [] }, 200, 503);

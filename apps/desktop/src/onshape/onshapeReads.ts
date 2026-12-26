@@ -52,11 +52,21 @@ export const endpointOf = ({ method, path }: OnshapeCall) =>
   `${method} ${path.replace(/(?:[wvm]\/)?[0-9a-f]{24}/g, "*").replace(/(\/featureid\/).+/, "$1*")}`;
 
 /** Fails with the contract's error, which has no room for the reason, so that goes to the log. */
-export const unavailable = (maybeSent: boolean, reason: string, cause?: unknown) =>
-  Effect.logWarning("Onshape call failed.", {
+export const unavailable = (
+  maybeSent: boolean,
+  reason: string,
+  about: Pick<OnshapeUnavailableError, "answer"> & { readonly cause?: unknown } = {},
+) => {
+  const { cause, answer } = about;
+  return Effect.logWarning("Onshape call failed.", {
     reason,
     ...(cause === undefined ? {} : { cause }),
-  }).pipe(Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent }))));
+  }).pipe(
+    Effect.andThen(
+      Effect.fail(new OnshapeUnavailableError({ maybeSent, ...(answer && { answer }) })),
+    ),
+  );
+};
 
 /** The browser session failed us, before or while reaching Onshape. */
 export class BrowserSessionError extends Schema.TaggedError<BrowserSessionError>()(
@@ -107,7 +117,10 @@ const rejectFailure = Effect.fnUntraced(function* ({ status, headers, ok }: Resp
   if (headers.has("x-amzn-waf-action") || ((status === 403 || status === 405) && !isJson)) {
     return yield* new OnshapeBlockedError({ reason: "blocked" });
   }
-  if (status >= 500) return yield* unavailable(true, `Onshape answered with status ${status}.`);
+  if (status >= 500)
+    return yield* unavailable(true, `Onshape answered with status ${status}.`, {
+      answer: "failed",
+    });
   const version = headers.get("x-api-version");
   // Error answers may leave the version out. Anything we would use must name it.
   if (version === null ? ok : version !== API_VERSION) {
@@ -163,7 +176,7 @@ const send = Effect.fn("onshape.read")(function* (
         signal,
       }),
     catch: (cause) => new BrowserSessionError({ cause }),
-  }).pipe(Effect.catch(({ cause }) => unavailable(true, "The request failed.", cause)));
+  }).pipe(Effect.catch(({ cause }) => unavailable(true, "The request failed.", { cause })));
   const remaining = response.headers.get("x-rate-limit-remaining");
   yield* gate.remaining(endpointOf(call), remaining);
   yield* rejectFailure(response).pipe(Effect.tapError(() => cancelBody(response)));

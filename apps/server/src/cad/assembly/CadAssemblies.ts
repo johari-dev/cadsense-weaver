@@ -13,6 +13,7 @@ import {
   OnshapeError,
   OnshapeFeature,
   OnshapeMicroversionId,
+  OnshapeUnavailableError,
   type OnshapeUserId,
   ThreadId,
   type CadThreadInput,
@@ -51,6 +52,10 @@ import { keyOf, placeOf, readAssembly, readTabs, type TabVersions } from "./read
 
 /** More would only wait for each other, and leave the user's own calls waiting too. */
 const SOURCES_AT_ONCE = 3;
+/** Longer than any shape has taken. One that never comes must not keep the others from the screen for ever. */
+const SHAPE_WAIT = "3 minutes";
+/** For the features of one tab, which take a moment. Without them its shape is read again. */
+const FEATURES_WAIT = "30 seconds";
 /** For a call that Onshape never answered. Reading is safe to repeat. */
 const REPEATS = { times: 2, schedule: Schedule.spaced("2 seconds") };
 /** Far longer than the store takes to write a thread's record. */
@@ -72,6 +77,13 @@ export class CadAssemblies extends Context.Service<
      * has not changed is, unless the tab has something from another one.
      */
     readonly sync: (input: CadThreadInput) => Effect.Effect<void, CadError>;
+    /**
+     * Closes the assembly that has this revision, as if it had never been opened, if it has nothing to show
+     * yet. Its shapes stay on this computer for a while, for whoever opens it again. Else does nothing.
+     */
+    readonly cancel: (
+      input: CadThreadInput & { readonly revision: number },
+    ) => Effect.Effect<void, CadLocalError>;
     /** Fails with `no-assembly` when there is none. */
     readonly read: (
       input: CadThreadInput,
@@ -223,11 +235,14 @@ const orderOf = ({ ref, sources, pieces }: CadAssembly) => {
 };
 
 const isMissingShapes = ({ shapes }: Saved) => shapes.some(({ state }) => state === "waiting");
-/** The robot there is stays on screen until there is a whole new one, unless it is still growing. */
+/**
+ * Nobody sees a robot that is still being read. One that lacks shapes, because the reading was stopped, is
+ * better than none, but could lack more than a whole one, or one from before that reading.
+ */
 const staysAsItIs = (saved: Saved) =>
-  saved.robot !== null &&
-  (saved.robot.isWhole || saved.robot.revision !== saved.revision) &&
-  isMissingShapes(saved);
+  isMissingShapes(saved) &&
+  (saved.stoppedBy === null ||
+    (saved.robot !== null && (saved.robot.isWhole || saved.robot.revision !== saved.revision)));
 
 const refuse = (reason: CadRequestError["reason"]) => new CadRequestError({ reason });
 
@@ -356,12 +371,14 @@ const make = Effect.gen(function* () {
         return without;
       if (known.standsAlone === true) return known;
       const { documentId, microversionId, elementId } = source;
-      const { status, body } = yield* bridge.call({
-        route: "read",
-        method: "GET",
-        path: `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
-        accountId,
-      });
+      const { status, body } = yield* bridge
+        .call({
+          route: "read",
+          method: "GET",
+          path: `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
+          accountId,
+        })
+        .pipe(Effect.timeout(FEATURES_WAIT));
       if (status !== 200) return without;
       const isAlone = standsAlone((yield* decodeFeatures(body)).features);
       yield* noteTab(source, version, { modelId, standsAlone: isAlone });
@@ -377,31 +394,38 @@ const make = Effect.gen(function* () {
 
   /** Onshape's answers for one source, shared by everybody who waits for them, for as long as somebody does. */
   const readings = yield* RcMap.make({
-    lookup: Effect.fnUntraced(function* (key: Reading) {
-      const ended: Array<OnshapeError> = [];
-      const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
-        ...bridge,
-        call: (call) =>
-          bridge.call(call).pipe(
-            Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
-            Effect.tapError((error) =>
-              Effect.sync(() => {
-                // Without the edges or a shape by tolerance, `readGeometry` has another way.
-                const isExtra =
-                  error._tag === "OnshapeUnavailableError" &&
-                  (call.path.endsWith("/tessellatededges") ||
-                    call.query?.["angleTolerance"] !== undefined);
-                if (error._tag !== "OnshapeTooLargeError" && !isExtra) ended.push(error);
-              }),
+    lookup: Effect.fnUntraced(
+      function* (key: Reading) {
+        const ended: Array<OnshapeError> = [];
+        const persistent: OnshapeBridge.OnshapeBridge["Service"] = {
+          ...bridge,
+          call: (call) =>
+            bridge.call(call).pipe(
+              Effect.retry({ ...REPEATS, while: ({ _tag }) => _tag === "OnshapeUnavailableError" }),
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  // Without the edges or a shape by tolerance, `readGeometry` has another way.
+                  const isExtra =
+                    error._tag === "OnshapeUnavailableError" &&
+                    (call.path.endsWith("/tessellatededges") ||
+                      call.query?.["angleTolerance"] !== undefined);
+                  if (error._tag !== "OnshapeTooLargeError" && !isExtra) ended.push(error);
+                }),
+              ),
             ),
-          ),
-      };
-      const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key }));
-      // Also when only the parts list is missing, or its shape would be kept without colors for ever.
-      const [error] = ended;
-      if (error !== undefined) return yield* new LoadStopped({ error });
-      return yield* Effect.fromResult(geometry);
-    }),
+        };
+        const geometry = yield* Effect.result(readGeometry({ bridge: persistent, ...key }));
+        // Also when only the parts list is missing, or its shape would be kept without colors for ever.
+        const [error] = ended;
+        if (error !== undefined) return yield* new LoadStopped({ error });
+        return yield* Effect.fromResult(geometry);
+      },
+      Effect.timeoutOrElse({
+        duration: SHAPE_WAIT,
+        orElse: () =>
+          Effect.fail(new LoadStopped({ error: new OnshapeUnavailableError({ maybeSent: true }) })),
+      }),
+    ),
   });
 
   const readShape = Effect.fn("CadAssemblies.readShape")(function* (
@@ -455,7 +479,8 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     opened: Opened,
   ) {
-    const { pieces, shapes } = opened.extra;
+    const drawnExtra = opened.extra;
+    const { pieces, shapes } = drawnExtra;
     // First, because a shape of the assembly that arrives meanwhile has to be among those below.
     const extra = yield* Effect.forEach(shapes, (modelId) =>
       Effect.map(models.keepShape({ threadId, modelId }), (isHere) => (isHere ? modelId : null)),
@@ -481,6 +506,8 @@ const make = Effect.gen(function* () {
       isWhole,
       movable: pieces.map(({ path }) => pieceId(path)),
       whenSaved: Effect.fnUntraced(function* ({ modelId, missing, own }) {
+        // The first one appears once, so it waits for what was placed meanwhile. `draw` goes on with that.
+        if (opened.saved?.robot === null && opened.extra !== drawnExtra) return;
         opened.drawn = wanted;
         const placed = Object.entries(own).map(([placedId, own]) => ({ placedId, own }));
         const robot = modelId === null ? null : { modelId, revision, missing, isWhole, placed };
@@ -521,7 +548,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** Finds every shape, and puts the robot together from what is here now and then. */
+  /** Finds every shape, and then puts the robot together, once. */
   const load = Effect.fn("CadAssemblies.load")(function* (
     threadId: ThreadId,
     accountId: OnshapeUserId,
@@ -539,26 +566,32 @@ const make = Effect.gen(function* () {
     const order = orderOf(assembly);
     // The file can still be of the assembly before this one.
     opened.drawn = null;
-    let doneAtLast = 0;
+    /** Why a shape never came, and whether none has come since. */
+    let silence: OnshapeError | null = null;
+    let isSilent = false;
 
     const change = (next: Partial<Saved>) => changeSaved(threadId, opened, next);
     const setShape = (index: number, shape: Shape) =>
       Effect.suspend(() => change({ shapes: opened.saved.shapes.with(index, shape) }));
     const isWaiting = (index: number) => opened.saved.shapes[index]?.state === "waiting";
-
-    /** A large robot is a large file, so there is a new one only when twice as much is here. */
-    const drawIfWorthIt = Effect.suspend(() => {
-      const done = opened.saved.shapes.filter(({ state }) => state !== "waiting").length;
-      if (done === 0 || done < 2 * doneAtLast) return Effect.void;
-      doneAtLast = done;
-      return draw(threadId, opened);
-    });
+    /** One large part can be too much for Onshape. Two in a row are Onshape itself, or the connection. */
+    const goOnWithout = (stopped: LoadStopped) => {
+      // The robot on screen can still have the part, so it stays until all of the next one is here.
+      if (
+        stopped.error._tag !== "OnshapeUnavailableError" ||
+        isSilent ||
+        opened.saved.robot !== null
+      )
+        return Effect.fail(stopped);
+      isSilent = true;
+      silence = stopped.error;
+      return Effect.succeed<Shape>({ state: "failed", modelId: null });
+    };
 
     for (const index of order) {
       const known = yield* knownShape(threadId, assembly.sources[index]!);
       if (known !== null) yield* setShape(index, known);
     }
-    yield* drawIfWorthIt;
     yield* Effect.forEach(
       order.filter(isWaiting),
       (index) =>
@@ -568,11 +601,18 @@ const make = Effect.gen(function* () {
           assembly.sources[index]!,
           versionOf(assembly.sources[index]!),
         ).pipe(
+          Effect.tap(() => Effect.sync(() => (isSilent = false))),
+          Effect.catch(goOnWithout),
           Effect.flatMap((shape) => setShape(index, shape)),
-          Effect.andThen(drawIfWorthIt),
         ),
       { concurrency: SOURCES_AT_ONCE, discard: true },
-    ).pipe(Effect.catch(({ error }) => change({ stoppedBy: error })));
+    ).pipe(
+      // Not before, because this says that no more will come.
+      Effect.andThen(
+        Effect.suspend(() => (silence ? change({ stoppedBy: silence }) : Effect.void)),
+      ),
+      Effect.catch(({ error }) => change({ stoppedBy: error })),
+    );
     yield* draw(threadId, opened);
   });
 
@@ -580,13 +620,24 @@ const make = Effect.gen(function* () {
     const tab = Option.getOrNull(parseTabUrl(url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const { assembly, tabVersions, askedAt } = yield* readAssembly({ bridge, tab, accountId });
+    const read = yield* readAssembly({ bridge, tab, accountId });
+    // Whoever cancels now gets the whole of it, or it would be open after a restart only.
+    yield* Effect.uninterruptible(replaceWith(threadId, url, accountId, read));
+  });
+  const replaceWith = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    url: string,
+    accountId: OnshapeUserId,
+    { assembly, tabVersions, askedAt }: Effect.Success<ReturnType<typeof readAssembly>>,
+  ) {
     const opened = yield* find(threadId);
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
 
     const before = opened.saved;
 
-    const isUnchanged = before !== null && sameJson(before.assembly, assembly);
+    // Only after a whole robot. One that has shown nothing yet is cancelled by its revision, and one that
+    // lacks shapes must be told from the next reading, which can lack others.
+    const isUnchanged = before?.robot?.isWhole === true && sameJson(before.assembly, assembly);
     const isSamePlace = before !== null && sameJson(placeOf(before.assembly), placeOf(assembly));
     const robot = isSamePlace ? before.robot : null;
     const now = yield* Clock.currentTimeMillis;
@@ -617,6 +668,7 @@ const make = Effect.gen(function* () {
           return announce(threadId);
         }),
       ),
+      Effect.interruptible,
       Effect.forkIn(scope),
     );
     yield* announce(threadId);
@@ -632,6 +684,25 @@ const make = Effect.gen(function* () {
       ),
       (effect) => threadLock.withLock(threadId, effect),
     );
+
+  const cancel: CadAssemblies["Service"]["cancel"] = Effect.fn("CadAssemblies.cancel")(
+    function* ({ threadId, revision }) {
+      const opened = yield* find(threadId);
+      // Another one can have been opened since the click, or the last shape have come.
+      if (opened.saved?.revision !== revision || opened.saved.robot !== null) return;
+      // First, so that nobody hears of an assembly that is no longer read and still there.
+      Object.assign(opened, { saved: null, extra: NO_EXTRA });
+      yield* announce(threadId);
+      if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
+      yield* models.dropAssembly({ threadId }).pipe(Effect.ignore({ log: true }));
+      yield* fileOf("threads", threadId).pipe(
+        Effect.flatMap((filePath) => fs.remove(filePath, { force: true })),
+        Effect.catch(storageFailed),
+      );
+    },
+    Effect.uninterruptible,
+    (effect, { threadId }) => threadLock.withLock(threadId, effect),
+  );
 
   const read: CadAssemblies["Service"]["read"] = Effect.fn("CadAssemblies.read")(function* ({
     threadId,
@@ -666,7 +737,7 @@ const make = Effect.gen(function* () {
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const { versions } = yield* readTabs({ bridge, tab: ref, accountId }, ref.microversionId);
     // Another state of it, or another robot, can be here by now. The next change to it is saved with them.
-    if (sameJson(opened.saved.assembly.ref, ref))
+    if (opened.saved !== null && sameJson(opened.saved.assembly.ref, ref))
       opened.saved = { ...opened.saved, tabVersions: Object.fromEntries(versions) };
   });
 
@@ -773,6 +844,7 @@ const make = Effect.gen(function* () {
   return CadAssemblies.of({
     open,
     sync,
+    cancel,
     read,
     readFrom,
     learnTabVersions,

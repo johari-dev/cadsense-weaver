@@ -182,7 +182,8 @@ export const make = (input: {
       accountId: input.accountId,
     });
     // The write may have landed even though its answer cannot be used.
-    if (status >= 500) return yield* new OnshapeUnavailableError({ maybeSent: true });
+    if (status >= 500)
+      return yield* new OnshapeUnavailableError({ maybeSent: true, answer: "failed" });
     if (status < 200 || status >= 300) {
       return yield* new OnshapeRejected({
         status,
@@ -213,7 +214,8 @@ export const make = (input: {
       Effect.flatMap(Schema.decodeUnknownEffect(schema)),
       Effect.catchTags({
         // Landed or not, an answer we cannot read proves nothing.
-        SchemaError: () => Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+        SchemaError: () =>
+          Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
       }),
     );
 
@@ -356,7 +358,9 @@ export const make = (input: {
               );
               return ids.length === inserts.length
                 ? Effect.succeed(ids)
-                : Effect.fail(new OnshapeUnavailableError({ maybeSent: true }));
+                : Effect.fail(
+                    new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" }),
+                  );
             }),
           ),
 
@@ -462,7 +466,7 @@ export const make = (input: {
         Effect.flatMap((body) => {
           const answer = body.features.find(({ featureId }) => featureId === feature.featureId);
           return answer === undefined
-            ? Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))
+            ? Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" }))
             : Effect.succeed({ answer, version: versionIn(body) });
         }),
       ),
@@ -477,7 +481,7 @@ export const make = (input: {
         Effect.flatMap((body) =>
           body.feature.featureId === feature.featureId
             ? Effect.succeed({ answer: body.feature, version: versionIn(body) })
-            : Effect.fail(new OnshapeUnavailableError({ maybeSent: true })),
+            : Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
         ),
       ),
 

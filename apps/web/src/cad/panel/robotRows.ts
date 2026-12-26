@@ -165,7 +165,12 @@ export type PieceNote =
   | "unbuilt";
 export function noteOf(
   { path, state, shape }: CadAssemblyPiece,
-  { shapes, robot, revision }: Pick<CadAssemblyStatus, "shapes" | "robot" | "revision">,
+  {
+    shapes,
+    robot,
+    revision,
+    isLoading,
+  }: Pick<CadAssemblyStatus, "shapes" | "robot" | "revision" | "isLoading">,
 ): PieceNote | null {
   if (state === "lost" || state === "unreadable" || state === "suppressed") return state;
   const loaded = shape && shapes[shape.source];
@@ -173,7 +178,9 @@ export function noteOf(
   const isMissing = robot?.revision === revision && robot.missing.includes(pieceId(path));
   if (loaded === "empty" || isMissing) return "no-shape";
   if (state === "hidden") return state;
-  return loaded === "waiting" ? "loading" : null;
+  if (loaded !== "waiting") return null;
+  // Once the reading was stopped, nothing more comes by itself.
+  return isLoading ? "loading" : "failed";
 }
 
 /** How many parts belong on screen, and are not there because Onshape gave no shape for them. */

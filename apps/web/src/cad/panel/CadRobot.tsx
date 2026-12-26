@@ -59,6 +59,9 @@ const outgrows = (now: CadShownModel, before: CadShownModel) => {
   return Math.max(...beyond) > across / 4;
 };
 
+/** Being read for the first time, so that there is nothing to show yet. */
+const isBeingOpened = ({ robot, isLoading }: CadAssemblyStatus) => robot === null && isLoading;
+
 /** The thread's assembly, to look at. The model fills the panel and everything else floats over it. */
 export function CadRobot(props: {
   readonly threadRef: ScopedThreadRef;
@@ -78,6 +81,9 @@ export function CadRobot(props: {
   const pieces = useEnvironmentQuery(
     cadEnvironment.assemblyPieces({ environmentId, input: { threadId } }),
   );
+  /** A small one can be read before its list is here. */
+  const [isFirstRead, setFirstRead] = useState(false);
+  if (isBeingOpened(status) && !isFirstRead) setFirstRead(true);
   if (pieces.data === null) {
     return pieces.error === null ? (
       <Centered title={gt`Loading`} />
@@ -111,6 +117,7 @@ export function CadRobot(props: {
             phase={phase}
             failure={failure}
             viewer={viewer}
+            isFirstRead={isFirstRead}
             copy={copy}
             syncing={props.syncing}
             link={props.link}
@@ -131,6 +138,8 @@ function OpenedRobot(props: {
   readonly phase: CadModelPhase;
   readonly failure: CadModelFailure | null;
   readonly viewer: CadViewer | null;
+  /** Whether nobody had seen this robot when the panel showed it first. */
+  readonly isFirstRead: boolean;
   readonly copy: CadLocalCopyStatus["copy"];
   /** Whether that part is being read from Onshape. */
   readonly syncing: boolean;
@@ -159,6 +168,12 @@ function OpenedRobot(props: {
   const [measuring, setMeasuring] = useState(false);
   const [cutting, setCutting] = useState(false);
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
+
+  /** A robot that nobody has seen yet is being read, and then loaded by the browser. */
+  const isReading = isBeingOpened(status);
+  const [isOpening, setOpening] = useState(isReading || props.isFirstRead);
+  // Not whenever it loads: one that is here already must not make room for this when the thread opens.
+  if (isReading ? !isOpening : isOpening && phase !== "loading") setOpening(isReading);
 
   const newParts = useNewParts(props.threadRef, assembly);
   usePanelKeys({
@@ -378,6 +393,17 @@ function OpenedRobot(props: {
   const isBehind =
     newParts.isKnown && (isGoneDrawn || (isOlder && drawnNew.length < newParts.parts.length));
   const isDone = !status.isLoading && !status.shapes.includes("waiting");
+  if (isOpening)
+    return (
+      <div ref={root} className="absolute inset-0">
+        <FirstLoad status={status} actions={actions} />
+        {copy === null ? null : (
+          <div className="absolute top-2.5 right-2.5">
+            <ShowPartButton copy={copy} onClick={onShowPart} />
+          </div>
+        )}
+      </div>
+    );
   const notes = (
     <>
       {status.isLoading ? <LoadingTag status={status} /> : null}
@@ -659,6 +685,32 @@ const progressOf = ({ shapes }: CadAssemblyStatus) => ({
   done: shapes.filter((state) => state !== "waiting").length,
   all: shapes.length,
 });
+
+/** In place of a robot that has nothing to show yet. */
+function FirstLoad(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
+  const { status, actions } = props;
+  const gt = useGT();
+  const { name } = status;
+  // All of it is here, and only the browser still loads it. There is nothing left to cancel.
+  if (status.robot !== null) return <Centered title={gt`Opening ${{ name }}`} />;
+  return (
+    <Centered
+      title={gt`Opening ${{ name }}`}
+      text={gt`It appears as a whole once every part is here.`}
+    >
+      <LoadingTag status={status} />
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={actions.pending !== null}
+        onClick={() => void actions.cancelAssembly(status)}
+      >
+        <T>Cancel</T>
+      </Button>
+      <ActionFailure actions={actions} />
+    </Centered>
+  );
+}
 
 function LoadingTag({ status }: { readonly status: CadAssemblyStatus }) {
   const gt = useGT();
