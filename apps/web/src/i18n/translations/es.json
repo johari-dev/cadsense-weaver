@@ -4293,6 +4293,14 @@
   "d16debbaee65e143": "Es posible que algunos cambios estén en la rama temporal.",
   "0fdb0998050ec0c6": "Weaver no pudo confirmar qué pasó con la fusión y Onshape ha cambiado desde entonces. Puede que algunos de estos cambios estén en tu espacio de trabajo principal. Revísalo en Onshape antes de volver a enviar.",
   "f25315c0fa93b677": "Alguien guardó en Onshape justo antes de la fusión. Donde ambos cambiasteis lo mismo, solo se conservó una versión. Revísalo en Onshape.",
+  "0fb1ce688f9852a8": "Alguien guardó en Onshape justo antes de la fusión. No se sobrescribió nada suyo, pero nadie ha comprobado ambas cosas juntas. Revísalo en Onshape.",
+  "e9fab2b7f815e2c4": [
+    "Alguien guardó en Onshape justo antes de la fusión, y puede que esta haya sobrescrito sus cambios en: ",
+    { "i": 1, "v": "v" },
+    "."
+  ],
+  "927cc009944edd70": "Onshape aún conserva el documento como lo dejó esa persona. Si falta algo suyo, vuelve a hacerlo a partir de ahí.",
+  "cf2ea06bf1e118d6": "Abrir como estaba antes",
   "dc7085f821f6e022": "Tu espacio de trabajo principal puede tener más o menos de lo que se comprobó. Revísalo en Onshape.",
   "fb1122d05169b5ac": "Elimina la rama temporal antes de volver a enviar.",
   "0da81292839ee215": "Tu copia local es anterior a la fusión. Sincroniza para ponerla al día.",

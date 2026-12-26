@@ -2142,20 +2142,63 @@ export function CadBatchCard(props: BatchCardProps) {
 
 /** Main may not be what was checked. Says why only when that is known. */
 function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
+  const { state, plan } = batch;
   if (!isMixedMerge(batch)) return null;
-  return (
-    <p className="text-warning-foreground">
-      {isSavedMeanwhile(batch) ? (
-        <T>
-          Someone saved to Onshape just before the merge. Where you both changed the same thing,
-          only one version was kept. Look it over in Onshape.
-        </T>
-      ) : (
+  if (!isSavedMeanwhile(batch) || !("mergedInto" in state) || state.mergedInto === null)
+    return (
+      <p className="text-warning-foreground">
         <T>
           Your main workspace may have more or less than what was checked. Look it over in Onshape.
         </T>
+      </p>
+    );
+  const { overwritten, mergedInto } = state;
+  const { documentId, elementId } = plan.source;
+  const names = overwritten?.join(", ");
+  return (
+    <>
+      <p className="text-warning-foreground">
+        {names === undefined ? (
+          <T>
+            Someone saved to Onshape just before the merge. Where you both changed the same thing,
+            only one version was kept. Look it over in Onshape.
+          </T>
+        ) : names === "" ? (
+          <T>
+            Someone saved to Onshape just before the merge. Nothing of theirs was overwritten, but
+            nobody has checked both together. Look it over in Onshape.
+          </T>
+        ) : (
+          <T>
+            Someone saved to Onshape just before the merge, and this may have overwritten their
+            changes to: <Var>{names}</Var>.
+          </T>
+        )}
+      </p>
+      {names === "" ? null : (
+        <div className="flex flex-col items-start gap-2">
+          <p>
+            <T>
+              Onshape still has the document as they left it. If something of theirs is missing,
+              make it again from there.
+            </T>
+          </p>
+          <Button
+            size="xs"
+            variant="outline"
+            render={
+              <a
+                href={`https://cad.onshape.com/documents/${documentId}/m/${mergedInto}/e/${elementId}`}
+                target="_blank"
+                rel="noreferrer"
+              />
+            }
+          >
+            <T>Open as it was before</T>
+          </Button>
+        </div>
       )}
-    </p>
+    </>
   );
 }
 

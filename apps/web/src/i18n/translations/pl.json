@@ -4546,6 +4546,14 @@
   "d16debbaee65e143": "Niektóre zmiany mogą być na tymczasowej gałęzi.",
   "0fdb0998050ec0c6": "Weaver nie mógł potwierdzić, co stało się ze scaleniem, a Onshape od tego czasu się zmienił. Niektóre z tych zmian mogą być w głównym obszarze roboczym. Sprawdź to w Onshape przed ponownym wysłaniem.",
   "f25315c0fa93b677": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape. Tam, gdzie obie strony zmieniły to samo, zachowano tylko jedną wersję. Obejrzyj wynik w Onshape.",
+  "0fb1ce688f9852a8": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape. Nic z nich nie zostało nadpisane, ale nikt nie sprawdził obu razem. Obejrzyj wynik w Onshape.",
+  "e9fab2b7f815e2c4": [
+    "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, a scalenie mogło nadpisać jego zmiany w: ",
+    { "i": 1, "v": "v" },
+    "."
+  ],
+  "927cc009944edd70": "Onshape nadal ma dokument w stanie, w jakim ta osoba go zostawiła. Jeśli czegoś z jej zmian brakuje, zrób to ponownie na tej podstawie.",
+  "cf2ea06bf1e118d6": "Otwórz stan sprzed scalenia",
   "dc7085f821f6e022": "Główny obszar roboczy może zawierać więcej lub mniej, niż sprawdzono. Sprawdź to w Onshape.",
   "fb1122d05169b5ac": "Usuń tymczasową gałąź przed ponownym wysłaniem.",
   "0da81292839ee215": "Kopia lokalna pochodzi sprzed scalenia. Zsynchronizuj ją, aby była aktualna.",

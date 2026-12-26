@@ -357,6 +357,11 @@ const mergedFields = {
    * merge, or Onshape's answer was lost.
    */
   unchecked: Schema.Boolean,
+  /**
+   * What someone else saved to main right before the merge and main may not have any more: features and tabs, by
+   * name. Empty when all of it is there. Absent when nobody saved, or it could not be read.
+   */
+  overwritten: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Main does not have all names and colors that were sent, or did not show them. The draft has them still. */
   lacksLooks: Schema.optionalKey(Schema.Literal(true)),
   /** Whether the new parts are held in main as they were on the branch, and nothing else changed, is not sure. */

@@ -478,6 +478,18 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Sync",
     },
     {
+      name: "merged-over-their-edit",
+      show: during({ _tag: "merged", ...raced, overwritten: ["Fillet 1", "Practice robot"] }),
+      says: "this may have overwritten their changes to: Fillet 1, Practice robot.",
+      next: "Open as it was before",
+    },
+    {
+      name: "merged-beside-their-edit",
+      show: during({ _tag: "merged", ...raced, overwritten: [] }),
+      says: "Nothing of theirs was overwritten, but nobody has checked both together.",
+      next: "Sync",
+    },
+    {
       name: "merged-answer-lost",
       show: during({ _tag: "merged", ...lost }),
       says: "Your main workspace may have more or less than what was checked.",
@@ -1692,6 +1704,28 @@ it("locks the draft while edits to it would be lost", async () => {
   await expect
     .element(page.getByText("Delete the temporary branch before you send again."))
     .toBeVisible();
+});
+
+it("O8 leads to the document as somebody else left it right before the merge", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "merged", ...raced }));
+  await using _app = await openPanel(WIDE);
+  const before = page.getByRole("link", { name: "Open as it was before" });
+  const { documentId, elementId } = draft.manifest!.source;
+  await expect
+    .element(before)
+    .toHaveAttribute(
+      "href",
+      `https://cad.onshape.com/documents/${documentId}/m/${MOVED}/e/${elementId}`,
+    );
+  // Nothing to get back, or nobody knows from where.
+  for (const state of [{ ...raced, overwritten: [] }, lost, { ...merge, unchecked: true }]) {
+    await act(() => cad.set(during({ _tag: "merged", ...state })));
+    await expect.element(before).not.toBeInTheDocument();
+  }
+  await act(() => cad.set(during({ _tag: "merged", ...raced, overwritten: ["Fillet 1"] })));
+  await expect.element(before).toBeVisible();
 });
 
 it("asks before a sync drops a version that another save may have replaced", async () => {
