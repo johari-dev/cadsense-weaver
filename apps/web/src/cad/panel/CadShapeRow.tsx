@@ -57,7 +57,9 @@ type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
 type Seen = { readonly shape: CadShape; readonly isCurrent: boolean } | null;
 
-const FOLDED_KEY = "t3code:cad-shapes-folded";
+/** Whether the user has folded the row of shapes away, in every chat. */
+export const useShapesFolded = () =>
+  useLocalStorage("t3code:cad-shapes-folded", false, Schema.Boolean);
 const NAMES_SHOWN = 3;
 const MilestoneIds = Schema.Array(Schema.String);
 const NO_IDS: ReadonlyArray<string> = [];
@@ -76,6 +78,8 @@ export function CadShapeRow(props: {
   readonly milestonesProblem: ReactNode;
   /** The user has pressed Merge, and the batch does not say so yet. */
   readonly isMerging: boolean;
+  /** The changes went to Onshape, or are on the way, and are not merged and read into the part yet. */
+  readonly isSent: boolean;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
   readonly seen: Seen;
@@ -85,7 +89,7 @@ export function CadShapeRow(props: {
   const gt = useGT();
   const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
-  const [folded, setFolded] = useLocalStorage(FOLDED_KEY, false, Schema.Boolean);
+  const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
   const [incompleteIds, setIncompleteIds] = useLocalStorage(
     `t3code:cad-incomplete-milestones:${scopedThreadKey(props.threadRef)}`,
@@ -217,12 +221,17 @@ export function CadShapeRow(props: {
   // A merge that is under way says nothing about whether the two agree.
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
-  const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null;
+  const isWithoutPreview = rebuild.result?.originalStop !== undefined;
+  const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
-  const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
+  // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
+  const isOnshapesTurn = isWithoutPreview && (props.isSent || hasBranch);
+  const shownNews = !isDraftShown || isOnshapesTurn || (isOpen && !folded) ? null : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
+  /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
+  const level = floats ? "self-center" : "mt-0.5 sm:mt-1 pointer-coarse:mt-0.5";
 
   return (
     <div
@@ -242,7 +251,7 @@ export function CadShapeRow(props: {
         className={cn(
           "flex min-h-0 min-w-0 flex-1 flex-col gap-2",
           // The compact strip scrolls sideways only. Its scrollbar can use the vertical padding.
-          floats ? "self-center" : "overflow-y-auto",
+          floats ? "h-8 self-center pointer-coarse:h-12" : "overflow-y-auto",
         )}
       >
         {folded ? null : (
@@ -302,6 +311,7 @@ export function CadShapeRow(props: {
                   gt`Now, from this computer`,
                   isBehind ? gt`Without your latest changes` : null,
                   isIncomplete ? gt`Incomplete` : null,
+                  gt`Not checked by Onshape`,
                 ]
                   .filter((each) => each !== null)
                   .join(". "),
@@ -346,7 +356,7 @@ export function CadShapeRow(props: {
             <p
               className={cn(
                 "font-medium",
-                folded && "truncate leading-6",
+                folded && "truncate leading-8 pointer-coarse:leading-12",
                 shownNews.isProblem && "text-warning-foreground",
               )}
             >
@@ -386,7 +396,7 @@ export function CadShapeRow(props: {
             <Button
               size="icon-xs"
               variant="ghost-muted"
-              className="mt-0.5 shrink-0 pointer-coarse:size-11"
+              className={cn(level, "shrink-0 pointer-coarse:size-11")}
               aria-label={gt`Save milestone`}
               aria-expanded={isSaving}
               onClick={() => {
@@ -405,7 +415,7 @@ export function CadShapeRow(props: {
         render={
           <Button
             size={folded ? "xs" : "icon-xs"}
-            className="mt-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            className={cn(level, "pointer-coarse:min-h-11 pointer-coarse:min-w-11")}
             variant="ghost-muted"
             aria-label={folded ? gt`Show shapes` : gt`Hide shapes`}
             aria-expanded={!folded}
@@ -565,6 +575,25 @@ function useLocalNews(
   const gt = useGT();
   const messages = useMessages();
   if (copy.operationCount === 0) return null;
+  // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
+  const originalStop = result?.originalStop;
+  if (originalStop !== undefined) {
+    return {
+      title: gt`No preview of changes for this part`,
+      text: [
+        originalStop.unbuildable === undefined
+          ? (originalStop.noShapeWhy ?? originalStop.message)
+          : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
+        shown === "synced" && seen?.shape === "synced" && seen.isCurrent
+          ? gt`So you see the part without your changes.`
+          : null,
+        gt`Your changes are kept. Sending them checks them in Onshape.`,
+      ]
+        .filter((each) => each !== null)
+        .join(" "),
+      isProblem: false,
+    };
+  }
   if (result === null || (result.modelId === null && result.draftRevision !== copy.draftRevision)) {
     return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
   }
@@ -624,8 +653,10 @@ export function CadShapeLabel(props: {
   /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
   readonly milestone: CadMilestone | null;
+  /** The row below has this shape marked. Then only what it leaves out is seen here. */
+  readonly isSaidBelow: boolean;
 }) {
-  const { copy, result, shown, milestone } = props;
+  const { copy, result, shown, milestone, isSaidBelow } = props;
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
@@ -676,6 +707,7 @@ export function CadShapeLabel(props: {
   return (
     <p
       role="status"
+      data-silent={isSaidBelow && leavesOut.length === 0 ? "" : undefined}
       className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4"
     >
       <SharedTooltipTrigger
@@ -683,9 +715,14 @@ export function CadShapeLabel(props: {
         render={
           <span
             role="img"
-            tabIndex={0}
+            // Then the keyboard finds the same on the button below.
+            tabIndex={isSaidBelow ? undefined : 0}
             aria-label={label}
-            className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
+            className={
+              isSaidBelow && leavesOut.length > 0
+                ? "sr-only"
+                : "flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
+            }
           >
             <Icon aria-hidden className="size-3.5 shrink-0" />
             {milestone === null ? (

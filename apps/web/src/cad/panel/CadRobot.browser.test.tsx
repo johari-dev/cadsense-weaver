@@ -309,7 +309,7 @@ installFakeSocket();
 const sent = (app: Awaited<ReturnType<typeof openRobot>>, method: string) =>
   app.cad.calls.filter((call) => call.method === method);
 const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
-const robotSource = page.getByRole("img", { name: "From Onshape. Mates are not checked" });
+const robotSource = page.getByRole("img", { name: "Onshape Main. Mates are not checked" });
 const badge = (count: number) =>
   button(
     `${count} new ${count === 1 ? "part" : "parts"}, only on this computer. Fit isn't checked.`,
@@ -728,10 +728,10 @@ it("R5.25 says that the robot is from before the last sync, also with new parts 
   await expect.element(page.getByText("From before the last sync")).toBeVisible();
   await expect.element(badge(2)).toBeVisible();
   // The new parts are not from there.
-  expect(page.getByText("From Onshape").elements()).toEqual([]);
+  expect(page.getByText("Onshape Main").elements()).toEqual([]);
   await shot("robot-new-before-sync");
   await act(() => useBroken.setState({ error: new CadViewerError({ reason: "lost" }) }));
-  await expect.element(page.getByText("From Onshape")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Onshape Main")).not.toBeInTheDocument();
   await expect.element(badge(2)).toBeVisible();
 });
 
@@ -1035,6 +1035,9 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await expect.element(pieces).toBeVisible();
   await expect.element(pieces).toHaveTextContent("3");
   await expect.element(pieces).toHaveAttribute("tabindex", "0");
+  // L3: as large as the number of features beside it, which can be clicked.
+  const sizeOf = (one: { element(): Element }) => getComputedStyle(one.element()).fontSize;
+  expect(sizeOf(pieces)).toBe(sizeOf(button(/^\d+ features?$/).getByText(/^\d+$/)));
   await expect.element(list).not.toBeInTheDocument();
   await shot("robot-part-opened");
   await button("Back to Practice robot").click();
@@ -1156,9 +1159,9 @@ it("R5.15 says that the newest robot is still on its way to the screen", async (
   await act(() => useLate.setState({ late: after.status.robot!.modelId }));
   await act(() => app.cad.set({ assembly: after }));
   await expect.element(page.getByText("Loading the newest model")).toBeVisible();
-  await expect.element(page.getByText("From Onshape")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Onshape Main")).not.toBeInTheDocument();
   await act(() => useLate.setState({ late: null }));
-  await expect.element(page.getByText("From Onshape")).toBeVisible();
+  await expect.element(page.getByText("Onshape Main")).toBeVisible();
 });
 
 it("R5.16 a view that was turned while the next file loads stays", async () => {
@@ -1535,13 +1538,13 @@ it("says that the model is behind while the robot from before a sync still shows
   await button("Take back").click();
   await expect.element(button(/new parts?, only on this computer/)).not.toBeInTheDocument();
   await expect.element(behind).toBeVisible();
-  expect(page.getByText("From Onshape").elements()).toEqual([]);
+  expect(page.getByText("Onshape Main").elements()).toEqual([]);
   // Also of the same sync, such as after one that was cut off, and until the new file is there.
   await act(() => app.cad.set({ assembly: world.assembly }));
   await expect.element(behind).toBeVisible();
   await act(() => app.cad.set({ assembly: withNew([]).assembly }));
   await expect.element(behind).not.toBeInTheDocument();
-  await expect.element(page.getByText("From Onshape")).toBeVisible();
+  await expect.element(page.getByText("Onshape Main")).toBeVisible();
 });
 
 it("brings a part back also when nothing else has a shape", async () => {

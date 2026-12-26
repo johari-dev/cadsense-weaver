@@ -60,7 +60,10 @@ export function HeaderButton(props: {
           onClick={props.onClick}
         >
           {Icon === null ? null : <Icon aria-hidden />}
-          {props.children}
+          {/* The button's own text is larger on a wide window than the header's numbers that are no button. */}
+          {props.children == null ? null : (
+            <span className="contents text-xs">{props.children}</span>
+          )}
         </Button>
       }
     />
@@ -98,6 +101,10 @@ export function CadModelArea({
           ref={setSource}
           className={cn(
             "flex min-h-8 min-w-0 flex-1 justify-center empty:hidden pointer-coarse:@max-[460px]:order-last pointer-coarse:@max-[460px]:basis-full",
+            // What stands below the model already is only for screen readers here. On a line of its own it
+            // stays, or the model would jump whenever it goes.
+            "@min-[460px]:has-[>[data-silent]]:sr-only",
+            !back && !comparing && "not-pointer-coarse:has-[>[data-silent]]:sr-only",
             // During comparison the buttons can come and go. Give the source the full
             // width on small panels so larger counts never squeeze its warnings.
             (back || comparing) && "@max-[460px]:order-last @max-[460px]:basis-full",

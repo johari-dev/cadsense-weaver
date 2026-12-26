@@ -17,7 +17,7 @@ import {
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -295,7 +295,7 @@ it.each([
     const changes = button("3 changes");
     await expect.element(features).toHaveTextContent("5");
     await expect.element(changes).toHaveTextContent("3");
-    for (const control of [features, label, changes, button(/^Send to Onshape/)]) {
+    for (const control of [features, changes, button(/^Send to Onshape/)]) {
       await expect.element(control).toBeInViewport({ ratio: 1 });
       expect(control.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
         app.panel.element().querySelector("canvas:not([aria-hidden])")!.getBoundingClientRect()
@@ -442,6 +442,86 @@ it("says what this computer cannot show, and why", async () => {
 });
 
 const merge = { mergedInto: SYNCED, microversionId: MOVED, unchecked: false };
+
+/** Of a part that this computer cannot rebuild, whatever is changed. The draft stops there as well. */
+const withoutPreview = (revision: number, fields: Partial<CadLocalResult> = {}) => {
+  const stop = {
+    ...rebuiltHere(revision, "outline").stop!,
+    unbuildable: "Timing belt",
+    noShapeWhy: "This computer could not rebuild the original part completely.",
+  };
+  return rebuiltHere(revision, "outline", { modelId: null, stop, originalStop: stop, ...fields });
+};
+
+it("says once that a part has no preview, and nothing more for each change", async () => {
+  await using app = await openPanel({
+    draft: draftOf(CHANGES, 2),
+    ...rebuilt(withoutPreview(2)),
+  });
+  const title = app.panel.getByText("No preview of changes for this part");
+  await expect.element(title, SLOW).toBeVisible();
+  const status = title.element().closest("[role=status]")!;
+  await expect
+    .poll(() => status.textContent)
+    .toContain(
+      "Weaver cannot build “Timing belt” on this computer yet. So you see the part without your changes. Your changes are kept. Sending them checks them in Onshape.",
+    );
+  await expect.element(label).toHaveTextContent("Onshape MainWithout your changes");
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-no-preview.png" });
+  // It is no problem of the change, so nothing here has the color of one.
+  expect(status.querySelector(".text-warning-foreground")).toBeNull();
+  expect(now.element().querySelector(".bg-warning")).toBeNull();
+  const said: Array<string | null> = [];
+  const observer = new MutationObserver(() => said.push(status.textContent));
+  observer.observe(status, { childList: true, characterData: true, subtree: true });
+  // The next changes are being built, and come out the same.
+  for (const revision of [3, 4]) {
+    const next = { draft: draftOf(CHANGES, revision) };
+    await act(() => app.cad.set({ ...next, ...rebuilt(withoutPreview(revision - 1), revision) }));
+    await act(() => app.cad.set({ ...next, ...rebuilt(withoutPreview(revision)) }));
+  }
+  observer.disconnect();
+  expect(said).toEqual([]);
+  expect(status.isConnected).toBe(true);
+});
+
+it("still warns of a feature that failed in a part without a preview", async () => {
+  const failedAt = (message: string) => {
+    const featureId = OnshapeFeatureId.make("bolts");
+    const features = rebuiltHere(3, "bolts").features.map((one) =>
+      one.featureId === featureId ? ({ ...one, status: "ERROR" } as const) : one,
+    );
+    return { features, stop: { featureId, reason: "failed", message } } as const;
+  };
+  const tooLarge = failedAt("The hole is larger than the plate.");
+  const { originalStop: _, ...result } = withoutPreview(3, tooLarge);
+  await using app = await openPanel({ draft, ...rebuilt(result) });
+  const title = app.panel.getByText("This computer cannot show your changes");
+  await expect.element(title, SLOW).toBeVisible();
+  await expect.element(app.panel).toMatchTextContent(/The hole is larger than the plate\./);
+  await expect.element(app.panel).not.toMatchTextContent(/No preview of changes/);
+});
+
+it("says nothing of a missing preview once Onshape has the changes", async () => {
+  await using app = await openPanel({ draft, ...rebuilt(withoutPreview(3)) });
+  const title = app.panel.getByText("No preview of changes for this part");
+  await expect.element(title, SLOW).toBeVisible();
+  for (const state of [
+    { _tag: "checking" },
+    { _tag: "failed", failure: { _tag: "rebuild-failed", problems: [problem()] } },
+    { _tag: "ready-to-merge", problems: [] },
+    { _tag: "merged", ...merge },
+  ] satisfies ReadonlyArray<CadBatchState>) {
+    await act(() => app.cad.set({ batch: batchOf(state) }));
+    await expect.element(title).not.toBeInTheDocument();
+    await main.click();
+    await expect.element(main).toHaveAttribute("aria-pressed", "true");
+    await expect.element(title).not.toBeInTheDocument();
+  }
+  // Without it the changes are only here again.
+  await act(() => app.cad.set({ batch: null }));
+  await expect.element(title).toBeVisible();
+});
 
 it("says what is shown instead only while that is on screen", async () => {
   await using app = await openPanel({ draft, batch: ready, ...rebuilt(untrusted(3)) });
@@ -780,6 +860,83 @@ it.each([
     expect(app.cad.calls).toEqual([]);
   },
 );
+
+// Whether anybody sees it. For a screen reader it is there in any case.
+const isSeen = (locator: typeof label) => {
+  const { x, y, width, height } = locator.element().getBoundingClientRect();
+  return locator.element().contains(document.elementFromPoint(x + width / 2, y + height / 2));
+};
+it("S1 to S4 names the shape above the model only where the row does not, and warns in any case", async () => {
+  await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  const source = page.getByRole("img", { name: "Local only. Not checked by Onshape" });
+  await expect.element(source).toBeInTheDocument();
+  expect(isSeen(source)).toBe(false);
+  await expect.element(now).toHaveAccessibleName(/Not checked by Onshape$/);
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/said-once.png" });
+  await button("Hide shapes").click();
+  await vi.waitFor(() => expect(isSeen(source)).toBe(true));
+  await button("Show shapes").click();
+  await vi.waitFor(() => expect(isSeen(source)).toBe(false));
+  // The shape is of the draft before the last edit.
+  await act(() => app.cad.set({ draft: { ...later, revision: 31 } }));
+  const warning = page.getByText("Without your latest changes");
+  await expect.element(warning).toBeVisible();
+  expect(isSeen(warning)).toBe(true);
+  expect(isSeen(source)).toBe(false);
+});
+
+it("S11 keeps the model where it is when the shape's name has a line of its own", async () => {
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  await using app = await openPanel(
+    { draft: { ...later, revision: 32 }, ...rebuilt(rebuiltHere(32)) },
+    { width: 380 },
+  );
+  await expect.poll(app.model, SLOW).toBe("local");
+  const source = page.getByRole("img", { name: "Local only. Not checked by Onshape" });
+  await vi.waitFor(() => expect(isSeen(source)).toBe(true));
+  const top = () =>
+    app.panel.element().querySelector("[data-cad-frame]")!.getBoundingClientRect().top;
+  const before = top();
+  await button("Hide shapes").click();
+  await expect.element(button("Show shapes")).toBeVisible();
+  expect(top()).toBe(before);
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/said-once-touch.png" });
+});
+
+const middle = (element: Element) => {
+  const { top, height } = element.getBoundingClientRect();
+  return top + height / 2;
+};
+/** How far the icon of a button beside the shapes is from being level with `word`. */
+const offLevel = (name: string, word: Element) =>
+  Math.abs(middle(button(name).element().querySelector("svg")!) - middle(word));
+
+it("L1 L2 has its icons level with its words, also as a card", async () => {
+  await using _app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
+  await expect.element(now).toBeVisible();
+  const isLevel = () => {
+    for (const name of ["Save milestone", "Hide shapes"])
+      expect(offLevel(name, now.element())).toBeLessThan(1);
+  };
+  isLevel();
+  await button("Save milestone").click();
+  await expect.element(page.getByRole("textbox", { name: "Milestone name" })).toBeVisible();
+  isLevel();
+});
+
+it("L5 has the arrow level beside a folded warning", async () => {
+  await using _app = await openPanel({ draft, ...rebuilt(rebuiltHere(3, "bolts")) });
+  await button("Hide shapes").click();
+  const warning = page.getByText("3 features cannot be shown here");
+  await expect.element(warning).toBeVisible();
+  expect(offLevel("Show shapes", warning.element())).toBeLessThan(1);
+});
 
 it("saves the draft on screen as a milestone, once", async () => {
   await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
