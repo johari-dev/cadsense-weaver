@@ -4760,7 +4760,6 @@
   "14177e7eaeee7838": "O Weaver não conseguiu ler o arquivo dele.",
   "9cc69ca98d524133": "A placa de vídeo não tem memória livre suficiente para ele.",
   "343cf84cd607cfe5": "Os gráficos 3D pararam mais de uma vez.",
-  "6fa2967345a7e558": ["Abrindo ", ["name"]],
   "bc0912a081524a59": "Entre no Onshape para abri-lo",
   "4f612bf1873cfdc6": "Tentando novamente…",
   "fe07417ad744e88c": "Acesso dos agentes",
@@ -8026,5 +8025,7 @@
       }
     ]
   ],
-  "d0fb3b94229eff5a": "O encaixe não é verificado."
+  "d0fb3b94229eff5a": "O encaixe não é verificado.",
+  "4cf98795323ee1a4": "Este Part Studio está vazio. Diga ao agente o que fazer.",
+  "a7dfb4038a3b8049": ["O Weaver ainda não consegue gerar “", ["name"], "” neste computador."]
 }

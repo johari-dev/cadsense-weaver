@@ -409,7 +409,11 @@ it.live("S2 S3 a stop names its feature, and every change that is not in the sha
         { _tag: "delete-feature", featureId: bracket.at(-1)!.featureId },
       ]);
       const result = yield* world.rebuild();
-      assert.deepInclude(result.stop, { featureId: stopAt.featureId, reason: "not-supported" });
+      assert.deepInclude(result.stop, {
+        featureId: stopAt.featureId,
+        reason: "not-supported",
+        unbuildable: "Someone's feature",
+      });
       assert.isNotNull(result.modelId);
       // The size comes before the stop. The deleted fillet stood behind features that are not built.
       assert.deepEqual(changesOf(result), [
@@ -443,6 +447,8 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const stopped = yield* world.rebuild();
       assert.deepInclude(stopped.stop, { featureId: stopAt.featureId, reason: "not-supported" });
       assert.match(stopped.stop!.message, /does not rebuild the original part as Onshape does/);
+      // People get this without what the engine said before it.
+      assert.match(stopped.stop!.noShapeWhy!, /^This computer does not rebuild the original part/);
       assert.isNull(stopped.modelId);
       assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
     }),
@@ -1539,6 +1545,8 @@ it.live("T6 a value that cannot be read stops only what uses it, and is named", 
       });
       const result = yield* hidden.rebuild();
       assert.match(result.stop!.message, /cannot read the value of #thk/);
+      // Said for people already, and says more than the feature's name.
+      assert.notProperty(result.stop, "unbuildable");
       assert.isNull(result.modelId);
     }),
   ),

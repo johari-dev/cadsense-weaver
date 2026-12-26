@@ -6,6 +6,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import type { Tool, Toolkit } from "effect/ai";
 
+import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { assertFullAccess, assertLiveCaller, type Caller, loadCaller } from "./threadAccess.ts";
 
 /** Private constructors only enforce types; the token also blocks runtime construction. */
@@ -59,9 +60,16 @@ const historyReads = Semaphore.makeUnsafe(2);
 export const readsHistory = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare((params: P) => historyReads.withPermits(1)(handle(params)));
 
-/** Acts for the calling thread, which must still have a live run. */
-export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) => liveCaller.pipe(Effect.andThen(handle(params))));
+/**
+ * Acts for the calling thread, which must still have a live run. `around` begins before that is known, for
+ * what others have to hear at once. It must change nothing by itself.
+ */
+export const actsAsCaller = <P, A, E, R, R2 = never>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+  around: <A1, E1, R1>(
+    call: Effect.Effect<A1, E1, R1>,
+  ) => Effect.Effect<A1, E1, R1 | R2 | McpInvocationContext.McpInvocationContext> = (call) => call,
+) => declare((params: P) => around(liveCaller.pipe(Effect.andThen(handle(params)))));
 
 /** Changes app settings. `check` repeats the caller's checks after waits: its modes may have changed. */
 export const writesSettings = <P, A, E, R>(

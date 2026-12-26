@@ -18,10 +18,11 @@ import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { lookLines, looksFor, partLines } from "./looks.ts";
+import { lookLines, looksWith, nameAfter, notNamedLines, partLines, partsMeant } from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
-import { invalid, toFailure } from "./failures.ts";
+import { invalid, STILL_EDITING, toFailure } from "./failures.ts";
+import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
@@ -33,6 +34,22 @@ const FEATURES_PER_PAGE = 60;
 const MAX_LINES = 60;
 /** Tools of agents end at about a minute, and cad_check still looks for the bodies after this. */
 const REBUILT_BY_MS = 50_000;
+/**
+ * Names wait for the shape until then, counted from the start of the edit. A call that is cut off looks like a
+ * failed edit, and would be sent again.
+ */
+const NAMED_BY_MS = 30_000;
+/**
+ * Until then a name waits for the parts that were there before the edit. After it, the robot is looked at once
+ * more, which can take over 15 seconds. Features that come along get more room for that: a name can wait.
+ */
+const BODIES_BY_MS = { withFeatures: 26_000, alone: 29_500 };
+/** An edit that is not ready to be saved by then is not saved. */
+const PREPARED_BY_MS = 45_000;
+/** By then it has an answer, also when the disk has none. */
+const ANSWERED_BY_MS = 50_000;
+/** After this, a tool goes on with the draft as it is. It can still have to wait for the robot after it. */
+const SETTLED_BY = "35 seconds";
 
 /** The caller's own thread is the only one these tools can name. */
 const threadId = Effect.map(
@@ -43,6 +60,20 @@ const threadId = Effect.map(
 const readDraft = Effect.gen(function* () {
   const mirror = yield* CadMirror.CadMirror;
   return yield* mirror.readDraft({ threadId: yield* threadId }).pipe(Effect.mapError(toFailure));
+});
+
+/**
+ * Agents often ask for the result in the same moment as they edit, and mean the draft after it. Gives what to
+ * say when that takes too long, or null.
+ */
+const settled = Effect.gen(function* () {
+  const mirror = yield* CadMirror.CadMirror;
+  return yield* mirror
+    .settled({ threadId: yield* threadId })
+    .pipe(
+      Effect.as(null),
+      Effect.timeoutOrElse({ duration: SETTLED_BY, orElse: () => Effect.succeed(STILL_EDITING) }),
+    );
 });
 
 /** Names in a refusal, which are only there to help. */
@@ -243,12 +274,15 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
   ),
   cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>
     Effect.gen(function* () {
+      const early = yield* settled;
       const lag = yield* partLag;
       const draft = yield* readDraft;
       const { revision, workingFeatures, manifest, workingFilesProblem } = draft;
       if (featureId !== undefined) {
         const feature = workingFeatures.find((candidate) => candidate.featureId === featureId);
-        const why = [lag?.words, yield* goingBack(revision)].flatMap((one) => one ?? []).join(" ");
+        const why = [early, lag?.words, yield* goingBack(revision)]
+          .flatMap((one) => one ?? [])
+          .join(" ");
         if (feature === undefined)
           return yield* invalid(`The draft has no feature ${featureId}. ${why}`.trim());
         return {
@@ -283,7 +317,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       });
       const variables = variableLines(draft, wanted, MAX_LINES);
       const end = cursor + FEATURES_PER_PAGE;
-      const warnings = [lag?.words, workingFilesProblem, yield* goingBack(revision)].flatMap(
+      const warnings = [early, lag?.words, workingFilesProblem, yield* goingBack(revision)].flatMap(
         (one) => one ?? [],
       );
       const failed = workingFeatures.filter(
@@ -305,64 +339,130 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       };
     }),
   ),
-  cad_edit: McpToolAccess.actsAsCaller(({ revision, edits }) =>
-    Effect.gen(function* () {
-      const mirror = yield* CadMirror.CadMirror;
-      const lag = yield* partLag;
-      if (lag?.canEdit === false) return yield* invalid(`${lag.words} Nothing was changed.`);
-      const draft = yield* readDraft;
-      // Before its edits are looked at, which may name features that are gone since.
-      if (draft.revision !== revision)
-        return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
-      const operations = yield* operationsFor(draft, edits);
-      const variableChanges = yield* valuesFor(draft, edits);
-      const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-      const partLooks = yield* looksFor(
-        draft,
-        operations,
-        edits,
-        // Without them no part can be named, which the refusal says.
-        drawing.bodiesAt({ threadId: yield* threadId, draftRevision: draft.revision }).pipe(
-          Effect.timeout("20 seconds"),
-          Effect.orElseSucceed(() => []),
-        ),
-      );
-      // Looking for the bodies can take long, and the robot can have been synced meanwhile.
-      const late = yield* partLag;
-      if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
-      const saved = yield* mirror
-        .updateDraft(
-          {
-            threadId: yield* threadId,
-            revision,
+  cad_edit: McpToolAccess.actsAsCaller(
+    ({ revision, edits }) =>
+      Effect.gen(function* () {
+        const startedAt = yield* Clock.currentTimeMillis;
+        const mirror = yield* CadMirror.CadMirror;
+        const thread = yield* threadId;
+        const left = (byMs: number) =>
+          Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
+        // Saves nothing, so it can be left behind.
+        const preparing = Effect.gen(function* () {
+          const lag = yield* partLag;
+          if (lag?.canEdit === false) return yield* invalid(`${lag.words} Nothing was changed.`);
+          const draft = yield* readDraft;
+          // Before its edits are looked at, which may name features that are gone since.
+          if (draft.revision !== revision)
+            return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
+          const operations = yield* operationsFor(draft, edits);
+          const variableChanges = yield* valuesFor(draft, edits);
+          const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
+          const isOnlyNames = edits.every(({ action }) => action === "set_part");
+          const { meant, refused, bodies } = yield* partsMeant(
+            draft,
             operations,
-            ...(variableChanges && { variableChanges }),
-            ...(partLooks && { partLooks }),
-          },
-          "agent",
-        )
-        .pipe(Effect.catch(refusal));
-      // The edit is saved, so nothing after this may look like a failed edit.
-      const after = yield* readDraft.pipe(Effect.orElseSucceed(() => null));
-      if (after?.revision !== saved.revision)
+            edits,
+            // Without them no part can be named, which the answer says. Only the names wait for them, so they
+            // leave the features their time.
+            Effect.gen(function* () {
+              const looking = drawing
+                .bodiesAt({ threadId: thread, draftRevision: draft.revision })
+                .pipe(Effect.orElseSucceed(() => []));
+              const byMs = isOnlyNames ? BODIES_BY_MS.alone : BODIES_BY_MS.withFeatures;
+              return (yield* inTime(looking, yield* left(byMs))) ?? [];
+            }),
+          );
+          const [first] = refused;
+          // Features and sizes are never lost over a name. Alone, it is refused like any other edit.
+          if (first !== undefined && isOnlyNames)
+            return yield* invalid(`${first.why} Nothing was saved.`);
+          // Looking for the bodies can take long, and the robot can have been synced meanwhile.
+          const late = yield* partLag;
+          if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
+          const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
+          return { operations, variableChanges, meant, refused, late, looks, bodies };
+        });
+        const ready = yield* inTime(preparing, yield* left(PREPARED_BY_MS));
+        if (ready === null)
+          return yield* invalid(
+            "Reading the draft, its shape or the robot takes very long now. Nothing was saved. Try again.",
+          );
+        const { operations, variableChanges, meant, refused, late, looks, bodies } = ready;
+        const drawn = yield* inTime(
+          mirror
+            .updateDraft(
+              {
+                threadId: thread,
+                revision,
+                operations,
+                ...(variableChanges && { variableChanges }),
+                ...(looks && { partLooks: looks }),
+              },
+              "agent",
+            )
+            .pipe(Effect.catch(refusal)),
+          yield* left(ANSWERED_BY_MS),
+        );
+        if (drawn === null)
+          return yield* invalid(
+            "Saving takes very long on this computer, and nobody knows yet whether this edit is saved. Use cad_read before you send it again.",
+          );
+        // The edit is saved, so nothing after this may look like a failed edit.
+        const named =
+          looks !== null || meant.length === 0
+            ? { ...drawn, refused: [], bodies: looks === null ? [] : bodies, isUnsure: false }
+            : yield* nameAfter(thread, drawn.revision, operations, meant, {
+                forShape: yield* left(NAMED_BY_MS),
+                forAll: yield* left(ANSWERED_BY_MS),
+              });
+        const notNamed = bounded(notNamedLines([...refused, ...named.refused]));
+        const after = yield* inTime(readDraft.pipe(Effect.orElseSucceed(() => null)), 4_000);
+        if (named.isUnsure)
+          return {
+            // The last one that is sure. A later one may hold somebody else's edits.
+            revision: named.revision,
+            changes: [],
+            problems: [],
+            ...(notNamed.length > 0 && { notNamed }),
+            warning:
+              "The features are saved. Saving the names takes very long, and nobody knows yet whether they are set. Use cad_read, then cad_check.",
+          };
+        if (after?.revision !== named.revision)
+          return {
+            revision: named.revision,
+            changes: [],
+            problems: [],
+            ...(notNamed.length > 0 && { notNamed }),
+            warning: `Saved, but not checked: ${
+              after === null
+                ? "the draft could not be read again"
+                : "the draft changed again right after"
+            }. Use cad_read, then cad_check.`,
+          };
         return {
-          revision: saved.revision,
-          changes: [],
-          problems: [],
-          warning:
-            "Saved, but not checked: the draft changed again right after. Use cad_read, then cad_check.",
+          revision: named.revision,
+          changes: bounded([...lookLines(after, named.bodies), ...changeLines(after)]),
+          problems: boundedProblems(checkDraft(after).problems),
+          ...(notNamed.length > 0 && {
+            notNamed,
+            // Those of the shape after the edit, if it is known.
+            parts: bounded(partLines(after, named.bodies).parts),
+          }),
+          ...(late !== null && { warning: late.words }),
         };
-      return {
-        revision: saved.revision,
-        changes: bounded([...lookLines(after), ...changeLines(after)]),
-        problems: boundedProblems(checkDraft(after).problems),
-        ...(late !== null && { warning: late.words }),
-      };
-    }),
+      }),
+    // From the first moment, because agents ask for the result in the same one.
+    (call) =>
+      Effect.gen(function* () {
+        const mirror = yield* CadMirror.CadMirror;
+        return yield* mirror.inSteps(yield* threadId, call);
+      }),
   ),
   cad_check: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const startedAt = yield* Clock.currentTimeMillis;
+      const early = yield* settled;
       const lag = yield* partLag;
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
@@ -385,12 +485,13 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       return {
         ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,
-        changes: bounded([...lookLines(draft), ...changeLines(draft)]),
+        changes: bounded([...lookLines(draft, bodies), ...changeLines(draft)]),
         problems: boundedProblems(problems),
         rebuilt: bounded(rebuilt),
         // Without any, nobody knows where the names go.
         parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
         notChecked: [
+          ...(early === null ? [] : [early]),
           ...(lag === null ? [] : [lag.words]),
           "Whether Onshape rebuilds the part the same way. That is only known after the user sends it, with Send to Onshape in the CAD panel.",
           ...(problems.length > MAX_LINES

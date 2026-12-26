@@ -71,6 +71,10 @@ export class CadPlacedDrawing extends Context.Service<
       },
       CadLocalError
     >;
+    /** The bodies of just this rebuild, which is of the draft as it is now. Empty when it made none. */
+    readonly bodiesIn: (
+      input: CadThreadInput & { readonly result: CadLocalResult },
+    ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
     /** The bodies of the draft at that revision, or `draft-changed`. */
     readonly bodiesAt: (
       input: CadThreadInput & { readonly draftRevision: number },
@@ -271,6 +275,11 @@ const make = Effect.gen(function* () {
   const bodiesAt: CadPlacedDrawing["Service"]["bodiesAt"] = ({ threadId, draftRevision }) =>
     drawnAt(threadId, draftRevision).pipe(Effect.map((draft) => draft?.bodies ?? []));
 
+  const bodiesIn: CadPlacedDrawing["Service"]["bodiesIn"] = ({ threadId, result }) =>
+    result.modelId === null
+      ? Effect.succeed([])
+      : bodiesOf(threadId, result).pipe(Effect.map((draft) => draft?.bodies ?? []));
+
   const inDraft: CadPlacedDrawing["Service"]["inDraft"] = Effect.fn("CadPlacedDrawing.inDraft")(
     function* ({ threadId, parts, draftRevision }) {
       if (!parts.some(isOfDraft)) return { parts, bodies: [], isWhole: true };
@@ -324,7 +333,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  return CadPlacedDrawing.of({ inDraft, bodies, bodiesAt, whereabouts, draw, follow });
+  return CadPlacedDrawing.of({ inDraft, bodies, bodiesIn, bodiesAt, whereabouts, draw, follow });
 });
 
 export const layer = Layer.effect(CadPlacedDrawing, make);
