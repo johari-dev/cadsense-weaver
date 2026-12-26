@@ -1794,6 +1794,8 @@ function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
       </div>
       <div className="flex flex-col gap-1.5 pr-2 text-muted-foreground empty:hidden">
         <NewerChanges batch={batch} draft={draft} />
+        {/* Known since the merge, and nothing that the check could still change. */}
+        <MixedMerge batch={batch} />
         {notices}
       </div>
     </section>

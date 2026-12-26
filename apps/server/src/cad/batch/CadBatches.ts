@@ -213,7 +213,9 @@ const UnsureInsert = Schema.Struct({
 const SavedBatch = Schema.Struct({
   formatVersion: Schema.Literal(1),
   /** Without what `published` works out from the rest. */
-  batch: Schema.Struct(Struct.omit(CadBatch.fields, ["checkedBranch", "replacedBranchIds"])),
+  batch: Schema.Struct(
+    Struct.omit(CadBatch.fields, ["checkedBranch", "replacedBranchIds", "finishing"]),
+  ),
   accountId: OnshapeUserId,
   /** Of the lists. A version of Weaver that speaks another one starts over instead of going on. */
   apiVersion: Schema.String,
@@ -4049,14 +4051,20 @@ const make = Effect.gen(function* () {
     checkMerge,
     discard,
     latest: ({ threadId }) =>
-      Stream.unwrap(Effect.map(open(threadId), SubscriptionRef.changes)).pipe(
-        Stream.zipLatest(
-          SubscriptionRef.changes(finishing).pipe(
-            Stream.map((all) => all.get(threadId)?.step),
-            Stream.changes,
+      Stream.unwrap(
+        Effect.map(open(threadId), (ref) =>
+          // Both as they are now, however late a client comes to read it. Of two changes it would get pairs that
+          // never were, such as a merge that seems to be left alone.
+          Stream.merge(SubscriptionRef.changes(ref), SubscriptionRef.changes(finishing)).pipe(
+            Stream.mapEffect(() =>
+              Effect.all([SubscriptionRef.get(ref), SubscriptionRef.get(finishing)]),
+            ),
+            Stream.map(([saved, all]) => ({ saved, step: all.get(threadId)?.step })),
+            Stream.changesWith((a, b) => a.saved === b.saved && a.step === b.step),
           ),
         ),
-        Stream.map(([saved, step]) => {
+      ).pipe(
+        Stream.map(({ saved, step }) => {
           if (saved === null) return null;
           const batch = published(saved);
           return step !== undefined && hasLanded(batch.state)

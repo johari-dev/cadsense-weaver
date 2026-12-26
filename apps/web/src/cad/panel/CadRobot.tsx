@@ -304,6 +304,11 @@ function OpenedRobot(props: {
   );
   const marked = changed.filter((id) => inSight.has(id));
   const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
+  /** Weaver brings it up to a merge by itself, if what was merged can be on it. */
+  const isFollowing =
+    !!batch?.finishing &&
+    batch.plan.source.documentId === assembly.ref.documentId &&
+    batch.plan.source.workspaceId === assembly.ref.workspaceId;
   // Merged parts leave the list before the robot is read again, and that can fail.
   const isBeforeMerge =
     batch !== null &&
@@ -569,7 +574,7 @@ function OpenedRobot(props: {
           {gt`The new parts may already be in Onshape.`}
         </p>
       ) : null}
-      {status.isOlderThanPart && !status.isLoading && !batch?.finishing ? (
+      {status.isOlderThanPart && !status.isLoading && !isFollowing ? (
         <div
           className={cn(
             CAD_SURFACE_CLASS,
@@ -666,7 +671,7 @@ function OpenedRobot(props: {
           />
         ) : null}
         <InModelHeader at="start">
-          <SyncRobot status={status} actions={actions} isUpdating={!!batch?.finishing} />
+          <SyncRobot status={status} actions={actions} isUpdating={isFollowing} />
           <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
             <PartsCount
               {...counts}

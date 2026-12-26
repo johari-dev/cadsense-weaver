@@ -1110,6 +1110,7 @@ const startWorld = Effect.fn("startWorld")(function* (
       modelsFail = how;
     },
     saves: () => saves,
+    latest: Stream.suspend(() => batches().latest({ threadId })),
     /** What the panel is told, as it is told. */
     told: Effect.suspend(() => {
       const heard: Array<CadBatch> = [];
@@ -5568,6 +5569,32 @@ scenario("F4 F5 F6 F9 F10 nothing goes on once main cannot be read, nor after a 
       "merged, through",
     ]);
   }),
+);
+
+scenario(
+  "F19 a client that reads late never hears of a merge that seems to be left alone",
+  (world) =>
+    Effect.gen(function* () {
+      const heard: Array<CadBatch> = [];
+      const reads = yield* Deferred.make<void>();
+      yield* world.latest.pipe(
+        Stream.runForEach((batch) =>
+          Effect.gen(function* () {
+            if (batch === null) return;
+            heard.push(batch);
+            // Its window sleeps from the first news of the send on.
+            yield* Deferred.await(reads);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* applyAndMerge(world);
+      yield* through(yield* world.told);
+      yield* Deferred.succeed(reads, undefined);
+      assert.strictEqual((yield* through(heard)).branchWorkspaceId, null);
+      assert.deepEqual(afterLanding(heard), ["merged, through"]);
+    }),
 );
 
 // What became of a merge

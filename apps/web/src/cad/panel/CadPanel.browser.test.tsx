@@ -2395,6 +2395,13 @@ it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, 
   await expect.element(page.getByText("Checking your main workspace").last()).toBeVisible();
   await isQuiet();
   await page.screenshot({ path: "__screenshots__/cad-panel/finishing-checking.png" });
+  // F20: what somebody else saved during the merge is known already.
+  const mixed = { _tag: "merged-unverified", ...raced } as const;
+  await act(() => cad.set(during(mixed, { ...agreed, finishing: "checking" })));
+  await expect
+    .element(page.getByText(/^Someone saved to Onshape just before the merge/))
+    .toBeVisible();
+  await expect.element(page.getByText("Checking your main workspace").last()).toBeVisible();
   // What was sent is in main, which is said at once.
   const good = { _tag: "merged", ...merge } as const;
   await act(() => cad.set(during(good, { ...agreed, finishing: "updating" })));
