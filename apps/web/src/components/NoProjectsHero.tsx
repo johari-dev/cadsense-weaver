@@ -3,7 +3,8 @@ import { T, useGT } from "gt-react";
 import { MessageSquareDashedIcon, PlusIcon } from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
-import { CAN_START_FROM_LINK, StartScreen } from "../cad/start/StartScreen";
+import { CAN_START_FROM_LINK } from "../cad/enabled";
+import { StartScreen } from "../cad/start/StartScreen";
 import { isElectron } from "../env";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { usePrimaryEnvironmentId } from "../state/environments";

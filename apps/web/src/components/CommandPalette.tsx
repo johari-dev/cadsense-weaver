@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { CAN_START_FROM_LINK } from "../cad/enabled";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 
@@ -38,6 +39,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BotIcon,
+  BoxIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
   FileSearchIcon,

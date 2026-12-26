@@ -4,7 +4,8 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
-import { CAN_START_FROM_LINK, StartScreen } from "../cad/start/StartScreen";
+import { CAN_START_FROM_LINK } from "../cad/enabled";
+import { StartScreen } from "../cad/start/StartScreen";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";

@@ -70,10 +70,7 @@ export function useStartLink(environmentId: EnvironmentId) {
   const open = async ({ url, name }: { readonly url: string; readonly name: string | null }) => {
     const signal = begin({ _tag: "opening", name });
     const threadId = newThreadId();
-    const opened = await openLink(
-      { environmentId, input: { threadId, url, name } },
-      { signal },
-    );
+    const opened = await openLink({ environmentId, input: { threadId, url, name } }, { signal });
     if (signal.aborted) return;
     if (opened._tag === "Failure") return failed(opened);
     const projectRef = scopeProjectRef(environmentId, opened.value.projectId);

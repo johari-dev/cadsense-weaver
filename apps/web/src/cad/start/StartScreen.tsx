@@ -2,7 +2,7 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   BotIcon,
   BoxIcon,
@@ -29,15 +29,12 @@ import { useScratchProject } from "../../hooks/useScratchProject";
 import { newThreadId } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { completeOnboarding } from "../../onboarding/firstRun";
+import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { CAD_ENABLED } from "../enabled";
 import { cadEnvironment } from "../panel/cadEnvironment";
 import { StartLinkCard } from "./StartLinkCard";
 import { useStartLink } from "./useStartLink";
-
-/** Only the desktop app can sign in to Onshape. */
-export const CAN_START_FROM_LINK = CAD_ENABLED && isElectron;
 
 /** Other text on the clipboard is not for this screen. */
 const isForUs = (text: string) => /onshape\.com/i.test(text);
@@ -54,7 +51,8 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
   const onPasteAnywhere = useEffectEvent((event: ClipboardEvent) => {
     const { target } = event;
     // Whatever has the text cursor gets it, such as the field itself or a dialog over this screen.
-    if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable]")) return;
+    if (target instanceof HTMLElement && target.closest("input, textarea, [contenteditable]"))
+      return;
     const pasted = event.clipboardData?.getData("text/plain") ?? "";
     if (isForUs(pasted)) void link.start(pasted);
   });
@@ -202,14 +200,8 @@ function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId })
 
 /** Which agents can be talked to. None is needed to open a CAD. */
 function Agents({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const { checking, readyCount, firstClass, found } = useWelcomeAgents(environmentId);
-  const messages = useMessages();
-  void messages;
+  const { checking, readyCount, firstClass, found, serverConfig } = useWelcomeAgents(environmentId);
   if (checking && readyCount === 0) return <div className="h-14 shrink-0" />;
-  const agents = [
-    ...firstClass.map(({ provider, isReady }) => ({ provider, isReady })),
-    ...found.map(({ provider, state }) => ({ provider, isReady: state === "ready" })),
-  ];
   return (
     <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-center gap-x-1 px-6 pb-3 text-sm text-muted-foreground">
       {readyCount === 0 ? (
@@ -226,8 +218,8 @@ function Agents({ environmentId }: { readonly environmentId: EnvironmentId }) {
           </Button>
         </>
       ) : (
-        agents.map(({ provider, isReady }) =>
-          isReady ? (
+        [...firstClass, ...found].map((provider) =>
+          welcomeAgentState(provider, serverConfig?.settings) === "ready" ? (
             <span key={provider.instanceId} className="flex items-center gap-1.5 px-2">
               <CheckIcon aria-hidden className="size-4 text-success-foreground" />
               {agentName(provider)}

@@ -1,0 +1,343 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  CAD_WS_METHODS,
+  type CadError,
+  type CadLink,
+  type CadOpenLinkInput,
+  type CadReadLinkInput,
+  CadRequestError,
+  type DesktopBridge,
+  OnshapeSignedOutError,
+  OnshapeUserId,
+  ProjectId,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { AppRoot } from "~/AppRoot";
+// Its first transform is slow; importing it here keeps that out of the tests' timeout.
+import "~/components/ChatView";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { getRouter } from "~/router";
+import { installFakeCad } from "../../../test/fakeCad";
+import {
+  answerRpc,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  PROJECT_ID,
+  threadWithHistory,
+} from "../../../test/fakeEnvironment";
+import { installFakeSocket } from "../../../test/fakeSocket";
+import { act, render } from "../../../test/render";
+
+// The failures (S1 to S12) are in the lane's list for the first screen.
+
+vi.mock(import("~/env"), async (original) => ({ ...(await original()), isElectron: true }));
+installFakeSocket();
+
+const ROBOT = ProjectId.make("project-robot");
+const SCRATCH = ProjectId.make("project-scratch");
+const SIGNED_IN = {
+  _tag: "signed-in",
+  accountId: OnshapeUserId.make("4".repeat(24)),
+  name: "Test user",
+} as const;
+const LINK = "https://cad.onshape.com/documents/robot";
+const TAB = {
+  _tag: "tab",
+  url: LINK,
+  name: "Practice robot",
+  isViewOnly: false,
+  hasConfiguration: false,
+} as const satisfies CadLink;
+
+const field = page.getByRole("textbox", { name: "Onshape link" });
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+const heading = (name: string) => page.getByRole("heading", { name });
+const shot = (name: string) =>
+  page.screenshot({ path: `./__screenshots__/start-screen/${name}.png` });
+
+async function openScreen(at = "/new") {
+  const stack = new AsyncDisposableStack();
+  stack.use(
+    installFakeEnvironment([threadWithHistory("thread-before", 1)], {
+      extraProjects: [
+        { id: ROBOT, title: "Practice robot" },
+        { id: SCRATCH, title: "scratch" },
+      ],
+      scratchWorkspaceRoot: "/workspace/scratch",
+    }),
+  );
+  stack.use(
+    answerRpc(WS_METHODS.projectsEnsureScratch, () => Effect.succeed({ projectId: SCRATCH })),
+  );
+  const cad = stack.use(installFakeCad({}));
+  const server = {
+    /** What it is asked, in order. */
+    asked: [] as Array<{ readonly read: string } | { readonly open: CadOpenLinkInput }>,
+    link: (_url: string): CadLink | CadError => TAB,
+    refusal: null as CadError | null,
+    /** Before a link is open. */
+    wait: Effect.void as Effect.Effect<void>,
+    cancelled: 0,
+  };
+  stack.use(
+    answerRpc(CAD_WS_METHODS.readLink, ({ url }: CadReadLinkInput) =>
+      Effect.suspend((): Effect.Effect<CadLink, CadError> => {
+        server.asked.push({ read: url });
+        const answer = server.link(url);
+        return "message" in answer ? Effect.fail(answer) : Effect.succeed(answer);
+      }),
+    ),
+  );
+  stack.use(
+    answerRpc(CAD_WS_METHODS.openLink, (input: CadOpenLinkInput) =>
+      Effect.gen(function* () {
+        server.asked.push({ open: input });
+        yield* server.wait;
+        return server.refusal === null ? { projectId: ROBOT } : yield* server.refusal;
+      }).pipe(Effect.onInterrupt(() => Effect.sync(() => (server.cancelled += 1)))),
+    ),
+  );
+  /** Onshape's window, which the desktop app opens. */
+  const signIn = vi.fn<DesktopBridge["openOnshapeSignIn"]>();
+  const signOut = vi.fn(() => cad.set({ session: { _tag: "signed-out", ended: false } }));
+  const shipped = window.desktopBridge;
+  window.desktopBridge = {
+    openOnshapeSignIn: signIn,
+    signOutOfOnshape: signOut,
+  } as unknown as DesktopBridge;
+  stack.defer(() => void (window.desktopBridge = shipped));
+  const before = useComposerDraftStore.getState();
+  stack.defer(() => void useComposerDraftStore.setState(before, true));
+  stack.defer(() => localStorage.removeItem("weaver:start-link:v1"));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  localStorage.setItem("t3code:theme-appearance-mode", "dark");
+  await page.viewport(1440, 900);
+  const router = getRouter(createMemoryHistory({ initialEntries: [at] }));
+  await router.load();
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  await expect.element(field).toBeVisible();
+  return Object.assign(stack, {
+    cad,
+    server,
+    signIn,
+    signOut,
+    router,
+    path: () => router.state.location.pathname,
+    /** The chat that is open, if it is one that waits for its first message. */
+    chat: () => {
+      const id = /^\/draft\/(.+)$/.exec(router.state.location.pathname)?.[1];
+      return id === undefined
+        ? null
+        : useComposerDraftStore.getState().getDraftSession(DraftId.make(id));
+    },
+  });
+}
+
+/** As Ctrl+V, which a test cannot press without the machine's own clipboard. */
+const paste = (target: Element, text: string) => {
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", text);
+  return act(() => {
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  });
+};
+
+it("S1 S5 opens a pasted link in a new chat of its project, without another click", async () => {
+  await using app = await openScreen();
+  await shot("first");
+  // Text that waits in another chat of the project stays where it is.
+  const other = DraftId.make("with-text");
+  const project = scopeProjectRef(ENVIRONMENT_ID, ROBOT);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(project, other, { threadId: ThreadId.make("with-text-thread") });
+  useComposerDraftStore.getState().setPrompt(other, "Not sent yet");
+  // Nothing has the text cursor.
+  await paste(document.body, `  ${LINK}\n`);
+  await vi.waitFor(() => expect(app.chat()).not.toBeNull());
+  const [read, open] = app.server.asked;
+  expect(read).toEqual({ read: LINK });
+  expect(open).toMatchObject({ open: { url: LINK, name: "Practice robot" } });
+  expect(app.chat()).toMatchObject({
+    projectId: ROBOT,
+    threadId: (open as { open: CadOpenLinkInput }).open.threadId,
+    cad: { isThere: true, name: "Practice robot" },
+  });
+  await expect.element(page.getByRole("region", { name: /^CAD/ })).toBeVisible();
+  expect(useComposerDraftStore.getState().getComposerDraft(other)?.prompt).toBe("Not sent yet");
+  // S6: the next time, the field is empty.
+  await act(() => app.router.navigate({ to: "/new" }));
+  await expect.element(field).toHaveValue("");
+});
+
+it("S2 S6 asks for the sign-in when it is needed, and goes on by itself", async () => {
+  await using app = await openScreen();
+  await act(() => app.cad.set({ session: { _tag: "signed-out", ended: false } }));
+  await act(() => field.element().focus());
+  await paste(field.element(), LINK);
+  await expect.element(heading("Sign in to Onshape to open it")).toBeVisible();
+  expect(app.server.asked).toEqual([]);
+  await shot("sign-in");
+  // It is there again after a restart.
+  expect(localStorage.getItem("weaver:start-link:v1")).toContain(LINK);
+
+  app.signIn.mockResolvedValueOnce(false);
+  await button("Sign in").click();
+  await expect
+    .element(page.getByText("The Onshape window closed before you signed in."))
+    .toBeVisible();
+  await expect.element(field).toHaveValue(LINK);
+
+  app.signIn.mockImplementationOnce(async () => {
+    await app.cad.set({ session: SIGNED_IN });
+    return true;
+  });
+  await button("Sign in").click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+});
+
+it("S2 S3 keeps the link when the session ends while it opens", async () => {
+  await using app = await openScreen();
+  app.server.refusal = new OnshapeSignedOutError();
+  await paste(document.body, LINK);
+  await expect.element(heading("Sign in to Onshape to open it")).toBeVisible();
+  await expect.element(field).toHaveValue(LINK);
+  expect(app.path()).toBe("/new");
+});
+
+it("S4 opens nothing for a user who cancelled, went elsewhere or pasted another link", async () => {
+  await using app = await openScreen();
+  const opened = Deferred.makeUnsafe<void>();
+  app.server.wait = Deferred.await(opened);
+  await paste(document.body, LINK);
+  await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
+  await shot("opening");
+  await button("Cancel").click();
+  await expect.element(button("Just chat")).toBeVisible();
+  await expect.element(field).toHaveValue(LINK);
+  await vi.waitFor(() => expect(app.server.cancelled).toBe(1));
+
+  await userEvent.click(field);
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
+  await act(() => app.router.navigate({ to: "/settings/about" }));
+  await vi.waitFor(() => expect(app.server.cancelled).toBe(2));
+  await act(() => Effect.runPromise(Deferred.succeed(opened, undefined)));
+  expect(app.path()).toBe("/settings/about");
+});
+
+it("S7 leaves other text and other fields alone", async () => {
+  await using app = await openScreen();
+  await paste(document.body, "a sentence that somebody copied");
+  await expect.element(field).toHaveValue("");
+  const search = document.createElement("input");
+  document.body.append(search);
+  await paste(search, LINK);
+  search.remove();
+  await expect.element(field).toHaveValue("");
+  expect(app.server.asked).toEqual([]);
+});
+
+it("S3 says what a link is that does not open, with the one thing to do about it", async () => {
+  await using app = await openScreen();
+  app.server.link = () => new CadRequestError({ reason: "no-access" });
+  await paste(document.body, LINK);
+  await expect.element(heading("Test user can't open this link")).toBeVisible();
+  await shot("no-access");
+  app.server.link = () => TAB;
+  app.signIn.mockImplementationOnce(async () => {
+    await app.cad.set({ session: { ...SIGNED_IN, name: "Other user" } });
+    return true;
+  });
+  await button("Switch account").click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.signOut).toHaveBeenCalledOnce();
+
+  await act(() => app.router.navigate({ to: "/new" }));
+  app.server.link = () => new CadRequestError({ reason: "not-a-document" });
+  await field.fill("my robot");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("alert")).toHaveTextContent(/not the link of an Onshape/);
+  await field.fill("");
+  await expect.element(button("Just chat")).toBeVisible();
+  expect(app.path()).toBe("/new");
+});
+
+it("lets the user choose a tab, and leads from a version to the main workspace", async () => {
+  await using app = await openScreen();
+  const plate = `${LINK}/plate`;
+  app.server.link = (url) =>
+    url.endsWith("/v")
+      ? { _tag: "version", mainUrl: LINK, name: "Practice robot" }
+      : {
+          _tag: "document",
+          name: "Practice robot",
+          isViewOnly: false,
+          tabs: [
+            { url: LINK, name: "Whole robot", kind: "assembly" },
+            { url: plate, name: "Side plate", kind: "part-studio" },
+          ],
+        };
+  await paste(document.body, `${LINK}/v`);
+  await expect.element(heading("This link is of a saved version")).toBeVisible();
+  await shot("version");
+  await button("Open the main workspace").click();
+  await expect.element(heading("What should open?")).toBeVisible();
+  await shot("choose");
+  await page.getByRole("button", { name: /Side plate/ }).click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.server.asked.at(-1)).toMatchObject({ open: { url: plate, name: "Practice robot" } });
+});
+
+it("S11 says before it opens what is not as the user may think", async () => {
+  await using app = await openScreen();
+  app.server.link = () => ({ ...TAB, isViewOnly: true, hasConfiguration: true });
+  await paste(document.body, LINK);
+  await expect.element(heading("You can only view this document")).toBeVisible();
+  await expect.element(page.getByText(/Weaver opens the default configuration/)).toBeVisible();
+  await shot("view-only");
+  expect(app.server.asked).toHaveLength(1);
+  await button("Open").click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+});
+
+it("S9 S12 is the first screen of all, and leads to a part, a chat and the agents", async () => {
+  await using app = await openScreen("/welcome");
+  await shot("welcome");
+  await button("New part").click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(SCRATCH));
+  const { threadId } = app.chat()!;
+  expect(app.cad.calls).toEqual([{ method: "startPart", input: { threadId } }]);
+  await expect.element(page.getByRole("region", { name: /^CAD/ })).toBeVisible();
+
+  await act(() => app.router.navigate({ to: "/new" }));
+  await button("Just chat").click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(SCRATCH));
+  expect(app.chat()?.threadId).not.toBe(threadId);
+
+  await act(() => app.router.navigate({ to: "/welcome", search: { agents: true } }));
+  await expect.element(page.getByRole("heading", { name: "Agents" })).toBeVisible();
+  await expect.element(field).not.toBeInTheDocument();
+});
+
+it("S8 does not come back at a start with projects", async () => {
+  await using app = await openScreen();
+  await act(() => app.router.navigate({ to: "/" }));
+  await vi.waitFor(() => expect(app.path()).toMatch(/^\/draft\//));
+  expect([PROJECT_ID, ROBOT, SCRATCH]).toContain(app.chat()?.projectId);
+});
