@@ -59,17 +59,29 @@ export const make = Effect.gen(function* () {
 });
 
 /** A choice, undo or redo can return to the same contents under a different revision. */
-export function summaries(group: Group, present: string): ReadonlyArray<CadMilestone> {
+export function summaries(
+  group: Group & { readonly beforeSync?: boolean },
+  present: string,
+): ReadonlyArray<CadMilestone> {
   const current = group.items.find(
-    ({ stored: { draft } }) =>
-      contentIdOf(draft.baseFeatures, draft.workingFeatures, [], draft.partLooks) === present,
+    ({ stored: { draft, variables } }) =>
+      contentIdOf(
+        draft.baseFeatures,
+        draft.workingFeatures,
+        variables?.changes ?? [],
+        draft.partLooks,
+      ) === present,
   );
   return group.items.map((item) => {
     const { milestone } = item.stored;
     return {
       ...milestone,
-      canRestore: group.start === present || current !== undefined,
-      option: { ...milestone.option, isCurrent: current === item },
+      canRestore: !group.beforeSync && (group.start === present || current !== undefined),
+      option: {
+        ...milestone.option,
+        isCurrent: !group.beforeSync && current === item,
+        ...(group.beforeSync && { beforeSync: true as const }),
+      },
     };
   });
 }

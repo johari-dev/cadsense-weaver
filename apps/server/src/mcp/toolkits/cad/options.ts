@@ -21,19 +21,27 @@ import {
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { checkDraft } from "./check.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { partLag } from "./partLag.ts";
 import type { CadEdit, OptionsInput } from "./tools.ts";
 
 const volumeText = (mm3: number | null) =>
   mm3 === null ? "volume unavailable" : `${Number((mm3 / 1000).toPrecision(5))} cm³`;
 
 const lines = (items: ReadonlyArray<CadMilestone>) =>
-  items.flatMap(({ milestoneId, name, option, canRestore }) =>
-    option
-      ? [
-          `${option.letter}. ${name} (${milestoneId}), ${volumeText(option.volumeMm3)}. ${option.tradeoff}${option.isCurrent ? " In the draft." : canRestore ? "" : " Draft changed. Cannot choose."}`,
-        ]
-      : [],
-  );
+  items.flatMap(({ milestoneId, name, option, canRestore }) => {
+    if (!option) return [];
+    const state = option.beforeSync
+      ? "From before sync. Cannot choose."
+      : option.isCurrent
+        ? "In the draft."
+        : canRestore
+          ? ""
+          : "Draft changed. Cannot choose.";
+    const volume = volumeText(option.volumeMm3);
+    return [
+      `${option.letter}. ${name} (${milestoneId}), ${volume}. ${option.tradeoff} ${state}`.trim(),
+    ];
+  });
 
 export const cadOptions = Effect.fn("CadToolkit.options")(function* (
   { revision, choose, refine, options }: OptionsInput,
@@ -46,11 +54,15 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
     thread: { threadId },
   } = yield* McpInvocationContext.McpInvocationContext;
   const mirror = yield* CadMirror.CadMirror;
+  const lag = yield* partLag;
+  if (lag?.canEdit === false) return yield* invalid(lag.words);
   const draft = yield* mirror.readDraft({ threadId }).pipe(Effect.mapError(toFailure));
   if (draft.revision !== revision || draft.workingFilesProblem)
     return yield* invalid("The draft changed or has unreadable edits. Check cad_read first.");
-  if (draft.manifest)
-    return yield* invalid("Options require a part started here that has no Onshape destination.");
+  if (draft.manifest && !draft.baseFeatures.length)
+    return yield* invalid(
+      "Options need an existing synced part or a new part without a destination.",
+    );
   const list = yield* Stream.runHead(mirror.milestones({ threadId })).pipe(
     Effect.mapError(toFailure),
     Effect.map(Option.getOrThrow),
@@ -77,7 +89,7 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
       revision: saved.revision,
       choices: [],
       problems,
-      status: `${found.name} is in the local draft. Nothing sent.`,
+      status: `${found.name} is in the local draft. Nothing sent. ${lag?.words ?? ""}`.trim(),
     };
   }
   if (!options && !refine)
@@ -85,7 +97,7 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
       revision,
       choices: lines(choices),
       problems,
-      status: "Only listed. The draft is unchanged.",
+      status: lag?.words ?? "Only listed. The draft is unchanged.",
     };
   if (!options || (refine ? options.length !== 1 || choices.length >= 4 : options.length < 2))
     return yield* invalid("Offer 2 to 4 options, or refine one if fewer than 4 are offered.");
@@ -97,11 +109,10 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
         .pipe(Effect.mapError(toFailure))).draft
     : draft;
   const builds = yield* CadLocalRebuilds.CadLocalRebuilds;
-  const measure = (features: CadDraft["workingFeatures"]) =>
-    builds.measureOption(threadId, features).pipe(Effect.mapError(toFailure));
-  const base = yield* measure(draft.workingFeatures);
+  const measure = yield* builds.measureOption(threadId, draft).pipe(Effect.mapError(toFailure));
+  const base = yield* measure(draft).pipe(Effect.mapError(toFailure));
   if ("problem" in base)
-    return yield* invalid(`The starting part could not be built. ${base.problem}`);
+    return yield* invalid(`Options need a complete starting part. ${base.problem}`);
   const shapes = new Set([base.shape]);
   const proposals: Proposal[] = [];
   for (const { name, tradeoff, edits } of options) {
@@ -116,18 +127,19 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
       continue;
     }
     const workingFeatures = next.success;
-    const {
-      problems: [issue],
-    } = checkDraft({
+    const candidate = {
       ...start,
       workingFeatures,
       operations: diffFeatures(start.baseFeatures, workingFeatures),
-    });
+    };
+    const {
+      problems: [issue],
+    } = checkDraft(candidate);
     if (issue) {
       problems.push(`${name}: ${issue.feature}. ${issue.problem} ${issue.fix}`);
       continue;
     }
-    const built = yield* measure(workingFeatures);
+    const built = yield* measure(candidate).pipe(Effect.mapError(toFailure));
     if ("problem" in built || shapes.has(built.shape)) {
       problems.push(`${name}: ${"problem" in built ? built.problem : "No distinct shape."}`);
       continue;
@@ -142,6 +154,8 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
       problems,
       status: "Too few valid designs. No new options saved. Fix and retry.",
     };
+  const late = yield* partLag;
+  if (late?.canEdit === false) return yield* invalid(late.words);
   const saved = yield* mirror
     .offerOptions({
       threadId,
@@ -161,6 +175,7 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
     revision,
     choices: lines(saved),
     problems,
-    status: `Local previews only. Draft unchanged (${volumeText(base.volumeMm3)}). Wait for the user to choose.`,
+    status:
+      `Local previews only. Draft unchanged (${volumeText(base.volumeMm3)}). The panel shows all choices and available volumes. Reply in at most 30 words. ${refine ? "Identify the new letter and change." : "Name only your recommended letter and why."} Say what remains unchecked. Then wait. ${late?.words ?? ""}`.trim(),
   };
 });
