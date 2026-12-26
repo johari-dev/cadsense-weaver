@@ -102,7 +102,7 @@ interface Result {
   readonly rebuilt: ReadonlyArray<string>;
   readonly sent?: ReadonlyArray<string>;
   readonly parts: ReadonlyArray<string>;
-  readonly notChecked: ReadonlyArray<string>;
+  readonly notChecked?: ReadonlyArray<string>;
   readonly notNamed?: ReadonlyArray<string>;
   readonly sketches?: string;
   readonly warning?: string;
@@ -126,10 +126,14 @@ const connect = Effect.fn("connect")(function* (
   });
   yield* look;
   const sessions = yield* Layer.build(layerSessions);
-  const { config } = yield* Context.get(sessions, McpSessionRegistry.McpSessionRegistry).issue({
-    threadId: mine,
-    providerInstanceId: ProviderInstanceId.make("codex"),
-  });
+  const newAgent = Effect.map(
+    Context.get(sessions, McpSessionRegistry.McpSessionRegistry).issue({
+      threadId: mine,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    }),
+    ({ config }) => config.authorizationHeader,
+  );
+  let authorization = yield* newAgent;
   const onshapeShape = yield* makeOnshapeShape(mirror);
   /** How the part stands to the robot. Brings it up to date first where the real one could. */
   let lag: Effect.Effect<CadPartAndRobot.PartLag | null> = Effect.succeed(null);
@@ -246,7 +250,9 @@ const connect = Effect.fn("connect")(function* (
     { disableListenLog: true, disableLogger: true },
   ).pipe(Layer.build);
   const http = (yield* HttpClient.HttpClient).pipe(
-    HttpClient.mapRequest(HttpClientRequest.setHeader("authorization", config.authorizationHeader)),
+    HttpClient.mapRequest((request) =>
+      HttpClientRequest.setHeader(request, "authorization", authorization),
+    ),
   );
   const post = (method: string, params: object, headers: Record<string, string> = {}) =>
     http.post("/mcp", {
@@ -256,15 +262,18 @@ const connect = Effect.fn("connect")(function* (
         "application/json",
       ),
     });
-  const opened = yield* post("initialize", {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "cad-tools-test", version: "1.0.0" },
-  });
-  const session = {
-    "mcp-session-id": opened.headers["mcp-session-id"] ?? "",
-    "mcp-protocol-version": "2025-06-18",
-  };
+  const open = Effect.map(
+    post("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "cad-tools-test", version: "1.0.0" },
+    }),
+    ({ headers }) => ({
+      "mcp-session-id": headers["mcp-session-id"] ?? "",
+      "mcp-protocol-version": "2025-06-18",
+    }),
+  );
+  let session = yield* open;
   const request = (method: string, params: object) =>
     post(method, params, session).pipe(Effect.flatMap((response) => response.json));
   const raw = (name: string, args: object) =>
@@ -284,6 +293,11 @@ const connect = Effect.fn("connect")(function* (
   return {
     drafts,
     copies,
+    /** From here on, another agent works in the same thread. */
+    handOver: Effect.gen(function* () {
+      authorization = yield* newAgent;
+      session = yield* open;
+    }),
     looksForEdits,
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
@@ -362,7 +376,7 @@ live("says that a part started here is not in Onshape, and works on it like any 
     });
     const checked = yield* agent.call("cad_check");
     expect(checked.problems).toEqual([]);
-    expect(checked.notChecked[0]).toContain("Send to Onshape");
+    expect(checked.notChecked).toBeUndefined();
     const read = yield* agent.call("cad_read");
     expect(read.revision).toBe(revision);
     expect(read.features).toHaveLength(1);
@@ -380,7 +394,7 @@ live("reads and edits a part only as new as the robot, or says that it is older"
     agent.stands(Effect.succeed("has-work"));
     expect((yield* agent.call("cad_read")).warning).toMatch(older);
     expect((yield* agent.call("cad_read", { featureId: ids.thickness })).warning).toMatch(older);
-    expect((yield* agent.call("cad_check")).notChecked[0]).toMatch(older);
+    expect((yield* agent.call("cad_check")).notChecked?.[0]).toMatch(older);
     const edited = yield* agent.call("cad_edit", { revision, edits });
     expect(edited.warning).toMatch(older);
     // Without any work in it yet, an edit would be made on sizes that are known to be old.
@@ -425,7 +439,7 @@ live("a check ends within a minute, also when the part and its rebuild both take
       ),
     );
     expect(yield* Clock.currentTimeMillis).toBeLessThan(60_000);
-    expect(notChecked[0]).toMatch(/OLDER THAN THE ROBOT/);
+    expect(notChecked?.[0]).toMatch(/OLDER THAN THE ROBOT/);
     expect(rebuilt).toEqual(["Still being rebuilt on this computer. Use cad_check again later."]);
   }),
 );
@@ -955,7 +969,7 @@ live("V19 never says of one name that it is set and that it is not", () =>
     expect(none.changes.join("\n")).not.toContain('"Old"');
     const empty = yield* call("cad_check");
     expect(empty.parts).toEqual([]);
-    expect(empty.changes[0]).toContain(
+    expect([...none.changes, ...empty.changes].join("\n")).toContain(
       "names or colors for 2 parts that are not in a shape known here",
     );
     expect(empty.changes.join("\n")).not.toContain('"Old"');
@@ -1371,10 +1385,36 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       revision: 1,
       edits: [{ action: "delete", featureId: ids.bore }],
     });
-    const { notChecked } = yield* agent.call("cad_check");
-    expect(notChecked[0]).toContain("Whether Onshape rebuilds");
+    // Nothing here is certain before the user sends it, and a check of its own says what this edit just said.
+    const checked = yield* agent.call("cad_check");
+    expect(checked.rebuilt.join(" ")).toContain("Only Onshape's own rebuild");
+    expect(checked.notChecked).toBeUndefined();
+    expect(checked.changes).toEqual(["As cad_edit just listed them."]);
+    const { changes } = yield* agent.call("cad_check");
+    expect(changes).toEqual(['Deleted "Bore"']);
     yield* agent.call("cad_milestone", { revision: 2, name: "Without the bore" });
     expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("a check lists the changes to who has not heard them, or not of this draft", () =>
+  Effect.gen(function* () {
+    const { call, drafts, editAsUser, handOver, revision } = yield* emptyPart();
+    const { changes } = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    // The user's edit reads the same in the list, but it is not the draft that the agent heard of.
+    const sketch = featureIn(drafts, "railSketch");
+    const entities = Array.isArray(sketch.entities) ? sketch.entities.toReversed() : [];
+    yield* editAsUser([{ _tag: "update-feature", feature: { ...sketch, entities } }]);
+    expect((yield* call("cad_check")).changes).toEqual(changes);
+    const next = yield* call("cad_edit", {
+      revision: drafts.get(mine)!.revision,
+      edits: [update("rail", quantity("depth", "8 mm"))],
+    });
+    yield* handOver;
+    expect((yield* call("cad_check")).changes).toEqual(next.changes);
   }),
 );
 
@@ -1589,6 +1629,7 @@ live("G2 G3 G4 G8 sets a shared size and names who else it changes", () =>
     expect(agent.drafts.get(mine)?.variableChanges).toEqual([
       { elementId: SIZES, name: "span", expression: "100 mm" },
     ]);
+    expect((yield* agent.call("cad_check")).changes).toEqual(["As cad_edit just listed them."]);
     expect((yield* agent.call("cad_check")).changes[0]).toBe(line);
     expect((yield* agent.call("cad_read", { search: "span" })).variables).toContain(
       '#span: 100 mm (in "Sizes", 80 mm in Onshape)',
@@ -1847,7 +1888,7 @@ live("names every feature that used a deleted one, compressed picks included", (
     ]);
     const checked = yield* agent.call("cad_check");
     expect(checked.problems).toEqual(drill.problems);
-    expect(checked.changes).toEqual(expect.arrayContaining(['Deleted "Boss"', 'Deleted "Drill"']));
+    expect(drill.changes).toEqual(expect.arrayContaining(['Deleted "Boss"', 'Deleted "Drill"']));
   }),
 );
 
@@ -1859,7 +1900,7 @@ live("says when a pick is saved without saying what it is of", () =>
       edits: [{ action: "delete", featureId: plateIds.plate }],
     });
     const { notChecked } = yield* agent.call("cad_check");
-    expect(notChecked.join("\n")).toContain('"Slot outline"');
+    expect(notChecked?.join("\n")).toContain('"Slot outline"');
   }),
 );
 
@@ -1874,7 +1915,7 @@ live("still says so when Onshape sent its list without the picks' ids", () =>
       edits: [{ action: "delete", featureId: plateIds.plate }],
     });
     const { notChecked } = yield* agent.call("cad_check");
-    expect(notChecked.join("\n")).toContain('"Slot outline"');
+    expect(notChecked?.join("\n")).toContain('"Slot outline"');
   }),
 );
 
