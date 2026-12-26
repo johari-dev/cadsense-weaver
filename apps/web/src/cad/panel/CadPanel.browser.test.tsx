@@ -749,6 +749,12 @@ const newPart = (revision: number, operations = CHANGES) => {
 };
 const LINK = "https://cad.onshape.com/documents/1/w/2/e/3";
 const linkField = page.getByRole("textbox", { name: "Onshape Part Studio link" });
+const openLinkForm = async () => {
+  // A linked draft can still be on screen while the panel opens. Its Send acts immediately.
+  const send = button("Send to Onshape");
+  await expect.element(send).toHaveAccessibleDescription(/Choose an empty Part Studio first/);
+  await send.click();
+};
 
 it("starts a part signed in or not", async () => {
   const sideChat = { ...threadWithHistory("thread-aside", 1), sideChatOf: thread.id };
@@ -842,11 +848,11 @@ it("sends a new part to the link the user gives, as it is on screen then", async
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(13) });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await expect.element(button("Send to Onshape")).toBeDisabled();
   await linkField.fill(LINK);
   await button("Cancel").click();
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
   expect(cad.calls).toEqual([]);
 
@@ -879,7 +885,7 @@ it("offers to sign in when a new part is sent while signed out", async () => {
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(23), session: { _tag: "signed-out" } });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   const form = page.getByRole("region", { name: "Where should it go in Onshape?" });
   await expect.element(form.getByRole("button", { name: "Sign in to Onshape" })).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
@@ -940,7 +946,7 @@ it("sends nothing that the panel does not show yet", async () => {
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(33) });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
   await expect.element(button("Send to Onshape")).toBeEnabled();
   {
@@ -1021,7 +1027,7 @@ it("sends to the link in the field and to no other", async () => {
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(53) });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
   {
     using _refused = answerRpc(CAD_WS_METHODS.apply, () =>
@@ -1161,7 +1167,7 @@ it("keeps the typed link while a batch of another part is discarded", async () =
     batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
   });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
   await button("Discard").click();
   await button("Delete branch").click();
