@@ -15,6 +15,7 @@ import {
   regionsOf,
   type Saved,
   TOP,
+  written,
 } from "./featureJson.ts";
 import { solidVolumes } from "./partStudio.ts";
 
@@ -74,10 +75,11 @@ const stairs = [
   sketch("Stairs", ...stair("a", 0, 3), ...stair("b", 40, 3), ...stair("c", 80, 2)),
   extrude("Up", "Stairs", "1 mm"),
 ];
-const HOLE = 9 * Math.PI;
+// Another hole in each, so that a volume tells which one was cut.
+const [HOLE_A, HOLE_B, HOLE_C] = [4 * Math.PI, 9 * Math.PI, 6.25 * Math.PI];
 const cut = (...scope: Saved[]) => [
   ...stairs,
-  sketch("Holes", circle("h", [25, 5], 3), circle("i", [65, 5], 3), circle("j", [95, 5], 3)),
+  sketch("Holes", circle("h", [25, 5], 2), circle("i", [65, 5], 3), circle("j", [95, 5], 2.5)),
   extrude("Cut", "Holes", "1 mm", picks("booleanScope", ...scope)),
 ];
 const LONG = stairArea(3);
@@ -87,19 +89,54 @@ const near = (...sizes: number[]) =>
 
 describe("parts named by their edges", () => {
   it("finds a part of many edges by its first three and its last three", () => {
-    expect(volumes(...cut(bodyOf("a0", "a1", "a2", "a5", "a6", "a7")))).toEqual(
-      near(SHORT, LONG, LONG - HOLE),
-    );
+    const [cutA, cutB, cutC] = [
+      near(SHORT, LONG, LONG - HOLE_A),
+      near(SHORT, LONG, LONG - HOLE_B),
+      near(SHORT - HOLE_C, LONG, LONG),
+    ];
+    expect(volumes(...cut(bodyOf("a0", "a1", "a2", "a5", "a6", "a7")))).toEqual(cutA);
     // In any order, and also by all of them, as an earlier Onshape saved it.
-    expect(volumes(...cut(bodyOf("b7", "b1", "b0", "b5", "b2", "b6")))).toEqual(
-      near(SHORT, LONG, LONG - HOLE),
-    );
+    expect(volumes(...cut(bodyOf("b7", "b1", "b0", "b5", "b2", "b6")))).toEqual(cutB);
     const all = stair("a", 0, 3).map(({ entityId }) => entityId);
-    expect(volumes(...cut(bodyOf(...all)))).toEqual(near(SHORT, LONG, LONG - HOLE));
+    expect(volumes(...cut(bodyOf(...all)))).toEqual(cutA);
     // Six edges are all that this one has.
-    expect(volumes(...cut(bodyOf("c0", "c1", "c2", "c3", "c4", "c5")))).toEqual(
-      near(SHORT - HOLE, LONG, LONG),
+    expect(volumes(...cut(bodyOf("c0", "c1", "c2", "c3", "c4", "c5")))).toEqual(cutC);
+  });
+
+  it("doesn't take a whole name of six for a shortened one once its part is gone", () => {
+    // A disc with a chain of five circles across it. What's above and below has the same six curves, but
+    // for a hole above, drawn between the others. So the lower one's name is the upper one's shortened.
+    const chain = [-20, -10, 0, 10, 20].map((x, i) => circle(`s${i}`, [x, 0], 6));
+    const drawn = sketch(
+      "Stairs",
+      circle("disc", [0, 0], 20),
+      ...chain.slice(0, 2),
+      circle("hole", [0, 14], 2),
+      ...chain.slice(2),
     );
+    const region = (x: number, y: number) =>
+      `qContainsPoint(qSketchRegion(makeId("Stairs")), vector(${x}, ${y}, 0) * millimeter)`;
+    const raised = (...regions: string[]) =>
+      feature("Up", "extrude", [
+        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+        choice("operationType", "NewBodyOperationType", "NEW"),
+        written("entities", ...regions),
+        choice("endBound", "BoundingType", "BLIND"),
+        amount("depth", "1 mm"),
+      ]);
+    const lower = bodyOf("disc", "s0", "s1", "s2", "s3", "s4");
+    const drill = [
+      sketch("Holes", circle("h", [0, -14], 2), circle("i", [8, 14], 2)),
+      extrude("Cut", "Holes", "1 mm", picks("booleanScope", lower)),
+    ];
+    const [below, above] = [region(0, -10), region(5, 12)];
+    const [whole] = volumes(drawn, raised(below));
+    const [withHole] = volumes(drawn, raised(above));
+    expect(whole! - withHole!).toBeCloseTo(4 * Math.PI, 6);
+    expect(volumes(drawn, raised(below, above), ...drill)).toEqual(
+      near(whole! - 4 * Math.PI, withHole!),
+    );
+    expect(rebuilt(drawn, raised(above), ...drill).why).toMatch(/fits nothing in the local model/);
   });
 
   it.each([
@@ -119,7 +156,7 @@ describe("several picks saved as one", () => {
   ];
   it("takes all of them", () => {
     const both = { queryType: "UNION", subqueries: [a, b] };
-    expect(volumes(...cut(both))).toEqual(near(SHORT, LONG - HOLE, LONG - HOLE));
+    expect(volumes(...cut(both))).toEqual(near(SHORT, LONG - HOLE_A, LONG - HOLE_B));
     expect(
       volumes(
         ...cut({
@@ -127,10 +164,12 @@ describe("several picks saved as one", () => {
           subqueries: [both, bodyOf("c0", "c1", "c2", "c3", "c4", "c5")],
         }),
       ),
-    ).toEqual(near(SHORT - HOLE, LONG - HOLE, LONG - HOLE));
+    ).toEqual(near(SHORT - HOLE_C, LONG - HOLE_A, LONG - HOLE_B));
   });
 
-  it("stops where one of them is gone, and at others than a union", () => {
+  it("stops where one of them is gone, at a union of nothing, and at others than a union", () => {
+    expect(rebuilt(...cut({ queryType: "UNION" })).why).toMatch(/union without its picks/);
+    expect(rebuilt(...cut({ queryType: "UNION", subqueries: [] })).run.complete).toBe(false);
     const gone = bodyOf("a0", "a1");
     expect(rebuilt(...cut({ queryType: "UNION", subqueries: [a, gone] })).why).toMatch(
       /fits nothing/,

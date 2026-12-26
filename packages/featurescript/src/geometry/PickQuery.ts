@@ -2,7 +2,7 @@ import { creatorOf, stateAfter, stateBefore } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
 import { ordered, type Entity, type EntityType, type GeometryState, type Origin } from "./Model.ts";
 import { evaluateQuery, type QueryEnv } from "./Query.ts";
-import { curveKind, subShapes, xyz, type Oc, type Shape } from "./occt.ts";
+import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "./occt.ts";
 
 type Curve = InstanceType<Oc["BRepAdaptor_Curve"]>;
 
@@ -262,6 +262,24 @@ function isShortened(state: GeometryState, all: ReadonlySet<string>, named: Read
   return sameSet(new Set([...inOrder.slice(0, 3), ...inOrder.slice(-3)]), named);
 }
 
+/**
+ * Whether the curves `named` bound one of their sketch's regions, all of them and no other. Then a name
+ * that lists them is whole, and what it stands for is gone when nothing was made of just those.
+ */
+function isWhole({ oc, state }: QueryEnv, named: ReadonlySet<string>) {
+  const [sketch] = [...named].flatMap((id) => state.entities.get(id)?.createdBy[0] ?? []);
+  const drawn = [...state.entities.values()].filter(
+    ({ createdBy, sketch: origin }) => createdBy[0] === sketch && origin !== null,
+  );
+  const edges = new ShapeSet<string>(oc);
+  for (const { id, type, shape } of drawn) if (type === "EDGE") edges.set(shape, id);
+  return drawn.some(({ type, shape }) => {
+    if (type !== "FACE") return false;
+    const around = subShapes(oc, shape, "EDGE").flatMap((edge) => edges.get(edge) ?? []);
+    return sameSet(rootsOf(state, around), named);
+  });
+}
+
 /** Ids of every entity of `type` that `operation` made as `kind`, gone or not. */
 const madeBy = (state: GeometryState, operation: string, kind: Origin["kind"], type: EntityType) =>
   [...state.origins].flatMap(([id, origins]) =>
@@ -296,9 +314,8 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
           made.kind === origin && made.operation.join(".") === operation ? made.from : [],
         );
     const exact = made.filter((id) => sameSet(rootsOf(env.state, from(id)), wanted));
-    return exact.length > 0
-      ? exact
-      : made.filter((id) => isShortened(env.state, rootsOf(env.state, from(id)), wanted));
+    if (exact.length > 0 || isWhole(env, wanted)) return exact;
+    return made.filter((id) => isShortened(env.state, rootsOf(env.state, from(id)), wanted));
   }
   switch (kind) {
     case "DUMMY":

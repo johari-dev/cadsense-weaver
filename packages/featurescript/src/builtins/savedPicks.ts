@@ -36,7 +36,9 @@ function unpacked(call: BuiltinCall, value: SavedValue, root: readonly string[])
         return stdEnum(call, "query.fs", "QueryType", held);
       const map = inside(held);
       if (tag === "Query" && map instanceof FsMap && map.getField("queryType") instanceof FsTagged)
-        return new FsTagged(stdType(call, "query.fs", "Query"), map);
+        return Array.isArray(untag(map.getField("subqueries")))
+          ? new FsTagged(stdType(call, "query.fs", "Query"), map)
+          : call.unsupported("A saved union without its picks is not supported locally yet.");
       if (tag === "Query" && map instanceof FsMap)
         return new FsTagged(stdType(call, "query.fs", "Query"), map.set("savedPick", true));
       return call.unsupported(`A saved pick holding a ${tag} is not supported locally yet.`);
