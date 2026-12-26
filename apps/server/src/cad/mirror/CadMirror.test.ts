@@ -1175,7 +1175,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     // Ways the shape can go wrong: a level that Onshape lacks is taken for an empty Part Studio; parts
     // without a shape are not told, or never asked for again; an empty one is told to lack parts; slow or
     // refused edges hold up the faces; edges of another level drift off them; a limit is passed over.
-    const drawn = (world: { readonly models: ReturnType<typeof makeModels> }) =>
+    const drawn = (world: { readonly models: Effect.Success<typeof makeModels> }) =>
       world.models.saves.map(({ facesGlb, edgesJson }) => [
         new TextDecoder().decode(facesGlb).split("/").at(-1),
         edgesJson && new TextDecoder().decode(edgesJson).split("/").at(-1),
@@ -3623,24 +3623,21 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           "user",
         );
         const about = { threadId, milestoneId };
-        const [inside, proceed] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const [inside, stored] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        models.hooks.afterDrop = Effect.asVoid(Deferred.succeed(stored, undefined));
         const saving = yield* mirror
           .whileRestorable(
             about,
             Deferred.succeed(inside, undefined).pipe(
-              Effect.andThen(Deferred.await(proceed)),
-              Effect.map(() => models.stays.length),
+              // Long enough for a sync that does not wait.
+              Effect.andThen(Deferred.await(stored).pipe(Effect.timeoutOption("200 millis"))),
             ),
           )
           .pipe(Effect.forkScoped);
         yield* Deferred.await(inside);
-        onshape.edit([...base, added("From Onshape")]);
-        const syncing = yield* Effect.forkScoped(world.sync());
-        // Long enough for a sync that does not wait.
-        yield* Effect.sleep("200 millis");
-        yield* Deferred.succeed(proceed, undefined);
-        expect(yield* Fiber.join(saving)).toBe(1);
-        yield* Fiber.join(syncing);
+        onshape.edit([]);
+        yield* world.sync();
+        expect(yield* Fiber.join(saving)).toEqual(Option.none());
         expect(models.stays).toEqual([false, true]);
         expect(yield* mirror.whileRestorable(about, Effect.die("saved all the same"))).toBeNull();
       }),
