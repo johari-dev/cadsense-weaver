@@ -33,7 +33,7 @@ import {
   type ThreadId,
   OnshapeApiVersion,
 } from "@t3tools/contracts";
-import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, studioInDocument } from "@t3tools/shared/cadVariables";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Context from "effect/Context";
@@ -456,14 +456,19 @@ const make = Effect.gen(function* () {
       yield* reads.variables(current, neededTables);
     // Reading the variables follows main when it changes, so the first check does not cover this.
     yield* requireMain(microversionId, expected);
+    const isEditable = new Set(studioTables.map(({ elementId }) => elementId));
+    const fixedStudios = variableTables.flatMap((table) => {
+      const elementId = studioInDocument(table);
+      return elementId === null || isEditable.has(elementId) ? [] : elementId;
+    });
     const {
       partStudio: name,
       tabVersion,
       nameOf,
-    } = yield* reads.names(
-      microversionId,
-      studioTables.map(({ elementId }) => elementId),
-    );
+    } = yield* reads.names(microversionId, [
+      ...studioTables.map(({ elementId }) => elementId),
+      ...fixedStudios,
+    ]);
     const source = { ...studio, microversionId };
     const [{ features, ...list }, usedBy] = yield* Effect.all(
       [
@@ -478,9 +483,15 @@ const make = Effect.gen(function* () {
     );
     const variableStudios = studioTables.map((table) => ({
       ...table,
-      name: nameOf(table.elementId),
+      name: nameOf(table.elementId) ?? "Variable Studio",
       ...usedBy(table.elementId),
     }));
+    const fixedStudioNames = Object.fromEntries(
+      fixedStudios.flatMap((elementId) => {
+        const known = nameOf(elementId);
+        return known === null ? [] : [[elementId, known]];
+      }),
+    );
     const manifest = {
       formatVersion: 1,
       name,
@@ -490,6 +501,7 @@ const make = Effect.gen(function* () {
       accountId,
       ...list,
       ...(lacksIds(features) ? { idsMissing: true as const } : {}),
+      ...(Object.keys(fixedStudioNames).length > 0 && { fixedStudioNames }),
     } as const;
     return { features, variableTables, variableStudios, tablesRead, manifest };
   });

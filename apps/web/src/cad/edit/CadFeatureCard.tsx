@@ -8,7 +8,12 @@ import type {
   OnshapeVariableTable,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
+import {
+  changeableStudioOf,
+  expressionOf,
+  studioInDocument,
+  uncertainNames,
+} from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
   CircleIcon,
@@ -415,13 +420,21 @@ function Variables(props: CardProps) {
       )}
       {fixed.map((table, index) => {
         const uncertain = uncertainNames(draft, table);
+        const tab = studioInDocument(table);
+        const name = tab === null ? undefined : draft.manifest?.fixedStudioNames?.[tab];
         return (
           <VariableGroup
             // oxlint-disable-next-line react/no-array-index-key -- Onshape does not name them, and nothing in them has state
             key={index}
             icon={LockIcon}
-            kind={isOfOtherDocument(table) ? gt`Other document` : undefined}
-            name={gt`Variable Studio`}
+            kind={
+              isOfOtherDocument(table)
+                ? gt`Other document`
+                : name === undefined
+                  ? undefined
+                  : gt`Variable Studio`
+            }
+            name={name ?? gt`Variable Studio`}
             note={gt`These can only be changed in Onshape.`}
           >
             {table.variables.map((row) => (

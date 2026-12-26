@@ -82,6 +82,8 @@ class StandInServer {
   late = false;
   /** False for a part that was started here. */
   inOnshape = true;
+  /** What Onshape calls the tables that cannot be changed from here. */
+  tableNames: Record<string, string> = {};
   state = this.#read();
 
   #read() {
@@ -99,6 +101,7 @@ class StandInServer {
               serializationVersion: "1.2.26",
               libraryVersion: 3149,
               featureStatuses: {},
+              fixedStudioNames: this.tableNames,
               syncedAt: savedAt,
             },
         baseFeatures: bracket,
@@ -3046,8 +3049,10 @@ const openVariables = async (
     variableStudios: [sizes],
     variableTables: [sizesTable],
   },
+  tableNames: Record<string, string> = {},
 ) => {
   const panel = await open();
+  panel.server.tableNames = tableNames;
   await act(() => panel.server.useTables(tables));
   await panel.screen.getByRole("button", { name: /features$/ }).click();
   await panel.screen.getByRole("button", { name: "Variables" }).click();
@@ -3166,6 +3171,28 @@ it("P5 P8 says where each variable comes from and who else uses it", async () =>
   await expect.element(fixed.getByText("5 mm")).toBeVisible();
   await expect.element(fixed.getByText("Other document")).toBeVisible();
   expect(fixed.getByRole("textbox").query()).toBeNull();
+});
+
+it("names a Variable Studio that can only be changed in Onshape, when it is in this document", async () => {
+  const [named, unnamed] = [
+    OnshapeElementId.make("d".repeat(24)),
+    OnshapeElementId.make("e".repeat(24)),
+  ];
+  const fixedTable = (tab: string, name: string) => ({
+    variableStudioReference: { referenceElementId: tab, referenceVersionId: "f".repeat(24) },
+    variables: [row(name, "1 mm")],
+  });
+  await using panel = await openVariables(
+    { variableStudios: [], variableTables: [fixedTable(named, "gap"), fixedTable(unnamed, "rim")] },
+    { [named]: "Clearances" },
+  );
+  const { screen } = panel;
+  const known = screen.getByRole("region", { name: "Clearances", exact: true });
+  await expect.element(known.getByText("#gap")).toBeVisible();
+  await expect.element(known.getByText("These can only be changed in Onshape.")).toBeVisible();
+  const other = screen.getByRole("region", { name: "Variable Studio", exact: true });
+  await expect.element(other.getByText("#rim")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/locked-variable-studios.png" });
 });
 
 it("P11 lists a size that Onshape gives only the value of, with nothing to type in", async () => {

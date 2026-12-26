@@ -26,6 +26,18 @@ export const changeableStudioOf = ({
     onSome: ({ referenceElementId }) => referenceElementId,
   });
 
+const TabReference = Schema.Struct({
+  referenceElementId: OnshapeElementId,
+  referenceDocumentId: ChangeableReference.fields.referenceDocumentId,
+});
+const decodeTabReference = Schema.decodeUnknownOption(TabReference);
+
+/** The same tab also when it cannot be changed from here. Null for the part's own table and one of another document. */
+export const studioInDocument = ({
+  variableStudioReference,
+}: OnshapeVariableTable): CadVariableStudio["elementId"] | null =>
+  Option.getOrNull(decodeTabReference(variableStudioReference))?.referenceElementId ?? null;
+
 /** How Onshape writes a finished length or angle, such as `0.07 meter`. */
 const FINISHED = /^(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?) (meter|radian)$/;
 const PER_UNIT = { meter: [1000, "mm"], radian: [180 / Math.PI, "deg"] } as const;

@@ -1731,6 +1731,13 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(draft.baseFeatures).toHaveLength(base.length);
         expect(draft.variableTables[0]?.variables).toEqual(SIZES);
         expect(draft.variableStudios).toEqual([]);
+        // Whoever has to go there needs its name. That of a tab elsewhere would take another request.
+        expect(draft.manifest?.fixedStudioNames).toEqual(
+          "referenceDocumentId" in about ? undefined : { [TABLE]: "Sizes" },
+        );
+        expect(world.onshape.calls.filter(({ path }) => path.endsWith("/elements"))).toHaveLength(
+          1,
+        );
       }),
     );
 
