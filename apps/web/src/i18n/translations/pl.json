@@ -4711,6 +4711,53 @@
   ],
   "1f40c29145ca5402": "Otwieranie",
   "5e40b66f7fcd5a6d": "Otwórz część",
+  "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
+  "b44688e6a17c9737": "Aby została na robocie, otwórz ją z obszaru roboczego robota i umieść ponownie.",
+  "d1935a6dc01cf516": "Aby została na robocie, wklej jej link w polu „Dodaj kupioną część”.",
+  "f5249b8515931c8c": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
+  "87b633905aebaa42": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
+  "d51bd7d003017ff4": "Najpierw dokończ ostatnie wysłanie, a potem wyślij te części.",
+  "3f316aebdcbb27c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " nowa część jest kopią ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij ją przed wysłaniem."
+        ],
+        "few": [
+          ["count"],
+          " nowe części są kopiami ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
+        ],
+        "many": [
+          ["count"],
+          " nowych części jest kopiami ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
+        ],
+        "other": [
+          ["count"],
+          " nowej części jest kopiami ",
+          ["name"],
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      { "one": "Cofnij ją", "few": "Cofnij je", "many": "Cofnij je", "other": "Cofnij je" }
+    ]
+  ],
+  "83b73bd330491b6b": "Twoja część jest właśnie odczytywana z Onshape.",
+  "0092c8fbfa699f4e": "Przygotowywanie. To może chwilę potrwać.",
   "57c8f213ebfbd653": "Kierunek przekroju",
   "2026ae903a221b82": ["Przetnij prostopadle do ", ["name"]],
   "8b680354c3f74429": "Położenie przekroju",
@@ -4973,6 +5020,7 @@
   "050e6e1391f4d88e": "Przytrzymaj, aby zobaczyć wcześniej",
   "62fdf315821def87": "Ten link nie otwiera Part Studio w Onshape.",
   "245673e9d8a871e6": "Ten link nie otwiera złożenia Onshape.",
+  "ceee2e05c4968b46": "Dokument robota nie ma żadnego Part Studio, a części trafiają do Onshape przez jedno z nich. Dodaj w Onshape puste i kliknij Wyślij jeszcze raz.",
   "ccd611791205bfdd": "Najpierw otwórz złożenie w tym wątku.",
   "733d77ccfaca7178": "Nowe części właśnie się zmieniły. Obejrzyj je i spróbuj ponownie.",
   "f64da5e66dac8533": "Tej nowej części już nie ma. Została cofnięta albo jest już w Onshape.",
@@ -8359,7 +8407,6 @@
   "18e91138b699f2ed": "Obejmuje też krawędzie, które płynnie przechodzą dalej.",
   "0d2faca1d2d0e558": "Weaver nie mógł sprawdzić, gdzie powstały nowe otwory. Obejrzyj je przed scaleniem.",
   "80c51a82cc0c3cd2": ["Nie tam, gdzie kliknięto: ", ["names"], ". Sprawdź przed scaleniem."],
-  "83ab6c409a223b17": "Ta operacja nie przebudowała się w Onshape.",
   "84acaf67487f85b1": "Dodaj otwór",
   "5818dfe43f6f728b": "Wyciągnij ścianę",
   "6f49840f35868465": "Dodaj zaokrąglenie",
@@ -8395,6 +8442,8 @@
   "6062abc8cfbbfce1": "Sprawdzanie obszaru",
   "31b63608686316e5": "Nie udało się odczytać tego obszaru. Narysuj go ponownie.",
   "238f1adf78fffe0b": "Nic tu nie ma. Narysuj obrys wokół części modelu.",
+  "92f64116eb7db158": "Ta operacja nie przebudowała się w Onshape.",
+  "e1e810be13f8cd1a": "Podczas ostatniej synchronizacji ta operacja nie powiodła się w Onshape i nie było jej w kształcie.",
   "16b8ae2d3cbb107d": "To narzędzie wymaga kształtu z Onshape. Będzie można go użyć, gdy ta część zostanie tam scalona.",
   "a00fc679fdb5331f": "To narzędzie wymaga kształtu z Onshape. Aby go użyć, wybierz „Główny” w rzędzie kształtów.",
   "2119d95acf97a4ee": "Jeśli w polu czatu jest pytanie, najpierw na nie odpowiedz. W przeciwnym razie spróbuj ponownie.",
@@ -8509,10 +8558,16 @@
       }
     ]
   ],
-  "845bf824a0703849": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
-  "392e065b22df15f5": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
-  "6f8245f58e16d864": "Aby je wysłać, otwórz jedną ze swoich części tego robota.",
-  "e255c55b01306c8d": "Twoja otwarta część nie jest w dokumencie robota, więc nie można ich z nią wysłać.",
+  "e1652986a0219f38": ["Zamknąć ", ["name"], " i wysłać?"],
+  "2cc2e88369555bdf": [
+    "Nowe części trafiają do Onshape przez Part Studio w obszarze roboczym robota. ",
+    ["name"],
+    " jest gdzie indziej, więc zostanie zamknięty."
+  ],
+  "e5f25997aa2f70c4": "To, co Ty lub agent w nim zmieniliście i nie scaliliście, przepadnie razem z historią. Aby to zachować, anuluj i najpierw wyślij to przy części.",
+  "ad606abaa225a0f1": "Jej kroki cofania i ponawiania przepadną.",
+  "1d1423f4354e1006": "Zamknij i wyślij",
+  "2732556a7815630e": "Odrzuć zmiany i wyślij",
   "77f25281e8e28c98": "Robot jest starszy niż otwarta część. Zsynchronizuj, aby go zaktualizować.",
   "a4245f5eb5270bca": "Przekrój przez część",
   "13637234b136936e": "Wersja robocza zmieniła się od tego czasu. Zamknij to i wybierz ścianę ponownie na nowym kształcie.",

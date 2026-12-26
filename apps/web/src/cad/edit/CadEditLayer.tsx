@@ -71,7 +71,7 @@ import {
 import { sharedSizes, sharedValue, withValue } from "./sharedSizes";
 import { type CadSelected, cadContextRecord } from "./cadSelection";
 import { CadSizeField, doubtAbout } from "./CadSizeField";
-import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
+import { failedFeatures, featuresOnModel, inDraftIds, rememberHole } from "./batchFindings";
 import {
   CadToolForm,
   PREVIEW_DOUBTS,
@@ -294,7 +294,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   }, [open, circling, selection, viewer]);
   const changeTool = (next: Partial<OpenTool>) =>
     setOpen((last) => last && { ...last, problem: null, askedAt: undefined, ...next });
-  const problems = problemsByFeature(props.batch, draft);
+  const failed = failedFeatures(props.batch, draft);
+  /** What is wrong with a feature in Onshape, null when nothing is known. */
+  const problemOf = (featureId: string) => {
+    const found = failed.get(featureId);
+    if (found === undefined) return null;
+    return found.at === "sync"
+      ? gt`At the last sync, this feature failed in Onshape and was not in the shape.`
+      : (found.reason ?? gt`This feature did not rebuild in Onshape.`);
+  };
   const modelFeatures =
     local === null
       ? featuresOnModel(draft, shows === "batch" ? props.batch : null)
@@ -798,12 +806,10 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const repeated = repeatedFeatureIds(feature).flatMap(
       (id) => findIn(draft.workingFeatures, id) ?? [],
     );
-    const reason = problems.get(feature.featureId);
+    const problem = problemOf(feature.featureId);
     return (
       <>
-        {reason === undefined ? null : (
-          <Problem>{reason ?? <T>This feature did not rebuild in Onshape.</T>}</Problem>
-        )}
+        {problem === null ? null : <Problem>{problem}</Problem>}
         {sizes.map((size) => renderSize(feature, size))}
         {sizes.length === 0 ? (
           <Note>
@@ -966,7 +972,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           onSelect={(featureId: OnshapeFeatureId | null) =>
             select(featureId === null ? null : { from: "list", featureId })
           }
-          problemIds={new Set(problems.keys())}
+          problemOf={problemOf}
           readOnly={readOnly}
           readVersion={readVersion}
           renderDetails={(feature) => (

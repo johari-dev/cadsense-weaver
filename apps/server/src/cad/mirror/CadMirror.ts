@@ -96,11 +96,26 @@ type Kept = Pick<
 /** A document can have many tabs, and a sync does not wait for all of them. */
 const TABLE_USERS_TIMEOUT = "8 seconds";
 
+/** For an import that nobody asked for by itself. Both hold when the copy is replaced. */
+interface OnlyInPlaceOf {
+  /**
+   * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
+   * edits to its files that are not in the draft, which have no revision.
+   */
+  readonly revision: number | null;
+  /** Runs the replacement, and keeps what it is for as it is until then. Or fails, and nothing is replaced. */
+  readonly during: <A, E>(replace: Effect.Effect<A, E>) => Effect.Effect<A, E | CadLocalError>;
+}
+
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
 export class CadMirror extends Context.Service<
   CadMirror,
   {
-    readonly importPartStudio: (input: CadImportInput) => Effect.Effect<void, CadError>;
+    /** Answers with the revision of the new copy. */
+    readonly importPartStudio: (
+      input: CadImportInput,
+      only?: OnlyInPlaceOf,
+    ) => Effect.Effect<number, CadError>;
     /**
      * Replaces the thread's copy with an empty part that Onshape does not know, on the same terms as
      * an import. Answers with its revision. An agent replaces nothing: it is refused in a thread that has a part, whatever its
@@ -521,6 +536,7 @@ const make = Effect.gen(function* () {
     readonly discardRevision: number | undefined;
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
     readonly leavesWork?: boolean;
+    readonly only?: OnlyInPlaceOf | undefined;
     /** The version whose model is stored already. Its shape cannot have changed, and asking costs a lot. */
     readonly shapeKnownAt?: OnshapeMicroversionId;
   }) {
@@ -545,6 +561,11 @@ const make = Effect.gen(function* () {
 
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
+      if (input.only !== undefined) {
+        const isAsKnown = input.only.revision === (copy?.revision ?? null);
+        if (!isAsKnown || (copy !== null && copy.problem !== null))
+          return yield* refuse("draft-changed");
+      }
       if (input.leavesWork && copy !== null && holdsWork(copy))
         return yield* refuse("draft-has-edits");
       const knownVersion = copy?.manifest?.source.microversionId;
@@ -595,7 +616,7 @@ const make = Effect.gen(function* () {
     const faceFeatureIds =
       shape === null ? new Map<string, never>() : yield* reads.faceMakers(microversionId, features);
     const syncedAt = DateTime.formatIso(yield* DateTime.now);
-    yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, variableChanges, partLooks, unseen, history } =
         yield* nextDraft(latest);
@@ -610,7 +631,7 @@ const make = Effect.gen(function* () {
       } else if (!keepsShape) {
         yield* models.dropSynced({ threadId, base: manifest.source, partsWithoutShape });
       }
-      yield* copies.save(
+      const revision = yield* copies.save(
         threadId,
         latest,
         {
@@ -629,20 +650,26 @@ const make = Effect.gen(function* () {
         { author: "user", history },
       );
       yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
-    }).pipe((replace) => copyLock.withLock(threadId, replace));
+      return revision;
+    }).pipe(
+      (replace) => input.only?.during(replace) ?? replace,
+      (replace) => copyLock.withLock(threadId, replace),
+    );
   });
 
   const importPartStudio = Effect.fn("CadMirror.importPartStudio")(function* (
     input: CadImportInput,
+    only?: OnlyInPlaceOf,
   ) {
     const { threadId, discardRevision } = input;
     const studio = PartStudioReads.parseTabUrl(input.url);
     if (Option.isNone(studio)) return yield* refuse("not-a-part-studio");
-    yield* Effect.gen(function* () {
+    return yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openToReplace(threadId, discardRevision));
       const accountId = yield* signedInAccount;
-      yield* replaceCopy({
+      return yield* replaceCopy({
         threadId,
+        only,
         studio: studio.value,
         accountId,
         current: yield* PartStudioReads.make(bridge, studio.value, accountId).microversion,
