@@ -211,6 +211,15 @@ const raced = { mergedInto: MOVED, microversionId: MOVED, unchecked: true };
 /** Onshape has the merge, but its answer never came. */
 const lost = { mergedInto: null, microversionId: MOVED, unchecked: true };
 const cleared = { branchWorkspaceId: null };
+/** Onshape said no before there was a branch. */
+const refusedAtStart = (step: "create-branch" | "merge", status: number) =>
+  during(
+    {
+      _tag: "failed",
+      failure: { _tag: "rejected", step, operationIndex: null, status, message: null },
+    },
+    { ...cleared, checkedAgainst: null, checkedBranch: null },
+  );
 
 const broken = (id: string, name: string, fields: Parameters<typeof problem>[0] = {}) =>
   problem({ featureId: OnshapeFeatureId.make(id), name, ...fields });
@@ -532,13 +541,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     },
     {
       name: "failed-without-rights",
-      show: failed({
-        _tag: "rejected",
-        step: "create-branch",
-        operationIndex: null,
-        status: 403,
-        message: null,
-      }),
+      show: refusedAtStart("create-branch", 403),
       says: "Ask its owner to let you edit it, then send again.",
       next: "Back to draft",
     },
@@ -1208,18 +1211,20 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
 it("speaks of missing rights only where they are the likely reason", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
-  const refused = (step: "create-branch" | "merge", status: number) =>
-    failed({ _tag: "rejected", step, operationIndex: null, status, message: null });
-  using cad = installFakeCad(refused("create-branch", 400));
+  using cad = installFakeCad(refusedAtStart("create-branch", 400));
   await using _app = await openPanel(WIDE);
-  const rights = page.getByText(/Maybe you can only view this document/);
+  const rights = page.getByText(/Maybe you can only view the document that your changes go to/);
   await expect.element(page.getByText(/\(code 400\)/)).toBeVisible();
   await expect.element(rights).not.toBeInTheDocument();
-  await act(() => cad.set(refused("merge", 403)));
+  await act(() => cad.set(refusedAtStart("merge", 403)));
   await expect.element(page.getByText(/\(code 403\)/)).toBeVisible();
   await expect.element(rights).not.toBeInTheDocument();
-  await act(() => cad.set(refused("create-branch", 403)));
+  await act(() => cad.set(refusedAtStart("create-branch", 403)));
   await expect.element(rights).toBeVisible();
+  // Onshape made the branch, so this account can edit, and something else was refused.
+  const { branchWorkspaceId } = batchOf({ _tag: "merging" });
+  await act(() => cad.set({ batch: { ...cad.now().batch!, branchWorkspaceId } }));
+  await expect.element(rights).not.toBeInTheDocument();
 });
 
 it("knows the part's own batch, whatever news of it comes first", async () => {
