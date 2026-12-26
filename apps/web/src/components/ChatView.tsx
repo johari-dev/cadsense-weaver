@@ -1380,8 +1380,14 @@ export default function ChatView(props: ChatViewProps) {
     compactionRunning,
     activeRunId: activeRuntime?.activeRunId,
   });
+  // The shell can acknowledge the send before the thread detail includes its first run.
+  // Keep the status beside the optimistic message using the same live run.
+  const timelineRuntime =
+    activeRuntime === null && optimisticUserMessages.length > 0
+      ? (activeThreadShell?.runtime ?? null)
+      : activeRuntime;
   const isWorking = deriveTimelineWorking({
-    phase,
+    phase: derivePhase(timelineRuntime),
     isSendBusy,
     isCompacting,
     runlessWorkStartedAt,
@@ -1396,7 +1402,7 @@ export default function ChatView(props: ChatViewProps) {
     serverThreadShell,
   );
   const activeWorkStartedAt =
-    deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
+    deriveActiveWorkStartedAt(activeActivityRun, timelineRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
   // Until the server has the run, a send shows the provider it is starting, not the thinking brain.
   const dispatchedProviderEntry =
