@@ -57,7 +57,7 @@ export const needsLinkFor = (copy: OpenCopy | null, assembly: Pick<CadAssembly, 
   (copy.onshape === null || copy.onshape.canMove === true);
 
 /** The batch that put parts on this robot, while there is something to say about it. */
-export const isOfRobot = (batch: CadBatch, assembly: CadAssembly) =>
+export const isOfRobot = (batch: CadBatch, assembly: Pick<CadAssembly, "ref">) =>
   isOn(batch.plan.placed?.on, assembly);
 
 /**
@@ -67,6 +67,8 @@ export const isOfRobot = (batch: CadBatch, assembly: CadAssembly) =>
 export function RobotSend(props: {
   readonly threadRef: ScopedThreadRef;
   readonly assembly: CadAssembly;
+  /** The robot on screen. Its list of pieces, and so `assembly`, comes a moment later. */
+  readonly robotNow: Pick<CadAssembly, "ref">;
   /** Null without an open part. Then the server opens one of the robot's document. */
   readonly copy: OpenCopy | null;
   readonly onShowPart: () => void;
@@ -189,7 +191,7 @@ export function RobotSend(props: {
   const isBusyWithSend = card !== null && !isOver(batch, draft);
   /** Both can have the same revision of parts. */
   const isOfThisRobot =
-    card === null || card.plan.placed === undefined || isOfRobot(card, assembly);
+    card === null || card.plan.placed === undefined || isOfRobot(card, props.robotNow);
   const lastSend =
     card === null ? null : (
       <>

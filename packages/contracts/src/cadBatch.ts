@@ -439,6 +439,8 @@ export const CadAskReason = Schema.Literals([
   /** An assembly would lose a part, or could not be read. */
   "assembly",
   "shape-differs",
+  /** A new hole whose place nobody could compare. */
+  "hole",
   /** A feature has a new warning, still fails after it was edited, or nobody knows how it is. */
   "feature",
   /** What others changed on the robot, or what this moves there. */

@@ -625,6 +625,7 @@ function OpenedRobot(props: {
             syncing={props.syncing}
             batchQuery={batchQuery}
             newParts={newParts}
+            robotNow={status}
             needsLink={needsLink}
             link={props.link}
             showsChanges={marked.length > 0 && marked.length === changed.length}

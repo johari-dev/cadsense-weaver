@@ -893,9 +893,9 @@ it("sends a new part to the link the user gives, as it is on screen then", async
   await linkField.click();
   await userEvent.keyboard("{Enter}");
   await expect.element(linkField).not.toBeInTheDocument();
-  expect(cad.calls.slice(1)).toEqual([
+  expect(cad.calls.slice(1)).toMatchObject([
     { method: "setTarget", input: { threadId: thread.id, revision: 17, url: `${LINK}4` } },
-    { method: "apply", input: { threadId: thread.id, revision: 18 } },
+    { method: "apply", input: { revision: 18, mergesWhenClean: true } },
   ]);
 });
 
@@ -2079,7 +2079,9 @@ it("P6 counts, lists and sends a new value for a shared size like any other chan
     .element(list.getByRole("listitem"))
     .toMatchTextContent(/#width\s*Sizes.*80 mm 100 mm/);
   await button(/^Send to Onshape/).click();
-  expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 21 } }]);
+  await expect
+    .poll(() => cad.calls)
+    .toMatchObject([{ method: "apply", input: { revision: 21, mergesWhenClean: true } }]);
 
   // Together with a change of a feature, in the question before the merge too.
   const operations = CHANGES.slice(0, 1);

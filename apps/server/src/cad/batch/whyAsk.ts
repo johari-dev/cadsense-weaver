@@ -22,6 +22,8 @@ const PASSED_OVER: ReadonlySet<NotCompared> = new Set([
 
 /** What the batch itself knows beside what its check found. */
 interface Around {
+  /** Onshape decides itself where a hole lands, which the panel otherwise looks at beside the card. */
+  readonly hasNewHole: boolean;
   /** Every write on the branch is proven to be Weaver's own. */
   readonly isBranchOwn: boolean;
   /** Somebody has changed the document since the user's last sync. */
@@ -37,7 +39,7 @@ interface Around {
 export const whyAsk = (
   plan: Pick<CadPlan, "operations" | "variableChanges" | "partLooks" | "placed">,
   { _tag, problems, assemblies, alsoChanges, placed, shape, looks, ...rest }: Checked,
-  { isBranchOwn, isMainNewer, namesOldPart }: Around,
+  { hasNewHole, isBranchOwn, isMainNewer, namesOldPart }: Around,
 ): CadAskReason | null => {
   const changesPart = plan.operations.length + (plan.variableChanges?.length ?? 0) > 0;
   // There only with parts that would be lost, or assemblies that could not be read.
@@ -55,6 +57,7 @@ export const whyAsk = (
   if (shape?._tag === "not-compared" && !isMainNewer && !PASSED_OVER.has(shape.reason))
     return "unknown";
   if (shape === undefined && changesPart) return "unknown";
+  if (hasNewHole && shape?._tag !== "same") return "hole";
   if (!isBranchOwn) return "branch";
   if (isMainNewer && namesOldPart) return "same-look";
   if (!hasNoMore(rest)) return "unknown";

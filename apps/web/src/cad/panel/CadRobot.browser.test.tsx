@@ -2538,6 +2538,22 @@ it("P6 a send for another robot says so, hides nothing of this one, and is not o
   await expect.element(send).toHaveAccessibleDescription(/^Finish the last send first/);
 });
 
+it("P6 what goes to the robot from before is not one click away while the next one loads", async () => {
+  const world = sendable(BRACES);
+  const asks = { reason: "others-changed", names: ["Theirs"] } as const;
+  await using app = await openRobot({ ...world, batch: { ...sentBatch(world), asks } });
+  await expect.element(button("Send and merge")).toBeVisible();
+  // The list of its pieces is of the robot before until the new one has come.
+  const { status } = world.assembly;
+  const ref = { ...status.ref, elementId: OnshapeElementId.make(id("6")) };
+  const next = { ...status, ref, revision: status.revision + 1, name: "Next robot" };
+  await act(() => app.cad.set({ assembly: { ...world.assembly, status: next } }));
+  await expect
+    .element(page.getByText("This is for Practice robot, not for the robot you have open."))
+    .toBeVisible();
+  await expect.element(button("Send and merge")).not.toBeInTheDocument();
+});
+
 it("P6 another shape is never one click away, whatever the reason was", async () => {
   const world = sendable(BRACES);
   const parts = { here: 1, onshape: 1 };

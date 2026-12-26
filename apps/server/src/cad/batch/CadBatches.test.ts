@@ -12632,7 +12632,12 @@ tableScenario("W1 the shape is still compared when only a value was changed", (w
 // One click that sends and merges. The ways it could merge something it should not (S1 to S15) are in the
 // lane's list. What a clean check is, is in whyAsk.test.ts.
 
-const NOTHING_ELSE = { isBranchOwn: true, isMainNewer: false, namesOldPart: false };
+const NOTHING_ELSE = {
+  hasNewHole: false,
+  isBranchOwn: true,
+  isMainNewer: false,
+  namesOldPart: false,
+};
 const wider = setValue("Fillet", "radius", "4 mm");
 /** Nothing went into main, nothing goes on, and the user has the batch before them. */
 const waits = Effect.fn("waits")(function* (
@@ -13160,6 +13165,54 @@ for (const isCareful of [false, true])
         );
       }),
   );
+
+scenario(
+  "one click: S8 a branch of which an older version noted nothing outlives a merge",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      yield* world.apply;
+      yield* waits(world, "ready-to-merge");
+      const [first] = onshape.branches();
+      // Main has moved, so the first click makes a new branch and sets this one aside.
+      onshape.editElsewhere(onshape.mainId);
+      yield* world.merge;
+      yield* world.settled;
+      assert.lengthOf(onshape.branches(), 2);
+      yield* world.rewriteSaved((text) => {
+        const saved = JSON.parse(text);
+        assert.deepEqual(
+          saved.retiredBranches.map((one: { isProven?: boolean }) => one.isProven),
+          [true],
+        );
+        delete saved.retiredBranches[0].isProven;
+        return JSON.stringify(saved);
+      });
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      yield* world.refreshed;
+      assert.deepEqual(
+        onshape.branches().map(({ id }) => id),
+        [first!.id],
+      );
+    }),
+);
+
+scenario("one click: S4 a new hole that nobody could compare is for the user to look at", (world) =>
+  Effect.gen(function* () {
+    const hole = feature("new-hole", "hole", "Bolt hole", [quantity("holeDiameterV3", "4 mm")]);
+    world.change(addLast(hole));
+    world.comparing.check = { _tag: "not-compared", reason: "out-of-time" };
+    yield* world.sendAll;
+    yield* waits(world, "ready-to-merge", "hole");
+    yield* world.discard;
+    // Compared, it is known where it is.
+    world.comparing.check = { _tag: "same" };
+    yield* world.sendAll;
+    assert.strictEqual((yield* world.rested).state._tag, "merged");
+  }),
+);
 
 scenario("one click: S5 a part named here waits when somebody was in main since", (world) =>
   Effect.gen(function* () {

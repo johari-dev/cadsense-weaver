@@ -90,7 +90,7 @@ import {
   type CadShapeFacts,
 } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import { type OpenEdits, useOpenEdits } from "./openEdits";
+import { type OpenEdits, OpenEditNote, useOpenEdits } from "./openEdits";
 import { type CadActions, type SendWay, useCadActions } from "./useCadActions";
 
 interface CadPanelProps {
@@ -127,6 +127,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
   const [isMerging, setMerging] = useState(false);
+  const saveDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
+  const openEdits = useOpenEdits((input) => saveDraft({ environmentId, input }));
   /** The shape the user picked, and the branch there was then. */
   const [picked, setPicked] = useState<{
     readonly threadKey: string;
@@ -504,6 +506,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
             }
             robot={pieces?.assembly ?? null}
+            robotNow={assembly}
             link={link}
             leavesCopies={leavesCopies}
             onGone={() => {
@@ -516,6 +519,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               setLookingAt((now) => now && { ...now, choice: again });
             }}
             onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
+            openEdits={openEdits}
           />
         )}
       </cadPanelSlots.Model>
@@ -559,6 +563,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                 ? null
                 : { count: newOnRobot, asSeen: () => Promise.resolve(placing) }
             }
+            openEdits={openEdits}
           />
         )}
       </div>
@@ -754,11 +759,14 @@ function OpenedPartStudio(props: {
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
+  readonly openEdits: OpenEdits;
   readonly onMerging: (isMerging: boolean) => void;
   /** The new parts on the robot, to send with this part. Null without any that can go together with it. */
   readonly newOnRobot: CadPlacing | null;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
+  /** The same robot. Its list of pieces, and so `robot`, comes a moment later. */
+  readonly robotNow: Pick<CadAssembly, "ref"> | null;
   /** While the user is choosing a place, nothing may go to the one saved before. */
   readonly link: LinkQuestion;
   /** Copies of the part are on a robot in another document, so it must not be merged into this one. */
@@ -789,8 +797,7 @@ function OpenedPartStudio(props: {
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
   });
-  const saveDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
-  const openEdits = useOpenEdits((input) => saveDraft({ environmentId, input }));
+  const { openEdits } = props;
   const [dismissed, setDismissed] = useLocalStorage(
     `t3code:cad-dismissed-batch:${scopedThreadKey(threadRef)}`,
     null,
@@ -1002,8 +1009,8 @@ function OpenedPartStudio(props: {
         rebuiltModel={rebuiltModel}
         isOnOtherRobot={
           batch.plan.placed !== undefined &&
-          props.robot !== null &&
-          !isOn(batch.plan.placed.on, props.robot)
+          props.robotNow !== null &&
+          !isOn(batch.plan.placed.on, props.robotNow)
         }
         onDismiss={() => setDismissed(dismissalOf(batch))}
         onAskBeforeSync={askBeforeSync}
@@ -1202,6 +1209,7 @@ function DraftControls(props: {
   const [open, setOpen] = useState(false);
   const listId = useId();
   const partsNote = useId();
+  const controlsRoot = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const focusList = useRef(false);
   const count = changeCount(draft);
@@ -1222,8 +1230,9 @@ function DraftControls(props: {
   /** The last click on Send found text that is not in the draft. */
   const [openEditAt, setOpenEditAt] = useState<number | null>(null);
   const sendBy = async (way: SendWay) => {
+    const page = controlsRoot.current?.ownerDocument ?? document;
     setWaiting(true);
-    const revision = await props.openEdits.settle(draft.revision);
+    const revision = await props.openEdits.settle(draft.revision, page);
     setWaiting(false);
     setOpenEditAt(revision === null ? draft.revision : null);
     if (revision !== null) await actions.apply(way, revision, placing ?? undefined);
@@ -1238,11 +1247,7 @@ function DraftControls(props: {
       />
     );
   const openEdit =
-    openEditAt !== draft.revision ? null : (
-      <p role="alert" className={CAD_NOTE_CLASS}>
-        <T>A size or a name is not saved yet, so nothing was sent. Finish it, then send.</T>
-      </p>
-    );
+    openEditAt !== draft.revision ? null : <OpenEditNote className={CAD_NOTE_CLASS} />;
   const partsToo =
     send === null || parts === 0 ? null : (
       <p id={partsNote} className={CAD_NOTE_CLASS}>
@@ -1257,7 +1262,10 @@ function DraftControls(props: {
     );
   const controls = (
     <InModelHeader at="end">
-      <div className={cn("flex items-center gap-1", props.hidden && "invisible")}>
+      <div
+        ref={controlsRoot}
+        className={cn("flex items-center gap-1", props.hidden && "invisible")}
+      >
         {count === 0 ? (
           <>
             {sync}

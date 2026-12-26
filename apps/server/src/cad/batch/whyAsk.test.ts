@@ -26,7 +26,7 @@ const clean = {
   placed: { count: 2, others: 7, changedSinceSync: [], maybeDifferent: [], alsoChanged: [] },
   looks: { count: 1, missing: [] },
 } satisfies Checked;
-const around = { isBranchOwn: true, isMainNewer: false, namesOldPart: false };
+const around = { hasNewHole: false, isBranchOwn: true, isMainNewer: false, namesOldPart: false };
 const problem = (
   brokenBefore: boolean,
   status: CadFeatureProblem["status"],
@@ -136,6 +136,8 @@ it("stops at a branch or a main that others may have been in", () => {
   expect(whyAsk(plan, unsure, around)).toBeNull();
   expect(whyAsk(plan, unsure, newer)).toBe("others-changed");
   expect(whyAsk(plan, clean, { ...newer, namesOldPart: true })).toBe("same-look");
+  expect(whyAsk(plan, clean, { ...around, hasNewHole: true })).toBeNull();
+  expect(whyAsk(plan, unsure, { ...around, hasNewHole: true })).toBe("hole");
   // What others changed is answered with one click, so nothing else may hide behind it.
   expect(whyAsk(plan, unsure, { ...newer, isBranchOwn: false })).toBe("branch");
   expect(whyAsk(plan, unsure, { ...newer, namesOldPart: true })).toBe("same-look");

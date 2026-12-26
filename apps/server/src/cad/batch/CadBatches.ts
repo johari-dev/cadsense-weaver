@@ -1395,6 +1395,8 @@ const make = Effect.gen(function* () {
           .map((twin) => ({
             workspaceId: twin.id,
             microversionId: checkedAgainst ?? asMade,
+            // Nothing was written there, so it is as it was made or not the same any more.
+            isProven: true,
           })),
       ],
     });
@@ -2673,7 +2675,8 @@ const make = Effect.gen(function* () {
     for (const { workspaceId, microversionId, isProven } of branchesOf(job.saved)) {
       if (onlyUnchanged) {
         // Others can have worked there, and the user has only agreed to the branch that was merged.
-        if (isProven === false) continue;
+        // An older version did not note it, and that is no proof.
+        if (isProven !== true) continue;
         const now = yield* job.onshape.microversion(workspaceId).pipe(
           Effect.catchIf(
             (error) => BatchOnshape.isRejected(error) && error.status === 404,
@@ -3531,6 +3534,7 @@ const make = Effect.gen(function* () {
         isBranchOwn: saved.ownVersions !== undefined && isAllProven(saved),
         isMainNewer:
           agreed.isResynced === true || batch.checkedAgainst !== plan.source.microversionId,
+        hasNewHole: addedHoles(batch).length > 0,
         namesOldPart: (plan.partLooks ?? []).some(({ madeBy }) => fromOnshape.has(madeBy)),
       });
       const isInDoubt = mayBeInMain === true || mergeSentAt !== null;

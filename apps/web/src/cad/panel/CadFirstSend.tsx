@@ -11,6 +11,7 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { CadLinkField } from "./CadLinkField";
 import type { InUse } from "./followAgent";
+import { type OpenEdits, OpenEditNote } from "./openEdits";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { SignInButton } from "./SignInButton";
 import { cadPanelSlots } from "./slots";
@@ -42,6 +43,8 @@ export function CadFirstSend(props: {
   readonly onClose: () => void;
   /** Null when no robot is open. */
   readonly places: PlacesToSend | null;
+  /** Absent where nothing of the part can be edited. */
+  readonly openEdits?: OpenEdits;
   readonly className?: string;
 }) {
   const { threadRef, copy, places, syncing, showsMilestone, isHeld, isAsking, onAsk, onClose } =
@@ -60,6 +63,9 @@ export function CadFirstSend(props: {
   const [url, setUrl] = useState("");
   /** The connection was lost before the answer came. */
   const [isUnsure, setUnsure] = useState(false);
+  const [isSettling, setSettling] = useState(false);
+  /** The last click found text that is not in the draft. */
+  const [hasOpenEdit, setHasOpenEdit] = useState(false);
   const errorId = useId();
   const linkHint = useId();
   const wasAsking = useRef(false);
@@ -73,6 +79,7 @@ export function CadFirstSend(props: {
     !showsMilestone &&
     !isHeld &&
     !isBusy &&
+    !isSettling &&
     !syncing &&
     copy.workingFilesProblem === null &&
     url.trim() !== "";
@@ -111,13 +118,20 @@ export function CadFirstSend(props: {
   }
 
   const send = async (way: SendWay) => {
-    if (draft === null) return;
+    if (draft === null || root.current === null) return;
     setUnsure(false);
+    setSettling(true);
+    const revision = props.openEdits
+      ? await props.openEdits.settle(draft.revision, root.current.ownerDocument)
+      : draft.revision;
+    setSettling(false);
+    setHasOpenEdit(revision === null);
+    if (revision === null) return;
     const hasPlaces = places !== null && places.count > 0;
     const placing = hasPlaces ? await places.asSeen() : null;
     if (hasPlaces && placing === null) return;
     // The place can be saved and the sending refused. Then the form stays, and says why.
-    const result = await actions.sendTo(way, url.trim(), draft.revision, placing ?? undefined);
+    const result = await actions.sendTo(way, url.trim(), revision, placing ?? undefined);
     if (result._tag === "Success") onClose();
     else setUnsure(isAtomCommandOutcomeUnknown(result));
   };
@@ -191,6 +205,7 @@ export function CadFirstSend(props: {
           <T>The model shows a milestone. Choose Now to send your draft.</T>
         </p>
       ) : null}
+      {hasOpenEdit ? <OpenEditNote className="text-warning-foreground" /> : null}
       {failed === null ? null : (
         <p id={errorId} role="alert" className="text-destructive-foreground">
           {cadFailureText(failed.error, messages)}

@@ -703,6 +703,8 @@ function WhyItWaits({
         return gt`This waits for you because somebody was in this document since your last sync and may have named the same part.`;
       case "assembly":
         return gt`This waits for you because an assembly may lose a part.`;
+      case "hole":
+        return gt`This waits for you because nobody could compare where the new hole landed.`;
       case "feature":
         return gt`This waits for you because a feature has a problem.`;
       case "robot":
