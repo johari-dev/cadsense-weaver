@@ -4,7 +4,7 @@ import {
   type OnshapeCall,
   OnshapeBlockedError,
   type CadVariableStudio,
-  type OnshapeElementId,
+  OnshapeElementId,
   OnshapeFeature,
   type OnshapeFeatureId,
   OnshapeFeatureStatus,
@@ -41,6 +41,14 @@ const FeatureList = Schema.Struct({
   isComplete: Schema.Literal(true),
   sourceMicroversion: OnshapeMicroversionId,
 });
+
+const Tabs = Schema.Array(
+  Schema.Struct({
+    id: OnshapeElementId,
+    name: Schema.String,
+    microversionId: OnshapeMicroversionId,
+  }),
+);
 
 /** A Part Studio's features. One without a state Onshape and we both know is `UNKNOWN`. */
 export interface BranchFeatures {
@@ -260,6 +268,23 @@ export const make = (input: {
       ),
     );
 
+  const readAt = <S extends Schema.Top & { readonly DecodingServices: never }>(
+    schema: S,
+    path: string,
+  ) =>
+    input.bridge.call({ route: "read", method: "GET", path, accountId: input.accountId }).pipe(
+      Effect.filterOrFail(
+        ({ status }) => status === 200,
+        ({ status }) =>
+          new OnshapeRejected({ status, message: "Weaver cannot read an earlier version." }),
+      ),
+      Effect.flatMap(({ body }) => Schema.decodeUnknownEffect(schema)(body)),
+      Effect.catchTags({
+        SchemaError: () =>
+          Effect.fail(new OnshapeUnavailableError({ maybeSent: true, answer: "unreadable" })),
+      }),
+    );
+
   return {
     microversion: (workspaceId: OnshapeWorkspaceId) =>
       sendFor(Schema.Struct({ microversion: OnshapeMicroversionId }), {
@@ -269,6 +294,17 @@ export const make = (input: {
 
     /** Onshape allows a user few of these, so a batch reads a list only where nothing else can tell. */
     features: readFeatures,
+
+    /** The Part Studio at one version, which never changes any more. */
+    featuresAt: (microversionId: OnshapeMicroversionId) =>
+      readAt(
+        FeatureList,
+        `/partstudios/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
+      ).pipe(Effect.map(({ features }) => features)),
+
+    /** The document's tabs at one version. Each has a version of its own, which changes only with that tab. */
+    tabsAt: (microversionId: OnshapeMicroversionId) =>
+      readAt(Tabs, `/documents/d/${documentId}/m/${microversionId}/elements`),
 
     /** Every workspace with exactly this name. */
     findBranches: (name: string) =>

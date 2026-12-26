@@ -259,7 +259,7 @@ const make = Effect.gen(function* () {
         STROKE_UNKNOWN,
         POSITION_NOTE,
         GRIP_NOTE,
-        "Report the proposal in chat. The assembly panel can show the current drive path.",
+        "Report the proposal in chat. Only the user can accept the entire proposal in the assembly drive panel.",
       ];
       const unavailable = placements.filter(({ placedId }) => !parts.has(placedId)).length;
       if (unavailable)
