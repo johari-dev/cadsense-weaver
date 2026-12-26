@@ -558,6 +558,9 @@ it.layer(layerTest)("CadModels", (it) => {
       [0, 1e-7],
       [0.9, 2 ** -23],
       [7, 2 ** -20],
+      // From here on the numbers are twice as far apart as before it, whichever side comes first.
+      [8, -(2 ** -20)],
+      [8 - 2 ** -20, 2 ** -20],
     ] as const) {
       const thin = sheet.positions.map((value, index) =>
         index % 3 === 1 ? Math.fround(at) + (value / 2) * wide : value,

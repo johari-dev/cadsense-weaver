@@ -279,7 +279,8 @@ function joinedPoints(positions: ReadonlyArray<number>): Array<number> {
   const cell = (value: number) => Math.round(value / CELL);
   const cellsNear = (value: number) =>
     new Set([cell(value - roundingOf(value)), cell(value + roundingOf(value))]);
-  const isSame = (one: number, other: number) => Math.abs(one - other) < roundingOf(one);
+  const isSame = (one: number, other: number) =>
+    Math.abs(one - other) < Math.min(roundingOf(one), roundingOf(other));
   return Array.from({ length: positions.length / 3 }, (_, vertex) => {
     const x = positions[vertex * 3]!;
     const y = positions[vertex * 3 + 1]!;
