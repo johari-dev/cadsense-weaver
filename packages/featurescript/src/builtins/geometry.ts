@@ -12,10 +12,13 @@ import {
   type BodyType,
   type Entity,
   type EntityAttribute,
+  type EntityType,
   type History,
+  type Origin,
   flatNormal,
 } from "../geometry/Model.ts";
 import {
+  fromList,
   planeFacing,
   ShapeSet,
   subShapes,
@@ -27,11 +30,23 @@ import {
   runOn,
 } from "../geometry/occt.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
+import type { ModelContext } from "../runtime/ModelContext.ts";
 import { equals, FsMap, untag, type FsValue } from "../runtime/Value.ts";
 import { map } from "./args.ts";
 import { properties } from "./edges.ts";
 import { distance, reach, wholes } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
+import {
+  chainsOf,
+  crosses,
+  edgeOf,
+  flatAt,
+  isCounterclockwise,
+  isWhole,
+  segmentOf,
+  startOf,
+  turned,
+} from "./chains.ts";
 import { cutEach, type CutParts } from "./cuts.ts";
 import { tidied } from "./faceEdit.ts";
 import {
@@ -317,6 +332,99 @@ function bound(
   return call.unsupported(`Extrude bound ${type} is not supported locally yet.`);
 }
 
+/**
+ * Extrudes sketch lines and arcs into surfaces: one of each chain of them that meet. As recorded in
+ * Onshape, a surface faces to the right of its first curve the way it's drawn, seen against the
+ * extrude (its thickness goes there first), but a circle's faces outward either way.
+ */
+function extrudeCurves(
+  call: BuiltinCall,
+  model: ModelContext,
+  oc: Oc,
+  id: readonly string[],
+  definition: FsMap,
+  picked: readonly Entity[],
+) {
+  const direction = normalized(vector(call, definition.getField("direction"), 3, "direction"));
+  const [end, start] = (["end", "start"] as const).map((side) => {
+    const type = untag(definition.getField(`${side}Bound`)) ?? (side === "end" ? "BLIND" : "NONE");
+    if (type === "NONE") return 0;
+    return type === "BLIND"
+      ? magnitude(call, definition.getField(`${side}Depth`), `${side}Depth`)
+      : call.unsupported(
+          "Extruding curves into a surface up to something is not supported locally yet; extrude by a depth.",
+        );
+  }) as [number, number];
+  const back = untag(definition.getField("isStartBoundOpposite")) === false ? -start : start;
+  if (end + back < 1e-12)
+    return end + back > -1e-12
+      ? call.fail("The extrude has zero depth.")
+      : call.unsupported("Extruding a surface back past its sketch is not supported locally yet.");
+  const given = definition.getField("transform");
+  const placed = given === undefined ? new oc.gp_Trsf() : toTrsf(call, oc, given);
+  if (placed.IsNegative())
+    return call.unsupported("Extruding mirrored curves into a surface is not supported locally.");
+  const curves = picked.map((entity) => ({
+    ...entity,
+    shape: new oc.BRepBuilderAPI_Transform(entity.shape, placed, true, false).Shape(),
+  }));
+  const from = startOf(oc, curves[0]!.shape);
+  const flat = flatAt(from, direction);
+  const segments = curves.map((curve) => segmentOf(call, oc, curve, flat, "surface"));
+  const [x, y, z] = direction.map((c, i) => from[i]! - c * back) as [number, number, number];
+  const atStart = flatAt([x, y, z], direction);
+  const entityOf = new Map(segments.map((segment, i) => [segment, picked[i]!]));
+  const surfaces = chainsOf(call, segments, "surface").map((chain) => {
+    const { first, picked: sources, segments: drawn, closed } = chain;
+    const isCircle = isWhole(first);
+    // Around a loop, "to the right" is outward counterclockwise. Where the two rules disagree, only a
+    // circle's answer is recorded.
+    const inward = first.arc?.turn === -1 || (closed && !isCounterclockwise(drawn));
+    if (!isCircle && (inward || typeof entityOf.get(first)!.sketch?.entityId !== "string"))
+      return call.unsupported(
+        "Which way Onshape has this surface face isn't known. Start with a line drawn in the sketch, or extrude the other way.",
+      );
+    if (drawn.some((a, i) => drawn.slice(i + 1).some((b) => crosses(a, b))))
+      return call.unsupported(
+        "The curves of this surface run over each other. What Onshape makes of that isn't known.",
+      );
+    const chained = isCircle && inward ? drawn.map(turned) : drawn;
+    const maker = new oc.BRepBuilderAPI_MakeWire();
+    // The wire's own copy of each edge.
+    const edges = chained.map((segment) => {
+      maker.Add(edgeOf(oc, atStart, segment));
+      return maker.Edge();
+    });
+    // Drawn at the start of the extrude, the wire runs so that its faces look to its right.
+    const prism = new oc.BRepPrimAPI_MakePrism(
+      maker.Wire(),
+      new oc.gp_Vec(...(direction.map((c) => c * (end + back)) as [number, number, number])),
+      false,
+      true,
+    );
+    const origins = new ShapeSet<Pick<Origin, "kind" | "from">>(oc);
+    for (const [i, edge] of edges.entries()) {
+      const from = [entityOf.get(sources[i]!)!.id];
+      for (const face of fromList(oc, prism.Generated(edge)))
+        origins.set(face, { kind: "SWEPT", from });
+      origins.set(prism.FirstShape(edge), { kind: "START", from });
+      origins.set(prism.LastShape(edge), { kind: "END", from });
+    }
+    const all = { kind: "SWEPT" as const, from: sources.map((one) => entityOf.get(one)!.id) };
+    return {
+      shape: prism.Shape(),
+      bodyType: "SHEET" as const,
+      createdBy: id,
+      origin: (shape: Shape, type: EntityType) => (type === "BODY" ? all : origins.get(shape)),
+      annotate: (shape: Shape) => {
+        const kind = origins.get(shape)?.kind;
+        return { cap: kind === "START" || kind === "END" ? kind : null };
+      },
+    };
+  });
+  model.geometry = addBodies(oc, model.geometry, surfaces).state;
+}
+
 export const GEOMETRY_BUILTINS = {
   evaluateQuery: ([ctx, args], call) => {
     const { model, oc } = kernel(call, ctx);
@@ -338,8 +446,8 @@ export const GEOMETRY_BUILTINS = {
     const { model, oc } = kernel(call, ctx);
     const definition = map(call, value, "definition");
     const entities = resolve(call, model, oc, definition.getField("entities"));
-    if (entities.some((entity) => entity.type === "EDGE"))
-      return call.unsupported("Extruding curves into a surface is not supported locally yet.");
+    const curves = entities.filter((entity) => entity.type === "EDGE");
+    if (curves.length) return extrudeCurves(call, model, oc, idOf(id), definition, curves);
     const faces = entities.filter((entity) => entity.type === "FACE");
     if (faces.length === 0) return call.fail("Nothing to extrude.");
     const direction = normalized(vector(call, definition.getField("direction"), 3, "direction"));

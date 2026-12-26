@@ -169,6 +169,8 @@ function described(source: PickSource, entity: Entity): SavedValue {
       sketchEntityId: parts.length > 1 ? { kind: "parts", parts } : entityId,
     });
   }
+  if (entity.bodyType !== "SOLID")
+    return refuse("Only parts of solids can be named by a pick yet.");
   const origins = state.origins.get(entity.id) ?? [];
   // An edge drawn on the part's own face is where the two meet, too, and that's its name after.
   const meeting = origins.filter(({ kind }) => kind === "INTERSECT");

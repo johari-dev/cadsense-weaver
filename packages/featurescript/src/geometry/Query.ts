@@ -866,7 +866,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       if (env.pick !== undefined && isCut(env, map)) return [];
       const caps = all(
         (entity) =>
-          entity.type === "FACE" &&
+          // A solid's ends are faces, an extruded curve's are edges.
           entity.cap !== null &&
           made(entity.createdBy) &&
           (capType === "EITHER" || entity.cap === capType),
