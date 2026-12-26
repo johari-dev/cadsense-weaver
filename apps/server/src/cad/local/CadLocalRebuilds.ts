@@ -41,7 +41,7 @@ import { sameJson, wordlessReferences } from "../mirror/featureList.ts";
 import { insertedVariables } from "../mirror/variableChanges.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { cadModelPath } from "../models/modelPath.ts";
-import { looksIn } from "../models/partLooks.ts";
+import { looksIn, ownPartsIn } from "../models/partLooks.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
 import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
@@ -418,6 +418,19 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Only a part that is known to be built here as in Onshape has a shape to show.
     let isTrusted = base.comparison?.result === "same";
     const modelId = isTrusted ? built.modelId : null;
+    // Before the file is given away. Without them only their names cannot be changed, so nothing fails for it.
+    const ownParts =
+      modelId === null
+        ? []
+        : yield* readModelHeader(modelPath).pipe(
+            Effect.map((header) => ownPartsIn(header, draft)),
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read the parts of a draft.", { cause }).pipe(
+                Effect.as(null),
+              ),
+            ),
+          );
     const resultOf = (isTrusted: boolean) => {
       const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
       const inShape = new Set(
@@ -432,6 +445,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         // Without a feature to blame, nothing that was built can be relied on.
         leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
         modelId: isTrusted ? modelId : null,
+        ...(isTrusted && ownParts !== null && ownParts.length > 0 && { ownParts }),
         ...(isTrusted && modelId !== null && { namedFaces: built.namedFaces }),
       } satisfies CadLocalResult;
     };
@@ -448,6 +462,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         // names and colors can have them.
         ...(madeOf !== undefined &&
           lastLooks !== null &&
+          ownParts !== null &&
           !(built.stop && built.stop.reason in ENDED) && {
             keep: { madeOf, result: resultOf(true) },
           }),
