@@ -1236,12 +1236,15 @@ const make = Effect.gen(function* () {
     }).pipe((read) => copyLock.withLock(input.threadId, read));
   });
 
-  const whileRestorable: CadMirror["Service"]["whileRestorable"] = (input, save) =>
-    Effect.gen(function* () {
+  const whileRestorable: CadMirror["Service"]["whileRestorable"] = Effect.fn(
+    "CadMirror.whileRestorable",
+  )(function* <A, E, R>(input: CadReadMilestoneInput, save: Effect.Effect<A, E, R>) {
+    return yield* Effect.gen(function* () {
       const found = yield* findMilestone(input);
       const copy = yield* open(input.threadId);
       return copy !== null && Milestones.isOfBase(found, baseOf(copy)) ? yield* save : null;
     }).pipe((run) => copyLock.withLock(input.threadId, run));
+  });
 
   const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
     milestoneDraft(input).pipe(
