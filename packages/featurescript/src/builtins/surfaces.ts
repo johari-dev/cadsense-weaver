@@ -7,6 +7,7 @@ import {
   type Oc,
   type Shape,
 } from "../geometry/occt.ts";
+import { isApart } from "../geometry/Query.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
@@ -675,7 +676,10 @@ export const SURFACE_BUILTINS = {
     sewing.Perform(new oc.Message_ProgressRange());
     const shells = subShapes(oc, sewing.SewedShape(), "SHELL");
     const closed = shells.filter((shell) => oc.BRep_Tool.IsClosed(shell));
-    if (closed.length === 0 || closed.length !== shells.length)
+    const sewn = closed.flatMap((shell) => subShapes(oc, shell, "FACE"));
+    // A face that meets no other isn't in any shell.
+    const loose = subShapes(oc, sewing.SewedShape(), "FACE").length > sewn.length;
+    if (closed.length === 0 || closed.length !== shells.length || loose)
       return call.unsupported(
         "opEnclose of sheets that cross or overlap (rather than meet edge to edge) is not supported locally yet.",
       );
@@ -690,6 +694,10 @@ export const SURFACE_BUILTINS = {
         "ENCLOSE_CANNOT_CREATE_SOLID",
       );
     });
+    if (solids.some((one, i) => solids.slice(i + 1).some((other) => !isApart(oc, one, other))))
+      return call.unsupported(
+        "opEnclose of sheets that close up into solids which touch or overlap is not supported locally yet.",
+      );
     model.geometry = addBodies(
       oc,
       model.geometry,

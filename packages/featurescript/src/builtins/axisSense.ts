@@ -1,5 +1,5 @@
 import type { Entity, GeometryState, Origin } from "../geometry/Model.ts";
-import { curveKind, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import { curveKind, subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import { stateAfter, stateBefore, type ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, untag } from "../runtime/Value.ts";
@@ -19,7 +19,8 @@ import { normalized, vector } from "./geometryArgs.ts";
  * - where a boolean took an extruded or turned wall through another body's flat face, joining the two
  *   or cutting with the wall's: the wall's profile edge's, or along the axis it turned about;
  * - an edge a fillet or chamfer made: the edge's it replaced;
- * - an extruded wall: against the extrude; a cone: the way it widens; both turned round in a cut.
+ * - an extruded wall: against the extrude; a cone: the way it widens; both turned round in a cut;
+ * - the wall of a hole its profile had, extruded the way the sketch faces: along the extrude.
  */
 export function axisSense(
   call: BuiltinCall,
@@ -138,6 +139,10 @@ const isRound = (oc: Oc, face: Entity | undefined) =>
     surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true)),
   );
 
+/**
+ * The way of a face's axis: of every wall that merged into it, or that goes on from it and would have
+ * merged in Onshape. Null where they don't agree.
+ */
 function faceSense(
   call: BuiltinCall,
   oc: Oc,
@@ -145,7 +150,62 @@ function faceSense(
   model: ModelContext,
   face: Entity,
 ): Vec3 | null {
-  const origin = state.origins.get(face.id)?.[0];
+  const sense = wallSense(call, oc, state, model, face, face.id);
+  const pieces = [face.id, ...carriedOn(oc, state, face)];
+  const others = pieces.flatMap((id) => [
+    ...(id === face.id ? [] : [id]),
+    ...[...ancestors(state, id)].filter(
+      (from) => state.origins.has(from) || !state.continued.get(from)?.length,
+    ),
+  ]);
+  const agrees = (id: string) => {
+    const other = wallSense(call, oc, state, model, face, id);
+    return sense && other && sense.reduce((sum, c, i) => sum + c * other[i]!, 0) > 0;
+  };
+  return others.every(agrees) ? sense : null;
+}
+/** Faces of the same body on the same cylinder that share an edge with `face`. */
+function carriedOn(oc: Oc, state: GeometryState, face: Entity): string[] {
+  const cylinder = (shape: Shape) => {
+    const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
+    return surfaceKind(surface) === "Cylinder" ? surface.Cylinder() : null;
+  };
+  const own = cylinder(face.shape);
+  if (!own) return [];
+  const edges = subShapes(oc, face.shape, "EDGE");
+  return [...state.entities.values()].flatMap(({ id, type, body, shape }) => {
+    if (type !== "FACE" || body !== face.body || id === face.id) return [];
+    const other = cylinder(shape);
+    return other &&
+      Math.abs(other.Radius() - own.Radius()) < ON_CYLINDER &&
+      [other.Axis(), other.Axis().Reversed()].some((axis) =>
+        own.Axis().IsCoaxial(axis, ON_CYLINDER, ON_CYLINDER),
+      ) &&
+      subShapes(oc, shape, "EDGE").some((edge) => edges.some((one) => one.IsSame(edge)))
+      ? [id]
+      : [];
+  });
+}
+/** How near two cylinders are to be one, in meters and radians. */
+const ON_CYLINDER = 1e-8;
+/** Every entity `id` came from as the same thing going on. */
+function ancestors(state: GeometryState, id: string): Set<string> {
+  const found = new Set(state.continued.get(id));
+  for (const one of found) for (const from of state.continued.get(one) ?? []) found.add(from);
+  found.delete(id);
+  return found;
+}
+
+/** The way of `face`'s axis, going by how `id` was made, a wall that it is or came from. */
+function wallSense(
+  call: BuiltinCall,
+  oc: Oc,
+  state: GeometryState,
+  model: ModelContext,
+  face: Entity,
+  id: string,
+): Vec3 | null {
+  const origin = state.origins.get(id)?.[0];
   if (!origin || (origin.kind !== "SWEPT" && origin.kind !== "BLEND")) return null;
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);
   const kind = surfaceKind(surface);
@@ -156,8 +216,8 @@ function faceSense(
       kind === "Cylinder" ? givenDirection(call, model, origin, "opExtrude", "direction") : null,
     );
   const made = stateAfter(state, origin.operation);
-  const whole = made && earlier(state, face.id, made);
-  if (!uncut || !whole) return null;
+  const whole = made && earlier(state, id, made);
+  if (!uncut || whole?.bodyType !== "SOLID") return null;
   const at = cone?.apex ?? xyz(surface.Cylinder().Location());
   /** Whether the face is seen from outside, as a post's is; null when that can't be told. */
   const outside = (shape: Shape): boolean | null => {
@@ -167,9 +227,14 @@ function faceSense(
     const { normal } = normalNear(oc, shape, inside);
     return normal.reduce((sum, n, i) => sum + n * (inside[i]! - at[i]! - along * uncut[i]!), 0) > 0;
   };
-  // A hole is only known where a cut turned a post's wall round, not where the profile had it.
   const [then, now] = [outside(whole.shape), outside(face.shape)];
-  return then !== true || now === null ? null : now ? uncut : negated(uncut);
+  if (then === null || now === null) return null;
+  if (then) return now ? uncut : negated(uncut);
+  // A hole from the start: recorded for an extruded profile's, and there only the way it's drawn.
+  const [edge] = origin.from;
+  const drawn = kind === "Cylinder" && edge ? edgeSense(call, oc, state, model, edge) : null;
+  const way = negated(uncut);
+  return !now && drawn && drawn.reduce((sum, c, i) => sum + c * way[i]!, 0) > 0 ? way : null;
 }
 
 /** The entity of `then`, an earlier state, that face or edge `id` is or came from. */

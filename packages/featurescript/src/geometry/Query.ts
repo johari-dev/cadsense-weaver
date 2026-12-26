@@ -185,6 +185,12 @@ export function distance(oc: Oc, a: Shape, b: Shape): number {
   return insideOther(oc, a, b, extrema.Value()) ? 0 : extrema.Value();
 }
 
+/** Whether two shapes neither touch nor overlap: surely at least 0.001 mm lies between them. */
+export function isApart(oc: Oc, a: Shape, b: Shape): boolean {
+  const between = distance(oc, a, b);
+  return Number.isFinite(between) && between >= 1e-6;
+}
+
 const CONTAINS_TOLERANCE = 1e-7;
 /** std's `TOLERANCE.zeroLength` (math.fs), in meters: how close counts as a tie for qClosestTo. */
 const ZERO_LENGTH = 1e-8;
@@ -866,7 +872,7 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       if (env.pick !== undefined && isCut(env, map)) return [];
       const caps = all(
         (entity) =>
-          entity.type === "FACE" &&
+          // A solid's ends are faces, an extruded curve's are edges.
           entity.cap !== null &&
           made(entity.createdBy) &&
           (capType === "EITHER" || entity.cap === capType),
