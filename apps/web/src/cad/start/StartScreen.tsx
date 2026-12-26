@@ -1,7 +1,7 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
   BotIcon,
@@ -42,8 +42,16 @@ const StartLinkCard = lazy(() => import("./StartLinkCard"));
 const isForUs = (text: string) => /onshape\.com/i.test(text);
 
 /** The first screen without a project, and what "New project" opens: paste a link, or start another way. */
-export function StartScreen({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function StartScreen({
+  environmentId,
+  handedOver,
+}: {
+  readonly environmentId: EnvironmentId;
+  /** Opens at once. */
+  readonly handedOver?: string | undefined;
+}) {
   const gt = useGT();
+  const navigate = useNavigate();
   const link = useStartLink(environmentId);
   const field = useRef<HTMLInputElement>(null);
   /** Also of a button that is gone, which the browser does not tell. */
@@ -69,6 +77,16 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
     return () => ownerDocument.removeEventListener("paste", onPasteAnywhere);
   }, []);
 
+  const onHandedOver = useEffectEvent((startLink: string) => {
+    void link.start(startLink);
+    // Or it would open again after a reload.
+    void navigate({ to: "/new", replace: true, state: {} });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link from the command palette or a drop comes with the page
+  useEffect(() => {
+    if (handedOver !== undefined) onHandedOver(handedOver);
+  }, [handedOver]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pressed button is gone with its card, which drops the browser's focus to the page
   useEffect(() => {
     const { activeElement, body } = field.current!.ownerDocument;
@@ -83,15 +101,6 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
       onFocus={() => (hadFocus.current = true)}
       onBlur={() => (hadFocus.current = false)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
-      onDragOver={(event) => {
-        if (event.dataTransfer.types.includes("text/uri-list")) event.preventDefault();
-      }}
-      onDrop={(event) => {
-        const dropped = event.dataTransfer.getData("text/uri-list");
-        if (!isForUs(dropped)) return;
-        event.preventDefault();
-        if (!isEntering) void link.start(dropped);
-      }}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {/* The desktop window only moves where CSS opts in, so keep a titlebar strip. */}
