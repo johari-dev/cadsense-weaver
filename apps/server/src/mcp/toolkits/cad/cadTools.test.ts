@@ -2302,7 +2302,10 @@ for (const name of recordedLists)
 
 live("tells what became of the last send, and where Onshape built something else", () =>
   Effect.gen(function* () {
-    const agent = yield* connect(plate);
+    // As Onshape keeps a name that reads "Plate #1".
+    const agent = yield* connect(
+      plate.map((one) => (one.featureId === plateIds.plate ? { ...one, name: "Plate ##1" } : one)),
+    );
     const { manifest, revision } = yield* agent.copies.mirror.readDraft({ threadId: mine });
     const sentLines = Effect.map(agent.call("cad_check"), ({ sent }) => sent);
     expect(yield* sentLines).toBeUndefined();
@@ -2362,7 +2365,7 @@ live("tells what became of the last send, and where Onshape built something else
     expect(lines[1]).toContain("in 31 places");
     expect(lines[2]).toBe("Onshape has 2 parts, and this computer 1.");
     expect(lines[3]).toBe(
-      `Onshape has less material around (120, 44.3, 3) mm, in a box of 29 x 28.6 x 6 mm, up to 14.3 mm off. Made by "Plate" (${plateIds.plate}).`,
+      `Onshape has less material around (120, 44.3, 3) mm, in a box of 29 x 28.6 x 6 mm, up to 14.3 mm off. Made by "Plate #1" (${plateIds.plate}).`,
     );
     expect(lines).toContain("19 more places are not shown.");
 
