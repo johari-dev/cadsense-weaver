@@ -1199,9 +1199,8 @@ it("says which values an older version is drawn with, also when they cannot be c
   await expect.element(sentence).not.toBeInTheDocument();
   // One inside another. Weaver reads what it holds and does not offer it for a change.
   const table = { variableStudioReference: { entityType: "nested" }, variables: [] };
-  await act(() =>
-    app.cad.set({ draft: { ...later, variableTables: [table], variableStudios: [] } }),
-  );
+  const synced = { ...later, revision: 31, variableTables: [table], variableStudios: [] };
+  await act(() => app.cad.set({ draft: synced, ...rebuilt(rebuiltHere(31)) }));
   await expect.element(sentence).toBeVisible();
 });
 
