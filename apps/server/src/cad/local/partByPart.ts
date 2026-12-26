@@ -121,8 +121,21 @@ export const partByPart = ({
     leftOut.has(featureId) || wasLeftOut.has(featureId);
   /** Whether a feature may do something to a part of these makers, by what it names. */
   const mayWorkOn = (one: OnshapeFeature, makers: ReadonlySet<string>) => {
-    const uses = changes.uses.get(one.featureId);
-    return isShaping(one) && (uses === null || (uses !== undefined && meet(uses, makers)));
+    if (!isShaping(one)) return false;
+    // One on what was left out works on the part that this was put on. A sketch, or a part of its own, isn't
+    // on the parts that it's only measured from.
+    const all = new Set<string>();
+    const queue = [one.featureId];
+    while (queue.length > 0) {
+      const uses = changes.uses.get(queue.pop()!);
+      if (uses === null) return true;
+      for (const id of uses ?? []) {
+        const other = features[at.get(id) ?? -1];
+        if (leftOut.has(id) && !all.has(id) && other && isShaping(other)) queue.push(id);
+        all.add(id);
+      }
+    }
+    return meet(all, makers);
   };
   /** The first place in the list from which something is another. */
   const firstOf = (some: ReadonlyArray<OnshapeFeature>) =>

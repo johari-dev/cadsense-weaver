@@ -1,6 +1,14 @@
 import { edgePoints } from "../builtins/faceEdit.ts";
 import { flatNormal, type Entity } from "../geometry/Model.ts";
-import { curveKind, ShapeSet, subShapes, surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
+import {
+  curveKind,
+  ShapeSet,
+  subShapes,
+  surfaceKind,
+  xyz,
+  type Oc,
+  type Shape,
+} from "../geometry/occt.ts";
 import { readSavedPick, SavedPickError, type SavedValue } from "../geometry/SavedPick.ts";
 import { keyOf } from "../runtime/Value.ts";
 import {
@@ -36,7 +44,7 @@ export interface Changes {
   readonly uses: ReadonlyMap<string, ReadonlySet<string> | null>;
   /**
    * The same without the parts that a cut only cuts. What it does to one of those doesn't depend on the
-   * others. Empty for one of which `uses` is null.
+   * others. Of one for which `uses` is null, what can be read.
    */
   readonly shapedBy: ReadonlyMap<string, ReadonlySet<string>>;
 }
@@ -52,6 +60,13 @@ const lines = (texts: Iterable<string>) => [...texts].toSorted().join("\n");
 /** Tells entities by where they are and which way they go. Two alike are the same, wherever they came from. */
 const makePrints = (oc: Oc): Print => {
   const known = new WeakMap<Entity, string>();
+  /** Its size and middle, which any change along a freeform one moves, also between the points looked at. */
+  const extentOf = (shape: Shape, kind: "Linear" | "Surface") => {
+    const properties = new oc.GProp_GProps();
+    if (kind === "Linear") oc.BRepGProp.LinearProperties(shape, properties, false, false);
+    else oc.BRepGProp.SurfaceProperties(shape, properties, false, false);
+    return `${properties.Mass().toPrecision(9)} ${rounded(xyz(properties.CentreOfMass()))}`;
+  };
   const printed = ({ type, shape, frame }: Entity): string => {
     switch (type) {
       case "VERTEX":
@@ -60,7 +75,8 @@ const makePrints = (oc: Oc): Print => {
         const kind = curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(shape)));
         // An odd number of steps, so that no two of them are across from each other on a closed curve.
         const points = edgePoints(oc, shape, kind === "Line" ? 2 : 8).map(rounded);
-        return `${kind} ${points.join(";")}`;
+        const extent = kind === "Line" || kind === "Circle" ? "" : extentOf(shape, "Linear");
+        return `${kind} ${points.join(";")} ${extent}`;
       }
       case "FACE": {
         const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
@@ -73,7 +89,9 @@ const makePrints = (oc: Oc): Print => {
         const points = [0.2, 0.5, 0.7].flatMap((a) =>
           [0.2, 0.5, 0.7].map((b) => rounded(xyz(surface.Value(u + a * du, v + b * dv)))),
         );
-        return `${kind} ${side} ${points.join(";")}`;
+        const isPlain = ["Cylinder", "Cone", "Sphere", "Torus"].includes(kind);
+        const extent = isPlain ? "" : extentOf(shape, "Surface");
+        return `${kind} ${side} ${points.join(";")} ${extent}`;
       }
       default:
         // A mate connector's axes. Any other body is what its faces and edges are.
@@ -87,7 +105,9 @@ const makePrints = (oc: Oc): Print => {
     }
   };
   return (entity) => {
-    const print = known.get(entity) ?? `${entity.type} ${printed(entity)}`;
+    const print =
+      known.get(entity) ??
+      `${entity.construction ? "construction " : ""}${entity.type} ${printed(entity)}`;
     known.set(entity, print);
     return print;
   };
@@ -351,13 +371,16 @@ function read(
     const missing = [...unset].flatMap(([key, by]) =>
       !variables.has(key) && reads(key) ? [[key, by.text, by.found]] : [],
     );
+    // One that uses something that was left out works on the part that was worked on by that.
+    for (const { one, parts: theirs } of before)
+      if (uses?.has(one.id)) for (const part of theirs) parts.add(part);
     const earlier = before.filter(
       ({ one, parts: theirs }) =>
         uses === null ||
         one.uses === null ||
         uses.has(one.id) ||
-        // What says nothing isn't known to work on any part, or to be worked on.
-        (!isSilent && one.uses.size > 0 && [...theirs].some((part) => parts.has(part))),
+        // What says nothing isn't known to work on any part. It may use any that was worked on.
+        (one.uses.size > 0 && (isSilent || [...theirs].some((part) => parts.has(part)))),
     );
     const found = JSON.stringify([
       seen,

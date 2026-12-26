@@ -529,4 +529,76 @@ describe("what a change made different", () => {
     ];
     expect(compared(again("1 mm"), again("2 mm")).features).toEqual(["V_a", "V_b", "V_again"]);
   });
+
+  it("sees a spline that bends otherwise in one place", () => {
+    const wave = (height: number) => [
+      sketch(
+        "One",
+        {
+          btType: "BTMSketchCurveSegment-155",
+          entityId: "wave",
+          isConstruction: false,
+          startParam: 0,
+          endParam: 1,
+          geometry: {
+            btType: "BTCurveGeometryControlPointSpline-2197",
+            degree: 3,
+            isPeriodic: false,
+            isRational: false,
+            controlPointCount: 30,
+            // Many, so that one of them bends only a short piece near the start.
+            controlPoints: Array.from({ length: 30 }, (_, i) => [
+              (i * 100) / 29 / 1000,
+              (i === 1 ? height : 0) / 1000,
+            ]).flat(),
+            knots: [0, 0, 0, ...Array.from({ length: 28 }, (_, i) => i / 27), 1, 1, 1],
+          },
+        },
+        line("right", [100, 0], [100, -10]),
+        line("down", [100, -10], [0, -10]),
+        line("left", [0, -10], [0, 0]),
+      ),
+      extrude("Bar", "One", "10 mm"),
+      custom("X", written("part", bodyOf("Bar"))),
+    ];
+    expect(compared(wave(2), wave(8))).toEqual({
+      features: ["One", "Bar", "X"],
+      gone: ["Bar"],
+      made: ["Bar"],
+    });
+  });
+
+  it("follows a part through features that were left out one on the other", () => {
+    const list = (radius: string) => [
+      ...sizes("10 mm"),
+      ...rods,
+      custom("Boss", written("part", bodyOf("Rod_1"))),
+      custom(
+        "Round",
+        written("edges", 'qCreatedBy(makeId("Boss"), EntityType.EDGE)'),
+        amount("r", radius),
+      ),
+      custom("X", written("part", bodyOf("Rod_1"))),
+      custom("Y", written("part", bodyOf("Rod_2"))),
+    ];
+    expect(compared(list("1 mm"), list("2 mm")).features).toEqual(["Round", "X"]);
+  });
+
+  it("counts one that says nothing when a part may be another by something left out before", () => {
+    const list = (wide: string) => [
+      ...sizes("10 mm"),
+      ...rods,
+      custom("First", written("part", bodyOf("Rod_1")), amount("wide", wide)),
+      custom("Silent"),
+    ];
+    expect(compared(list("1 mm"), list("2 mm")).features).toEqual(["First", "Silent"]);
+  });
+
+  it("sees a line that is only for construction now", () => {
+    const list = (isConstruction: boolean) => [
+      sketch("One", { ...line("only", [0, 0], [0, 9]), isConstruction }),
+      custom("X", picks("at", curve("One", "only"))),
+    ];
+    expect(compared(list(false), list(true)).features).toEqual(["One", "X"]);
+  });
 });

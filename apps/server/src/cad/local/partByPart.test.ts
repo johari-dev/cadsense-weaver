@@ -345,6 +345,30 @@ it("does not pass doubt from one part to another that the same cut goes through"
   expect(both.parts["new Part B"]).toBe(21);
 });
 
+it("follows someone's features one on the other to the part, but not a sketch to what it measures from", () => {
+  const theirs = (id: string, ...parameters: ReadonlyArray<object>) =>
+    custom({ ...hole[1]!, featureId: id, name: id, parameters });
+  const wide = (expression: string) => ({
+    btType: "BTMParameterQuantity-147",
+    parameterId: "wide",
+    expression,
+  });
+  const edge = (id: string) => query("edges", `qCreatedBy(makeId("${id}"), EntityType.EDGE)`);
+  const doubtful = (list: (size: string) => ReadonlyArray<object>) =>
+    shown([...here, ...list("2 mm")], { before: [...here, ...list("1 mm")] })!.doubtful;
+  expect(
+    doubtful((size) => [
+      theirs("Boss", query("part", bodyOf("A"))),
+      theirs("Round", edge("Boss"), wide(size)),
+    ]),
+  ).toEqual(["Part A"]);
+  const measured = custom({
+    ...disc("S", 90, "1 mm")[0]!,
+    parameters: [query("near", bodyOf("A"))],
+  });
+  expect(doubtful((size) => [measured, theirs("Round", edge("SSketch"), wide(size))])).toEqual([]);
+});
+
 it("compares every change with the original, whatever was built before", () => {
   const on = builder();
   for (const depth of ["12 mm", "14 mm"])
