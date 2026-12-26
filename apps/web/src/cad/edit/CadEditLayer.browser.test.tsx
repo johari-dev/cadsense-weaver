@@ -1596,14 +1596,22 @@ it("goes by what Onshape said of the draft that was sent, as long as that is the
   await using screen = await render(shown(batchOf(server, states[0], {})));
   await screen.getByRole("button", { name: /\d+ features/ }).click();
   await screen.getByRole("button", { name: /^Root fillet Has a problem/ }).click();
-  for (const state of states) {
-    await screen.rerender(shown(batchOf(server, state, {})));
-    await expect.element(screen.getByText("Has a problem")).toHaveLength(1);
-    await expect.element(screen.getByText("The edge is gone.")).toBeVisible();
-  }
+  const signs = screen.getByText("Has a problem");
+  const why = screen.getByText("The edge is gone.");
+  // A send can fail before anybody has looked at the corner.
+  await expect.element(why).toBeVisible();
+  await expect.element(signs).toHaveLength(2);
+  await screen.rerender(shown(batchOf(server, states[1], {})));
+  await expect.element(signs).toHaveLength(1);
+  await expect.element(why).toBeVisible();
+  // One that it only warns of may fail as before.
+  const warned = { ...problem, featureId: corner.featureId, name: corner.name, status: "WARNING" };
+  const warns = { _tag: "ready-to-merge", problems: [problem, warned] };
+  await screen.rerender(shown(batchOf(server, warns, {})));
+  await expect.element(signs).toHaveLength(2);
   // Onshape has not looked at the next draft.
   await act(() => server.save("agent", [{ ...bracket[0]!, name: "#wide" }, ...bracket.slice(1)]));
-  await expect.element(screen.getByText("Has a problem")).toHaveLength(2);
+  await expect.element(signs).toHaveLength(2);
   await expect.element(screen.getByText(/^At the last sync, this feature failed/)).toBeVisible();
 });
 

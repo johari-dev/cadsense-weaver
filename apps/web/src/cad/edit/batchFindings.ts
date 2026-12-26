@@ -36,45 +36,41 @@ export const featuresOnModel = (
     ? applyOperations(baseFeatures, rebuiltBy.plan.operations)
     : baseFeatures;
 
-/**
- * The features that Onshape could not build when it checked this very draft, by the draft's own ids, each
- * with the reason or null when Onshape gave none. Null when it has not checked the draft as it is now.
- */
-export const failedInCheck = (
-  batch: CadBatch | null,
-  draft: Pick<CadDraft, "revision">,
-): ReadonlyMap<string, string | null> | null => {
-  // After another edit nobody knows whether the problem is still there.
-  if (batch === null || batch.plan.draftRevision !== draft.revision) return null;
-  const { state } = batch;
-  const problems =
-    state._tag === "failed" && state.failure._tag === "rebuild-failed"
-      ? state.failure.problems
-      : state._tag === "ready-to-merge"
-        ? state.problems
-        : null;
-  if (problems === null) return null;
-  const placeholders = placeholdersOf(batch);
-  return new Map(
-    problems
-      .filter(({ status }) => status === "ERROR")
-      .map(({ featureId, reason }) => [placeholders.get(featureId) ?? featureId, reason]),
-  );
-};
+/** What Onshape said of a feature that it could not build: at the check of a send, or before that at the sync. */
+type FailedFeature =
+  | { readonly at: "check"; /** Null when Onshape gave none. */ readonly reason: string | null }
+  | { readonly at: "sync" };
 
-/** The features that Onshape could not build at the last sync. Of one that was changed since, nobody knows. */
-export const failedAtSync = ({
-  manifest,
-  operations,
-}: Pick<CadDraft, "manifest" | "operations">): ReadonlySet<string> => {
-  const broken = new Set(
-    Object.entries(manifest?.featureStatuses ?? {}).flatMap(([featureId, status]) =>
-      status === "ERROR" ? featureId : [],
-    ),
-  );
+/** The features that Onshape could not build as far as anybody knows, by the draft's own ids. */
+export const failedFeatures = (
+  batch: CadBatch | null,
+  { manifest, operations, revision }: Pick<CadDraft, "manifest" | "operations" | "revision">,
+): ReadonlyMap<string, FailedFeature> => {
+  const failed = new Map<string, FailedFeature>();
+  for (const [featureId, status] of Object.entries(manifest?.featureStatuses ?? {}))
+    if (status === "ERROR") failed.set(featureId, { at: "sync" });
+  // Of one that was changed since, nobody knows.
   for (const operation of operations)
-    if (operation._tag === "update-feature") broken.delete(operation.feature.featureId);
-  return broken;
+    if (operation._tag === "update-feature") failed.delete(operation.feature.featureId);
+  // After another edit nobody knows whether the problem is still there.
+  if (batch === null || batch.plan.draftRevision !== revision) return failed;
+  const { state } = batch;
+  const isReady = state._tag === "ready-to-merge";
+  if (!isReady && !(state._tag === "failed" && state.failure._tag === "rebuild-failed"))
+    return failed;
+  const problems = isReady ? state.problems : state.failure.problems;
+  const placeholders = placeholdersOf(batch);
+  const idOf = ({ featureId }: (typeof problems)[number]) =>
+    placeholders.get(featureId) ?? featureId;
+  // Only this looked at every feature. A send can also fail before that.
+  if (isReady) {
+    const named = new Set<string>(problems.map(idOf));
+    for (const featureId of failed.keys()) if (!named.has(featureId)) failed.delete(featureId);
+  }
+  for (const problem of problems)
+    if (problem.status === "ERROR")
+      failed.set(idOf(problem), { at: "check", reason: problem.reason });
+  return failed;
 };
 
 type HoleSpot = Pick<CadEditPick, "point"> & {

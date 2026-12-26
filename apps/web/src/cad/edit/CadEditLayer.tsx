@@ -71,13 +71,7 @@ import {
 import { sharedSizes, sharedValue, withValue } from "./sharedSizes";
 import { type CadSelected, cadContextRecord } from "./cadSelection";
 import { CadSizeField, doubtAbout } from "./CadSizeField";
-import {
-  featuresOnModel,
-  inDraftIds,
-  failedAtSync,
-  failedInCheck,
-  rememberHole,
-} from "./batchFindings";
+import { failedFeatures, featuresOnModel, inDraftIds, rememberHole } from "./batchFindings";
 import {
   CadToolForm,
   PREVIEW_DOUBTS,
@@ -300,18 +294,14 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   }, [open, circling, selection, viewer]);
   const changeTool = (next: Partial<OpenTool>) =>
     setOpen((last) => last && { ...last, problem: null, askedAt: undefined, ...next });
-  const inCheck = failedInCheck(props.batch, draft);
-  const atSync = failedAtSync(draft);
+  const failed = failedFeatures(props.batch, draft);
   /** What is wrong with a feature in Onshape, null when nothing is known. */
   const problemOf = (featureId: string) => {
-    // The check knows better than the sync before it, also of a feature that works again.
-    if (inCheck !== null) {
-      const reason = inCheck.get(featureId);
-      return reason === undefined ? null : (reason ?? gt`This feature did not rebuild in Onshape.`);
-    }
-    return atSync.has(featureId)
+    const found = failed.get(featureId);
+    if (found === undefined) return null;
+    return found.at === "sync"
       ? gt`At the last sync, this feature failed in Onshape and was not in the shape.`
-      : null;
+      : (found.reason ?? gt`This feature did not rebuild in Onshape.`);
   };
   const modelFeatures =
     local === null
