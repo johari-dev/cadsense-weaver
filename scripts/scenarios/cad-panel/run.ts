@@ -1877,6 +1877,18 @@ chapter("A part from nothing", async () => {
 });
 
 // Last, because it leaves two more features in main than the other chapters expect.
+chapter("A helper works on after its agent", async () => {
+  const wish = "Let a helper set #width to 94 mm";
+  await step("Open the bracket", () => openBracket("A helper"));
+  await step("The change counts for the message that the helper was started for", async (page) => {
+    await sendMessage(wish);
+    await agentSaid(page, "A helper does that.");
+    await untilWidth(page, 94);
+    await lineUnder(page, wish).getByText("1 change to the model").waitFor();
+    await button("Show before this", lineUnder(page, wish)).waitFor();
+  });
+});
+
 chapter("An agent's hole", async () => {
   await step("Open the bracket", () => openBracket("An agent's hole"));
   await step("A hole dimensioned from the bore passes the check", async (page) => {
