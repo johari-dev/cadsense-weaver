@@ -11,6 +11,7 @@ import {
   type OnshapeError,
   OnshapeDocumentId,
   OnshapeElementId,
+  OnshapeMicroversionId,
   OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeVersionId,
@@ -262,6 +263,11 @@ const makeWorld = Effect.gen(function* () {
     drawn: Effect.gen(function* () {
       const { modelId } = yield* shapes.readAssembly({ threadId });
       return partsIn(yield* fs.readFile(fileOf(modelId)));
+    }),
+    /** How far that file reaches. */
+    bounds: Effect.gen(function* () {
+      const { modelId } = yield* shapes.readAssembly({ threadId });
+      return headerIn(yield* fs.readFile(fileOf(modelId))).bounds;
     }),
   };
 });
@@ -678,6 +684,228 @@ robotTest("R2.16 reads no tab again while nothing it can be made from has change
       assert.notStrictEqual(modelId, last, what);
       last = modelId;
     }
+  }),
+);
+
+// Ways an assembly that is shown before it is confirmed can go wrong: it counts as confirmed; it lacks a part; the one from Onshape
+// never replaces it, or not when only that shape differs; it is shown where nothing was yet; or a limit takes its parts away.
+robotTest(
+  "R2.20 shows the new assembly at once, with the shapes it most likely still has",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+      onshape.features = { [ARM]: [{ ...extrude, featureType: "importDerived" }] };
+      // Nobody looks at anything yet, so the first one waits for all of it.
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const first = yield* settled(assemblies);
+
+      const early = (revision: number) =>
+        assemblies.status({ threadId }).pipe(
+          Stream.filter((status) => status !== null && status.revision > revision),
+          Stream.filter((status) => status!.robot?.revision === status!.revision),
+          Stream.runHead,
+          Effect.map((status) => Option.getOrThrow(status)!),
+        );
+      /** Somebody changes a tab that the arm can be made from, and a send has placed a second plate. */
+      const change = Effect.fnUntraced(function* (now: string, armLength: number) {
+        onshape.now = id(now);
+        onshape.tabVersions[MORE] = `c${now}`.repeat(12);
+        onshape.assemblies[ROBOT] = [...robot, { name: `Plate ${now}`, tab: PLATE }];
+        onshape.lengths[ARM] = armLength;
+        const held = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+        const before = (yield* statusOf(assemblies))!;
+        yield* assemblies.sync({ threadId });
+        const shown = yield* early(before.revision);
+        assert.isTrue(shown.isLoading);
+        assert.strictEqual(shown.shapes[2], "waiting");
+        assert.deepInclude(shown.robot, { isWhole: false, missing: [] });
+        assert.include(yield* world.drawn, `Plate ${now}`);
+        assert.include(yield* world.drawn, "Arm");
+        return { held, shown };
+      });
+
+      const { lengths } = onshape;
+      const same = yield* change("7", lengths[ARM] ?? 0.1 + 5 / 100);
+      assert.notStrictEqual(same.shown.robot?.modelId, first.robot?.modelId);
+      yield* same.held.release;
+      const confirmed = yield* settled(assemblies);
+      // It was just so, and nothing changes on the screen.
+      const { isUnconfirmed, ...early_ } = same.shown.robot!;
+      assert.isTrue(isUnconfirmed);
+      assert.deepEqual(confirmed.robot, { ...early_, isWhole: true });
+
+      const other = yield* change("8", 0.7);
+      yield* other.held.release;
+      const corrected = yield* settled(assemblies);
+      assert.isTrue(corrected.robot?.isWhole);
+      assert.strictEqual(corrected.robot?.revision, corrected.revision);
+      assert.notStrictEqual(corrected.robot?.modelId, other.shown.robot?.modelId);
+
+      // Onshape's limit ends it before the arm is confirmed. It stays in the picture, and is not called loaded.
+      const stopped = yield* change("9", 0.9);
+      onshape.fails = (path) =>
+        path.includes("/partstudios/") ? new OnshapeBlockedError({ reason: "limited" }) : null;
+      yield* assemblies.sync({ threadId });
+      yield* stopped.held.release;
+      const end = yield* settled(assemblies);
+      assert.strictEqual(end.shapes[2], "waiting");
+      assert.isFalse(end.isLoading);
+      assert.isNotNull(end.stoppedBy);
+      assert.isFalse(end.robot?.isWhole);
+      assert.include(yield* world.drawn, "Arm");
+      // Also when it is put together anew after a restart.
+      const extra = yield* extraOf(world, ["new-1"]);
+      yield* (yield* world.start).drawWith({ threadId, on: onTab(ROBOT), extra });
+      assert.include(yield* world.drawn, "Arm");
+    }),
+);
+
+robotTest(
+  "R2.23 shows a changed tab as a send has seen it, until Onshape says what it is",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+      // What the send has seen on the branch is a plate that is longer than anything else.
+      onshape.lengths[PLATE] = 0.33;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(assemblies);
+      const branch = (yield* assemblies.read({ threadId })).assembly;
+      const seen = (yield* assemblies.shapeOf({ threadId, source: branch.sources[1]! }))!;
+      onshape.now = id("5");
+      onshape.tabVersions[PLATE] = "a0".repeat(12);
+      onshape.lengths[PLATE] = 0.12;
+      yield* assemblies.sync({ threadId });
+      const first = yield* settled(assemblies);
+      const { sources, ref } = (yield* assemblies.read({ threadId })).assembly;
+      const { elementId } = sources[1]!;
+      const expectAt = (version: string) =>
+        assemblies.expectShape({
+          threadId,
+          tab: { ...ref, elementId, microversionId: OnshapeMicroversionId.make(version) },
+          modelId: seen,
+        });
+      const plateNow = () =>
+        assemblies.shapeOf({
+          threadId,
+          source: { ...sources[1]!, microversionId: OnshapeMicroversionId.make(onshape.now) },
+        });
+      yield* expectAt(id("7"));
+
+      onshape.now = id("7");
+      onshape.tabVersions[PLATE] = "a2".repeat(12);
+      onshape.lengths[PLATE] = 0.5;
+      const held = yield* hold(onshape, `/m/${onshape.now}/e/${PLATE}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* held.reached;
+      const shown = (yield* statusOf(assemblies))!;
+      assert.deepInclude(shown, { isLoading: true });
+      assert.strictEqual(shown.robot?.revision, shown.revision);
+      assert.isFalse(shown.robot?.isWhole);
+      assert.notStrictEqual(shown.robot?.modelId, first.robot?.modelId);
+      const lengthOf = (bounds: {
+        readonly min: ReadonlyArray<number>;
+        max: ReadonlyArray<number>;
+      }) => bounds.max[0]! - bounds.min[0]!;
+      // Both plates are drawn, and as they were seen: nothing else is that long.
+      assert.closeTo(lengthOf(yield* world.bounds), 0.33, 1e-6);
+      assert.includeMembers(yield* world.drawn, ["Left", "Right"]);
+      // It is only looked at, and never taken for what Onshape has.
+      assert.isNull(yield* plateNow());
+      yield* held.release;
+      const end = yield* settled(assemblies);
+      assert.isTrue(end.robot?.isWhole);
+      assert.closeTo(lengthOf(yield* world.bounds), 0.5, 1e-6);
+      const confirmed = yield* plateNow();
+      assert.isNotNull(confirmed);
+      assert.notStrictEqual(confirmed, seen);
+
+      // The next change to it is another one, which nobody has seen.
+      onshape.now = id("8");
+      onshape.tabVersions[PLATE] = "a3".repeat(12);
+      onshape.lengths[PLATE] = 0.6;
+      const next = yield* hold(onshape, `/m/${onshape.now}/e/${PLATE}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* next.reached;
+      assert.deepEqual((yield* statusOf(assemblies))!.robot, end.robot);
+      yield* next.release;
+      yield* settled(assemblies);
+
+      // One cut off by the next change shows nothing of the version that it was expected for.
+      yield* expectAt(id("9"));
+      onshape.now = id("9");
+      onshape.tabVersions[PLATE] = "a4".repeat(12);
+      const cut = yield* hold(onshape, `/m/${onshape.now}/e/${PLATE}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* cut.reached;
+      onshape.now = id("2");
+      onshape.tabVersions[PLATE] = "a5".repeat(12);
+      onshape.lengths[PLATE] = 0.7;
+      const last = yield* hold(onshape, `/m/${onshape.now}/e/${PLATE}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* last.reached;
+      const during = (yield* statusOf(assemblies))!;
+      assert.notStrictEqual(during.robot?.revision, during.revision);
+      yield* last.release;
+      yield* settled(assemblies);
+      assert.closeTo(lengthOf(yield* world.bounds), 0.7, 1e-6);
+    }),
+);
+
+robotTest("R2.24 is not confirmed before all of it is, though a part of it has come", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+    const derived = [{ ...extrude, featureType: "importDerived" }];
+    onshape.features = { [PLATE]: derived, [ARM]: derived };
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    onshape.now = id("7");
+    onshape.tabVersions[MORE] = "c1".repeat(12);
+    onshape.lengths[PLATE] = 0.5;
+    const held = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+    yield* assemblies.sync({ threadId });
+    yield* held.reached;
+    const half = yield* assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.shapes[1] === "ready"),
+      Stream.runHead,
+      Effect.map((status) => Option.getOrThrow(status)!),
+    );
+    // The new plate is here, and the picture still has the old one.
+    assert.isTrue(half.robot?.isUnconfirmed);
+    assert.strictEqual(half.robot?.revision, half.revision);
+    yield* held.release;
+    assert.notProperty((yield* settled(assemblies)).robot, "isUnconfirmed");
+  }),
+);
+
+robotTest("R2.25 keeps what is on screen when nothing likely has the part", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [ARM]: "b1".repeat(12), [MORE]: "c1".repeat(12) };
+    onshape.features = { [ARM]: [{ ...extrude, featureType: "importDerived" }] };
+    onshape.assemblies[ROBOT] = [{ name: "Arm", tab: ARM }];
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const before = yield* settled(assemblies);
+    // The part it is made from is another one now, and so the arm has another id.
+    onshape.now = id("7");
+    onshape.tabVersions[MORE] = "c2".repeat(12);
+    onshape.partIds[ARM] = "NEW";
+    onshape.assemblies[ROBOT] = [{ name: "Arm", tab: ARM, partId: "NEW" }];
+    const held = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+    yield* assemblies.sync({ threadId });
+    yield* held.reached;
+    assert.deepEqual((yield* statusOf(assemblies))!.robot, before.robot);
+    assert.deepEqual(yield* world.drawn, ["Arm"]);
+    yield* held.release;
+    const after = yield* settled(assemblies);
+    assert.strictEqual(after.robot?.revision, after.revision);
+    assert.deepEqual(after.robot?.missing, []);
   }),
 );
 

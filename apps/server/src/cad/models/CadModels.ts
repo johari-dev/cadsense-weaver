@@ -244,6 +244,8 @@ export class CadShapes extends Context.Service<
       readonly movable: ReadonlyArray<string>;
       /** No shape is still to come. Until then, all that the thread has asked for stays in use. */
       readonly isWhole: boolean;
+      /** With nothing to draw, the last one stays, and nothing is saved. */
+      readonly isUnconfirmed?: boolean;
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
@@ -1040,7 +1042,7 @@ const make = Effect.gen(function* () {
   );
 
   const saveAssembly: CadShapes["Service"]["saveAssembly"] = Effect.fn("CadShapes.saveAssembly")(
-    function* ({ threadId, pieces, shapes, movable, isWhole, whenSaved }) {
+    function* ({ threadId, pieces, shapes, movable, isWhole, isUnconfirmed, whenSaved }) {
       const startedAt = ++lastTurn;
       // An older save may end during this one, and drop them. They become this thread's only with the result.
       const given = [...shapes];
@@ -1060,6 +1062,7 @@ const make = Effect.gen(function* () {
       if (printed === null) return yield* new CadRequestError({ reason: "no-model" });
       const answer = yield* decodeRobotAnswer(printed);
       const { modelId } = answer;
+      if (modelId === null && isUnconfirmed) return answer;
       yield* Effect.gen(function* () {
         const now = assemblyOf(threadId);
         if (Math.max(now.droppedAt, now.savedAt) > startedAt)
