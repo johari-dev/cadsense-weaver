@@ -848,6 +848,10 @@ const whyAskAfter = (
   return rebuilds > 1 ? ("main-keeps-moving" as const) : null;
 };
 
+/** It waits for the user, who has no shape to look at. */
+const isReadyUnseen = ({ batch, checked }: SavedBatch) =>
+  batch.state._tag === "ready-to-merge" && checked?.isUnseen === true;
+
 const withoutYes = ({ agreed: _, ...saved }: SavedBatch): SavedBatch => saved;
 
 /** The states in which nobody has to decide anything. A yes from before holds for no other. */
@@ -1835,21 +1839,26 @@ const make = Effect.gen(function* () {
   /**
    * Lets the user see what Onshape rebuilt before they merge. Worth having, not worth failing for: the
    * check has passed, and the panel says when there is no model. Gives the model, null without one, and
-   * the ids of all parts that Onshape lists. `listed` are its parts, when they were read already.
+   * the ids of all parts that Onshape lists. `listed` are its parts when they were asked for already, null when
+   * Onshape did not say.
    */
   const saveShape = (
     job: Job,
     workspaceId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
     features: Features,
-    listed: PartsList | null,
+    listed?: PartsList | null,
   ) => {
     const { batch, accountId, places } = job.saved;
     const { documentId, elementId } = batch.plan.source;
     const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
+    const parts =
+      listed === null
+        ? Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))
+        : listed && Effect.succeed(listed);
     return Effect.gen(function* () {
       const [spent, { shape, identities }] = yield* reads
-        .geometry(microversionId, listed === null ? undefined : Effect.succeed(listed))
+        .geometry(microversionId, parts)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
       if (shape === null) {
@@ -2719,7 +2728,13 @@ const make = Effect.gen(function* () {
           );
         if (hasAllParts)
           alreadyLooked = yield* lookForLostParts(microversionId, { branchParts, mainParts });
-        if (alreadyLooked?.lostParts.length === 0 && alreadyLooked.isComplete && goesOn(job)) {
+        const isUnseen =
+          alreadyLooked?.lostParts.length === 0 &&
+          alreadyLooked.isComplete &&
+          goesOn(job) &&
+          // Another window can have brought what the preview lacked, and then a comparison says more.
+          (yield* whyIncomparable(job)) !== null;
+        if (isUnseen) {
           // An earlier branch's can still be there.
           yield* dropModel(job);
           return yield* job.set({
@@ -2730,7 +2745,7 @@ const make = Effect.gen(function* () {
       }
     }
     const readingShape = yield* Effect.forkChild(
-      saveShape(job, branchId, microversionId, now.features, lists?.onBranch ?? null),
+      saveShape(job, branchId, microversionId, now.features, lists?.onBranch),
     );
     const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
     const isForPlacesOnly =
@@ -4292,9 +4307,7 @@ const make = Effect.gen(function* () {
   )(
     function* (input: CadBatchInput) {
       const job = yield* jobOf(input);
-      const { batch, checked } = job.saved;
-      if (batch.state._tag === "ready-to-merge" && checked?.isUnseen)
-        yield* startApply(job, withoutYes(job.saved));
+      if (isReadyUnseen(job.saved)) yield* startApply(job, withoutYes(job.saved));
     },
     (effect, { threadId }) => actions.withLock(threadId, effect),
     logOnly("Could not bring the shape of a CAD batch that waits for the user"),
@@ -4327,6 +4340,8 @@ const make = Effect.gen(function* () {
         state._tag === "merged-unverified" ||
         (state._tag === "interrupted" && state.during === "merging");
       if (isOpen) yield* settleFor(job, input).pipe(BatchOnshape.refusedMeansBlocked);
+      // It never arrived, so the user decides again, and needs the shape for that.
+      if (isReadyUnseen(job.saved)) return yield* startApply(job, withoutYes(job.saved));
       // Anything else is known already, perhaps because another window asked first.
       return published(job.saved);
     },

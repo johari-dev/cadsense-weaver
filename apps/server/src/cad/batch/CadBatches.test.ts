@@ -13211,6 +13211,12 @@ for (const [title, prepare] of [
       yield* Deferred.succeed(released, undefined);
       yield* world.landed;
       assert.lengthOf(world.shapesSaved, 1);
+      const lists = onshape.calls.filter(listsParts).map(({ path }) => path);
+      assert.strictEqual(
+        new Set(lists).size,
+        lists.length,
+        "nobody asks twice, also not after a refusal",
+      );
     }),
   );
 
@@ -13271,6 +13277,44 @@ scenario(
       assert.isNotNull(world.shape());
       assert.isFalse(onshape.calls.some(isMerge));
     }),
+);
+
+scenario("one click: Q14 a merge that never arrived leaves the user with the shape", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    world.comparing.before = NOT_HERE;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.sendAll;
+    assert.strictEqual((yield* world.rested).state._tag, "interrupted");
+    assert.isNull(world.shape());
+    // "Check what happened"
+    yield* world.merge;
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.isNotNull(world.shape());
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.lengthOf(
+      onshape.main().history.filter(({ description }) => /[Mm]erge/.test(description)),
+      1,
+    );
+  }),
+);
+
+scenario("one click: Q15 a preview that can suddenly compare is not passed over", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.comparing.before = NOT_HERE;
+    world.comparing.check = differsAt();
+    // Another window brings what the preview lacked, while the lists of parts are on their way.
+    world.onshape.interfere({
+      on: listsParts,
+      before: Effect.sync(() => void (world.comparing.before = null)),
+    });
+    yield* world.sendAll;
+    yield* waits(world, "ready-to-merge", "shape-differs");
+    assert.isNotNull(world.shape());
+  }),
 );
 
 scenario(
