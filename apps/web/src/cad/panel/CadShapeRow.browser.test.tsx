@@ -801,6 +801,35 @@ it("S1 to S4 names the shape above the model only where the row does not, and wa
   expect(isSeen(warning)).toBe(true);
 });
 
+const middle = (element: Element) => {
+  const { top, height } = element.getBoundingClientRect();
+  return top + height / 2;
+};
+/** How far the icon of a button beside the shapes is from being level with `word`. */
+const offLevel = (name: string, word: Element) =>
+  Math.abs(middle(button(name).element().querySelector("svg")!) - middle(word));
+
+it("L1 L2 has its icons level with its words, also as a card", async () => {
+  await using _app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
+  await expect.element(now).toBeVisible();
+  const isLevel = () => {
+    for (const name of ["Save milestone", "Hide shapes"])
+      expect(offLevel(name, now.element())).toBeLessThan(1);
+  };
+  isLevel();
+  await button("Save milestone").click();
+  await expect.element(page.getByRole("textbox", { name: "Milestone name" })).toBeVisible();
+  isLevel();
+});
+
+it("L5 has the arrow level beside a folded warning", async () => {
+  await using _app = await openPanel({ draft, ...rebuilt(rebuiltHere(3, "bolts")) });
+  await button("Hide shapes").click();
+  const warning = page.getByText("3 features cannot be shown here");
+  await expect.element(warning).toBeVisible();
+  expect(offLevel("Show shapes", warning.element())).toBeLessThan(1);
+});
+
 it("saves the draft on screen as a milestone, once", async () => {
   await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
   const save = button("Save milestone");

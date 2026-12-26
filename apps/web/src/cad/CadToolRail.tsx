@@ -60,7 +60,10 @@ export function HeaderButton(props: {
           onClick={props.onClick}
         >
           {Icon === null ? null : <Icon aria-hidden />}
-          {props.children}
+          {/* The button's own text is larger on a wide window than the header's numbers that are no button. */}
+          {props.children == null ? null : (
+            <span className="contents text-xs">{props.children}</span>
+          )}
         </Button>
       }
     />

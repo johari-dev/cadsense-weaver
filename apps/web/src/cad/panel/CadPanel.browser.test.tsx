@@ -53,6 +53,8 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
+import { environmentCatalog } from "../../connection/catalog";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { CadServerLostError } from "../store/downloadModel";
 import { type CadFocus, type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
 import {
@@ -155,6 +157,9 @@ const thread = threads[WIDE];
 const CAD_THREAD = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 
 const socket = installFakeSocket();
+/** How many connections there have been. It goes up once the app can send again. */
+const connections = () =>
+  appAtomRegistry.get(environmentCatalog.sessionGenerationAtom(ENVIRONMENT_ID));
 
 async function openPanel(width: keyof typeof threads) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, threads[width].id);
@@ -1108,8 +1113,11 @@ it("asks for the link when the discard is known, however its answer goes", async
     await button("Use another link").click();
     await button("Delete branch").click();
     await expect.element(button("Back to draft")).toBeDisabled();
+    const before = connections();
     await act(() => socket.drop());
     await expect.element(button("Back to draft")).toBeEnabled();
+    // Without the next connection the panel would only say that it cannot delete the branch now.
+    await expect.poll(connections, { timeout: 20_000 }).toBeGreaterThan(before);
   }
   await button("Back to draft").click();
   await button("Delete branch").click();
