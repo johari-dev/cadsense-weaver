@@ -3873,6 +3873,11 @@ it("tries a different speed without saving or changing the agent's target", asyn
   await using app = await openRobot({ ...withNew([]), drive: { study: driveStudy, check } });
   await button("Drive check").click();
   const drive = page.getByRole("region", { name: "Drive" });
+  const roller = drive.getByRole("button", { name: /roller/ });
+  await expect.element(roller).toHaveAttribute("aria-expanded", "false");
+  await roller.click();
+  await expect.element(drive.getByRole("button", { name: "Crossed", exact: true })).toBeVisible();
+  await roller.click();
   await button("Edit goal").click();
   const field = drive.getByRole("textbox", { name: "Goal" });
   for (const invalid of ["0", "6,000", "0." + "0".repeat(323) + "5"]) {

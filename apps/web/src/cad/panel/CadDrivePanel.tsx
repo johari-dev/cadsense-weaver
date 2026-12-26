@@ -252,11 +252,7 @@ function DrivePath({
   paused,
 }: DriveProps) {
   const gt = useGT();
-  const review = useDriveReview(threadRef, study, paused, () => {
-    // A new revision clears the agent check. Keep the shaft the user just edited in view.
-    if (output) onChoose(output);
-  });
-  const { groups } = review.proposal;
+  const { groups } = study.proposal ?? study.confirmed!;
   const ends = groups.filter(
     (g) =>
       g.kind !== "fixed" &&
@@ -265,13 +261,18 @@ function DrivePath({
         !groups.some((other) => other.drive?.from === g.key)),
   );
   const output = ends.find(({ key }) => key === chosen)?.key ?? check?.output ?? ends.at(-1)?.key;
+  const review = useDriveReview(threadRef, study, paused, () => {
+    // A new revision clears the agent check. Keep the shaft the user just edited in view.
+    if (output) onChoose(output);
+  });
   const [trial, setTrial] = useState<CadDrive.Goal | null>(null);
   const checked = trial && check ? { ...check, goal: trial } : check;
   const path = pathFor(study, checked, output);
   const belt = path?.result.path.findLast(isBelt);
   const input = path?.result.path[0];
   const [expanded, setExpanded] = useState<string | null | undefined>();
-  const row = expanded === undefined && review.editing ? belt?.key : expanded;
+  const row =
+    expanded === undefined && review.editing && !path?.result.input.goal ? belt?.key : expanded;
   const canEdit = !!belt || (!!input && input.kind !== "motor");
 
   // A different path can replace a hovered row without a pointer-leave event.
@@ -475,7 +476,7 @@ function DrivePath({
         editable={canEdit}
         onEdit={() => {
           review.setEditing(!review.editing);
-          setExpanded(undefined);
+          setExpanded(review.editing ? undefined : belt?.key);
         }}
       />
     </>
