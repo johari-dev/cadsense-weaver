@@ -183,8 +183,15 @@ scenario("P1 leaves nothing behind when the link does not open", ({ cad, links, 
 scenario("P1 opens only a link to a tab as it is now", ({ cad, links, left }) =>
   Effect.gen(function* () {
     const document = `https://cad.onshape.com/documents/${id("d")}`;
-    for (const url of [document, `${document}/v/${id("7")}/e/${id("a")}`, "my robot"])
-      yield* links.open({ threadId: thread("one"), url, name }).pipe(Effect.flip);
+    for (const [url, reason] of [
+      [document, "no-tab"],
+      [`${document}/v/${id("7")}/e/${id("a")}`, "saved-version"],
+      ["my robot", "not-a-document"],
+    ] as const)
+      assert.deepStrictEqual(
+        yield* links.open({ threadId: thread("one"), url, name }).pipe(Effect.flip),
+        new CadRequestError({ reason }),
+      );
     assert.deepStrictEqual(cad.opened, []);
     assert.deepStrictEqual(yield* left, NOTHING);
   }),
@@ -251,6 +258,12 @@ scenario(
       assert.isNotNull((yield* project(third.projectId)).archivedAt);
       assert.deepStrictEqual(yield* open, third);
       assert.isNull((yield* project(third.projectId)).archivedAt);
+      yield* projects.update({ commandId: CommandId.make("again"), ...third, archived: true });
+      const { workspaceRoot: inTheWay } = yield* project(third.projectId);
+      yield* fs.remove(inTheWay, { recursive: true });
+      yield* fs.writeFileString(inTheWay, "");
+      yield* Effect.flip(open);
+      assert.isNotNull((yield* project(third.projectId)).archivedAt);
     }),
 );
 
@@ -284,6 +297,23 @@ scenario("P6 says that the project could not be made, and makes it at the next t
     );
     assert.deepStrictEqual((yield* left).titles, []);
     yield* fs.remove(inTheWay);
+    yield* open;
+    assert.deepStrictEqual((yield* left).titles, [name]);
+  }),
+);
+
+scenario("P7 makes no project that no later link would find", ({ links, left, notes }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    // As with a full disk: the note cannot be written.
+    yield* fs.writeFileString(notes, "");
+    const open = links.open({ threadId: thread("one"), url: ROBOT, name });
+    assert.deepStrictEqual(
+      yield* Effect.flip(open),
+      new CadRequestError({ reason: "project-failed" }),
+    );
+    assert.deepStrictEqual(yield* left, NOTHING);
+    yield* fs.remove(notes);
     yield* open;
     assert.deepStrictEqual((yield* left).titles, [name]);
   }),
