@@ -15,6 +15,7 @@ type ProjectChange = Extract<ShellApplicationEvent, { readonly aggregateKind: "p
 
 interface ThreadChange {
   readonly threadId: ThreadId;
+  readonly lifecycle: Extract<ShellApplicationEvent, { readonly event: unknown }>["lifecycle"];
   readonly sequence: number;
   /** The last event a subagent's shell row keeps; 0 when none. */
   readonly subagentSequence: number;
@@ -49,16 +50,16 @@ export function makeShellChangeLog(maxChanges = MAX_CHANGED_AGGREGATES) {
     previous: ThreadChange | undefined,
   ): ThreadChange => {
     const { event, sequence } = stored;
+    const compact = toShellApplicationEvent(stored);
     return {
       threadId: event.threadId,
+      lifecycle: "lifecycle" in compact ? compact.lifecycle : previous?.lifecycle,
       sequence,
       subagentSequence: isSubagentTranscriptEvent(event)
         ? (previous?.subagentSequence ?? 0)
         : sequence,
       acknowledgedSequence:
-        "acknowledgesCommand" in toShellApplicationEvent(stored)
-          ? sequence
-          : (previous?.acknowledgedSequence ?? 0),
+        "acknowledgesCommand" in compact ? sequence : (previous?.acknowledgedSequence ?? 0),
       subagentCreatedSequence:
         event.type === "thread.created" && event.payload.lineage.relationshipToParent === "subagent"
           ? sequence
@@ -143,6 +144,10 @@ export function shellReplayFromChanges(
         {
           sequence,
           event: { threadId: change.threadId },
+          ...(change.lifecycle &&
+            change.lifecycle.sequence > afterSequence && {
+              lifecycle: change.lifecycle,
+            }),
           ...(change.acknowledgedSequence > afterSequence && { acknowledgesCommand: true }),
         },
       ];

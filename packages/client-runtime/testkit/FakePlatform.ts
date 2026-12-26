@@ -34,8 +34,12 @@ export interface InMemoryStorage {
     threadRemoves: number;
   };
   beforeLoadThread?:
-    | ((environmentId: EnvironmentId, threadId: ThreadId) => Effect.Effect<void>)
+    | ((
+        environmentId: EnvironmentId,
+        threadId: ThreadId,
+      ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
     | undefined;
+  beforeSaveThread?: () => Effect.Effect<void>;
   beforeSaveShell?:
     | ((
         environmentId: EnvironmentId,
@@ -99,11 +103,13 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               return Option.fromNullishOr(threadCache.get(threadKey(environmentId, threadId)));
             },
           ),
-          saveThread: (environmentId, snapshot) =>
-            Effect.sync(() => {
+          saveThread: Effect.fn("InMemoryCacheStore.saveThread")(
+            function* (environmentId, snapshot) {
+              if (storage.beforeSaveThread) yield* storage.beforeSaveThread();
               counters.threadSaves += 1;
               threadCache.set(threadKey(environmentId, snapshot.projection.thread.id), snapshot);
-            }),
+            },
+          ),
           removeThread: (environmentId, threadId) =>
             Effect.sync(() => {
               counters.threadRemoves += 1;

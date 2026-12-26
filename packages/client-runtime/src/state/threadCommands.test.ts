@@ -202,6 +202,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
             EnvironmentThreads.EnvironmentThreads,
             EnvironmentThreads.EnvironmentThreads.of({
               changes: () => Stream.die("unused"),
+              forgetDeleted: () => Effect.void,
+              noteShellRewind: () => Effect.void,
               loadEarlier: () => options?.loadEarlier?.() ?? Effect.die("unused"),
               reconcilePendingWork: ({ threadId }) =>
                 options?.reconcilePendingWork?.(threadId) ?? Queue.offer(reconciled, threadId),
