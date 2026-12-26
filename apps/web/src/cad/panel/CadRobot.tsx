@@ -29,7 +29,13 @@ import {
 } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
-import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
+import {
+  ActionFailure,
+  Centered,
+  RetryButton,
+  useOnshapeSession,
+  useTooltipWithAccount,
+} from "./CadNotes";
 import { BoughtPartCard } from "./CadBoughtPart";
 import {
   MovedTooLate,
@@ -706,11 +712,14 @@ function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions
   const synced = useRelativeTimeState(status.syncedAt);
   const time = synced.status === "relative" ? synced.label : null;
   const isBusy = actions.pending !== null;
+  const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
+  const tooltip = useTooltipWithAccount(actions.threadRef, label);
   return (
     <HeaderButton
       icon={RefreshCwIcon}
       disabled={isBusy}
-      label={time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`}
+      label={label}
+      tooltip={tooltip}
       onClick={() => void actions.syncAssembly()}
     >
       {isBusy ? (

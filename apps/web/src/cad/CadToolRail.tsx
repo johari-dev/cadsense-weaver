@@ -27,6 +27,8 @@ export function InModelHeader({
 
 export function HeaderButton(props: {
   readonly label: string;
+  /** Where it says more than the label. */
+  readonly tooltip?: string;
   readonly icon: LucideIcon | null;
   readonly onClick: MouseEventHandler<HTMLButtonElement>;
   readonly disabled?: boolean;
@@ -37,7 +39,8 @@ export function HeaderButton(props: {
   const Icon = props.icon;
   return (
     <SharedTooltipTrigger
-      label={props.label}
+      label={props.tooltip ?? props.label}
+      className="whitespace-pre-line"
       render={
         <Button
           variant="ghost"
