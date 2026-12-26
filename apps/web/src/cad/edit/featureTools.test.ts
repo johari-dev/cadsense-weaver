@@ -294,30 +294,13 @@ describe("feature tools", () => {
       isLeft(hole, { variableChanges: [{ name: "thk" }] }, built);
       // The names are those of another draft, as before a sync.
       isLeft(hole, { revision: 5 }, built);
-      // Nothing is built yet, this computer builds the part differently, or no other face is like it.
+      // Nothing is built yet, this computer builds the part differently, or this face has no name.
       isLeft(hole, {}, null);
       isLeft(hole, {}, { draftRevision: 4 });
       isLeft(hole, {}, { ...built, syncedFaces: [{ ...name, faceId: "JXO" }] });
       // A push takes along all that its name finds later, and a fillet's edges have none.
       isLeft(push, {}, built);
       isLeft(pick(startTool("fillet", bracket), edge(top.id)), {}, built);
-    });
-
-    it("notices that a new feature holds the same face by its name", () => {
-      const withHole = [
-        ...bracket,
-        ...added(withSyncedName(hole, unchanged, built)).map(({ feature }) => feature),
-      ];
-      const inUse = { problem: "face-in-use" };
-      expect(finishTool(push, draft(withHole), built.syncedFaces)).toEqual(inUse);
-      // While the names are still to come, it could be that face.
-      expect(finishTool(push, draft(withHole), null)).toEqual(inUse);
-      // Holes share a face, and another face is free.
-      expect(finishTool(hole, draft(withHole), built.syncedFaces)).toHaveProperty("operations");
-      const others = [{ ...name, faceId: "JXO" }];
-      expect(finishTool(push, draft(withHole), others)).toHaveProperty("operations");
-      // Nothing new holds any face.
-      expect(finishTool(push, draft(), null)).toHaveProperty("operations");
     });
   });
 });

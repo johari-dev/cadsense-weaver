@@ -570,14 +570,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       if (local !== null && latest.revision !== local.draftRevision)
         return { problem: m(TOOL_PROBLEMS["draft-moved"]) };
       const using = local === null ? withSyncedName(adding.tool, latest, props.built) : adding.tool;
-      const names = props.built === null ? null : (props.built.syncedFaces ?? []);
-      const finished = finishTool(using, latest, names);
+      const finished = finishTool(using, latest);
       if ("problem" in finished) return { problem: m(TOOL_PROBLEMS[finished.problem]) };
       const last = finished.operations.at(-1);
       if (last?._tag === "add-feature") {
         added = last.feature.featureId;
-        if (using.kind === "hole" && using.pick !== null) {
-          rememberHole(added, using.pick, latest);
+        if (adding.tool.kind === "hole" && adding.tool.pick !== null) {
+          rememberHole(added, adding.tool.pick, latest);
         }
       }
       return { operations: finished.operations };

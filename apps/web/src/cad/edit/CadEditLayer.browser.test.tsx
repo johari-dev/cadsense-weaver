@@ -2379,6 +2379,35 @@ it("adds a hole on Onshape's shape by the face's name once this computer knows i
   // The draft has a change now, so what is clicked on Onshape's shape can be otherwise in it.
   await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
   expect(await addHole()).toContain('"deterministicIds":["JXK"]');
+
+  // A push would close the first hole, also where the names of the faces are not known.
+  await screen.rerender(panel.panel({ built: null }));
+  const count = server.features.length;
+  await screen.getByRole("button", { name: "Extrude a face" }).click();
+  await viewer.click({ id: "JXK", normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
+  await screen.getByRole("textbox", { name: "Depth" }).fill("3 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(screen.getByText(/^Another new feature already uses this face/))
+    .toBeVisible();
+  expect(server.features).toHaveLength(count);
+
+  // Onshape has sealed the first hole. The second one does not take the check of its depth away.
+  const holes = server.features.filter(
+    ({ featureId, featureType }) => featureType === "hole" && featureId !== BORE,
+  );
+  const [first, second] = holes.map(({ featureId }) => String(featureId));
+  const top = { min: [0.0175, 0.0075, 0], max: [0.0225, 0.0125, 0.012] } as const;
+  viewer.boxes = { FFirst: { ...top, max: [0.0225, 0.0125, 0.009] }, FSecond: top };
+  const batch = batchOf(
+    server,
+    { _tag: "ready-to-merge", problems: [] },
+    { [first!]: "FFirst", [second!]: "FSecond" },
+  );
+  await screen.rerender(<Checks batch={batch} model={viewer} />);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Not where you clicked: Hole 1. Check before merging.");
 });
 
 it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {

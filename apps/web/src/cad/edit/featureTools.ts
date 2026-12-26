@@ -1,7 +1,6 @@
 import {
   type CadDraft,
   type CadLocalResult,
-  type CadNamedFace,
   type CadOperation,
   type OnshapeFeature,
   OnshapeFeatureId,
@@ -9,6 +8,7 @@ import {
 
 import { randomUUID } from "~/lib/utils";
 
+import { isHoleOn } from "./batchFindings";
 import type { CadEditPick } from "./cadEditing";
 import {
   isReadable,
@@ -182,24 +182,16 @@ export const withSyncedName = (
 };
 
 /** Whether a new feature that is not in Onshape yet would share this face with the tool's own. */
-const isFaceInUse = (
-  tool: FeatureTool,
-  unsynced: Features,
-  names: ReadonlyArray<CadNamedFace> | null,
-): boolean => {
-  if (tool.kind !== "extrude" && tool.kind !== "hole") return false;
-  const id = JSON.stringify(tool.pick?.id);
-  const known = names?.find(({ faceId }) => faceId === tool.pick?.id);
-  // The other one can hold the face by its name. Until the names are here, it could be any that has one.
-  const name =
-    names === null ? '"query=qCapEntity(' : known && JSON.stringify(`query=${known.face};`);
-  return unsynced.some(({ featureType, parameters }) => {
+const isFaceInUse = (tool: FeatureTool, unsynced: Features): boolean => {
+  if ((tool.kind !== "extrude" && tool.kind !== "hole") || tool.pick === null) return false;
+  const { id } = tool.pick;
+  return unsynced.some(({ featureId, featureType, parameters }) => {
     // Holes share a face well. An extrude replaces it, and takes away what others start from.
+    if (tool.kind === "extrude" && featureType === "hole" && isHoleOn(featureId, id)) return true;
     const conflicts =
       featureType === "extrude" ||
       (tool.kind === "extrude" && ["newSketch", "fillet", "chamfer"].includes(featureType));
-    const text = JSON.stringify(parameters ?? null);
-    return conflicts && [id, name].some((held) => held !== undefined && text.includes(held));
+    return conflicts && JSON.stringify(parameters ?? null).includes(JSON.stringify(id));
   });
 };
 
@@ -220,12 +212,10 @@ const DEPTH_PROBLEMS = { empty: "depth", "needs-unit": "depth-unit", comma: "com
  * The first input that is missing, or the operations that add the finished feature. Picked ids are the
  * synced model's, and new features change them, so what holds one goes right after the last synced feature.
  * A hole goes last, by its sketch, and so does what holds a `named` face, after the features that made it.
- * `names` are those of Onshape's faces, null while they are not known yet.
  */
 export const finishTool = (
   tool: FeatureTool,
   draft: VariableSource,
-  names: ReadonlyArray<CadNamedFace> | null = [],
 ): { readonly problem: ToolProblem } | { readonly operations: ReadonlyArray<CadOperation> } => {
   const features = draft.workingFeatures;
   const add = (feature: OnshapeFeature, afterFeatureId: OnshapeFeatureId | null): CadOperation => ({
@@ -251,7 +241,7 @@ export const finishTool = (
   const size = readSize(tool.size);
   if ("problem" in size) return { problem: SIZE_PROBLEMS[size.problem] };
 
-  if (!isNamed && isFaceInUse(tool, unsynced, names)) return { problem: "face-in-use" };
+  if (!isNamed && isFaceInUse(tool, unsynced)) return { problem: "face-in-use" };
   const above = tool.kind === "hole" ? features : features.slice(0, pickPlace);
   const depthText = tool.kind === "hole" && !tool.through ? tool.depth : "";
   const missing = undefinedVariable(draft, above, `${size.expression} ${depthText}`);
