@@ -75,17 +75,16 @@ test("Hover cards and context submenus stay open when the pointer moves diagonal
     );
     return null;
   }, rowSelector);
-  const snooze = browser.locator('[data-context-menu="true"] button:has-text("Snooze")');
-  await snooze.waitFor();
-  const snoozeCentre = centre((await snooze.boundingBox())!);
-  await browser.mouse.move(snoozeCentre.x, snoozeCentre.y);
+  const copy = browser.locator('[data-context-menu="true"] button:has-text("Copy")');
+  await copy.waitFor();
+  const copyCentre = centre((await copy.boundingBox())!);
+  await browser.mouse.move(copyCentre.x, copyCentre.y);
   const submenu = browser.locator('[data-context-menu="true"][data-level="1"]');
   await submenu.waitFor();
-  const custom = browser.locator(
-    '[data-context-menu="true"][data-level="1"] button:has-text("Custom")',
+  const path = browser.locator(
+    '[data-context-menu="true"][data-level="1"] button:has-text("Path")',
   );
-  // The straight line to Custom crosses Rename and the items below Snooze.
-  await glide(browser.mouse, snoozeCentre, centre((await custom.boundingBox())!), 40);
+  await glide(browser.mouse, copyCentre, centre((await path.boundingBox())!), 40);
   await app.screenshot("submenu-after-diagonal");
   await expect(submenu).toBeVisible();
 });

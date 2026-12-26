@@ -231,7 +231,6 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "latestRunCompletedAt"
   | "updatedAt"
   | "limitRecovery"
-  | "snoozedUntil"
 >;
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -247,8 +246,6 @@ export type ProjectionSettlementCandidate = Pick<
   | "settledOverride"
   | "pinnedAt"
   | "autoSettleDisabledAt"
-  | "snoozedUntil"
-  | "snoozedAt"
   | "latestRunId"
   | "latestRunRequestedAt"
   | "latestRunStartedAt"
@@ -259,38 +256,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "activityRunStatus"
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
-> &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt">;
-
-const epochMillis = (value: DateTime.Utc | null | undefined) =>
-  value == null ? null : DateTime.toEpochMillis(value);
-
-/** Match client effectiveSnoozed so agents and sidebar agree. */
-export function isSnoozed(
-  thread: Pick<
-    ProjectionSettlementCandidate,
-    "snoozedUntil" | "snoozedAt" | "latestRunCompletedAt" | "status" | "pendingRuntimeRequest"
-  >,
-  nowMs: number,
-): boolean {
-  const snoozedUntilMs = epochMillis(thread.snoozedUntil);
-  if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
-  const snoozedAtMs = epochMillis(thread.snoozedAt);
-  if (
-    thread.pendingRuntimeRequest !== null &&
-    (thread.pendingRuntimeRequest.kind !== "user_input" ||
-      snoozedAtMs === null ||
-      DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
-  ) {
-    return false;
-  }
-  const completedAtMs = epochMillis(thread.latestRunCompletedAt);
-  const wokeOnError =
-    thread.status === "failed" &&
-    (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
-  return !wokeOnError;
-}
-
+>;
 const ProjectionCheckpointContext = Schema.Struct({
   runs: Schema.Array(
     OrchestrationV2RunJsonSchema.mapFields(({ id, ordinal, status }) => ({ id, ordinal, status })),
@@ -594,14 +560,7 @@ export interface ShellSnapshotOptions {
 /** What a shell subscriber's trims read from an active thread, without building its shell. */
 export interface ActiveShellIndexEntry extends Pick<
   OrchestrationV2ThreadShell,
-  | "id"
-  | "projectId"
-  | "lineage"
-  | "settledOverride"
-  | "settledAt"
-  | "pinnedAt"
-  | "pinOrderKey"
-  | "snoozedUntil"
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pinnedAt" | "pinOrderKey"
 > {
   /** False only when no run, request, work item, or watch can make the shell live. */
   readonly mayBeLive: boolean;
@@ -610,14 +569,7 @@ export interface ActiveShellIndexEntry extends Pick<
 /** What thread listings filter and order an active thread by, without building its shell. */
 export type ActiveThreadListEntry = Pick<
   OrchestrationV2ThreadShell,
-  | "id"
-  | "projectId"
-  | "title"
-  | "lineage"
-  | "settledOverride"
-  | "settledAt"
-  | "snoozedUntil"
-  | "updatedAt"
+  "id" | "projectId" | "title" | "lineage" | "settledOverride" | "settledAt" | "updatedAt"
 >;
 
 export interface OlderSettledThreadsQuery {
@@ -760,9 +712,8 @@ export interface ProjectionStoreV2Shape {
     readonly activeLimitsOnly?: boolean;
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
-    readonly snooze: boolean;
   }) => Effect.Effect<ReadonlyArray<LimitRecoveryRow>, ProjectionStoreV2Error>;
-  /** Epoch ms of the next armed reset or snooze end after `now`, when a waiting thread becomes a candidate. */
+  /** Epoch ms of the next armed reset after `now`, when a waiting thread becomes a candidate. */
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
@@ -1068,21 +1019,13 @@ function upsertById<T extends { readonly id: string }>(items: ReadonlyArray<T>, 
 /** The projection stamps what adapters leave out of the tasks it stores. */
 const pendingBackgroundTasksNeedStamps = (
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-) =>
-  tasks.some(
-    (task) =>
-      task.runId === undefined ||
-      (task.needsUserAction === true && task.needsUserActionAt === undefined),
-  );
+) => tasks.some((task) => task.runId === undefined);
 
-/**
- * Adapters resend whole rosters without runs, so a task keeps the run it first appeared under.
- * A wait that needs the user keeps the time it was marked, so a snooze outlasts later runs.
- */
+/** Adapters resend whole rosters without runs, so a task keeps its original run. */
 function attributePendingBackgroundTasks(
   next: OrchestrationV2ProviderThread,
   previous: Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks"> | undefined,
-  event: Pick<OrchestrationV2DomainEvent, "runId" | "occurredAt">,
+  event: Pick<OrchestrationV2DomainEvent, "runId">,
 ): OrchestrationV2ProviderThread {
   const tasks = next.pendingBackgroundTasks ?? [];
   if (!pendingBackgroundTasksNeedStamps(tasks)) return next;
@@ -1094,16 +1037,9 @@ function attributePendingBackgroundTasks(
     pendingBackgroundTasks: tasks.map((task) => {
       const prior = known.get(task.taskId);
       const owner = task.runId ?? (prior === undefined ? event.runId : prior.runId);
-      const markedAt =
-        task.needsUserAction !== true
-          ? undefined
-          : (task.needsUserActionAt ??
-            (prior?.needsUserAction === true ? prior.needsUserActionAt : undefined) ??
-            DateTime.formatIso(event.occurredAt));
       return {
         ...task,
         ...(owner === undefined ? {} : { runId: owner }),
-        ...(markedAt === undefined ? {} : { needsUserActionAt: markedAt }),
       };
     }),
   };
@@ -2095,8 +2031,6 @@ export function threadShellFromProjection(
     settledOverride: projection.thread.settledOverride,
     settledAt: projection.thread.settledAt,
     unsettledAt: projection.thread.unsettledAt ?? null,
-    snoozedUntil: projection.thread.snoozedUntil ?? null,
-    snoozedAt: projection.thread.snoozedAt ?? null,
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
@@ -2299,8 +2233,6 @@ function shellFromState(input: {
     settledOverride: input.state.thread.settledOverride,
     settledAt: input.state.thread.settledAt,
     unsettledAt: input.state.thread.unsettledAt ?? null,
-    snoozedUntil: input.state.thread.snoozedUntil ?? null,
-    snoozedAt: input.state.thread.snoozedAt ?? null,
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
@@ -6239,10 +6171,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
                     julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
-                    AND (
-                      json_extract(t.payload_json, '$.snoozedUntil') IS NULL
-                      OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
-                    )
                   )
                 )
               )
@@ -6251,10 +6179,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
                   OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
                 )
-                AND (
-                  ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-                )
+AND ${booleanInt(options.autoResume)}
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
@@ -6299,7 +6224,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             settledOverride: thread.settledOverride,
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
-            snoozedUntil: thread.snoozedUntil ?? null,
           });
         }
         return candidates;
@@ -6312,26 +6236,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const nowIso = DateTime.formatIso(now);
         const rows = yield* sql<{
           readonly reset_ms: number | null;
-          readonly snooze_ms: number | null;
         }>`
           SELECT
             MIN(CASE WHEN julianday(reset_at) > julianday(${nowIso})
-              THEN (julianday(reset_at) - 2440587.5) * 86400000 END) AS reset_ms,
-            MIN(CASE WHEN julianday(snoozed_until) > julianday(${nowIso})
-              THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
+              THEN (julianday(reset_at) - 2440587.5) * 86400000 END) AS reset_ms
           FROM (
             SELECT
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at,
-              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
+              CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END AS reset_at
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL
               AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.autoResume') END = 1
           )
         `;
-        const wakes = [rows[0]?.reset_ms, rows[0]?.snooze_ms].filter(
-          (value): value is number => value != null,
-        );
-        return wakes.length === 0 ? null : Math.round(Math.min(...wakes));
+        return rows[0]?.reset_ms == null ? null : Math.round(rows[0].reset_ms);
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -10911,13 +10828,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )
             WHERE t.deleted_at IS NULL${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}
               AND t.archived_at IS NULL
-              AND (
-                ${indexedField("$.settledOverride")} IS NULL
-                OR (
-                  ${indexedField("$.settledOverride")} = 'active'
-                  AND ${indexedField("$.snoozedUntil")} IS NOT NULL
-                )
-              )
+AND ${indexedField("$.settledOverride")} IS NULL
               AND ${indexedField("$.pinnedAt")} IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
               AND (
@@ -10984,8 +10895,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   pinnedAt: thread.pinnedAt ?? null,
 
                   autoSettleDisabledAt: thread.autoSettleDisabledAt ?? null,
-                  snoozedUntil: thread.snoozedUntil ?? null,
-                  snoozedAt: thread.snoozedAt ?? null,
                   status,
                   latestRunId,
                   latestRunRequestedAt:
@@ -11388,7 +11297,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly settled_at: string | null;
         readonly pinned_at: string | null;
         readonly pin_order_key: string | null;
-        readonly snoozed_until: string | null;
         readonly may_be_live: number;
       }>`
         SELECT
@@ -11402,7 +11310,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.settledAt")} AS settled_at,
           ${indexedField("$.pinnedAt")} AS pinned_at,
           ${indexedField("$.pinOrderKey")} AS pin_order_key,
-          ${indexedField("$.snoozedUntil")} AS snoozed_until,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
@@ -11423,7 +11330,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
         pinnedAt: row.pinned_at === null ? null : DateTime.makeUnsafe(row.pinned_at),
         pinOrderKey: row.pin_order_key,
-        snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         mayBeLive: row.may_be_live === 1,
       }));
     }, Effect.mapError(shellSnapshotReadError));
@@ -11450,7 +11356,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly workflow_step: number | null;
         readonly settled_override: string | null;
         readonly settled_at: string | null;
-        readonly snoozed_until: string | null;
       }>`
         SELECT
           t.thread_id,
@@ -11463,8 +11368,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
           json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step,
           json_extract(t.payload_json, '$.settledOverride') AS settled_override,
-          json_extract(t.payload_json, '$.settledAt') AS settled_at,
-          json_extract(t.payload_json, '$.snoozedUntil') AS snoozed_until
+          json_extract(t.payload_json, '$.settledAt') AS settled_at
         FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
@@ -11485,7 +11389,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? row.settled_override
             : null,
         settledAt: row.settled_at === null ? null : DateTime.makeUnsafe(row.settled_at),
-        snoozedUntil: row.snoozed_until === null ? null : DateTime.makeUnsafe(row.snoozed_until),
         updatedAt: DateTime.makeUnsafe(row.updated_at),
       }));
     }, Effect.mapError(shellSnapshotReadError));

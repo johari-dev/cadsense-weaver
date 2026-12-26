@@ -47,8 +47,6 @@ interface LegacyThreadRow {
   readonly settled_override: string | null;
   readonly settled_at: string | null;
   readonly unsettled_at: string | null;
-  readonly snoozed_until: string | null;
-  readonly snoozed_at: string | null;
   readonly pinned_at: string | null;
   readonly auto_settle_disabled_at: string | null;
   readonly pin_order_key: string | null;
@@ -217,8 +215,6 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
     settledOverride: settledOverrideFor(row.settled_override),
     settledAt: nullableDateTime(row.settled_at, updatedAt),
     unsettledAt: nullableDateTime(row.unsettled_at, updatedAt),
-    snoozedUntil: nullableDateTime(row.snoozed_until, updatedAt),
-    snoozedAt: nullableDateTime(row.snoozed_at, updatedAt),
     pinnedAt: nullableDateTime(row.pinned_at, updatedAt),
     autoSettleDisabledAt: nullableDateTime(row.auto_settle_disabled_at, updatedAt),
     pinOrderKey: row.pin_order_key?.trim() || null,
@@ -430,8 +426,6 @@ const make = Effect.gen(function* () {
         thread.settled_override,
         thread.settled_at,
         thread.unsettled_at,
-        thread.snoozed_until,
-        thread.snoozed_at,
         thread.pinned_at,
         thread.auto_settle_disabled_at,
         thread.pin_order_key,
@@ -450,8 +444,6 @@ const make = Effect.gen(function* () {
         ON thread.thread_id = legacy_import.thread_id
       WHERE json_type(projection.payload_json, '$.pinnedAt') IS NULL
          OR json_type(projection.payload_json, '$.pinOrderKey') IS NULL
-         OR json_type(projection.payload_json, '$.snoozedUntil') IS NULL
-         OR json_type(projection.payload_json, '$.snoozedAt') IS NULL
          OR json_type(projection.payload_json, '$.unsettledAt') IS NULL
          OR json_type(projection.payload_json, '$.activeOrderKey') IS NULL
       ORDER BY thread.created_at ASC, thread.thread_id ASC
@@ -470,9 +462,6 @@ const make = Effect.gen(function* () {
             ? legacy.autoSettleDisabledAt
             : current.autoSettleDisabledAt,
         pinOrderKey: current.pinOrderKey === undefined ? legacy.pinOrderKey : current.pinOrderKey,
-        snoozedUntil:
-          current.snoozedUntil === undefined ? legacy.snoozedUntil : current.snoozedUntil,
-        snoozedAt: current.snoozedAt === undefined ? legacy.snoozedAt : current.snoozedAt,
         unsettledAt: current.unsettledAt === undefined ? legacy.unsettledAt : current.unsettledAt,
         activeOrderKey:
           current.activeOrderKey === undefined ? legacy.activeOrderKey : current.activeOrderKey,
@@ -511,8 +500,6 @@ const make = Effect.gen(function* () {
         thread.settled_override,
         thread.settled_at,
         thread.unsettled_at,
-        thread.snoozed_until,
-        thread.snoozed_at,
         thread.pinned_at,
         thread.auto_settle_disabled_at,
         thread.pin_order_key,

@@ -20,7 +20,6 @@ export type PreviewStatus =
   | "approval"
   | "failed"
   | "done"
-  | "woke"
   | "idle";
 
 interface PreviewSpec {
@@ -37,7 +36,6 @@ export interface PreviewThread {
   readonly thread: EnvironmentThreadShell;
   readonly pinned: boolean;
   readonly project: EnvironmentProject;
-  readonly wokeAt: string | null;
 }
 
 const TITLES = [
@@ -85,13 +83,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     subagents: 0,
   },
   {
-    title: 5,
-    status: "woke",
-    project: 1,
-    minutesAgo: 180,
-    subagents: 0,
-  },
-  {
     title: 4,
     status: "waiting",
     project: 0,
@@ -121,7 +112,6 @@ const STATUSES: ReadonlyArray<PreviewStatus> = [
   "approval",
   "failed",
   "done",
-  "woke",
   "idle",
   "idle",
 ];
@@ -209,7 +199,7 @@ function previewThread(
     spec.status === "input" ||
     spec.status === "approval";
   // Seen after the run ended, except where the status needs the run to be unseen.
-  const unseen = spec.status === "done" || spec.status === "failed" || spec.status === "woke";
+  const unseen = spec.status === "done" || spec.status === "failed";
   const shell: OrchestrationV2ThreadShell = {
     id,
     projectId: project.id,
@@ -262,7 +252,6 @@ function previewThread(
   return {
     thread: presentThreadShell(environmentId, shell),
     project,
-    wokeAt: spec.status === "woke" ? iso(now, 2) : null,
     pinned: spec.pinned === true,
   };
 }

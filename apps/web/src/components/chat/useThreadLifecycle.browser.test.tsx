@@ -30,7 +30,6 @@ vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) 
 vi.mock(import("../../hooks/useThreadActions"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadActions: (() => state.threadActions) as never,
-  useMarkThreadVisited: (() => () => undefined) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
@@ -115,8 +114,6 @@ function LifecycleHarness(props: {
     clientSettingsHydrated: true,
     activeThreadShell: props.shell ?? null,
     threadDriver: null,
-    limitRecoveryHoldsSnooze: false,
-    activeLatestRun: null as never,
     serverConfig: props.shell ? ({} as never) : null,
     runtimeMode: "full-access" as never,
     isWorking: false,

@@ -450,10 +450,6 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
       );
       assert.equal(shellProjection.thread.pinOrderKey, "m");
       assert.deepEqual(
-        shellProjection.thread.snoozedUntil,
-        DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"),
-      );
-      assert.deepEqual(
         shellProjection.thread.unsettledAt,
         DateTime.makeUnsafe("2026-01-03T12:00:00.000Z"),
       );
@@ -566,8 +562,6 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
         UPDATE orchestration_v2_projection_threads
         SET payload_json = json_remove(
           payload_json,
-          '$.snoozedUntil',
-          '$.snoozedAt',
           '$.unsettledAt'
         )
         WHERE thread_id = ${threadId}
@@ -579,10 +573,6 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
       const repaired = yield* projections.getThreadProjection(threadId);
       assert.isNull(repaired.thread.pinnedAt);
       assert.isNull(repaired.thread.pinOrderKey);
-      assert.deepEqual(
-        repaired.thread.snoozedUntil,
-        DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"),
-      );
       assert.deepEqual(
         repaired.thread.unsettledAt,
         DateTime.makeUnsafe("2026-01-03T12:00:00.000Z"),

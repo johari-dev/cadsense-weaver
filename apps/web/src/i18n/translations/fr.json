@@ -736,60 +736,7 @@
   "983f531acc51c3c2": "Pourquoi cette question ?",
   "2f74dfe54d8347e3": "L’accès complet ignore les approbations, mais une règle « ask » dans les paramètres de l’agent correspond à cette action ; il demande donc quand même. Supprimez ou restreignez cette règle pour ne plus voir ces demandes.",
   "cbc3a1f744f559c2": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cadsense Weaver can't turn these off, so check the request and approve it if it's what you expect.",
-  "1c7d050a23500052": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Dans ", ["count"], " jour"],
-        "other": ["Dans ", ["count"], " jours"]
-      }
-    ]
-  ],
-  "f228c092eb51cc3b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Dans ", ["count"], " heure"],
-        "other": ["Dans ", ["count"], " heures"]
-      }
-    ]
-  ],
-  "7df4770ed2f899a2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Dans ", ["count"], " minute"],
-        "other": ["Dans ", ["count"], " minutes"]
-      }
-    ]
-  ],
-  "6a19ec67db3fa549": "Dimanche",
-  "469ccff3173ec636": "Lundi",
-  "f3076e7057c87fa6": "Mardi",
-  "b02b6e9e7a51aa97": "Mercredi",
-  "0dada1421f88967c": "Jeudi",
-  "4c20bbeb65e064d1": "Vendredi",
-  "32a5200d4ae4d47d": "Samedi",
-  "8721fa7a02392088": "Dimanche prochain",
-  "7baec0e91cb4ca72": "Lundi prochain",
-  "11effed73c753917": "Mardi prochain",
-  "d0a666fc240c218c": "Mercredi prochain",
-  "385c8e2059f2f19d": "Jeudi prochain",
-  "74e399545dcd6c39": "Vendredi prochain",
-  "32f47785ff4bbcbc": "Samedi prochain",
-  "8cd74f9ea1fb9909": "Ce matin",
-  "07bd953b903252a7": "Cet après-midi",
-  "b5943dd2cffc2eaa": "Ce soir",
-  "e1196451c6b504c9": "Demain",
-  "504971142f6036b6": "La semaine prochaine",
-  "cba52a6b34d8905d": "Indéfiniment",
-  "2f6c81d757321d23": "maintenant",
-  "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], " h"],
-  "82e06f1c9780e8ed": [["days"], " j"],
   "758efd84eae21704": [
     [
       "kind",
@@ -1945,28 +1892,6 @@
   "32fc3d65c651252d": "Confirmer l’action",
   "ba27d9c3929e12cb": "Cette action nécessite votre confirmation.",
   "e74139c17fab1fa1": "Confirmer",
-  "e1406cb6c1428090": "Choisissez une date et une heure valides dans le futur.",
-  "578d93cf12c118e9": "Saisissez une durée positive.",
-  "a7e9f255bcf28417": "Type de planification",
-  "24e2372c24823798": "Choisir la date de report",
-  "720d140facdddcfa": "Diminuer la durée",
-  "69477dd7cbc6c8ee": "Augmenter la durée",
-  "ab1925265e8f195c": "Minutes",
-  "1f3c5326013a2ef9": "Heures",
-  "fa0ad46087381b40": "Jours",
-  "f6d726d56ccfbc87": "Report personnalisé",
-  "0b2f3c24621a97aa": "Choisissez quand les fils reportés reviennent dans votre boîte de réception.",
-  "698572b38331f588": "Date et heure",
-  "eb146ff3df3d7caf": "Durée",
-  "81af3d2f7e49ea5b": "Date",
-  "4e847f9c1811718f": "Heure",
-  "8d363ef3b1559819": "Reporter de",
-  "3ec2048efef51b7b": "Unité",
-  "a7476472bdebf44b": "Minutes",
-  "14cd6f85bcc8f391": "Heures",
-  "909d75a87db4ea85": "Jours",
-  "a91dd8bf0432d8e7": "Modifier les options de report",
-  "8637f52504a3e1d3": "Reporter",
   "696e95c6606be836": "Replay nécessite un serveur de dev avec un projet et le fournisseur Replay (dev).",
   "76f973099c6a6d74": ["Scénario de replay inconnu « ", ["model"], " »."],
   "414d7c745e8f1b98": "Échec du replay",
@@ -2143,8 +2068,6 @@
   "290697130e4e1406": "Reconnexion",
   "63017a5a1c6eb4e8": "Hors ligne",
   "6268469827bc3657": "Plan prêt",
-  "1afc6188772d29dd": "Impossible de reporter le fil",
-  "feb74aaaa671c005": "Cette heure de report est passée. Choisissez-en une autre.",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "c09ae2eda0c0bdb5": "Cette connexion ne peut pas modifier un ou plusieurs des fils sélectionnés.",
   "b80b9f86f2172c46": "Tous les projets",
@@ -2153,26 +2076,12 @@
   "44d341907571bd4f": "Échec du renommage du fil",
   "19180f7cff28da58": "Échec de la clôture du fil",
   "a2443e01cb5501bc": "Échec de la réouverture du fil",
-  "99b72aeecee88e20": "Échec du réveil du fil",
   "aaaf9d1c347e7d96": "Échec de l’épinglage du fil",
   "00659cc1f70ba570": "Échec du désépinglage du fil",
-  "28aac5ae57d05f80": "Échec du report du fil",
   "4155b76a259950e4": ["Clore (", ["count"], ")"],
-  "09c559484f1464e3": ["Reporter (", ["count"], ")"],
   "bc5ec5a92e253965": "Personnalisé…",
   "0dd9c50df357f591": ["Marquer comme non lu (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Supprimer (", ["count"], ")"],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Échec du report de ", ["count"], " fil"],
-        "other": ["Échec du report de ", ["count"], " fils"]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Échec du report des fils",
   "67b15904fced4288": [
     [
       "count",
@@ -2218,7 +2127,6 @@
     ]
   ],
   "a23adc330fb9a3a3": "Afficher moins",
-  "738ac7479292dfc6": "Reportés",
   "663f4b255cfd45d7": "Clos",
   "3fa8f2db539948b2": "Chargement",
   "b655b62eded46c1a": "Impossible de charger les fils plus anciens. Réessayer",
@@ -2269,8 +2177,6 @@
   "2d8ddf92810b7fc5": "Épingler le fil",
   "f3d6329e49155a25": "Rouvrir le fil",
   "62430a10261a50af": "Clore le fil",
-  "b4ed06cfd051c3f4": "Réveiller le fil",
-  "05c1a270adf3cba8": "Reporter",
   "8b6b79702f5776bd": "Renommer le fil",
   "3c857a9759c68dc6": "Régénération…",
   "a63790d180d14271": "Régénérer le titre",
@@ -2342,16 +2248,6 @@
       }
     ]
   ],
-  "7863022caf672849": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil reporté"],
-        "other": [["count"], " fils reportés"]
-      }
-    ]
-  ],
   "f7fe3cc2801edda5": [
     [
       "count",
@@ -2384,17 +2280,6 @@
   ],
   "0571a101175a0207": [
     "Clôture annulée pour ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil"],
-        "other": [["count"], " fils"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Report annulé pour ",
     [
       "count",
       "plural",
@@ -2474,8 +2359,6 @@
   "26510fdbb3f18bcb": "Ce fil n’est pas encore chargé.",
   "bc7f37aa902e403d": "Impossible d’archiver tant que le fournisseur est actif.",
   "00fd39155f15d018": "Le serveur de cet environnement ne permet pas encore de clore les fils. Mettez à jour le serveur pour utiliser Clore.",
-  "2fe165f267edbf80": "Le serveur de cet environnement ne permet pas encore de reporter les fils. Mettez à jour le serveur pour utiliser Reporter.",
-  "57496b93966ad0f7": "Ce fil attend votre réponse. Répondez à la demande en attente avant de le reporter.",
   "c773f8ffc9995bd7": "Le serveur de cet environnement ne permet pas encore de désactiver la clôture automatique par fil. Mettez à jour le serveur pour l’utiliser.",
   "9ade536105186bfc": "Le serveur de cet environnement ne permet pas encore l’épinglage. Mettez à jour le serveur pour utiliser Épingler.",
   "d1b05dce314d9c1e": "Désépingler le fil « ce fil » ?",
@@ -3957,13 +3840,10 @@
   "80dfbd830cae1af9": "Heure de réinitialisation indisponible ; réessayez manuellement",
   "79a3055f03746fc2": "Limite d’utilisation ChatGPT atteinte",
   "17c5901350cb0438": "Vous avez atteint la limite de votre espace de travail pour l’utilisation de votre forfait ChatGPT dans d’autres apps.",
-  "c91d9833437dbf90": "L’heure de réinitialisation est passée. Relancez le fil manuellement.",
   "47e24e1cc965deb3": "Impossible de modifier la reprise automatique",
   "a1e2aa31871695e4": "Annuler la reprise automatique",
   "35caf7a3c7b51ac3": "Reprendre maintenant",
   "a6fa2e924e9b2ab2": "Reprendre à la réinitialisation",
-  "f10b3c4292c41962": "Réveiller maintenant",
-  "ed41217140d59b44": "Reporter jusqu’à la réinitialisation",
   "114274f13a0c0d40": "Ce contexte n’est plus disponible.",
   "d709f5b9ca38b7d9": "Envoi…",
   "2209c5cc5fccb393": ["Vidéo jointe, ", ["label"], ", ", ["size"]],
@@ -4260,14 +4140,10 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Échec de l’arrêt du travail en arrière-plan.",
   "7675677d0e0f3d4d": "Ce fil n’est plus disponible",
-  "28b9ab2fb372233a": ["Reporté, encore ", ["remaining"]],
-  "5d941e754e3b1b2f": "Reporté",
-  "4a837115df4980bb": "Réveil...",
   "623ede11df14bf5a": ["Clos ", ["time"]],
   "8a93e58d6891b837": "Clos",
   "6f1c7414253a4eeb": "Réouverture...",
   "728c07da35340d07": "Rouvrir",
-  "a94e98bb5f6ae323": "Sorti du report",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -6861,16 +6737,6 @@
   "73bdcde8e15c5551": "Sélection indisponible",
   "8b479a8cc85ec5d8": "Rechercher des fils",
   "d8506254b2ca66a2": "Secret",
-  "637537952d2b1f0a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "minute",
-        "other": "minutes"
-      }
-    ]
-  ],
   "defe064067aaf23a": "Secret enregistré, saisissez une nouvelle valeur pour le remplacer",
   "baae238d32303934": "Non défini",
   "7b421fa00833aeca": "Saisissez un nom.",
@@ -7006,8 +6872,6 @@
   "c1ad7ceaf68ebad5": "Ordre des projets",
   "2cbe9321e5d8acd4": "Clore automatiquement les fils inactifs",
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
-  "f969738f6417c716": "Reporter jusqu’à la réinitialisation des limites",
-  "d5110e041bd41b25": "Options de report",
   "ce4c1599719b5fd0": "Retour à la ligne",
   "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "ba67250f7e0465a6": "Open subagents proactively",
@@ -7110,9 +6974,7 @@
   "684552d8719c3a60": "Laissez vide pour utiliser « ~/ » à l’ouverture du navigateur Ajouter un projet.",
   "45d2bd7dfbb9f73a": "Réinitialiser le répertoire de base pour l’ajout de projets à la valeur par défaut",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
-  "487cb8e319034ca3": "Report",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
-  "a2311e0445c5d648": "Reporte les fils jusqu’à la réinitialisation de leurs limites d’utilisation. Activez la reprise automatique pour que l’agent continue après la réinitialisation.",
   "c3f360650bc87130": "Clôture automatique",
   "b15891e39aabdcdc": "Les fils de la barre latérale sans activité pendant cette durée sont clos automatiquement.",
   "f04a742044ab187f": "Réinitialiser la clôture automatique à la valeur par défaut",
@@ -7222,16 +7084,6 @@
   "fa7abddc6635a0c7": "Aperçu",
   "25432b92f63341de": "Aléatoire",
   "819b8358f449c6c2": "Hauteur des lignes",
-  "1da20f6040c60f86": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "heure",
-        "other": "heures"
-      }
-    ]
-  ],
   "10a85bb6ce4c7947": [
     [
       "count",
@@ -7241,43 +7093,6 @@
         "other": "jours"
       }
     ]
-  ],
-  "4982cc81f15d2b83": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "jour",
-        "other": "jours"
-      }
-    ]
-  ],
-  "14c0cbf099871015": "Dans",
-  "449d7c48b8113f6a": "Aujourd’hui",
-  "e5ff1b8fe8ba62ee": "Choix proposés dans chaque menu de report, du plus proche au plus lointain. Un jour de semaine désigne le prochain après aujourd’hui.",
-  "afdaed9cb0f89a4b": "Réinitialiser les options de report à la valeur par défaut",
-  "66a753ad66627601": "Déjà passé aujourd’hui",
-  "39ec5f23729e7744": "Doublon d’une option ci-dessus",
-  "63bd95277a1e654f": "Même heure qu’une option ci-dessus",
-  "82d83c6a4bb63a77": ["Option de report ", ["number"]],
-  "278d44d3935722d1": ["Supprimer l’option de report ", ["number"]],
-  "2ac620aaa9462e5e": "Les menus ne proposent que Personnalisé…",
-  "ae45aa87831dc0de": ["Menu actuel : ", ["options"]],
-  "ddeef0c04500cfb2": "Quand",
-  "826fef78c75deb51": "à",
-  "f2fa64d0e10aef83": "Heure",
-  "1da5390b7fc0b145": "Diminuer",
-  "a9d12fc831bed0a8": "Quantité",
-  "fb81ab8ccef840ae": "Augmenter",
-  "dfaf91038762f8cb": "Unité",
-  "61c679fe5bf0e3ee": "Ajouter une option",
-  "deba65f5e2f62288": [
-    "Jusqu’à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " options"
   ],
   "70a1cf200c5e035f": "Non authentifié",
   "95e2dbc011342486": ["Diminuer ", ["label"]],
@@ -7621,8 +7436,6 @@
   "e404c53a38537561": "long lines code blocks file previews",
   "4af24674bbec752d": "right side panel browser resize size every all threads",
   "097214df6550b5b2": "trier projets barre latérale manuel créés récents",
-  "f1057208d1899124": "reporter préréglages heures plus tard ce soir demain semaine prochaine rappel",
-  "79cc709a153be9b7": "utilisation quota limite de débit réinitialisation réveil récupérer continuer",
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",
   "c55651d29a848ecd": "sidebar project folders threads multiline details",
   "87826b0c9c56666e": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse zen réponses finales uniquement",
@@ -7770,7 +7583,6 @@
     " alors que cette machine est surchargée. L’arrêter aide les autres."
   ],
   "5b43574dce682f85": "Une erreur s’est produite",
-  "f923e3ed6cf7fd31": "Reporter le fil",
   "9440a93941cd8f94": "Configuration",
   "9d97a7f9e1151ede": "Objectif",
   "a64bf8a49e0b84ca": "En cours",
@@ -7779,7 +7591,6 @@
   "853f8ef3cf7eddc8": "Réponse",
   "4e2cda7e59c8b279": "Limité",
   "f2c2d92538d121a6": "Échec",
-  "615d2fdc0a93bb24": "Réveillé",
   "3289313a9cc92802": "Terminé",
   "915c92ecde05b381": "En attente",
   "5d951bbad16901a1": "Épinglés",
@@ -7793,7 +7604,6 @@
       }
     ]
   ],
-  "2e39e8c8279662d7": "Réveiller le fil maintenant",
   "a8f30f631e2b010e": "En attente de synchronisation avec son environnement",
   "374dac09151d4578": "En attente",
   "f3e8ac2b1320c301": [
@@ -7803,13 +7613,10 @@
       "v": "v"
     }
   ],
-  "4b53176b7af3d87a": "Reporter le fil",
   "8e800a9dfe7f9487": "Clore",
   "dd46b84dfd8849bd": "Rouvrir",
-  "5c3e33c17a1c7cf2": "Réveiller",
   "f8fec76a8dea38d4": "Brouillon non envoyé",
   "b0b811c800c8af57": "Désépingler le fil",
-  "4851fe12e61ec84b": "Ignorer la notification Réveillé",
   "4fca00950ff1db87": "Régénération du titre",
   "467c8192b9726ba6": "Rouvrir le fil",
   "9e8470dfcf1004d6": "Clore le fil",
@@ -7820,16 +7627,6 @@
       {
         "=1": "Clos,",
         "other": [["count"], " clos,"]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Reporté,",
-        "other": [["count"], " reportés,"]
       }
     ]
   ],
@@ -7970,7 +7767,6 @@
   "8b7fe7c0b46f87af": "Impossible de copier le chemin du dossier",
   "10f133661b6c6ca9": "Copier le lien : Panneau droit ou fil",
   "f80e32a081fb3147": "Rouvrir",
-  "7e902de2e09b5afc": "Réveiller",
   "232e5d23fb153493": "Archiver",
   "f9849d33b5718e2e": "Désépingler",
   "3929694003d683ca": "Supprimer…",

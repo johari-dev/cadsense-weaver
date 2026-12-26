@@ -43,16 +43,10 @@ const makeSweep = Effect.gen(function* () {
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
-      snooze: preferences.snoozeLimitedThreads,
     });
     let acted = false;
     for (const thread of candidates) {
-      const command = limitRecoveryCommand(
-        thread,
-        preferences.autoResumeLimitedThreads,
-        nowMs,
-        preferences.snoozeLimitedThreads,
-      );
+      const command = limitRecoveryCommand(thread, preferences.autoResumeLimitedThreads, nowMs);
       if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {

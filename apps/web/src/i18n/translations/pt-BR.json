@@ -751,60 +751,7 @@
   "983f531acc51c3c2": "Por que estou recebendo esta pergunta?",
   "2f74dfe54d8347e3": "O acesso total ignora as aprovações, mas uma regra de pergunta nas configurações do próprio agente corresponde a esta ação, então ele ainda pergunta. Remova ou restrinja essa regra para parar esses pedidos.",
   "cbc3a1f744f559c2": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cadsense Weaver can't turn these off, so check the request and approve it if it's what you expect.",
-  "1c7d050a23500052": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Em ", ["count"], " dia"],
-        "other": ["Em ", ["count"], " dias"]
-      }
-    ]
-  ],
-  "f228c092eb51cc3b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Em ", ["count"], " hora"],
-        "other": ["Em ", ["count"], " horas"]
-      }
-    ]
-  ],
-  "7df4770ed2f899a2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Em ", ["count"], " minuto"],
-        "other": ["Em ", ["count"], " minutos"]
-      }
-    ]
-  ],
-  "6a19ec67db3fa549": "Domingo",
-  "469ccff3173ec636": "Segunda-feira",
-  "f3076e7057c87fa6": "Terça-feira",
-  "b02b6e9e7a51aa97": "Quarta-feira",
-  "0dada1421f88967c": "Quinta-feira",
-  "4c20bbeb65e064d1": "Sexta-feira",
-  "32a5200d4ae4d47d": "Sábado",
-  "8721fa7a02392088": "No próximo domingo",
-  "7baec0e91cb4ca72": "Na próxima segunda",
-  "11effed73c753917": "Na próxima terça",
-  "d0a666fc240c218c": "Na próxima quarta",
-  "385c8e2059f2f19d": "Na próxima quinta",
-  "74e399545dcd6c39": "Na próxima sexta",
-  "32f47785ff4bbcbc": "No próximo sábado",
-  "8cd74f9ea1fb9909": "Hoje de manhã",
-  "07bd953b903252a7": "Hoje à tarde",
-  "b5943dd2cffc2eaa": "Hoje à noite",
-  "e1196451c6b504c9": "Amanhã",
-  "504971142f6036b6": "Na próxima semana",
-  "cba52a6b34d8905d": "Indefinidamente",
-  "2f6c81d757321d23": "agora",
-  "8d962e28492f3fd6": [["minutes"], " min"],
   "410d2dafa1c24692": [["hours"], "h"],
-  "82e06f1c9780e8ed": [["days"], "d"],
   "758efd84eae21704": [
     [
       "kind",
@@ -1960,28 +1907,6 @@
   "32fc3d65c651252d": "Confirmar ação",
   "ba27d9c3929e12cb": "Esta ação exige sua confirmação.",
   "e74139c17fab1fa1": "Confirmar",
-  "e1406cb6c1428090": "Escolha uma data e hora válidas no futuro.",
-  "578d93cf12c118e9": "Informe uma duração positiva.",
-  "a7e9f255bcf28417": "Tipo de agendamento",
-  "24e2372c24823798": "Escolher data para adiar",
-  "720d140facdddcfa": "Diminuir duração",
-  "69477dd7cbc6c8ee": "Aumentar duração",
-  "ab1925265e8f195c": "Minutos",
-  "1f3c5326013a2ef9": "Horas",
-  "fa0ad46087381b40": "Dias",
-  "f6d726d56ccfbc87": "Adiamento personalizado",
-  "0b2f3c24621a97aa": "Escolha quando as threads adiadas voltam para a caixa de entrada.",
-  "698572b38331f588": "Data e hora",
-  "eb146ff3df3d7caf": "Duração",
-  "81af3d2f7e49ea5b": "Data",
-  "4e847f9c1811718f": "Hora",
-  "8d363ef3b1559819": "Adiar por",
-  "3ec2048efef51b7b": "Unidade",
-  "a7476472bdebf44b": "Minutos",
-  "14cd6f85bcc8f391": "Horas",
-  "909d75a87db4ea85": "Dias",
-  "a91dd8bf0432d8e7": "Editar opções de adiamento",
-  "8637f52504a3e1d3": "Adiar",
   "696e95c6606be836": "O replay precisa de um servidor de desenvolvimento com um projeto e o provedor Replay (dev).",
   "76f973099c6a6d74": ["Cenário de replay desconhecido \"", ["model"], "\"."],
   "414d7c745e8f1b98": "Falha no replay",
@@ -2158,8 +2083,6 @@
   "290697130e4e1406": "Reconectando",
   "63017a5a1c6eb4e8": "Offline",
   "6268469827bc3657": "Plano pronto",
-  "1afc6188772d29dd": "Não foi possível adiar a thread",
-  "feb74aaaa671c005": "Esse horário já passou. Escolha outro horário.",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "c09ae2eda0c0bdb5": "Esta conexão não pode alterar uma ou mais das threads selecionadas.",
   "b80b9f86f2172c46": "Todos os projetos",
@@ -2168,26 +2091,12 @@
   "44d341907571bd4f": "Falha ao renomear a thread",
   "19180f7cff28da58": "Falha ao concluir a thread",
   "a2443e01cb5501bc": "Falha ao reabrir a thread",
-  "99b72aeecee88e20": "Falha ao despertar a thread",
   "aaaf9d1c347e7d96": "Falha ao fixar a thread",
   "00659cc1f70ba570": "Falha ao desafixar a thread",
-  "28aac5ae57d05f80": "Falha ao adiar a thread",
   "4155b76a259950e4": ["Concluir (", ["count"], ")"],
-  "09c559484f1464e3": ["Adiar (", ["count"], ")"],
   "bc5ec5a92e253965": "Personalizado…",
   "0dd9c50df357f591": ["Marcar como não lida (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Excluir (", ["count"], ")"],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Falha ao adiar ", ["count"], " thread"],
-        "other": ["Falha ao adiar ", ["count"], " threads"]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Falha ao adiar as threads",
   "67b15904fced4288": [
     [
       "count",
@@ -2233,7 +2142,6 @@
     ]
   ],
   "a23adc330fb9a3a3": "Mostrar menos",
-  "738ac7479292dfc6": "Adiadas",
   "663f4b255cfd45d7": "Concluídas",
   "3fa8f2db539948b2": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
@@ -2284,8 +2192,6 @@
   "2d8ddf92810b7fc5": "Fixar thread",
   "f3d6329e49155a25": "Reabrir thread",
   "62430a10261a50af": "Concluir thread",
-  "b4ed06cfd051c3f4": "Despertar thread",
-  "05c1a270adf3cba8": "Adiar",
   "8b6b79702f5776bd": "Renomear thread",
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
@@ -2354,16 +2260,6 @@
       }
     ]
   ],
-  "7863022caf672849": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread adiada"],
-        "other": [["count"], " threads adiadas"]
-      }
-    ]
-  ],
   "f7fe3cc2801edda5": [
     [
       "count",
@@ -2396,17 +2292,6 @@
   ],
   "0571a101175a0207": [
     "Conclusão desfeita em ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Adiamento desfeito em ",
     [
       "count",
       "plural",
@@ -2490,8 +2375,6 @@
   "26510fdbb3f18bcb": "Esta thread ainda não foi carregada.",
   "bc7f37aa902e403d": "Não é possível arquivar enquanto o provedor está ativo.",
   "00fd39155f15d018": "O servidor deste ambiente ainda não permite concluir threads. Atualize o servidor para usar Concluir.",
-  "2fe165f267edbf80": "O servidor deste ambiente ainda não permite adiar threads. Atualize o servidor para usar Adiar.",
-  "57496b93966ad0f7": "Esta thread está aguardando você. Responda à solicitação pendente antes de adiá-la.",
   "c773f8ffc9995bd7": "O servidor deste ambiente ainda não permite desativar a conclusão automática por thread. Atualize o servidor para usar este recurso.",
   "9ade536105186bfc": "O servidor deste ambiente ainda não permite fixar threads. Atualize o servidor para usar Fixar.",
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
@@ -3959,13 +3842,10 @@
   "80dfbd830cae1af9": "Horário de renovação indisponível; tente novamente manualmente",
   "79a3055f03746fc2": "Limite de uso do ChatGPT atingido",
   "17c5901350cb0438": "Você atingiu o limite do seu workspace para usar o plano do ChatGPT em outros apps.",
-  "c91d9833437dbf90": "O horário de renovação já passou. Tente a thread novamente manualmente.",
   "47e24e1cc965deb3": "Não foi possível alterar a retomada automática",
   "a1e2aa31871695e4": "Cancelar a retomada automática",
   "35caf7a3c7b51ac3": "Retomar agora",
   "a6fa2e924e9b2ab2": "Retomar na renovação",
-  "f10b3c4292c41962": "Despertar agora",
-  "ed41217140d59b44": "Adiar até a renovação",
   "114274f13a0c0d40": "Este contexto não está mais disponível.",
   "d709f5b9ca38b7d9": "Enviando…",
   "2209c5cc5fccb393": ["Vídeo anexado, ", ["label"], ", ", ["size"]],
@@ -4259,14 +4139,10 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Falha ao parar o trabalho em segundo plano.",
   "7675677d0e0f3d4d": "Esta thread não está mais disponível",
-  "28b9ab2fb372233a": ["Adiada, faltam ", ["remaining"]],
-  "5d941e754e3b1b2f": "Adiada",
-  "4a837115df4980bb": "Despertando...",
   "623ede11df14bf5a": ["Concluída ", ["time"]],
   "8a93e58d6891b837": "Concluída",
   "6f1c7414253a4eeb": "Reabrindo...",
   "728c07da35340d07": "Reabrir",
-  "a94e98bb5f6ae323": "Despertada após o adiamento",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Falha ao criar um fork desta resposta.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -6836,16 +6712,6 @@
   "73bdcde8e15c5551": "Seleção indisponível",
   "8b479a8cc85ec5d8": "Pesquisar threads",
   "d8506254b2ca66a2": "Segredo",
-  "637537952d2b1f0a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "minuto",
-        "other": "minutos"
-      }
-    ]
-  ],
   "defe064067aaf23a": "Segredo armazenado, informe um novo valor para substituir",
   "baae238d32303934": "Não definido",
   "7b421fa00833aeca": "Informe um nome.",
@@ -6981,8 +6847,6 @@
   "c1ad7ceaf68ebad5": "Ordem dos projetos",
   "2cbe9321e5d8acd4": "Concluir automaticamente threads inativas",
   "0b9bf3c26e587da8": "Retomar após limites de uso",
-  "f969738f6417c716": "Adiar até os limites serem redefinidos",
-  "d5110e041bd41b25": "Opções de adiamento",
   "ce4c1599719b5fd0": "Quebra de linha",
   "5b0e2687bc15a535": "Linhas de thread da barra lateral",
   "ba67250f7e0465a6": "Open subagents proactively",
@@ -7085,9 +6949,7 @@
   "684552d8719c3a60": "Deixe vazio para usar \"~/\" quando o navegador de Adicionar projeto abrir.",
   "45d2bd7dfbb9f73a": "Redefinir o diretório base para adicionar projetos para o padrão",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
-  "487cb8e319034ca3": "Adiar",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
-  "a2311e0445c5d648": "Adia as threads até os limites de uso delas serem redefinidos. Ative a retomada automática para continuar o agente após a redefinição.",
   "c3f360650bc87130": "Concluir automaticamente",
   "b15891e39aabdcdc": "Threads da barra lateral sem atividade por esse tempo são concluídas automaticamente.",
   "f04a742044ab187f": "Redefinir a conclusão automática para o padrão",
@@ -7197,16 +7059,6 @@
   "fa7abddc6635a0c7": "Pré-visualização",
   "25432b92f63341de": "Aleatório",
   "819b8358f449c6c2": "Altura da linha",
-  "1da20f6040c60f86": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "hora",
-        "other": "horas"
-      }
-    ]
-  ],
   "10a85bb6ce4c7947": [
     [
       "count",
@@ -7216,43 +7068,6 @@
         "other": "dias"
       }
     ]
-  ],
-  "4982cc81f15d2b83": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "dia",
-        "other": "dias"
-      }
-    ]
-  ],
-  "14c0cbf099871015": "Em",
-  "449d7c48b8113f6a": "Hoje",
-  "e5ff1b8fe8ba62ee": "Opções de todos os menus de adiar, da mais próxima para a mais distante. Dias da semana significam o próximo depois de hoje.",
-  "afdaed9cb0f89a4b": "Redefinir as opções de adiamento para o padrão",
-  "66a753ad66627601": "Já passou hoje",
-  "39ec5f23729e7744": "Duplicata de uma opção acima",
-  "63bd95277a1e654f": "Mesmo horário de uma opção acima",
-  "82d83c6a4bb63a77": ["Opção de adiamento ", ["number"]],
-  "278d44d3935722d1": ["Remover opção de adiamento ", ["number"]],
-  "2ac620aaa9462e5e": "Os menus oferecem só Personalizado…",
-  "ae45aa87831dc0de": ["Menu atual: ", ["options"]],
-  "ddeef0c04500cfb2": "Quando",
-  "826fef78c75deb51": "às",
-  "f2fa64d0e10aef83": "Hora",
-  "1da5390b7fc0b145": "Diminuir",
-  "a9d12fc831bed0a8": "Quantidade",
-  "fb81ab8ccef840ae": "Aumentar",
-  "dfaf91038762f8cb": "Unidade",
-  "61c679fe5bf0e3ee": "Adicionar opção",
-  "deba65f5e2f62288": [
-    "Até ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " opções"
   ],
   "70a1cf200c5e035f": "Não autenticado",
   "95e2dbc011342486": ["Diminuir ", ["label"]],
@@ -7602,8 +7417,6 @@
   "e404c53a38537561": "long lines code blocks file previews",
   "4af24674bbec752d": "right side panel browser resize size every all threads",
   "097214df6550b5b2": "ordenar projetos barra lateral manual criação recentes",
-  "f1057208d1899124": "adiar predefinições horários mais tarde hoje à noite amanhã próxima semana lembrar",
-  "79cc709a153be9b7": "uso cota limite de taxa redefinir despertar recuperar continuar",
   "97159b8f9c3349a4": "uso cota limite de taxa redefinir recuperar continuar",
   "c55651d29a848ecd": "sidebar project folders threads multiline details",
   "87826b0c9c56666e": "ocultar chamadas de ferramentas comandos edições pesquisas registro de trabalho atividade chat silencioso zen só respostas finais",
@@ -7751,7 +7564,6 @@
     " enquanto esta máquina está sobrecarregada. Pará-lo ajuda os demais."
   ],
   "5b43574dce682f85": "Ocorreu um erro",
-  "f923e3ed6cf7fd31": "Adiar thread",
   "9440a93941cd8f94": "Configurando",
   "9d97a7f9e1151ede": "Meta",
   "a64bf8a49e0b84ca": "Trabalhando",
@@ -7760,7 +7572,6 @@
   "853f8ef3cf7eddc8": "Resposta",
   "4e2cda7e59c8b279": "Limitada",
   "f2c2d92538d121a6": "Falhou",
-  "615d2fdc0a93bb24": "Despertou",
   "3289313a9cc92802": "Pronta",
   "915c92ecde05b381": "Pendente",
   "5d951bbad16901a1": "Fixadas",
@@ -7774,7 +7585,6 @@
       }
     ]
   ],
-  "2e39e8c8279662d7": "Despertar thread agora",
   "a8f30f631e2b010e": "Aguardando sincronização com o ambiente",
   "374dac09151d4578": "Pendente",
   "f3e8ac2b1320c301": [
@@ -7784,13 +7594,10 @@
       "v": "v"
     }
   ],
-  "4b53176b7af3d87a": "Adiar thread",
   "8e800a9dfe7f9487": "Concluir",
   "dd46b84dfd8849bd": "Reabrir",
-  "5c3e33c17a1c7cf2": "Despertar",
   "f8fec76a8dea38d4": "Rascunho não enviado",
   "b0b811c800c8af57": "Desafixar thread",
-  "4851fe12e61ec84b": "Dispensar notificação de despertar",
   "4fca00950ff1db87": "Regenerando título",
   "467c8192b9726ba6": "Reabrir thread",
   "9e8470dfcf1004d6": "Concluir thread",
@@ -7801,16 +7608,6 @@
       {
         "=1": "Concluída,",
         "other": [["count"], " concluídas,"]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Adiada,",
-        "other": [["count"], " adiadas,"]
       }
     ]
   ],
@@ -7951,7 +7748,6 @@
   "8b7fe7c0b46f87af": "Falha ao copiar o caminho da pasta",
   "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
   "f80e32a081fb3147": "Reabrir",
-  "7e902de2e09b5afc": "Despertar",
   "232e5d23fb153493": "Arquivar",
   "f9849d33b5718e2e": "Desafixar",
   "3929694003d683ca": "Excluir…",

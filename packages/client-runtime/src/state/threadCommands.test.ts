@@ -48,7 +48,6 @@ import type * as ThreadHistoryController from "./threadHistoryController.ts";
 const ENVIRONMENT_ID = EnvironmentId.make("remote");
 const THREAD_ID = ThreadId.make("thread");
 const NOW = DateTime.makeUnsafe("2026-09-12T10:00:00.000Z");
-const FUTURE = DateTime.makeUnsafe("2099-01-01T00:00:00.000Z");
 const SNAPSHOT: OrchestrationV2ShellSnapshot = {
   snapshotSequence: 1,
   schemaVersion: 2,
@@ -366,10 +365,8 @@ describe("interrupt turn", () => {
 
 describe("remote thread lifecycle commands", () => {
   const actions = [
-    ["settle", {}, { settledOverride: "settled", pinnedAt: null, snoozedUntil: null }],
+    ["settle", {}, { settledOverride: "settled", pinnedAt: null }],
     ["unsettle", { reason: "user" }, { settledOverride: "active", settledAt: null }],
-    ["snooze", { snoozedUntil: "2099-01-01T00:00:00.000Z" }, { snoozedUntil: FUTURE }],
-    ["unsnooze", { reason: "user" }, { snoozedUntil: null, snoozedAt: null }],
     ["pin", { orderKey: "a" }, { pinnedAt: expect.any(Object), pinOrderKey: "a" }],
     ["unpin", {}, { pinnedAt: null, pinOrderKey: null }],
     ["setAutoSettle", { enabled: false }, { autoSettleDisabledAt: expect.any(Object) }],
@@ -389,9 +386,6 @@ describe("remote thread lifecycle commands", () => {
               ...(action === "unsettle" || action === "pin"
                 ? { settledOverride: "settled" as const, settledAt: NOW }
                 : {}),
-              ...(action === "unsnooze" || action === "settle" || action === "pin"
-                ? { snoozedUntil: FUTURE, snoozedAt: NOW }
-                : {}),
               ...(action === "unpin" || action === "settle"
                 ? { pinnedAt: NOW, pinOrderKey: "a" }
                 : {}),
@@ -409,7 +403,6 @@ describe("remote thread lifecycle commands", () => {
                 reason: "user",
                 enabled: false,
                 orderKey: "a",
-                snoozedUntil: "2099-01-01T00:00:00.000Z",
                 ...input,
               },
             }),
@@ -518,14 +511,10 @@ const waitFor = <A>(
     return Effect.sync(unsubscribe);
   });
 
-// regression: #24532 settle and snooze while the thread's machine is offline
-describe("settle and snooze while the environment is offline", () => {
+// regression: #24532 settle while the thread's machine is offline
+describe("settle while the environment is offline", () => {
   type Harness = Effect.Success<ReturnType<typeof makeHarness>>;
   const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
-  const snooze = {
-    environmentId: ENVIRONMENT_ID,
-    input: { threadId: THREAD_ID, snoozedUntil: "2099-01-01T00:00:00.000Z" },
-  };
   const undo = {
     environmentId: ENVIRONMENT_ID,
     input: { threadId: THREAD_ID, reason: "user" as const },
@@ -548,18 +537,14 @@ describe("settle and snooze while the environment is offline", () => {
     yield* Fiber.join(pin);
   });
 
-  it.effect.each([
-    ["settle", { settledOverride: "settled" }],
-    ["snooze", { snoozedUntil: FUTURE }],
-  ] as const)("shows a %s at once and sends it once the shell is live", ([action, shown]) =>
+  it.effect("shows a settle at once and sends it once the shell is live", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
-      const run =
-        action === "settle"
-          ? h.commands.settle.run(h.registry, target)
-          : h.commands.snooze.run(h.registry, snooze);
+      const run = h.commands.settle.run(h.registry, target);
       expect(Exit.isSuccess(yield* Effect.exit(run))).toBe(true);
-      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject(shown);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
+        settledOverride: "settled",
+      });
       expect([...h.registry.get(h.pendingSyncAtom)]).toEqual([THREAD_ID]);
       const entries = yield* queued(h);
       expect(entries).toHaveLength(1);
@@ -567,7 +552,7 @@ describe("settle and snooze while the environment is offline", () => {
       yield* h.reconnect();
       const request = yield* Queue.take(h.requests);
       expect(request.command).toMatchObject({
-        type: `thread.${action}`,
+        type: "thread.settle",
         threadId: THREAD_ID,
         commandId: entries[0]!.commandId,
       });
@@ -608,7 +593,7 @@ describe("settle and snooze while the environment is offline", () => {
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
       yield* Effect.exit(h.commands.settle.run(h.registry, target));
-      // The undo plan stops here: the server never cleared the placement or snooze.
+      // The undo plan stops here: the server never cleared the placement.
       expect(yield* h.commands.unsettle.run(h.registry, undo)).toMatchObject({
         cancelledOnDevice: true,
       });

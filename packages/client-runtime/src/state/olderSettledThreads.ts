@@ -144,7 +144,7 @@ export function settledShelfFrontier(
 
 /**
  * Whether the Settled shelf may list a row: at or above the shelf's frontier. So a row that turns
- * older mid-session (a backdated auto-settle, a snooze that ends, an unarchive) waits for the
+ * older mid-session (a backdated auto-settle, an unarchive) waits for the
  * range that holds it.
  */
 export function isListedSettledThread(
