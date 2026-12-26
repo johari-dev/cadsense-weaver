@@ -5,7 +5,7 @@ import type { BuiltinImpl } from "../runtime/Interpreter.ts";
 import { FsMap, untag } from "../runtime/Value.ts";
 import { array, map } from "./args.ts";
 import { dot, faceParameters, minus, plus, scaled, unit } from "./edges.ts";
-import { kernel, resolve, transient, vector } from "./geometryArgs.ts";
+import { kernel, needPositions, resolve, transient, vector } from "./geometryArgs.ts";
 import { length, lengthVector, stdEnum, unitVector } from "./std.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
@@ -94,6 +94,7 @@ export const PROBE_BUILTINS = {
     return ordered.map(({ face, point, along }) => {
       // Projected onto the face's surface: a hit on an edge or corner has no face support for
       // BRepExtrema's face parameters, which throws there.
+      needPositions(call, model, face);
       const on = faceParameters(oc, face.shape, point);
       if (!on || on.off > 1e-6)
         return call.unsupported("evRaycast couldn't place a hit on its face locally.");

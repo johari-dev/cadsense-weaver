@@ -205,7 +205,7 @@ function addWires(
   error: string,
 ) {
   const chains = chainsOf(oc, edges) ?? edges.map((edge) => [{ edge, backward: false }]);
-  model.geometry = addBodies(
+  const { state, ids } = addBodies(
     oc,
     model.geometry,
     chains.map((chain) => ({
@@ -213,7 +213,10 @@ function addWires(
       bodyType: "WIRE" as const,
       createdBy: idOf(id),
     })),
-  ).state;
+  );
+  model.geometry = state;
+  // The kernel found these, so it had a say in how they run.
+  model.noteMadeOf(ids);
 }
 
 /** The faces a query names, with every face of the bodies it names. */
@@ -716,13 +719,15 @@ export const CURVE_BUILTINS = {
     if (corners.length === 1)
       pieces = [...pieces.slice(corners[0]), ...pieces.slice(0, corners[0])];
     const curve = pieces.length === 1 ? pieces[0]! : occtCurve(call, oc, joined(call, pieces));
-    model.geometry = addBodies(oc, model.geometry, [
+    const { state, ids } = addBodies(oc, model.geometry, [
       {
         shape: requireValid(call, oc, wireOf(oc, curve), "SPLINE_THROUGH_EDGES_CANNOT_FIT_SPLINE"),
         bodyType: "WIRE",
         createdBy: idOf(id),
       },
-    ]).state;
+    ]);
+    model.geometry = state;
+    model.noteMadeOf(ids, edges);
     return undefined;
   },
   /**
@@ -745,7 +750,8 @@ export const CURVE_BUILTINS = {
         "opEditCurve on a wire of several edges is not supported locally yet.",
       );
     const replacement = new oc.BRepBuilderAPI_MakeWire(
-      new oc.BRepBuilderAPI_MakeEdge(edgeSpline(oc, edge.shape)).Edge(),
+      // Which of the old ends each new one is goes by its way.
+      new oc.BRepBuilderAPI_MakeEdge(edgeSpline(oc, model.oriented(edge))).Edge(),
     ).Wire();
     const [newEdge] = subShapes(oc, replacement, "EDGE");
     const newEnds = endsOf(oc, newEdge!);
@@ -773,6 +779,7 @@ export const CURVE_BUILTINS = {
       history,
       createdBy: idOf(id),
     }).state;
+    model.noteMadeOf([wire.id], [edge]);
     return undefined;
   },
 } satisfies Partial<Record<StdBuiltinName, BuiltinImpl>>;

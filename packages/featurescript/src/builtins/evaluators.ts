@@ -1,4 +1,4 @@
-import { axisSense } from "./axisSense.ts";
+import { roundAxis } from "./axisSense.ts";
 import { ownerPlane } from "./sketch.ts";
 import { edgeCurveDefinition } from "./bspline.ts";
 import { faceSurfaceDefinition } from "./surfaces.ts";
@@ -43,7 +43,15 @@ import {
   scaled,
   unit,
 } from "./edges.ts";
-import { kernel, magnitude, normalized, resolve, resolveFirst, vector } from "./geometryArgs.ts";
+import {
+  kernel,
+  magnitude,
+  needPositions,
+  normalized,
+  resolve,
+  resolveFirst,
+  vector,
+} from "./geometryArgs.ts";
 import {
   length,
   lengthVector,
@@ -98,6 +106,13 @@ function edgeTangent(oc: Oc, edge: Shape, t: number): { point: Vec3; direction: 
   return walk.at(walk.parameter(t, false));
 }
 
+/** Whether a std file's own code called the evaluator now running. */
+const isAskedBy = (call: BuiltinCall, file: string) =>
+  call.interpreter
+    .frames(call.module.path, call.span)
+    .find((frame) => !frame.file.endsWith("/evaluate.fs"))
+    ?.file.endsWith(`/${file}`) === true;
+
 /**
  * How std's edge evaluators walk `edge`: in its default orientation (the one `evEdgeTangentLine`
  * uses), or, given `face`, the way that keeps the face on the left looking down its outward normal.
@@ -108,7 +123,11 @@ function edgeWalk(
   edge: Entity,
   face: Entity | null,
 ): EdgeWalk {
-  if (!face) return new EdgeWalk(input.oc, edge.shape, reversed(edge.shape), call.unsupported);
+  if (!face) {
+    // A fillet's or chamfer's handle on the screen only wants the middle, which either way has.
+    const shape = isAskedBy(call, "edgeBlendCommon.fs") ? edge.shape : input.model.oriented(edge);
+    return new EdgeWalk(input.oc, shape, reversed(shape), call.unsupported);
+  }
   const inFace = reversedInFace(input.oc, face.shape, edge.shape);
   if (inFace === null) return call.fail("The face isn't adjacent to the edge.");
   return new EdgeWalk(input.oc, edge.shape, inFace, call.unsupported);
@@ -118,13 +137,18 @@ const arcLength = (definition: FsMap) =>
   untag(definition.getField("arcLengthParameterization")) !== false;
 
 /** The axis of a line or circle edge, a cylindrical face, or a mate connector (its Z axis). */
-function axisOf(call: BuiltinCall, oc: Oc, entity: Entity): { origin: Vec3; direction: Vec3 } {
-  if (entity.frame) return { origin: [...entity.frame.origin], direction: [...entity.frame.zAxis] };
+function axisOf(
+  call: BuiltinCall,
+  { model, oc }: Definition,
+  entity: Entity,
+): { origin: Vec3; direction: Vec3 } {
+  const frame = model.frameOf(entity);
+  if (frame) return { origin: [...frame.origin], direction: [...frame.zAxis] };
   if (entity.type === "EDGE") {
     const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
     const kind = curveKind(curve);
     if (kind === "Line") {
-      const { point, direction } = edgeTangent(oc, entity.shape, 0);
+      const { point, direction } = edgeTangent(oc, model.oriented(entity), 0);
       return { origin: point, direction };
     }
     if (kind === "Circle") {
@@ -149,28 +173,6 @@ function axisOf(call: BuiltinCall, oc: Oc, entity: Entity): { origin: Vec3; dire
   );
 }
 
-/**
- * A part's, surface's or sketch region's cylinder, cone or circle, whose axis Onshape's kernel gives a
- * way (see `axisSense`). Only a curve by itself is known to run the way it was drawn.
- */
-function isRoundOnFace(oc: Oc, entity: Entity): boolean {
-  if (entity.bodyType === "WIRE" || entity.frame) return false;
-  if (entity.type === "EDGE")
-    return curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape))) === "Circle";
-  return entity.type === "FACE";
-}
-
-/**
- * Stops at an edge whose way isn't known. The edge of a part, a surface or a sketch's region
- * runs the way its kernel has it, and OpenCascade's isn't Onshape's.
- */
-function stopAtUnknownWay(call: BuiltinCall, { model }: Definition, edge: Entity) {
-  if (model.exact && edge.bodyType !== "WIRE")
-    call.unsupported(
-      "Which way Onshape takes this edge isn't known locally; what turns about it or runs along it could go the wrong way.",
-    );
-}
-
 const isStraight = (oc: Oc, entity: Entity) =>
   entity.type === "EDGE" &&
   curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape))) === "Line";
@@ -192,6 +194,7 @@ type DistanceItem = {
   readonly kind: "POINT" | "LINE" | "PLANE" | EntityType;
   readonly index: number;
   readonly shape?: Shape;
+  readonly entity?: Entity | undefined;
   readonly cut?: (corners: readonly Vec3[]) => Shape;
   readonly flat?: Flat;
   readonly reference?: Vec3;
@@ -273,6 +276,7 @@ function distanceSide(call: BuiltinCall, input: Definition, field: string): Dist
   if (!Array.isArray(v))
     return resolve(call, input.model, oc, value).map((entity, index) => ({
       shape: entity.shape,
+      entity,
       kind: entity.type,
       index,
     }));
@@ -323,6 +327,7 @@ function extendSide(
           return {
             kind: item.kind,
             index: item.index,
+            entity: item.entity,
             flat: { type: "line", origin, direction },
             reference: xyz(curve.Value((first + last) / 2)),
             cut: lineCut(oc, origin, direction),
@@ -551,10 +556,16 @@ function closestPair(
 function distanceParameter(
   call: BuiltinCall,
   input: Definition,
-  { shape, kind, flat, extends: extension }: DistanceItem,
+  { kind, flat, entity, ...item }: DistanceItem,
   point: Vec3,
 ): FsValue {
-  const { oc } = input;
+  const { oc, model } = input;
+  if (entity?.type === "FACE") needPositions(call, model, entity);
+  // Along an edge it counts from where the edge starts.
+  const isTurned = entity?.type === "EDGE" && model.oriented(entity) !== entity.shape;
+  const [shape, extension] = [item.shape, item.extends].map((one) =>
+    isTurned ? one?.Reversed() : one,
+  );
   if (extension) return extendedParameter(call, input, kind, extension, point);
   if (flat?.type === "line" && kind === "LINE")
     return length(call, dot(minus(point, flat.origin), flat.direction));
@@ -772,28 +783,18 @@ export const EVALUATOR_BUILTINS = {
           plane.normal,
         );
     }
-    const { origin, direction } = axisOf(call, input.oc, entity);
-    if (isStraight(input.oc, entity)) stopAtUnknownWay(call, input, entity);
+    const { origin, direction } = axisOf(call, input, entity);
     // A line's axis starts in its middle, as a recorded plane turned about one shows.
     if (!entity.frame && isStraight(input.oc, entity))
       return stdLine(call, edgeTangent(input.oc, entity.shape, 0.5).point, direction);
-    if (!isRoundOnFace(input.oc, entity) && !entity.sketch?.clockwise)
-      return stdLine(call, origin, direction);
-    const sense = axisSense(call, input.oc, input.model, entity);
-    // The rules say which of the axis's two ways; off the axis they don't apply after all.
-    const agrees = sense && Math.abs(Math.abs(dot(sense, direction)) - 1) < 1e-9;
-    if (!agrees && input.model.exact)
-      return call.unsupported(
-        "Which way Onshape takes the axis of this round face or edge isn't known locally; a pattern about it could turn the wrong way.",
-      );
-    return stdLine(call, origin, agrees ? sense : direction);
+    return stdLine(call, origin, roundAxis(call, input.oc, input.model, entity, direction));
   },
   evLine: ([ctx, args], call) => {
     const input = open(call, ctx, args);
     const edge = first(call, input, "edge", "EDGE");
     if (curveKind(new input.oc.BRepAdaptor_Curve(input.oc.TopoDS.Edge(edge.shape))) !== "Line")
       return call.fail("CANNOT_RESOLVE_LINE: the edge isn't straight.");
-    const { origin, direction } = axisOf(call, input.oc, edge);
+    const { origin, direction } = axisOf(call, input, edge);
     return stdLine(call, origin, direction);
   },
   /**
@@ -931,10 +932,6 @@ export const EVALUATOR_BUILTINS = {
     const edge = first(call, input, "edge", "EDGE");
     const face =
       input.definition.getField("face") === undefined ? null : first(call, input, "face", "FACE");
-    // Most of std uses the points, or either way alike. These make a plane or a move of the way.
-    const callers = call.interpreter.frames(call.module.path, call.span);
-    if (!face && callers.some(({ file }) => /\/(cplane|transformCopy)\.fs$/.test(file)))
-      stopAtUnknownWay(call, input, edge);
     const walk = edgeWalk(call, input, edge, face);
     const byLength = arcLength(input.definition);
     return array(call, input.definition.getField("parameters"), "parameters").map((t) => {
@@ -975,6 +972,7 @@ export const EVALUATOR_BUILTINS = {
     const input = open(call, ctx, args);
     const face = first(call, input, "face", "FACE");
     const { oc } = input;
+    needPositions(call, input.model, face);
     const bounds = oc.BRepTools.UVBounds(oc.TopoDS.Face(face.shape));
     const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);
     const region =
@@ -1037,8 +1035,17 @@ export const EVALUATOR_BUILTINS = {
     }
     if (kind === "Cylinder") {
       const cylinder = surface.Cylinder();
+      const position = cylinder.Position();
+      // Hole only notes it for a drawing's threads, and `setAttribute` keeps that from being read.
+      const direction = xyz(position.Direction());
+      const axis = isAskedBy(call, "hole.fs")
+        ? direction
+        : roundAxis(call, input.oc, input.model, face, direction);
       return stdTagged(call, "surfaceGeometry.fs", "Cylinder", [
-        ["coordSystem", frame(cylinder.Position())],
+        [
+          "coordSystem",
+          stdCoordSystem(call, xyz(position.Location()), xyz(position.XDirection()), axis),
+        ],
         ["radius", length(call, cylinder.Radius())],
       ]);
     }
@@ -1075,7 +1082,7 @@ export const EVALUATOR_BUILTINS = {
     const curve = new input.oc.BRepAdaptor_Curve(input.oc.TopoDS.Edge(edge.shape));
     const kind = curveKind(curve);
     if (kind === "Line") {
-      const { origin, direction } = axisOf(call, input.oc, edge);
+      const { origin, direction } = axisOf(call, input, edge);
       return stdLine(call, origin, direction);
     }
     if (kind === "Circle") {
@@ -1088,14 +1095,14 @@ export const EVALUATOR_BUILTINS = {
             call,
             xyz(position.Location()),
             xyz(position.XDirection()),
-            xyz(position.Direction()),
+            roundAxis(call, input.oc, input.model, edge, xyz(position.Direction())),
           ),
         ],
         ["radius", length(call, circle.Radius())],
       ]);
     }
     if (kind === "BSplineCurve" || kind === "BezierCurve")
-      return edgeCurveDefinition(call, input.oc, edge.shape);
+      return edgeCurveDefinition(call, input.oc, input.model.oriented(edge));
     return call.unsupported(`evCurveDefinition for ${kind} curves is not supported locally yet.`);
   },
 } satisfies Partial<Record<StdBuiltinName, BuiltinImpl>>;
