@@ -644,8 +644,8 @@ function loopsOf(oc: Oc, regions: readonly Shape[], loops: readonly Shape[]): Sh
  * - one POINT body per point, and per circle, arc or ellipse center (`"<id>.center"`);
  * - one SHEET body of regions, whose faces, edges and vertices are sketch entities without an id.
  * Wire and point bodies are created by the sketch's `"wireOp"` operation, regions by the sketch.
- * A construction entity is construction throughout and bounds no region; a zero-length line
- * makes nothing. `entities` are the solved positions of the sketch's entities.
+ * A construction entity bounds no region and is construction, but for the ends of its curve; a center
+ * always is. A zero-length line makes nothing. `entities` are the solved positions of the sketch's entities.
  */
 export function addSketch(
   oc: Oc,
