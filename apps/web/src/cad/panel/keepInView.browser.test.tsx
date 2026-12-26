@@ -93,7 +93,12 @@ it("V4 does not take the part out of the hand that turns it", async () => {
   await using _panel = await render(<Panel viewer={viewer} />);
   draws(100);
   const frame = window.frameElement?.getBoundingClientRect();
-  const at = { x: (frame?.x ?? 0) + 50, y: (frame?.y ?? 0) + 50, button: "left", clickCount: 1 };
+  const at = {
+    x: (frame?.x ?? 0) + 50,
+    y: (frame?.y ?? 0) + 50,
+    button: "left",
+    clickCount: 1,
+  } as const;
   await cdp().send("Input.dispatchMouseEvent", { type: "mousePressed", ...at });
   await expect.poll(() => viewer.canvas.matches(":active")).toBe(true);
   draws(210);
