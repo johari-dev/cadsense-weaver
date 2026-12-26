@@ -30,6 +30,15 @@ export const CadMilestone = Schema.Struct({
    * feature list: going back would undo what changed in Onshape. It can still be read and compared.
    * A draft made from nothing can always go back to another one made from nothing.
    */
+  /** A local alternative, kept with its siblings until the next offer. */
+  option: Schema.optionalKey(
+    Schema.Struct({
+      letter: Schema.Literals(["A", "B", "C", "D"]),
+      tradeoff: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+      volumeMm3: Schema.Finite.check(Schema.isGreaterThan(0)),
+      isCurrent: Schema.Boolean,
+    }),
+  ),
   canRestore: Schema.Boolean,
 });
 export type CadMilestone = typeof CadMilestone.Type;

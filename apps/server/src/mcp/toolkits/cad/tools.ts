@@ -46,7 +46,7 @@ const Revision = NonNegativeInt.annotate({
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
-    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. For CAD-only inspections do not read or write project files. For design work, when file access is allowed, preserve requirements across context changes. Keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before planning or changing the design.",
+    "Read this thread's draft copy of an Onshape Part Studio. For alternative ways to change a locally started part, offer cad_options before editing. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. For CAD-only inspections do not read or write project files. For design work, when file access is allowed, preserve requirements across context changes. Keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before planning or changing the design.",
   parameters: Schema.Struct({
     featureId: Schema.optional(Schema.String),
     search: Schema.optional(
@@ -86,7 +86,7 @@ const CadStartTool = Tool.make("cad_start", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
-const CadEdit = Schema.Union([
+const FeatureEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("add"),
     feature: Schema.Record(Schema.String, Schema.Json).annotate({
@@ -106,6 +106,10 @@ const CadEdit = Schema.Union([
     }),
   }),
   Schema.Struct({ action: Schema.Literal("delete"), featureId: Schema.String }),
+]);
+
+const CadEdit = Schema.Union([
+  ...FeatureEdit.members,
   Schema.Struct({
     action: Schema.Literal("set_variable"),
     table: Schema.String.annotate({
@@ -136,6 +140,40 @@ const CadEdit = Schema.Union([
 ]);
 
 export type CadEdit = typeof CadEdit.Type;
+
+const OptionsInput = Schema.Struct({
+  revision: Revision,
+  options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: TrimmedNonEmptyString.check(Schema.isMaxLength(40)),
+        tradeoff: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+        edits: Schema.Array(FeatureEdit).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(4)),
+  ),
+  refine: Schema.optional(TrimmedNonEmptyString),
+  choose: Schema.optional(TrimmedNonEmptyString),
+});
+export type OptionsInput = typeof OptionsInput.Type;
+
+const CadOptionsTool = Tool.make("cad_options", {
+  ...shared,
+  description:
+    "For alternative designs of ONE solid part started here, before it has an Onshape destination. When asked for options, use this instead of cad_edit. Tell the user how many extra local builds and that they cost time and usage. For a precise change use cad_edit. Offer 2–4 distinct options, each with a short name, one gain and cost, and cad_edit feature edits from the SAME current draft. A new offer replaces the previous set. Only complete builds appear in the CAD panel. Give the letters and measured volumes and wait. Revision alone lists choices. To mix or revise before picking, set refine to an option id and supply one new option with edits relative to it (up to four total). Only after the user explicitly picks in a LATER message, pass choose with the returned id alone and the current revision. Never assume which is on screen. For none, leave the draft alone. Only the user can send to Onshape.",
+  parameters: OptionsInput,
+  success: Schema.Struct({
+    revision: NonNegativeInt,
+    choices: Lines,
+    problems: Lines,
+    status: Schema.String,
+  }),
+})
+  .annotate(Tool.Title, "Compare CAD options")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false);
 
 const CadEditTool = Tool.make("cad_edit", {
   ...shared,
@@ -204,5 +242,6 @@ export const CadToolkit = Toolkit.make(
   CadReadTool,
   CadEditTool,
   CadCheckTool,
+  CadOptionsTool,
   CadMilestoneTool,
 );

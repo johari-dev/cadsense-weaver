@@ -61,6 +61,14 @@ export class CadLocalRebuilds extends Context.Service<
     readonly watch: (input: CadThreadInput) => Stream.Stream<CadLocalRebuild>;
     /** The result for the draft as it is now, or a newer one if it is edited meanwhile. */
     readonly rebuild: (input: CadThreadInput) => Effect.Effect<CadLocalResult, CadLocalError>;
+    /** Try a single-part design without replacing the live or displayed model. */
+    readonly measureOption: (
+      threadId: ThreadId,
+      features: CadDraft["workingFeatures"],
+    ) => Effect.Effect<
+      { readonly problem: string } | { readonly volumeMm3: number; readonly shape: string },
+      CadLocalError
+    >;
     /** Of the draft that going back to it would give. Ending the call ends the rebuild. */
     readonly rebuildMilestone: (
       input: CadReadMilestoneInput,
@@ -672,6 +680,43 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     );
 
+  const measureOption: CadLocalRebuilds["Service"]["measureOption"] = (threadId, features) =>
+    Effect.gen(function* () {
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const modelPath = path.join(dir, "option.cadm");
+      const built = yield* builder.build({
+        draft: threadId,
+        features,
+        modelPath,
+        measureSolid: true,
+        variables: [],
+        looks: [],
+        sketchText: null,
+        mayFail: [],
+        onshape: null,
+      });
+      if (built.type === "ended") return { problem: ENDED[built.reason] };
+      if (built.stop) return { problem: built.stop.message };
+      const failed = built.features.find(
+        (one) => one.status === "ERROR" || one.status === "NOT_BUILT",
+      );
+      if (failed) return { problem: failed.message ?? "A feature failed to build." };
+      if (!built.modelId || built.volumeMm3 === undefined)
+        return { problem: "Expected one solid part." };
+      // Ignore names, colors and feature ids in the header. Renaming is not a new shape.
+      const bytes = yield* fs.readFile(modelPath);
+      const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
+      const shape = NodeCrypto.createHash("sha256")
+        .update(bytes.subarray(8 + length))
+        .digest("hex");
+      return { volumeMm3: built.volumeMm3, shape };
+    }).pipe(
+      Effect.scoped,
+      Effect.catchTag("PlatformError", () =>
+        Effect.fail(new CadRequestError({ reason: "storage-failed" })),
+      ),
+    );
+
   const notCompared = (
     reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],
   ): CadShapeCheck => ({ _tag: "not-compared", reason });
@@ -734,7 +779,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     Effect.orDie,
   );
 
-  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, compareSent });
+  return CadLocalRebuilds.of({ watch, rebuild, rebuildMilestone, measureOption, compareSent });
 });
 
 export const layerWith = (options: LocalBuilder.LocalBuilderOptions) =>

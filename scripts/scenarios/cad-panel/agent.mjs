@@ -149,7 +149,34 @@ const runTurn = async (threadId, turnId, prompt) => {
       ? /^on (?:a )?(?:face|cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
       : null;
     const long = /write for (\d+) seconds/i.exec(prompt);
-    if (size) {
+    if (/offer three widths/i.test(prompt)) {
+      const { revision } = await use("cad_read", {});
+      const options = [90, 100, 110, -1].map((width) => ({
+        name: width < 0 ? "Broken" : `${width} mm`,
+        tradeoff: "More mounting room, more material.",
+        edits: [
+          {
+            action: "update",
+            featureId: "own--width",
+            changes: {
+              parameters: [
+                { parameterId: "lengthValue", expression: width < 0 ? "#missing" : `${width} mm` },
+              ],
+            },
+          },
+        ],
+      }));
+      const result = await use("cad_options", { revision, options });
+      if (result.choices.length !== 3 || !result.problems[0]?.includes("Broken"))
+        throw new Error(JSON.stringify(result));
+      await say("Three widths are ready. Broken was refused.");
+    } else if (/use the widest option/i.test(prompt)) {
+      const { revision } = await use("cad_read", {});
+      const { choices } = await use("cad_options", { revision });
+      const choose = /option-[a-f0-9-]+/.exec(choices[2])[0];
+      const result = await use("cad_options", { revision, choose });
+      await say(result.status);
+    } else if (size) {
       const [, name, value] = size;
       const { revision, features, variables = [] } = await use("cad_read", { search: `#${name}` });
       const featureId = /F\w+_\d|own-[\w-]+/.exec(features.join("\n"))?.[0];

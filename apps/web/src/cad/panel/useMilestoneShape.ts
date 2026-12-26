@@ -19,6 +19,7 @@ export interface MilestoneChoice {
   readonly id: symbol;
   readonly milestoneId: CadMilestoneId;
   /** Asked again by itself, because someone else had the server build another one meanwhile. */
+  readonly revision: number;
   readonly isRepeat: boolean;
 }
 

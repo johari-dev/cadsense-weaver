@@ -315,6 +315,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       repair: path.join(root, "repaired-working.json"),
       displaced: path.join(root, "displaced-working.json"),
       versions: path.join(root, "versions"),
+      options: path.join(root, "options.json"),
       milestones: path.join(root, "milestones"),
       requests: path.join(root, "requests"),
       baseFeatures: path.join(files, "base", "features.json"),
@@ -789,6 +790,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     noteLanding,
     workingDirectory: (threadId: ThreadId) => pathsOf(threadId).working,
     /** Beside the copy, not in it, so that replacing a copy leaves the milestones alone. */
+    optionsFile: (threadId: ThreadId) => pathsOf(threadId).options,
     milestonesDirectory: (threadId: ThreadId) => pathsOf(threadId).milestones,
     requestsDirectory: (threadId: ThreadId) => pathsOf(threadId).requests,
   };
