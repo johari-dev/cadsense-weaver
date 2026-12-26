@@ -894,6 +894,14 @@ const startWorld = Effect.fn("startWorld")(function* (
       draft = { ...draft, manifest: draft.manifest && { ...draft.manifest, apiVersion: "v16" } };
       yield* start;
     }),
+    /** What an older version saved of the batch was not the same. */
+    rewriteSaved: (change: (text: string) => string) =>
+      Effect.gen(function* () {
+        yield* stop;
+        onshape.events.push("Weaver: starts with what an older version saved");
+        NodeFS.writeFileSync(file, change(NodeFS.readFileSync(file, "utf8")));
+        yield* start;
+      }),
     /** The user pastes the link of one of the two Part Studios. */
     setTarget: (url: keyof typeof places, revision = draft.revision) =>
       Effect.suspend(() => {
@@ -7635,6 +7643,29 @@ tableScenario("V10 V2 a draft with nothing but a value is sent, merged and repla
       [[{ ...sizes[0], expression: "50 mm" }, ...sizes.slice(1)]],
     );
   }),
+);
+
+tableScenario(
+  "V16 a row that an older version saved without its expression is never sent",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.changeVariable();
+      onshape.interfere({ on: isTableWrite, lose: "request" });
+      yield* world.apply;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      const before = onshape.calls.length;
+      yield* world.rewriteSaved((text) => {
+        const blank = text.replaceAll('"expression":"20 mm"', '"expression":" "');
+        assert.notStrictEqual(blank, text);
+        return blank;
+      });
+      yield* world.apply;
+      yield* world.settled;
+      const sent = onshape.calls.slice(before).filter(isTableWrite);
+      assert.lengthOf(sent, 1);
+      assert.notInclude(JSON.stringify(sent), '"expression":" "');
+    }),
 );
 
 tableScenario(

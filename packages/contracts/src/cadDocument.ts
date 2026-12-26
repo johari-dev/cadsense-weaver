@@ -58,10 +58,24 @@ export const OnshapeVariable = onshapeJson({
 export type OnshapeVariable = typeof OnshapeVariable.Type;
 
 /**
+ * A variable as a Part Studio lists it. Onshape gives only the value of one that its Variable Studio has
+ * from another one inside. Such a row can be read, and never written.
+ */
+export const OnshapeListedVariable = onshapeJson({
+  name: Schema.String,
+  type: Schema.String,
+  expression: Schema.NullOr(Schema.String),
+  value: Schema.NullOr(Schema.String),
+});
+export type OnshapeListedVariable = typeof OnshapeListedVariable.Type;
+
+/**
  * A Part Studio has one table of its own and one for each Variable Studio it references. Tables are
  * for reading: to change a variable, edit the feature that defines it.
  */
-export const OnshapeVariableTable = onshapeJson({ variables: Schema.Array(OnshapeVariable) });
+export const OnshapeVariableTable = onshapeJson({
+  variables: Schema.Array(OnshapeListedVariable),
+});
 export type OnshapeVariableTable = typeof OnshapeVariableTable.Type;
 
 /**

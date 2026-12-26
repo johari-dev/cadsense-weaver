@@ -81,7 +81,14 @@ import { mayUse, readUses, usersOf } from "../variableUsers.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { isAsAnswered } from "./sameFeatureJson.ts";
-import { findValueConflicts, holdsValues, rowsToSend, sameRows, withValues } from "./tables.ts";
+import {
+  findValueConflicts,
+  hasAllExpressions,
+  holdsValues,
+  rowsToSend,
+  sameRows,
+  withValues,
+} from "./tables.ts";
 import {
   changesBetween,
   countParts,
@@ -2230,7 +2237,10 @@ const make = Effect.gen(function* () {
     branchId: OnshapeWorkspaceId,
   ) {
     const { tables } = job.saved;
-    if (tables === undefined || tables.start !== null) return tables?.start ?? [];
+    if (tables === undefined) return [];
+    // An older version has saved tables that must not be written back. Reading them again says so.
+    if (tables.start !== null && (tables.isSent || tables.start.every(hasAllExpressions)))
+      return tables.start;
     const start = yield* readTables(job, branchId).pipe(rejected("check"));
     const now = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
     if (now !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");

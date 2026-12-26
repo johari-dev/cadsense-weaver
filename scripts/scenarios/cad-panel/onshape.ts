@@ -45,6 +45,8 @@ export const NEW_ROBOT_LINKS = {
 } as const;
 /** The Variable Studio of that document, and a Part Studio that breaks when the plate gets too wide. */
 const SIZES = { tab: "b".repeat(24), name: "Sizes" } as const;
+/** The one that the robot's bracket uses. It has the other one inside, whose rows come without expressions. */
+const TEAM_SIZES = { tab: "8".repeat(24), name: "Team sizes" } as const;
 const SIDE_PLATE = { tab: "7".repeat(24), name: "Side plate", widest: 150 } as const;
 const PLATE_WIDTH = "plate_width";
 export const FEATURES = {
@@ -344,6 +346,25 @@ export const makeCertificate = (folder: string) => {
   return { key, cert };
 };
 
+const length = (name: string, expression: string) =>
+  ({ name, type: "LENGTH", expression, description: "" }) as const;
+
+/** The robot's document. The corners of its bracket are as round as a table inside another one says. */
+const robotDocument = () => {
+  const fake = Fake.makeFakeOnshape(
+    decodeFeatures(recordedFeatures).map((feature) =>
+      feature.name === "Corner fillet"
+        ? Fake.withParameter(feature, "radius", { expression: "#corner" })
+        : feature,
+    ),
+    () => [bracket.body],
+  );
+  fake.editTable(fake.mainId, SIZES.tab, () => [length("corner", "5 mm")]);
+  fake.editTable(fake.mainId, TEAM_SIZES.tab, () => [length("wall", "3 mm")]);
+  fake.putInside(TEAM_SIZES.tab, SIZES.tab);
+  return fake;
+};
+
 const sharedDocument = () => {
   const fake = Fake.makeFakeOnshape(
     decodeFeatures(recordedFeatures).map((feature) =>
@@ -352,8 +373,6 @@ const sharedDocument = () => {
         : feature,
     ),
   );
-  const length = (name: string, expression: string) =>
-    ({ name, type: "LENGTH", expression, description: "" }) as const;
   fake.editTable(fake.mainId, SIZES.tab, () => [
     length(PLATE_WIDTH, "80 mm"),
     length("half_width", `#${PLATE_WIDTH} / 2`),
@@ -381,7 +400,7 @@ export const start = async (options: {
     [SHARED]: { name: "Shared bracket", fake: sharedDocument() },
     [ROBOT]: {
       name: "Bracket",
-      fake: Fake.makeFakeOnshape(decodeFeatures(recordedFeatures), () => [bracket.body]),
+      fake: robotDocument(),
     },
     [NEW_ROBOT]: {
       name: "Gusset",
@@ -555,11 +574,19 @@ export const start = async (options: {
           expression: `${sizeOf(features, name)} mm`,
           value: `${sizeOf(features, name) / 1000} meter`,
         }));
-        const reference = { referenceElementId: SIZES.tab, referenceVersionId: "" };
+        const outer = tables[TEAM_SIZES.tab];
+        const used = outer === undefined ? SIZES : TEAM_SIZES;
+        const reference = { referenceElementId: used.tab, referenceVersionId: "" };
+        // As recorded: of a table inside another one, Onshape gives the values and no expressions.
+        const rows =
+          outer === undefined
+            ? shared
+            : [
+                ...shared.map((row) => ({ ...row, expression: null })),
+                ...outer.map((row) => ({ ...row, value: "0.003 meter" })),
+              ];
         return answer([
-          ...(shared.length === 0
-            ? []
-            : [{ variableStudioReference: reference, variables: shared }]),
+          ...(rows.length === 0 ? [] : [{ variableStudioReference: reference, variables: rows }]),
           { variableStudioReference: null, variables },
         ]);
       }
