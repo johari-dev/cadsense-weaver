@@ -42,6 +42,7 @@ import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as CadModels from "../../../cad/models/CadModels.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as UserWords from "./userWords.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -267,6 +268,7 @@ const connect = Effect.fn("connect")(function* (
           partStatus: () => Stream.die("unused"),
         }),
       ),
+      Layer.provide(UserWords.layer),
       Layer.provide(
         Layer.effect(
           ThreadManagementService.ThreadManagementService,
@@ -435,16 +437,17 @@ live("says that a part started here is not in Onshape, and works on it like any 
 live("gives the user's earlier words once, after the context was shortened within a turn", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features);
-    const chat = (shortened: string, latest: number) => ({
+    const chat = (shortened: string) => ({
       thread: { id: mine },
-      runs: [1, latest].map((ordinal) => ({ id: `run-${ordinal}`, ordinal, status: "running" })),
+      runs: [{ id: "run", ordinal: 1, status: "running" }],
       providerThreads: [{ id: "root", appThreadId: mine, ownerNodeId: null }],
       turnItems: [
         {
           type: "user_message",
           id: "said",
-          runId: "run-1",
+          runId: "run",
           ordinal: 1,
+          status: "completed",
           createdBy: "user",
           attachments: [],
           text: "Keep 1/2 in clear at the edge",
@@ -453,7 +456,7 @@ live("gives the user's earlier words once, after the context was shortened withi
           type: "compaction",
           id: shortened,
           status: "completed",
-          runId: "run-1",
+          runId: "run",
           ordinal: 2,
           providerThreadId: "root",
           providerTurnId: "turn",
@@ -462,16 +465,13 @@ live("gives the user's earlier words once, after the context was shortened withi
     });
     const { revision, userSaid } = yield* agent.call("cad_read");
     expect(userSaid).toBeUndefined();
-    agent.store(chat("first", 1));
+    agent.store(chat("first"));
     const edits = [{ action: "update", featureId: ids.thickness, changes: { suppressed: true } }];
     const edited = yield* agent.call("cad_edit", { revision, edits });
     expect(edited.userSaid).toContain("(1) Keep 1/2 in clear at the edge");
     expect((yield* agent.call("cad_read")).userSaid).toBeUndefined();
-    agent.store(chat("second", 1));
+    agent.store(chat("second"));
     expect((yield* agent.call("cad_check")).userSaid).toContain("Keep 1/2 in clear");
-    // In an earlier turn: the message since then has brought it.
-    agent.store(chat("third", 2));
-    expect((yield* agent.call("cad_read")).userSaid).toBeUndefined();
     // Not as it should be stored.
     agent.store({});
     expect((yield* agent.call("cad_read")).revision).toBe(edited.revision);

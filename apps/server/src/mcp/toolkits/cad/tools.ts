@@ -9,6 +9,7 @@ import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as UserWords from "./userWords.ts";
 
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -21,11 +22,12 @@ const shared = {
     CadBatches.CadBatches,
     CadPlacedDrawing.CadPlacedDrawing,
     CadPartAndRobot.CadPartAndRobot,
+    UserWords.UserWords,
   ],
 };
 
 const Lines = Schema.Array(Schema.String);
-/** What the user wrote earlier, once after the agent's context was shortened in the middle of a turn. */
+/** What the user wrote before the agent's context was shortened. */
 const userSaid = Schema.optional(Schema.String);
 const Problems = Schema.Array(
   Schema.Struct({

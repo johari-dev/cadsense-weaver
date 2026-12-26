@@ -5,8 +5,6 @@ import {
   type CadOperation,
   type CadVariableChange,
   OnshapeFeature,
-  type ThreadId,
-  type TurnItemId,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Clock from "effect/Clock";
@@ -46,7 +44,7 @@ import { heldSketches, looseSketches } from "./sketches.ts";
 import { lengthsBefore } from "./sketchDimensions.ts";
 import { readSteps, type StepEdit } from "./steps.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
-import { earlierWords } from "./userWords.ts";
+import * as UserWords from "./userWords.ts";
 
 const FEATURES_PER_PAGE = 60;
 const MAX_LINES = 60;
@@ -294,28 +292,20 @@ interface Told {
   readonly changes: ReadonlyArray<string>;
 }
 
-/**
- * Adds what the user wrote before the context was shortened in the middle of this turn, to the first answer after it.
- * Otherwise their next message brings it, see `turnNote.ts`.
- */
-const reminding =
-  (reminded: Map<ThreadId, TurnItemId>) =>
-  <A extends object, E, R>(answering: Effect.Effect<A, E, R>) =>
-    Effect.gen(function* () {
-      const answer = yield* answering;
-      const thread = yield* threadId;
-      const words = yield* earlierWords(
-        thread,
-        ({ id, isMidTurn }) => isMidTurn && reminded.get(thread) !== id,
-      ).pipe(Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed(null) }));
-      if (words === null) return answer;
-      reminded.set(thread, words.compactionId);
-      return { ...answer, userSaid: words.text };
-    });
+/** Adds what the user wrote before the context was shortened, if this agent has not got it with a message. */
+const withUserWords = Effect.fn("CadToolkit.withUserWords")(function* <A extends object, E, R>(
+  answering: Effect.Effect<A, E, R>,
+) {
+  const answer = yield* answering;
+  const words = yield* UserWords.UserWords;
+  const userSaid = yield* words
+    .within(yield* threadId)
+    .pipe(Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed(null) }));
+  return userSaid === null ? answer : { ...answer, userSaid };
+});
 
 const handlersWith = (
   told: Map<string, Told>,
-  reminds: ReturnType<typeof reminding>,
 ): McpToolAccess.Handlers<Toolkit.Tools<typeof CadToolkit>> => ({
   cad_start: McpToolAccess.actsAsCaller(() =>
     Effect.gen(function* () {
@@ -397,7 +387,7 @@ const handlersWith = (
         nextCursor: end < lines.length ? end : null,
         ...(warnings.length === 0 ? {} : { warning: warnings.join(" ") }),
       };
-    }).pipe(reminds),
+    }).pipe(withUserWords),
   ),
   cad_edit: McpToolAccess.actsAsCaller(
     ({ revision, edits: written, steps }) =>
@@ -574,7 +564,7 @@ const handlersWith = (
             ),
           ),
         );
-      }).pipe(reminds),
+      }).pipe(withUserWords),
     // From the first moment, because agents ask for the result in the same one.
     (call) =>
       Effect.gen(function* () {
@@ -645,7 +635,7 @@ const handlersWith = (
         parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
         ...(notChecked.length > 0 && { notChecked }),
       };
-    }).pipe(reminds),
+    }).pipe(withUserWords),
   ),
   cad_milestone: McpToolAccess.actsAsCaller(({ revision, name }) =>
     Effect.gen(function* () {
@@ -666,5 +656,5 @@ const handlersWith = (
 
 export const layer = McpToolAccess.toLayer(
   CadToolkit,
-  Effect.sync(() => handlersWith(new Map(), reminding(new Map()))),
+  Effect.sync(() => handlersWith(new Map())),
 );

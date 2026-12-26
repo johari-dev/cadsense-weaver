@@ -1,8 +1,13 @@
 import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import {
+  formatComposerContextReference,
+  toComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 
-import { isMidTurn, lastCompaction, wordsBefore } from "./userWords.ts";
+import { lastCompaction, wordsBefore } from "./userWords.ts";
 
 // Failures these guard against: a requirement gets lost without a word, at the start, in the middle or at the end of a
 // long chat. The agent is told what the user did not say or took back. Words are changed, so that 1/2 is no size any
@@ -80,6 +85,12 @@ it("leaves out what was taken back or cleared", () => {
   const runs = (second: Partial<OrchestrationV2Run>) => [run(1), run(2, second), run(3)];
   expect(messages(chat(items, runs({ status: "rolled_back" })))).toEqual(["(1) One", "(2) Three"]);
   expect(messages(chat(items, runs({ freshContext: true })))).toEqual(["(1) Two", "(2) Three"]);
+  // Stopped before the agent had it, or put back to wait.
+  for (const status of ["cancelled", "pending"]) {
+    const [one, , three, shortened] = items;
+    const steers = [one!, says(2, "Make it 20 mm", { status }), three!, shortened!];
+    expect(messages(chat(steers))).toEqual(["(1) One", "(2) Three"]);
+  }
 });
 
 it("knows whether the turn's own message was in the context that was shortened", () => {
@@ -87,15 +98,9 @@ it("knows whether the turn's own message was in the context that was shortened",
   // By the provider in the middle of the turn, so its message is gone as well.
   const during = chat([...items, shortens(2)], [run(1), run(2, { status: "running" })]);
   expect(messages(during)).toEqual(["(1) One", "(2) Two"]);
-  expect(isMidTurn(during, lastCompaction(during)!)).toBe(true);
   // By Weaver before the turn began: that message is still to come.
   const ahead = chat([...items, shortens(2, { providerTurnId: null })], [run(1), run(2)]);
   expect(messages(ahead)).toEqual(["(1) One"]);
-  expect(isMidTurn(ahead, lastCompaction(ahead)!)).toBe(false);
-  // In an earlier turn. One that waits has not begun.
-  const queued = run(3, { status: "queued" });
-  expect(isMidTurn({ runs: [run(1), run(2), queued] }, lastCompaction(during)!)).toBe(true);
-  expect(isMidTurn({ runs: [run(1), run(2), run(3)] }, lastCompaction(during)!)).toBe(false);
 });
 
 it("keeps sizes, addresses and paths as they are, and holds no command", () => {
@@ -109,6 +114,34 @@ it("keeps sizes, addresses and paths as they are, and holds no command", () => {
   const inside = told(chat([says(1, "then /deploy, @owner, $ship and (€run)"), shortens(1)]));
   expect(inside).not.toMatch(/[/@\p{Sc}][a-z]/u);
   expect(inside?.replaceAll("\u2060", "")).toContain("then /deploy, @owner, $ship and (€run)");
+});
+
+it("has only what the user typed, and says which answer they mean", () => {
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: EnvironmentId.make("here"),
+    threadId: thread.id,
+    messageId: MessageId.make("answer"),
+    text: `The wall is 4 mm. ${"It is thick. ".repeat(40)}`,
+    comment: "Make that 6 mm",
+    start: 0,
+    end: 9,
+    prefix: "",
+    suffix: "",
+  });
+  const pick = formatComposerContextReference({
+    kind: "cad",
+    contextId: toComposerContextId("pick"),
+    label: "Face of Rib",
+  });
+  const context = { records: [{ kind: "cad", contextId: "pick", note: "WRITTEN BY THE APP" }] };
+  const [said] = messages(
+    chat([says(1, `${quote} and move ${pick} up`, { context }), shortens(1)]),
+  );
+  expect(said).toMatch(
+    /^\(1\) \(on your words "The wall is 4 mm\. [^"]{100,150}…"\) Make that 6 mm and move .*Face of Rib.* up$/,
+  );
+  expect(said).not.toContain("t3-");
 });
 
 it("keeps the first and the newest messages of a long chat, and says what is missing", () => {
@@ -127,6 +160,8 @@ it("keeps the first and the newest messages of a long chat, and says what is mis
   expect(third).toBe("(4) Make it 4 mm wider (with 1 attached)");
   expect(fourth).toBeUndefined();
   expect(told(records)!.length).toBeLessThan(17_000);
+  const short = Array.from({ length: 2_000 }, (_, at) => says(1, "Go on, 8", { ordinal: at }));
+  expect(told(chat([...short, shortens(1)]))!.length).toBeLessThan(17_000);
 
   const many = chat([
     says(1, "The brief"),

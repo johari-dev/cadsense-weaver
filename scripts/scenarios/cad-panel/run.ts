@@ -2758,6 +2758,7 @@ chapter("A new part for the robot", async () => {
     );
     await sendMessage("Now, what were you told?");
     await agentSaid(page, /^The app told me: [^]*Keep 12 mm free[^]*revision \d+/);
+    await page.getByText("Now, what were you told?", { exact: true }).waitFor();
     await page.getByText("What were you told?", { exact: true }).waitFor();
     // The user has another name for it, and the color stays.
     await button(`${NEW_FEATURES + 1} changes`).click();
