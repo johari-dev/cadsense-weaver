@@ -85,6 +85,18 @@ const segment = (
   geometry,
   ...more,
 });
+/** Where a spline's handles end: on along its direction there, by a third of its first or last stretch. */
+const handlesOf = (points: readonly Point[], start: Point, end: Point) => {
+  const gaps = points
+    .slice(1)
+    .map(([x, y], i) => Math.sqrt(Math.hypot(x - points[i]![0], y - points[i]![1])));
+  const all = gaps.reduce((sum, gap) => sum + gap, 0);
+  const on = ([x, y]: Point, [dx, dy]: Point, gap: number) =>
+    [x + (dx * gap) / all / 3, y + (dy * gap) / all / 3].map((n) => n / 1000);
+  const [startHandleX, startHandleY] = on(points[0]!, start, gaps[0]!);
+  const [endHandleX, endHandleY] = on(points.at(-1)!, end, -gaps.at(-1)!);
+  return { startHandleX, startHandleY, endHandleX, endHandleY };
+};
 const through = (points: readonly Point[], start: Point, end: Point, more = {}) => ({
   btType: "BTCurveGeometryInterpolatedSpline-116",
   isPeriodic: false,
@@ -108,8 +120,19 @@ const HANDLES = {
   endHandleX: 38.62882e-3,
   endHandleY: 4.11354001e-3,
 };
-const wave = (more = {}, entity: Partial<Entity> = {}) =>
-  segment(through(WAVE, [20, 50], [15, -45], { ...HANDLES, ...more }), entity);
+/** The same with its handles, as the sketcher keeps it. */
+const drawnThrough = (points: readonly Point[], start: Point, end: Point) =>
+  through(points, start, end, handlesOf(points, start, end));
+/** What the sketcher always writes beside the geometry of a spline through so many points. */
+const sketched = (count: number): ParameterJson[] => [
+  flag("geometryIsPeriodic", false),
+  amount("splinePointCount", `${count}.0`),
+];
+const wave = (more = {}, { parameters = [], ...entity }: Partial<Entity> = {}) =>
+  segment(through(WAVE, [20, 50], [15, -45], { ...HANDLES, ...more }), {
+    ...entity,
+    parameters: Array.isArray(parameters) ? [...sketched(WAVE.length), ...parameters] : parameters,
+  });
 const base = line("base", [40, 0], [0, 0]);
 const WAVE_AREA = 234.92703936;
 
@@ -163,9 +186,33 @@ const box = ([x0, y0]: Point, [x1, y1]: Point) => [
 describe("splines through points", () => {
   it("runs between its points and leaves them as Onshape's does", () => {
     expect(area([wave(), base], TIES)).toEqual([expect.closeTo(WAVE_AREA, 5)]);
-    // An agent may leave out what only repeats the rest.
+    // Without the ties that only repeat the rest.
+    expect(area([wave(), base])).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+  });
+
+  it("stops at one with less than the sketcher writes, which Onshape doesn't draw", () => {
+    // As sent to Onshape: it kept the points, drew the straight line alone, and gave a warning.
     const bare = segment(through(WAVE, [20, 50], [15, -45]));
-    expect(area([bare, base])).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+    const said = why([bare, base]);
+    expect(said).toMatch(/Onshape may draw nothing for the sketch spline wave/);
+    expect(said).toMatch(/splinePointCount.*"4".*geometryIsPeriodic.*startHandleX.*endHandleX/);
+    // With what it asks for, at the places it names, it's the sketcher's.
+    const named = [...said!.matchAll(/\((-?[\d.e-]+), (-?[\d.e-]+)\) meters/g)].map(([, x, y]) => [
+      Number(x),
+      Number(y),
+    ]);
+    expect(named).toHaveLength(2);
+    const [[startHandleX, startHandleY], [endHandleX, endHandleY]] = named as [Point, Point];
+    const handles = { startHandleX, startHandleY, endHandleX, endHandleY };
+    expect(area([wave(handles), base])).toEqual([expect.closeTo(WAVE_AREA, 5)]);
+    // Each part on its own.
+    const [flagged, counted] = sketched(4);
+    const geometry = wave().geometry!;
+    expect(why([segment(geometry, { parameters: [flagged!] }), base])).toMatch(/splinePointCount/);
+    expect(why([segment(geometry, { parameters: [counted!] }), base])).toMatch(/IsPeriodic/);
+    expect(why([wave({ endHandleX: 0, endHandleY: 0 }), base])).toMatch(/endHandleX/);
+    const five = [flagged!, amount("splinePointCount", "5")];
+    expect(why([segment(geometry, { parameters: five }), base])).toMatch(/splinePointCount/);
   });
 
   it("closes without a corner", () => {
@@ -186,7 +233,10 @@ describe("splines through points", () => {
         interpolationPoints: meters(points),
         derivatives: {},
       },
+      parameters: [amount("splinePointCount", "5.0")],
     };
+    const { parameters: _, ...uncounted } = loop;
+    expect(why([uncounted])).toMatch(/Onshape may draw nothing.*splinePointCount/);
     const built = rebuilt([loop]);
     expect(solidVolumes(built)).toEqual([expect.closeTo(1073.40549575, 4)]);
     // Two flat faces and one all the way round, as recorded for an extruded closed spline.
@@ -448,7 +498,7 @@ describe("splines that stop", () => {
     expect(why([bezier(false), ring])).toMatch(/wave \(a Bézier curve\) crosses or touches itself/);
     expect(area([bezier(true), ring])).toEqual([expect.closeTo(25 * Math.PI, 5)]);
     // An eight through points: the two halves meet in the middle.
-    const eight = through(
+    const eight = drawnThrough(
       [
         [0, 0],
         [10, 10],
@@ -461,7 +511,9 @@ describe("splines that stop", () => {
       [30, 60],
       [60, 10],
     );
-    expect(why([segment(eight), ring])).toMatch(/crosses or touches itself/);
+    expect(why([segment(eight, { parameters: sketched(7) }), ring])).toMatch(
+      /crosses or touches itself/,
+    );
     // Its end just reaches over its first bend, at (47, 46.02).
     const reaching: Point[] = [
       [0, 0],
@@ -554,12 +606,12 @@ describe("splines that stop", () => {
     expect(rebuilt([bend(-0.01), ring]).complete).toBe(true);
     expect(why([bend(0), ring])).toMatch(/crosses or touches itself/);
     expect(why([bend(0.5), ring])).toMatch(/crosses or touches itself/);
-    const up = through(
+    const up = drawnThrough(
       Array.from({ length: 1000 }, (_, i): Point => [(i % 2) / 10, i]),
       [0, 999],
       [0, 999],
     );
-    expect(rebuilt([segment(up)]).features[0]!.fault).toBeNull();
+    expect(rebuilt([segment(up, { parameters: sketched(1000) })]).features[0]!.fault).toBeNull();
   });
 
   it("keeps a trim, or stops where the kernel would round it away", () => {

@@ -520,12 +520,15 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
       ? undrawn("a spline given a direction at a point between its ends")
       : unreplayable("A sketch spline with derivatives written this way");
   // The sketcher writes a count's value and leaves its expression empty. An agent may do the reverse.
-  const { expression, value } = said("splinePointParamCount") ?? {};
-  const counts = [expression || undefined, value ?? undefined].flatMap((one) =>
-    one === undefined
-      ? []
-      : [typeof one === "boolean" || typeof one === "object" ? NaN : Number(one)],
-  );
+  const countsIn = (name: string) => {
+    const { expression, value } = said(name) ?? {};
+    return [expression || undefined, value ?? undefined].flatMap((one) =>
+      one === undefined
+        ? []
+        : [typeof one === "boolean" || typeof one === "object" ? NaN : Number(one)],
+    );
+  };
+  const counts = countsIn("splinePointParamCount");
   const [stated] = counts;
   if (stated && Number.isInteger(stated) && stated > 0 && counts.every((one) => one === stated))
     return undrawn("a spline whose points have parameters of their own");
@@ -544,7 +547,24 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
       `skFitSpline(sketch, ${literal(entity.entityId)}, {"points" : [${through.map((p) => at(...p)).join(", ")}], ${ends}"construction" : ${entity.isConstruction === true}});`,
       ...pointsOf(entity, points, false),
     ].join("\n    ");
-  if (closed) return draw([...points, first]);
+  // Onshape takes a spline with only its points and end directions, but draws nothing: recorded, as a
+  // sketch with a warning. Its own sketcher always writes these, in 3,500 public splines.
+  const isCounted = countsIn("splinePointCount").includes(points.length);
+  const undrawnWithout = (missing: readonly string[]) => {
+    if (missing.length > 0)
+      throw new UnreplayableError(
+        `Onshape may draw nothing for the sketch spline ${entity.entityId}, because it doesn't have all that Onshape's sketcher writes. Add ${missing.join(", and ")}.`,
+      );
+  };
+  const counted = isCounted
+    ? []
+    : [
+        `the parameter splinePointCount (BTMParameterQuantity-147, "expression" : "${points.length}")`,
+      ];
+  if (closed) {
+    undrawnWithout(counted);
+    return draw([...points, first]);
+  }
 
   const { startParam = 0, endParam = 1 } = entity;
   if (![startParam, endParam].every(Number.isFinite)) return unreplayable(ODD_RANGE);
@@ -555,6 +575,7 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
   const t = centripetal(points, false);
   const pair = (name: string): Point =>
     [`${name}X`, `${name}Y`].map((field) => geometry[field] ?? 0) as unknown as Point;
+  const unhandled: string[] = [];
   const ends = (
     [
       ["start", first, t[1]! / 3],
@@ -568,12 +589,23 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
       );
     const handle: Point = [point[0] + x * share, point[1] + y * share];
     const drawn = pair(`${name}Handle`);
+    if (Math.hypot(...drawn) === 0 && Math.hypot(...handle) > 1e-7)
+      unhandled.push(
+        `${name}HandleX and ${name}HandleY in its geometry, (${handle.join(", ")}) meters`,
+      );
     if (Math.hypot(...drawn) > 0 && Math.hypot(drawn[0] - handle[0], drawn[1] - handle[1]) > 1e-7)
       throw new UnreplayableError(
         `The sketch spline ${entity.entityId} says two things about how it runs at its ${name}: its ${name}Handle isn't where its ${name}Derivative puts it, at (${handle.join(", ")}) meters. Leave out ${name}HandleX and ${name}HandleY, or make them that.`,
       );
     return { derivative: `"${name}Derivative" : ${at(x, y)}, `, point, handle };
   });
+  undrawnWithout([
+    ...counted,
+    ...(says("geometryIsPeriodic") === false
+      ? []
+      : ["the parameter geometryIsPeriodic (BTMParameterBoolean-144, false)"]),
+    ...unhandled,
+  ]);
   const isDrawn = (i: number) =>
     says(".hasHandlesInSketch") === true &&
     says(`.${i === 0 ? 0 : points.length - 1}.hasInternalHandle`) === true;
