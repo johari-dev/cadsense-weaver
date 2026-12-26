@@ -1,13 +1,16 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  type CadContextRecord,
   CadMilestoneId,
+  ComposerContextId,
   CadRequestError,
   type CadRequestState,
   MessageId,
   OnshapeElementId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -45,7 +48,31 @@ const Model = ({ source, facts, children }: CadModelSlotProps) => (
   </>
 );
 
-const thread = threadWithHistory("thread-asked", 3);
+const history = threadWithHistory("thread-asked", 3);
+const selection = {
+  version: 1,
+  kind: "cad",
+  contextId: ComposerContextId.make("cad_area"),
+  label: "Circled area",
+  source: null,
+  faceIds: [],
+  edgeIds: [],
+  localShape: { draftRevision: 2, isOlder: false, missing: 0 },
+  features: [],
+  leftOut: 2,
+} satisfies CadContextRecord;
+const thread = {
+  ...history,
+  items: history.items.map((item) =>
+    item.type === "user_message" && item.ordinal === 2
+      ? {
+          ...item,
+          text: `Check the rib here ${formatComposerContextReference(selection)}`,
+          context: { version: 1 as const, records: [selection] },
+        }
+      : item,
+  ),
+};
 const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 const other = threadWithHistory("thread-plain", 1);
 
@@ -112,6 +139,8 @@ it("shows the part from before a message, and goes back there on request", async
   // The one in between changed nothing.
   await expect.poll(() => show.elements().length).toBe(2);
 
+  await expect.element(page.getByText("Circled area")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/request-lines.png" });
   await show.last().click();
   await expect.element(shapeOf("request-2")).toBeInTheDocument();
   await expect.element(showing).toHaveAttribute("aria-pressed", "true");
