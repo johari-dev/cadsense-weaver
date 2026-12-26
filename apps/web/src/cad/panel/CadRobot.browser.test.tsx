@@ -1584,19 +1584,27 @@ it("fits the robot by F, whatever is picked or open, and leaves the letter to a 
   const search = list.getByPlaceholder(/^Search/);
   const before = app.asked.fits;
   await search.click();
-  await userEvent.keyboard("frame");
-  await expect.element(search).toHaveValue("frame");
+  await userEvent.keyboard("buf");
+  await expect.element(search).toHaveValue("buf");
+  await search.fill("bum");
   expect(app.asked.fits).toBe(before);
   await button("Section").click();
   await app.click("bumper");
+  await list.getByRole("heading", { name: "Parts" }).click();
   await userEvent.keyboard("f");
   expect(app.asked.fits).toBe(before + 1);
+  await expect.element(search).toHaveValue("bum");
 });
 
 it("lets go of a part on Escape before a narrow window closes the panel", async () => {
   await using app = await openRobot(withNew(BRACES));
   await page.viewport(900, 700);
   const sheet = page.getByRole("dialog");
+  await expect.element(sheet).toBeVisible();
+  const search = list.getByPlaceholder(/^Search/);
+  await search.click();
+  await userEvent.keyboard("frame{Escape}");
+  await expect.element(search).toHaveValue("");
   await expect.element(sheet).toBeVisible();
   await list.getByRole("heading", { name: "Parts" }).click();
   await app.click("bumper");

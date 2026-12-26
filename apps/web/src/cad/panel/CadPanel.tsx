@@ -906,7 +906,8 @@ function OpenedPartStudio(props: {
   const hasEditLayer = draft !== null && shows !== null;
   /** For Escape, after what the editing layer has open. */
   const closeTool = () => {
-    if (measuring) setMeasuring(false);
+    // Without the toolbar it only waits to go on.
+    if (toolbar && measuring) setMeasuring(false);
     else if (cutting) setCutPart(null);
     else return false;
     return true;

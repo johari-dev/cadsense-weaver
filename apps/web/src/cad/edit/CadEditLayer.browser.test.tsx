@@ -926,8 +926,10 @@ it("lets go of what is picked on Escape, one thing at a time, and then gives Esc
   // A feature that was deleted is no pick any more.
   const fillet = panel.screen.getByRole("button", { name: /^Root fillet/ });
   await fillet.click();
+  expect(panel.viewer.selected).not.toEqual([]);
   await panel.screen.getByRole("button", { name: "Delete Root fillet" }).click();
   await expect.element(fillet).not.toBeInTheDocument();
+  expect(panel.viewer.selected).toEqual([]);
   await userEvent.keyboard("{Escape}");
   expect(used).toEqual([true, true, false, false]);
 });

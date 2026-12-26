@@ -308,7 +308,8 @@ function OpenedRobot(props: {
     redo: () => void newParts.step("redo"),
     escape: () => {
       if (hasPick) letGo();
-      else if (measuring) setMeasuring(false);
+      // Without a robot it only waits to go on.
+      else if (measuring && viewer !== null) setMeasuring(false);
       else if (cutting) setCutting(false);
       else return false;
       return true;
