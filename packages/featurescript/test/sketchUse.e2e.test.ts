@@ -188,6 +188,31 @@ describe("curves taken over from outside", () => {
     expect(isTaken(cubic("given", flat, knots), cubic("taken", bump, knots))).toBe(false);
   });
 
+  it("finds a bend that only the edge has knots for", () => {
+    // Evenly along a line, each control point lies at the mean of the three knots around it.
+    const straight = cubic("taken", [
+      [0, 0],
+      [10, 0],
+      [20, 0],
+      [30, 0],
+    ]);
+    const edge = (inner: readonly number[], height: number, at: number) => {
+      const all = [0, 0, 0, 0, ...inner, 1, 1, 1, 1];
+      const poles = Array.from({ length: inner.length + 4 }, (_, i): Spot => [
+        10 * (all[i + 1]! + all[i + 2]! + all[i + 3]!),
+        i === at ? height : 0,
+      ]);
+      return cubic("given", poles, inner);
+    };
+    const knots = [0.501, 0.505, 0.51, 0.515, 0.519];
+    expect(isTaken(edge(knots, 0, 4), straight)).toBe(true);
+    expect(isTaken(edge(knots, 2, 4), straight)).toBe(false);
+    // However short the piece is.
+    const short = [0.5, 0.5 + 2e-7, 0.5 + 4e-7, 0.5 + 6e-7, 0.5 + 8e-7];
+    expect(isTaken(edge(short, 0, 4), straight)).toBe(true);
+    expect(isTaken(edge(short, 2, 4), straight)).toBe(false);
+  });
+
   it("takes a part of an edge, whichever way round it runs, and nothing past its end", () => {
     const knots = [0.3, 0.6];
     const wave: Spot[] = [
@@ -235,6 +260,12 @@ describe("curves taken over from outside", () => {
       [30, 0],
     ]);
     expect(isTaken(straight, nudged)).toBe(false);
+    // Round the tip of a flat ellipse, whose edge ends just before it.
+    const flat = (id: string, angles: Spot) => {
+      const { geometry, ...rest } = oval(id, angles);
+      return { ...rest, geometry: { ...geometry!, radius: 0.3, minorRadius: 5e-6 } };
+    };
+    expect(isTaken(flat("given", [300, 359.5]), flat("taken", [330, 360.5]))).toBe(false);
     // All but a hair of an ellipse, whose ends are as good as one place on half of it.
     expect(isTaken(oval("given", [0, 180]), oval("taken", [0.0005, 359.9995]))).toBe(false);
   });

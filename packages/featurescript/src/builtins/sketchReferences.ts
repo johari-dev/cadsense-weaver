@@ -160,6 +160,9 @@ export function follows(
       return other.first + ((((s - other.first) % turn) + turn) % turn);
     };
     const [low, high] = [Math.min(start, end), Math.max(start, end)];
+    // Past the end of an open edge there's nothing, but for what rounding adds.
+    const rounding = 1e-7 * turn;
+    if (!isLoop && (low < other.first - rounding || high > other.last + rounding)) return false;
     const knots = (isLoop ? [-1, 0, 1] : [0])
       .flatMap((round) => [other.first, ...other.knots].map((knot) => knot + round * turn))
       .filter((knot) => knot > low && knot < high)
@@ -168,7 +171,7 @@ export function follows(
     const places = own.degree === null ? 9 : Math.max(own.degree, other.degree!) + 1;
     return cuts.slice(1).every((to, i) => {
       const from = cuts[i]!;
-      if (to - from < 1e-9 * span) return true;
+      if (to <= from) return true;
       // Closer together toward the ends of the piece, so that a polynomial can't swing between them.
       return Array.from(
         { length: places },
