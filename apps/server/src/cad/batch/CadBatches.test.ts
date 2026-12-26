@@ -13132,7 +13132,9 @@ scenario(
       // The panel is told before it would look for one.
       const isMerging = ({ state }: CadBatch) =>
         state._tag === "ready-to-merge" || state._tag === "merging";
-      assert.isTrue(heard.filter(isMerging).every(({ isUnseen }) => isUnseen === true));
+      const merging = heard.filter(isMerging);
+      assert.isNotEmpty(merging);
+      assert.isTrue(merging.every(({ isUnseen }) => isUnseen === true));
       assert.deepEqual(world.comparing.asked, []);
       const { onshape } = world;
       assert.isFalse(
@@ -13313,23 +13315,25 @@ scenario(
     Effect.gen(function* () {
       world.change(wider);
       world.comparing.before = NOT_HERE;
-      const onBranch = isOnBranch(world);
       world.comparing.check = differsAt();
-      // Another window brings what the preview lacked, while the lists of parts are on their way.
+      const onBranch = isOnBranch(world);
+      const asked = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
       world.onshape.interfere({
         on: (call) => listsParts(call) && onBranch(call),
-        before: Effect.sync(() => void (world.comparing.before = null)).pipe(
-          Effect.andThen(TestClock.adjust("11 seconds")),
-        ),
+        before: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(released)),
       });
       yield* world.sendAll;
+      yield* Deferred.await(asked);
+      // Another window brings what the preview lacked, while that list is on its way.
+      world.comparing.before = null;
+      yield* TestClock.adjust("11 seconds");
+      yield* Deferred.succeed(released, undefined);
       yield* waits(world, "ready-to-merge", "shape-differs");
       assert.isNotNull(world.shape());
-      assert.isNotEmpty(
-        world.comparing.asked.at(-1)!.onshape.partIds,
-        "the list came late, not never",
-      );
-    }),
+      const [{ onshape }] = world.comparing.asked as [(typeof world.comparing.asked)[number]];
+      assert.isNotEmpty(onshape.partIds, "the list came late, not never");
+    }).pipe(Effect.provide(TestClock.layer())),
 );
 
 scenario(
