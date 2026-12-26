@@ -628,6 +628,8 @@ describe("what a change made different", () => {
       custom("Silent"),
     ];
     expect(compared(list("1 mm"), list("2 mm")).features).toEqual(["First", "Silent"]);
+    const box = (wide: string) => [custom("Box", amount("wide", wide)), custom("Silent")];
+    expect(compared(box("1 mm"), box("2 mm")).features).toEqual(["Box", "Silent"]);
   });
 
   it("sees a line that is only for construction now", () => {

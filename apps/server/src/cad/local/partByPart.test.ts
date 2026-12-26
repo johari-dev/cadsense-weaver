@@ -366,6 +366,110 @@ it("does not doubt what was made before a part was changed", () => {
   expect(shown([...before, ...later], { before, of })!.doubtful).toEqual(["Part C"]);
 });
 
+it("doubts a part that a cut from something doubtful misses here", () => {
+  const end = 'qCapEntity(makeId("C"), CapType.END, EntityType.FACE)';
+  const cut = (depth: string) => {
+    const [drawn, one] = disc("Slot", 15, depth, { on: end, cuts: "A", radius: 14 });
+    return [
+      drawn!,
+      {
+        ...one!,
+        parameters: one!.parameters
+          .filter(({ parameterId }) => parameterId !== "booleanScope")
+          .concat(flag("oppositeDirection", true), {
+            ...query("booleanScope", bodyOf("A")),
+            queries: ["A", "B"].map((id) => query("", bodyOf(id)).queries[0]!),
+          } as never),
+      },
+    ];
+  };
+  // It goes through both at first. Then it ends at 11 mm here, over A, and at 8 mm in Onshape, in A.
+  const list = (c: string, depth: string) => [
+    ...original.slice(0, 4),
+    ...disc("C", 60, c),
+    ...cut(depth),
+  ];
+  const now = shown(list("33 mm", "22 mm"), {
+    before: list("33 mm", "40 mm"),
+    of: asOnshape(list("30 mm", "40 mm")),
+  })!;
+  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(now.doubtful).toEqual(expect.arrayContaining(["Part A", "Part B"]));
+});
+
+it("follows someone's feature on the edges of a bore to the part that the bore is in", () => {
+  const bore = disc("Bore", 0, "50 mm", { cuts: "A", radius: 2 });
+  const round = {
+    ...custom({
+      ...hole[1]!,
+      featureId: "Round",
+      name: "Round",
+      parameters: [query("edges", 'qCreatedBy(makeId("Bore"), EntityType.EDGE)')],
+    }),
+    suppressed: true,
+  };
+  const before = [...here, ...bore, round];
+  const of = asOnshape([...original, ...hole, ...bore]);
+  const now = shown(
+    [...changed("A", "12 mm", [...here, ...bore]), { ...round, suppressed: false }],
+    {
+      before,
+      of,
+    },
+  )!;
+  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
+  expect(now.doubtful).toEqual(["Part A"]);
+});
+
+it("misses one of two that were made together", () => {
+  const [first, one] = disc("Pair", 90, "8 mm");
+  const second = { ...first!.entities![0]!, entityId: "other" };
+  const pair = [
+    {
+      ...first!,
+      entities: [
+        first!.entities![0]!,
+        { ...second, geometry: { ...second.geometry, xCenter: 0.12 } },
+      ],
+    },
+    one!,
+  ];
+  const removal = disc("Removal", 120, "50 mm", { cuts: "all", radius: 9 });
+  const theirs = custom({ ...removal[1]!, parameters: [query("part", bodyOf("Pair"))] });
+  const now = shown([...original, ...pair], {
+    before: [...original, ...pair, removal[0]!, theirs],
+    of: asOnshape([...original, ...pair, ...removal]),
+  })!;
+  expect(now.count).toBe(4);
+  expect(now.missesParts).toBe(true);
+});
+
+it("misses a part that someone's feature takes no more because of a variable", () => {
+  const deep = (value: string) => ({
+    btType: "BTMFeature-134",
+    featureId: "Deep",
+    featureType: "assignVariable",
+    name: "#deep",
+    suppressed: false,
+    parameters: [
+      choice("mode", "VariableMode", "ASSIGNED"),
+      choice("variableType", "VariableType", "LENGTH"),
+      { btType: "BTMParameterString-149", parameterId: "name", value: "deep" },
+      { btType: "BTMParameterQuantity-147", parameterId: "lengthValue", expression: value },
+    ],
+  });
+  const all = disc("Removal", 60, "#deep", { cuts: "all", radius: 9 });
+  const depth = all[1]!.parameters.filter(({ parameterId }) => parameterId === "depth");
+  const unknown = custom({ ...all[1]!, parameters: [query("part", bodyOf("C")), ...depth] });
+  const list = (value: string) => [deep(value), ...original, all[0]!, unknown];
+  const back = shown(list("5 mm"), {
+    before: list("50 mm"),
+    of: asOnshape([deep("50 mm"), ...original, ...all]),
+  })!;
+  expect(back.parts).toEqual({ "Part A": 10, "Part B": 20 });
+  expect(back.missesParts).toBe(true);
+});
+
 it("follows a doubtful part to what stood on it already, but not to what was made before", () => {
   const top = 'qCapEntity(makeId("A"), CapType.END, EntityType.FACE)';
   const mark = (depth: string) =>

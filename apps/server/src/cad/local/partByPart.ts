@@ -126,17 +126,18 @@ export const partByPart = ({
     // One on what was left out works on the part that this was put on. A sketch, or a part of its own, isn't
     // on the parts that it's only measured from.
     const all = new Set<string>();
-    const queue = [one.featureId];
+    const queue: Array<string> = [one.featureId];
     while (queue.length > 0) {
       const uses = changes.uses.get(queue.pop()!);
       if (uses === null) return true;
       for (const id of uses ?? []) {
         const other = features[at.get(id) ?? -1];
-        if (leftOut.has(id) && !all.has(id) && other && isShaping(other)) queue.push(id);
+        if (other && leftOut.has(other.featureId) && !all.has(id) && isShaping(other))
+          queue.push(id);
         all.add(id);
       }
     }
-    return meet(all, makers);
+    return meet(all, makers) || meet(changes.on.get(one.featureId) ?? [], makers);
   };
   /** The first place in the list from which something is another. */
   const firstOf = (some: ReadonlyArray<OnshapeFeature>) =>
@@ -184,13 +185,12 @@ export const partByPart = ({
     return { family, old, current, gone, made, isKnown };
   });
 
-  const ranAt = new Map(draft.features.map(({ featureId }, index) => [featureId, index]));
-  /** What made the bodies that a feature did something to, also those that it left nothing of. */
-  const workOf = ({ featureId }: OnshapeFeature) => {
-    const index = ranAt.get(featureId);
+  /** What made the bodies that a feature did something to in a rebuild, also those that it left nothing of. */
+  const workIn = (rebuild: Rebuild, featureId: string) => {
+    const index = rebuild.features.findIndex((one) => one.featureId === featureId);
     const makers = new Set<string>();
-    if (index === undefined || leftOut.has(featureId)) return makers;
-    const [had, has] = [draft.models[index]!.geometry, draft.models[index + 1]!.geometry];
+    if (index < 0 || rebuild.leftOut.includes(featureId)) return makers;
+    const [had, has] = [rebuild.models[index]!.geometry, rebuild.models[index + 1]!.geometry];
     if (had === has) return makers;
     const bodies = new Set<string>();
     for (const one of has.entities.values())
@@ -200,6 +200,25 @@ export const partByPart = ({
       for (const body of [had.entities.get(id), has.entities.get(id)])
         for (const maker of body ? makersOf(body) : []) makers.add(maker);
     return makers;
+  };
+  const works = new Map<string, ReadonlySet<string>>();
+  /** That, now and before. What it cuts here it can miss in Onshape, and the other way round. */
+  const workOf = ({ featureId }: OnshapeFeature) => {
+    const work =
+      works.get(featureId) ?? new Set([...workIn(draft, featureId), ...workIn(base, featureId)]);
+    works.set(featureId, work);
+    return work;
+  };
+  /** Whether one that is in doubt can have worked on a part of these makers. */
+  const canReach = (one: OnshapeFeature, makers: ReadonlySet<string>) => {
+    const targets = changes.targets.get(one.featureId) ?? new Set<string>();
+    // A custom one that doesn't say what it takes would put everything in doubt.
+    if (leftOut.has(one.featureId))
+      return changes.uses.get(one.featureId) !== null && mayWorkOn(one, makers);
+    return (
+      meet(workOf(one), makers) ||
+      (targets.size > 0 ? meet(targets, makers) : mayWorkOn(one, makers))
+    );
   };
 
   // Doubt starts where the change reaches something that is not known, and goes on through the list: to all
@@ -256,34 +275,33 @@ export const partByPart = ({
         infected.add(one.featureId);
         isMore = true;
       }
-      const isOut = leftOut.has(one.featureId);
-      const work = workOf(one);
       for (const { family } of sorted)
-        if (
-          family.has(one.featureId) ||
-          (isOut
-            ? changes.uses.get(one.featureId) !== null && mayWorkOn(one, family)
-            : meet(work, family))
-        )
+        if (family.has(one.featureId) || canReach(one, family))
           isMore = lower(unsure, family, index) || isMore;
       for (const { part, makers } of unknown)
-        if (makers.has(one.featureId) || (isOut && mayWorkOn(one, makers)))
+        if (makers.has(one.featureId) || canReach(one, makers))
           isMore = lower(doubtful, part.partId, index) || isMore;
     });
   }
 
   const replaced = new Set<string>();
   const withheld = new Set<string>();
-  // What someone's feature did is not known here. Without it, a part can be back that it took away.
-  const isUndone = base.leftOut.some((id) => changes.features.has(id) && !leftOut.has(id));
+  // What someone's feature did is not known here. Once it is gone or another, a part can be back that it took.
+  const undone = [...wasLeftOut].filter((id) => changes.features.has(id));
+  const isBack = (family: ReadonlySet<string>) =>
+    undone.some((id) => {
+      const one = features[at.get(id) ?? -1];
+      return one === undefined || mayWorkOn(one, family);
+    });
   let missesParts = false;
   const shown: Array<{ readonly from: ShapeFile; readonly part: CadPart }> = [];
   for (const { family, old, current, gone, made } of sorted) {
+    // More are here as they were than Onshape had.
     const isLost =
-      isUndone &&
-      current.some(({ id }) => !changes.made.has(id)) &&
-      !old.some(({ id }) => known.has(id)) &&
-      !unknown.some(({ makers }) => meet(makers, family));
+      current.length - made.length >
+        old.filter(({ id }) => known.has(id) && !changes.gone.has(id)).length &&
+      !unknown.some(({ makers }) => meet(makers, family)) &&
+      isBack(family);
     if (isLost) missesParts = true;
     if (unsure.has(family)) {
       for (const { id } of old) {

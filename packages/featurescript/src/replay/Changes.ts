@@ -47,6 +47,10 @@ export interface Changes {
    * others. Of one for which `uses` is null, what can be read.
    */
   readonly shapedBy: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Which features each cut names the parts by that it cuts. Empty for all others. */
+  readonly targets: ReadonlyMap<string, ReadonlySet<string>>;
+  /** What made the parts that the inputs of each left-out feature are on, before or now. */
+  readonly on: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 type FeatureJson = FeatureListJson["features"][number];
@@ -182,6 +186,13 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
     made: new Set(now.keys()),
     uses: new Map(is.features.map((one) => [one.id, one.uses])),
     shapedBy: new Map(is.features.map((one) => [one.id, one.shapedBy])),
+    targets: new Map(is.features.map((one) => [one.id, one.targets])),
+    on: new Map(
+      is.features.map((one) => {
+        const old = was.features[was.at.get(one.id) ?? -1];
+        return [one.id, new Set([...one.on, ...(old?.on ?? [])])];
+      }),
+    ),
   };
 }
 
@@ -277,6 +288,8 @@ interface Read {
   readonly isOut: boolean;
   readonly uses: ReadonlySet<string> | null;
   readonly shapedBy: ReadonlySet<string>;
+  readonly targets: ReadonlySet<string>;
+  readonly on: ReadonlySet<string>;
   /** For one that was left out: what it had to work with, and what may have worked on that before it. */
   readonly found: string;
 }
@@ -308,8 +321,10 @@ function read(
       ...named.flatMap((one, at) => (cut.has(at) ? [] : (one ?? []))),
       ...features,
     ]);
+    const targets = new Set(named.flatMap((one, at) => (cut.has(at) ? (one ?? []) : [])));
     const isOut = leftOut.has(id);
-    if (!isOut) return { id, text, isOut, uses, shapedBy, found: "" };
+    const on = new Set<string>();
+    if (!isOut) return { id, text, isOut, uses, shapedBy, targets, on, found: "" };
 
     // An import brings parts of another document. Any other that says nothing may use anything.
     const isSilent =
@@ -346,7 +361,14 @@ function read(
           return body && isPart(body) ? [body.id] : [];
         }),
       );
-      for (const body of whole) cameFrom(body);
+      for (const id of whole) {
+        cameFrom(id);
+        const { createdBy, alsoCreatedBy = [] } = entities.get(id)!;
+        // One that says nothing can look at all of them, and isn't on any.
+        if (!isSilent)
+          for (const [maker] of [createdBy, ...alsoCreatedBy])
+            if (maker !== undefined) on.add(maker);
+      }
       return [found.map(exactly), [...whole].map((body) => lines(of.get(body)!.map(print)))];
     };
     const madeBy = (makers: ReadonlySet<string>) =>
@@ -383,8 +405,10 @@ function read(
         uses === null ||
         one.uses === null ||
         uses.has(one.id) ||
-        // What says nothing isn't known to work on any part. It may use any that was worked on.
-        (one.uses.size > 0 && (isSilent || [...theirs].some((part) => parts.has(part)))),
+        // What says nothing may use anything, also what others that say nothing have made. That one of those
+        // works on a part isn't known.
+        isSilent ||
+        [...theirs].some((part) => parts.has(part)),
     );
     const found = JSON.stringify([
       seen,
@@ -392,7 +416,7 @@ function read(
       missing,
       earlier.map(({ one }) => [one.text, one.found]),
     ]);
-    const one = { id, text, isOut, uses, shapedBy, found: String(nameOf(found)) };
+    const one = { id, text, isOut, uses, shapedBy, targets, on, found: String(nameOf(found)) };
     before.push({ one, parts, isSketch: feature.btType.startsWith("BTMSketch") });
     for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
     return one;
