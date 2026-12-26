@@ -6,7 +6,6 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
-import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -64,8 +63,6 @@ const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Ma
 
 interface SwitcherView {
   readonly open: SwitcherOpen;
-  // Read once, when the switcher opens.
-  readonly now: string;
 }
 
 type Dispatch = (event: SwitcherEvent) => void;
@@ -106,8 +103,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     void router.navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
   };
 
-  const apply = (result: SwitcherResult, now = view?.now ?? "") => {
-    view = result.state === null ? null : { open: result.state, now };
+  const apply = (result: SwitcherResult) => {
+    view = result.state === null ? null : { open: result.state };
     setRecentThreadSwitcherOpen(view !== null);
     for (const listener of listeners) listener();
     if (view === null) {
@@ -166,7 +163,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       if (target !== null) navigateTo(target);
       return;
     }
-    apply(openSwitcher(list.keys, list.options), new Date().toISOString());
+    apply(openSwitcher(list.keys, list.options));
     if (view === null) return;
     // Capture scopes run newest first, so this one beats any a component (the composer's stash)
     // registered since mount.
@@ -346,7 +343,6 @@ function RecentThreadRow(props: {
   const { status, topStatus } = resolveSidebarThreadStatus(
     thread,
     resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
-    threadWokeAt(thread, { now: view.now }),
     gt,
   );
   const spoken = [

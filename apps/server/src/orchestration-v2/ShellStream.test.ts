@@ -399,11 +399,9 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
-  it("keeps older rows that are snoozed, live, or above a kept subagent or side chat, and still counts them", () => {
+  it("keeps older rows that are live or above a kept subagent or side chat, and still counts them", () => {
     const threads = [
       ...newest,
-      row("snoozed", 30, { snoozedUntil: DateTime.makeUnsafe(101 * DAY) }),
-      row("woke", 30, { snoozedUntil: DateTime.makeUnsafe(99 * DAY) }),
       row("running", 30, { activityRunStatus: "running" }),
       row("parent", 30),
       shellFixture({
@@ -429,14 +427,13 @@ describe("omitOlderSettledShells", () => {
     ];
     const result = omit(threads);
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual([
-      "snoozed",
       "running",
       "parent",
       "child",
       "side-chat-parent",
       "side-chat",
     ]);
-    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 5 }]);
+    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 3 }]);
   });
 
   it.effect("omits older settled threads and idle subagents when trimming", () =>
@@ -474,7 +471,6 @@ describe("omitOlderSettledShells", () => {
           all.map((thread) => ({
             ...thread,
             pinnedAt: null,
-            snoozedUntil: null,
             mayBeLive: false,
             hasRemoteTasks: thread.id.startsWith("remote-"),
           })),
@@ -672,8 +668,6 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
     settledOverride: null,
     settledAt: null,
     unsettledAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
     limitRecovery: null,
     pinnedAt: null,
     autoSettleDisabledAt: null,

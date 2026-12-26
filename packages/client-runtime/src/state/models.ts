@@ -209,7 +209,6 @@ export interface EnvironmentThreadShell {
   readonly latestUserAuthoredMessageAt?: string | null;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
-  readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
   readonly hasActionableProposedPlan: boolean;
   readonly pendingBackgroundTasks: ReadonlyArray<
@@ -226,8 +225,6 @@ export interface EnvironmentThreadShell {
   readonly settledOverride: "settled" | "active" | null;
   readonly settledAt: string | null;
   readonly unsettledAt: string | null;
-  readonly snoozedUntil: string | null;
-  readonly snoozedAt: string | null;
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecovery | null;
   readonly pinnedAt: string | null;
   readonly autoSettleDisabledAt?: string | null;
@@ -328,19 +325,6 @@ export function presentThreadShell(
         } satisfies ThreadRunSummary);
   const runtime = shellRuntime(thread);
   const waitsOnUserAction = backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
-  // The newest of an open question and every marked wait, so a snooze outlasts unrelated runs
-  // and any fresh ask wakes it. ISO stamps from the projection, so the newest sorts last.
-  const pendingUserInputAt = (thread.pendingBackgroundTasks ?? []).reduce<string | null>(
-    (newest, task) =>
-      task.needsUserAction === true &&
-      task.needsUserActionAt !== undefined &&
-      (newest === null || task.needsUserActionAt > newest)
-        ? task.needsUserActionAt
-        : newest,
-    thread.pendingRuntimeRequest?.kind === "user_input"
-      ? iso(thread.pendingRuntimeRequest.createdAt)
-      : null,
-  );
   return {
     environmentId,
     id: thread.id,
@@ -371,7 +355,6 @@ export function presentThreadShell(
     // Async questions count too, so a thread with any open question leaves Working. So does a
     // wait on work only the user can finish; that has no card, and its own end wakes the agent.
     hasPendingUserInput: thread.pendingRuntimeRequest?.kind === "user_input" || waitsOnUserAction,
-    pendingUserInputAt,
     pendingSubagentRequest,
     hasActionableProposedPlan: thread.hasActionableProposedPlan,
     pendingBackgroundTasks: thread.pendingBackgroundTasks ?? [],
@@ -388,8 +371,6 @@ export function presentThreadShell(
     settledOverride: thread.settledOverride,
     settledAt: nullableIso(thread.settledAt),
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
-    snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
-    snoozedAt: nullableIso(thread.snoozedAt ?? null),
     limitRecovery: thread.limitRecovery ?? null,
     pinnedAt: nullableIso(thread.pinnedAt ?? null),
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
