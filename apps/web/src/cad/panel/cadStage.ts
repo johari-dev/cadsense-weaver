@@ -132,6 +132,7 @@ export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
  */
 const isComingUp = (batch: CadBatch, { onshape }: LocalCopy) =>
   batch.finishing !== undefined &&
+  batch.hasBranchShape === true &&
   (batch.state._tag === "merged-unverified" || batch.state._tag === "merged") &&
   onshape !== null &&
   isFromSameBase(batch, onshape.source);

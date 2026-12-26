@@ -1201,6 +1201,55 @@ scenario(
     }),
 );
 
+scenario(
+  "H a part without newer work follows a merge that its sync refused, and so does the robot",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const { revision, source } = yield* mergedAs(world);
+      onshape.calls.length = 0;
+      yield* together.followMerge({ threadId, source, isPartNext: true });
+      // It was opened again meanwhile, so this is another revision than the one that was sent.
+      const refused = together.syncPart({ threadId, discardRevision: revision - 1 });
+      assert.strictEqual((yield* Effect.flip(refused))._tag, "CadRequestError");
+      yield* together.followMerge({ threadId, source });
+      yield* together.settled({ threadId }).pipe(passTime);
+      assert.strictEqual(
+        (yield* world.draft).manifest!.source.microversionId,
+        source.microversionId,
+      );
+      assert.strictEqual(yield* world.robotShows, onshape.now);
+      assert.lengthOf(
+        onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+        1,
+      );
+    }),
+);
+
+scenario("H a click on Sync that already read the merge is not followed by another read", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    onshape.calls.length = 0;
+    const [first] = yield* holdRobots(world, 1);
+    const { source } = yield* mergedAs(world);
+    const clicked = yield* Effect.forkChild(together.syncRobot({ threadId }));
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    yield* TestClock.adjust("1 second");
+    yield* together.followMerge({ threadId, source, isPartNext: true });
+    yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    yield* Deferred.succeed(first!, undefined);
+    yield* passTime(Fiber.join(clicked));
+    yield* together.settled({ threadId }).pipe(passTime);
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")),
+      1,
+    );
+  }),
+);
+
 scenario("H nothing is read when the part has not changed, or is not on the robot", (world) =>
   Effect.gen(function* () {
     const { onshape, together } = world;

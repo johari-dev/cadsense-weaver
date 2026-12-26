@@ -1552,8 +1552,8 @@ it("keeps the branch's shape after the merge until main's is here", async () => 
   const good = { _tag: "merged", ...merge } as const;
   for (const step of [
     during({ _tag: "merging" }),
-    during(unread, { finishing: "checking" }),
-    during(good, { finishing: "updating" }),
+    during(unread, { finishing: "checking", hasBranchShape: true }),
+    during(good, { finishing: "updating", hasBranchShape: true }),
   ]) {
     await act(() => cad.set(step));
     await expect.element(branch).toBeVisible();
@@ -1565,9 +1565,13 @@ it("keeps the branch's shape after the merge until main's is here", async () => 
   await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
   await expect.element(page.getByText("Onshape · Temporary branch")).not.toBeInTheDocument();
 
-  // Nobody brings it any more, and what broke in main is not what the branch had.
+  // Nobody brings it any more, the server has let go of it, or main broke and is not what the branch had.
   const broken = { _tag: "merged-broken", ...merge, problems: [problem({})] } as const;
-  for (const step of [during(good), during(broken, { finishing: "updating" })]) {
+  for (const step of [
+    during(good, { hasBranchShape: true }),
+    during(good, { finishing: "updating" }),
+    during(broken, { finishing: "updating", hasBranchShape: true }),
+  ]) {
     await act(() => cad.set(step));
     await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
     await expect.element(page.getByText("Onshape · Temporary branch")).not.toBeInTheDocument();

@@ -7,6 +7,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -101,6 +102,7 @@ const make = Effect.gen(function* () {
       readonly isTold: boolean;
       readonly studio: Omit<CadPartStudioRef, "microversionId">;
       readonly unknown: { readonly part: boolean; readonly robot: boolean };
+      readonly robotRevision: number;
     } | null,
     CadLocalError
   > {
@@ -127,7 +129,7 @@ const make = Effect.gen(function* () {
     // but the robot shows nothing but shapes.
     const isTold = isChanged || older === "robot";
     const unknown = { part: tabVersion === undefined, robot: onRobot === null };
-    return { older, isTold, studio, unknown };
+    return { older, isTold, studio, unknown, robotRevision: robot.revision };
   });
 
   /** Reads the open part again. Says why it could not, null when it could. */
@@ -143,8 +145,8 @@ const make = Effect.gen(function* () {
       ),
     );
   /** Keeps what is placed on the robot, and the robot from before until the new one is here. */
-  const readRobot = (threadId: ThreadId) =>
-    assemblies.sync({ threadId }).pipe(
+  const readRobot = (threadId: ThreadId, seen: number) =>
+    assemblies.sync({ threadId, seen }).pipe(
       Effect.as(null),
       Effect.catch((error) =>
         Effect.logWarning("Could not bring a CAD robot up to its part.", { error }).pipe(
@@ -153,23 +155,11 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  /** The last `followMerge` of each thread. */
-  const following = new Map<ThreadId, Fiber.Fiber<void>>();
-  /** Until the robot has followed every merge so far, also one that comes meanwhile. */
-  const followed = Effect.fnUntraced(function* (threadId: ThreadId) {
-    let seen: Fiber.Fiber<void> | undefined;
-    for (let last = following.get(threadId); last !== seen; last = following.get(threadId)) {
-      seen = last;
-      if (last !== undefined) yield* Fiber.await(last);
-    }
-  });
   /** Reads whichever is older again, until both are the same. The other can be read anew meanwhile. */
   const refresh = Effect.fn("CadPartAndRobot.refresh")(
     function* (threadId: ThreadId): Effect.fn.Return<Lags, CadLocalError> {
       let hasLearned = false;
       for (let round = 0; round < MAX_ROUNDS; round += 1) {
-        // The robot may be on its way already, and would be read twice.
-        yield* followed(threadId);
         const found = yield* compare(threadId);
         if (found === null) return NOTHING;
         // Without it, a change to any other tab would look like one to this one.
@@ -187,7 +177,8 @@ const make = Effect.gen(function* () {
           continue;
         }
         const part = found.older === "part" ? yield* readPart(threadId, found.studio) : null;
-        const robot = found.older === "robot" ? yield* readRobot(threadId) : null;
+        const robot =
+          found.older === "robot" ? yield* readRobot(threadId, found.robotRevision) : null;
         if (part !== null || robot !== null) return found.isTold ? { part, robot } : NOTHING;
       }
       // The last round can have done it.
@@ -281,18 +272,26 @@ const make = Effect.gen(function* () {
       );
 
   const syncRobot = andThenRefresh(assemblies.sync);
+  const compareBoth = andThenRefresh(() => Effect.void);
+  /** The last `followMerge` of each thread. */
+  const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
   )(function* ({ threadId, source, isPartNext = false }) {
-    const before = following.get(threadId);
-    // One after the other, because the one before can bring what this one is after.
-    const fiber = yield* (before === undefined ? Effect.void : Fiber.await(before)).pipe(
-      Effect.andThen(assemblies.readFrom({ threadId })),
-      Effect.flatMap((robot) =>
-        robot !== null && isOn(robot, source) && robot.ref.microversionId !== source.microversionId
-          ? (isPartNext ? assemblies.sync : syncRobot)({ threadId })
-          : Effect.void,
-      ),
+    const mergedBy = DateTime.formatIso(yield* DateTime.now);
+    const follow = Effect.gen(function* () {
+      for (let round = 0; round < MAX_ROUNDS; round += 1) {
+        const robot = yield* assemblies.readFrom({ threadId });
+        if (robot === null || !isOn(robot, source)) return;
+        const hasIt =
+          robot.ref.microversionId === source.microversionId || robot.askedAt > mergedBy;
+        if (hasIt) break;
+        // Somebody else can have read it since, from before the merge or after it.
+        yield* assemblies.sync({ threadId, seen: robot.revision });
+      }
+      if (!isPartNext) yield* compareBoth({ threadId });
+    });
+    const fiber = yield* follow.pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not bring a CAD robot up to a merge.", { error }),
       ),
@@ -352,7 +351,8 @@ const make = Effect.gen(function* () {
   const settled: CadPartAndRobot["Service"]["settled"] = Effect.fn("CadPartAndRobot.settled")(
     function* ({ threadId }) {
       // Only the first of them can set off the second.
-      yield* followed(threadId);
+      const follows = following.get(threadId);
+      if (follows !== undefined) yield* Fiber.await(follows);
       const refreshes = running.get(threadId);
       if (refreshes !== undefined) yield* Fiber.await(refreshes);
     },

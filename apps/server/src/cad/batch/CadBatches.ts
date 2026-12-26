@@ -713,6 +713,12 @@ const saidOf = (checked: SavedBatch["checked"]): NonNullable<CadBatch["agreed"]>
   };
 };
 
+const withoutModel = (saved: SavedBatch): SavedBatch => {
+  if (saved.checked === null) return saved;
+  const { modelId: _, ...checked } = saved.checked;
+  return { ...saved, checked };
+};
+
 const published = ({ batch, checked, retiredBranches, agreed, asks }: SavedBatch): CadBatch => {
   const { mayBeInMain, ...rest } = batch;
   const { plan, state } = batch;
@@ -729,6 +735,7 @@ const published = ({ batch, checked, retiredBranches, agreed, asks }: SavedBatch
     ...(mayBeInMain === true && !hasLanded(state) ? { mayBeInMain } : {}),
     plan: { ...plan, operations },
     checkedBranch: checked?.microversionId ?? null,
+    ...(hasLanded(state) && checked?.modelId !== undefined && { hasBranchShape: true }),
     ...(agreed && { agreed: saidOf(checked) }),
     ...(asks && state._tag === "ready-to-merge" && { asks }),
     replacedBranchIds: retiredBranches.map(({ workspaceId }) => workspaceId),
@@ -1228,18 +1235,15 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const known = refs.get(threadId);
         if (known !== undefined) return known;
-        const loaded = yield* load(threadId);
-        if (loaded !== null) yield* noteNewIds(threadId, loaded);
+        const saved = yield* load(threadId);
+        if (saved !== null) yield* noteNewIds(threadId, saved);
         // The server can have ended before what follows a checked merge or a discard, and nobody goes on with that.
         // An unchecked merge can still be checked, and its shape is looked at until then.
-        const isDone = ["merged", "merged-broken", "discarded"].includes(
-          loaded?.batch.state._tag ?? "",
-        );
-        if (loaded !== null && isDone)
-          yield* models
-            .dropBatch({ threadId, batchId: loaded.batch.batchId })
-            .pipe(logOnly("Could not drop the shape of a CAD batch"));
-        const ref: Ref = yield* SubscriptionRef.make(loaded);
+        const isDone =
+          saved !== null &&
+          ["merged", "merged-broken", "discarded"].includes(saved.batch.state._tag);
+        if (isDone) yield* dropModel(threadId, saved);
+        const ref: Ref = yield* SubscriptionRef.make(isDone ? withoutModel(saved) : saved);
         refs.set(threadId, ref);
         return ref;
       }),
@@ -1812,11 +1816,19 @@ const make = Effect.gen(function* () {
     return { ...check, places };
   });
 
-  /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
-  const dropShape = ({ threadId, saved }: Job) =>
+  const dropModel = (threadId: ThreadId, { batch: { batchId } }: SavedBatch) =>
     models
-      .dropBatch({ threadId, batchId: saved.batch.batchId })
+      .dropBatch({ threadId, batchId })
       .pipe(logOnly("Could not drop the shape of a CAD batch"));
+  /** The rebuilt shape no longer stands for this batch. A model that lingers does no harm. */
+  const dropShape = Effect.fnUntraced(function* (job: Job) {
+    // First, so that nobody is told to look at one that is gone.
+    if (job.saved.checked?.modelId !== undefined)
+      yield* job
+        .set(withoutModel(job.saved))
+        .pipe(logOnly("Could not note that the shape of a CAD batch is gone"));
+    yield* dropModel(job.threadId, job.saved);
+  });
 
   /** Reads the branch, with the microversion it had just before, so that a later edit shows. */
   const readBranch = Effect.fn("CadBatches.readBranch")(function* (

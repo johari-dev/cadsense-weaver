@@ -9226,6 +9226,28 @@ scenario("the assembly is brought up to a merge before the part is read again", 
   }),
 );
 
+scenario(
+  "shape: the panel hears of it for as long as it is there, also when newer work stays",
+  (world) =>
+    Effect.gen(function* () {
+      const { heard, through } = yield* follow(world);
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      world.change(setValue("Fillet", "radius", "5 mm"));
+      yield* world.merge;
+      yield* through("merged");
+      const said = heard
+        .filter(({ state }) => state._tag.startsWith("merged"))
+        .map(({ hasBranchShape = false }) => hasBranchShape);
+      assert.isTrue(said[0]);
+      assert.isFalse(said.at(-1));
+      assert.isNull(world.shape());
+      yield* world.restart;
+      assert.notProperty(yield* world.read, "hasBranchShape");
+    }),
+);
+
 scenario("shape: a merge that main cannot be refreshed from leaves none", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
