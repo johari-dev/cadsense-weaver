@@ -2587,6 +2587,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "Onshape's shape is different",
   "cd5ecc149906cb2e": "Ready to merge",
   "f76849bae0544ee1": "Merging into your main workspace",
   "dfad555b47820975": "Merged, not checked yet",
@@ -2624,6 +2625,8 @@
   "77e61803c4ce2d69": "Edits made on the temporary branch in Onshape are deleted with it.",
   "24894c6827082fb9": "Delete branch",
   "2fbd421139ce3c29": "Go back",
+  "165278edef959fdd": "Onshape built another shape than the preview.",
+  "48d8e14612b787f8": "Look at the differences with cad_check, find out why, and fix the draft.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4269,6 +4272,7 @@
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
+  "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
   "baa0adac5266265a": "The merge reached your main workspace, but Weaver has not seen every name and color of your parts there yet. Your draft still has them, and syncing drops them.",
   "a9a190b01e92c420": "The merge reached your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",
@@ -4502,6 +4506,47 @@
   "463eb2816817a907": "Turn around",
   "b819d267c8cdffcc": "Close section",
   "925dceca29b713ad": "Parts look hollow until the next change from Onshape.",
+  "03ac87dc8fd83f1c": [
+    "Onshape has less material around ",
+    ["at"],
+    ", in an area of ",
+    ["size"],
+    "."
+  ],
+  "f6c197f7f1b25bdc": [
+    "Onshape has more material around ",
+    ["at"],
+    ", in an area of ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "Onshape's surface is another one around ",
+    ["at"],
+    ", in an area of ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "The part on the temporary branch differs from the preview in one place.",
+        "other": [
+          "The part on the temporary branch differs from the preview in ",
+          ["count"],
+          " places."
+        ]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Onshape has ", ["onshape"], " parts, and the preview has ", ["here"], "."],
+  "031ba0f5699da951": "The largest:",
+  "f9ecd3da9a5eec18": "Orange shows where.",
+  "b9051a0c8a181f6a": "Merging brings Onshape's shape into your main workspace. Look at it first, or let the agent fix the draft.",
+  "c6382c9f960ca85f": "Onshape built the same shape as this computer did.",
+  "3a6493181d9b4b7d": "Weaver could not compare Onshape's shape with one from this computer. Look at the model before you merge.",
   "5ce0a9e744bc0d05": "Shapes",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Main",
@@ -4514,6 +4559,7 @@
   "289cfba8e660964f": "Without your latest changes",
   "3d08eca2d7d43f67": "Incomplete",
   "419f0d628cf40808": "Branch",
+  "8bf16630c6413c51": "Branch, from Onshape. It differs from the preview",
   "cd57cd90108802af": "Branch, from Onshape",
   "177bcd7ffb068e4d": "Save milestone",
   "2d185cc11c991d67": "Show shapes",
@@ -8051,6 +8097,7 @@
     ]
   ],
   "1c40409da2de624c": "Merge all",
+  "04b0c238a7120771": "Merge anyway",
   "facd55e537db0fe3": [
     [
       "count",

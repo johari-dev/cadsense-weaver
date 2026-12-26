@@ -2345,7 +2345,9 @@ live("tells what became of the last send, and where Onshape built something else
     send(ready({ _tag: "same" }));
     expect((yield* sentLines)![1]).toContain("is the one that this computer built");
     send(ready({ _tag: "not-compared", reason: "out-of-time" }));
-    expect((yield* sentLines)![1]).toMatch(/^Nobody has compared .* it took too long\.$/);
+    expect((yield* sentLines)![1]).toBe(
+      "Weaver could not compare Onshape's shape with one from this computer.",
+    );
 
     const place = {
       min: [0.1055, 0.03, 0],

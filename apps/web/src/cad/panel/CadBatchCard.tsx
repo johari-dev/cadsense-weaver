@@ -9,6 +9,7 @@ import type {
   CadPlacing,
   CadDraft,
   CadFeatureProblem,
+  CadShapeCheck,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CircleDashedIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
@@ -19,9 +20,9 @@ import { useComposerHandleContext } from "../../composerHandleContext";
 import { cn } from "../../lib/utils";
 import { textDirection } from "../../textDirection";
 import { valueChanges } from "../edit/sharedSizes";
-import { type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
+import { NO_MODEL, type RebuiltModel, useBatchChecks } from "../edit/useBatchChecks";
 import type { InUse } from "./followAgent";
-import { changeCount, fieldLabel } from "./cadChanges";
+import { changeCount, fieldLabel, lengthUnit } from "./cadChanges";
 import { CadChangeList } from "./CadChangeList";
 import { CadConfirm } from "./CadConfirm";
 import { cadFailureText, needsOnshapeOpened } from "./cadErrorText";
@@ -34,6 +35,7 @@ import {
   problemCauses,
   problemName,
 } from "./cadStage";
+import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { CAD_SURFACE_CLASS } from "./surface";
@@ -190,7 +192,7 @@ function useBatchTitle() {
           },
         )}`;
       case "ready-to-merge":
-        return gt`Ready to merge`;
+        return differs(state.shape) ? gt`Onshape's shape is different` : gt`Ready to merge`;
       case "merging":
         return gt`Merging into your main workspace`;
       case "merged-unverified":
@@ -666,19 +668,35 @@ function ReadyToMerge(
     readonly assemblies: CadAssemblyCheck | undefined;
     readonly alsoChanges: CadOtherTabs | undefined;
     readonly placed: CadPlacedCheck | undefined;
+    readonly shape: CadShapeCheck | undefined;
     readonly looks: CadLooksCheck | undefined;
   },
 ) {
-  const { batch, draft, problems } = props;
+  const { batch, draft, problems, shape } = props;
   const gt = useGT();
   const { finished, warning } = useBatchChecks(batch, props.rebuiltModel);
+  const largest = useLargestPlace();
+  const unit = lengthUnit(draft?.workingFeatures ?? []);
+  const another = differs(shape) ? shape : null;
   const listed = useListed();
   return (
     <Card
-      tone="success"
+      tone={another ? "warning" : "success"}
       batch={batch}
       buttons={
         <>
+          {another && !props.leavesCopies ? (
+            <AskAgent
+              isOfOtherPart={props.isOfOtherPart}
+              text={[
+                gt`Onshape built another shape than the preview.`,
+                largest(another, unit),
+                gt`Look at the differences with cad_check, find out why, and fix the draft.`,
+              ]
+                .filter((line) => line !== null)
+                .join(" ")}
+            />
+          ) : null}
           {props.leavesCopies ? (
             <DiscardButton
               batch={batch}
@@ -688,7 +706,7 @@ function ReadyToMerge(
               asksForLink
             />
           ) : (
-            <MergeButton {...props} canMerge={finished} />
+            <MergeButton {...props} canMerge={finished} isAnotherShape={another !== null} />
           )}
           <DiscardButton
             batch={batch}
@@ -699,16 +717,29 @@ function ReadyToMerge(
         </>
       }
     >
-      <p>
-        {problems.length === 0 ? (
-          <T>Every feature rebuilt on the temporary branch.</T>
-        ) : problems.some(({ brokenBefore }) => !brokenBefore) ? (
-          <T>Some features have warnings. Look at them before you merge.</T>
-        ) : (
-          <T>Your changes caused no new errors in this Part Studio.</T>
-        )}{" "}
-        <T>Merging updates your main workspace.</T>
-      </p>
+      {another ? (
+        <ShapeDifference
+          shape={another}
+          unit={unit}
+          isMarked={props.rebuiltModel !== null && props.rebuiltModel !== NO_MODEL}
+        />
+      ) : null}
+      {another && problems.length === 0 ? null : (
+        <p>
+          {problems.length === 0 ? (
+            <T>Every feature rebuilt on the temporary branch.</T>
+          ) : problems.some(({ brokenBefore }) => !brokenBefore) ? (
+            <T>Some features have warnings. Look at them before you merge.</T>
+          ) : (
+            <T>Your changes caused no new errors in this Part Studio.</T>
+          )}{" "}
+          {another ? null : (
+            <>
+              <ShapeAgrees shape={shape} /> <T>Merging updates your main workspace.</T>
+            </>
+          )}
+        </p>
+      )}
       {props.leavesCopies ? (
         <p className="text-warning-foreground">
           <T>
@@ -897,8 +928,14 @@ function AssemblyWarning({ lostParts, isComplete }: CadAssemblyCheck) {
   );
 }
 
-function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
-  const { batch, draft, actions } = props;
+function MergeButton(
+  props: BatchCardProps & {
+    readonly canMerge: boolean;
+    /** The user did not see this shape before, so they choose it knowingly. */
+    readonly isAnotherShape: boolean;
+  },
+) {
+  const { batch, draft, actions, isAnotherShape } = props;
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
@@ -933,13 +970,14 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
     <>
       <Button
         size="xs"
+        variant={isAnotherShape ? "outline" : "default"}
         disabled={!props.canMerge || actions.pending !== null}
         onClick={() => {
           setAsked(batch);
           setOpen(true);
         }}
       >
-        {label}
+        {isAnotherShape ? gt`Merge anyway` : label}
       </Button>
       <CadConfirm
         open={open}
@@ -947,6 +985,9 @@ function MergeButton(props: BatchCardProps & { readonly canMerge: boolean }) {
         title={gt`Merge into your main workspace?`}
         description={gt`Everyone who can open this document will see these changes.`}
         warnings={[
+          asked.state._tag === "ready-to-merge" && differs(asked.state.shape) ? (
+            <T>They will get the shape that Onshape built, which differs from your preview.</T>
+          ) : null,
           batch.mayBeInMain ? <MayBeInMain /> : null,
           hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
         ]}
@@ -1472,6 +1513,7 @@ export function CadBatchCard(props: BatchCardProps) {
           assemblies={state.assemblies}
           alsoChanges={state.alsoChanges}
           placed={state.placed}
+          shape={state.shape}
           looks={state.looks}
         />
       );

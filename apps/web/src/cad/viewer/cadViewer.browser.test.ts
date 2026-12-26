@@ -1669,6 +1669,56 @@ it("fades parts that are not in focus, which still hide what is behind them", as
   expect(changed(shot(), before)).toBeLessThan(SAME_PICTURE);
 });
 
+it("marks single faces and frames places, and fades nothing for it", async () => {
+  using opened = await openCubes();
+  const { viewer } = opened;
+  const shot = () => pixels(viewer.canvas, viewer.canvas.width, viewer.canvas.height);
+  const before = shot();
+  const isOrange = (x: number, y: number) => {
+    const [red, green, blue] = colorAt(viewer, x, y);
+    return red > green * 1.2 && green > blue * 1.4;
+  };
+  viewer.setFocus({ clear: "all", marked: [`near-face${FRONT!}`, "unknown"] });
+  await until(() => expect(isOrange(200, 150)).toBe(true));
+  // The rest is as it was: the green one beside it, also in its strength.
+  const side = 200 + 0.027 * PIXELS_PER_METER;
+  expect(hueAt(viewer, side, 150)).toBe("green");
+  expect(coverAt(viewer, side, 150)[3]).toBe(255);
+  viewer.select([`near-face${FRONT!}`]);
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("blue"));
+  viewer.select([]);
+  await until(() => expect(isOrange(200, 150)).toBe(true));
+
+  // A place without a face of its own, off to the left of the cubes.
+  const left = -0.022;
+  viewer.setFocus({
+    clear: "all",
+    boxes: [{ min: [left - 0.004, -0.004, -0.004], max: [left + 0.004, 0.004, 0.004] }],
+  });
+  await until(() => expect(hueAt(viewer, 200, 150)).toBe("red"));
+  const around = 200 + (left - 0.0043) * PIXELS_PER_METER;
+  await until(() =>
+    expect([-2, -1, 0, 1, 2].some((off) => isOrange(around + off, 150))).toBe(true),
+  );
+  // An edit's hint comes and goes beside it.
+  const isFramed = () => [-2, -1, 0, 1, 2].some((off) => isOrange(around + off, 150));
+  const base: ReadonlyArray<Vec3> = [
+    [0.014, 0.014, 0.005],
+    [0.026, 0.014, 0.005],
+    [0.026, 0.026, 0.005],
+    [0.014, 0.026, 0.005],
+  ];
+  const withFrame = shot();
+  viewer.setHint([{ effect: "add", loops: [base], along: [0, 0, 0.002] }]);
+  await until(() => expect(changed(shot(), withFrame)).toBeGreaterThan(SAME_PICTURE));
+  expect(isFramed()).toBe(true);
+  viewer.setHint(null);
+  await until(() => expect(changed(shot(), withFrame)).toBeLessThan(SAME_PICTURE));
+  expect(isFramed()).toBe(true);
+  viewer.setFocus(null);
+  await until(() => expect(changed(shot(), before)).toBeLessThan(SAME_PICTURE));
+});
+
 it("draws every part in one light material as clay, except for colors that mean something", async () => {
   const BLACK: CadColor = [20, 20, 22, 255];
   const GLASS: CadColor = [20, 20, 220, 90];
