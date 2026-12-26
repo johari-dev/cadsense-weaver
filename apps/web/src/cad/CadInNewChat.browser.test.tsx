@@ -169,6 +169,19 @@ it("E6 a tab that is closed while it loads leaves no row when nothing comes", as
   await expect.element(row).not.toBeInTheDocument();
 });
 
+it("E3 E6 keeps a chat whose tab was closed before Onshape answered, and does not list it", async () => {
+  await using app = await openEmptyChat("draft-closed-asking");
+  await expect.poll(() => app.session()?.cad?.isThere).toBe(false);
+  const ref = scopeThreadRef(ENVIRONMENT_ID, app.threadId);
+  await act(() => useRightPanelStore.getState().closeSurface(ref, "cad"));
+  await page.getByRole("button", { name: "New thread in render" }).last().click();
+  await expect.poll(app.isOpen).toBe(false);
+  await expect.element(row).not.toBeInTheDocument();
+  // The answer comes when nobody waits for it any more.
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 3) }));
+  await expect.element(row).toHaveAccessibleName(/^Gearbox plate, Unsent draft/);
+});
+
 it("E3 a new part counts before anything is in it", async () => {
   await using app = await openEmptyChat("draft-new-part");
   const nothing = { baseFeatures: [], workingFeatures: [], manifest: null };

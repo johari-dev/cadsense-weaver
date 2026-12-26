@@ -421,8 +421,9 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyV2StoreFields;
 
 /**
- * The CAD tab of a chat without a message. While nothing `isThere`, a link can still be on its way: until
- * Onshape says what it is, nobody but the open tab knows. `name` is of the part or robot, if it has one.
+ * What the CAD tab of a chat without a message has. It is there as soon as there was such a tab, also when
+ * it is closed again: nobody can tell that a link is on its way until Onshape says what it is. `isThere`
+ * is about the part or robot, and `name` is its name, if it has one.
  */
 const DraftCad = Schema.Struct({ isThere: Schema.Boolean, name: Schema.NullOr(Schema.String) });
 export type DraftCad = typeof DraftCad.Type;
@@ -603,8 +604,8 @@ interface ComposerDraftStoreState {
       interactionMode?: ProviderInteractionMode;
     },
   ) => void;
-  /** Notes what the CAD tab has, null without a tab. Only for a thread that waits for its first message. */
-  setDraftCad: (threadRef: ScopedThreadRef, cad: DraftCad | null) => void;
+  /** Notes what the CAD tab has or had. Only for a thread that waits for its first message. */
+  setDraftCad: (threadRef: ScopedThreadRef, cad: DraftCad) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
   clearProjectDraftThreadById: (
     projectRef: ScopedProjectRef,
@@ -2747,8 +2748,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const draftId = state.getDraftIdByRef(threadRef);
             const existing = draftId && state.draftThreadsByThreadKey[draftId];
             if (!draftId || !existing) return state;
-            const { cad: _before, ...rest } = existing;
-            const next = { ...rest, ...(cad && { cad }) };
+            const next = { ...existing, cad };
             if (draftThreadsEqual(existing, next)) return state;
             return {
               draftThreadsByThreadKey: { ...state.draftThreadsByThreadKey, [draftId]: next },

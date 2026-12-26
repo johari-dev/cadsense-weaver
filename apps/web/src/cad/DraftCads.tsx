@@ -25,7 +25,7 @@ export function DraftCads() {
       ),
     ),
   );
-  // Also without the tab once something is noted: what was loading when it closed can still fail.
+  // Once noted also without the tab: what was on its way when it closed can still come, or fail.
   const drafts = useComposerDraftStore(
     useShallow(({ draftThreadsByThreadKey }) =>
       Object.values(draftThreadsByThreadKey).flatMap(
@@ -38,12 +38,11 @@ export function DraftCads() {
   );
   return drafts.map((key) => {
     const threadRef = parseScopedThreadKey(key);
-    return threadRef && <DraftCad key={key} {...threadRef} hasTab={withCadTab.includes(key)} />;
+    return threadRef && <DraftCad key={key} {...threadRef} />;
   });
 }
 
-function DraftCad(props: ScopedThreadRef & { readonly hasTab: boolean }) {
-  const { environmentId, threadId, hasTab } = props;
+function DraftCad({ environmentId, threadId }: ScopedThreadRef) {
   const target = { environmentId, input: { threadId } };
   const localCopy = useAtomValue(cadEnvironment.localCopy(target));
   const assembly = useAtomValue(cadEnvironment.assembly(target));
@@ -59,7 +58,7 @@ function DraftCad(props: ScopedThreadRef & { readonly hasTab: boolean }) {
     const threadRef = scopeThreadRef(environmentId, threadId);
     // Before the server has answered, what was noted earlier stands.
     if (!isThere && !isKnown && getDraftSessionByRef(threadRef)?.cad) return;
-    setDraftCad(threadRef, isThere || hasTab ? { isThere, name } : null);
-  }, [isThere, isKnown, name, hasTab, environmentId, threadId]);
+    setDraftCad(threadRef, { isThere, name });
+  }, [isThere, isKnown, name, environmentId, threadId]);
   return null;
 }
