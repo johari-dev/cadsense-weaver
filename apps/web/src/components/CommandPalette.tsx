@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { asOnshapeLink, useOpenStartLink } from "../cad/start/startLink";
 import { startSlots } from "../cad/start/startSlots";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
@@ -609,7 +610,23 @@ function OpenCommandPaletteDialog(props: {
   const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
     browseEnvironment?.serverConfig?.environment.platform.os,
   );
-  const canBrowsePaths = browseEnvironmentId !== null && !isNewProjectView;
+  const openStartLink = useOpenStartLink();
+  const isAddProjectView =
+    currentView?.initialQuery !== undefined && currentView.groups.length === 0;
+  // Behind the path that Add project starts with, a link is no folder.
+  const startPath = isAddProjectView ? (currentView.initialQuery ?? "") : "";
+  // Without its https:// it could be a folder there.
+  const behindPath = query.slice(startPath.length);
+  const linkQuery =
+    query.startsWith(startPath) && /^https?:\/\//i.test(behindPath) ? behindPath : query;
+  const startLink =
+    startSlots.isOffered &&
+    workspaceFolder === null &&
+    !isNewProjectView &&
+    (currentView === null || isAddProjectView)
+      ? asOnshapeLink(linkQuery)
+      : null;
+  const canBrowsePaths = browseEnvironmentId !== null && !isNewProjectView && startLink === null;
   const browsePath = getFilesystemBrowsePath(query, browseEnvironmentPlatform, canBrowsePaths);
   const isBrowsing = browsePath.isBrowsing;
   const browseDirectoryPath = browsePath.directoryPath;
@@ -1731,6 +1748,26 @@ function OpenCommandPaletteDialog(props: {
     displayedGroups = newProjectGroups;
   } else if (isBrowsing || workspaceFolder !== null) {
     displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
+  }
+  if (startLink !== null) {
+    const openLink: CommandPaletteView["groups"][number] = {
+      value: "onshape-link",
+      label: gt`Projects`,
+      items: [
+        {
+          kind: "action",
+          value: "action:onshape-link",
+          searchTerms: [startLink],
+          title: gt`Open this Onshape link in a project`,
+          icon: <BoxIcon className={ITEM_ICON_CLASS} />,
+          run: async () => {
+            await openStartLink(startLink);
+          },
+        },
+      ],
+    };
+    // A search for a link can also be for the thread it was sent in.
+    displayedGroups = isAddProjectView ? [openLink] : [openLink, ...displayedGroups];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow = !isBrowsing && !isNewProjectView;

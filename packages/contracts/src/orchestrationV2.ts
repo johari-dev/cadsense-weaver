@@ -2465,6 +2465,8 @@ export const OrchestrationV2ShellStreamItemBase = Schema.Union([
     sequence: NonNegativeInt,
     location: Schema.Literals(["active", "archive"]),
     threadId: ThreadId,
+    /** Only a confirmed server deletion. Archives and older servers omit this flag. */
+    deleted: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 

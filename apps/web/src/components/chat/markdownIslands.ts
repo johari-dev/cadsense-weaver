@@ -8,6 +8,8 @@ export interface MarkdownIslandOptions {
   readonly components: Partial<Components>;
   /** Elements that need their React component; everything else renders as static HTML. */
   readonly isIsland: (node: Element) => boolean;
+  /** Equal inputs must give the same isIsland result for every node in the tree. */
+  readonly islandInputs: readonly unknown[];
   /** What a static element's component would have added, or the node itself when nothing. */
   readonly staticElement: (node: Element) => Element;
   /** Separates static HTML that `staticElement` renders differently, such as a heading offset. */
@@ -173,8 +175,18 @@ function renderContent(
  * without one become static HTML, which the browser builds without React reconciling each node.
  */
 export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions): ReactNode {
-  // The same elements again let React skip the block; islands still follow their context.
-  let signature = options.variant;
+  const { components, variant, islandInputs } = options;
+  const cached = renderedTrees.get(tree);
+  const compatible = cached?.components === components && cached.variant === variant;
+  if (
+    compatible &&
+    cached.islandInputs.length === islandInputs.length &&
+    islandInputs.every((input, index) => Object.is(input, cached.islandInputs[index]))
+  ) {
+    return cached.node;
+  }
+
+  let signature = "";
   const plan: Plan = { islands: new Set(), ancestors: new Set() };
   const visit = (node: Root | Element): boolean => {
     let below = false;
@@ -195,18 +207,21 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
     return below;
   };
   visit(tree);
-  const cached = renderedTrees.get(tree);
-  if (cached?.signature === signature && cached.components === options.components) {
-    return cached.node;
-  }
-  const node = tree.children.map((child, index) => renderContent(child, index, options, plan));
-  renderedTrees.set(tree, { signature, components: options.components, node });
+  // Different inputs can still select the same islands. They read current values from context.
+  const node =
+    compatible && cached.signature === signature
+      ? cached.node
+      : tree.children.map((child, index) => renderContent(child, index, options, plan));
+  renderedTrees.set(tree, { components, variant, islandInputs, signature, node });
   return node;
 }
 
 const renderedTrees = new WeakMap<
   Root,
-  { signature: string; components: Partial<Components>; node: ReactNode }
+  Pick<MarkdownIslandOptions, "components" | "variant" | "islandInputs"> & {
+    signature: string;
+    node: ReactNode;
+  }
 >();
 
 export function withProperties(node: Element, properties: Properties): Element {

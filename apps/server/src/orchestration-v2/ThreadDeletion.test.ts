@@ -19,11 +19,19 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { applyToProjection, emptyProjection } from "./ProjectionStore.ts";
+import {
+  bufferShellLiveStream,
+  coalesceShellApplicationEvents,
+  shellStreamItemFromThreadShell,
+  toShellApplicationEvent,
+} from "./ShellStream.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
@@ -136,6 +144,44 @@ function makeProjection(): OrchestrationV2ThreadProjection {
     })),
   };
 }
+
+it.effect("a slow shell socket keeps deletion when cancellations land in later batches", () =>
+  Effect.gen(function* () {
+    const plan = yield* planThreadDeletion({
+      command,
+      projection: makeProjection(),
+      attachmentIds: [],
+      now: deletedAt,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+    });
+    // Each event lands in its own projection window while the first ACK is pending.
+    const updates = plan.events.map((event, index) => {
+      const [stored] = coalesceShellApplicationEvents([
+        toShellApplicationEvent({ sequence: index + 2, commandId: command.commandId, event }),
+      ]);
+      if (!stored || !("event" in stored)) throw new Error("Expected a thread change");
+      return shellStreamItemFromThreadShell({ stored, shell: null });
+    });
+    const drained = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const source = Stream.concat(
+      Stream.make({ kind: "cursor" as const, sequence: 1 }),
+      Stream.fromIterable(updates).pipe(
+        Stream.onStart(Deferred.await(release)),
+        Stream.ensuring(Deferred.succeed(drained, undefined)),
+      ),
+    );
+    const pull = yield* Stream.toPull(bufferShellLiveStream(source, { maxItems: 3 }));
+    assert.deepEqual(yield* pull, [{ kind: "cursor", sequence: 1 }]);
+    yield* Deferred.succeed(release, undefined);
+    yield* Deferred.await(drained);
+    const removed = { kind: "thread.removed", location: "active", threadId } as const;
+    assert.deepEqual(yield* pull, [
+      { ...removed, sequence: 2, deleted: true },
+      { ...removed, sequence: plan.events.length + 1 },
+    ]);
+  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+);
 
 it.effect("cancels active work without reviving a run", () =>
   Effect.gen(function* () {

@@ -553,6 +553,16 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
   }),
 );
 
+live("the picture says where the cameras were only to who passed one", () =>
+  Effect.gen(function* () {
+    const { look } = yield* connect({ status });
+    for (const args of [{}, { views: ["front"] }])
+      expect((yield* look(args)).structuredContent).not.toHaveProperty("cameras");
+    const { structuredContent } = yield* look({ views: [{ azimuth: 20, elevation: 10 }] });
+    expect(structuredContent).toMatchObject({ cameras: [{ azimuth: 0 }] });
+  }),
+);
+
 live("R7.5 the picture says that mates and collisions are not checked", () =>
   Effect.gen(function* () {
     const { look } = yield* connect({ status });
