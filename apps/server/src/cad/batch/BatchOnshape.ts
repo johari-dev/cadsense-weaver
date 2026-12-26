@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
 import { decodeOwnTable } from "../mirror/PartStudioReads.ts";
+import type { RobotRead } from "../mates/robotRead.ts";
 import { type Insert, rowsOf } from "./placing.ts";
 
 /** Onshape answered a call with a 4xx, so the call did nothing. */
@@ -139,6 +140,28 @@ const LookAnswer = Schema.Struct({
 });
 /** Others could lead a request elsewhere, and were never seen. */
 export const isPartId = (partId: string) => /^[A-Za-z0-9_+/-]+$/.test(partId);
+const isJson = Schema.is(Schema.Json);
+/** Whether both answers about an assembly are of the very one that was asked for. */
+const isAnswerOf = (asked: {
+  readonly documentId: string;
+  readonly elementId: string;
+  readonly microversionId: string;
+}) => {
+  const isDefinition = Schema.is(
+    Schema.Struct({
+      rootAssembly: Schema.Struct({
+        documentId: Schema.Literal(asked.documentId),
+        elementId: Schema.Literal(asked.elementId),
+        documentMicroversion: Schema.Literal(asked.microversionId),
+      }),
+    }),
+  );
+  const isList = Schema.is(
+    Schema.Struct({ sourceMicroversion: Schema.Literal(asked.microversionId) }),
+  );
+  return (definition: Schema.Json, list: Schema.Json) => isDefinition(definition) && isList(list);
+};
+const HoldAnswer = Schema.Struct({ feature: Schema.Struct({ featureId: Schema.String }) });
 /** One group for each that was asked for, in that order, each with the ids of its new copies. */
 const InsertAnswer = Schema.Struct({
   insertInstanceResponses: Schema.Array(
@@ -363,6 +386,77 @@ export const make = (input: {
                   );
             }),
           ),
+
+    /**
+     * Holds a part of an assembly to another one, right where both are, and gives the id of that. In Onshape it
+     * is a group of the two. How it answers was never seen, so what came of it has to be read.
+     */
+    holdPart: (
+      branchId: OnshapeWorkspaceId,
+      assembly: OnshapeElementId,
+      { name, members }: { readonly name: string; readonly members: readonly [string, string] },
+    ) =>
+      branchId === mainId
+        ? Effect.die(new Error("A CAD batch tried to hold parts in the main workspace."))
+        : sendFor(HoldAnswer, {
+            method: "POST",
+            path: `/assemblies/d/${documentId}/w/${branchId}/e/${assembly}/features`,
+            body: {
+              btType: "BTFeatureDefinitionCall-1406",
+              feature: {
+                btType: "BTMMateGroup-65",
+                featureType: "mateGroup",
+                name,
+                suppressed: false,
+                parameters: [
+                  {
+                    btType: "BTMParameterQueryWithOccurrenceList-67",
+                    parameterId: "occurrencesQuery",
+                    queries: members.map((id) => ({
+                      btType: "BTMIndividualOccurrenceQuery-626",
+                      path: [id],
+                    })),
+                  },
+                ],
+              },
+            },
+          }).pipe(Effect.map(({ feature }) => feature.featureId)),
+
+    /**
+     * All that Onshape says of an assembly at one version, which never changes any more. An answer about
+     * anything else is none, or it could prove what is not so.
+     */
+    robotAt: Effect.fnUntraced(function* (
+      assembly: OnshapeElementId,
+      microversionId: OnshapeMicroversionId,
+    ) {
+      const path = `/assemblies/d/${documentId}/m/${microversionId}/e/${assembly}`;
+      const query = { includeMateFeatures: "true", includeNonSolids: "true" };
+      const ask = Effect.fnUntraced(function* (call: {
+        readonly path: string;
+        readonly query?: typeof query;
+      }) {
+        const { status, body } = yield* input.bridge.call({
+          ...call,
+          route: "read",
+          method: "GET",
+          accountId: input.accountId,
+        });
+        if (status === 200 && isJson(body)) return body;
+        const message = "Weaver cannot read the mates of the assembly.";
+        return yield* new OnshapeRejected({ status, message });
+      });
+      const [definition, list] = yield* Effect.all(
+        [ask({ path, query }), ask({ path: `${path}/features` })],
+        { concurrency: 2 },
+      );
+      const isAsked = isAnswerOf({ documentId, elementId: assembly, microversionId });
+      if (!isAsked(definition, list)) {
+        const message = "Onshape answered about another version of the assembly.";
+        return yield* new OnshapeRejected({ status: 200, message });
+      }
+      return { definition, list } satisfies RobotRead;
+    }),
 
     /**
      * Names and colors one part, in one call and one entry of the history. Doing it twice changes nothing
