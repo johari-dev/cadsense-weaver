@@ -316,7 +316,7 @@ const isInView = (
     return at !== null && at.x >= 0 && at.y >= 0 && at.x <= width && at.y <= height;
   });
 
-/** The user moves the camera, so the view is as they want it at this size. */
+/** The user moves the camera, or all of the model is being fitted: the view is as it should be at this size. */
 function takeHold() {
   resized = null;
   if (keptSize !== null) keptSize = size;
@@ -706,6 +706,7 @@ function receive(message: CadViewerMessage) {
         if (message.view !== "fit" || !nextView) nextView = message;
         return requestFrame(false);
       }
+      takeHold();
       const direction =
         message.view === "fit" ? (goal ?? shown.camera) : STANDARD_VIEWS[message.view];
       return moveTo(

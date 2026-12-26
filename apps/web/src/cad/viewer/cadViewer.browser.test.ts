@@ -2968,6 +2968,27 @@ it("W16 leaves a part alone that has grown and fits the wider canvas, until that
   expect(isWithin(viewer, 400, pair(0.038))).toBe(true);
 });
 
+it.each(["a part that has grown", "somebody"])(
+  "W17 fits again in a narrow canvas what %s had fitted into the wide one just before",
+  async (who) => {
+    using opened = await openCubes(pair(0.025));
+    const { viewer } = opened;
+    const grows = who !== "somebody";
+    await viewer.load("huge", cubes(pair(0.075)));
+    await narrow(opened, 800);
+    if (grows) await viewer.show("huge", "in-view");
+    else viewer.setView("fit");
+    const wide = await restingCamera(viewer);
+    const corners = pair(grows ? 0.08 : 0.03);
+    expect(isWithin(viewer, 800, corners)).toBe(true);
+    await narrow(opened, 400);
+    expect(isWithin(viewer, 400, corners)).toBe(false);
+    viewer.followSize();
+    expect((await restingCamera(viewer)).distance).toBeGreaterThan(wide.distance);
+    expect(isWithin(viewer, 400, corners)).toBe(true);
+  },
+);
+
 it("W13 leaves a zoom alone that came after the new size", async () => {
   using opened = await openCubes(pair(0.01));
   const { viewer } = opened;
