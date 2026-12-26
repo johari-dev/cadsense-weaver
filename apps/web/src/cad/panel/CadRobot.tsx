@@ -532,7 +532,7 @@ function OpenedRobot(props: {
       )}
       {isBehind ? (
         <p role="status" className={CAD_NOTE_CLASS}>
-          <T>The last changes to the new parts are drawn once the robot has loaded.</T>
+          <T>The last changes to the new parts are drawn once the assembly has loaded.</T>
         </p>
       ) : null}
       {newParts.failure === null ? null : (
