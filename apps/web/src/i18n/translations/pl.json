@@ -826,66 +826,7 @@
   "983f531acc51c3c2": "Dlaczego dostaję to pytanie?",
   "2f74dfe54d8347e3": "Pełny dostęp pomija zatwierdzenia, ale reguła pytania we własnych ustawieniach agenta pasuje do tej akcji, więc nadal pyta. Usuń lub zawęź tę regułę, aby te monity zniknęły.",
   "cbc3a1f744f559c2": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cadsense Weaver can't turn these off, so check the request and approve it if it's what you expect.",
-  "1c7d050a23500052": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Za ", ["count"], " dni"],
-        "many": ["Za ", ["count"], " dni"],
-        "one": ["Za ", ["count"], " dzień"],
-        "other": ["Za ", ["count"], " dni"]
-      }
-    ]
-  ],
-  "f228c092eb51cc3b": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Za ", ["count"], " godziny"],
-        "many": ["Za ", ["count"], " godzin"],
-        "one": ["Za ", ["count"], " godzinę"],
-        "other": ["Za ", ["count"], " godzin"]
-      }
-    ]
-  ],
-  "7df4770ed2f899a2": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Za ", ["count"], " minuty"],
-        "many": ["Za ", ["count"], " minut"],
-        "one": ["Za ", ["count"], " minutę"],
-        "other": ["Za ", ["count"], " minut"]
-      }
-    ]
-  ],
-  "6a19ec67db3fa549": "Niedziela",
-  "469ccff3173ec636": "Poniedziałek",
-  "f3076e7057c87fa6": "Wtorek",
-  "b02b6e9e7a51aa97": "Środa",
-  "0dada1421f88967c": "Czwartek",
-  "4c20bbeb65e064d1": "Piątek",
-  "32a5200d4ae4d47d": "Sobota",
-  "8721fa7a02392088": "Przyszła niedziela",
-  "7baec0e91cb4ca72": "Przyszły poniedziałek",
-  "11effed73c753917": "Przyszły wtorek",
-  "d0a666fc240c218c": "Przyszła środa",
-  "385c8e2059f2f19d": "Przyszły czwartek",
-  "74e399545dcd6c39": "Przyszły piątek",
-  "32f47785ff4bbcbc": "Przyszła sobota",
-  "8cd74f9ea1fb9909": "Dziś rano",
-  "07bd953b903252a7": "Dziś po południu",
-  "b5943dd2cffc2eaa": "Dziś wieczorem",
-  "e1196451c6b504c9": "Jutro",
-  "504971142f6036b6": "W przyszłym tygodniu",
-  "cba52a6b34d8905d": "Bezterminowo",
-  "2f6c81d757321d23": "teraz",
-  "8d962e28492f3fd6": [["minutes"], "m"],
   "410d2dafa1c24692": [["hours"], "h"],
-  "82e06f1c9780e8ed": [["days"], "d"],
   "758efd84eae21704": [
     [
       "kind",
@@ -2066,28 +2007,6 @@
   "32fc3d65c651252d": "Potwierdź działanie",
   "ba27d9c3929e12cb": "To działanie wymaga Twojego potwierdzenia.",
   "e74139c17fab1fa1": "Potwierdź",
-  "e1406cb6c1428090": "Wybierz prawidłową datę i godzinę w przyszłości.",
-  "578d93cf12c118e9": "Podaj dodatni czas trwania.",
-  "a7e9f255bcf28417": "Typ harmonogramu",
-  "24e2372c24823798": "Wybierz datę uśpienia",
-  "720d140facdddcfa": "Skróć czas",
-  "69477dd7cbc6c8ee": "Wydłuż czas",
-  "ab1925265e8f195c": "Minuty",
-  "1f3c5326013a2ef9": "Godziny",
-  "fa0ad46087381b40": "Dni",
-  "f6d726d56ccfbc87": "Niestandardowe uśpienie",
-  "0b2f3c24621a97aa": "Wybierz, kiedy uśpione wątki wrócą do Twojej skrzynki odbiorczej.",
-  "698572b38331f588": "Data i godzina",
-  "eb146ff3df3d7caf": "Czas trwania",
-  "81af3d2f7e49ea5b": "Data",
-  "4e847f9c1811718f": "Godzina",
-  "8d363ef3b1559819": "Uśpij na",
-  "3ec2048efef51b7b": "Jednostka",
-  "a7476472bdebf44b": "Minuty",
-  "14cd6f85bcc8f391": "Godziny",
-  "909d75a87db4ea85": "Dni",
-  "a91dd8bf0432d8e7": "Edytuj opcje uśpienia",
-  "8637f52504a3e1d3": "Uśpij",
   "696e95c6606be836": "Replay wymaga serwera deweloperskiego z projektem i dostawcą Replay (dev).",
   "76f973099c6a6d74": ["Nieznany scenariusz replay \"", ["model"], "\"."],
   "414d7c745e8f1b98": "Replay nie powiodło się",
@@ -2279,8 +2198,6 @@
   "290697130e4e1406": "Ponowne łączenie",
   "63017a5a1c6eb4e8": "Offline",
   "6268469827bc3657": "Plan gotowy",
-  "1afc6188772d29dd": "Nie udało się uśpić wątku",
-  "feb74aaaa671c005": "Ten czas uśpienia już minął. Wybierz inny czas.",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "c09ae2eda0c0bdb5": "To połączenie nie może zmieniać jednego lub więcej wybranych wątków.",
   "b80b9f86f2172c46": "Wszystkie projekty",
@@ -2289,28 +2206,12 @@
   "44d341907571bd4f": "Nie udało się zmienić nazwy wątku",
   "19180f7cff28da58": "Nie udało się dokończyć wątku",
   "a2443e01cb5501bc": "Nie udało się cofnąć dokończenia wątku",
-  "99b72aeecee88e20": "Nie udało się wybudzić wątku",
   "aaaf9d1c347e7d96": "Nie udało się przypiąć wątku",
   "00659cc1f70ba570": "Nie udało się odpiąć wątku",
-  "28aac5ae57d05f80": "Nie udało się uśpić wątku",
   "4155b76a259950e4": ["Dokończ (", ["count"], ")"],
-  "09c559484f1464e3": ["Uśpij (", ["count"], ")"],
   "bc5ec5a92e253965": "Niestandardowe…",
   "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Nie udało się uśpić ", ["count"], " wątków"],
-        "many": ["Nie udało się uśpić ", ["count"], " wątków"],
-        "one": ["Nie udało się uśpić ", ["count"], " wątku"],
-        "other": ["Nie udało się uśpić ", ["count"], " wątków"]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Nie udało się uśpić wątków",
   "67b15904fced4288": [
     [
       "count",
@@ -2360,7 +2261,6 @@
     ]
   ],
   "a23adc330fb9a3a3": "Pokaż mniej",
-  "738ac7479292dfc6": "Uśpione",
   "663f4b255cfd45d7": "Dokończone",
   "3fa8f2db539948b2": "Wczytywanie",
   "b655b62eded46c1a": "Nie udało się wczytać starszych wątków. Ponów",
@@ -2411,8 +2311,6 @@
   "2d8ddf92810b7fc5": "Przypnij wątek",
   "f3d6329e49155a25": "Cofnij dokończenie wątku",
   "62430a10261a50af": "Dokończ wątek",
-  "b4ed06cfd051c3f4": "Wybudź wątek",
-  "05c1a270adf3cba8": "Uśpij",
   "8b6b79702f5776bd": "Zmień nazwę wątku",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
@@ -2496,19 +2394,6 @@
       }
     ]
   ],
-  "7863022caf672849": [
-    "Uśpiono ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wątki"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątek"],
-        "other": [["count"], " wątków"]
-      }
-    ]
-  ],
   "f7fe3cc2801edda5": [
     "Odpięto ",
     [
@@ -2550,19 +2435,6 @@
   ],
   "0571a101175a0207": [
     "Cofnięto dokończenie ",
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wątków"],
-        "many": [["count"], " wątków"],
-        "one": [["count"], " wątku"],
-        "other": [["count"], " wątków"]
-      }
-    ]
-  ],
-  "d71cced3cd224ea9": [
-    "Cofnięto uśpienie ",
     [
       "count",
       "plural",
@@ -2650,8 +2522,6 @@
   "26510fdbb3f18bcb": "Ten wątek nie został jeszcze wczytany.",
   "bc7f37aa902e403d": "Nie można archiwizować, gdy dostawca jest aktywny.",
   "00fd39155f15d018": "Serwer tego środowiska nie obsługuje jeszcze dokańczania. Zaktualizuj serwer, aby użyć Dokończ.",
-  "2fe165f267edbf80": "Serwer tego środowiska nie obsługuje jeszcze usypiania. Zaktualizuj serwer, aby używać funkcji Uśpij.",
-  "57496b93966ad0f7": "Ten wątek czeka na Ciebie. Odpowiedz na oczekujące żądanie przed jego uśpieniem.",
   "c773f8ffc9995bd7": "Serwer tego środowiska nie obsługuje jeszcze wyłączania automatycznego dokańczania per wątek. Zaktualizuj serwer, aby z tego korzystać.",
   "9ade536105186bfc": "Serwer tego środowiska nie obsługuje jeszcze przypinania. Zaktualizuj serwer, aby użyć Przypnij.",
   "d1b05dce314d9c1e": "Odepnąć wątek \\\"ten wątek\\\"?",
@@ -4180,13 +4050,10 @@
   "80dfbd830cae1af9": "Czas resetu niedostępny; ponów ręcznie",
   "79a3055f03746fc2": "Osiągnięto limit użycia ChatGPT",
   "17c5901350cb0438": "Osiągnąłeś limit obszaru roboczego na używanie planu ChatGPT w innych aplikacjach.",
-  "c91d9833437dbf90": "Czas resetu minął. Ponów wątek ręcznie.",
   "47e24e1cc965deb3": "Nie udało się zmienić automatycznego wznawiania",
   "a1e2aa31871695e4": "Anuluj automatyczne wznawianie",
   "35caf7a3c7b51ac3": "Wznów teraz",
   "a6fa2e924e9b2ab2": "Wznów przy resecie",
-  "f10b3c4292c41962": "Obudź teraz",
-  "ed41217140d59b44": "Uśpij do resetu",
   "114274f13a0c0d40": "Ten kontekst nie jest już dostępny.",
   "d709f5b9ca38b7d9": "Wysyłanie…",
   "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
@@ -4514,14 +4381,10 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Nie udało się zatrzymać pracy w tle.",
   "7675677d0e0f3d4d": "Ten wątek nie jest już dostępny",
-  "28b9ab2fb372233a": ["Uśpione, pozostało ", ["remaining"]],
-  "5d941e754e3b1b2f": "Uśpione",
-  "4a837115df4980bb": "Wybudzanie...",
   "623ede11df14bf5a": ["Dokończone ", ["time"]],
   "8a93e58d6891b837": "Dokończone",
   "6f1c7414253a4eeb": "Cofanie dokończenia...",
   "728c07da35340d07": "Cofnij dokończenie",
-  "a94e98bb5f6ae323": "Wybudzono z uśpienia",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
   "fdf333d770d205eb": "Nie udało się sforkować tej odpowiedzi.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -7175,18 +7038,6 @@
   "73bdcde8e15c5551": "Niedostępny wybór",
   "8b479a8cc85ec5d8": "Szukaj w wątkach",
   "d8506254b2ca66a2": "Sekret",
-  "637537952d2b1f0a": [
-    [
-      "count",
-      "plural",
-      {
-        "few": "minuty",
-        "many": "minut",
-        "one": "minutę",
-        "other": "minut"
-      }
-    ]
-  ],
   "defe064067aaf23a": "Zapisany sekret, wprowadź nową wartość, aby go zastąpić",
   "baae238d32303934": "Nie ustawiono",
   "7b421fa00833aeca": "Podaj nazwę.",
@@ -7328,8 +7179,6 @@
   "c1ad7ceaf68ebad5": "Kolejność projektów",
   "2cbe9321e5d8acd4": "Automatyczne dokańczanie nieaktywnych wątków",
   "0b9bf3c26e587da8": "Wznawianie po limitach użycia",
-  "f969738f6417c716": "Uśpij do resetu limitów",
-  "d5110e041bd41b25": "Opcje uśpienia",
   "ce4c1599719b5fd0": "Zawijanie wierszy",
   "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
   "ba67250f7e0465a6": "Open subagents proactively",
@@ -7432,9 +7281,7 @@
   "684552d8719c3a60": "Zostaw puste, aby użyć \"~/\" przy otwarciu okna dodawania projektu.",
   "45d2bd7dfbb9f73a": "Zresetuj katalog bazowy dodawania projektów do domyślnego",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
-  "487cb8e319034ca3": "Uśpij",
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki po zresetowaniu ich limitów użycia. Automatyczne wznawianie możesz anulować w każdym wątku.",
-  "a2311e0445c5d648": "Usypiaj wątki do zresetowania ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
   "c3f360650bc87130": "Automatyczne dokańczanie",
   "b15891e39aabdcdc": "Wątki na pasku bocznym bez aktywności przez ten czas są dokańczane automatycznie.",
   "f04a742044ab187f": "Zresetuj automatyczne dokańczanie do domyślnego",
@@ -7545,18 +7392,6 @@
   "fa7abddc6635a0c7": "Podgląd",
   "25432b92f63341de": "Losuj",
   "819b8358f449c6c2": "Wysokość wiersza",
-  "1da20f6040c60f86": [
-    [
-      "count",
-      "plural",
-      {
-        "few": "godziny",
-        "many": "godzin",
-        "one": "godzinę",
-        "other": "godzin"
-      }
-    ]
-  ],
   "10a85bb6ce4c7947": [
     [
       "count",
@@ -7568,45 +7403,6 @@
         "other": "dni"
       }
     ]
-  ],
-  "4982cc81f15d2b83": [
-    [
-      "count",
-      "plural",
-      {
-        "few": "dni",
-        "many": "dni",
-        "one": "dzień",
-        "other": "dni"
-      }
-    ]
-  ],
-  "14c0cbf099871015": "Za",
-  "449d7c48b8113f6a": "Dzisiaj",
-  "e5ff1b8fe8ba62ee": "Opcje w każdym menu uśpienia, od najbliższych. Dni tygodnia oznaczają najbliższy po dzisiaj.",
-  "afdaed9cb0f89a4b": "Zresetuj opcje uśpienia do domyślnych",
-  "66a753ad66627601": "Minione na dzisiaj",
-  "39ec5f23729e7744": "Duplikat opcji powyżej",
-  "63bd95277a1e654f": "Ta sama godzina co opcja powyżej",
-  "82d83c6a4bb63a77": ["Opcja uśpienia ", ["number"]],
-  "278d44d3935722d1": ["Usuń opcję uśpienia ", ["number"]],
-  "2ac620aaa9462e5e": "Menu oferuje tylko Niestandardowe…",
-  "ae45aa87831dc0de": ["Menu teraz: ", ["options"]],
-  "ddeef0c04500cfb2": "Kiedy",
-  "826fef78c75deb51": "o",
-  "f2fa64d0e10aef83": "Godzina",
-  "1da5390b7fc0b145": "Zmniejsz",
-  "a9d12fc831bed0a8": "Ilość",
-  "fb81ab8ccef840ae": "Zwiększ",
-  "dfaf91038762f8cb": "Jednostka",
-  "61c679fe5bf0e3ee": "Dodaj opcję",
-  "deba65f5e2f62288": [
-    "Do ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " opcji"
   ],
   "70a1cf200c5e035f": "Brak uwierzytelnienia",
   "95e2dbc011342486": ["Zmniejsz ", ["label"]],
@@ -7984,8 +7780,6 @@
   "e404c53a38537561": "long lines code blocks file previews",
   "4af24674bbec752d": "right side panel browser resize size every all threads",
   "097214df6550b5b2": "sortuj projekty panel boczny ręcznie utworzone ostatnie",
-  "f1057208d1899124": "uśpij gotowe ustawienia czasy później dziś wieczorem jutro w przyszłym tygodniu przypomnij",
-  "79cc709a153be9b7": "użycie limit limit zapytań reset obudź odzyskaj kontynuuj",
   "97159b8f9c3349a4": "użycie limit limit zapytań reset odzyskaj kontynuuj",
   "c55651d29a848ecd": "sidebar project folders threads multiline details",
   "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
@@ -8179,7 +7973,6 @@
     ", gdy ta maszyna jest przeciążona. Zatrzymanie go pomoże pozostałym."
   ],
   "5b43574dce682f85": "Wystąpił błąd",
-  "f923e3ed6cf7fd31": "Uśpij wątek",
   "9440a93941cd8f94": "Konfigurowanie",
   "9d97a7f9e1151ede": "Cel",
   "a64bf8a49e0b84ca": "Pracuje",
@@ -8188,7 +7981,6 @@
   "853f8ef3cf7eddc8": "Wejście",
   "4e2cda7e59c8b279": "Ograniczone",
   "f2c2d92538d121a6": "Niepowodzenie",
-  "615d2fdc0a93bb24": "Obudzony",
   "3289313a9cc92802": "Gotowe",
   "915c92ecde05b381": "Oczekujące",
   "5d951bbad16901a1": "Przypięty",
@@ -8204,7 +7996,6 @@
       }
     ]
   ],
-  "2e39e8c8279662d7": "Obudź wątek teraz",
   "a8f30f631e2b010e": "Oczekiwanie na synchronizację ze swoim środowiskiem",
   "374dac09151d4578": "Oczekujące",
   "f3e8ac2b1320c301": [
@@ -8214,13 +8005,10 @@
       "v": "v"
     }
   ],
-  "4b53176b7af3d87a": "Uśpij wątek",
   "8e800a9dfe7f9487": "Dokończ",
   "dd46b84dfd8849bd": "Cofnij dokończenie",
-  "5c3e33c17a1c7cf2": "Obudź",
   "f8fec76a8dea38d4": "Niewysłany szkic",
   "b0b811c800c8af57": "Odepnij wątek",
-  "4851fe12e61ec84b": "Ukryj powiadomienie o obudzeniu",
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
   "467c8192b9726ba6": "Cofnij dokończenie wątku",
   "9e8470dfcf1004d6": "Dokończ wątek",
@@ -8233,18 +8021,6 @@
         "few": ["Dokończone ", ["count"], ","],
         "many": ["Dokończone ", ["count"], ","],
         "other": ["Dokończone ", ["count"], ","]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Uśpione,",
-        "few": ["Uśpione ", ["count"], ","],
-        "many": ["Uśpione ", ["count"], ","],
-        "other": ["Uśpione ", ["count"], ","]
       }
     ]
   ],
@@ -8393,7 +8169,6 @@
   "8b7fe7c0b46f87af": "Nie udało się skopiować ścieżki folderu",
   "10f133661b6c6ca9": "Kopiuj link: Prawy panel lub wątek",
   "f80e32a081fb3147": "Cofnij dokończenie",
-  "7e902de2e09b5afc": "Wybudź",
   "232e5d23fb153493": "Archiwizuj",
   "f9849d33b5718e2e": "Odepnij",
   "3929694003d683ca": "Usuń…",

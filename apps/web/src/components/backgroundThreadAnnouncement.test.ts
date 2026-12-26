@@ -23,7 +23,6 @@ function thread(
     runId: firstRun,
     runStatus: "running",
     activeRunId: null,
-    snoozed: false,
     ...state,
   };
 }
