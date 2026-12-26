@@ -88,10 +88,10 @@ const sketchEntity =
       construction: untag(definition.getField("construction")) === true,
       ...(shapes !== undefined && { shapes: String(shapes) }),
     };
-    // Onshape refuses such a sketch. Here, what refers to the id would find one or the other.
-    if (target.entities.some((other) => other.id === entity.id))
+    // What refers to a name two things have would find one or the other.
+    if (target.names(entity.id) || target.isNamedBy(entity))
       return call.unsupported(
-        `Two elements of a sketch have the id ${entity.id}. Give one another.`,
+        `Two things in a sketch have the name ${entity.id}, or that of one of its points. Give one another.`,
       );
     target.entities.push(entity);
     const named = (part: string) => `${entity.id}.${part}`;

@@ -387,7 +387,8 @@ function parameterValue(
       return literal(String(parameter.value));
     case "ParameterQuantity": {
       // The sketcher leaves out the expression of a count, such as a Bézier curve's degree.
-      const { value: count, expression = "", units } = parameter;
+      const { value: count, units } = parameter;
+      const expression = parameter.expression ?? "";
       const value = quantity(
         expression === "" && units === "" && typeof count === "number" ? String(count) : expression,
       );
@@ -499,20 +500,30 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
   const said = (name: string) => parameters.find(({ parameterId }) => parameterId === name);
   const says = (name: string) => said(name)?.value;
   const points = pairsOf(geometry, "interpolationPoints");
-  const inner = geometry["derivatives"];
-  if (typeof inner === "object" && inner !== null && Object.keys(inner).length > 0)
-    return undrawn("a spline given a direction at a point between its ends");
+  const inner = Object.entries(geometry["derivatives"] ?? {});
+  const isInner = ([key, value]: readonly [string, unknown]) =>
+    /^[1-9]\d*$/.test(key) && Number(key) < points.length - 1 && typeof value === "object" && value;
+  if (inner.length > 0)
+    return inner.every(isInner)
+      ? undrawn("a spline given a direction at a point between its ends")
+      : unreplayable("A sketch spline with derivatives written this way");
   // The sketcher writes a count's value and leaves its expression empty. An agent may do the reverse.
   const { expression, value } = said("splinePointParamCount") ?? {};
   const counts = [expression || undefined, value ?? undefined].flatMap((one) =>
-    one === undefined ? [] : [Number(one)],
+    one === undefined
+      ? []
+      : [typeof one === "boolean" || typeof one === "object" ? NaN : Number(one)],
   );
-  if (counts.length > 0 && counts.every((count) => count > 0 && count === counts[0]))
+  const [stated] = counts;
+  if (stated && Number.isInteger(stated) && stated > 0 && counts.every((one) => one === stated))
     return undrawn("a spline whose points have parameters of their own");
   if (counts.some((count) => count !== 0))
     return unreplayable("A sketch spline with a splinePointParamCount written this way");
   const closed = geometry["isPeriodic"] === true;
-  if (closed !== isWhole(entity)) return unreplayable("A closed sketch spline with ends");
+  if (closed !== isWhole(entity))
+    return unreplayable(
+      closed ? "A closed sketch spline with ends" : "An open sketch spline without ends",
+    );
   const [first, last] = [points[0], points.at(-1)];
   if (!first || !last || points.length < (closed ? 3 : 2))
     return unreplayable("A sketch spline with so few points");
@@ -583,6 +594,11 @@ function splineByControlPoints(entity: SketchEntityJson, geometry: Geometry): st
   const isAt = (parameter: number, end: number) =>
     Math.abs(parameter - end) <= SAME_PARAMETER * (last - first);
   const { startParam = first, endParam = last } = entity;
+  if (geometry["isBezier"] === true) {
+    const [start, end] = [poles[0]!, poles.at(-1)!];
+    if (isWhole(entity) || Math.hypot(start[0] - end[0], start[1] - end[1]) < 1e-8)
+      return unreplayable("A closed sketch Bézier curve");
+  }
   const isBezier =
     geometry["isBezier"] === true &&
     poles.length === degree + 1 &&

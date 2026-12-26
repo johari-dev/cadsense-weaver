@@ -122,12 +122,17 @@ export const CONSTRUCTION_BUILTINS = {
       );
     // std's Fit spline raises these errors itself for zero ends (with tolerantEquals, to 1e-8 m).
     const derivative = (name: "startDerivative" | "endDerivative", error: string) => {
-      if (field(name) === undefined || closed) return undefined;
+      if (field(name) === undefined || (closed && name === "endDerivative")) return undefined;
       const given = vector(call, field(name), 3, name);
       return Math.hypot(...given) <= 1e-8 ? regenError(call, error) : given;
     };
     const start = derivative("startDerivative", "FIT_SPLINE_ZERO_START_MAGNITUDE");
     const end = derivative("endDerivative", "FIT_SPLINE_ZERO_END_MAGNITUDE");
+    // std says only the end's is ignored then, and not how the other is met round the loop.
+    if (closed && start)
+      return call.unsupported(
+        "opFitSpline with a start derivative on a closed spline is not supported locally yet.",
+      );
     let curve: ReturnType<typeof fitSplineCurve> = null;
     try {
       curve = fitSplineCurve(oc, { points, closed, parameters, start, end });

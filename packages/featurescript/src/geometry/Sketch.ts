@@ -357,8 +357,9 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
   const knots = guess.slice(knotsAt, rangeAt);
   const [first, last] = [knots[degree]!, knots[count]!];
   const [from = first, to = last] = guess.slice(rangeAt);
-  // The kernel takes parameters a hair apart for one, which can be millimeters along the curve.
-  const apart = (last - first) * 1e-7;
+  // The kernel takes parameters a hair apart for one, which can be millimeters along the curve. It
+  // doesn't mind how long the whole range is.
+  const apart = Math.max(last - first, 1) * 1e-7;
   const isClear = (step: number) => step === 0 || step > apart;
   const rises = knots.every((knot, i) => i === 0 || isClear(knot - knots[i - 1]!));
   const isTrimmed = isClear(from - first) && isClear(last - to);
@@ -374,7 +375,10 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
   if (!rises || !isTrimmed || !whole || !clamped || !(from >= first && from < to && to <= last))
     return `The knots of ${entity.id} aren't written the way a spline's are known to be.`;
   const poles = Array.from({ length: count }, (_, i) => pole(i));
-  return { ...entity, degree, poles, knots, from, to };
+  const spline = { ...entity, degree, poles, knots, from, to };
+  if (closes !== 1 && !curveEnds(spline))
+    return `${entity.id} is an open spline that ends where it starts, which is not supported locally yet.`;
+  return spline;
 }
 
 /** How messages name an entity's kind, e.g. "a Bézier curve". */
@@ -494,6 +498,16 @@ export class Sketch {
     this.cuts = cuts;
     this.onRegion = onRegion;
     this.repeated = repeated;
+  }
+
+  /** Whether an entity, or a point of one, has this name. */
+  names(name: string): boolean {
+    return this.ref(name) !== null;
+  }
+  /** Whether an entity has the name of one of this one's points. */
+  isNamedBy({ id, kind }: SketchEntity): boolean {
+    const own = new Set(PARTS[kind].map((part) => `${id}.${part}`));
+    return this.entities.some((other) => own.has(other.id));
   }
 
   /**

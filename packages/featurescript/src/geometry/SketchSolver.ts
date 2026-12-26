@@ -439,18 +439,6 @@ function compile(
   const b = constraint.second ? layout.resolve(constraint.second) : undefined;
   const only = (...residuals: Residual[]): Compiled => ({ residuals, fixed: [] });
 
-  // Bézier curves, conics and splines keep their shape; nothing here can move them.
-  for (const [g, other] of [
-    [a, b],
-    [b, a],
-  ])
-    if (g?.kind === "curve" && type !== "FIX")
-      return (
-        (type === "TANGENT" && other && tangentAtEnd(g, other, x0)) || {
-          unsupported: `Sketch constraint ${type} on ${g.owner} (${g.description}) is not supported locally yet.`,
-        }
-      );
-
   // std's DimensionAlignment orients coincident and parallel axes, and directional distances. It
   // turns nothing on a distance between two lines, as recorded: see `distance`.
   // Anywhere else we'd have to guess what it means, so it stops rather than being dropped.
@@ -467,6 +455,18 @@ function compile(
     return {
       unsupported: `A ${type} sketch constraint with an alignment is not supported locally yet.`,
     };
+
+  // Bézier curves, conics and splines keep their shape; nothing here can move them.
+  for (const [g, other] of [
+    [a, b],
+    [b, a],
+  ])
+    if (g?.kind === "curve" && type !== "FIX")
+      return (
+        (type === "TANGENT" && other && tangentAtEnd(g, other, x0)) || {
+          unsupported: `Sketch constraint ${type} on ${g.owner} (${g.description}) is not supported locally yet.`,
+        }
+      );
 
   if (constraint.type === "FIX") {
     if (!a || b) return error("SKETCH_FIX_ONE_ENT");

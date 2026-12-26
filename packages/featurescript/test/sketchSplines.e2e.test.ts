@@ -151,6 +151,7 @@ const HILLS: Point[] = [
   [36, 12],
   [40, 0],
 ];
+const ONE_SPAN = [0, 0, 0, 0, 1, 1, 1, 1];
 const HILLS_KNOTS = [0, 0, 0, 0, 0.3, 0.55, 1, 1, 1, 1];
 /** Three lines from a curve's end down to y = -10 mm and back up to its start. */
 const box = ([x0, y0]: Point, [x1, y1]: Point) => [
@@ -263,6 +264,8 @@ describe("splines by their control points", () => {
     ];
     expect(area([bezier, floor], ties(degree))).toEqual([expect.closeTo(388.8, 6)]);
     expect(why([bezier, floor], ties({ ...degree, value: 4 }))).toMatch(/another degree/);
+    const empty = { ...degree, expression: null, units: undefined } as never;
+    expect(why([bezier, floor], ties(empty))).toMatch(/The expression ""/);
     // Its polygon can be dimensioned, but not made to move.
     const level = (id: string) =>
       holds("level", "HORIZONTAL", local("localFirst", `wave.cppolygon.${id}`));
@@ -339,6 +342,15 @@ describe("what's tied to a spline", () => {
     expect(area([wave(), base, before], joined)).toEqual([expect.closeTo(WAVE_AREA, 5)]);
     expect(why([wave(), base, askew], joined)).toMatch(/would have to move/);
     // A circle through the origin whose radius there is square to that.
+    // An alignment says something more, which isn't known.
+    const turned = {
+      ...tangent("before"),
+      parameters: [
+        ...tangent("before").parameters,
+        choice("alignment", "DimensionAlignment", "ANTI_ALIGNED"),
+      ],
+    };
+    expect(why([wave(), base, before], [turned])).toMatch(/with an alignment is not supported/);
     const round = circle("round", [-5, 2], Math.hypot(5, 2));
     const rounded = [...TIES, tangent("round")];
     expect(rebuilt([wave(), base, round], rounded).complete).toBe(true);
@@ -411,7 +423,12 @@ describe("splines that stop", () => {
       x: 0.012,
       y: 0.009,
     };
-    expect(why([wave(), base, again])).toMatch(/Two elements of a sketch have the id wave\.1\.int/);
+    const named = /Two things in a sketch have the name/;
+    expect(why([wave(), base, again])).toMatch(named);
+    // Nor for one of its ends, whichever comes first.
+    const start = { ...again, entityId: "wave.start", x: 0.04, y: 0 };
+    expect(why([wave(), base, start])).toMatch(named);
+    expect(why([start, wave(), base])).toMatch(named);
   });
 
   it("keeps a trim, or stops where the kernel would round it away", () => {
@@ -428,6 +445,11 @@ describe("splines that stop", () => {
     expect(area(cut(0.5, 0.2))).toEqual([expect.closeTo(30, 5)]);
     expect(why(cut(2e-9, 8e-10))).toMatch(/aren't written the way/);
     expect(why(cut(0.5, 2e-9))).toMatch(/aren't written the way/);
+    const tiny = segment(poles(steep, 1, [0, 0, 5e-10, 1e-9, 1e-9]), {
+      startParam: 2e-10,
+      endParam: 1e-9,
+    });
+    expect(why([tiny, circle("ring", [50, 0], 5)])).toMatch(/aren't written the way/);
   });
   it.each([
     [
@@ -474,6 +496,27 @@ describe("splines that stop", () => {
     [
       "leave it no length",
       segment(poles(HILLS.slice(0, 3), 2, [0, 0, 0, 0, 0, 0], { isBezier: true }), { endParam: 0 }),
+    ],
+    [
+      "open spline that ends where it starts",
+      segment(poles([...HILLS.slice(0, 5), HILLS[0]!], 3, HILLS_KNOTS)),
+    ],
+    [
+      "A closed sketch Bézier curve",
+      segment(poles([...HILLS.slice(0, 3), HILLS[0]!], 3, ONE_SPAN, { isBezier: true })),
+    ],
+    [
+      "A closed sketch Bézier curve",
+      segment(poles(WAVE, 3, ONE_SPAN, { isBezier: true, isPeriodic: true }), {
+        btType: "BTMSketchCurve-4",
+      }),
+    ],
+    ["An open sketch spline without ends", wave({}, { btType: "BTMSketchCurve-4" })],
+    ["derivatives written this way", wave({ derivatives: { 0: [0.02, 0.05] } })],
+    ["derivatives written this way", wave({ derivatives: { 1: null } })],
+    [
+      "splinePointParamCount written this way",
+      wave({}, { parameters: [{ ...amount("splinePointParamCount", ""), value: 1.5 }] }),
     ],
     ["other knots than", segment(poles(HILLS, 3, HILLS_KNOTS.slice(1)))],
     ["aren't written the way", segment(poles(HILLS, 3, [0, 0, 0.1, 0.2, 0.3, 0.55, 1, 1, 1, 1]))],
