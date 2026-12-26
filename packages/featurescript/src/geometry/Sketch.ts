@@ -786,8 +786,11 @@ export function addSketch(
   /** Why Onshape may not have this part of the regions. */
   const unsureOf = (shape: Shape, type: EntityType): string | undefined => {
     // Its regions and corners are recorded, but what an edge is picked for mostly minds its way.
-    const isTaken = (regions.cutBy.get(shape) ?? []).some((by) => by >= bounding.length);
-    if (sketch.onRegion && type === "EDGE" && isTaken)
+    // The body leads std to all of its edges.
+    const isTaken = (edge: Shape) =>
+      (regions.cutBy.get(edge) ?? []).some((by) => by >= bounding.length);
+    const taking = type === "EDGE" ? [shape] : type === "BODY" ? subShapes(oc, shape, "EDGE") : [];
+    if (sketch.onRegion && taking.some(isTaken))
       return "Which way Onshape takes an edge that a sketch has from another sketch's region isn't known. Pick a line drawn in the sketch.";
     const ends =
       type === "VERTEX" ? [shape] : type === "EDGE" ? subShapes(oc, shape, "VERTEX") : [];
