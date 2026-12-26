@@ -2697,10 +2697,9 @@
       }
     ]
   ],
-  "0fb6f4582dda7991": [
+  "e19cf3fa71c4e921": [
     "Weaver nie mógł użyć niektórych zmian w plikach roboczych CAD. ",
-    ["problem"],
-    " Najpierw ustal, której części dotyczyły. Przywróć je tylko wtedy, gdy jest to część otwarta teraz. W przeciwnym razie niczego nie zmieniaj ani nie usuwaj i daj mi znać."
+    ["problem"]
   ],
   "0d494bf97c2838c0": ["Inne operacje, które przez nie nie działają: ", ["count"], "."],
   "3fc5c982f4e884b2": "Usunąć tymczasową gałąź?",

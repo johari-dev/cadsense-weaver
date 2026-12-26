@@ -2538,10 +2538,9 @@
       }
     ]
   ],
-  "0fb6f4582dda7991": [
+  "e19cf3fa71c4e921": [
     "Weaver n'a pas pu utiliser certaines modifications des fichiers de travail CAO. ",
-    ["problem"],
-    " Trouvez d'abord pour quelle pièce elles ont été faites. Ne les rétablissez que s'il s'agit de la pièce ouverte maintenant. Sinon, ne modifiez et ne supprimez rien, et dites-le-moi."
+    ["problem"]
   ],
   "0d494bf97c2838c0": ["Autres fonctions en erreur à cause d'elles : ", ["count"], "."],
   "3fc5c982f4e884b2": "Supprimer la branche temporaire ?",

@@ -2554,10 +2554,9 @@
       }
     ]
   ],
-  "0fb6f4582dda7991": [
+  "e19cf3fa71c4e921": [
     "O Weaver não conseguiu usar algumas edições nos arquivos de trabalho CAD. ",
-    ["problem"],
-    " Primeiro descubra para qual peça elas foram feitas. Restaure-as somente se for a peça que está aberta agora. Caso contrário, não altere nem exclua nada e me avise."
+    ["problem"]
   ],
   "0d494bf97c2838c0": ["Outros recursos que quebraram por causa deles: ", ["count"], "."],
   "3fc5c982f4e884b2": "Excluir a ramificação temporária?",

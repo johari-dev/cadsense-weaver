@@ -590,8 +590,7 @@ export function UnreadableEdits(props: {
         <AskAgent
           threadRef={props.threadRef}
           isOfOtherPart={false}
-          // The server also keeps the edits to a part that was open before, and says how to restore them.
-          text={gt`Weaver could not use some edits to the CAD working files. ${{ problem }} First find out which part they were made for. Restore them only if that is the part that is open now. Otherwise change and delete nothing, and tell me.`}
+          text={gt`Weaver could not use some edits to the CAD working files. ${{ problem }}`}
         />
         {props.children}
       </div>

@@ -2666,7 +2666,7 @@ it("asks the agent to fix working files that keep the parts from being sent", as
   await expect
     .element(page.getByTestId("composer-editor"))
     .toMatchTextContent(
-      /^Weaver could not use some edits .* working\/features\.json is not valid JSON\. First find out which part/,
+      /^Weaver could not use some edits .* working\/features\.json is not valid JSON\.$/,
     );
 });
 

@@ -2735,6 +2735,23 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    it.effect("does not tell anyone to put the edits to a dropped part into the next one", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        yield* world.fs.writeFileString(world.workingPath, "{ not JSON");
+        const { revision } = yield* world.draft;
+        yield* world.startPart(revision);
+        const { workingFilesProblem } = yield* world.draft;
+        expect(yield* world.keptAside).toEqual(["{ not JSON"]);
+        expect(workingFilesProblem).toMatch(/features\.rejected-/);
+        expect(workingFilesProblem).toMatch(
+          /If they are for the part that is open now, make them again/,
+        );
+        expect(workingFilesProblem).toMatch(/leave both files alone/);
+      }),
+    );
+
     it.effect("notices the second of two direct saves made from the same revision", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

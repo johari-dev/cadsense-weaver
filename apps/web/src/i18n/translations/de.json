@@ -2541,10 +2541,9 @@
       }
     ]
   ],
-  "0fb6f4582dda7991": [
+  "e19cf3fa71c4e921": [
     "Weaver konnte einige Änderungen an den CAD-Arbeitsdateien nicht verwenden. ",
-    ["problem"],
-    " Finde zuerst heraus, für welches Teil sie gemacht wurden. Stelle sie nur wieder her, wenn es das Teil ist, das jetzt geöffnet ist. Sonst ändere und lösche nichts und sag mir Bescheid."
+    ["problem"]
   ],
   "0d494bf97c2838c0": ["Weitere Features, die deswegen defekt sind: ", ["count"], "."],
   "3fc5c982f4e884b2": "Temporären Branch löschen?",
