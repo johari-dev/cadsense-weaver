@@ -762,13 +762,13 @@ it("T2 T3 T4 T8 T9 looks at the part during a send, and edits nothing", async ()
   await expect.element(measured, SLOW).toBeVisible();
 
   // Once checked, it is ready for a moment before the merge that was agreed to begins.
-  for (const state of [
-    { _tag: "checking" },
-    { _tag: "ready-to-merge", problems: [] },
-    { _tag: "merging" },
+  for (const [state, said] of [
+    [{ _tag: "checking" }, "Checking in Onshape"],
+    [{ _tag: "ready-to-merge", problems: [] }, "Checking in Onshape"],
+    [{ _tag: "merging" }, "Merging into your main workspace"],
   ] as const) {
     await act(() => app.cad.set({ batch: batchOf(state, { agreed: {} }) }));
-    await expect.element(button("Stop")).toBeVisible();
+    await expect.element(page.getByText(said).last()).toBeVisible();
     await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
     for (const name of [...EDITING, /^Undo/, /^Redo/])
       await expect.element(button(name)).toBeDisabled();
@@ -798,7 +798,8 @@ it("T10 adds nothing to the shape of a temporary branch", async () => {
   );
   await expect.element(button("With changes")).toHaveAttribute("aria-pressed", "true");
   await expect.element(button("Measure"), SLOW).toBeEnabled();
-  await button("Add hole").click();
+  // Forced, because a click otherwise waits until the button is no longer off.
+  await button("Add hole").click({ force: true });
   await expect.element(page.getByText(/^This shape is on a temporary branch/)).toBeVisible();
   await expect.element(button("Add hole")).toHaveAttribute("aria-pressed", "false");
   await button("Synced").click();
@@ -830,7 +831,14 @@ it.each([
     // What to do next is said beside the card and not under it.
     const next = page.getByRole("status").filter({ hasText: /^Click a flat face/ });
     await expect.element(next).toBeVisible();
-    await vi.waitFor(() => expect(isOnTop(next)).toBe(true));
+    // Clicks go through it to the model, so only its place can tell.
+    const card = page.getByRole("heading", { name: "In Onshape's main" }).element();
+    await vi.waitFor(() => {
+      const [words, title] = [next.element(), card].map((each) => each.getBoundingClientRect());
+      const done = button("Done").element().getBoundingClientRect();
+      const isBeside = words!.right < title!.left || words!.top > done.bottom;
+      expect(isBeside || words!.bottom < title!.top).toBe(true);
+    });
     await vi.waitFor(() => expect(isOnTop(button("Done"))).toBe(true));
     await app.panel.screenshot({ path: `__screenshots__/cad-panel/tools-after-send-${label}.png` });
   },
