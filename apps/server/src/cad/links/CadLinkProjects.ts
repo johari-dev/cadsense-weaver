@@ -67,15 +67,15 @@ const make = Effect.gen(function* () {
     const { projectId } = yield* fs.readFileString(note).pipe(Effect.flatMap(decodeNote));
     const project = Option.getOrNull(yield* projects.getById(projectId));
     if (project === null) return null;
+    const { workspaceRoot } = project;
+    // Its chats are still there, so somebody who has only tidied up gets the folder back, empty.
+    if (path.dirname(workspaceRoot) === folders.namedProjectsRoot)
+      yield* fs.makeDirectory(workspaceRoot, { recursive: true });
     // Whoever opens its document again wants it back, with its chats.
     if (project.archivedAt != null) {
       const commandId = CommandId.make(`cad-link:${yield* random.uuidV4()}`);
       yield* projects.update({ commandId, projectId, archived: false });
     }
-    const { workspaceRoot } = project;
-    // Its chats are still there, so somebody who has only tidied up gets the folder back, empty.
-    if (path.dirname(workspaceRoot) === folders.namedProjectsRoot)
-      yield* fs.makeDirectory(workspaceRoot, { recursive: true });
     return projectId;
   });
   const projectFor = Effect.fn("CadLinkProjects.projectFor")(
@@ -91,16 +91,15 @@ const make = Effect.gen(function* () {
         }),
       );
       if (known !== null) return known;
-      const { projectId } = yield* folders.createNamedProject({ name });
+      const projectId = ProjectId.make(yield* random.uuidV4());
+      // Before the project, so that no crash or full disk can leave one that no later link finds. A note of a
+      // project that was never made is as good as none.
       yield* encodeNote({ formatVersion: 1, projectId }).pipe(
         Effect.flatMap((contents) => writeFileStringAtomically({ filePath: note, contents })),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
-        // The project is there and can be used. Only a later link would not find it.
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not note which project a CAD document has.", { cause }),
-        ),
       );
+      yield* folders.createNamedProject({ name, projectId });
       return projectId;
     },
     Effect.catch((cause) =>
@@ -108,7 +107,7 @@ const make = Effect.gen(function* () {
         Effect.andThen(Effect.fail(refuse("project-failed"))),
       ),
     ),
-    // Or a client that goes away in between would leave a project that no link finds.
+    // A client that goes away in between would leave a project it knows nothing of.
     Effect.uninterruptible,
     (effect, documentId) => documentLock.withLock(documentId, effect),
   );
@@ -118,7 +117,9 @@ const make = Effect.gen(function* () {
     url,
     name,
   }) {
-    const { documentId, workspaceId, elementId } = yield* parseLink(url);
+    const { documentId, workspaceId, versionId, microversionId, elementId } = yield* parseLink(url);
+    if (versionId !== undefined || microversionId !== undefined)
+      return yield* refuse("saved-version");
     if (workspaceId === undefined || elementId === undefined) return yield* refuse("no-tab");
     const input = { threadId, url: linkOf(documentId, workspaceId, elementId) };
     const tabName = yield* together.openRobot(input).pipe(

@@ -485,7 +485,7 @@ const CadReadLinkRpc = Rpc.make(CAD_WS_METHODS.readLink, {
 /**
  * Opens the assembly or Part Studio in the thread, and only then finds or makes the project of its document.
  * A link that does not open, or a call that ends before, leaves no project. The thread need not exist yet:
- * the caller starts it in the project of the answer.
+ * the caller starts it in the project of the answer. Each link gets a thread of its own.
  */
 const CadOpenLinkRpc = Rpc.make(CAD_WS_METHODS.openLink, {
   payload: CadOpenLinkInput,
