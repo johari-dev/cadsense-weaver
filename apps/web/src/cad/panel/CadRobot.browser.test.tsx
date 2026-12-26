@@ -1190,6 +1190,24 @@ it("E3 reads only the part that stays picked, and again over what came meanwhile
   expect(imports(app)).toHaveLength(2);
 });
 
+it("E4 opens the part when asked right after the click, and does not read it again", async () => {
+  await using app = await openRobot(withNew([]));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  using _timers = { [Symbol.dispose]: () => void vi.useRealTimers() };
+  await app.click("arm p1");
+  await expect.element(button("Open part")).toBeEnabled();
+  // Not by the mouse, which waits until nothing moves any more.
+  await act(() => (button("Open part").element() as HTMLElement).click());
+  const opened = [{ threadId: thread.id, url: PLATE_LINK }];
+  await vi.waitFor(() => expect(imports(app)).toEqual(opened));
+  await expect.element(button("Open part")).toBeEnabled();
+  // It is open, and this window has not heard of it yet. The read for the click would be due now.
+  await act(() => vi.advanceTimersByTime(1_000));
+  await act(() => app.cad.set({ draft: partOf("4", 415, []) }));
+  await expect.element(button("Back to Practice robot")).toBeVisible();
+  expect(imports(app)).toEqual(opened);
+});
+
 it("E2 E12 leaves unsent changes alone, and says what to do first", async () => {
   await using app = await openRobot({ ...withNew([]), draft: partOf("7", 421) });
   await app.click("arm p1");
@@ -1437,11 +1455,12 @@ it("E8 does not go on with a send that an undo has just outdated", async () => {
 });
 
 it("E5 says when nobody knows of a last send, for which no other part is opened", async () => {
-  await using app = await openRobot({ ...withNew([]), isBatchUnreadable: true }, 760, batchless);
+  const world = { ...withNew([]), batchUnreadableIn: batchless.id };
+  await using app = await openRobot(world, 760, batchless);
   await app.click("arm p1");
   await expect.element(page.getByRole("alert").getByText(/on this computer/)).toBeVisible();
   expect(imports(app)).toEqual([]);
-  await act(() => app.cad.set({ isBatchUnreadable: false }));
+  await act(() => app.cad.set({ batchUnreadableIn: null }));
   await button("Try again").click();
   await vi.waitFor(() => expect(imports(app)).toHaveLength(1));
 });

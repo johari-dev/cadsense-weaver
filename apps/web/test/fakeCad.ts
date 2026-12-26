@@ -280,7 +280,11 @@ export interface CadWorld {
   readonly bought: ReadonlyArray<CadBoughtPart> | null;
   /** The list of them cannot be read, or not any more. */
   readonly isPlacingUnreadable: boolean;
-  readonly isBatchUnreadable: boolean;
+  /**
+   * The thread whose last send cannot be read. Only that one: the app still listens for the threads of earlier
+   * tests, and an error would end that for good.
+   */
+  readonly batchUnreadableIn: ThreadId | null;
 }
 
 interface PlacingEdits {
@@ -369,7 +373,7 @@ const EMPTY: CadWorld = {
   placing: null,
   bought: null,
   isPlacingUnreadable: false,
-  isBatchUnreadable: false,
+  batchUnreadableIn: null,
 };
 // Shared by all scenarios: the app keeps a subscription for minutes after its last reader.
 const world = Effect.runSync(SubscriptionRef.make(EMPTY));
@@ -630,10 +634,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             }));
       }),
     ),
-    answerRpc(CAD_WS_METHODS.subscribeBatch, () =>
+    answerRpc(CAD_WS_METHODS.subscribeBatch, ({ threadId }: CadThreadInput) =>
       pick((state) => state).pipe(
-        Stream.mapEffect(({ batch, isBatchUnreadable }) =>
-          isBatchUnreadable
+        Stream.mapEffect(({ batch, batchUnreadableIn }) =>
+          batchUnreadableIn === threadId
             ? Effect.fail(new CadRequestError({ reason: "storage-failed" }))
             : Effect.succeed(batch),
         ),
