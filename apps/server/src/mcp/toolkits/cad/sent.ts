@@ -1,10 +1,4 @@
-import type {
-  CadBatch,
-  CadDraft,
-  CadShapeCheck,
-  CadShapePlace,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { CadBatch, CadDraft, CadShapePlace, ThreadId } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
