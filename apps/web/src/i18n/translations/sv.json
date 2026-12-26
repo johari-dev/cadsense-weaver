@@ -2045,6 +2045,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "Länken kunde inte öppnas.",
+  "fca27cf2f3dfaccd": "Det gick inte att avbryta.",
   "8d870b2068d01d62": "Delen kunde inte öppnas.",
   "e0f68c2e11d6a0a1": "Startar om…",
   "791034d8f578b489": "Kopiera uppdateringskommando",
@@ -4573,6 +4574,8 @@
   "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "6fa2967345a7e558": ["Öppnar ", ["name"]],
+  "2c8d0f5b208b8112": "Visas som helhet när alla delar är här.",
   "6c7a041009211754": "Läser in delar",
   "3a0664a2c7e03e17": [
     [

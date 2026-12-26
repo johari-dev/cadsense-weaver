@@ -2053,6 +2053,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "Der Link konnte nicht geöffnet werden.",
+  "fca27cf2f3dfaccd": "Abbrechen war nicht möglich.",
   "8d870b2068d01d62": "Das Teil konnte nicht geöffnet werden.",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "791034d8f578b489": "Update-Befehl kopieren",
@@ -4617,6 +4618,8 @@
   "a28dff6e4d10f8e1": "Verstanden",
   "368eb73a01ecd1b4": "Synchronisieren",
   "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
+  "6fa2967345a7e558": [["name"], " wird geöffnet"],
+  "2c8d0f5b208b8112": "Erscheint als Ganzes, sobald jedes Teil da ist.",
   "6c7a041009211754": "Teile werden geladen",
   "3a0664a2c7e03e17": [
     [

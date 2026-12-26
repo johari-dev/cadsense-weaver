@@ -319,6 +319,7 @@ const connect = Effect.fn("connect")(function* (
             readFrom: () => Effect.die("unused"),
             learnTabVersions: () => Effect.die("unused"),
             sync: () => Effect.die("An agent syncs nothing."),
+            cancel: () => Effect.die("An agent cancels nothing."),
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),

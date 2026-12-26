@@ -2059,6 +2059,7 @@
     ]
   ],
   "ed51fdcbb49c93c1": "No se pudo abrir el enlace.",
+  "fca27cf2f3dfaccd": "No se pudo cancelar.",
   "8d870b2068d01d62": "No se pudo abrir la pieza.",
   "e0f68c2e11d6a0a1": "Reiniciando…",
   "791034d8f578b489": "Copiar comando de actualización",
@@ -4579,6 +4580,8 @@
   "a28dff6e4d10f8e1": "Entendido",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "6fa2967345a7e558": ["Abriendo ", ["name"]],
+  "2c8d0f5b208b8112": "Aparece entero cuando están todas las piezas.",
   "6c7a041009211754": "Cargando piezas",
   "3a0664a2c7e03e17": [
     [

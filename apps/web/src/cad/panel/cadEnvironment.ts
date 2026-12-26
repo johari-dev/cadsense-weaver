@@ -63,6 +63,10 @@ export const cadEnvironment = {
     label: "environment-command:cad:sync-assembly",
     tag: CAD_WS_METHODS.syncAssembly,
   }),
+  cancelAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:cancel-assembly",
+    tag: CAD_WS_METHODS.cancelAssembly,
+  }),
   /** Only for whoever shows the robot: the server draws the placed parts for as long as somebody listens. */
   placing: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:placing",
