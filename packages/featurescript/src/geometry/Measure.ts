@@ -1,5 +1,5 @@
 import type { Vec3 } from "./Sketch.ts";
-import { subShapes, surfaceKind, type Oc, type Shape } from "./occt.ts";
+import { curveKind, subShapes, surfaceKind, type Oc, type Shape } from "./occt.ts";
 
 /**
  * Volumes and areas with their centers and moments, for shapes OpenCascade's own integrals get wrong.
@@ -8,7 +8,7 @@ import { subShapes, surfaceKind, type Oc, type Shape } from "./occt.ts";
  *
  * Here every integral over a face becomes one along its edges (Green's theorem): the way across the
  * face, from one side to the edge, is done exactly for flat, extruded and round faces, and span by
- * span for others. Along an edge, stretches between knots are halved until two halves agree with the
+ * span for others. One of those that nothing is cut from is summed up span by span. Along an edge, stretches between knots are halved until two halves agree with the
  * whole. A result that doesn't settle is null.
  */
 export interface Measured {
@@ -29,6 +29,14 @@ const GAUSS = [
   [-x!, w!],
   [x!, w!],
 ]) as readonly (readonly [number, number])[];
+/** The same with 5 points, to tell what 8 are worth. */
+const GAUSS_5 = [
+  [0, 0.5688888888888889],
+  [-0.5384693101056831, 0.47862867049936647],
+  [0.5384693101056831, 0.47862867049936647],
+  [-0.906179845938664, 0.23692688505618908],
+  [0.906179845938664, 0.23692688505618908],
+] as const;
 /** The same with 3 points, exact for polynomials up to the fifth degree. */
 const GAUSS_3 = [
   [-Math.sqrt(3 / 5), 5 / 9],
@@ -41,8 +49,8 @@ const AGREED = 1e-12;
 /** The largest share of its size a result may be unsure of. */
 const UNSURE = 1e-7;
 const DEEPEST = 24;
-/** Points looked at before giving up: about 20 seconds. */
-const PATIENCE = 5_000_000;
+/** Points looked at before giving up: 10 to 40 seconds. */
+const PATIENCE = 10_000_000;
 
 type Sums = number[];
 const COUNT = 10;
@@ -83,8 +91,11 @@ const inArea: Weigh = (sums, w, [x, y, z], nx, ny, nz) => {
 /** Faces straight along v, and faces round about an axis along u. */
 const STRAIGHT = new Set(["Plane", "SurfaceOfExtrusion"]);
 const ROUND = new Set(["Cylinder", "Cone", "Sphere", "Torus", "SurfaceOfRevolution"]);
+/** Whether faces of a kind are integrated along their edges alone, in no time. */
+export const isIntegratedFast = (kind: string) => STRAIGHT.has(kind) || ROUND.has(kind);
 
-class GivenUp extends Error {}
+/** Thrown when the points allowed run out. */
+const GIVEN_UP = Symbol("given up");
 
 /** Adds the integral over one face to `sums`, in coordinates from `from`, `scale` times as large. */
 function overFace(
@@ -104,9 +115,11 @@ function overFace(
   const straight = STRAIGHT.has(kind);
   const round = ROUND.has(kind);
   const flip = String(face.Orientation()) === "TopAbs_REVERSED" ? -1 : 1;
+  const spline = kind === "BSplineSurface" ? splineSurface(oc, surface, from, scale) : null;
   /** The point at (u, v) and which way it goes along u and v. */
   const at = (u: number, v: number) => {
-    if (--work.left < 0) throw new GivenUp();
+    if (--work.left < 0) throw GIVEN_UP;
+    if (spline) return spline(u, v);
     surface.D1(u, v, point, toU, toV);
     return {
       p: [
@@ -240,7 +253,39 @@ function overFace(
     explorer.delete();
     return total;
   };
+  /** The integral over a rectangle of (u, v), halved both ways until fewer points give the same. */
+  const cell = (u0: number, u1: number, v0: number, v1: number, depth: number): void => {
+    const [du, dv] = [(u1 - u0) / 2, (v1 - v0) / 2];
+    const by = (rule: readonly (readonly [number, number])[]) => {
+      const sum = zeros();
+      for (const [x, wx] of rule)
+        for (const [y, wy] of rule) {
+          const here = at(u0 + du * (1 + x), v0 + dv * (1 + y));
+          add(sum, wx * wy * du * dv, here.p, here.u, here.v);
+        }
+      return sum;
+    };
+    const [few, many] = [by(GAUSS_5), by(GAUSS)];
+    const off = Math.max(...many.map((n, i) => Math.abs(n - few[i]!)));
+    // Fewer points are off by far more than these.
+    if (off <= AGREED * 1e3 || depth >= DEEPEST / 2) {
+      addTo(sums, many);
+      if (off > AGREED * 1e3) work.unsure += off;
+      return;
+    }
+    const [u, v] = [(u0 + u1) / 2, (v0 + v1) / 2];
+    cell(u0, u, v0, v, depth + 1);
+    cell(u, u1, v0, v, depth + 1);
+    cell(u0, u, v, v1, depth + 1);
+    cell(u, u1, v, v1, depth + 1);
+  };
   try {
+    if (!straight && !round && isRectangle(oc, topo, knotsU, knotsV)) {
+      for (let i = 1; i < knotsU.length; i++)
+        for (let k = 1; k < knotsV.length; k++)
+          cell(knotsU[i - 1]!, knotsU[i]!, knotsV[k - 1]!, knotsV[k]!, 0);
+      return;
+    }
     let found = once(1);
     // Across other faces, more points have to change nothing.
     for (let cuts = 2; !straight && !round; cuts *= 2) {
@@ -257,6 +302,161 @@ function overFace(
   } finally {
     for (const one of [surface, bounded, point, toU, toV, spot, step]) one.delete();
   }
+}
+
+/** Whether a face is all of its surface between its first and last knots, and nothing cut from it. */
+function isRectangle(
+  oc: Oc,
+  face: ReturnType<Oc["TopoDS"]["Face"]>,
+  knotsU: readonly number[],
+  knotsV: readonly number[],
+): boolean {
+  const near = (value: number, knots: readonly number[]) => {
+    const [low, high] = [knots[0]!, knots.at(-1)!];
+    const slack = 1e-10 * (high - low);
+    return Math.abs(value - low) <= slack || Math.abs(value - high) <= slack;
+  };
+  return subShapes(oc, face, "EDGE").every((edge) => {
+    const curve = new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), face);
+    const isLine = curveKind(curve) === "Line";
+    const [p, q] = [curve.Value(curve.FirstParameter()), curve.Value(curve.LastParameter())];
+    const onSide = [
+      near(p.X(), knotsU) && Math.abs(p.X() - q.X()) <= 1e-10 * (knotsU.at(-1)! - knotsU[0]!),
+      near(p.Y(), knotsV) && Math.abs(p.Y() - q.Y()) <= 1e-10 * (knotsV.at(-1)! - knotsV[0]!),
+    ].some(Boolean);
+    for (const one of [curve, p, q]) one.delete();
+    return isLine && onSide;
+  });
+}
+
+interface Place {
+  readonly p: Vec3;
+  readonly u: Vec3;
+  readonly v: Vec3;
+}
+/**
+ * A spline surface worked out here, some ten times as fast as asking the kernel for each point: The
+ * NURBS Book's A2.2 and A2.3 for the first derivative, and A4.4 where it has weights.
+ */
+function splineSurface(
+  oc: Oc,
+  adaptor: InstanceType<Oc["BRepAdaptor_Surface"]>,
+  from: Vec3,
+  scale: number,
+): (u: number, v: number) => Place {
+  const surface = new oc.Geom_BSplineSurface(adaptor.BSpline());
+  surface.SetUNotPeriodic();
+  surface.SetVNotPeriodic();
+  const [degreeU, degreeV] = [surface.UDegree(), surface.VDegree()];
+  const flat = (count: number, knot: (i: number) => number, times: (i: number) => number) =>
+    Float64Array.from(
+      Array.from({ length: count }, (_, i) =>
+        new Array<number>(times(i + 1)).fill(knot(i + 1)),
+      ).flat(),
+    );
+  const knotsU = flat(
+    surface.NbUKnots(),
+    (i) => surface.UKnot(i),
+    (i) => surface.UMultiplicity(i),
+  );
+  const knotsV = flat(
+    surface.NbVKnots(),
+    (i) => surface.VKnot(i),
+    (i) => surface.VMultiplicity(i),
+  );
+  const [countU, countV] = [surface.NbUPoles(), surface.NbVPoles()];
+  const poles = new Float64Array(countU * countV * 4);
+  for (let i = 0; i < countU; i++)
+    for (let k = 0; k < countV; k++) {
+      const pole = surface.Pole(i + 1, k + 1);
+      const weight = surface.Weight(i + 1, k + 1);
+      poles.set(
+        [
+          (pole.X() - from[0]) * scale * weight,
+          (pole.Y() - from[1]) * scale * weight,
+          (pole.Z() - from[2]) * scale * weight,
+          weight,
+        ],
+        (i * countV + k) * 4,
+      );
+      pole.delete();
+    }
+  surface.delete();
+  const alongU = basis(knotsU, degreeU, countU);
+  const alongV = basis(knotsV, degreeV, countV);
+  return (u, v) => {
+    const [a, b] = [alongU(u), alongV(v)];
+    const [s, su, sv] = [
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+      [0, 0, 0, 0],
+    ] as [number[], number[], number[]];
+    for (let i = 0; i <= degreeU; i++)
+      for (let k = 0; k <= degreeV; k++) {
+        const at = ((a.first + i) * countV + b.first + k) * 4;
+        const [n, nu, nv] = [
+          a.value[i]! * b.value[k]!,
+          a.slope[i]! * b.value[k]!,
+          a.value[i]! * b.slope[k]!,
+        ];
+        for (let c = 0; c < 4; c++) {
+          const pole = poles[at + c]!;
+          s[c]! += n * pole;
+          su[c]! += nu * pole;
+          sv[c]! += nv * pole;
+        }
+      }
+    const w = s[3]!;
+    const p: Vec3 = [s[0]! / w, s[1]! / w, s[2]! / w];
+    const slope = (d: number[]): Vec3 => [
+      (d[0]! - d[3]! * p[0]) / w,
+      (d[1]! - d[3]! * p[1]) / w,
+      (d[2]! - d[3]! * p[2]) / w,
+    ];
+    return { p, u: slope(su), v: slope(sv) };
+  };
+}
+
+/** The basis functions that aren't zero at a parameter, and their slopes; the last one asked is kept. */
+function basis(knots: Float64Array, degree: number, count: number) {
+  const value = new Float64Array(degree + 1);
+  const slope = new Float64Array(degree + 1);
+  const left = new Float64Array(degree + 1);
+  const right = new Float64Array(degree + 1);
+  let known = Number.NaN;
+  let first = 0;
+  return (t: number) => {
+    if (t === known) return { first, value, slope };
+    known = t;
+    let [low, high] = [degree, count];
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if (knots[middle]! <= t) low = middle;
+      else high = middle;
+    }
+    first = low - degree;
+    value[0] = 1;
+    for (let j = 1; j <= degree; j++) {
+      // Those of one degree less give the slopes.
+      if (j === degree)
+        for (let i = 0; i <= degree; i++) {
+          const before = i > 0 ? value[i - 1]! / (knots[low + i]! - knots[low + i - degree]!) : 0;
+          const after =
+            i < degree ? value[i]! / (knots[low + i + 1]! - knots[low + i + 1 - degree]!) : 0;
+          slope[i] = degree * (before - after);
+        }
+      left[j] = t - knots[low + 1 - j]!;
+      right[j] = knots[low + j]! - t;
+      let saved = 0;
+      for (let i = 0; i < j; i++) {
+        const part = value[i]! / (right[i + 1]! + left[j - i]!);
+        value[i] = saved + right[i + 1]! * part;
+        saved = left[j - i]! * part;
+      }
+      value[j] = saved;
+    }
+    return { first, value, slope };
+  };
 }
 
 /** Where an edge's stretches end: at its own knots, and where it crosses one of the face's. */
@@ -313,7 +513,7 @@ export function integrated(oc: Oc, shape: Shape, dimension: 2 | 3): Measured | n
     for (const face of subShapes(oc, shape, "FACE"))
       overFace(oc, face, dimension === 3 ? inVolume : inArea, { from, scale }, sums, work);
   } catch (error) {
-    if (error instanceof GivenUp) return null;
+    if (error === GIVEN_UP) return null;
     throw error;
   }
   const [size, mx, my, mz, xx, yy, zz, xy, yz, zx] = sums as [

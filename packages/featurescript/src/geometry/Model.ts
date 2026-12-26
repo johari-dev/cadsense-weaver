@@ -1,4 +1,4 @@
-import { signedVolume } from "../builtins/edges.ts";
+import { turnedOut } from "../builtins/edges.ts";
 import { FsFault } from "../runtime/Errors.ts";
 import { FsTagged, type FsValue } from "../runtime/Value.ts";
 import {
@@ -336,9 +336,7 @@ function invalidity(oc: Oc, shape: Shape, bodyType: BodyType): string | null {
   if (bodyType !== "SOLID") return null;
   if (!subShapes(oc, shape, "SHELL").every((shell) => oc.BRep_Tool.IsClosed(shell)))
     return "isn't closed";
-  const volume = signedVolume(oc, shape);
-  if (volume === null) return "has a volume that can't be found";
-  return volume > 0 ? null : "has no positive volume";
+  return turnedOut(oc, shape).wasInsideOut ? "has no positive volume" : null;
 }
 
 /**

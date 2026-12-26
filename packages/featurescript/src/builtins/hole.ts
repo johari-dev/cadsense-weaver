@@ -1,4 +1,4 @@
-import { signedVolume } from "./edges.ts";
+import { turnedOut } from "./edges.ts";
 import {
   addBodies,
   nameTopology,
@@ -425,9 +425,7 @@ function buildTool(
   let solid = subShapes(oc, revol.Shape(), "SOLID")[0];
   if (!solid) return null;
   if (!new oc.BRepCheck_Analyzer(solid).IsValid()) return null;
-  const volume = signedVolume(oc, solid);
-  if (volume === null) return null;
-  if (volume < 0) solid = solid.Reversed();
+  solid = turnedOut(oc, solid).solid;
   const generated = (shape: Shape, kind: "FACE" | "EDGE") =>
     fromList(oc, revol.Generated(shape)).flatMap((made) => subShapes(oc, made, kind));
   // Generated misses the flat faces a radial edge sweeps (caps and steps); each is the only face

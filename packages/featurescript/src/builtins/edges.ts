@@ -1,6 +1,5 @@
-import type { BuiltinCall } from "../runtime/Interpreter.ts";
 import type { Entity } from "../geometry/Model.ts";
-import { integrated, type Measured } from "../geometry/Measure.ts";
+import { integrated, isIntegratedFast, type Measured } from "../geometry/Measure.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
   curveKind,
@@ -424,10 +423,16 @@ const FIXED_ORDER_BOUNDARIES = new Set<CurveKind>(["Line", "Circle", "Ellipse"])
  */
 function fixedOrderExact(oc: Oc, shape: Shape): boolean {
   const face = oc.TopoDS.Face(shape);
-  if (!FIXED_ORDER_SURFACES.has(surfaceKind(new oc.BRepAdaptor_Surface(face, false)))) return false;
-  return subShapes(oc, shape, "EDGE").every((edge) =>
-    FIXED_ORDER_BOUNDARIES.has(curveKind(new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), face))),
-  );
+  const surface = new oc.BRepAdaptor_Surface(face, false);
+  const kind = surfaceKind(surface);
+  surface.delete();
+  if (!FIXED_ORDER_SURFACES.has(kind)) return false;
+  return subShapes(oc, shape, "EDGE").every((edge) => {
+    const curve = new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), face);
+    const isExact = FIXED_ORDER_BOUNDARIES.has(curveKind(curve));
+    curve.delete();
+    return isExact;
+  });
 }
 
 /**
@@ -638,12 +643,8 @@ export function measureSolid(
 /** Faces on which the kernel skips the knots of a spline at the edge. */
 const SKIPPED_ON = new Set<SurfaceKind>(["Plane", "SurfaceOfExtrusion", "SurfaceOfRevolution"]);
 
-/**
- * About how much a shell encloses, below zero when it's inside out; null if that can't be found. As
- * quick as the kernel is, and no more accurate, but for shapes with long splines for edges: there it
- * can even have the wrong sign.
- */
-export function signedVolume(oc: Oc, shape: Shape): number | null {
+/** Whether a shape has a spline of several spans round a face the kernel then measures wrong. */
+function hasKnottedOutline(oc: Oc, shape: Shape): boolean {
   const isKnotted = (edge: Shape) => {
     const topo = oc.TopoDS.Edge(edge);
     if (oc.BRep_Tool.Degenerated(topo)) return false;
@@ -661,13 +662,17 @@ export function signedVolume(oc: Oc, shape: Shape): number | null {
   });
   // Between a spline surface's own knots the kernel does stop. Parts of flat and round faces alone
   // have no such outline.
-  const hasKnotted =
+  return (
     faces.some(({ kind }) => !FIXED_ORDER_SURFACES.has(kind)) &&
     faces.some(
-      ({ face, kind }) =>
-        SKIPPED_ON.has(kind) && subShapes(oc, face, "EDGE").some((edge) => isKnotted(edge)),
-    );
-  if (hasKnotted) return integrated(oc, shape, 3)?.size ?? null;
+      ({ face, kind }) => SKIPPED_ON.has(kind) && subShapes(oc, face, "EDGE").some(isKnotted),
+    )
+  );
+}
+
+/** What a shell encloses, below zero when it's inside out; null if that can't be found. */
+export function signedVolume(oc: Oc, shape: Shape): number | null {
+  if (hasKnottedOutline(oc, shape)) return integrated(oc, shape, 3)?.size ?? null;
   const props = new oc.GProp_GProps();
   oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
   const volume = props.Mass();
@@ -676,8 +681,31 @@ export function signedVolume(oc: Oc, shape: Shape): number | null {
 }
 export const UNMEASURED = "How much this shape encloses can't be found accurately enough locally.";
 
-/** `solid` with its outside out. */
-export function turnedOut(call: BuiltinCall, oc: Oc, solid: Shape): Shape {
-  const volume = signedVolume(oc, solid) ?? call.unsupported(UNMEASURED);
-  return volume < 0 ? solid.Reversed() : solid;
+/**
+ * `solid` with its outside out, and whether it already was. By its volume, unless that would take
+ * long: then by which side of it is endless.
+ */
+export function turnedOut(
+  oc: Oc,
+  solid: Shape,
+): { readonly solid: Shape; readonly wasInsideOut: boolean } {
+  const isSlow = () =>
+    subShapes(oc, solid, "FACE").some((face) => {
+      const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), false);
+      const kind = surfaceKind(surface);
+      surface.delete();
+      return !isIntegratedFast(kind);
+    });
+  const isSolid = String(solid.ShapeType()) === "TopAbs_SOLID";
+  if (isSolid && hasKnottedOutline(oc, solid) && isSlow()) {
+    const copy = oc.TopoDS.Solid(solid.Oriented(solid.Orientation()));
+    if (oc.BRepLib.OrientClosedSolid(copy))
+      return copy.IsPartner(solid)
+        ? { solid, wasInsideOut: false }
+        : { solid: copy, wasInsideOut: true };
+  }
+  const volume = signedVolume(oc, solid) ?? 0;
+  return volume <= 0
+    ? { solid: solid.Reversed(), wasInsideOut: true }
+    : { solid, wasInsideOut: false };
 }

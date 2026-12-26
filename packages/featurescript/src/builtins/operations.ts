@@ -588,7 +588,7 @@ function sweptFace(
   if (inner.length === 0) {
     const shell = pipeShell(call, oc, spine, outerWire, true, control);
     const swept = {
-      result: turnedOut(call, oc, shell.Shape()),
+      result: turnedOut(oc, shell.Shape()).solid,
       caps: capsOf(oc, shell.FirstShape(), shell.LastShape()),
     };
     // The builder holds the sweep's laws (and any support sheets) until it's freed.
@@ -627,7 +627,7 @@ function sweptFace(
   const caps = new ShapeSet<"START" | "END">(oc);
   caps.set(sewing.IsModified(start) ? sewing.Modified(start) : start, "START");
   caps.set(sewing.IsModified(end) ? sewing.Modified(end) : end, "END");
-  const result = turnedOut(call, oc, solid);
+  const result = turnedOut(oc, solid).solid;
   make.delete();
   sewing.delete();
   return { result, caps };
