@@ -161,6 +161,8 @@ const makeOnshape = () => {
       readonly type: string;
       readonly uses: "table" | number | null;
     }>,
+    /** The rollback bar stands after the first feature. */
+    isRolledBack: false,
     /** Which faces the FeatureScript call says each feature made. */
     faces: {} as Record<string, ReadonlyArray<string>>,
     edit(next: ReadonlyArray<OnshapeFeature>) {
@@ -178,7 +180,11 @@ const makeOnshape = () => {
     const features = onshape.history.get(pinned ?? onshape.microversion);
     if (path.endsWith("/currentmicroversion")) return { microversion: onshape.microversion };
     if (path.endsWith("/features")) {
-      const list = { ...recordedFeatures, features };
+      const list = {
+        ...recordedFeatures,
+        features,
+        ...(onshape.isRolledBack && { rollbackIndex: 1 }),
+      };
       return onshape.losesIds ? withoutIds(list) : list;
     }
     const ownRows = { variableStudioReference: null, variables: onshape.table };
@@ -314,6 +320,7 @@ const makeModels = Effect.gen(function* () {
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
+    noteDraftShape: ((_input) => Effect.void) as CadModels.CadModels["Service"]["noteDraftShape"],
   };
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
@@ -348,6 +355,7 @@ const makeModels = Effect.gen(function* () {
         }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       keptMilestone: () => Effect.succeed(null),
+      noteDraftShape: (input) => hooks.noteDraftShape(input),
       keptMilestones: () => Effect.sync(() => new Set(stored.milestones)),
       keptChanges: Stream.fromPubSub(keptChanges),
       dropLocal: () => Effect.void,
@@ -3670,6 +3678,57 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       onshape.edit(base);
       yield* world.import();
       expect(stays.splice(0)).toEqual([false, false]);
+    }),
+  );
+
+  it.effect("N1 N4 has the shape before a message noted, and no edit waits for it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, models } = world;
+      type Note = Parameters<CadModels.CadModels["Service"]["noteDraftShape"]>[0];
+      const notes = yield* Queue.unbounded<Note>();
+      models.hooks.noteDraftShape = (input) =>
+        Queue.offer(notes, input).pipe(Effect.andThen(Effect.never));
+      yield* world.import();
+      const { manifest, revision } = yield* mirror.readDraft({ threadId });
+      request.now = MessageId.make("first");
+      yield* addFeature(mirror, "One");
+      const first = yield* Queue.take(notes);
+      expect(first).toMatchObject({
+        threadId,
+        milestoneId: before("first").milestoneId,
+        draftRevision: revision,
+        unchanged: { base: manifest!.source },
+      });
+      expect(first.unchanged!.describe("a model")).toEqual({
+        draftRevision: revision,
+        features: base.map(({ featureId }) => ({
+          featureId,
+          status: "OK",
+          message: null,
+          parameterId: null,
+        })),
+        stop: null,
+        leftOut: [],
+        modelId: "a model",
+      });
+      // Its second edit is no start of anything.
+      yield* addFeature(mirror, "Two");
+      const { revision: second } = yield* mirror.readDraft({ threadId });
+      request.now = MessageId.make("second");
+      yield* addFeature(mirror, "Three");
+      expect(yield* Queue.take(notes)).toMatchObject({
+        milestoneId: before("second").milestoneId,
+        draftRevision: second,
+        unchanged: null,
+      });
+      // Onshape's shape of a part that is rolled back lacks features, and nothing says which.
+      world.onshape.isRolledBack = true;
+      world.onshape.edit(base);
+      yield* world.sync((yield* mirror.readDraft({ threadId })).revision);
+      request.now = MessageId.make("third");
+      yield* addFeature(mirror, "Four");
+      expect(yield* Queue.take(notes)).toMatchObject({ unchanged: null });
     }),
   );
 

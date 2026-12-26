@@ -193,6 +193,7 @@ const connect = Effect.fn("connect")(function* (
             dropSynced: () => Effect.die("unused"),
             saveLocal: () => Effect.die("unused"),
             keptMilestone: () => Effect.succeed(null),
+            noteDraftShape: () => Effect.void,
             keptChanges: Stream.empty,
             keptMilestones: () => Effect.succeed(new Set()),
             dropLocal: () => Effect.die("unused"),

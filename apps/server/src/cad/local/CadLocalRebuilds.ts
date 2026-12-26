@@ -465,11 +465,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         comparedWith: onshape?.path ?? null,
         // One that a crash or the clock cut short can get further the next time, and one without its
         // names and colors can have them.
-        ...(madeOf !== undefined &&
-          lastLooks !== null &&
+        ...(lastLooks !== null &&
           ownParts !== null &&
           !(built.stop && built.stop.reason in ENDED) && {
-            keep: { madeOf, result: resultOf(true) },
+            keep: { madeOf: madeOf ?? "", result: resultOf(true) },
           }),
       });
       isTrusted = (yield* inPlace(save)) ?? false;
