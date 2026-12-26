@@ -119,8 +119,13 @@ export const CadAssemblyStatus = Schema.Struct({
       modelId: Schema.String,
       revision: NonNegativeInt,
       missing: Schema.Array(Schema.String),
-      /** Every shape had come or failed when it was put together. Else some can turn out to be others. */
+      /** Every shape had come or failed when it was put together. */
       isWhole: Schema.Boolean,
+      /**
+       * Some of the shapes in it are what they most likely still are, and Onshape had not said so by then. Good to
+       * look at, but it proves nothing: neither how large a part is nor that one is `missing`.
+       */
+      isUnconfirmed: Schema.optionalKey(Schema.Boolean),
       /**
        * The parts in it that were placed here and are not in Onshape, by `CadPlacedPart.placedId`. A move
        * makes no new file, so where one is now is its place times `own`, column by column: that is how the

@@ -582,6 +582,9 @@ const make = Effect.gen(function* () {
     const { assembly, revision } = saved;
     const own = saved.shapes.map(({ modelId }) => modelId);
     const isWhole = !isMissingShapes(saved);
+    const isUnconfirmed = saved.shapes.some(
+      ({ state, modelId }) => state === "waiting" && modelId !== null,
+    );
     // Whether it is whole counts too: the store keeps more shapes as long as it is not.
     const wanted = [revision, isWhole, own, extra, pieces.map(({ path, shape }) => [path, shape])];
     if (sameJson(opened.drawn, wanted)) return;
@@ -602,7 +605,17 @@ const make = Effect.gen(function* () {
         if (opened.saved?.robot === null && opened.extra !== drawnExtra) return;
         opened.drawn = wanted;
         const placed = Object.entries(own).map(([placedId, own]) => ({ placedId, own }));
-        const robot = modelId === null ? null : { modelId, revision, missing, isWhole, placed };
+        const robot =
+          modelId === null
+            ? null
+            : {
+                modelId,
+                revision,
+                missing,
+                isWhole,
+                placed,
+                ...(isUnconfirmed && { isUnconfirmed }),
+              };
         yield* changeSaved(threadId, opened, { robot, isDrawingBroken: false });
         // In the same step, or a restart would not know the file that is there now. `draw` tells of a failure.
         if (opened.saved !== null) yield* save(opened.saved).pipe(Effect.ignore({ log: true }));

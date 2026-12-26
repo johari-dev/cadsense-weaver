@@ -40,6 +40,8 @@ const VIEWS = [
 export function CadViewTools(props: {
   readonly viewer: CadViewer | null;
   readonly measuring: boolean;
+  /** Not while what is drawn can turn out to have another size. */
+  readonly canMeasure?: boolean;
   readonly onMeasure: (measuring: boolean) => void;
   readonly cutting: boolean;
   readonly onCut: (cutting: boolean) => void;
@@ -54,12 +56,12 @@ export function CadViewTools(props: {
     <>
       <SharedTooltipTrigger
         side="right"
-        label={gt`Measure`}
+        label={props.canMeasure === false ? gt`Not confirmed by Onshape yet` : gt`Measure`}
         render={
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            disabled={disabled}
+            disabled={disabled || props.canMeasure === false}
             aria-label={gt`Measure`}
             aria-pressed={measuring}
             data-pressed={measuring ? "" : undefined}

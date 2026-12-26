@@ -258,7 +258,9 @@ const reasonOf = ({ state, shape, path }: CadAssemblyPiece, { status }: Robot) =
       if (loaded === "waiting") return NOT_CONFIRMED;
       if (loaded === "failed") return "could not be loaded";
       const isMissing =
-        status.robot?.revision === status.revision && status.robot.missing.includes(pieceId(path));
+        status.robot?.revision === status.revision &&
+        !status.robot.isUnconfirmed &&
+        status.robot.missing.includes(pieceId(path));
       return loaded === "empty" || isMissing ? "Onshape has no shape for it" : null;
     }
   }
@@ -640,7 +642,9 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
                 ]
               : []),
           ],
-          size: `${picture.size.join(" x ")} mm along X, Y, Z`,
+          size: status.robot.isUnconfirmed
+            ? "not known before Onshape has confirmed every shape"
+            : `${picture.size.join(" x ")} mm along X, Y, Z`,
           ...(views.some((view) => typeof view !== "string") && { cameras: picture.cameras }),
           screenshot: {
             mimeType: "image/jpeg" as const,

@@ -444,7 +444,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     inOnshape: null as ReadonlyArray<DraftBody> | null,
     syncs: 0,
     /** The shapes that the assembly was told to expect after a merge. */
-    expectedShapes: [] as Array<string>,
+    expectedShapes: [] as Array<readonly [version: string, modelId: string]>,
     movedTooLate: [] as ReadonlyArray<CadPlacedPart>,
     /** New ids of features cannot be noted. */
     isDiskFull: false,
@@ -538,7 +538,8 @@ const startWorld = Effect.fn("startWorld")(function* (
               bodies: here ?? own,
             });
           }),
-        expectShape: ({ modelId }) => Effect.sync(() => void placing.expectedShapes.push(modelId)),
+        expectShape: ({ tab, modelId }) =>
+          Effect.sync(() => void placing.expectedShapes.push([tab.microversionId, modelId])),
         rename: ({ newIds }) =>
           Effect.suspend(() => {
             if (placing.isDiskFull)
@@ -1489,7 +1490,22 @@ scenario("a merge tells the assembly what the part looked like on the branch", (
     assert.deepEqual(world.placing.expectedShapes, []);
     yield* world.merge;
     assert.strictEqual((yield* world.landed).state._tag, "merged");
-    assert.deepEqual(world.placing.expectedShapes, ["what Onshape rebuilt"]);
+    const { microversion } = world.onshape.main();
+    assert.deepEqual(world.placing.expectedShapes, [[microversion, "what Onshape rebuilt"]]);
+  }),
+);
+scenario("a merge says nothing of a main that somebody has changed since", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.edit(onshape.mainId, "a teammate", setValue("Boss", "depth", "9 mm")),
+      ),
+    });
+    yield* applyAndMerge(world);
+    assert.deepEqual(world.placing.expectedShapes, []);
   }),
 );
 

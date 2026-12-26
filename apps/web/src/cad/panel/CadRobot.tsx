@@ -195,7 +195,9 @@ function OpenedRobot(props: {
   const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
-  const [measuring, setMeasuring] = useState(false);
+  const [wantsToMeasure, setMeasuring] = useState(false);
+  const canMeasure = status.robot?.isUnconfirmed !== true;
+  const measuring = wantsToMeasure && canMeasure;
   const [cutting, setCutting] = useState(false);
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
@@ -600,7 +602,11 @@ function OpenedRobot(props: {
           <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
             <T>From before the last sync</T>
           </p>
-        ) : null
+        ) : canMeasure ? null : (
+          <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
+            <T>Not confirmed by Onshape yet</T>
+          </p>
+        )
       ) : (
         <RobotLabel status={status} phase={phase} />
       )}
@@ -715,6 +721,7 @@ function OpenedRobot(props: {
             <CadViewTools
               viewer={viewer}
               measuring={measuring}
+              canMeasure={canMeasure}
               onMeasure={setMeasuring}
               cutting={cutting}
               onCut={setCutting}
@@ -890,6 +897,10 @@ function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase:
         {isBefore ? (
           <span className="text-warning-foreground">
             <T>From before the last sync</T>
+          </span>
+        ) : status.robot?.isUnconfirmed ? (
+          <span className="text-warning-foreground">
+            <T>Not confirmed by Onshape yet</T>
           </span>
         ) : null}
       </p>

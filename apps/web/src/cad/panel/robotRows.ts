@@ -175,9 +175,9 @@ export function noteOf(
   if (state === "lost" || state === "unreadable" || state === "suppressed") return state;
   const loaded = shape && shapes[shape.source];
   if (loaded === "failed") return "failed";
-  // Of a shape that is still to be confirmed, only an older one lacks the part.
+  // While shapes are to be confirmed, an older one can be what lacks the part.
   const isMissing =
-    loaded !== "waiting" && robot?.revision === revision && robot.missing.includes(pieceId(path));
+    robot?.revision === revision && !robot.isUnconfirmed && robot.missing.includes(pieceId(path));
   if (loaded === "empty" || isMissing) return "no-shape";
   if (state === "hidden") return state;
   if (loaded !== "waiting") return null;

@@ -146,7 +146,7 @@ const makeWorld = Effect.gen(function* () {
     before: (): Effect.Effect<void> => Effect.void,
     /** The robot's file is still the one from before a sync. */
     isBehind: false,
-    /** Onshape has not said yet whether the shapes in the file are still so. */
+    /** Some of the shapes in the file are still to be confirmed by Onshape. */
     isConfirming: false,
     /** What a rebuild of the draft gives instead, while it is set. */
     rebuilt: null as ReturnType<typeof rebuilds.rebuild> | null,
@@ -199,8 +199,8 @@ const makeWorld = Effect.gen(function* () {
               Stream.map((status) =>
                 gate.isBehind && status?.robot
                   ? { ...status, robot: { ...status.robot, revision: status.robot.revision - 1 } }
-                  : gate.isConfirming && status
-                    ? { ...status, shapes: status.shapes.map(() => "waiting" as const) }
+                  : gate.isConfirming && status?.robot
+                    ? { ...status, robot: { ...status.robot, isUnconfirmed: true } }
                     : status,
               ),
             ),

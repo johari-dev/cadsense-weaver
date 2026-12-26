@@ -732,7 +732,9 @@ robotTest(
       yield* same.held.release;
       const confirmed = yield* settled(assemblies);
       // It was just so, and nothing changes on the screen.
-      assert.deepEqual(confirmed.robot, { ...same.shown.robot!, isWhole: true });
+      const { isUnconfirmed, ...early_ } = same.shown.robot!;
+      assert.isTrue(isUnconfirmed);
+      assert.deepEqual(confirmed.robot, { ...early_, isWhole: true });
 
       const other = yield* change("8", 0.7);
       yield* other.held.release;
@@ -767,11 +769,18 @@ robotTest(
       const { onshape } = world;
       const assemblies = yield* world.start;
       onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+      // What the send has seen on the branch is a plate that is longer than anything else.
+      onshape.lengths[PLATE] = 0.33;
       yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(assemblies);
+      const branch = (yield* assemblies.read({ threadId })).assembly;
+      const seen = (yield* assemblies.shapeOf({ threadId, source: branch.sources[1]! }))!;
+      onshape.now = id("5");
+      onshape.tabVersions[PLATE] = "a0".repeat(12);
+      onshape.lengths[PLATE] = 0.12;
+      yield* assemblies.sync({ threadId });
       const first = yield* settled(assemblies);
       const { sources, ref } = (yield* assemblies.read({ threadId })).assembly;
-      // Any other shape will do for what was seen on the branch.
-      const seen = (yield* assemblies.shapeOf({ threadId, source: sources[2]! }))!;
       const { elementId } = sources[1]!;
       const expectAt = (version: string) =>
         assemblies.expectShape({
@@ -801,7 +810,9 @@ robotTest(
         readonly min: ReadonlyArray<number>;
         max: ReadonlyArray<number>;
       }) => bounds.max[0]! - bounds.min[0]!;
-      assert.isBelow(lengthOf(yield* world.bounds), 0.4);
+      // Both plates are drawn, and as they were seen: nothing else is that long.
+      assert.closeTo(lengthOf(yield* world.bounds), 0.33, 1e-6);
+      assert.includeMembers(yield* world.drawn, ["Left", "Right"]);
       // It is only looked at, and never taken for what Onshape has.
       assert.isNull(yield* plateNow());
       yield* held.release;
@@ -842,6 +853,34 @@ robotTest(
       yield* settled(assemblies);
       assert.closeTo(lengthOf(yield* world.bounds), 0.7, 1e-6);
     }),
+);
+
+robotTest("R2.24 is not confirmed before all of it is, though a part of it has come", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+    const derived = [{ ...extrude, featureType: "importDerived" }];
+    onshape.features = { [PLATE]: derived, [ARM]: derived };
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    onshape.now = id("7");
+    onshape.tabVersions[MORE] = "c1".repeat(12);
+    onshape.lengths[PLATE] = 0.5;
+    const held = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+    yield* assemblies.sync({ threadId });
+    yield* held.reached;
+    const half = yield* assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.shapes[1] === "ready"),
+      Stream.runHead,
+      Effect.map((status) => Option.getOrThrow(status)!),
+    );
+    // The new plate is here, and the picture still has the old one.
+    assert.isTrue(half.robot?.isUnconfirmed);
+    assert.strictEqual(half.robot?.revision, half.revision);
+    yield* held.release;
+    assert.notProperty((yield* settled(assemblies)).robot, "isUnconfirmed");
+  }),
 );
 
 robotTest("R2.15 takes no version that Onshape could not have given", (world) =>

@@ -2908,8 +2908,8 @@ const make = Effect.gen(function* () {
     };
     const { placed, source } = job.saved.batch.plan;
     const modelId = job.saved.checked?.modelId;
-    // Before anything below has the assembly read again.
-    if (modelId !== undefined)
+    // Before anything below has the assembly read again. Main can have somebody else's change by now.
+    if (modelId !== undefined && job.saved.mergedAs === main.microversionId)
       yield* placedSends.expectShape({
         threadId: job.threadId,
         tab: { ...source, microversionId: main.microversionId },

@@ -219,6 +219,8 @@ const make = Effect.gen(function* () {
     const { modelId } = yield* assemblies.readModel({ threadId });
     // During a sync the file is still of the robot before it, whose pieces were in other places.
     if (status?.robot?.modelId !== modelId || status.robot.revision !== revision) return [];
+    // It can have parts as they were, with another size by now, though their new shape may be here already.
+    if (status.robot.isUnconfirmed) return [];
     const { parts: drawn, meshes } = yield* readModelHeader(
       cadModelPath(path, stateDir, modelId),
     ).pipe(
@@ -234,15 +236,9 @@ const make = Effect.gen(function* () {
       ...parts.map(({ placedId, place }) => [placedId, place] as const),
     ]);
     const own = new Map(status.robot.placed.map((one) => [one.placedId, one.own]));
-    // Drawn as it was, and it can have another size by now.
-    const unconfirmed = new Set(
-      assembly.pieces.flatMap(({ path, shape }) =>
-        shape && status.shapes[shape.source] === "waiting" ? pieceId(path) : [],
-      ),
-    );
     return drawn.flatMap(({ partId: id, name, mesh, transform }) => {
       const place = places.get(id);
-      if (!place || !ids.includes(id) || unconfirmed.has(id)) return [];
+      if (!place || !ids.includes(id)) return [];
       const lies = own.has(id) ? combined(place, own.get(id)!) : transform;
       return [{ id, name, place, ...boxAt(lies, meshes[mesh]!.bounds) }];
     });
