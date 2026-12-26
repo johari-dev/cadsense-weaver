@@ -59,7 +59,9 @@ const decodeProposal = Schema.decodeEffect(Proposal);
 const encode = Schema.encodeEffect(Schema.fromJsonString(Saved));
 const storageFailed = () => new CadRequestError({ reason: "storage-failed" });
 const changed = () =>
-  new DriveError({ message: "The robot or drive study changed. Read both again." });
+  new DriveError({
+    message: "The robot or drive study changed. Use cad_read_robot and cad_read_drive again.",
+  });
 
 /** A changed input or carrier also changes what can be said about every group that follows it. */
 function dependents(groups: readonly Group[], changed: (group: Group, index: number) => boolean) {
@@ -136,8 +138,13 @@ const make = Effect.gen(function* () {
           Effect.provideService(Path.Path, path),
           Effect.mapError(storageFailed),
         );
-        // A sync during the rename leaves a record only for the old CAD.
-        if ((yield* snapshot(input)).cad !== cad) return yield* changed();
+        // The rename succeeded. Only a fresh read can say which groups still match.
+        const after = yield* snapshot(input).pipe(Effect.orElseSucceed(() => null));
+        if (after?.cad !== cad)
+          return yield* new DriveError({
+            message:
+              "The drive study was saved, but the robot changed or could not be checked. Use cad_read_robot and cad_read_drive again.",
+          });
       }
       const proposal = pending && !pending.affected.size ? pending.proposal : null;
       const confirmed = accepted && !accepted.affected.size ? accepted.proposal : null;
@@ -213,7 +220,16 @@ const make = Effect.gen(function* () {
         notes,
       } satisfies Study;
     },
-    (effect, { threadId }) => lock.withLock(threadId, effect),
+    (effect, { threadId }) =>
+      lock
+        .withLock(threadId, effect)
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "CadRequestError" && error.reason === "draft-changed"
+              ? changed()
+              : error,
+          ),
+        ),
   );
 
   return CadDrives.of({

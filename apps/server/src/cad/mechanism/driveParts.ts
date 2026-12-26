@@ -33,7 +33,7 @@ export const makeDriveParts = Effect.gen(function* () {
   ) {
     const placing = yield* placed.read(input);
     const draft = placing.parts.some(({ part }) => part._tag === "draft")
-      ? yield* rebuilds.rebuild(input)
+      ? yield* rebuilds.rebuild(input).pipe(Effect.orElseSucceed(() => null))
       : null;
     // A local-only robot may not have a drawing yet, particularly after restart.
     if (redraw && placing.parts.length) yield* drawing.draw(input);
@@ -103,11 +103,14 @@ export const makeDriveParts = Effect.gen(function* () {
       if (shape) parts.set(id, ["synced", part.path, part.transform, shape, part.shape.partId]);
     }
 
-    const local = yield* drawing.inDraft({
-      ...input,
-      parts: placing.parts,
-      draftRevision: draft?.draftRevision ?? 0,
-    });
+    // A damaged draft cannot vouch for any of its bodies. Independent parts still count.
+    const local = draft
+      ? yield* drawing.inDraft({
+          ...input,
+          parts: placing.parts,
+          draftRevision: draft.draftRevision,
+        })
+      : { parts: placing.parts.filter(({ part }) => part._tag === "known"), isWhole: false };
     const drawn = new Map(status.robot?.placed.map(({ placedId, own }) => [placedId, own]));
     for (const { part, place, placedId } of local.parts) {
       const transform = drawn.get(placedId);
