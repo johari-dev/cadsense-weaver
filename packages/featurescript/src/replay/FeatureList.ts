@@ -454,6 +454,8 @@ function sketchEntity(entity: SketchEntityJson): string {
   if (kindOf(entity) === "SketchPoint")
     return `skPoint(sketch, ${id}, {"position" : ${at(entity.x, entity.y)}, ${construction}});`;
   const geometry = entity.geometry;
+  if (!geometry && /^SketchCurve(Segment)?$/.test(kindOf(entity)))
+    return unreplayable("A sketch curve without geometry");
   if (!geometry) return undrawn(UNDRAWN[kindOf(entity)] ?? `an element of type ${kindOf(entity)}`);
   const n = (field: string): number => {
     const value = geometry[field];

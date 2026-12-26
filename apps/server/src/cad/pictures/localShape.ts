@@ -49,7 +49,7 @@ export const reasonOf = (draft: CadDraft, stop: CadLocalStop | null) => {
     case "failed":
       return `The rebuild on this computer failed${at} (only Onshape can tell whether it fails there too): ${stop.message}`;
     default:
-      return `The rebuild on this computer ended${at} (Onshape may still build it): ${stop.message}`;
+      return `The rebuild on this computer ended${at} (Onshape may still build it${stop.isFinal ? "; writing it another way does not help here" : ""}): ${stop.message}`;
   }
 };
 

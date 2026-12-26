@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { FeatureJson } from "../src/replay/FeatureList.ts";
 import { FeatureScriptRuntime } from "../src/Runtime.ts";
-import { circle, feature, picks, TOP } from "./featureJson.ts";
+import { circle, feature, line, picks, TOP } from "./featureJson.ts";
 
 /**
  * Sketch elements there's no way to draw here. Ways this goes wrong: the sketch is drawn without the
@@ -61,9 +61,21 @@ describe("sketch elements that can't be drawn here", () => {
   });
 
   it("doesn't call a stop final that other inputs get past", () => {
-    const [stopped] = rebuilt(sketch(plain, other("BTMSketchPoint-158"))).features;
-    expect(stopped!.fault?.message).toMatch(/without a position/);
-    expect(stopped!.isFinal).toBe(false);
-    expect(rebuilt(sketch(plain)).features[0]).toMatchObject({ status: "OK", isFinal: false });
+    const point = other("BTMSketchPoint-158");
+    const { geometry, ...bare } = { ...plain, entityId: "odd" };
+    const { geometry: _, ...segment } = curve("BTCurveGeometryLine-117");
+    for (const [missing, why, whole] of [
+      [point, /without a position/, { ...point, x: 0, y: 0.01 }],
+      [bare, /curve without geometry/, { ...bare, geometry }],
+      [segment, /curve without geometry/, line("odd", [10, 0], [20, 0])],
+    ] as const) {
+      const [stopped] = rebuilt(sketch(plain, missing)).features;
+      expect(stopped!.fault?.message).toMatch(why);
+      expect(stopped!.isFinal).toBe(false);
+      expect(rebuilt(sketch(plain, whole)).features[0]).toMatchObject({
+        status: "OK",
+        isFinal: false,
+      });
+    }
   });
 });
