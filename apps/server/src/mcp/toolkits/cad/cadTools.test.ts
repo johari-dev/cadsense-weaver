@@ -103,6 +103,7 @@ interface Result {
   readonly parts: ReadonlyArray<string>;
   readonly notChecked: ReadonlyArray<string>;
   readonly notNamed?: ReadonlyArray<string>;
+  readonly sketches?: string;
   readonly warning?: string;
 }
 
@@ -1094,6 +1095,41 @@ live("V7 a check and a read in the same moment as the edit are of the draft afte
     expect(checked.revision).toBe(saved.revision);
     expect(checked.parts).toEqual(['"Side rail"; part 1 of feature rail']);
     expect(read.revision).toBe(saved.revision);
+  }),
+);
+
+live("V8 says which new sketches a person can hardly change by hand", () =>
+  Effect.gen(function* () {
+    const { call, revision } = yield* emptyPart();
+    const [loose, rail] = blocks("rail", "Rail", [0]);
+    const undimensioned = {
+      ...plateSketch,
+      featureId: "square",
+      name: "Square",
+      constraints: [
+        {
+          btType: "BTMSketchConstraint-2",
+          entityId: "flat",
+          constraintType: "HORIZONTAL",
+          parameters: [
+            { btType: "BTMParameterString-149", parameterId: "localFirst", value: "bottom" },
+          ],
+        },
+      ],
+    };
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(loose!, rail!, plateSketch, undimensioned),
+    });
+    expect(first.sketches).toBe(
+      '2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no constraints, "Square" (square) has no dimension.',
+    );
+    // Only what this call draws counts: the rest may be the user's.
+    const { sketches } = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [update("rail", quantity("depth", "8 mm"))],
+    });
+    expect(sketches).toBeUndefined();
   }),
 );
 
