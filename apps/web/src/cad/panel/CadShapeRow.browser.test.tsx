@@ -1145,7 +1145,9 @@ it.each([360, 540])(
     await expect.poll(app.model, SLOW).toBe("local");
     const liveRect = async () => {
       await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
-      const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
+      const canvas = app.panel
+        .element()
+        .querySelector<HTMLCanvasElement>("canvas:not([aria-hidden])")!;
       await expect.element(canvas).toBeVisible();
       const { top, left, width, height } = canvas.getBoundingClientRect();
       return { top, left, width, height };
