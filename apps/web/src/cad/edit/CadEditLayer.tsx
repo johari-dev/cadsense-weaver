@@ -485,13 +485,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     if (selection?.from === "list") lightUp(selection.featureId);
   });
   const isListed = selection?.from === "list";
-  const showListed = useEffectEvent(() => {
+  const showListed = useEffectEvent((isThereNow: boolean) => {
     if (tool !== null) return;
-    if (isListed) showSelection();
+    if (isThereNow) showSelection();
     else if (lastSelection?.from === "list") viewer?.select([]);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and keeps the faces of a feature that was deleted lit
-  useEffect(() => showListed(), [isListed]);
+  useEffect(() => showListed(isListed), [isListed]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
     const stop = viewer?.onSelect((pick) => onPick(pick));
