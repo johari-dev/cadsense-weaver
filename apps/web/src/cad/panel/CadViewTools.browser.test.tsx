@@ -522,6 +522,13 @@ it("stops measuring while the toolbar is away", async () => {
   );
   await expect.element(button("Measure")).not.toBeInTheDocument();
   await expect.element(measured).not.toBeInTheDocument();
+  // It waits to go on, so Escape is not for it.
+  const used: Array<boolean> = [];
+  const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
+  window.addEventListener("keydown", listen);
+  onTestFinished(() => window.removeEventListener("keydown", listen));
+  await userEvent.keyboard("{Escape}");
+  expect(used).toEqual([false]);
 
   await act(() => app.cad.set({ draft: draftOf([], 4), batch: null }));
   await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
