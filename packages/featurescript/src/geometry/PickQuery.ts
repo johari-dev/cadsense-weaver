@@ -249,6 +249,19 @@ const idsOf = (entities: readonly Entity[]) => entities.map((entity) => entity.i
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a.size === b.size && [...a].every((id) => b.has(id));
 
+/**
+ * Whether `named` is how Onshape shortens a list of more than six curves: to its first three and its last
+ * three, as the sketch has them. So it saved names of 7, 8, 9, 10 and 13 curves in a part of 2026; one
+ * saved by an earlier version names all 16.
+ */
+function isShortened(state: GeometryState, all: ReadonlySet<string>, named: ReadonlySet<string>) {
+  if (named.size !== 6 || all.size <= 6) return false;
+  const placed = [...all].map((id) => ({ id, order: state.entities.get(id)?.order }));
+  if (placed.some(({ order }) => order === undefined)) return false;
+  const inOrder = placed.toSorted((a, b) => a.order! - b.order!).map(({ id }) => id);
+  return sameSet(new Set([...inOrder.slice(0, 3), ...inOrder.slice(-3)]), named);
+}
+
 /** Ids of every entity of `type` that `operation` made as `kind`, gone or not. */
 const madeBy = (state: GeometryState, operation: string, kind: Origin["kind"], type: EntityType) =>
   [...state.origins].flatMap(([id, origins]) =>
@@ -282,7 +295,10 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
         .flatMap((made) =>
           made.kind === origin && made.operation.join(".") === operation ? made.from : [],
         );
-    return made.filter((id) => sameSet(rootsOf(env.state, from(id)), wanted));
+    const exact = made.filter((id) => sameSet(rootsOf(env.state, from(id)), wanted));
+    return exact.length > 0
+      ? exact
+      : made.filter((id) => isShortened(env.state, rootsOf(env.state, from(id)), wanted));
   }
   switch (kind) {
     case "DUMMY":
