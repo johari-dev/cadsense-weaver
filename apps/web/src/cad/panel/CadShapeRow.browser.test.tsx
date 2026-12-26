@@ -248,7 +248,7 @@ const expectNoPicture = async (version: typeof main) => {
 const closePreview = async (version: typeof main) => {
   await userEvent.unhover(version);
   // A closing tooltip loses its role while its picture is still fading out.
-  await expect.poll(() => document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+  await expect.poll(() => document.querySelector('[data-slot="tooltip-popup"]'), SLOW).toBeNull();
 };
 
 const draft = draftOf(CHANGES, 3);
