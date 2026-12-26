@@ -157,6 +157,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { CAD_ENABLED } from "../cad/enabled";
+import { startSlots } from "../cad/start/startSlots";
 import { useShowAgentsPart } from "../cad/useShowAgentsPart";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
@@ -260,6 +261,7 @@ import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
   usePrimaryEnvironment,
+  usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
   readThreadShell,
@@ -1530,6 +1532,16 @@ export default function ChatView(props: ChatViewProps) {
     draftHeroDockRequested,
     backgroundSubmissionPending,
   });
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  // Only this computer has the CAD, and only this page the panel and the first screen to open it.
+  const opensLinksIn =
+    startSlots.isOffered && environmentId === primaryEnvironmentId && !embedded && !poppedOut
+      ? // Not any more while its first message is on the way, also in the background. In a narrow window the
+        // panel would cover the chat, which only a click may do.
+        isDraftHeroState && !backgroundSubmissionPending && !cadCoversChat
+        ? "empty"
+        : "started"
+      : null;
   const {
     transitionGroupRef: draftHeroTransitionGroupRef,
     composerAnchorRef: draftHeroComposerAnchorRef,
@@ -2249,7 +2261,11 @@ export default function ChatView(props: ChatViewProps) {
     const heldSendItems = composerSendHeld
       ? [
           heldComposerSendBannerItem(
-            { draftTarget: composerDraftTarget, onCancel: cancelHeldSendStable },
+            {
+              draftTarget: composerDraftTarget,
+              threadKey: routeThreadKey,
+              onCancel: cancelHeldSendStable,
+            },
             messages,
           ),
         ]
@@ -3146,6 +3162,7 @@ export default function ChatView(props: ChatViewProps) {
                                 reportedModelSelection={reportedModelSelection}
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
+                                opensLinksIn={opensLinksIn}
                                 environmentId={environmentId}
                                 attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}
                                 supportsAttachmentUploads={supportsAttachmentUploads}

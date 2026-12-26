@@ -648,6 +648,64 @@ chapter("A part before the first message", async () => {
   });
 });
 
+chapter("A link in a chat", async () => {
+  /** Into the message box, as one paste. The machine's own clipboard is not touched. */
+  const pasteInMessage = async (text: string) => {
+    const box = running.page.getByTestId("composer-editor");
+    await box.click();
+    await box.evaluate((element, pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      const event = { clipboardData, bubbles: true, cancelable: true };
+      element.dispatchEvent(new ClipboardEvent("paste", event));
+    }, text);
+  };
+  /** Above the message box, and not in the panel. */
+  const offer = (name: string) => running.page.getByRole("button", { name, exact: true });
+  const beside = () => offer("Open beside this chat");
+  const inProject = () => offer("Open in a new project");
+  await step("Pasted into an empty chat and sent at once, the agent has the part", async (page) => {
+    onshape.fake.clearInterference();
+    onshape.sitDown("ada");
+    removeBranches(onshape.fake);
+    await openThread("Before the link");
+    await page.evaluate(() => void (location.hash = "#/"));
+    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    await pasteInMessage(Onshape.PART_STUDIO_LINK);
+    await page.getByText("The link opens beside this chat").waitFor();
+    await page.keyboard.type(" Set #width to 93 mm");
+    await page.keyboard.press("Enter");
+    await until("the thread", () => page.evaluate(() => !location.hash.startsWith("#/draft/")));
+    await untilWidth(page, 93);
+    await agentSaid(page, "I set #width to 93 mm");
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+  });
+  await step("With a CAD, the chat offers only a new project, and keeps its own", async (page) => {
+    await pasteInMessage(Onshape.SHARED_LINK);
+    await inProject().waitFor();
+    const isOffered = await beside().count();
+    await inProject().click();
+    // The project of that document is there already, and gets another chat.
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await page.goBack();
+    await panel().getByRole("button", { name: "1 change" }).waitFor();
+    const message = await page.getByTestId("composer-editor").innerText();
+    await page.keyboard.press("Escape");
+    return [
+      check("Offers to open beside it", isOffered, 0),
+      check("The message", message.trim(), Onshape.SHARED_LINK),
+    ];
+  });
+  await step("A chat with messages opens it beside when asked to", async (page) => {
+    await showThread("Before the link");
+    await pasteInMessage(Onshape.SHARED_LINK);
+    await inProject().waitFor();
+    await beside().click();
+    await page.locator('section[aria-label="CAD: Shared bracket"]').waitFor();
+    await inProject().waitFor({ state: "detached" });
+  });
+});
+
 chapter("Two threads", async () => {
   await step("The first thread has a picked face", async (page) => {
     await openBracket("First thread");
@@ -2686,6 +2744,13 @@ chapter("A new part for the robot", async () => {
     await seesLocalShape(page);
     await sendMessage("Name the part Gusset, color #6b7075");
     await agentSaid(page, /^The part is "Gusset"; .*#6b7075; .* mm along X, Y, Z, from .*\.$/);
+    // The agent knows the part without asking, and the user sees only their own words.
+    await sendMessage("What were you told?");
+    await agentSaid(
+      page,
+      new RegExp(`^The app told me: .*revision \\d+, ${NEW_FEATURES} features`),
+    );
+    await page.getByText("What were you told?", { exact: true }).waitFor();
     // The user has another name for it, and the color stays.
     await button(`${NEW_FEATURES + 1} changes`).click();
     await button("Rename Gusset").click();

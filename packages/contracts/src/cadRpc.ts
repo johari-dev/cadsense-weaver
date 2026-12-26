@@ -120,6 +120,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "no-local-copy",
     "not-in-onshape",
     "already-in-onshape",
+    "has-a-cad",
     "draft-has-edits",
     "draft-changed",
     "unknown-feature",
@@ -200,6 +201,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This part is only on this computer. It is not in Onshape yet.";
       case "already-in-onshape":
         return "This part already belongs to a Part Studio in Onshape.";
+      case "has-a-cad":
+        return "This thread has a part or an assembly by now, which stays.";
       case "draft-has-edits":
         return "The draft has edits that this would discard.";
       case "draft-changed":
@@ -282,10 +285,16 @@ const discardFields = {
   discardRevision: Schema.optionalKey(NonNegativeInt),
 };
 
+const emptyFields = {
+  /** For a link that must not take the place of anything. Refused with `has-a-cad` once the thread has one. */
+  onlyIfEmpty: Schema.optionalKey(Schema.Boolean),
+};
+
 export const CadImportInput = Schema.Struct({
   ...CadThreadInput.fields,
   /** The Part Studio's address in Onshape. */
   url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  ...emptyFields,
   ...discardFields,
 });
 export type CadImportInput = typeof CadImportInput.Type;
@@ -339,6 +348,12 @@ export const CadOpenAssemblyInput = Schema.Struct({
   ...CadThreadInput.fields,
   /** The assembly's address in Onshape. */
   url: CadImportInput.fields.url,
+  ...emptyFields,
+  /**
+   * Answers once there is something to show, and not as soon as the pieces are known. Whoever gives up before
+   * that takes the assembly away again.
+   */
+  untilShown: Schema.optionalKey(Schema.Boolean),
 });
 export type CadOpenAssemblyInput = typeof CadOpenAssemblyInput.Type;
 
