@@ -2448,6 +2448,36 @@ describe("a tool on Main while the draft has changes", () => {
     await isOn(name, false);
   });
 
+  it("holds the shape it went to only once that is there", async () => {
+    await using panel = await openOnMain();
+    const { isOn, now, screen, server, show } = panel;
+    const onHoldModel = vi.fn();
+    await show({ isLoaded: false, onHoldModel });
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await isOn("Add hole", true);
+    expect(onHoldModel).not.toHaveBeenCalled();
+    // Another edit has replaced it before it could be loaded.
+    await act(() => server.save("agent", change(server.features, BORE, "holeDiameterV3", "8 mm")));
+    const newer = { ...now, draftRevision: server.state.draft.revision };
+    await show({ isLoaded: false, onHoldModel, now: newer, built: newer });
+    await isOn("Add hole", false);
+    await show({ onHoldModel, now: newer, built: newer });
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await expect.poll(() => onHoldModel.mock.lastCall).toEqual([true]);
+  });
+
+  it("closes a tool without a pick when its model goes away", async () => {
+    await using panel = await openWithChat();
+    const { screen } = panel;
+    const fillet = screen.getByRole("button", { name: "Add fillet" });
+    await fillet.click();
+    await expect.element(fillet).toHaveAttribute("aria-pressed", "true");
+    // The branch has another model of the same version.
+    await screen.rerender(panel.panel({ viewer: null }));
+    await screen.rerender(panel.panel({ shows: "batch" }));
+    await expect.element(fillet).toHaveAttribute("aria-pressed", "false");
+  });
+
   it("starts nothing when the user goes back before the shape is there", async () => {
     await using panel = await openOnMain();
     const { isOn, isOnMain, main, screen, show } = panel;
@@ -2457,15 +2487,6 @@ describe("a tool on Main while the draft has changes", () => {
     await main.click();
     await isOn("Add hole", false);
     await show();
-    await isOn("Add hole", false);
-  });
-
-  it("goes to Now and says so while that is older than the draft", async () => {
-    await using panel = await openOnMain({ draftRevision: 1 });
-    const { isOn, isOnMain, screen } = panel;
-    await screen.getByRole("button", { name: "Add hole" }).click();
-    await isOnMain(false);
-    await expect.element(screen.getByText(/has changed since this shape was built/)).toBeVisible();
     await isOn("Add hole", false);
   });
 
@@ -2482,15 +2503,21 @@ describe("a tool on Main while the draft has changes", () => {
     await viewer.click(side);
     await staysFor("Add hole");
     await staysFor("Add fillet");
-    // Its build stopped, or it has no face to start from.
+    // Its build stopped, it is older than the draft, or it has no face to start from.
     const stop = { featureId: null, reason: "not-supported", message: "Not supported." } as const;
     for (const built of [
       { ...now, stop },
+      { ...now, draftRevision: 1 },
       { ...now, namedFaces: [] },
     ]) {
       await show({ built });
       await staysFor("Add hole");
     }
+    // The draft has pushed the face that was picked, so only the other end is still there.
+    const start = face.replace("CapType.END", "CapType.START");
+    await show({ built: { ...now, namedFaces: [{ faceId: "T60", face: start, part }] } });
+    await viewer.click(top);
+    await staysFor("Add hole");
   });
 
   it("asks first when a hole on Main would not be in the preview", async () => {
@@ -2533,6 +2560,7 @@ it("asks before it adds a hole while this computer still builds the part", async
   // It is done, so there is nothing left to ask.
   const built = { ...rebuiltHere(server), syncedFaces: [{ faceId: "JXK", face, part }] };
   await screen.rerender(panel.panel({ built }));
+  await expect.element(question).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Add hole" }).first().click();
   await expect.poll(() => server.features.length).toBe(count + 2);
   expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
