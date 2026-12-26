@@ -781,6 +781,23 @@ it.each([
   },
 );
 
+it("L1 L2 has its icons level with its words, also as a card", async () => {
+  await using _app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
+  await expect.element(now).toBeVisible();
+  const middle = ({ top, height }: DOMRect) => top + height / 2;
+  const isLevel = () => {
+    const word = middle(now.element().getBoundingClientRect());
+    for (const name of ["Save milestone", "Hide shapes"]) {
+      const icon = button(name).element().querySelector("svg")!;
+      expect(Math.abs(middle(icon.getBoundingClientRect()) - word)).toBeLessThan(1);
+    }
+  };
+  isLevel();
+  await button("Save milestone").click();
+  await expect.element(page.getByRole("textbox", { name: "Milestone name" })).toBeVisible();
+  isLevel();
+});
+
 it("saves the draft on screen as a milestone, once", async () => {
   await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
   const save = button("Save milestone");

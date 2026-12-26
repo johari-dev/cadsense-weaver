@@ -223,6 +223,8 @@ export function CadShapeRow(props: {
   const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
+  /** The buttons beside the shapes stand level with their words, which are the first line of the card. */
+  const level = floats ? "self-center" : "mt-1 pointer-coarse:mt-0.5";
 
   return (
     <div
@@ -386,7 +388,7 @@ export function CadShapeRow(props: {
             <Button
               size="icon-xs"
               variant="ghost-muted"
-              className="mt-0.5 shrink-0 pointer-coarse:size-11"
+              className={cn(level, "shrink-0 pointer-coarse:size-11")}
               aria-label={gt`Save milestone`}
               aria-expanded={isSaving}
               onClick={() => {
@@ -405,7 +407,7 @@ export function CadShapeRow(props: {
         render={
           <Button
             size={folded ? "xs" : "icon-xs"}
-            className="mt-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            className={cn(level, "pointer-coarse:min-h-11 pointer-coarse:min-w-11")}
             variant="ghost-muted"
             aria-label={folded ? gt`Show shapes` : gt`Hide shapes`}
             aria-expanded={!folded}

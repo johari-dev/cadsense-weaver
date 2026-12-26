@@ -52,7 +52,8 @@ export function HeaderButton(props: {
         <Button
           variant="ghost"
           size={props.children == null ? "icon-xs" : "compact"}
-          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          // The base button is larger on a wide window, but the header also has numbers that are no button.
+          className="sm:text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           aria-label={props.label}
           aria-expanded={props.expanded}
           aria-controls={props.controls}

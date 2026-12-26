@@ -968,6 +968,9 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await expect.element(pieces).toBeVisible();
   await expect.element(pieces).toHaveTextContent("3");
   await expect.element(pieces).toHaveAttribute("tabindex", "0");
+  // L3: as large as the number of features beside it, which can be clicked.
+  const sizeOf = (one: typeof pieces) => getComputedStyle(one.element()).fontSize;
+  expect(sizeOf(pieces)).toBe(sizeOf(button(/^\d+ features?$/)));
   await expect.element(list).not.toBeInTheDocument();
   await shot("robot-part-opened");
   await button("Back to Practice robot").click();
