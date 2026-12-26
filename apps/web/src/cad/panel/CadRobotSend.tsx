@@ -233,7 +233,9 @@ export function RobotSend(props: {
     card !== null &&
     (changes === 0 || draft?.revision === card.plan.draftRevision) &&
     (!hasNew || (isOfThisRobot && card.plan.placed?.revision === placing.revision));
-  if ((!hasNew && changes === 0) || isAsSent) return lastSend;
+  if ((!hasNew && changes === 0) || isAsSent)
+    // At the same place as below, or the card would lose the question it asks as soon as the draft changes.
+    return <>{lastSend}</>;
   const summary = [
     changes === 0
       ? null

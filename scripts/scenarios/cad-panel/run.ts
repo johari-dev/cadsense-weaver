@@ -2202,6 +2202,7 @@ chapter("The whole robot", async () => {
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
+  const sizes = () => panel().getByRole("region", { name: "Features and variables" });
   const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
   const open = async () => {
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
@@ -2297,21 +2298,14 @@ chapter("The whole robot", async () => {
     await row(/^Drive motor/).click();
     await sees("4 × Drive motor");
   });
-  await step("A click on the bracket brings its sizes, to change in the assembly", async (page) => {
+  await step("A click on the bracket brings its sizes", async (page) => {
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
-    const sizes = panel().getByRole("region", { name: "Features and variables" });
-    await sizes.waitFor();
-    await button("Variables", sizes).click();
-    const field = sizes.getByLabel("#width Value");
-    await field.fill("87 mm");
-    await field.press("Enter");
-    await untilDraft("width", 87);
-    await panel().getByRole("img", { name: "1 change" }).waitFor();
+    await sizes().waitFor();
+    await button("Variables", sizes()).click();
+    await sizes().getByLabel("#width Value").waitFor();
     await seesRobotSource();
     await seesLiveModel(page);
-    await button(/^Undo/, sizes).click();
-    await untilDraft("width", robot.width());
     return [check("The list of parts", await parts().count(), 1)];
   });
   await step("The bracket opens from the robot", async () => {
@@ -2407,6 +2401,19 @@ chapter("The whole robot", async () => {
     await seesLiveModel(page);
     await button("Back to Practice robot").click();
     await seesLiveModel(page);
+  });
+  await step("Its sizes can be changed right in the assembly", async (page) => {
+    await parts().getByRole("searchbox").fill("bracket");
+    await row("Bracket <1>").click();
+    await button("Variables", sizes()).click();
+    const field = sizes().getByLabel("#width Value");
+    await field.fill("94 mm");
+    await field.press("Enter");
+    await untilDraft("width", 94);
+    await seesLiveModel(page);
+    await button(/^Undo/, sizes()).click();
+    await untilDraft("width", 90);
+    return [check("Changes", await panel().getByRole("img", { name: "1 change" }).count(), 1)];
   });
   await step("Asking about a part puts it in the chat box", async () => {
     await parts().getByRole("searchbox").fill("arm plate");
