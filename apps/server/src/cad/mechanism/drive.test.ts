@@ -38,6 +38,7 @@ import * as CadPlacedParts from "../assembly/CadPlacedParts.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
+import { writeModelFile } from "../models/writeModelFile.ts";
 import * as CadDrives from "./CadDrives.ts";
 import { DriveCheck } from "./check.ts";
 import { Study } from "./study.ts";
@@ -126,6 +127,7 @@ const call = (args?: Record<string, unknown>, threadId = mine) =>
   );
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 const decodeStudy = Schema.decodeUnknownEffect(Study);
+const decodeRecord = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 const read = (args?: Record<string, unknown>, threadId = mine) =>
   call(args, threadId).pipe(Effect.flatMap((result) => decodeStudy(result.structuredContent)));
 
@@ -158,7 +160,13 @@ const setup = Effect.gen(function* () {
       Effect.sync(() => {
         world.drawn = extra.pieces.map(({ path }) => path[0]!);
       }),
-    readModel: unused,
+    readModel: () =>
+      Effect.succeed({
+        modelId: "bench",
+        relativeUrl: "bench",
+        byteLength: 1,
+        source: { _tag: "assembly" as const },
+      }),
     shapeOf: () => Effect.succeed(world.model),
     loadShape: unused,
     read: () =>
@@ -699,125 +707,192 @@ it.effect("separates motor current, load margin and time to speed on the actual 
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 
-it.effect("keeps a proposed 1,278 mm stroke tied to the parts compared, even after restart", () =>
+it.effect("reports a drawn gap, warns about a closer box and never infers a stroke", () =>
   Effect.gen(function* () {
     const { start, world } = yield* setup;
+    const fs = yield* FileSystem.FileSystem;
+    const dir = (yield* ServerConfig.ServerConfig).stateDir + "/cad-models";
+    yield* fs.makeDirectory(dir, { recursive: true });
+    // The real drawing reader and box transforms, with only the three extents that matter here.
+    const body = (id: string, name: string, z: number, top: number) => ({
+      id,
+      name,
+      positions: [0, 0, z, 0.02, 0, z, 0, 0.02, top],
+      indices: [0, 1, 2],
+      normals: [0, 0, 1, 0, 0, 1, 0, 0, 1],
+      faces: [{ id, color: [255, 255, 255, 255] as const }],
+      faceVertexEnds: [3],
+      faceEnds: [3],
+    });
+    const parts = [
+      body("a", "Pad", 0.0539, 0.0661),
+      body("b", "Tube", 0.322, 0.7),
+      body("motor", "Bearing block", 0.2966, 0.3474),
+    ];
     world.assembly = {
       ...assembly,
-      pieces: assembly.pieces.map((piece, i) => ({
-        ...piece,
-        name: ["Motor", "Stop pad", "Tube"][i]!,
+      pieces: assembly.pieces.map((p) => ({
+        ...p,
+        name: parts.find((x) => x.id === p.path[0])!.name,
       })),
     };
+    const file = dir + "/bench.cadm";
+    const write = (items: typeof parts) =>
+      fs.writeFile(
+        file,
+        writeModelFile(items, new Map(), {
+          partColors: {},
+          solidParts: {},
+          faceFeatureIds: {},
+        }),
+      );
+    yield* write(parts);
     const app = yield* start;
     const { revision } = yield* read().pipe(Effect.provide(app));
-    const cad = { kind: "cad", detail: "Tube to pad, scaled by the cascade ratio" };
-    const range = { unit: "mm", min: -768, max: 510, source: cad };
-    const compared = [{ id: "b" }, { id: "a" }];
-    const save = (limits: object) => ({
+    const slide = {
+      key: "stage",
+      kind: "slide",
+      pieces: ["b", "motor"],
+      source,
+      axis: { ...shaft.axis, direction: [0, 0, 1] },
+    };
+    const save = (more: object) => ({
       revision,
-      proposal: {
-        groups: [
-          { key: "carriage", kind: "slide", axis: shaft.axis, pieces: ["b"], source, limits },
-        ],
-        omissions: [],
-      },
+      proposal: { groups: [{ ...slide, ...more }], omissions: [] },
     });
-    for (const limits of [
-      range,
-      { ...range, compared: [{ id: "b" }, { id: "b" }] },
-      { ...range, compared: [{ id: "b" }, { id: "missing" }] },
-      { ...range, compared, status: "verified" },
+    const tube = { from: "b", to: "a" };
+    const block = { from: "motor", to: "a" };
+    for (const bad of [
+      { limits: { unit: "mm", min: -768, max: 510, source } },
+      { gaps: [{ ...tube, boxGapMm: 1278 }] },
+      { gaps: [{ from: "a", to: "b" }] },
+      { gaps: [{ ...tube, to: "motor" }] },
+      { gaps: [{ ...tube, to: "missing" }] },
     ]) {
       expect(
-        yield* call(save(limits)).pipe(
+        yield* call(save(bad)).pipe(
           Effect.provide(app),
-          Effect.match({ onFailure: invalidParams, onSuccess: (answer) => answer.isError }),
+          Effect.match({
+            onFailure: invalidParams,
+            onSuccess: (answer) => answer.isError,
+          }),
         ),
       ).toBe(true);
     }
-    const saved = yield* read(
-      save({ ...range, compared: [{ id: "b", name: "Other" }, { id: "a" }] }),
-    ).pipe(Effect.provide(app));
-    const expected = {
-      ...range,
-      status: "estimated",
-      compared: [
-        { id: "b", name: "Tube" },
-        { id: "a", name: "Stop pad" },
-      ],
-    };
-    expect(saved.proposal?.groups[0]?.limits).toEqual(expected);
-    expect(JSON.stringify(saved)).not.toMatch(/confirm/iu);
+    const request = save({ gaps: [tube, block] });
+    yield* write(parts.slice(0, 2));
+    expect((yield* call(request).pipe(Effect.provide(app))).isError).toBe(true);
+    yield* write(parts);
+    const saved = yield* read(request).pipe(Effect.provide(app));
+    expect(saved.gaps).toMatchObject([
+      {
+        group: "stage",
+        from: { id: "b", name: "Tube" },
+        to: { id: "a", name: "Pad" },
+        boxGapMm: 255.9,
+        closerBox: { id: "motor", name: "Bearing block" },
+      },
+      { group: "stage", boxGapMm: 230.5, closerBox: null },
+    ]);
+    expect(saved.notes.join(" ")).toContain("Usable stroke is unknown");
+    expect(JSON.stringify(saved)).not.toMatch(/confirm|1278/iu);
     const restarted = yield* start;
     expect(yield* read().pipe(Effect.provide(restarted))).toEqual(saved);
-    const args = { revision: saved.revision, output: "carriage" };
-    const estimate = yield* check(args).pipe(Effect.provide(restarted));
-    expect(estimate.path[0]?.limits).toEqual(expected);
-    expect(estimate.notes.join(" ")).toContain("estimated");
-    const fs = yield* FileSystem.FileSystem;
-    const folder = (yield* ServerConfig.ServerConfig).stateDir + "/cad-assemblies/drives";
-    const file = folder + "/" + (yield* fs.readDirectory(folder))[0];
-    const record = yield* fs.readFileString(file);
-    expect(record).toContain('"status":"estimated"');
-    expect(JSON.stringify(estimate)).not.toMatch(/confirm/iu);
-    // The pad isn't a member of the carriage. Its position still matters to the estimate.
-    world.assembly = {
-      ...world.assembly,
-      pieces: world.assembly.pieces.map((piece) =>
-        piece.path[0] === "a" ? { ...piece, transform: moved } : piece,
-      ),
-    };
+    const args = { revision: saved.revision, output: "stage" };
+    const result = yield* check(args).pipe(Effect.provide(restarted));
+    expect(result.gaps).toEqual(saved.gaps);
+    expect(result.unknowns.join(" ")).toContain("Usable stroke is unknown");
+    expect(result.notes.join(" ")).toMatch(/grip/iu);
+    expect(JSON.stringify(result)).not.toMatch(/confirm|1278/iu);
+    // Overlapping boxes give no usable distance and never establish contact.
+    const overlap = yield* read({
+      revision: saved.revision,
+      proposal: {
+        groups: [{ ...slide, pieces: ["b"], gaps: [{ from: "b", to: "motor" }] }],
+        omissions: [],
+      },
+    }).pipe(Effect.provide(restarted));
+    expect(overlap.gaps[0]?.boxGapMm).toBeNull();
+    const again = yield* read({ ...request, revision: overlap.revision }).pipe(
+      Effect.provide(restarted),
+    );
+    world.assembly = movedShaft;
     const stale = yield* read().pipe(Effect.provide(restarted));
-    expect(stale.review.reinspect).toEqual(["carriage"]);
+    expect(stale.review.reinspect).toEqual(["stage"]);
     expect(stale.state).toBe("stale");
+    expect(stale.gaps).toEqual([]);
     expect(
-      (yield* call({ ...args, revision: stale.revision }).pipe(Effect.provide(restarted))).isError,
+      (yield* call({ ...args, revision: again.revision }).pipe(Effect.provide(restarted))).isError,
     ).toBe(true);
-    expect(JSON.stringify(stale)).not.toMatch(/confirm/iu);
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 
-it.effect("keeps older CAD limits with no comparison in history, never in a new check", () =>
+it.effect("keeps earlier ranges on disk without offering them as current drive evidence", () =>
   Effect.gen(function* () {
     const { start } = yield* setup;
     const app = yield* start;
     const { revision } = yield* read().pipe(Effect.provide(app));
-    const limits = { unit: "deg", min: 0, max: 90, source: assumed };
-    const pending = yield* read({
-      revision,
-      proposal: { ...proposal, groups: [motor, { ...shaft, limits }] },
-    }).pipe(Effect.provide(app));
-    const args = { revision: pending.revision, output: "roller" };
+    const pending = yield* read({ revision, proposal }).pipe(Effect.provide(app));
+    const accepted = yield* Context.get(app, CadDrives.CadDrives).accept({
+      threadId: mine,
+      revision: pending.revision,
+    });
+    yield* read({ revision: accepted.revision, proposal }).pipe(Effect.provide(app));
     const fs = yield* FileSystem.FileSystem;
     const folder = (yield* ServerConfig.ServerConfig).stateDir + "/cad-assemblies/drives";
     const file = folder + "/" + (yield* fs.readDirectory(folder))[0];
-    // A scenario with no comparison has the same pieces-only fingerprint as the old record.
-    const old = (yield* fs.readFileString(file)).replace('"status":"estimated",', "");
-    yield* fs.writeFileString(file, old);
-    const scenario = yield* check(args).pipe(Effect.provide(app));
-    expect(scenario.path[1]?.limits?.status).toBe("estimated");
-    expect.soft(scenario.unknowns.join(" ")).toContain("No parts compared");
-    const oldCad = old.replace(
-      JSON.stringify(assumed),
-      JSON.stringify({ ...assumed, kind: "cad" }),
-    );
-    yield* fs.writeFileString(file, oldCad);
-    const restarted = yield* start;
-    const stale = yield* read().pipe(Effect.provide(restarted));
-    expect(stale.state).toBe("stale");
-    expect(stale.review.reinspect).toEqual(["roller"]);
-    expect(stale.history?.proposal?.groups[1]?.limits).toMatchObject({
-      max: 90,
-      status: "estimated",
-      source: { kind: "cad" },
-    });
-    expect((yield* call(args).pipe(Effect.provide(restarted))).isError).toBe(true);
-    expect(yield* fs.readFileString(file)).toBe(oldCad);
+    const record = yield* fs.readFileString(file);
+    for (const source of [assumed, { ...assumed, kind: "cad" }]) {
+      // These records have the correct original fingerprint, even with the old assumption source.
+      const limits = { unit: "deg", min: 0, max: 90, source };
+      const old = record
+        .replace('"formatVersion":3', '"formatVersion":2')
+        .replaceAll('"key":"roller"', '"key":"roller","limits":' + JSON.stringify(limits));
+      yield* fs.writeFileString(file, old);
+      const restarted = yield* start;
+      const stale = yield* read().pipe(Effect.provide(restarted));
+      expect(stale.state).toBe("stale");
+      expect(stale.review.reinspect).toEqual(["roller"]);
+      expect(stale.history?.proposal?.groups[1]?.key).toBe("roller");
+      expect(JSON.stringify(stale)).not.toContain('"limits"');
+      expect(
+        (yield* call({ revision: stale.revision, output: "roller" }).pipe(
+          Effect.provide(restarted),
+        )).isError,
+      ).toBe(true);
+      expect(
+        yield* Effect.isFailure(
+          Context.get(restarted, CadDrives.CadDrives).accept({
+            threadId: mine,
+            revision: stale.revision,
+          }),
+        ),
+      ).toBe(true);
+      expect(yield* fs.readFileString(file)).toBe(old);
+      const corrected = yield* read({ revision: stale.revision, proposal }).pipe(
+        Effect.provide(restarted),
+      );
+      const confirm = yield* Context.get(restarted, CadDrives.CadDrives).accept({
+        threadId: mine,
+        revision: corrected.revision,
+      });
+      const reopened = yield* read().pipe(Effect.provide(yield* start));
+      expect(reopened).toEqual(confirm);
+      expect(reopened.confirmed).toEqual(proposal);
+      expect(reopened.history).toBeNull();
+      expect(JSON.stringify(reopened)).not.toContain('"limits"');
+      const original = { proposal: { ...proposal, groups: [motor, { ...shaft, limits }] } };
+      expect(yield* fs.readFileString(file).pipe(Effect.flatMap(decodeRecord))).toMatchObject({
+        retired: { pending: original, accepted: original },
+      });
+      expect(stale.notes.join(" ")).toMatch(/older ranges/iu);
+    }
+    yield* fs.writeFileString(file, record.replace('"formatVersion":3', '"formatVersion":2'));
+    expect((yield* read().pipe(Effect.provide(app))).proposal).toEqual(pending.proposal);
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 
-it.effect("composes absolute stage travel once and checks stroke and force limits", () =>
+it.effect("composes slide ratios and checks force while usable stroke stays unknown", () =>
   Effect.gen(function* () {
     const { start } = yield* setup;
     const app = yield* start;
@@ -828,7 +903,6 @@ it.effect("composes absolute stage travel once and checks stroke and force limit
       kind: "slide",
       axis: shaft.axis,
       source,
-      limits: { unit: "mm", min: 0, max: 400, source },
       drive: {
         from: "input",
         kind: "other",
@@ -843,67 +917,46 @@ it.effect("composes absolute stage travel once and checks stroke and force limit
       key: "carriage",
       pieces: ["b"],
       carriedBy: "stage",
-      limits: { ...slide.limits, max: 1300 },
       drive: { ...slide.drive, from: "stage", unit: "mm/mm", magnitude: 3, sense: "positive" },
     };
     const pending = yield* read({
       revision,
       proposal: { ...proposal, groups: [bank, slide, carriage] },
     }).pipe(Effect.provide(app));
-    const run = (distance: number, resistance?: number) =>
-      check({
-        revision: pending.revision,
-        mode,
-        output: "carriage",
-        goal: {
-          source: assumed,
-          speed: 3750,
-          unit: "mm/s",
-          travel: { distance, unit: "mm", source: assumed },
-          ...(resistance !== undefined && {
-            load: { unit: "N", resistance, source: assumed },
-            efficiency,
-          }),
-        },
-      }).pipe(Effect.provide(app));
-    const lift = yield* run(1200);
+    const args = { revision: pending.revision, mode, output: "carriage" };
+    const lift = yield* check(args).pipe(Effect.provide(app));
     expect(lift).toMatchObject({
       unloadedSpeed: 3750,
       speedUnit: "mm/s",
       motorRatio: { magnitude: 37.5, sense: "negative", unit: "mm/rev" },
-      minTravelSeconds: 0.32,
+      gaps: [],
     });
-    expect((yield* run(1201)).ruledOut.join(" ")).toContain("stage");
-    const loaded = yield* run(1200, 20);
-    expect(loaded.ruledOut.length).toBeGreaterThan(0);
-    expect(loaded.secondsToSpeed).toBeNull();
-    const shorter = yield* read({
-      revision: pending.revision,
-      proposal: {
-        groups: [
-          bank,
-          { ...slide, limits: { ...slide.limits, max: 102 } },
-          {
-            ...carriage,
-            limits: { ...carriage.limits, max: 120 },
-            drive: { ...carriage.drive, magnitude: 1.2 },
-          },
-        ],
-        omissions: [],
+    expect(lift.unknowns.join(" ")).toContain("Usable stroke is unknown");
+    const retired = yield* call({
+      ...args,
+      goal: {
+        source: assumed,
+        speed: 100,
+        unit: "mm/s",
+        travel: { distance: 1278, unit: "mm", source: assumed },
+      },
+    }).pipe(
+      Effect.provide(app),
+      Effect.match({ onFailure: invalidParams, onSuccess: (answer) => answer.isError }),
+    );
+    expect(retired).toBe(true);
+    const loaded = yield* check({
+      ...args,
+      goal: {
+        source: assumed,
+        speed: 3750,
+        unit: "mm/s",
+        load: { unit: "N", resistance: 20, source: assumed },
+        efficiency,
       },
     }).pipe(Effect.provide(app));
-    const stroke = (output: string, distance: number) =>
-      check({
-        revision: shorter.revision,
-        mode,
-        output,
-        goal: { source, speed: 100, unit: "mm/s", travel: { distance, unit: "mm", source } },
-      }).pipe(Effect.provide(app));
-    expect
-      .soft((yield* stroke("carriage", 122.4)).ruledOut)
-      .toEqual(["Requested travel exceeds the estimated range of carriage."]);
-    expect((yield* stroke("stage", 102)).ruledOut.join(" ")).toContain("carriage");
-    expect((yield* stroke("stage", 100)).ruledOut).toEqual([]);
+    expect(loaded.ruledOut.length).toBeGreaterThan(0);
+    expect(loaded.secondsToSpeed).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(base)),
 );
 

@@ -3,7 +3,13 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
-import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import {
   CadBatch,
   CadBatchId,
@@ -32,6 +38,7 @@ import { CadBoughtAnswer, CadBoughtPart, CadPlacing, CadPlacingEdit } from "./ca
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
   readLink: "cad.readLink",
+  openLink: "cad.openLink",
   importPartStudio: "cad.importPartStudio",
   startPart: "cad.startPart",
   setTarget: "cad.setTarget",
@@ -116,6 +123,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "milestone-of-older-base",
     "main-keeps-changing",
     "storage-failed",
+    "project-failed",
     "no-model",
     "reordered",
     "nothing-to-apply",
@@ -202,6 +210,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "The Part Studio kept changing while it was being read. Try again.";
       case "storage-failed":
         return "The local copy could not be read or saved on this computer.";
+      case "project-failed":
+        return "It could be opened, but no project could be made for it on this computer.";
       case "no-model":
         return "This model is not ready to view.";
       case "reordered":
@@ -274,6 +284,15 @@ export type CadImportInput = typeof CadImportInput.Type;
 
 export const CadReadLinkInput = Schema.Struct({ url: CadImportInput.fields.url });
 export type CadReadLinkInput = typeof CadReadLinkInput.Type;
+
+export const CadOpenLinkInput = Schema.Struct({
+  ...CadThreadInput.fields,
+  /** Of a tab, as `readLink` gives it. */
+  url: CadImportInput.fields.url,
+  /** Of the document, as `readLink` gives it, for a new project. */
+  name: Schema.NullOr(Schema.String.check(Schema.isMaxLength(200))),
+});
+export type CadOpenLinkInput = typeof CadOpenLinkInput.Type;
 
 /** A name in Onshape, on one line and short enough to be a project's. Null when nobody knows it. */
 const LinkName = Schema.NullOr(Schema.String);
@@ -471,8 +490,19 @@ const CadReadLinkRpc = Rpc.make(CAD_WS_METHODS.readLink, {
   error,
 });
 
+/**
+ * Opens the assembly or Part Studio in the thread, and only then finds or makes the project of its document.
+ * A link that does not open, or a call that ends before, leaves no project. The thread need not exist yet:
+ * the caller starts it in the project of the answer. Each link gets a thread of its own.
+ */
+const CadOpenLinkRpc = Rpc.make(CAD_WS_METHODS.openLink, {
+  payload: CadOpenLinkInput,
+  success: Schema.Struct({ projectId: ProjectId }),
+  error,
+});
+
 /** Links before a thread has anything open. Served by `apps/server/src/cad/links`. */
-export const CadLinkRpcGroup = RpcGroup.make(CadReadLinkRpc);
+export const CadLinkRpcGroup = RpcGroup.make(CadReadLinkRpc, CadOpenLinkRpc);
 
 export const CadReadModelInput = Schema.Struct({
   ...CadThreadInput.fields,
