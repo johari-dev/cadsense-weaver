@@ -82,6 +82,8 @@ class StandInServer {
   late = false;
   /** False for a part that was started here. */
   inOnshape = true;
+  /** What Onshape made of the features at the last sync. */
+  statuses: NonNullable<CadDraft["manifest"]>["featureStatuses"] = {};
   state = this.#read();
 
   #read() {
@@ -98,7 +100,7 @@ class StandInServer {
               apiVersion: "v17",
               serializationVersion: "1.2.26",
               libraryVersion: 3149,
-              featureStatuses: {},
+              featureStatuses: this.statuses,
               syncedAt: savedAt,
             },
         baseFeatures: bracket,
@@ -1522,6 +1524,46 @@ it("shows what Onshape found wrong on the feature itself, until the draft change
   await screen.getByRole("textbox", { name: "Fillet 9 Radius" }).fill("1 mm");
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("A pick is gone.")).not.toBeInTheDocument();
+});
+
+// Failures: no sign on a feature that fails in Onshape; one on a feature that is fine, or that the user has
+// changed since; the sign goes when another feature changes; the reason from a send is hidden behind it.
+it("marks a feature that already fails in Onshape, until the user changes it", async () => {
+  const server = new StandInServer();
+  await page.viewport(900, 700);
+  const [root, corner, base] = [bracket.at(-1)!, bracket.at(-2)!, bracket[3]!];
+  server.statuses = {
+    [root.featureId]: "ERROR",
+    [corner.featureId]: "WARNING",
+    [base.featureId]: "OK",
+  };
+  await act(() => server.deliver("draft"));
+  await using screen = await render(<Panel server={server} viewer={new StandInViewer()} />);
+  await screen.getByRole("button", { name: /\d+ features/ }).click();
+  const signs = screen.getByText("Has a problem");
+  const row = screen.getByRole("button", { name: /^Root fillet Has a problem/ });
+  await expect.element(row).toBeVisible();
+  await expect.element(signs).toHaveLength(1);
+  const why = screen.getByText("This feature fails in Onshape. The shape is without it.");
+  await signs.element().parentElement!.scrollIntoView();
+  await userEvent.hover(signs.element().parentElement!);
+  await expect.element(why).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: "Close" }));
+  await expect.element(why).not.toBeInTheDocument();
+
+  // Another feature says nothing about this one.
+  await screen.getByRole("button", { name: /^Corner fillet/ }).click();
+  await screen.getByRole("textbox", { name: "Corner fillet Radius" }).fill("4 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.revision).toBe(2);
+  await row.click();
+  await expect.element(why).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/feature-fails-in-onshape.png" });
+
+  await screen.getByRole("textbox", { name: "Root fillet Radius" }).fill("1 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(why).not.toBeInTheDocument();
+  await expect.element(signs).not.toBeInTheDocument();
 });
 
 const holdSaves = (server: StandInServer) => {

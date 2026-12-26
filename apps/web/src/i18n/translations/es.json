@@ -8121,7 +8121,6 @@
     ["names"],
     ". Compruébalo antes de fusionar."
   ],
-  "83ab6c409a223b17": "Esta operación no se regeneró en Onshape.",
   "84acaf67487f85b1": "Añadir agujero",
   "5818dfe43f6f728b": "Extruir una cara",
   "6f49840f35868465": "Añadir redondeo",
@@ -8157,6 +8156,8 @@
   "6062abc8cfbbfce1": "Buscando dentro",
   "31b63608686316e5": "No se pudo leer esta zona. Dibújala de nuevo.",
   "238f1adf78fffe0b": "Aquí no hay nada. Dibuja alrededor de una parte del modelo.",
+  "92f64116eb7db158": "Esta operación no se regeneró en Onshape.",
+  "0830089de1183b50": "Esta operación falla en Onshape. La forma no la incluye.",
   "16b8ae2d3cbb107d": "Esta herramienta necesita una forma de Onshape. Podrás usarla cuando esta pieza se haya fusionado allí.",
   "a00fc679fdb5331f": "Esta herramienta necesita una forma de Onshape. Elige Principal en la fila de formas para usarla.",
   "2119d95acf97a4ee": "Si el cuadro de chat te hace una pregunta, respóndela primero. Si no, inténtalo de nuevo.",

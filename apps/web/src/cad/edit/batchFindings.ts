@@ -56,6 +56,21 @@ export const problemsByFeature = (
   );
 };
 
+/** The features Onshape could not build either at the last sync. Of one that was changed since, nobody knows. */
+export const brokenInOnshape = ({
+  manifest,
+  operations,
+}: Pick<CadDraft, "manifest" | "operations">): ReadonlySet<string> => {
+  const broken = new Set(
+    Object.entries(manifest?.featureStatuses ?? {}).flatMap(([featureId, status]) =>
+      status === "ERROR" ? featureId : [],
+    ),
+  );
+  for (const operation of operations)
+    if (operation._tag === "update-feature") broken.delete(operation.feature.featureId);
+  return broken;
+};
+
 type HoleSpot = Pick<CadEditPick, "point"> & {
   readonly normal: CadEditPick["point"];
   /**
