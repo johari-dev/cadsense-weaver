@@ -729,8 +729,11 @@ export const makeFakeOnshape = (
 
     const tab = /\/e\/([0-9a-f]{24})\/variables$/.exec(call.path)?.[1];
     const other = studios.find((one) => call.path.includes(`/e/${one.tab}/`));
-    const rowsIn = (id: string): ReadonlyArray<FakeRow> => [
-      ...(inside.get(id) ?? []).flatMap(rowsIn),
+    // Seen on real Onshape: of a table inside another one it gives the values, and no expressions.
+    const rowsIn = (
+      id: string,
+    ): ReadonlyArray<Omit<FakeRow, "expression"> & { readonly expression: string | null }> => [
+      ...(inside.get(id) ?? []).flatMap(rowsIn).map((row) => ({ ...row, expression: null })),
       ...(workspace.tables[id] ?? []),
     ];
     const tablesIn = (tabs: ReadonlyArray<string>, more = {}) =>

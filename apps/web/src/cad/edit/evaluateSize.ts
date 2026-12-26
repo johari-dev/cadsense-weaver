@@ -1,10 +1,12 @@
 import {
+  type CadVariable,
   readExpression,
   type ExpressionToken,
   sizesOf,
   type VariableSource,
   variablesOf,
 } from "./cadFeatures";
+import { sharedValue } from "./sharedSizes";
 
 /** A number in meters and radians, with how often each is multiplied into it. */
 interface Quantity {
@@ -110,6 +112,23 @@ const calculate = (
   return at === tokens.length ? result : null;
 };
 
+/** What a size in a Variable Studio comes to. Its formula means the rows above it and nothing of the part. */
+const quantityIn = (
+  draft: VariableSource,
+  studio: NonNullable<CadVariable["studio"]>,
+  name: string,
+): Quantity | null => {
+  const { variables = [] } =
+    draft.variableStudios.find(({ elementId }) => elementId === studio) ?? {};
+  const at = variables.findLastIndex((row) => row.name === name);
+  const isAbove = (other: string) => variables.findLastIndex((row) => row.name === other) < at;
+  const tokens = readExpression(sharedValue(draft, studio, name) ?? "");
+  return (
+    tokens &&
+    calculate(tokens, (other) => (isAbove(other) ? quantityIn(draft, studio, other) : null))
+  );
+};
+
 const quantityOf = (expression: string, draft: VariableSource, above: number): Quantity | null => {
   const tokens = readExpression(expression);
   return (
@@ -131,7 +150,11 @@ const quantityOf = (expression: string, draft: VariableSource, above: number): Q
         (each) => each.name === name && each.featureId === null,
       );
       // With nothing above it, a table's variable can only use plain numbers here.
-      return shared.length === 1 ? quantityOf(shared[0]!.expression, draft, 0) : null;
+      const [only] = shared;
+      if (only === undefined || shared.length > 1 || only.evaluated === null) return null;
+      return only.studio === null
+        ? quantityOf(only.evaluated, draft, 0)
+        : quantityIn(draft, only.studio, name);
     })
   );
 };

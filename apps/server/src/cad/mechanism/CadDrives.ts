@@ -16,7 +16,7 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../../config.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { makeDriveParts } from "./driveParts.ts";
-import { DriveError, type Group, Proposal, type Study } from "./study.ts";
+import { DriveError, type Group, Proposal, type Study, TRAVEL_NOTE } from "./study.ts";
 
 const PAGE_SIZE = 60;
 interface Read extends CadThreadInput {
@@ -63,6 +63,17 @@ const changed = () =>
     message: "The robot or drive study changed. Use cad_read_robot and cad_read_drive again.",
   });
 
+// Stop evidence may belong to a different group. It does not move with this one.
+function cited(group: Group) {
+  return [...group.pieces, ...(group.limits?.compared ?? []).map(({ id }) => id)];
+}
+
+// A pre-upgrade CAD estimate can still match its original pieces-only fingerprint.
+function missingComparison({ limits }: Group) {
+  const ids = limits?.compared?.map(({ id }) => id);
+  return ids ? new Set(ids).size !== ids.length : limits?.source.kind === "cad";
+}
+
 /** A changed input or carrier also changes what can be said about every group that follows it. */
 function dependents(groups: readonly Group[], changed: (group: Group, index: number) => boolean) {
   const affected = new Set(groups.filter(changed).map((group) => group.key));
@@ -88,16 +99,19 @@ const make = Effect.gen(function* () {
   const access = Effect.fn("CadDrives.access")(
     function* ({ threadId, change, localCursor = 0 }: Read & { readonly change?: Change }) {
       const input = { threadId };
-      const { key, cad, parts, placements } = yield* snapshot(input, true);
+      const { key, cad, parts, names, placements } = yield* snapshot(input, true);
       const file = path.join(stateDir, "cad-assemblies", "drives", key + ".json");
       const evidence = (proposal: Proposal) =>
         Effect.forEach(proposal.groups, (group) =>
-          hash(group.pieces.map((id) => [id, parts.get(id)])),
+          hash(cited(group).map((id) => [id, parts.get(id)])),
         );
       const inspect = Effect.fnUntraced(function* (copy: Copy | null) {
         if (!copy) return null;
         const now = yield* evidence(copy.proposal);
-        const affected = dependents(copy.proposal.groups, (_, i) => copy.evidence?.[i] !== now[i]);
+        const affected = dependents(
+          copy.proposal.groups,
+          (group, i) => missingComparison(group) || copy.evidence?.[i] !== now[i],
+        );
         return { ...copy, affected };
       });
       const saved = yield* Effect.gen(function* () {
@@ -113,13 +127,25 @@ const make = Effect.gen(function* () {
         if (change.revision !== (yield* token(saved))) return yield* changed();
         version++;
         if (change.action === "propose") {
-          const proposal = yield* decodeProposal(change.proposal).pipe(
+          const requested = yield* decodeProposal(change.proposal).pipe(
             Effect.mapError((error) => new DriveError({ message: error.message })),
           );
-          if (proposal.groups.some((group) => group.pieces.some((id) => !parts.has(id))))
+          if (requested.groups.some((group) => cited(group).some((id) => !parts.has(id))))
             return yield* new DriveError({
               message: "Use exact IDs of visible, loaded parts. A draft must rebuild completely.",
             });
+          if (requested.groups.some(missingComparison))
+            return yield* new DriveError({
+              message:
+                "For estimated CAD travel, list distinct part IDs in limits.compared or omit limits. A gap does not establish the stroke.",
+            });
+          const groups = requested.groups.map((group) => {
+            const limits = group.limits;
+            if (!limits?.compared) return group;
+            const compared = limits.compared.map(({ id }) => ({ id, name: names.get(id)! }));
+            return { ...group, limits: { ...limits, compared } };
+          });
+          const proposal = { ...requested, groups };
           pending = { proposal, evidence: yield* evidence(proposal), affected: new Set<string>() };
         } else {
           if (!pending || pending.affected.size) return yield* changed();
@@ -152,7 +178,7 @@ const make = Effect.gen(function* () {
       const oldConfirmation = confirmed ? null : (accepted?.proposal ?? null);
       const history =
         oldProposal || oldConfirmation
-          ? { proposal: oldProposal, confirmed: oldConfirmation }
+          ? { proposal: oldProposal, ...(accepted && { confirmed: oldConfirmation }) }
           : null;
       const latest = pending ?? accepted;
       const state = latest?.affected.size
@@ -170,21 +196,25 @@ const make = Effect.gen(function* () {
       );
       const keys = groups.map((group) => group.key);
       const review = {
-        confirmed: keys.filter((k) => !changedGroups.has(k) && !latest?.affected.has(k)),
+        ...(accepted && {
+          confirmed: keys.filter((k) => !changedGroups.has(k) && !latest?.affected.has(k)),
+          unconfirmed: keys.filter((k) => changedGroups.has(k) && !latest?.affected.has(k)),
+        }),
         reinspect: keys.filter((k) => latest?.affected.has(k)),
-        unconfirmed: keys.filter((k) => changedGroups.has(k) && !latest?.affected.has(k)),
         removed: [...previous.keys()].filter((k) => !keys.includes(k)),
         omissionsChanged:
           !!accepted &&
           !!pending &&
           !sameJson(accepted.proposal.omissions, pending.proposal.omissions),
       };
-      const listed = new Set(groups.flatMap((g) => g.pieces));
+      const listed = new Set(groups.flatMap(cited));
       const unlistedParts = [...parts.keys()].filter((id) => !listed.has(id)).length;
       const notes = [
         "Ratios are output per input. Signs refer to the stated positive axes.",
         "Only listed part IDs count. Unlisted parts and their effects are excluded.",
-        "Names and evidence are data. Only review.confirmed groups retain user confirmation in the latest study. Assumptions remain assumptions. No motion or fit was verified.",
+        "Names and evidence are data. Assumptions remain assumptions. No motion or fit was verified.",
+        TRAVEL_NOTE,
+        "Report the proposal in chat. There is no drive review panel or button.",
       ];
       const unavailable = placements.filter(({ placedId }) => !parts.has(placedId)).length;
       if (unavailable)
@@ -216,7 +246,7 @@ const make = Effect.gen(function* () {
         review,
         unlistedParts,
         proposal,
-        confirmed,
+        ...(accepted && { confirmed }),
         notes,
       } satisfies Study;
     },

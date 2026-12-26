@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type * as OnshapeBridge from "../OnshapeBridge.ts";
+import { hasAllExpressions } from "../batch/tables.ts";
 import { readBytes, readGeometry } from "../readGeometry.ts";
 
 /** A Part Studio in a workspace, before we know which microversion to read. */
@@ -47,32 +48,63 @@ export const parseTabUrl = (url: string): Option.Option<PartStudio> => {
 };
 
 const Microversion = Schema.Struct({ microversion: OnshapeMicroversionId });
+/** The document can have tabs of any kind, and only a few of them matter here. */
 const Elements = Schema.Array(
   Schema.Struct({
     id: Schema.String,
-    name: Schema.String,
-    elementType: Schema.String,
+    name: Schema.optionalKey(Schema.Unknown),
+    elementType: Schema.optionalKey(Schema.Unknown),
     microversionId: Schema.optionalKey(Schema.Unknown),
   }),
 );
-const VariableTables = Schema.Array(OnshapeVariableTable);
-/** A second table in the answer would be another studio inside this one. */
+const decodeRow = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Json));
+/** Only the names matter to the part, so whatever else is odd about a row must not keep it from opening. */
+const AnsweredTables = Schema.Array(
+  Schema.StructWithRest(Schema.Struct({ variables: Schema.optionalKey(Schema.Json) }), [
+    Schema.Record(Schema.String, Schema.Json),
+  ]),
+);
+const textOf = (value: unknown) =>
+  typeof value === "string" && value.trim() !== "" ? value : null;
+const listedTables = (
+  tables: typeof AnsweredTables.Type,
+): ReadonlyArray<typeof OnshapeVariableTable.Encoded> =>
+  tables.map(({ variables, ...table }) => ({
+    ...table,
+    variables: (Array.isArray(variables) ? variables : []).flatMap((answered: unknown) => {
+      const row = Option.getOrNull(decodeRow(answered));
+      const name = textOf(row?.name);
+      // Nothing can use one without a name.
+      if (row === null || name === null) return [];
+      const [expression, value] = [textOf(row.expression), textOf(row.value)];
+      return [{ ...row, name, type: textOf(row.type) ?? "UNKNOWN", expression, value }];
+    }),
+  }));
+/**
+ * A second table in the answer would be another studio inside this one. A write replaces the whole table, so
+ * one with a row that Onshape does not give the expression of cannot be changed from here.
+ */
 const OwnTable = Schema.Tuple([
   Schema.Struct({
     variableStudioReference: Schema.Null,
     variables: CadVariableStudio.fields.variables,
   }),
 ]);
-export const decodeOwnTable = Schema.decodeUnknownOption(OwnTable);
+const decodeTable = Schema.decodeUnknownOption(OwnTable);
+export const decodeOwnTable = (body: unknown) =>
+  decodeTable(body).pipe(Option.filter(([table]) => hasAllExpressions(table)));
 const isFeatureStatus = Schema.is(OnshapeFeatureStatus);
 /** `isComplete` is false when Onshape left features out, which must never become a base. */
 const FeatureList = Schema.Struct({
   isComplete: Schema.optionalKey(Schema.Literal(true)),
   features: Schema.Array(OnshapeFeature),
-  featureStates: Schema.Record(Schema.String, Schema.Struct({ featureStatus: Schema.String })),
+  featureStates: Schema.Record(
+    Schema.String,
+    Schema.NullOr(Schema.Struct({ featureStatus: Schema.optionalKey(Schema.Unknown) })),
+  ),
   serializationVersion: Schema.String,
   libraryVersion: Schema.Int,
-  rollbackIndex: Schema.optionalKey(Schema.Int),
+  rollbackIndex: Schema.optionalKey(Schema.NullOr(Schema.Int)),
 });
 const FeatureStatuses = CadManifest.fields.featureStatuses;
 const decodeFeatureStatuses = Schema.decodeUnknownEffect(FeatureStatuses);
@@ -80,7 +112,8 @@ const decodeFeatureStatuses = Schema.decodeUnknownEffect(FeatureStatuses);
 const decodeMicroversion = Schema.decodeUnknownEffect(Microversion);
 const decodeElements = Schema.decodeUnknownEffect(Elements);
 const decodeTabVersion = Schema.decodeUnknownOption(OnshapeMicroversionId);
-const decodeVariableTables = Schema.decodeUnknownEffect(VariableTables);
+const decodeAnsweredTables = Schema.decodeUnknownEffect(AnsweredTables);
+const decodeVariableTables = Schema.decodeEffect(Schema.Array(OnshapeVariableTable));
 const decodeFeatureList = Schema.decodeUnknownEffect(FeatureList);
 
 /** The script's map of feature id to face ids, in Onshape's encoding of FeatureScript values. */
@@ -174,7 +207,12 @@ export const make = (
       const { body } = yield* get(`/variables/${workspace}/e/${studio.elementId}/variables`, {
         includeValuesAndReferencedVariables: "true",
       });
-      const variableTables = yield* decodeVariableTables(body).pipe(Effect.catch(unexpected));
+      const variableTables = yield* decodeAnsweredTables(body).pipe(
+        Effect.map(listedTables),
+        // In the order that the copy on disk has its fields in, so that a save does not write them again.
+        Effect.flatMap(decodeVariableTables),
+        Effect.catch(unexpected),
+      );
       const used = new Set(variableTables.flatMap((table) => changeableStudioOf(table) ?? []));
       const own = yield* Effect.forEach(used, (table) =>
         needed.includes(table)
@@ -214,9 +252,9 @@ export const make = (
     const list = yield* decodeFeatureList(body).pipe(Effect.catch(unexpected));
     const featureStatuses = yield* decodeFeatureStatuses(
       Object.fromEntries(
-        Object.entries(list.featureStates).map(([featureId, { featureStatus }]) => [
+        Object.entries(list.featureStates).map(([featureId, state]) => [
           featureId,
-          isFeatureStatus(featureStatus) ? featureStatus : "UNKNOWN",
+          isFeatureStatus(state?.featureStatus) ? state.featureStatus : "UNKNOWN",
         ]),
       ),
     ).pipe(Effect.catch(unexpected));
@@ -244,11 +282,11 @@ export const make = (
     if (element?.elementType !== "PARTSTUDIO")
       return yield* new CadRequestError({ reason: "not-a-part-studio" });
     return {
-      partStudio: element.name,
+      partStudio: textOf(element.name) ?? "Part Studio",
       /** Null when Onshape does not say. */
       tabVersion: Option.getOrNull(decodeTabVersion(element.microversionId)),
       nameOf: (id: OnshapeElementId) =>
-        elements.find((candidate) => candidate.id === id)?.name ?? "Variable Studio",
+        textOf(elements.find((candidate) => candidate.id === id)?.name) ?? "Variable Studio",
     };
   });
 

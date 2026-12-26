@@ -1255,7 +1255,7 @@ it.live("K5 another worker, library or kernel is another engine", () =>
 /** The bracket as someone draws it who keeps its sizes in a Variable Studio. */
 const withoutSizes = bracket.filter(({ featureType }) => featureType !== "assignVariable");
 const SIZES = OnshapeElementId.make("a".repeat(24));
-type Row = readonly [name: string, expression: string, value: string];
+type Row = readonly [name: string, expression: string | null, value: string | null];
 const tableOf = (
   variableStudioReference: TestTable["variableStudioReference"],
   rows: ReadonlyArray<Row>,
@@ -1293,6 +1293,81 @@ it.live("T1 T5 T7 a part with its sizes in a Variable Studio is built like one w
         withoutSizes.map(({ featureId }) => featureId),
       );
       assert.strictEqual(world.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+    }),
+  ),
+);
+
+/** What a part lists of a Variable Studio with another one inside. That one's rows have no expression. */
+const OUTER = "b".repeat(24);
+const outerTable = (...rows: ReadonlyArray<Row>): TestTable => ({
+  ...tableOf({ referenceElementId: OUTER }, rows),
+  hasInside: true,
+});
+
+it.live(
+  "T9 a size without an expression is built with its value, and one without a value stops",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const own = yield* startWorld();
+        yield* own.rebuild();
+        const known = [width[0], null, width[2]] as const;
+        const world = yield* startWorld([[mine, withoutSizes]], {
+          variableTables: [outerTable(known, ["thk", null, thk[2]]), ownTable()],
+        });
+        assert.isNull((yield* world.rebuild()).stop);
+        assert.strictEqual(world.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+
+        yield* world.syncTables(mine, [outerTable(known, ["thk", null, null]), ownTable()]);
+        const { stop } = yield* world.rebuild();
+        const user = withoutSizes.find(({ name }) => name === "Base")!;
+        assert.strictEqual(stop?.featureId, user.featureId);
+        assert.include(
+          stop!.message,
+          "cannot read the value of #thk, which comes from a Variable Studio",
+        );
+      }),
+    ),
+);
+
+it.live.each<readonly [string, ReadonlyArray<Row>]>([
+  [
+    "whose rows it has",
+    [
+      [width[0], null, width[2]],
+      ["thk", "#width * 0.15", "0.012 meter"],
+    ],
+  ],
+  ["that is not listed", [["thk", "#width * 0.15", "0.012 meter"]]],
+  ["further inside, whose formula nobody sees", [["thk", null, "0.012 meter"]]],
+  ["with a name in another language", [["thk", "#größe * 0.15", "0.012 meter"]]],
+])("T10 no old value is built when a new one may reach it through a table %s", ([, listed]) =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [studioTable(width), outerTable(...listed), ownTable()],
+      });
+      assert.isNull((yield* world.rebuild()).stop);
+      yield* setValues(world, { width: "90 mm" });
+      const { stop, modelId } = yield* world.rebuild();
+      assert.match(stop?.message ?? "", /^#(thk|width) may change with the new values/);
+      assert.isNull(modelId);
+    }),
+  ),
+);
+
+it.live("T10 a plain size in such a table is certain, and is still built", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [
+          studioTable(width),
+          outerTable(["base", "12 mm", "0.012 meter"], ["thk", "#base", "0.012 meter"]),
+          ownTable(),
+        ],
+      });
+      yield* setValues(world, { width: "90 mm" });
+      assert.isNull((yield* world.rebuild()).stop);
     }),
   ),
 );
