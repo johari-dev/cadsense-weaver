@@ -831,6 +831,11 @@ it.effect("keeps earlier ranges on disk without offering them as current drive e
     const app = yield* start;
     const { revision } = yield* read().pipe(Effect.provide(app));
     const pending = yield* read({ revision, proposal }).pipe(Effect.provide(app));
+    const accepted = yield* Context.get(app, CadDrives.CadDrives).accept({
+      threadId: mine,
+      revision: pending.revision,
+    });
+    yield* read({ revision: accepted.revision, proposal }).pipe(Effect.provide(app));
     const fs = yield* FileSystem.FileSystem;
     const folder = (yield* ServerConfig.ServerConfig).stateDir + "/cad-assemblies/drives";
     const file = folder + "/" + (yield* fs.readDirectory(folder))[0];
@@ -840,7 +845,7 @@ it.effect("keeps earlier ranges on disk without offering them as current drive e
       const limits = { unit: "deg", min: 0, max: 90, source };
       const old = record
         .replace('"formatVersion":3', '"formatVersion":2')
-        .replace('"key":"roller"', '"key":"roller","limits":' + JSON.stringify(limits));
+        .replaceAll('"key":"roller"', '"key":"roller","limits":' + JSON.stringify(limits));
       yield* fs.writeFileString(file, old);
       const restarted = yield* start;
       const stale = yield* read().pipe(Effect.provide(restarted));
@@ -862,6 +867,25 @@ it.effect("keeps earlier ranges on disk without offering them as current drive e
         ),
       ).toBe(true);
       expect(yield* fs.readFileString(file)).toBe(old);
+      const corrected = yield* read({ revision: stale.revision, proposal }).pipe(
+        Effect.provide(restarted),
+      );
+      const confirm = yield* Context.get(restarted, CadDrives.CadDrives).accept({
+        threadId: mine,
+        revision: corrected.revision,
+      });
+      const reopened = yield* read().pipe(Effect.provide(yield* start));
+      expect(reopened).toEqual(confirm);
+      expect(reopened.confirmed).toEqual(proposal);
+      expect(reopened.history).toBeNull();
+      expect(JSON.stringify(reopened)).not.toContain('"limits"');
+      const original = { proposal: { ...proposal, groups: [motor, { ...shaft, limits }] } };
+      expect(
+        Schema.decodeSync(Schema.fromJsonString(Schema.Json))(yield* fs.readFileString(file)),
+      ).toMatchObject({
+        retired: { pending: original, accepted: original },
+      });
+      expect(stale.notes.join(" ")).toMatch(/older ranges/iu);
     }
     yield* fs.writeFileString(file, record.replace('"formatVersion":3', '"formatVersion":2'));
     expect((yield* read().pipe(Effect.provide(app))).proposal).toEqual(pending.proposal);

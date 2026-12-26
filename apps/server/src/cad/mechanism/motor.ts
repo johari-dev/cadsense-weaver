@@ -89,7 +89,7 @@ export function tableFor(
 }
 
 // Relative slack for rounded ratios and normalized torque margins, not a physical allowance.
-export const rounding = 1e-12;
+const rounding = 1e-12;
 
 interface Findings {
   readonly missingLoads: boolean;

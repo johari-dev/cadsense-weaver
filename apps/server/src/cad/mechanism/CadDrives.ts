@@ -57,11 +57,16 @@ const Copy = Schema.Struct({
   evidence: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 type Copy = typeof Copy.Type;
+const Copies = Schema.Struct({
+  pending: Schema.NullOr(Copy),
+  accepted: Schema.NullOr(Copy),
+});
 const Saved = Schema.Struct({
   formatVersion: Schema.Literals([1, 2, 3]),
   revision: NonNegativeInt,
-  pending: Schema.NullOr(Copy),
-  accepted: Schema.NullOr(Copy),
+  ...Copies.fields,
+  // One disk-only snapshot before replacing a study that used the old range fields.
+  retired: Schema.optionalKey(Copies),
 });
 type Saved = typeof Saved.Type;
 const empty: Saved = { formatVersion: 3, revision: 0, pending: null, accepted: null };
@@ -127,6 +132,9 @@ const make = Effect.gen(function* () {
           : empty;
       }).pipe(Effect.mapError(storageFailed));
       const token = (state: Saved) => hash([cad, state.revision]);
+      const hasRanges = [saved.pending, saved.accepted].some((copy) =>
+        copy?.proposal.groups.some((group) => group.limits),
+      );
       let pending = yield* inspect(saved.pending);
       let accepted = yield* inspect(saved.accepted);
       let version = saved.revision;
@@ -163,7 +171,15 @@ const make = Effect.gen(function* () {
             yield* drawing.whereabouts({ threadId, ids: requested.flatMap(cited) }),
           )
         : [];
-      const next: Saved = { formatVersion: 3, revision: version, pending, accepted };
+      const next: Saved = {
+        formatVersion: 3,
+        revision: version,
+        pending,
+        accepted,
+        ...((hasRanges || saved.retired) && {
+          retired: saved.retired ?? { pending: saved.pending, accepted: saved.accepted },
+        }),
+      };
       const revision = yield* token(next);
       if ((yield* snapshot(input)).cad !== cad) return yield* changed();
       if (change) {
@@ -233,6 +249,10 @@ const make = Effect.gen(function* () {
       if (history)
         notes.push(
           "History is for reference only. Never use an earlier study as a current result.",
+        );
+      if (hasRanges)
+        notes.push(
+          "Older ranges remain on disk. They cannot establish stroke and are excluded from this study.",
         );
       if (state === "stale")
         notes.push(

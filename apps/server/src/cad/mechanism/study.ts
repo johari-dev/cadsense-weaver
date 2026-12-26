@@ -54,8 +54,8 @@ export const PositionGap = Schema.Struct({
   closerBox: Schema.NullOr(NamedPart),
 });
 
-// MCP normally discards extra fields. Reject them here so a retired range or a
-// caller-supplied distance cannot appear to have been accepted by the tool.
+// MCP normally discards extra fields. Keep them for validation on the group,
+// gap pair and goal so callers can see that the old inputs are rejected.
 export function driveInput<const Fields extends Schema.Struct.Fields>(fields: Fields) {
   return Schema.StructWithRest(Schema.Struct(fields), [
     Schema.Record(Schema.String, Schema.Unknown),
