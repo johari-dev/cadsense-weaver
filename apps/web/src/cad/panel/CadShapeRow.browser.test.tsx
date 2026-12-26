@@ -456,8 +456,8 @@ it("has no place for main while Onshape has never seen the part", async () => {
   await act(() => app.cad.set(rebuilt(rebuiltHere(90))));
   await expect.element(button("Undo")).toBeInViewport({ ratio: 1 });
   const card = app.panel.getByRole("region", { name: "Ready to merge" }).element();
-  const tools = button("Undo").element().getBoundingClientRect();
-  expect(card.getBoundingClientRect().bottom).toBeLessThan(tools.top);
+  const tools = app.panel.getByRole("toolbar", { name: "Model tools" }).element();
+  expect(card.getBoundingClientRect().left).toBeGreaterThan(tools.getBoundingClientRect().right);
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-other-part.png" });
   await act(() => app.cad.set({ batch: null }));
   await expect.element(now).toHaveAttribute("aria-pressed", "true");

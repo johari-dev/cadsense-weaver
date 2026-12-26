@@ -1058,6 +1058,13 @@ it("N6 N7 takes back the picked piece only, and brings it back", async () => {
   await expect.element(card("Tower brace")).not.toBeInTheDocument();
   await expect.element(page.getByText("1 new part, not in Onshape.")).toBeVisible();
   expect(app.asked.focus).toEqual({ clear: ["placed-2"] });
+  const tools = page.getByRole("toolbar", { name: "Model tools" }).element();
+  expect(tools.getBoundingClientRect().right).toBeLessThan(
+    list.element().getBoundingClientRect().left,
+  );
+  expect(button("Views").element().getBoundingClientRect().bottom).toBeLessThan(
+    button("Undo placing").element().getBoundingClientRect().top,
+  );
   await button("Undo placing").click();
   await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
   await expect.element(button("Undo placing")).toBeDisabled();
