@@ -216,8 +216,8 @@ export function RobotSend(props: {
           text: gt`${plural(
             { count: stuck.length },
             {
-              one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is in another Onshape document. Take it back, then add ${{ name }} by its link under Bought parts.`,
-              other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is in another Onshape document. Take them back, then add ${{ name }} by its link under Bought parts.`,
+              one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is in another Onshape document. Take it back. Then paste the link of ${{ name }} under “Add a bought part”.`,
+              other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is in another Onshape document. Take them back. Then paste the link of ${{ name }} under “Add a bought part”.`,
             },
           )}`,
           action: (

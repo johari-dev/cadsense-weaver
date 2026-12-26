@@ -4556,7 +4556,7 @@
   "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
   "f5249b8515931c8c": "Din del skickades till ett annat dokument än robotens. Kasta det bredvid delen och skicka den sedan härifrån.",
   "87b633905aebaa42": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
-  "1fe9a732f3b5d7c7": [
+  "9d94144bb6f481c2": [
     [
       "count",
       "plural",
@@ -4565,17 +4565,17 @@
           ["count"],
           " ny del är en kopia av ",
           ["name"],
-          ", som finns i ett annat Onshape-dokument. Ta tillbaka den och lägg sedan till ",
+          ", som finns i ett annat Onshape-dokument. Ta tillbaka den. Klistra sedan in länken till ",
           ["name"],
-          " med dess länk under Köpta delar."
+          " under ”Lägg till en köpt del”."
         ],
         "other": [
           ["count"],
           " nya delar är kopior av ",
           ["name"],
-          ", som finns i ett annat Onshape-dokument. Ta tillbaka dem och lägg sedan till ",
+          ", som finns i ett annat Onshape-dokument. Ta tillbaka dem. Klistra sedan in länken till ",
           ["name"],
-          " med dess länk under Köpta delar."
+          " under ”Lägg till en köpt del”."
         ]
       }
     ]

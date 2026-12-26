@@ -4559,7 +4559,7 @@
   "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
   "f5249b8515931c8c": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
   "87b633905aebaa42": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
-  "1fe9a732f3b5d7c7": [
+  "9d94144bb6f481c2": [
     [
       "count",
       "plural",
@@ -4568,17 +4568,17 @@
           ["count"],
           " pieza nueva es una copia de ",
           ["name"],
-          ", que está en otro documento de Onshape. Retírala y luego añade ",
+          ", que está en otro documento de Onshape. Retírala. Luego pega el enlace de ",
           ["name"],
-          " con su enlace en Piezas compradas."
+          " en «Añadir una pieza comprada»."
         ],
         "other": [
           ["count"],
           " piezas nuevas son copias de ",
           ["name"],
-          ", que está en otro documento de Onshape. Retíralas y luego añade ",
+          ", que está en otro documento de Onshape. Retíralas. Luego pega el enlace de ",
           ["name"],
-          " con su enlace en Piezas compradas."
+          " en «Añadir una pieza comprada»."
         ]
       }
     ]

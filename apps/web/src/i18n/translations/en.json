@@ -4524,7 +4524,7 @@
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
   "f5249b8515931c8c": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
   "87b633905aebaa42": "Your part's last changes are still open. Finish them beside the part first.",
-  "1fe9a732f3b5d7c7": [
+  "9d94144bb6f481c2": [
     [
       "count",
       "plural",
@@ -4533,17 +4533,17 @@
           ["count"],
           " new part is a copy of ",
           ["name"],
-          ", which is in another Onshape document. Take it back, then add ",
+          ", which is in another Onshape document. Take it back. Then paste the link of ",
           ["name"],
-          " by its link under Bought parts."
+          " under “Add a bought part”."
         ],
         "other": [
           ["count"],
           " new parts are copies of ",
           ["name"],
-          ", which is in another Onshape document. Take them back, then add ",
+          ", which is in another Onshape document. Take them back. Then paste the link of ",
           ["name"],
-          " by its link under Bought parts."
+          " under “Add a bought part”."
         ]
       }
     ]

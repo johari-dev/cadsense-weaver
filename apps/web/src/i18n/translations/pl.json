@@ -4845,7 +4845,7 @@
   "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
   "f5249b8515931c8c": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
   "87b633905aebaa42": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
-  "1fe9a732f3b5d7c7": [
+  "9d94144bb6f481c2": [
     [
       "count",
       "plural",
@@ -4854,33 +4854,33 @@
           ["count"],
           " nowa część jest kopią ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij ją, a potem dodaj ",
+          ", który jest w innym dokumencie Onshape. Cofnij ją. Potem wklej link do ",
           ["name"],
-          " przez link w sekcji Kupione części."
+          " w polu „Dodaj kupioną część”."
         ],
         "few": [
           ["count"],
           " nowe części są kopiami ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij je, a potem dodaj ",
+          ", który jest w innym dokumencie Onshape. Cofnij je. Potem wklej link do ",
           ["name"],
-          " przez link w sekcji Kupione części."
+          " w polu „Dodaj kupioną część”."
         ],
         "many": [
           ["count"],
           " nowych części jest kopiami ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij je, a potem dodaj ",
+          ", który jest w innym dokumencie Onshape. Cofnij je. Potem wklej link do ",
           ["name"],
-          " przez link w sekcji Kupione części."
+          " w polu „Dodaj kupioną część”."
         ],
         "other": [
           ["count"],
           " nowej części jest kopiami ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij je, a potem dodaj ",
+          ", który jest w innym dokumencie Onshape. Cofnij je. Potem wklej link do ",
           ["name"],
-          " przez link w sekcji Kupione części."
+          " w polu „Dodaj kupioną część”."
         ]
       }
     ]

@@ -4580,7 +4580,7 @@
   "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
   "f5249b8515931c8c": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
   "87b633905aebaa42": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
-  "1fe9a732f3b5d7c7": [
+  "9d94144bb6f481c2": [
     [
       "count",
       "plural",
@@ -4589,17 +4589,17 @@
           ["count"],
           " peça nova é uma cópia de ",
           ["name"],
-          ", que está em outro documento do Onshape. Retire-a e depois adicione ",
+          ", que está em outro documento do Onshape. Retire-a. Depois cole o link de ",
           ["name"],
-          " pelo link em Peças compradas."
+          " em “Adicionar peça comprada”."
         ],
         "other": [
           ["count"],
           " peças novas são cópias de ",
           ["name"],
-          ", que está em outro documento do Onshape. Retire-as e depois adicione ",
+          ", que está em outro documento do Onshape. Retire-as. Depois cole o link de ",
           ["name"],
-          " pelo link em Peças compradas."
+          " em “Adicionar peça comprada”."
         ]
       }
     ]

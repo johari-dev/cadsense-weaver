@@ -4595,7 +4595,7 @@
   "0856e7e2cfcf77fc": ["Zu ", ["name"], " gehen"],
   "f5249b8515931c8c": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
   "87b633905aebaa42": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
-  "1fe9a732f3b5d7c7": [
+  "9d94144bb6f481c2": [
     [
       "count",
       "plural",
@@ -4604,17 +4604,17 @@
           ["count"],
           " neues Teil ist eine Kopie von ",
           ["name"],
-          ", das in einem anderen Onshape-Dokument liegt. Nimm es zurück und füge ",
+          ", das in einem anderen Onshape-Dokument liegt. Nimm es zurück. Füge dann den Link von ",
           ["name"],
-          " dann unter „Gekaufte Teile“ über seinen Link hinzu."
+          " bei „Gekauftes Teil hinzufügen“ ein."
         ],
         "other": [
           ["count"],
           " neue Teile sind Kopien von ",
           ["name"],
-          ", das in einem anderen Onshape-Dokument liegt. Nimm sie zurück und füge ",
+          ", das in einem anderen Onshape-Dokument liegt. Nimm sie zurück. Füge dann den Link von ",
           ["name"],
-          " dann unter „Gekaufte Teile“ über seinen Link hinzu."
+          " bei „Gekauftes Teil hinzufügen“ ein."
         ]
       }
     ]
