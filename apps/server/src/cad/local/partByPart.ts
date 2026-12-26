@@ -5,8 +5,8 @@ import * as Predicate from "effect/Predicate";
 import { joinParts, readShapeFile, type ShapeFile } from "../models/joinParts.ts";
 import { measureModel, twinsOf } from "./shapeDifference.ts";
 
-/** A part of Onshape's shape that a change may have made another, which this computer cannot tell or build. */
-export type DoubtfulPart = Pick<CadPart, "partId" | "name">;
+/** A part of the shape that is shown, by its id and name there. */
+export type ShownPart = Pick<CadPart, "partId" | "name">;
 
 export interface PartByPart {
   /** Onshape's shape with the parts that a change made others in their place. Null when nothing is left. */
@@ -15,12 +15,12 @@ export interface PartByPart {
    * The change reaches them, or that cannot be told, and what this computer has of them was never the same
    * as Onshape's, or something that was left out may work on them. They are in the file as Onshape had them.
    */
-  readonly doubtful: ReadonlyArray<DoubtfulPart>;
+  readonly doubtful: ReadonlyArray<ShownPart>;
   /**
    * The parts in the file that were built here, by their ids there. Each was the same as in Onshape before
    * the change, and so were all that the same features made, or it is new and made with nothing unknown.
    */
-  readonly made: ReadonlyArray<string>;
+  readonly made: ReadonlyArray<ShownPart>;
   /** The features that made a part which was built here, and may not be shown. */
   readonly withheld: ReadonlySet<string>;
 }
@@ -220,7 +220,7 @@ export const partByPart = ({
   return {
     file: joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
     doubtful: kept.flatMap(({ partId, name }) => (doubtful.has(partId) ? [{ partId, name }] : [])),
-    made: shown.map(({ part }) => part.partId),
+    made: shown.map(({ part: { partId, name } }) => ({ partId, name })),
     withheld,
   };
 };

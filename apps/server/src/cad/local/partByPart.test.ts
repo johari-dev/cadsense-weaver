@@ -137,7 +137,7 @@ const shown = (
   return {
     parts: Object.fromEntries(
       parts.map((part) => [
-        `${partly.made.includes(part.partId) ? "new " : ""}${part.name}`,
+        `${partly.made.some(({ partId }) => partId === part.partId) ? "new " : ""}${part.name}`,
         sizeOf(header!, part.mesh),
       ]),
     ),

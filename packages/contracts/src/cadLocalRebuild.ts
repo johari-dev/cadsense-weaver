@@ -62,6 +62,7 @@ export const CadNamedFace = Schema.Struct({
 });
 export type CadNamedFace = typeof CadNamedFace.Type;
 
+const CadShownPart = Schema.Struct({ partId: Schema.String, name: Schema.String });
 const CadLeftOut = Schema.Struct({
   featureId: OnshapeFeatureId,
   name: Schema.String,
@@ -94,10 +95,10 @@ export const CadLocalResult = Schema.Struct({
     Schema.Struct({
       /** For `readModel`. */
       modelId: TrimmedNonEmptyString,
-      /** The parts in it that were built here, by its ids. All others are as Onshape had them. */
-      made: Schema.Array(Schema.String),
+      /** The parts in it that were built here. All others are as Onshape had them. */
+      made: Schema.Array(CadShownPart),
       /** Of those others, the ones that the draft may have made different. */
-      doubtful: Schema.Array(Schema.Struct({ partId: Schema.String, name: Schema.String })),
+      doubtful: Schema.Array(CadShownPart),
       /** Of the draft's changes, the ones that nothing in it shows and no doubtful part tells of. */
       leftOut: Schema.Array(CadLeftOut),
     }),
