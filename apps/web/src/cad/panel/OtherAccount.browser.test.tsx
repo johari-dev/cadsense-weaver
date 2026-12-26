@@ -229,8 +229,12 @@ it("N1 to N7 says that it waits for as long as Onshape's window is open, whoever
   using cad = installFakeCad({ session: { _tag: "signed-out" }, draft: draftOf([], 2) });
   let close = (_isSignedIn: boolean) => {};
   const open = vi.fn(() => new Promise<boolean>((resolve) => (close = resolve)));
-  using _bridge = stubGlobal("desktopBridge", { ...window.desktopBridge, openOnshapeSignIn: open });
-  using _slots = withSlots({ signIn: () => void openOnshapeSignIn() });
+  /** Only for the call, because the app asks the desktop for much more. */
+  const signIn = () => {
+    using _bridge = stubGlobal("desktopBridge", { openOnshapeSignIn: open });
+    return openOnshapeSignIn();
+  };
+  using _slots = withSlots({ signIn: () => void signIn() });
   await using _app = await openPanel();
   const panel = page.getByRole("region", { name: /^CAD/ });
   const waiting = panel.getByText("Waiting for you to sign in on Onshape's page…");
@@ -248,7 +252,7 @@ it("N1 to N7 says that it waits for as long as Onshape's window is open, whoever
 
   // From the settings.
   let opened = Promise.resolve<unknown>(null);
-  await act(() => void (opened = openOnshapeSignIn()));
+  await act(() => void (opened = signIn()));
   await expect.element(waiting).toBeVisible();
   await act(() => cad.set({ session: otherUser }));
   await expect.element(waiting).not.toBeInTheDocument();
@@ -257,18 +261,23 @@ it("N1 to N7 says that it waits for as long as Onshape's window is open, whoever
   await opened;
 });
 
-it.each([
-  ["nothing changed", []],
-  ["changes to send", CHANGES],
-] as const)("A1 A2 A4 says at Sync who is signed in, with %s", async (_name, changes) => {
+it("A1 A2 A4 says at Sync and at Send who is signed in, and nothing about it signed out", async () => {
   using _environment = installFakeEnvironment([thread]);
-  using cad = installFakeCad({ session: otherUser, draft: draftOf(changes, 2) });
+  using cad = installFakeCad({ session: otherUser, draft: draftOf(CHANGES, 60) });
   using _slots = withSlots({});
   await using _app = await openPanel();
-  const sync = page.getByRole("button", { name: /^(Synced .*\. )?Sync$/ });
-  const tooltip = page.getByRole("tooltip");
+  const tooltip = () => document.querySelector('[data-slot="tooltip-popup"]')?.textContent;
+  await button("Send to Onshape and merge").hover();
+  await expect.poll(tooltip).toBe("Send to Onshape and merge\nSigned in as Other user");
+  await button("3 changes").click();
+  const sync = page.getByRole("button", { name: /^Synced .*\. Sync$/ });
   await sync.hover();
-  await expect.element(tooltip).toHaveTextContent(/Sync.*Signed in as Other user$/s);
+  await expect.poll(tooltip).toMatch(/^Synced .*\. Sync\nSigned in as Other user$/);
+
+  await act(() => cad.set({ draft: draftOf([], 61) }));
+  await expect.element(button("3 changes")).not.toBeInTheDocument();
+  await sync.hover();
+  await expect.poll(tooltip).toMatch(/^Synced .*\. Sync\nSigned in as Other user$/);
   await act(() => cad.set({ session: { _tag: "signed-out" } }));
-  await expect.element(page.getByText("Signed in as", { exact: false })).not.toBeInTheDocument();
+  await expect.poll(() => tooltip() ?? "").not.toContain("Signed in as");
 });
