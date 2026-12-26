@@ -53,7 +53,8 @@ const ProjectListTool = Tool.make("t3_project_list", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   ...shared,
-  description: "List threads, newest first. Default: this project. Page with `cursor`.",
+  description:
+    "List threads, newest first. Default: this project. Page with `cursor`. `settled` means the thread is marked as done. `completed` is a run status.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
 })

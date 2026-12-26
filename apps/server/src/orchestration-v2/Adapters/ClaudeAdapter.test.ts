@@ -91,9 +91,9 @@ import { BROWSER_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestratio
 import { CadToolkit } from "../../mcp/toolkits/cad/tools.ts";
 import { CadViewToolkit } from "../../mcp/toolkits/cad/view.ts";
 import { CadDriveToolkit } from "../../mcp/toolkits/cad/drive.ts";
+import { CadMatesToolkit } from "../../mcp/toolkits/cad/mates.ts";
 import { CadRobotToolkit, CadViewRobotToolkit } from "../../mcp/toolkits/cad/robot.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
-import { McpServersToolkit } from "../../mcp/toolkits/mcpServers/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { PreviewToolkit } from "../../mcp/toolkits/preview/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
@@ -747,13 +747,13 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
 
     const readOnlyToolNames = [
       ...Object.values(ThreadToolkit.tools),
-      ...Object.values(McpServersToolkit.tools),
       PreviewToolkit.tools.t3_preview_list,
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
       ...Object.values(CadToolkit.tools),
       ...Object.values(CadViewToolkit.tools),
       ...Object.values(CadRobotToolkit.tools),
+      ...Object.values(CadMatesToolkit.tools),
       ...Object.values(CadDriveToolkit.tools),
       ...Object.values(CadViewRobotToolkit.tools),
     ]

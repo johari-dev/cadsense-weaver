@@ -97,7 +97,6 @@ import {
   pendingProviderStartup,
   deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
-  limitRecoveryOwnsSnooze,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   resolveWorkflowOpening,
@@ -158,6 +157,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { CAD_ENABLED } from "../cad/enabled";
+import { useShowAgentsPart } from "../cad/useShowAgentsPart";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { formatAssistantCitationForComposer } from "../composer-logic";
@@ -1043,13 +1043,6 @@ export default function ChatView(props: ChatViewProps) {
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
       : null;
-  // The recovery banner offers Wake now for a snooze it set.
-  const limitRecoveryHoldsSnooze = limitRecoveryOwnsSnooze({
-    runId: limitRecoveryRun?.runId,
-    resetAt: serverRuntime?.usageLimitResetAt,
-    recovery: activeThreadShell?.limitRecovery,
-    snoozedUntil: activeThreadShell?.snoozedUntil,
-  });
   const timelineThreadError =
     limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
       ? null
@@ -1388,8 +1381,14 @@ export default function ChatView(props: ChatViewProps) {
     compactionRunning,
     activeRunId: activeRuntime?.activeRunId,
   });
+  // The shell can acknowledge the send before the thread detail includes its first run.
+  // Keep the status beside the optimistic message using the same live run.
+  const timelineRuntime =
+    activeRuntime === null && optimisticUserMessages.length > 0
+      ? (activeThreadShell?.runtime ?? null)
+      : activeRuntime;
   const isWorking = deriveTimelineWorking({
-    phase,
+    phase: derivePhase(timelineRuntime),
     isSendBusy,
     isCompacting,
     runlessWorkStartedAt,
@@ -1404,7 +1403,7 @@ export default function ChatView(props: ChatViewProps) {
     serverThreadShell,
   );
   const activeWorkStartedAt =
-    deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
+    deriveActiveWorkStartedAt(activeActivityRun, timelineRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
   // Until the server has the run, a send shows the provider it is starting, not the thinking brain.
   const dispatchedProviderEntry =
@@ -1776,6 +1775,15 @@ export default function ChatView(props: ChatViewProps) {
     subagentsKey: proactiveSubagents.key,
     activeSubagentsKey: proactiveSubagents.activeKey,
   });
+  useShowAgentsPart({
+    // In a narrow window the panel would cover the chat.
+    threadRef:
+      CAD_ENABLED && isServerThread && !embedded && !backgroundThread && !prefersPlanSidebarSheet
+        ? activeThreadRef
+        : null,
+    isPanelVisible: rightPanelOpen,
+    draftTarget: composerDraftTarget,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
   useEffect(() => {
     if (!canMaximizeRightPanel) return;
@@ -2068,7 +2076,6 @@ export default function ChatView(props: ChatViewProps) {
     workspaceCwd,
   });
   const {
-    acknowledgeActiveThreadWoke,
     attentionNow,
     workNow,
     childInputNow,
@@ -2090,8 +2097,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadKey,
     activeThreadShell,
     threadDriver: lockedProvider,
-    activeLatestRun,
-    limitRecoveryHoldsSnooze,
     serverConfig,
     runtimeMode,
     isWorking,
@@ -2212,7 +2217,6 @@ export default function ChatView(props: ChatViewProps) {
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
-          snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
@@ -2534,7 +2538,6 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
     setKeepFullHistory,
     anchorNewTurn,
-    acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
@@ -3372,7 +3375,7 @@ export default function ChatView(props: ChatViewProps) {
     </div>
   );
   return (
-    <FileMetadataThreadProvider threadRef={activeThreadRef} cwd={workspaceCwd ?? undefined}>
+    <FileMetadataThreadProvider threadRef={routeThreadDetailRef} cwd={workspaceCwd ?? undefined}>
       {content}
     </FileMetadataThreadProvider>
   );

@@ -1,7 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   type McpServerName,
-  type McpServerProjectOverride,
   ModelSelection,
   ProjectId,
   PROVIDER_DISPLAY_NAMES,
@@ -48,13 +47,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
-  setProjectMcpServer,
+  withoutMcpServer,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
@@ -333,11 +331,10 @@ export class ServerSettingsService extends Context.Service<
       patch?: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
-    /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
-    readonly updateProjectMcpServer: (
-      projectId: ProjectId,
+    /** Removes a saved MCP server or a project's switch in one write; see `withoutMcpServer`. */
+    readonly removeMcpServer: (
+      projectId: ProjectId | null,
       name: McpServerName,
-      server: McpServerProjectOverride | null,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly withSettingsSnapshot: <A, E, R>(
@@ -398,10 +395,8 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
-    updateProjectMcpServer: (projectId, name, server) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(setProjectMcpServer(currentSettings, projectId, name, server)),
-      ),
+    removeMcpServer: (projectId, name) =>
+      updateTestSettings((current) => Effect.succeed(withoutMcpServer(current, projectId, name))),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
     get streamChanges() {
@@ -1494,9 +1489,9 @@ const make = Effect.gen(function* () {
           return applyProviderInstanceMutation(patched, mutation);
         }),
       ),
-    updateProjectMcpServer: (projectId, name, server) =>
+    removeMcpServer: (projectId, name) =>
       updateAndPersistSettings({}, (current) =>
-        Effect.succeed(setProjectMcpServer(current, projectId, name, server)),
+        Effect.succeed(withoutMcpServer(current, projectId, name)),
       ),
     withSettingsSnapshot,
     get streamChanges() {
@@ -1511,21 +1506,3 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(ServerSettingsService, make);
-
-/**
- * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
- * agent's own server of that name off.
- */
-export const mcpSignInNoticeDismissed = (
-  settings: Option.Option<ServerSettingsService["Service"]>,
-  server: string,
-) =>
-  Option.isNone(settings)
-    ? Effect.succeed(false)
-    : settings.value.getSettings.pipe(
-        Effect.map(
-          (current) =>
-            current.dismissedMcpSignIns.includes(server) || isAgentMcpServerOff(current, server),
-        ),
-        Effect.orElseSucceed(() => false),
-      );

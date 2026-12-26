@@ -22,7 +22,7 @@ import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
 // During an active turn the thread's updatedAt advances several times per
 // second, and every server-side visit is a full command dispatch plus a
-// broadcast to all shell subscribers. Unseen completions and wakes still send at once.
+// broadcast to all shell subscribers. Unseen completions still send at once.
 export const VISIT_DISPATCH_THROTTLE_MS = 60_000;
 export const VISIT_RETRY_THROTTLE_MS = 10_000;
 
@@ -37,12 +37,6 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
-  /**
-   * When a wake the user is looking at took effect. Any wake newer than
-   * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
-   * when later than `updatedAt`) so leaving clears Woke cleanly.
-   */
-  readonly wokeAt?: string | null | undefined;
 }
 
 export interface ThreadVisitTrackerOptions {
@@ -224,12 +218,9 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     if (shell === null) return;
     if (!hooks.viewing()) return;
 
-    const shellUpdatedAtMs = Date.parse(shell.updatedAt);
-    if (Number.isNaN(shellUpdatedAtMs)) return;
-    const wokeAtMs = shell.wokeAt ? Date.parse(shell.wokeAt) : NaN;
-    const wakeIsLatest = wokeAtMs > shellUpdatedAtMs;
-    const visitedAt = wakeIsLatest && shell.wokeAt ? shell.wokeAt : shell.updatedAt;
-    const updatedAtMs = wakeIsLatest ? wokeAtMs : shellUpdatedAtMs;
+    const visitedAt = shell.updatedAt;
+    const updatedAtMs = Date.parse(visitedAt);
+    if (Number.isNaN(updatedAtMs)) return;
     if (shell.lastVisitedAt === undefined) {
       hooks.markLocalVisit?.(ref, visitedAt);
       return;
@@ -306,20 +297,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     const hasUnseenCompletion =
       !Number.isNaN(completedAtMs) &&
       (Number.isNaN(lastVisitedAtMs) || completedAtMs > lastVisitedAtMs);
-    // A sent or accepted wake visit covers the wake before its echo lands,
-    // so streaming in that window stays throttled.
-    const wakeSeenAtMs = Math.max(
-      Number.isNaN(lastVisitedAtMs) ? -Infinity : lastVisitedAtMs,
-      lastAcceptedUpdatedAt === null ? -Infinity : Date.parse(lastAcceptedUpdatedAt),
-      lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
-    );
-    const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
-    if (
-      retryPending ||
-      hasUnseenCompletion ||
-      hasUnseenWake ||
-      elapsed >= VISIT_DISPATCH_THROTTLE_MS
-    ) {
+    if (retryPending || hasUnseenCompletion || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
       dispatch(shell, visitedAt, false);
       return;
     }

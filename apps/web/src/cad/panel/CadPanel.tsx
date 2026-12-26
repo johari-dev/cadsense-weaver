@@ -42,6 +42,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
+import { PanelKeysContext, usePanelKeys, usePanelKeysIn } from "../panelKeys";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
 import { CadChangeList, type RenamePart } from "./CadChangeList";
@@ -65,6 +66,7 @@ import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadRobot } from "./CadRobot";
+import { CadOpenAnother, useLinkFocus } from "./CadOpenAnother";
 import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
@@ -145,6 +147,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   } | null>(null);
   const root = useRef<HTMLElement>(null);
   const holdsFocus = useRef(false);
+  const { keys, noteFocus, notePress } = usePanelKeysIn(root);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the form for the link goes away with what it did, which drops the browser's focus to the page
   useEffect(() => {
     if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
@@ -540,10 +543,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       <div
         // The user has chosen another shape than the one it opens with, to compare.
         data-cad-in-use={(wanted._tag === opening._tag ? undefined : "picked") satisfies InUse}
-        className="flex h-full flex-col"
+        className="flex h-full flex-col [--cad-row:0px] has-[>[data-floating-shapes]]:[--cad-row:3.5rem] pointer-coarse:has-[>[data-floating-shapes]]:[--cad-row:4.5rem]"
       >
         <CadModelArea
           comparing={canFlip}
+          another={<CadOpenAnother threadRef={threadRef} />}
           back={
             assembly === null ? null : (
               <CadRobotBar
@@ -590,12 +594,18 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       tabIndex={-1}
       aria-label={openName === undefined ? gt`CAD` : gt`CAD: ${{ name: openName }}`}
       className="@container relative isolate h-full min-h-0 flex-1 overflow-hidden bg-background text-xs outline-none"
-      onFocus={() => (holdsFocus.current = true)}
+      onFocus={(event) => {
+        holdsFocus.current = true;
+        noteFocus(event);
+      }}
       onBlur={() => (holdsFocus.current = false)}
-      onPointerDownCapture={onPress}
+      onPointerDownCapture={(event) => {
+        notePress();
+        onPress(event);
+      }}
       onKeyDownCapture={onTouch}
     >
-      {content()}
+      <PanelKeysContext value={keys}>{content()}</PanelKeysContext>
     </section>
   );
 }
@@ -604,9 +614,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
 function NewPart({
   actions,
   syncing,
+  onStart,
 }: {
   readonly actions: CadActions;
   readonly syncing: boolean;
+  readonly onStart: () => void;
 }) {
   return (
     <>
@@ -618,7 +630,10 @@ function NewPart({
           size="sm"
           variant="outline"
           disabled={syncing || actions.pending !== null}
-          onClick={() => void actions.startPart()}
+          onClick={() => {
+            onStart();
+            void actions.startPart();
+          }}
         >
           <PlusIcon aria-hidden />
           <T>New part</T>
@@ -634,10 +649,31 @@ function NewPart({
 /** Before there is a part: sign in and paste a link, or start a new one. */
 function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly syncing: boolean }) {
   const session = useOnshapeSession(props.threadRef);
-  const actions = useCadActions(props.threadRef, session.data?._tag ?? "");
+  // Not in the form, which is gone while nobody is signed in.
+  const [url, setUrl] = useState("");
+  // With the link, because what is said about one is not true of the next.
+  const actions = useCadActions(props.threadRef, `${session.data?._tag}:${url}`);
+  /** The account switch that still opens its link. Whatever else the user does ends that. */
+  const goingOn = useRef<symbol | null>(null);
+  const stopGoingOn = () => {
+    goingOn.current = null;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a part can be open here by the time somebody has signed in, and the link would replace it
+  useEffect(
+    () => () => {
+      goingOn.current = null;
+    },
+    [],
+  );
+  const switchAccount = () => {
+    const mine = (goingOn.current = Symbol());
+    return () => {
+      if (goingOn.current === mine) void actions.open(url.trim());
+    };
+  };
   const gt = useGT();
   const messages = useMessages();
-  const newPart = <NewPart actions={actions} syncing={props.syncing} />;
+  const newPart = <NewPart actions={actions} syncing={props.syncing} onStart={stopGoingOn} />;
   if (session.data === null) {
     return session.error === null ? (
       <Centered title={gt`Loading`} />
@@ -666,7 +702,21 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
       );
     case "signed-in":
       return (
-        <ImportForm syncing={props.syncing} actions={actions}>
+        <ImportForm
+          threadRef={props.threadRef}
+          url={url}
+          onChange={(next) => {
+            stopGoingOn();
+            setUrl(next);
+          }}
+          onOpen={() => {
+            stopGoingOn();
+            void actions.open(url.trim());
+          }}
+          onSwitchAccount={switchAccount}
+          syncing={props.syncing}
+          actions={actions}
+        >
           {newPart}
         </ImportForm>
       );
@@ -674,14 +724,20 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
 }
 
 function ImportForm(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly url: string;
+  readonly onChange: (url: string) => void;
+  readonly onOpen: () => void;
+  readonly onSwitchAccount: () => () => void;
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly children: ReactNode;
 }) {
-  const { actions } = props;
+  const { actions, url } = props;
   const gt = useGT();
-  const [url, setUrl] = useState("");
   const errorId = useId();
+  const field = useRef<HTMLInputElement>(null);
+  useLinkFocus(props.threadRef, field, props.onChange);
   const busy = props.syncing || actions.pending !== null;
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
@@ -694,15 +750,18 @@ function ImportForm(props: {
       }
     >
       <form
+        // The answer says more about a wrong link than the browser does.
+        noValidate
         className="flex w-full gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && url.trim() !== "") void actions.open(url.trim());
+          if (!busy && url.trim() !== "") props.onOpen();
         }}
       >
         <CadLinkField
+          ref={field}
           url={url}
-          onChange={setUrl}
+          onChange={props.onChange}
           readOnly={busy}
           errorId={actions.failed === null ? null : errorId}
           label={gt`Onshape link`}
@@ -712,7 +771,12 @@ function ImportForm(props: {
           <T>Open</T>
         </Button>
       </form>
-      <ActionFailure id={errorId} actions={actions} />
+      <ActionFailure id={errorId} actions={actions} onSwitchAccount={props.onSwitchAccount} />
+      {actions.pending === "import" ? (
+        <Button size="xs" variant="outline" onClick={actions.stopOpening}>
+          <T>Cancel</T>
+        </Button>
+      ) : null}
       {busy ? null : props.children}
     </Centered>
   );
@@ -918,23 +982,16 @@ function OpenedPartStudio(props: {
   );
   // Without a draft there is no editing layer to put them in.
   const hasEditLayer = draft !== null && shows !== null;
-  const ownsEscape = cutting && !hasEditLayer;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the editing layer listens for Escape in the whole panel, and a milestone has no such layer
-  useEffect(() => {
-    const panel = root.current?.closest("section");
-    if (!ownsEscape || !panel) return;
-    const page = panel.ownerDocument;
-    const close = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const target = event.target as Element;
-      // A text field has its own use for Escape.
-      if (!panel.contains(target) || target.closest("input, textarea")) return;
-      event.preventDefault();
-      setCutPart(null);
-    };
-    page.addEventListener("keydown", close);
-    return () => page.removeEventListener("keydown", close);
-  }, [ownsEscape]);
+  /** For Escape, after what the editing layer has open. */
+  const closeTool = () => {
+    // Without the toolbar it only waits to go on.
+    if (toolbar && measuring) setMeasuring(false);
+    else if (cutting) setCutPart(null);
+    else return false;
+    return true;
+  };
+  // A milestone has no editing layer to ask it.
+  usePanelKeys({ escape: () => !hasEditLayer && closeTool() });
   const notesWithEdits = toolbar && hasEditLayer;
   const notes = (
     <>
@@ -945,8 +1002,12 @@ function OpenedPartStudio(props: {
         source={source}
         partsWithoutShape={copy?.partsWithoutShape ?? 0}
         isUnbuilt={
-          props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
+          props.milestone === null &&
+          draft?.workingFeatures.length === 0 &&
+          // Whoever has deleted all of it here still has it in Onshape.
+          draft.baseFeatures.length === 0
         }
+        isInOnshape={props.syncedAt !== null}
       />
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
@@ -1072,10 +1133,7 @@ function OpenedPartStudio(props: {
           notes={notesWithEdits ? notes : null}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
-          onEscape={() => {
-            setCutPart(null);
-            return cutting;
-          }}
+          onEscape={closeTool}
           onHoldModel={props.onHoldModel}
           robot={props.robot}
           built={props.lastRebuild}
@@ -1107,7 +1165,7 @@ function OpenedPartStudio(props: {
           actions={actions}
         />
       )}
-      <div className="absolute inset-x-2.5 top-2.5 flex max-h-[calc(100%-5rem)] flex-col items-end gap-1.5 *:pointer-events-auto">
+      <div className="absolute inset-x-2.5 top-2.5 ml-(--cad-rail) flex max-h-[calc(100%-5rem-var(--cad-row))] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Sending before the last batch is known could start on top of unfinished work. */}
         {batch !== null ||
         draft === null ||
@@ -1158,15 +1216,15 @@ function OpenedPartStudio(props: {
       {toolbar && (props.milestone !== null || props.isFlipped) ? (
         <CadToolRail>{viewTools}</CadToolRail>
       ) : null}
-      <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
-        <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
+      <div className="absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:contents">
+        <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:mb-(--cad-row) @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
           {notesWithEdits ? null : notes}
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
         </div>
         {card === null || isOther ? null : (
-          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem-var(--cad-row))] @2xl:w-auto">
             {lost}
             <div className="flex min-h-0 w-full">{card}</div>
           </div>
@@ -1337,8 +1395,9 @@ function ModelNote(props: {
   readonly source: CadModelSource;
   /** How many Onshape lists and gave no shape for, at the last sync. */
   readonly partsWithoutShape: number;
-  /** A new part without a single feature. */
+  /** A part without a single feature. */
   readonly isUnbuilt: boolean;
+  readonly isInOnshape: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -1387,7 +1446,7 @@ function ModelNote(props: {
           {props.source._tag === "batch" ? (
             <T>There is no model of your changes to show. The check still counts.</T>
           ) : props.isUnbuilt ? (
-            <NothingBuilt threadRef={props.threadRef} />
+            <NothingBuilt threadRef={props.threadRef} isInOnshape={props.isInOnshape} />
           ) : (
             <T>There is no model to show yet.</T>
           )}
@@ -1406,14 +1465,19 @@ function isAtWork(shell: EnvironmentThreadShell | null): boolean {
   return status === "preparing" || status === "working";
 }
 
-function NothingBuilt(props: { readonly threadRef: ScopedThreadRef }) {
+function NothingBuilt(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly isInOnshape: boolean;
+}) {
   const isAgentWorking = useQuietThreadShellSelector(props.threadRef, isAtWork);
   return isAgentWorking ? (
     <T>The agent is working. The model appears here once there is something to see.</T>
+  ) : props.isInOnshape ? (
+    <T>This Part Studio is empty. Tell the agent what to make.</T>
   ) : (
     <T>
       Nothing built yet. Tell the agent what to make. The model appears here once there is something
-      to see. To open a Part Studio instead, start a new thread.
+      to see.
     </T>
   );
 }

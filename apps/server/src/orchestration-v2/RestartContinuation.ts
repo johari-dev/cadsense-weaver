@@ -48,15 +48,12 @@ function restartContinuationBlockReason(
     "thread" | "runtimeRequests" | "providerTurns" | "turnItems"
   >,
   source: OrchestrationV2Run,
-  now: DateTime.Utc,
   settled: boolean,
 ) {
   const { thread } = projection;
   if (thread.archivedAt !== null) return "archived";
   if (thread.deletedAt !== null) return "deleted";
   if (thread.settledOverride === "settled") return "settled";
-  if (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now))
-    return "snoozed";
   const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
   if (
     !settled &&
@@ -175,7 +172,6 @@ export function restartContinuationRun(
     | "runtimeRequests"
     | "turnItems"
   >,
-  now: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
   const run = projection.runs.reduce<OrchestrationV2Run | undefined>(
     (latest, candidate) =>
@@ -191,7 +187,7 @@ export function restartContinuationRun(
     run.status === "starting" && run.restartContinuationOfRunId !== undefined;
   const settled = run.status === "completed" || run.status === "waiting";
   if (run.status !== "running" && !preparedContinuation && !settled) return;
-  if (restartContinuationBlocked(projection, run, now, settled)) return;
+  if (restartContinuationBlocked(projection, run, settled)) return;
   const liveTurnRequired = !preparedContinuation && !settled;
   if (projection.thread.providerInstanceId !== run.providerInstanceId) return;
   const providerThread = projection.providerThreads.find(
@@ -272,7 +268,6 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const reason = restartContinuationBlockReason(
       projection,
       source,
-      yield* DateTime.now,
       isRestartNoteSource(source, projection.providerTurns),
     );
     if (reason) return yield* skip(reason);

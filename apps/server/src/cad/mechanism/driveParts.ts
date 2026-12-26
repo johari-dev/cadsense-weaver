@@ -58,7 +58,6 @@ export const makeDriveParts = Effect.gen(function* () {
       });
 
     const parts = new Map<string, unknown>();
-    const names = new Map<string, string>();
     const missing = new Set(status.robot?.missing);
     // A tab may depend on another tab. Compare the actual model hash too. Without a
     // known tab version keep the stricter document version. Linked parts are pinned.
@@ -103,7 +102,6 @@ export const makeDriveParts = Effect.gen(function* () {
       const shape = source && sourceOf(source);
       if (shape) {
         parts.set(id, ["synced", part.path, part.transform, shape, part.shape.partId]);
-        names.set(id, part.name);
       }
     }
 
@@ -116,7 +114,7 @@ export const makeDriveParts = Effect.gen(function* () {
         })
       : { parts: placing.parts.filter(({ part }) => part._tag === "known"), isWhole: false };
     const drawn = new Map(status.robot?.placed.map(({ placedId, own }) => [placedId, own]));
-    for (const { part, place, placedId, name } of local.parts) {
+    for (const { part, place, placedId } of local.parts) {
       const transform = drawn.get(placedId);
       if (!transform || missing.has(placedId)) continue;
       if (part._tag === "known") {
@@ -125,7 +123,6 @@ export const makeDriveParts = Effect.gen(function* () {
       } else if (local.isWhole && draft?.modelId && !draft.stop) {
         parts.set(placedId, ["draft", place, transform, part, draft.modelId]);
       }
-      if (parts.has(placedId)) names.set(placedId, name);
     }
 
     const key = yield* hash([input.threadId, placing.on]);
@@ -135,6 +132,7 @@ export const makeDriveParts = Effect.gen(function* () {
       key,
       revision,
       assembly.ref,
+      status.robot?.modelId,
       placing.revision,
       draft?.draftRevision,
       [...parts],
@@ -143,7 +141,6 @@ export const makeDriveParts = Effect.gen(function* () {
       key,
       cad,
       parts,
-      names,
       placements: placing.parts,
     };
   });

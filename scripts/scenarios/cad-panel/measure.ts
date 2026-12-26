@@ -23,7 +23,15 @@ import {
   robotBodies,
 } from "../../../apps/server/src/cad/models/measure/syntheticRobot.ts";
 import { writeModelFile } from "../../../apps/server/src/cad/models/writeModelFile.ts";
-import { addProject, ask, launch, makeTemporaryFolder, prepareHome, startThread } from "./app.ts";
+import {
+  addProject,
+  ask,
+  launch,
+  makeTemporaryFolder,
+  openAgentsPage,
+  prepareHome,
+  startThread,
+} from "./app.ts";
 import * as Onshape from "./onshape.ts";
 
 const { values: options } = NodeUtil.parseArgs({
@@ -184,7 +192,9 @@ const results: Record<string, unknown> = {
 };
 try {
   page.setDefaultTimeout(10_000);
-  await page.getByRole("button", { name: "Sign in to Onshape" }).click({ timeout: 60_000 });
+  await page.getByRole("textbox", { name: "Onshape link" }).waitFor({ timeout: 60_000 });
+  await openAgentsPage(page);
+  await page.getByRole("button", { name: "Sign in to Onshape" }).click();
   await page.getByText("Signed in as ada").waitFor();
   const { id } = await addProject(page, "Bracket", home.project);
   await page.getByRole("button", { name: "Start", exact: true }).click();
@@ -290,7 +300,9 @@ try {
       await page.getByRole("button", { name: "Open", exact: true }).click();
       await page.getByRole("region", { name: "Parts", exact: true }).waitFor();
       const list = performance.now() - start;
-      await page.getByText("Mates are not checked").waitFor();
+      await page
+        .getByRole("img", { name: "From Onshape. Mates are not checked", exact: true })
+        .waitFor();
       opened[title] = { list, whole: performance.now() - start };
       console.log(title, JSON.stringify(opened[title]));
       await wait(1_000);

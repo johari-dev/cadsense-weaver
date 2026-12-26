@@ -659,6 +659,8 @@ function projectTimelineEntries(
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "checkpoint") continue;
     if (turnItemIsWithdrawnReply(item)) continue;
+    // Earlier versions asked for MCP sign-ins in the chat, which nothing here can do any more.
+    if (item.type === "system_notice" && item.mcpSignIn !== undefined) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&

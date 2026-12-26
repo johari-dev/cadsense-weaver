@@ -794,8 +794,6 @@ export function shouldRefocusComposerOnWindowFocus(
   );
 }
 
-export { isThreadWokeUnseen } from "@t3tools/client-runtime/state/thread-settled";
-
 export function formatOutgoingPrompt(params: {
   provider: ProviderDriverKind;
   model: string | null;

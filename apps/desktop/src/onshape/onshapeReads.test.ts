@@ -17,3 +17,21 @@ it("only reads a Part Studio configuration at a pinned microversion", () => {
     expect(isServerRead({ ...read, path: other })).toBe(false);
   }
 });
+
+it("reads what a document is, and nothing else at that place", () => {
+  const path = `/documents/${"d".repeat(24)}`;
+  const read = { route: "read", method: "GET", path } as const;
+  expect(isServerRead(read)).toBe(true);
+  expect(isServerRead({ ...read, method: "POST", body: {} })).toBe(false);
+  for (const other of [
+    "/documents",
+    "/documents/other",
+    `${path}/`,
+    `${path}/acl`,
+    `${path}/w/${"a".repeat(24)}`,
+    `${path}?x=1`,
+    `${path}/../${"e".repeat(24)}`,
+  ]) {
+    expect(isServerRead({ ...read, path: other })).toBe(false);
+  }
+});

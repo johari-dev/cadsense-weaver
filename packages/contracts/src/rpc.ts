@@ -6,12 +6,7 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import {
-  AgentMcpServers,
-  AgentToolsList,
-  AgentToolsListError,
-  AgentToolsListInput,
-} from "./agentTools.ts";
+import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -50,6 +45,7 @@ import {
 import { ClientActivityReportInput } from "./background.ts";
 import {
   CadBatchRpcGroup,
+  CadLinkRpcGroup,
   CadAssemblyRpcGroup,
   CadLocalRpcGroup,
   CadMirrorRpcGroup,
@@ -79,20 +75,7 @@ import {
 } from "./chatAttachment.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
-import {
-  ProviderMcpSignInCompleteInput,
-  ProviderMcpSignInCompleteResult,
-  ProviderMcpSignInError,
-  ProviderMcpSignInStartInput,
-  ProviderMcpSignInStartResult,
-  McpGatewayServerInput,
-  McpGatewaySignOutInput,
-  McpGatewayServers,
-  McpGatewayServersInput,
-  McpServerIcons,
-  McpGatewaySignInCompleteInput,
-  McpGatewaySignInStartResult,
-} from "./provider.ts";
+import { ProviderMcpSignInError, McpGatewayRemoveServerInput } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -215,13 +198,7 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
-  providerMcpSignInStart: "provider.mcpSignIn.start",
-  mcpGatewayServers: "mcpGateway.servers",
-  mcpServerIcons: "mcpGateway.serverIcons",
-  mcpGatewaySignInStart: "mcpGateway.signIn.start",
-  mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
-  mcpGatewaySignOut: "mcpGateway.signOut",
-  providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  mcpGatewayRemoveServer: "mcpGateway.removeServer",
   providerAuthStart: "provider.auth.start",
   providerAuthComplete: "provider.auth.complete",
   providerAuthRespond: "provider.auth.respond",
@@ -247,7 +224,6 @@ export const WS_METHODS = {
   serverGetConfig: "server.getConfig",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
-  toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpsertKeybinding: "server.upsertKeybinding",
@@ -432,13 +408,6 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
   payload: AgentToolsListInput,
   success: AgentToolsList,
   error: Schema.Union([AgentToolsListError, ServerSettingsError, EnvironmentAuthorizationError]),
-});
-
-/** Servers the environment's agents load from their own configs, ready to add to T3's list. */
-const WsToolsAgentMcpServersRpc = Rpc.make(WS_METHODS.toolsAgentMcpServers, {
-  payload: Schema.Struct({}),
-  success: AgentMcpServers,
-  error: EnvironmentAuthorizationError,
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -680,44 +649,8 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
 
-const WsProviderMcpSignInStartRpc = Rpc.make(WS_METHODS.providerMcpSignInStart, {
-  payload: ProviderMcpSignInStartInput,
-  success: ProviderMcpSignInStartResult,
-  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
-});
-
-const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComplete, {
-  payload: ProviderMcpSignInCompleteInput,
-  success: ProviderMcpSignInCompleteResult,
-  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
-});
-
-const WsMcpGatewayServersRpc = Rpc.make(WS_METHODS.mcpGatewayServers, {
-  payload: McpGatewayServersInput,
-  success: McpGatewayServers,
-  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
-});
-
-const WsMcpServerIconsRpc = Rpc.make(WS_METHODS.mcpServerIcons, {
-  payload: Schema.Struct({}),
-  success: McpServerIcons,
-  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
-});
-
-const WsMcpGatewaySignInStartRpc = Rpc.make(WS_METHODS.mcpGatewaySignInStart, {
-  payload: McpGatewayServerInput,
-  success: McpGatewaySignInStartResult,
-  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
-});
-
-const WsMcpGatewaySignInCompleteRpc = Rpc.make(WS_METHODS.mcpGatewaySignInComplete, {
-  payload: McpGatewaySignInCompleteInput,
-  success: ProviderMcpSignInCompleteResult,
-  error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
-});
-
-const WsMcpGatewaySignOutRpc = Rpc.make(WS_METHODS.mcpGatewaySignOut, {
-  payload: McpGatewaySignOutInput,
+const WsMcpGatewayRemoveServerRpc = Rpc.make(WS_METHODS.mcpGatewayRemoveServer, {
+  payload: McpGatewayRemoveServerInput,
   success: Schema.Void,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
 });
@@ -1016,7 +949,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
-  WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
@@ -1071,13 +1003,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
   WsMcpAppsUpdateModelContextRpc,
-  WsProviderMcpSignInStartRpc,
-  WsProviderMcpSignInCompleteRpc,
-  WsMcpGatewayServersRpc,
-  WsMcpServerIconsRpc,
-  WsMcpGatewaySignInStartRpc,
-  WsMcpGatewaySignInCompleteRpc,
-  WsMcpGatewaySignOutRpc,
+  WsMcpGatewayRemoveServerRpc,
   WsPreviewOpenRpc,
   WsPreviewResizeRpc,
   WsPreviewAdjustRpc,
@@ -1115,6 +1041,7 @@ export const WsRpcGroup = RpcGroup.make(
 )
   .merge(
     CadSessionRpcGroup,
+    CadLinkRpcGroup,
     CadMirrorRpcGroup,
     CadBatchRpcGroup,
     CadAssemblyRpcGroup,

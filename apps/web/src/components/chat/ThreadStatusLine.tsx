@@ -1,13 +1,12 @@
-import { isIndefiniteSnooze, snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import { useGT, useMessages } from "gt-react";
-import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
+import { CheckCircle2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { InlineButton } from "../ui/button";
 
-export function ThreadStatusLine(props: {
+function ThreadStatusLine(props: {
   readonly icon: ReactNode;
   readonly label: string;
   readonly actionLabel: string;
@@ -31,39 +30,6 @@ export function ThreadStatusLine(props: {
   );
 }
 
-export function SnoozedThreadStatusLine(props: {
-  readonly snoozedUntil: string | null;
-  readonly isUnsnoozing: boolean;
-  readonly actionDisabled: boolean;
-  readonly onAction: () => void;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const nowMinute = useNowMinute();
-  // Same rounding as the sidebar's snoozed shelf, so both read the same hour.
-  const snoozeNow = `${nowMinute}:00.000Z`;
-  const snoozeWake =
-    props.snoozedUntil &&
-    !isIndefiniteSnooze(props.snoozedUntil) &&
-    Date.parse(props.snoozedUntil) > Date.parse(snoozeNow)
-      ? snoozeWakeLabel(props.snoozedUntil, { now: snoozeNow }, messages)
-      : null;
-  return (
-    <ThreadStatusLine
-      icon={<AlarmClockIcon />}
-      label={
-        snoozeWake
-          ? gt`Snoozed, ${{ remaining: snoozeWake }} left`
-          : gt({ context: "thread status" })`Snoozed`
-      }
-      clockMinute={nowMinute}
-      actionLabel={props.isUnsnoozing ? gt`Waking...` : gt`Wake now`}
-      actionDisabled={props.actionDisabled}
-      onAction={props.onAction}
-    />
-  );
-}
-
 export function SettledThreadStatusLine(props: {
   readonly settledAt: string | null;
   readonly isUnsettling: boolean;
@@ -79,11 +45,11 @@ export function SettledThreadStatusLine(props: {
       icon={<CheckCircle2Icon />}
       label={
         props.settledAt
-          ? gt`Settled ${{ time: formatRelativeTimeLabel(props.settledAt, nowMs, messages) }}`
-          : gt({ context: "thread status" })`Settled`
+          ? gt`Done ${{ time: formatRelativeTimeLabel(props.settledAt, nowMs, messages) }}`
+          : gt({ context: "thread status" })`Done`
       }
       clockMinute={nowMinute}
-      actionLabel={props.isUnsettling ? gt`Un-settling...` : gt`Un-settle`}
+      actionLabel={props.isUnsettling ? gt`Reopening...` : gt`Reopen`}
       actionDisabled={props.actionDisabled}
       onAction={props.onAction}
     />

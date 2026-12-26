@@ -17,7 +17,6 @@ export type SettingsPath =
   | "/settings/chat"
   | "/settings/keybindings"
   | "/settings/providers"
-  | "/settings/tools"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/projects"
@@ -60,7 +59,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/chat": msg("Chat"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/providers": msg("Providers"),
-  "/settings/tools": msg("Tools"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/projects": msg("Projects"),
@@ -88,7 +86,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
-      "/settings/tools",
       "/settings/threads",
       "/settings/browser",
       "/settings/projects",
@@ -297,19 +294,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sort projects sidebar manual created recent")],
   },
   {
-    id: "snooze-options",
-    title: msg("Snooze options"),
-    to: "/settings/threads",
-    searchTerms: [msg("snooze presets times later tonight tomorrow next week remind")],
-    scope: "all",
-  },
-  {
-    id: "snooze-limited-threads",
-    title: msg("Snooze until limits reset"),
-    to: "/settings/threads",
-    searchTerms: [msg("usage quota rate limit reset wake recover continue")],
-  },
-  {
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
@@ -378,24 +362,16 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("compact compaction context window summarize pause codex claude opencode")],
   },
   {
-    id: "mcp-gateway-beta",
-    title: msg("MCP gateway"),
-    to: "/settings/tools",
-    scope: "all",
-    searchTerms: [msg("mcp server gateway sign in oauth token claude codex connector proxy")],
-  },
-  {
     id: "onshape-sign-in",
     // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
     title: "Onshape",
-    to: "/settings/tools",
-    scope: "all",
+    to: "/settings/general",
     searchTerms: [msg("cad sign in sign out account part studio connection")],
     cadOnly: true,
   },
   {
     id: "auto-settle-inactive-threads",
-    title: msg("Auto-settle inactive threads"),
+    title: msg("Mark inactive threads as done"),
     to: "/settings/threads",
     searchTerms: [msg("sidebar inactivity days no activity automatically")],
     scope: "project-defaults",
@@ -409,7 +385,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "days-before-auto-settle",
-    title: msg("Days of inactivity before auto-settle"),
+    title: msg("Days of inactivity before marking as done"),
     to: "/settings/threads",
     targetId: "auto-settle-inactive-threads",
     searchTerms: [msg("thread timeout activity sidebar")],
@@ -672,16 +648,6 @@ const SETTINGS_SEARCH_ITEMS = [
       msg("refresh availability versions auth state models background probes seconds off"),
     ],
     providerSettingsOnly: true,
-  },
-  {
-    id: "mcp-servers",
-    title: msg("MCP servers"),
-    to: "/settings/tools",
-    scope: "project-defaults",
-    searchTerms: [
-      msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
-      msg("import mcp servers claude codex grok antigravity config"),
-    ],
   },
   {
     id: "agent-browser-access",

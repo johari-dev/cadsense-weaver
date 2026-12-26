@@ -9,7 +9,13 @@ import {
   type CadSection,
   type Vec3,
 } from "./cadViewerTypes";
-import type { CadViewerCall, CadViewerMessage, CadViewerReply } from "./cadViewerProtocol";
+import type {
+  CadViewerCall,
+  CadViewerCalls,
+  CadViewerMessage,
+  CadViewerReply,
+  FitMargin,
+} from "./cadViewerProtocol";
 import {
   approach,
   cameraFrame,
@@ -115,8 +121,8 @@ let showing: { call: number; drawn: boolean; keeps: boolean } | null = null;
 /** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
 let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
 
-/** The direction to fit a newly shown model from, once the canvas has the size the fit depends on. */
-let fitFrom: Pick<CadCamera, "azimuth" | "elevation"> | null = null;
+/** A new model waiting to fit once the canvas has a size. */
+let fitFrom: { margin: FitMargin } | null = null;
 
 const moving = () => goal !== null;
 const hasSize = () => size.width > 0 && size.height > 0;
@@ -139,7 +145,10 @@ function onFrame(now: number) {
 
   let settled = false;
   if (fitFrom) {
-    shown = { ...shown, camera: fitted(shown.model, fitFrom, shown.explode) };
+    shown = {
+      ...shown,
+      camera: fitted(shown.model, STANDARD_VIEWS.isometric, shown.explode, fitFrom.margin),
+    };
     fitFrom = null;
     dirty = true;
   }
@@ -250,9 +259,19 @@ function fitted(
   model: CadGpuModel,
   direction: Pick<CadCamera, "azimuth" | "elevation">,
   explode: number,
+  margin: FitMargin,
 ) {
   const corners = [...partCorners(model.geometry, explode)];
-  return fitCamera(direction, boxAround(corners).center, corners, aspect());
+  return fitCamera(
+    direction,
+    boxAround(corners).center,
+    corners,
+    aspect(),
+    margin && {
+      x: (margin.x * size.ratio) / size.width,
+      y: (margin.y * size.ratio) / size.height,
+    },
+  );
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
@@ -369,7 +388,7 @@ function focused(
   };
 }
 
-function show(modelId: string, asked: CadCamera | "current" | null, call: number) {
+function show({ modelId, camera: asked, margin }: CadViewerCalls["show"]["input"], call: number) {
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
@@ -387,7 +406,7 @@ function show(modelId: string, asked: CadCamera | "current" | null, call: number
     goal = kept ? (replaced?.goal ?? null) : null;
     nextView = kept ? (replaced?.nextView ?? null) : null;
     movedAt = null;
-    fitFrom = kept || camera ? null : STANDARD_VIEWS.isometric;
+    fitFrom = kept || camera ? null : { margin };
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
@@ -442,7 +461,7 @@ function answer(message: CadViewerCall) {
     }
     case "show":
       upload(message.input.modelId, true);
-      return show(message.input.modelId, message.input.camera, call);
+      return show(message.input, call);
     case "pickInside": {
       // The outline was drawn over the picture on the canvas, which `shown` can already be ahead of.
       const rows = onCanvas && pixelsInside(message.input.outline, onCanvas.size);
@@ -594,7 +613,7 @@ function receive(message: CadViewerMessage) {
       const direction =
         message.view === "fit" ? (goal ?? shown.camera) : STANDARD_VIEWS[message.view];
       return moveTo(
-        fitted(shown.model, direction, shown.explode),
+        fitted(shown.model, direction, shown.explode, message.margin),
         message.animate ? EASE.view : 1e-3,
       );
     }

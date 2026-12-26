@@ -1,3 +1,4 @@
+import { isFitInPanel } from "~/cad/panelKeys";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { splitTransferredFiles } from "./workspaceFileDrop";
@@ -127,6 +128,7 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
   if (isKeyClaimedInPath(event)) return false;
+  if (isFitInPanel(event)) return false;
 
   return true;
 }

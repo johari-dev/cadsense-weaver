@@ -1,3 +1,4 @@
+import { useStableCallback } from "../../hooks/useStableCallback";
 import type {
   CadAssembly,
   CadBatch,
@@ -20,9 +21,7 @@ import {
   SquareRoundCornerIcon,
   ArrowUpFromLineIcon,
   type LucideIcon,
-  Redo2Icon,
   TriangleAlertIcon,
-  Undo2Icon,
   XIcon,
 } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
@@ -38,10 +37,9 @@ import {
   AlertDialogTitle,
 } from "~/components/ui/alert-dialog";
 import { Button } from "~/components/ui/button";
-import { Kbd } from "~/components/ui/kbd";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 
 import {
   type CadEditPick,
@@ -53,7 +51,9 @@ import {
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
+import { CadStepButton } from "../CadStepButton";
 import { CadToolRail, HeaderButton, InModelHeader, ToolDivider } from "../CadToolRail";
+import { type PanelStep, usePanelKeys } from "../panelKeys";
 import { CadCircle } from "./CadCircle";
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
@@ -64,6 +64,7 @@ import {
   pointOfNewHole,
   repeatedFeatureIds,
   setSize,
+  isConfigured,
   sizesOf,
   undefinedVariable,
   unknownInTable,
@@ -72,7 +73,7 @@ import {
 import { sharedSizes, sharedValue, withValue } from "./sharedSizes";
 import { type CadSelected, cadContextRecord } from "./cadSelection";
 import { CadSizeField, doubtAbout } from "./CadSizeField";
-import { featuresOnModel, inDraftIds, problemsByFeature, rememberHole } from "./batchFindings";
+import { failedFeatures, featuresOnModel, inDraftIds, rememberHole } from "./batchFindings";
 import {
   CadToolForm,
   PREVIEW_DOUBTS,
@@ -229,10 +230,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ? (draft.manifest?.source.microversionId ?? "none")
       : `this computer, ${shape.draftRevision}`;
   const modelVersion = versionOf(local);
-  const selection =
-    lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
-      ? null
-      : lastSelection;
+  // The pick can be something else on another model, and the feature can be gone from the list.
+  const isThere =
+    lastSelection?.from === "model"
+      ? lastSelection.modelVersion === modelVersion
+      : draft.workingFeatures.some(({ featureId }) => featureId === lastSelection?.featureId);
+  const selection = isThere ? lastSelection : null;
   const closeTool = () => {
     setOpen(null);
     if (open?.viewer === null) setMissed(open.modelVersion);
@@ -295,7 +298,15 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   }, [open, circling, selection, viewer]);
   const changeTool = (next: Partial<OpenTool>) =>
     setOpen((last) => last && { ...last, problem: null, askedAt: undefined, ...next });
-  const problems = problemsByFeature(props.batch, draft);
+  const failed = failedFeatures(props.batch, draft);
+  /** What is wrong with a feature in Onshape, null when nothing is known. */
+  const problemOf = (featureId: string) => {
+    const found = failed.get(featureId);
+    if (found === undefined) return null;
+    return found.at === "sync"
+      ? gt`At the last sync, this feature failed in Onshape and was not in the shape.`
+      : (found.reason ?? gt`This feature did not rebuild in Onshape.`);
+  };
   const modelFeatures =
     local === null
       ? featuresOnModel(draft, shows === "batch" ? props.batch : null)
@@ -524,11 +535,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   /** At the bottom of the model. Without the toolbar, the panel has something else in that place, or is gone itself. */
   const notify = (problem: string) =>
     hasToolbar.current && root.current !== null ? setNotice(problem) : reportLost(problem);
+  /** Returns whether it was saved. */
   const editOrNotify = async (...input: Parameters<typeof edit>) => {
     setNotice(null);
     const problem = await edit(...input);
     // An earlier edit can finish after a later one was refused.
     if (problem !== null) notify(problem);
+    return problem === null;
   };
 
   const gone = () => ({
@@ -584,10 +597,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       };
     });
 
+  /** Its faces are still on the model, and would stay lit for a row that is gone. */
+  const letGoOf = useStableCallback((featureId: string) => {
+    // Another thread can have the viewer by now, and the user something else.
+    if (root.current === null) return;
+    if (lastSelection?.from !== "list" || lastSelection.featureId !== featureId) return;
+    setSelection(null);
+    // What is measured is lit too, and only the measuring knows it.
+    if (!props.measuring) viewer?.select(tool === null ? [] : pickedIds(tool));
+  });
   /** Deletes the feature, or asks first when that would affect others that the user has not accepted. */
-  const deleteFeature = (feature: OnshapeFeature, accepted: Deleting | null) =>
-    void editOrNotify(async ({ draft: latest }) => {
-      const { featureId } = feature;
+  const deleteFeature = async (feature: OnshapeFeature, accepted: Deleting | null) => {
+    const { featureId } = feature;
+    let isAsking = false;
+    const isSaved = await editOrNotify(async ({ draft: latest }) => {
       if (findIn(latest.workingFeatures, featureId) === undefined) return gone();
       const found = await dependentsOf(latest.workingFeatures, featureId);
       // Picks hold ids from the last sync, so none can come from features that are all newer.
@@ -607,9 +630,12 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           ],
         };
       }
+      isAsking = true;
       setDeleting({ feature, dependents: found.dependents, unreadable });
       return { operations: [] };
     });
+    if (isSaved && !isAsking) letGoOf(featureId);
+  };
 
   /** Why a feature added on Onshape's shape would be missing in a preview that could have it. */
   const doubtAboutPreview = (using: FeatureTool, latest: CadDraft) => {
@@ -729,56 +755,22 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const undo = () => goTo(([latest]) => latest?.undoTo ?? null);
   const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
 
-  const onKeyDown = useEffectEvent((event: KeyboardEvent, inside: boolean) => {
-    if (inside && event.key === "Escape" && (tool !== null || circling !== null)) {
-      event.preventDefault();
-      closeTool();
-      setCircling(null);
-      return;
-    }
-    if (inside && event.key === "Escape") {
-      // Otherwise the same key would stop the agent too.
-      if (props.onEscape?.()) event.preventDefault();
-      return;
-    }
-    const mac = isMacPlatform(navigator.platform);
-    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    const key = event.key.toLowerCase();
-    const isRedo = (key === "z" && event.shiftKey) || (key === "y" && !mac && !event.shiftKey);
-    if (!inside || readOnly || !mod || event.altKey || (key !== "z" && !isRedo)) return;
-    event.preventDefault();
-    if (isRedo) redo();
-    else undo();
+  usePanelKeys({
+    undo: () => {
+      if (!readOnly) undo();
+    },
+    redo: () => {
+      if (!readOnly) redo();
+    },
+    escape: () => {
+      if (tool !== null || circling !== null) {
+        closeTool();
+        setCircling(null);
+      } else if (selection !== null) select(null);
+      else return props.onEscape?.() ?? false;
+      return true;
+    },
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the undo keys, which land outside this layer after a click on the model
-  useEffect(() => {
-    const element = root.current;
-    const page = element?.ownerDocument;
-    if (!element || !page) return;
-    // The whole panel, because the model is drawn beside this layer and not inside it.
-    const holds = (target: EventTarget | null) =>
-      element.closest("section")?.contains(target as Node | null) ?? false;
-    let clickedInside = false;
-    const press = (event: PointerEvent) => {
-      clickedInside = holds(event.target);
-    };
-    const keyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
-      // A size field whose text is already saved has nothing of its own to undo.
-      const types = target.closest(
-        "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])",
-      );
-      if (event.defaultPrevented || types !== null) return;
-      // A click on the model leaves the focus on whatever holds the panel, or on nothing.
-      onKeyDown(event, holds(target) || (clickedInside && target.contains(element)));
-    };
-    page.addEventListener("pointerdown", press, true);
-    page.addEventListener("keydown", keyDown);
-    return () => {
-      page.removeEventListener("pointerdown", press, true);
-      page.removeEventListener("keydown", keyDown);
-    };
-  }, []);
 
   const renderSize = (feature: OnshapeFeature, size: FeatureSize) => {
     const before = findIn(draft.baseFeatures, feature.featureId);
@@ -835,14 +827,16 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const repeated = repeatedFeatureIds(feature).flatMap(
       (id) => findIn(draft.workingFeatures, id) ?? [],
     );
-    const reason = problems.get(feature.featureId);
+    const problem = problemOf(feature.featureId);
     return (
       <>
-        {reason === undefined ? null : (
-          <Problem>{reason ?? <T>This feature did not rebuild in Onshape.</T>}</Problem>
-        )}
+        {problem === null ? null : <Problem>{problem}</Problem>}
         {sizes.map((size) => renderSize(feature, size))}
-        {sizes.length === 0 ? (
+        {isConfigured(feature) ? (
+          <Note>
+            <T>The configuration sets part of this feature. Change that in Onshape.</T>
+          </Note>
+        ) : sizes.length === 0 ? (
           <Note>
             <T>This feature has no sizes to type.</T>
           </Note>
@@ -894,7 +888,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const actions = (feature: OnshapeFeature) => (
     <FeatureActions
       feature={feature}
-      onDelete={(target) => deleteFeature(target, null)}
+      onDelete={(target) => void deleteFeature(target, null)}
       onSuppress={suppress}
       readOnly={readOnly}
     />
@@ -1003,7 +997,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           onSelect={(featureId: OnshapeFeatureId | null) =>
             select(featureId === null ? null : { from: "list", featureId })
           }
-          problemIds={new Set(problems.keys())}
+          problemOf={problemOf}
           readOnly={readOnly}
           readVersion={readVersion}
           renderDetails={(feature) => (
@@ -1044,7 +1038,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         </InModelHeader>
       )}
 
-      <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-1.5">
+      <div className="absolute inset-x-2.5 bottom-2.5 ml-(--cad-rail) mb-(--cad-row) flex flex-col items-center gap-1.5">
         {/* A size that is only selected says nothing, or every other change would. */}
         {hint === null || ("none" in hint && tool === null && typed === null) ? null : (
           <p className="rounded-md border bg-card px-2 py-1" role="status">
@@ -1126,7 +1120,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       <DeleteDialog
         deleting={deleting}
         onClose={() => setDeleting(null)}
-        onConfirm={(accepted) => deleteFeature(accepted.feature, accepted)}
+        onConfirm={(accepted) => void deleteFeature(accepted.feature, accepted)}
       />
     </div>
   );
@@ -1296,22 +1290,17 @@ function PickedFace(props: {
   );
 }
 
-type StepKind = "undo" | "redo";
-
-/** Stays in place and focusable while its step loads and when there is none, so Enter can be repeated. */
 function StepButton(props: {
-  readonly kind: StepKind;
+  readonly kind: PanelStep;
   /** Null when there is nothing to go to. */
   readonly step: Promise<DraftStep | null> | null;
   readonly disabled: boolean;
   readonly onClick: () => void;
 }) {
-  const { kind, step, disabled } = props;
-  const mac = isMacPlatform(navigator.platform);
-  const action = kind === "undo" ? <T>Undo</T> : <T>Redo</T>;
+  const { kind, step } = props;
   const label = (
     <>
-      {action}
+      {kind === "undo" ? <T>Undo</T> : <T>Redo</T>}
       {step === null ? null : (
         <Suspense>
           <CadStepName fallback={null} prefix=": " step={step} />
@@ -1319,31 +1308,8 @@ function StepButton(props: {
       )}
     </>
   );
-  const Icon = kind === "undo" ? Undo2Icon : Redo2Icon;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            aria-disabled={disabled}
-            onClick={() => {
-              if (!disabled) props.onClick();
-            }}
-            size="icon-xs"
-            variant="ghost"
-          />
-        }
-      >
-        <Icon />
-        <span className="sr-only">{label}</span>
-      </TooltipTrigger>
-      <TooltipPopup side="right">
-        <span className="flex items-center gap-1.5">
-          {label}
-          <Kbd>{kind === "undo" ? (mac ? "⌘Z" : "Ctrl Z") : mac ? "⇧⌘Z" : "Ctrl Shift Z"}</Kbd>
-        </span>
-      </TooltipPopup>
-    </Tooltip>
+    <CadStepButton disabled={props.disabled} label={label} onClick={props.onClick} step={kind} />
   );
 }
 

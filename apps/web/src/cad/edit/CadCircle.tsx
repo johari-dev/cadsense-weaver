@@ -100,6 +100,8 @@ export function CadCircle(props: {
       <div
         className="pointer-events-auto absolute inset-0 cursor-crosshair touch-none"
         data-testid="cad-circle"
+        // Make the drawing surface a click target so Chromium won't redirect touches to nearby tools.
+        onClick={(event) => event.preventDefault()}
         // Keeps focus in the request while another area is drawn.
         onMouseDown={(event) => event.preventDefault()}
         onPointerCancel={() => {
@@ -181,7 +183,7 @@ function RequestCard(props: {
   return (
     <form
       aria-label={gt`Ask about the circled area`}
-      className="pointer-events-auto absolute top-12 right-2.5 z-30 flex w-66 max-w-[calc(100%-1.25rem)] flex-col gap-1.5 rounded-xl border bg-card p-2 shadow-xl"
+      className="pointer-events-auto absolute top-12 right-2.5 z-30 flex w-66 max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] flex-col gap-1.5 rounded-xl border bg-card p-2 shadow-xl"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.stopPropagation();

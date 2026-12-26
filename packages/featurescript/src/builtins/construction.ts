@@ -1,3 +1,4 @@
+import { fitSplineCurve } from "../geometry/FitSpline.ts";
 import { addBodies, type Frame } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import type { Oc, Shape } from "../geometry/occt.ts";
@@ -104,78 +105,42 @@ export const CONSTRUCTION_BUILTINS = {
       if (same(points[i - 1]!, points[i]!))
         return call.fail(`opFitSpline points ${i - 1} and ${i} are the same.`);
 
-    // Onshape spaces the points centripetally (std/fitSpline.fs: "the server uses centripetal
-    // knots"): by the square root of each gap, a closed spline's closing gap included.
     const given = field("parameters");
-    const gap = (a: Vec3, b: Vec3) => Math.sqrt(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
-    const steps = points.map((point, i) => (i === 0 ? 0 : gap(point, points[i - 1]!)));
-    const total =
-      steps.reduce((sum, step) => sum + step, 0) + (closed ? gap(points[0]!, points.at(-1)!) : 0);
-    let walked = 0;
     // A closed spline also takes the parameter where it returns to its start (the repeated point).
     const parameters =
       given === undefined
-        ? [...steps.map((step) => (walked += step) / total), ...(closed ? [1] : [])]
+        ? undefined
         : [...array(call, given, "parameters")].map((p, i) => number(call, p, `parameters[${i}]`));
-    if (parameters.length !== points.length + (closed ? 1 : 0))
+    if (parameters && parameters.length !== points.length + (closed ? 1 : 0))
       return call.fail("opFitSpline needs one parameter per point.");
 
-    const pointArray = new oc.NCollection_Array1_gp_Pnt(1, points.length);
-    points.forEach((point, i) => pointArray.SetValue(i + 1, new oc.gp_Pnt(...point)));
-    const parameterArray = new oc.NCollection_Array1_double(1, parameters.length);
-    parameters.forEach((p, i) => parameterArray.SetValue(i + 1, p));
-    const interpolate = new oc.GeomAPI_Interpolate(
-      new oc.NCollection_HArray1_gp_Pnt(pointArray),
-      new oc.NCollection_HArray1_double(parameterArray),
-      closed,
-      1e-9,
-    );
-
-    // Derivatives by point index: the ends, and `derivatives` for points in between. OpenCascade
-    // throws on a zero one. std's Fit spline raises these errors itself for zero ends (with
-    // tolerantEquals, to 1e-8 m) and Routing curve drops zero inner ones; there's no enum for those.
-    const derivatives = new Map<number, Vec3>();
-    const isZero = (v: Vec3) => Math.hypot(...v) <= 1e-8;
-    const start = field("startDerivative");
-    if (start !== undefined) {
-      const derivative = vector(call, start, 3, "startDerivative");
-      if (isZero(derivative)) return regenError(call, "FIT_SPLINE_ZERO_START_MAGNITUDE");
-      derivatives.set(0, derivative);
-    }
-    const end = field("endDerivative");
-    if (end !== undefined && !closed) {
-      const derivative = vector(call, end, 3, "endDerivative");
-      if (isZero(derivative)) return regenError(call, "FIT_SPLINE_ZERO_END_MAGNITUDE");
-      derivatives.set(points.length - 1, derivative);
-    }
     const inner = field("derivatives");
-    if (inner !== undefined)
-      for (const [key, value] of map(call, inner, "derivatives").entries()) {
-        const index = number(call, key, "derivatives key");
-        if (!Number.isInteger(index) || index < 1 || index > points.length - 2)
-          return call.fail(`opFitSpline derivatives key ${index} is not an inner point.`);
-        const derivative = vector(call, value, 3, `derivatives[${index}]`);
-        if (isZero(derivative)) return call.fail(`opFitSpline derivatives[${index}] is zero.`);
-        derivatives.set(index, derivative);
-      }
+    // Onshape makes room for each with one more knot, which isn't built here yet.
+    if (inner !== undefined && map(call, inner, "derivatives").size > 0)
+      return call.unsupported(
+        "opFitSpline with derivatives at inner points is not supported locally yet.",
+      );
+    // std's Fit spline raises these errors itself for zero ends (with tolerantEquals, to 1e-8 m).
+    const derivative = (name: "startDerivative" | "endDerivative", error: string) => {
+      if (field(name) === undefined || (closed && name === "endDerivative")) return undefined;
+      const given = vector(call, field(name), 3, name);
+      return Math.hypot(...given) <= 1e-8 ? regenError(call, error) : given;
+    };
+    const start = derivative("startDerivative", "FIT_SPLINE_ZERO_START_MAGNITUDE");
+    const end = derivative("endDerivative", "FIT_SPLINE_ZERO_END_MAGNITUDE");
+    // std says only the end's is ignored then, and not how the other is met round the loop.
+    if (closed && start)
+      return call.unsupported(
+        "opFitSpline with a start derivative on a closed spline is not supported locally yet.",
+      );
+    let curve: ReturnType<typeof fitSplineCurve> = null;
     try {
-      if (derivatives.size > 0) {
-        const tangents = new oc.NCollection_Array1_gp_Vec(1, points.length);
-        const flags = new oc.NCollection_Array1_bool(1, points.length);
-        for (let i = 0; i < points.length; i++) {
-          const derivative = derivatives.get(i);
-          tangents.SetValue(i + 1, new oc.gp_Vec(...(derivative ?? [0, 0, 0])));
-          flags.SetValue(i + 1, derivative !== undefined);
-        }
-        interpolate.Load(tangents, new oc.NCollection_HArray1_bool(flags), false);
-      }
-      interpolate.Perform();
+      curve = fitSplineCurve(oc, { points, closed, parameters, start, end });
     } catch {
-      return call.fail("opFitSpline couldn't fit a spline through the points.");
+      // The kernel throws where it can't.
     }
-    if (!interpolate.IsDone())
-      return call.fail("opFitSpline couldn't fit a spline through the points.");
-    const edge = new oc.BRepBuilderAPI_MakeEdge(interpolate.Curve()).Edge();
+    if (!curve) return call.fail("opFitSpline couldn't fit a spline through the points.");
+    const edge = new oc.BRepBuilderAPI_MakeEdge(curve).Edge();
     const wire = new oc.BRepBuilderAPI_MakeWire(edge).Wire();
     model.geometry = addBodies(oc, model.geometry, [
       { shape: wire, bodyType: "WIRE", createdBy: idOf(id) },

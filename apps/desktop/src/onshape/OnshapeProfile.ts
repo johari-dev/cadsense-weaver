@@ -339,7 +339,9 @@ const make = Effect.gen(function* () {
       const text = yield* Stream.mkString(Stream.decodeText(limitBytes(bytes, MAX_REFUSAL_BYTES)));
       const user = decodeUser(text);
       if (Option.isSome(user)) return user.value;
-      return yield* unavailable(true, "Onshape's answer about the sign-in is not one we know.");
+      return yield* unavailable(true, "Onshape's answer about the sign-in is not one we know.", {
+        answer: status < 300 ? "unreadable" : "failed",
+      });
     },
     Effect.catchTags({ OnshapeSignedOutError: () => Effect.undefined }),
     Effect.timeoutOrElse({

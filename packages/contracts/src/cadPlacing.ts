@@ -6,6 +6,7 @@ import {
   OnshapeDocumentId,
   OnshapeElementId,
   OnshapeFeatureId,
+  OnshapeVersionId,
   OnshapeWorkspaceId,
 } from "./cadDocument.ts";
 
@@ -44,16 +45,44 @@ export type CadPlace = typeof CadPlace.Type;
 
 const PartName = TrimmedNonEmptyString.check(Schema.isMaxLength(200));
 
+/**
+ * What a new part stays with, where it was placed. In Onshape that is a group of the two, and no mate: it asks
+ * nothing to move.
+ */
+export const CadHold = Schema.Struct({
+  /** The id of a part at the top of the assembly. */
+  to: TrimmedNonEmptyString,
+  /** What that is, because another part can be there after a sync. */
+  what: Schema.Struct({
+    documentId: OnshapeDocumentId,
+    elementId: OnshapeElementId,
+    versionId: Schema.NullOr(OnshapeVersionId),
+    configuration: Schema.String,
+    partId: TrimmedNonEmptyString,
+  }),
+});
+export type CadHold = typeof CadHold.Type;
+
 /** One copy of a part that was put on the assembly here, and is not in Onshape. */
 export const CadPlacedPart = Schema.Struct({
   placedId: CadPlacedId,
   part: CadPlaceablePart,
   name: PartName,
   place: CadPlace,
+  /** Absent for one that is loose. */
+  hold: Schema.optionalKey(CadHold),
   /** Who put it there first. */
   placedBy: Schema.Literals(["user", "agent"]),
 });
 export type CadPlacedPart = typeof CadPlacedPart.Type;
+
+/** One that is in Onshape by now, and was changed here after it was sent. */
+export const CadMovedTooLate = Schema.Struct({
+  ...CadPlacedPart.fields,
+  /** What went to Onshape. Absent in older notes, which are all of parts that were moved. */
+  sent: Schema.optionalKey(Schema.Struct({ place: CadPlace, hold: Schema.NullOr(CadHold) })),
+});
+export type CadMovedTooLate = typeof CadMovedTooLate.Type;
 
 /** Which assembly the parts are on. The same after a sync. */
 export const CadPlacedOn = Schema.Struct({
@@ -71,10 +100,10 @@ export const CadPlacing = Schema.Struct({
   revision: NonNegativeInt,
   parts: Schema.Array(CadPlacedPart),
   /**
-   * In Onshape by now, where they were when they were sent. Somebody moved them here after that, to where
-   * these say, and only the user can still do it there. `take-back` removes the note.
+   * In Onshape by now, as they were when they were sent. Somebody moved them here after that, or held them to
+   * something else, as these say, and only the user can still do it there. `take-back` removes the note.
    */
-  movedTooLate: Schema.Array(CadPlacedPart),
+  movedTooLate: Schema.Array(CadMovedTooLate),
   /** When an agent last changed the list, missing if never. */
   agentEditedAt: Schema.optionalKey(IsoDateTime),
   canUndo: Schema.Boolean,
@@ -83,8 +112,19 @@ export const CadPlacing = Schema.Struct({
 export type CadPlacing = typeof CadPlacing.Type;
 
 export const CadPlacingEdit = Schema.Union([
-  Schema.TaggedStruct("place", { part: CadPlaceablePart, name: PartName, place: CadPlace }),
+  Schema.TaggedStruct("place", {
+    part: CadPlaceablePart,
+    name: PartName,
+    place: CadPlace,
+    /** As in `hold`, so that placing and holding are one step. */
+    holdTo: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
   Schema.TaggedStruct("move", { placedId: CadPlacedId, place: CadPlace }),
+  /** Holds it to that piece of the assembly, or lets it go. */
+  Schema.TaggedStruct("hold", {
+    placedId: CadPlacedId,
+    to: Schema.NullOr(TrimmedNonEmptyString),
+  }),
   /** Removes this copy. The part itself stays where it is. */
   Schema.TaggedStruct("take-back", { placedId: CadPlacedId }),
 ]);

@@ -599,7 +599,6 @@
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "a70213a92747bc79": [["count"], " arbeiten"],
-  "5cd31e4a180d5252": [["count"], " fertig"],
   "b68af0dcf56ec1c2": [["count"], " fehlgeschlagen"],
   "6b5f4968cdc321b8": [["count"], " gestoppt"],
   "b0ae5317e8dcfc58": [["count"], " inaktiv"],
@@ -620,6 +619,7 @@
   ],
   "cb0cedce492117a7": "Aus dem Cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
+  "72e8fc8d28dc80c7": [["count"], " abgeschlossen"],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
     [
@@ -736,60 +736,7 @@
   "983f531acc51c3c2": "Warum werde ich das gefragt?",
   "2f74dfe54d8347e3": "Vollzugriff überspringt Genehmigungen, aber eine Nachfrageregel in den Einstellungen des Agenten trifft auf diese Aktion zu, daher fragt er trotzdem. Entferne diese Regel oder schränke sie ein, um diese Nachfragen zu beenden.",
   "cbc3a1f744f559c2": "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. Cadsense Weaver can't turn these off, so check the request and approve it if it's what you expect.",
-  "1c7d050a23500052": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["In ", ["count"], " Tag"],
-        "other": ["In ", ["count"], " Tagen"]
-      }
-    ]
-  ],
-  "f228c092eb51cc3b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["In ", ["count"], " Stunde"],
-        "other": ["In ", ["count"], " Stunden"]
-      }
-    ]
-  ],
-  "7df4770ed2f899a2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["In ", ["count"], " Minute"],
-        "other": ["In ", ["count"], " Minuten"]
-      }
-    ]
-  ],
-  "6a19ec67db3fa549": "Sonntag",
-  "469ccff3173ec636": "Montag",
-  "f3076e7057c87fa6": "Dienstag",
-  "b02b6e9e7a51aa97": "Mittwoch",
-  "0dada1421f88967c": "Donnerstag",
-  "4c20bbeb65e064d1": "Freitag",
-  "32a5200d4ae4d47d": "Samstag",
-  "8721fa7a02392088": "Nächsten Sonntag",
-  "7baec0e91cb4ca72": "Nächsten Montag",
-  "11effed73c753917": "Nächsten Dienstag",
-  "d0a666fc240c218c": "Nächsten Mittwoch",
-  "385c8e2059f2f19d": "Nächsten Donnerstag",
-  "74e399545dcd6c39": "Nächsten Freitag",
-  "32f47785ff4bbcbc": "Nächsten Samstag",
-  "8cd74f9ea1fb9909": "Heute Vormittag",
-  "07bd953b903252a7": "Heute Nachmittag",
-  "b5943dd2cffc2eaa": "Heute Abend",
-  "e1196451c6b504c9": "Morgen",
-  "504971142f6036b6": "Nächste Woche",
-  "cba52a6b34d8905d": "Unbegrenzt",
-  "2f6c81d757321d23": "jetzt",
-  "8d962e28492f3fd6": [["minutes"], " Min."],
   "410d2dafa1c24692": [["hours"], " Std."],
-  "82e06f1c9780e8ed": [["days"], " T."],
   "758efd84eae21704": [
     [
       "kind",
@@ -1863,6 +1810,7 @@
   "80cd3498537b75c5": "Befehlspalette",
   "302a342c960809a4": "Diese Verbindung kann keine Host-Ordner durchsuchen.",
   "feb51d2aa0bc4416": "Neues Projekt",
+  "c1f81875be1b0903": "Neuer leerer Ordner",
   "abd95723403df0ca": ["Neuer Thread in ", ["project"]],
   "7ad1ff3a368cfe88": "Neuer Thread in...",
   "571ffaa4bc0b1432": "Neuer Thread ohne Projekt",
@@ -1945,28 +1893,6 @@
   "32fc3d65c651252d": "Aktion bestätigen",
   "ba27d9c3929e12cb": "Diese Aktion erfordert deine Bestätigung.",
   "e74139c17fab1fa1": "Bestätigen",
-  "e1406cb6c1428090": "Wähle ein gültiges Datum und eine Uhrzeit in der Zukunft.",
-  "578d93cf12c118e9": "Gib eine positive Dauer ein.",
-  "a7e9f255bcf28417": "Zeitplantyp",
-  "24e2372c24823798": "Datum zum Zurückstellen wählen",
-  "720d140facdddcfa": "Dauer verringern",
-  "69477dd7cbc6c8ee": "Dauer erhöhen",
-  "ab1925265e8f195c": "Minuten",
-  "1f3c5326013a2ef9": "Stunden",
-  "fa0ad46087381b40": "Tage",
-  "f6d726d56ccfbc87": "Benutzerdefiniert zurückstellen",
-  "0b2f3c24621a97aa": "Wähle, wann zurückgestellte Threads in deinen Posteingang zurückkehren.",
-  "698572b38331f588": "Datum und Uhrzeit",
-  "eb146ff3df3d7caf": "Dauer",
-  "81af3d2f7e49ea5b": "Datum",
-  "4e847f9c1811718f": "Uhrzeit",
-  "8d363ef3b1559819": "Zurückstellen für",
-  "3ec2048efef51b7b": "Einheit",
-  "a7476472bdebf44b": "Minuten",
-  "14cd6f85bcc8f391": "Stunden",
-  "909d75a87db4ea85": "Tage",
-  "a91dd8bf0432d8e7": "Optionen zum Zurückstellen bearbeiten",
-  "8637f52504a3e1d3": "Zurückstellen",
   "696e95c6606be836": "Replay braucht einen Dev-Server mit einem Projekt und dem Anbieter Replay (dev).",
   "76f973099c6a6d74": ["Unbekanntes Replay-Szenario „", ["model"], "“."],
   "414d7c745e8f1b98": "Replay fehlgeschlagen",
@@ -1987,7 +1913,6 @@
   "f82a455291991916": "Datei kann nicht geöffnet werden",
   "77b5f98f1f9a4ca7": "Weiter",
   "a9c009ddc444e832": "Verwerfen",
-  "83be7aade7ff6360": "Angemeldet",
   "ec21b232e0eacd4a": "Anmelden",
   "ba27e7c4e7a7e907": "Tastenkürzel-Datei kann nicht geöffnet werden",
   "36c667ef3056f8c7": "Unbekannter Fehler beim Öffnen der Datei.",
@@ -2117,17 +2042,8 @@
   "e9787fb7160934a0": "Du kannst nicht zurückkehren, solange deine Änderungen auf dem Weg nach Onshape sind. Sobald sie zusammengeführt sind, kannst du weiterhin sehen, was sich seitdem geändert hat.",
   "b359fdc89c768a3a": "Werte aus Variable Studios sind die aktuellen, außer dort, wo diese Version sie geändert hat.",
   "91121830d4555a3f": "Von hier weitermachen",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, nicht in Onshape."],
-        "other": [["count"], " neue Teile, nicht in Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Der Link konnte nicht geöffnet werden.",
+  "fca27cf2f3dfaccd": "Abbrechen war nicht möglich.",
   "8d870b2068d01d62": "Das Teil konnte nicht geöffnet werden.",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",
   "791034d8f578b489": "Update-Befehl kopieren",
@@ -2140,36 +2056,20 @@
   "290697130e4e1406": "Verbindung wird wiederhergestellt",
   "63017a5a1c6eb4e8": "Offline",
   "6268469827bc3657": "Plan bereit",
-  "1afc6188772d29dd": "Thread konnte nicht zurückgestellt werden",
-  "feb74aaaa671c005": "Dieser Zeitpunkt ist bereits vorbei. Wähle einen anderen.",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
   "b80b9f86f2172c46": "Alle Projekte",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
   "44d341907571bd4f": "Thread konnte nicht umbenannt werden",
-  "19180f7cff28da58": "Thread konnte nicht erledigt werden",
-  "a2443e01cb5501bc": "Erledigt-Status konnte nicht aufgehoben werden",
-  "99b72aeecee88e20": "Thread konnte nicht geweckt werden",
+  "69266e9183f4d2f7": "Thread konnte nicht als erledigt markiert werden",
+  "677900cad1e0a864": "Thread konnte nicht wieder geöffnet werden",
   "aaaf9d1c347e7d96": "Thread konnte nicht angeheftet werden",
   "00659cc1f70ba570": "Thread konnte nicht losgelöst werden",
-  "28aac5ae57d05f80": "Thread konnte nicht zurückgestellt werden",
-  "4155b76a259950e4": ["Erledigen (", ["count"], ")"],
-  "09c559484f1464e3": ["Zurückstellen (", ["count"], ")"],
+  "f91b71475752b228": ["Als erledigt markieren (", ["count"], ")"],
   "bc5ec5a92e253965": "Benutzerdefiniert…",
   "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
-  "0deb66c028bd202e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread konnte nicht zurückgestellt werden"],
-        "other": [["count"], " Threads konnten nicht zurückgestellt werden"]
-      }
-    ]
-  ],
-  "a775ec2c21165f4b": "Threads konnten nicht zurückgestellt werden",
   "67b15904fced4288": [
     [
       "count",
@@ -2184,7 +2084,6 @@
   "2f1902bea5d4da3c": "Threads konnten nicht gelöscht werden",
   "d83ad0e030e11756": "Projekt erstellt",
   "34a59f5a86403a52": "Thread konnte nicht in ein Projekt umgewandelt werden",
-  "47ceb9578c6420dc": "Automatisches Erledigen konnte nicht aktualisiert werden",
   "d496164500ab1b6d": "Pfad nicht verfügbar",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "4bc62b1c19ddcfc8": ["Thread „", ["title"], "“ archivieren?"],
@@ -2215,8 +2114,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Weniger anzeigen",
-  "738ac7479292dfc6": "Zurückgestellt",
-  "663f4b255cfd45d7": "Erledigt",
+  "05898f3af596d5b5": "Erledigt",
   "3fa8f2db539948b2": "Wird geladen",
   "b655b62eded46c1a": "Ältere Threads konnten nicht geladen werden. Erneut versuchen",
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
@@ -2264,17 +2162,15 @@
   "4764ea56fa675e1b": "Im Thread suchen",
   "b57c98da94af259e": "Thread loslösen",
   "2d8ddf92810b7fc5": "Thread anheften",
-  "f3d6329e49155a25": "Erledigt aufheben",
-  "62430a10261a50af": "Thread erledigen",
-  "b4ed06cfd051c3f4": "Thread wecken",
-  "05c1a270adf3cba8": "Zurückstellen",
+  "d35dab2fc09121a6": "Thread wieder öffnen",
+  "d7aa46775702ba07": "Als erledigt markieren",
   "8b6b79702f5776bd": "Thread umbenennen",
+  "83a1044494ba4d0c": "Automatisch als erledigt markieren",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
   "9d28d58651b90271": "Als ungelesen markieren",
   "37217296b2d03faf": "In ein Projekt verschieben…",
   "be9c6f9e4e9bd781": "In Projekt umwandeln",
-  "662e3aee2fab6995": "Verhalten beim automatischen Erledigen",
   "b342eb56e62beedd": "Einstellungen folgen",
   "8f769eaef1b7d7e8": "Nie",
   "53f81ff92ff07943": "Thread-ID",
@@ -2334,27 +2230,15 @@
   "3a703b6967707a9a": "Unbekannter IndexedDB-Schreibfehler",
   "95f022c48452dc26": "Unbekannter IndexedDB-Fehler beim Entfernen",
   "209af684ae725118": "Unbekannter IndexedDB-Cursorfehler",
-  "fc37d0dc21caa8aa": [
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Thread"],
-        "other": [["count"], " Threads"]
+        "one": [["count"], " Thread als erledigt markiert"],
+        "other": [["count"], " Threads als erledigt markiert"]
       }
-    ],
-    " erledigt"
-  ],
-  "7863022caf672849": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread"],
-        "other": [["count"], " Threads"]
-      }
-    ],
-    " zurückgestellt"
+    ]
   ],
   "f7fe3cc2801edda5": [
     [
@@ -2389,29 +2273,15 @@
     ],
     " verworfen"
   ],
-  "0571a101175a0207": [
-    "Erledigen von ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " Thread"],
-        "other": [["count"], " Threads"]
+        "one": [["count"], " Thread wieder geöffnet"],
+        "other": [["count"], " Threads wieder geöffnet"]
       }
-    ],
-    " rückgängig gemacht"
-  ],
-  "d71cced3cd224ea9": [
-    "Zurückstellen von ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread"],
-        "other": [["count"], " Threads"]
-      }
-    ],
-    " rückgängig gemacht"
+    ]
   ],
   "ead08e66b5cca9e2": [
     "Loslösen von ",
@@ -2486,13 +2356,12 @@
   "98fbae839ccbf26f": ["Konnte nicht auf ", ["label"], " gespeichert werden: ", ["error"]],
   "b17960a16cc445b4": "Das Speichern ist fehlgeschlagen. Verbinde dich neu und speichere erneut.",
   "5ddd22b70b76ed3e": "In Seitenleiste öffnen",
+  "e30f66e5361ba944": "Zeitpunkt für das automatische Erledigen konnte nicht aktualisiert werden",
   "73a5d7d37a9886ae": "Thread-Aktionen nicht verfügbar",
   "26510fdbb3f18bcb": "Dieser Thread wurde noch nicht geladen.",
   "bc7f37aa902e403d": "Archivieren ist nicht möglich, während der Anbieter aktiv ist.",
-  "00fd39155f15d018": "Der Server dieser Umgebung unterstützt das Erledigen noch nicht. Aktualisiere den Server, um „Erledigen“ zu nutzen.",
-  "2fe165f267edbf80": "Der Server dieser Umgebung unterstützt das Zurückstellen noch nicht. Aktualisiere den Server, um „Zurückstellen“ zu nutzen.",
-  "57496b93966ad0f7": "Dieser Thread wartet auf dich. Beantworte die ausstehende Anfrage, bevor du ihn zurückstellst.",
-  "c773f8ffc9995bd7": "Der Server dieser Umgebung unterstützt das Abschalten des automatischen Erledigens pro Thread noch nicht. Aktualisiere den Server, um es zu nutzen.",
+  "d79e79e0661180fa": "Aktualisiere den Server dieser Umgebung, um Threads als erledigt zu markieren.",
+  "c978b28664d0ec94": "Aktualisiere den Server dieser Umgebung, um die automatische Markierung als erledigt für einzelne Threads abzuschalten.",
   "9ade536105186bfc": "Der Server dieser Umgebung unterstützt das Anheften noch nicht. Aktualisiere den Server, um „Anheften“ zu nutzen.",
   "d1b05dce314d9c1e": "Thread „dieser Thread“ loslösen?",
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
@@ -2501,7 +2370,6 @@
   "e7948a6f2bea1555": "Archivieren konnte nicht rückgängig gemacht werden",
   "397b79de870fa784": "1 Thread angeheftet",
   "f61766fb193b1c87": "Loslösen konnte nicht rückgängig gemacht werden",
-  "94a54b6af4ff09a7": "Erledigen konnte nicht rückgängig gemacht werden",
   "d87195520fdeccd9": "Thread „dieser Thread“ löschen?",
   "73ea724d46b688d0": "Seitenleiste eingeblendet",
   "1ed74c01ee24f8c4": "Seitenleiste ausgeblendet",
@@ -3312,23 +3180,10 @@
     },
     " kann nicht geladen werden"
   ],
-  "0d162264fb191026": ["Turn off ", ["server"], " for agents in Cadsense Weaver"],
-  "247271111f0b1553": ["Bei ", ["server"], " anmelden"],
-  "44217ed844aab32e": ["Nicht mehr nach der Anmeldung bei ", ["server"], " fragen"],
-  "7833bb766b06f6d4": "Nicht mehr fragen",
-  "34866ffe6c166212": "Deaktivieren",
-  "f43fa890850a3e27": "Deaktiviert",
   "6e033e6754f40bdd": "Aktivieren",
-  "93a12550394c62bc": "Servers from your agents' own configs. Adding one copies it to Cadsense Weaver without changing their files.",
-  "03266c0790a8be16": ["Bei ", ["server"], " angemeldet"],
-  "174e208ada06962d": [["server"], " needs a sign-in in Cadsense Weaver"],
-  "40444c5493b45927": "Der Agent braucht diese Anmeldung, um den Server zu nutzen. Du schließt sie in deinem Browser ab.",
-  "8aecbd38f1facf71": "Erlaube den Zugriff in deinem Browser. Danach öffnet er eine Seite, die vielleicht nicht lädt: Kopiere die Adresse dieser Seite und füge sie hier ein.",
-  "2281dc87b05d4a4c": "Anmeldung wird gestartet…",
-  "f91296e641fed934": "Anmeldeseite öffnen",
+  "6b3e7f5da55c96f6": "Seine gespeicherten Geheimnisse werden gelöscht. Seine Anmeldung wird ebenfalls gelöscht, außer ein anderer gespeicherter Server hat denselben Namen.",
+  "3d81d4bc4b0ce810": "Seine gespeicherten Geheimnisse werden gelöscht.",
   "2d951e0612bc14d6": "Link kopieren",
-  "880d3e6e7ff86899": "Adresse der Seite, die dein Browser geöffnet hat",
-  "e52585cdfcf317cf": "Anmeldung abschließen",
   "64e950d19d0040cd": "Das Diagramm konnte nicht gerendert werden.",
   "d10c9348f818220f": "Der Diagramm-Renderer konnte nicht geladen werden.",
   "a257fdaf5b8d5def": "Diagramm vergrößern",
@@ -3701,7 +3556,7 @@
   "560be3ec0622a04c": "läuft",
   "f854bef94bef8739": "fehlgeschlagen",
   "5eec9a47686ed263": "gestoppt",
-  "db9a5b6f1dab6330": "fertig",
+  "89248dd980ed1179": "abgeschlossen",
   "65bbf3b7249632b8": "nicht gestartet",
   "cf150e6c044e17b2": ["Chat ", ["title"], " öffnen"],
   "008cfd4cecc13fd4": ["Workflow ", ["label"], " stoppen"],
@@ -3726,7 +3581,7 @@
   "9d5919ee08628e3e": "Läuft",
   "e5a415ec6e6134ad": "Eingereiht",
   "f138564b2bda6c10": "Wartet",
-  "3016661cafa0b0f7": "Fertig",
+  "368847897cf93ad9": "Abgeschlossen",
   "af202eef507795c9": "Fehlgeschlagen",
   "360765e3facc6595": "Gestoppt",
   "3b533ffe8f8e843e": "Zurückgesetzt",
@@ -3768,6 +3623,7 @@
   ],
   "3237699bd13dd4bb": "Subagent stoppen",
   "075398ac562d74b0": "Agentensitzung trennen",
+  "5525775069143368": ["Erledigt ", ["time"]],
   "97979066245a093e": [["count"], " weitere anzeigen"],
   "98221e86b713e652": "Wird geprüft…",
   "82bae19370780d87": "Erneut prüfen",
@@ -3974,13 +3830,10 @@
   "80dfbd830cae1af9": "Zeitpunkt der Zurücksetzung nicht verfügbar; manuell erneut versuchen",
   "79a3055f03746fc2": "ChatGPT-Nutzungslimit erreicht",
   "17c5901350cb0438": "Du hast das Limit deines Workspaces für die Nutzung deines ChatGPT-Abos in anderen Apps erreicht.",
-  "c91d9833437dbf90": "Der Zeitpunkt der Zurücksetzung ist vorbei. Versuche den Thread manuell erneut.",
   "47e24e1cc965deb3": "Automatisches Fortsetzen konnte nicht geändert werden",
   "a1e2aa31871695e4": "Automatisches Fortsetzen abbrechen",
   "35caf7a3c7b51ac3": "Jetzt fortsetzen",
   "a6fa2e924e9b2ab2": "Bei Zurücksetzung fortsetzen",
-  "f10b3c4292c41962": "Jetzt wecken",
-  "ed41217140d59b44": "Bis zur Zurücksetzung zurückstellen",
   "114274f13a0c0d40": "Dieser Kontext ist nicht mehr verfügbar.",
   "d709f5b9ca38b7d9": "Wird gesendet…",
   "2209c5cc5fccb393": ["Videoanhang, ", ["label"], ", ", ["size"]],
@@ -4272,14 +4125,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Hintergrundarbeit konnte nicht gestoppt werden.",
   "7675677d0e0f3d4d": "Dieser Thread ist nicht mehr verfügbar",
-  "28b9ab2fb372233a": ["Zurückgestellt, noch ", ["remaining"]],
-  "5d941e754e3b1b2f": "Zurückgestellt",
-  "4a837115df4980bb": "Wird geweckt...",
-  "623ede11df14bf5a": ["Erledigt ", ["time"]],
-  "8a93e58d6891b837": "Erledigt",
-  "6f1c7414253a4eeb": "Erledigt wird aufgehoben...",
-  "728c07da35340d07": "Erledigt aufheben",
-  "a94e98bb5f6ae323": "Aus dem Zurückstellen geweckt",
   "6742616f8bdf1698": ["Fork von ", ["title"]],
   "fdf333d770d205eb": "Diese Antwort konnte nicht geforkt werden.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -4438,6 +4283,8 @@
   "ef8472a623f60578": "Der Entwurf wurde geändert. Mache die Änderungen rückgängig oder fordere neue Varianten an.",
   "d38394fff405a2ff": "Im Entwurf",
   "43132321b52c7bb0": "Vorschau wird erstellt",
+  "51d94ca8b76deed0": "Dein Onshape-Konto hat sich geändert, während der Link geöffnet wurde. Versuche es noch einmal.",
+  "447b4ebad66d5b86": "Ein anderes CAD in einem neuen Thread öffnen",
   "b2f7eb99ddad8e4d": "Der CAD-Bereich konnte nicht geöffnet werden",
   "5c4bd2589fc2c36b": ["Vor „", ["message"], "“"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4494,6 +4341,12 @@
   "264352f51fb4d67e": "Neues Teil",
   "fc83edcfba938326": "Beginnt leer auf diesem Computer. Kein Link nötig.",
   "ffe3e64f5d8f1328": "Bei Onshape anmelden",
+  "4d417eff1e10df10": "Das ist kein Link zu einem Onshape-Dokument. Kopiere die Adresse eines Part Studios oder einer Baugruppe.",
+  "5284ae2ceb7faaea": "Weaver kann nur Links öffnen, die mit cad.onshape.com beginnen, nicht die eigene Adresse einer Firma.",
+  "ce013f6bb16f18e2": "Dein Onshape-Konto kann diesen Link nicht öffnen. Bitte die Person, der das Dokument gehört, es mit dir zu teilen, oder melde dich mit dem Konto an, das Zugriff hat. Es kann auch gelöscht worden sein.",
+  "5741b7cea79e93e1": "Dieser Link gehört zu einer gespeicherten Version. Geh in Onshape zurück zum Arbeitsbereich und kopiere den Link von dort.",
+  "20c9c1b53f5236ef": "Dieser Link gehört zu einem ganzen Dokument. Öffne in Onshape das gewünschte Part Studio oder die Baugruppe und kopiere den Link von dort.",
+  "f94efcb4be31dbb7": "Dieser Link führt zu keinem Part Studio und keiner Baugruppe.",
   "115c69de3202f664": "Öffnen",
   "8d1896d6fbb7bedf": "Diese Änderungen gehören zu einem anderen Part Studio, nicht zu dem geöffneten Teil.",
   "460f7efebeba46e8": "Einige Änderungen an den Arbeitsdateien konnten nicht gelesen werden und sind daher nicht im Entwurf. Korrigiere sie vor dem Senden.",
@@ -4512,9 +4365,9 @@
   "44439abcdf189f06": "Das Modell konnte nicht angezeigt werden.",
   "0d18e22feaee1378": "Dein Entwurf ist sicher.",
   "313b9aa9cfe041c0": "Es gibt kein Modell deiner Änderungen zum Anzeigen. Die Prüfung gilt trotzdem.",
-  "d31ce7ab812b2cf8": "Noch nichts gebaut. Sag dem Agenten, was er bauen soll. Das Modell erscheint hier, sobald es etwas zu sehen gibt. Um stattdessen ein Part Studio zu öffnen, beginne einen neuen Thread.",
   "fe5edd4e8448009a": "Es gibt noch kein Modell zum Anzeigen.",
   "e92b456ab6eb61bd": "Der Agent arbeitet. Das Modell erscheint hier, sobald es etwas zu sehen gibt.",
+  "92c2f146fb2ec4cc": "Noch nichts gebaut. Sag dem Agenten, was er bauen soll. Das Modell erscheint hier, sobald es etwas zu sehen gibt.",
   "670722dfb01d3282": "Mit Änderungen",
   "2641e96ead74fb75": "Synchronisiert",
   "6bdd62873b488333": "Seine Form konnte nicht geladen werden. Synchronisiere, um es noch einmal zu versuchen.",
@@ -4538,12 +4391,12 @@
   "da160fc1ca06fab5": [["name"], " schließen"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
   "a30bab612a9993f9": "Teile",
-  "4dacce77e010579a": "Neu, vielleicht in Onshape",
-  "5f161ebdf6ca68a5": "Neu, nicht in Onshape",
   "252afd47fd479350": "Gekaufte Teile",
   "b2b5ab84bf342e8b": "nicht platziert",
   "5b9a5d5bab8d0285": "Diese Baugruppe ist leer.",
   "207fdb9952893c4f": "Kein Teil heißt so.",
+  "896f557e8904de2c": "Neu, nicht in Onshape.",
+  "8eb9a8b86ee1bb28": "Neu, vielleicht in Onshape.",
   "71e76e863097aec0": "Aus einem anderen Dokument",
   "7d04b60f57cfa3bf": [
     [
@@ -4555,29 +4408,8 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, vielleicht in Onshape"],
-        "other": [["count"], " neue Teile, vielleicht in Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, nicht in Onshape"],
-        "other": [["count"], " neue Teile, nicht in Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Neues Teil",
   "484c26a6d6198f32": ["In ", ["group"], "."],
-  "f4b71fb27c7353cb": "Deins.",
   "8a87998706dbd7fd": "Aus einem anderen Dokument, in einer festen Version. Es kann nur dort geändert werden.",
   "2507cf0af260dd99": [["name"], " öffnen und deine Änderungen verwerfen?"],
   "0c87aaf6fa40ce5a": "Dein neues Teil gibt es nur auf diesem Computer. Es geht mit allem darin verloren.",
@@ -4600,6 +4432,44 @@
   ],
   "1f40c29145ca5402": "Wird geöffnet",
   "5e40b66f7fcd5a6d": "Teil öffnen",
+  "0856e7e2cfcf77fc": ["Zu ", ["name"], " gehen"],
+  "b44688e6a17c9737": "Öffne es aus dem Arbeitsbereich des Roboters und platziere es noch einmal, um es auf dem Roboter zu behalten.",
+  "d1935a6dc01cf516": "Füge seinen Link bei „Gekauftes Teil hinzufügen“ ein, um es auf dem Roboter zu behalten.",
+  "f5249b8515931c8c": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
+  "87b633905aebaa42": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
+  "d51bd7d003017ff4": "Schließe zuerst das letzte Senden ab und sende dann diese.",
+  "3f316aebdcbb27c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " neues Teil ist eine Kopie von ",
+          ["name"],
+          ", das nicht im Arbeitsbereich des Roboters in Onshape liegt. Nimm es vor dem Senden zurück."
+        ],
+        "other": [
+          ["count"],
+          " neue Teile sind Kopien von ",
+          ["name"],
+          ", das nicht im Arbeitsbereich des Roboters in Onshape liegt. Nimm sie vor dem Senden zurück."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Zurücknehmen",
+        "other": "Zurücknehmen"
+      }
+    ]
+  ],
+  "83b73bd330491b6b": "Dein Teil wird gerade aus Onshape gelesen.",
+  "0092c8fbfa699f4e": "Wird vorbereitet. Das kann einen Moment dauern.",
   "57c8f213ebfbd653": "Richtung des Schnitts",
   "2026ae903a221b82": ["Quer zu ", ["name"], " schneiden"],
   "8b680354c3f74429": "Position des Schnitts",
@@ -4716,11 +4586,10 @@
   "0774304ed5b088ed": "Stand der letzten Synchronisierung",
   "7e1628e78b2e4870": "Varianten",
   "e217dbc4deaaabfe": "Formen",
-  "6b44e6302dbc5271": "Von Onshape",
   "09ac823980548f5e": "Wie vor der letzten Synchronisierung",
-  "ade87c0b94288d1a": "Verknüpfungen werden nicht geprüft",
   "00468ccfa8a2ee1b": "Den Rest laden",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Vom Agenten platziert.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4735,18 +4604,19 @@
     ["names"],
     " wurde hier nach dem Senden bewegt. In Onshape ist es noch dort, wo du es hingesendet hast. Bewege es dort."
   ],
+  "b5a72fa2ccb9ba96": [
+    "Was ",
+    ["names"],
+    " hält, wurde hier nach dem Senden geändert. Diese Änderung ist nicht in Onshape. Nimm sie dort vor."
+  ],
   "7f65a96032220666": "Platzieren rückgängig machen",
   "58166bcf8fb42af3": "Platzieren wiederholen",
-  "d7447ac64dd53b0f": "Nichts prüft, ob sie passen.",
-  "6209e8087d5fbe12": "Roboter ausblenden",
-  "14698c3ab01e81c9": "Roboter zeigen",
-  "852b649af9d06325": "Neu, vielleicht in Onshape.",
-  "7101e928fb8b879a": "Neu, nicht in Onshape.",
-  "5493ac1df23dbf78": "Vom Agenten platziert.",
   "3f43171afdb752a5": "Gerade nicht gezeichnet. Es wird noch gebaut, oder dein Teil erzeugt es nicht mehr.",
   "a28dff6e4d10f8e1": "Verstanden",
   "368eb73a01ecd1b4": "Synchronisieren",
   "f2ae40a0adc330c1": ["Synchronisiert ", ["time"], ". Synchronisieren"],
+  "6fa2967345a7e558": [["name"], " wird geöffnet"],
+  "2c8d0f5b208b8112": "Erscheint als Ganzes, sobald jedes Teil da ist.",
   "6c7a041009211754": "Teile werden geladen",
   "3a0664a2c7e03e17": [
     [
@@ -4852,6 +4722,7 @@
   "050e6e1391f4d88e": "Halten für vorher",
   "62fdf315821def87": "Dieser Link öffnet kein Onshape Part Studio.",
   "245673e9d8a871e6": "Dieser Link öffnet keine Onshape-Baugruppe.",
+  "ceee2e05c4968b46": "Das Dokument des Roboters hat kein Part Studio, und Teile kommen nur über eines nach Onshape. Füge ihm in Onshape ein leeres hinzu und klicke dann noch einmal auf Senden.",
   "ccd611791205bfdd": "Öffne zuerst eine Baugruppe in diesem Thread.",
   "733d77ccfaca7178": "Die neuen Teile haben sich gerade geändert. Sieh sie dir an und versuche es noch einmal.",
   "f64da5e66dac8533": "Dieses neue Teil gibt es nicht mehr. Es wurde zurückgenommen oder ist inzwischen in Onshape.",
@@ -4879,6 +4750,7 @@
   "a8bd69dacb882f2d": "Das Part Studio wurde seit diesem Meilenstein synchronisiert oder neu geöffnet. Dorthin zurückzukehren würde rückgängig machen, was sich in Onshape geändert hat.",
   "e4d15e29411c364f": "Das Part Studio wurde ständig geändert, während Weaver es gelesen hat. Versuche es erneut.",
   "706830d48c877577": "Weaver konnte die lokale Kopie auf diesem Computer nicht lesen oder speichern.",
+  "ad452e089dc7e786": "Der Link lässt sich öffnen, aber Weaver konnte auf diesem Computer kein Projekt dafür anlegen.",
   "7117c16984e3a231": "Dieses Modell kann noch nicht angezeigt werden.",
   "d78813d99c6b66df": "Der Entwurf enthält keine Änderungen zum Senden.",
   "4bee60bf4b78588a": "Führe zuerst die bereits gesendeten Änderungen zusammen oder verwirf sie.",
@@ -4915,12 +4787,15 @@
   "09095266e0bbf81e": "Onshape hat sich geändert, und diese App unterstützt das noch nicht. Aktualisiere die App.",
   "57888a4f9d4a1c33": "Dieses Part Studio ist zu groß, um in Weaver geladen zu werden.",
   "1af1121a289137bd": "Weaver konnte Onshape nicht erreichen. Prüfe deine Verbindung.",
+  "88803b0646be74d5": "Onshape hat mit einem Fehler geantwortet. Das liegt nicht an deiner Verbindung, und dein Entwurf bleibt, wie er ist. Versuche es in ein paar Minuten erneut.",
+  "74cd82dcdb33621f": "Onshape hat etwas gesendet, das Weaver noch nicht lesen kann. Das liegt nicht an deiner Verbindung, und dein Entwurf bleibt, wie er ist.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "94fcfe065fec8fe7": "Das Laden ist mehrmals abgebrochen.",
   "77ef5f81e93b858b": "3D-Grafik (WebGL 2) hat auf diesem Gerät nicht funktioniert.",
   "14177e7eaeee7838": "Weaver konnte die Datei nicht lesen.",
   "9cc69ca98d524133": "Die Grafikkarte hat dafür nicht genug freien Speicher.",
   "343cf84cd607cfe5": "Die 3D-Grafik ist mehr als einmal ausgefallen.",
+  "bc0912a081524a59": "Melde dich bei Onshape an, um ihn zu öffnen",
   "4f612bf1873cfdc6": "Neuer Versuch…",
   "fe07417ad744e88c": "Agentenzugriff",
   "bb13948928f4ce11": "Wird installiert…",
@@ -5354,6 +5229,7 @@
   "897019fddeb93b95": "Warten auf deine Anmeldung auf der Seite von Onshape…",
   "aff9e966901a2426": "Für die Anmeldung bei Onshape ist die Desktop-App nötig.",
   "95eff86a64081c08": "Das Onshape-Fenster wurde geschlossen, bevor du dich angemeldet hast.",
+  "1b451828116c6007": "Auf Onshapes eigener Seite. Agenten kommen nicht in dieses Fenster. Danach geht es von selbst weiter.",
   "a7d5c21341bf7841": "Deine Onshape-Sitzung ist beendet. Melde dich erneut an, um weiter zu bearbeiten.",
   "831fdf6dc99fb250": "Optional. Melde dich an, um Part Studios neben deinem Chat zu bearbeiten.",
   "9e1a8b96101361ec": "Cadsense Weaver arbeitet über deine eigene Onshape-Sitzung und kann daher nur öffnen, was du öffnen kannst. Du meldest dich auf der Seite von Onshape in einem separaten Browserprofil auf diesem Computer an, und Agenten können dieses Profil nicht öffnen. In Onshape ändert sich nichts, bis du auf „Senden“ klickst.",
@@ -5454,6 +5330,23 @@
   "3389f948f6b748a9": [["action"], ": ", ["agent"]],
   "1f0fe4c400e5f57d": ["Aktivieren: ", ["agent"]],
   "d2c60c72dce56502": "Anmelden",
+  "95b321eb9871385f": "Was soll geöffnet werden?",
+  "8f85870f8dbe4073": "Part Studio",
+  "a27ce201bbf6a585": "Dieser Link gehört zu einer gespeicherten Version",
+  "dac39fce71b01560": "Weaver öffnet das Dokument so, wie es jetzt ist, in seinem Hauptarbeitsbereich. Das kann von der Version abweichen.",
+  "4363210cce783d84": "Du kannst dieses Dokument nur ansehen",
+  "858b6ff89630ba3a": "Dieser Link gehört zu einer anderen Konfiguration",
+  "ca167155d4f4445c": "Es lässt sich öffnen, und deine Änderungen bleiben auf diesem Computer. Um sie zu senden, brauchst du eine eigene Kopie in Onshape.",
+  "1fc57d447f85f8c8": "Weaver öffnet die Standardkonfiguration, die andere Maße haben kann.",
+  "cc155c454d034daf": [["name"], " kann diesen Link nicht öffnen"],
+  "28b4a7e518f1bce8": "Bitte die Person, der das Dokument gehört, es mit dir zu teilen, oder nutze das Konto, das Zugriff hat. Es kann auch gelöscht worden sein.",
+  "9277a6f1acdd714c": "Hauptarbeitsbereich öffnen",
+  "6c768a4a6f0c94b9": "Öffnen",
+  "f2f23e07cf6ed0fc": "Konto wechseln",
+  "52ad46f5fa6462bf": "Link entfernen",
+  "68c36389358f63ef": "Ordner öffnen",
+  "9ac021ca4a690868": "Nur chatten",
+  "7a64f1f0863cdd59": "Noch kein Agent. Ein CAD lässt sich auch ohne öffnen.",
   "c3d8d2c3bec5635f": "Einrichten",
   "ee4d104c54e60bd3": "Agenten",
   "179565d65b7426ab": "Weitere Agenten hinzufügen",
@@ -5736,8 +5629,8 @@
   "de02a440be900529": "Threads, die du archivierst, bleiben hier und können jederzeit wiederhergestellt werden.",
   "478049513e5dde48": "Einen Thread archivieren",
   "f0e943bdf993c7da": "Über sein Menü in der Seitenleiste.",
-  "96e36e0333af5535": "Erledigte Threads",
-  "ce399c8daf2eb57c": "Aus „Erledigt“ entfernt.",
+  "7a6241b51f194812": "Als erledigt markierte Threads",
+  "3fcf439a111b5dc5": "Aus „Erledigt“ entfernt.",
   "5792186af998d39a": [
     "Archiviert ",
     {
@@ -6192,7 +6085,7 @@
   "b81f5fc9003057ee": "Thread: Vorherige Runde",
   "173fd40dfa216f55": "Thread: Nächste Runde",
   "30d79ff11cedf981": "Thread: Zwischen gelesen und ungelesen wechseln",
-  "f3d8f81de0f3f663": "Thread: Erledigen",
+  "eeab7f6eb538f0b6": "Thread: Als erledigt markieren",
   "81af34b9e2bb4ed7": "Thread: Anheften",
   "8298dd9ebe225f36": "Thread: Titel neu erzeugen",
   "e1fd2948276c18e3": "Thread: Rückgängig",
@@ -6255,62 +6148,8 @@
   "bb45f1f3e73b1a88": "Gemischt",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
-  "889c35cc22f62748": "MCP-Gateway",
-  "46d479d1b152442f": [["server"], " gespeichert"],
-  "d4a54e392cc7b9aa": [["server"], " hinzugefügt"],
-  "f59c4eab59b5c8dd": "MCP-Server hinzufügen",
-  "d3262164682ff1f5": [["server"], " bearbeiten"],
-  "ca95ac299bb7a18e": ["Add ", ["server"], " to Cadsense Weaver"],
-  "cb6f5f1a2e8ee3be": "How Cadsense Weaver reaches it",
-  "b9c4c7d3dfe7987e": "Client-Registrierung",
-  "e97d4e7821636f8b": "Gespeichert. Tippe, um ihn zu ersetzen.",
-  "29dd981bf838aad1": "Nur falls der Client eines hat",
-  "34e16e472e713f75": ["Cadsense Weaver doesn't keep these settings: ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Header-Name",
-  "1894118c5ac15892": "Variablenname",
   "3bcdb4aa83c99ebf": "Wert",
-  "427ae6ae4b00ea39": ["Wert des Headers ", ["name"]],
-  "9d81377ebcc1ad8c": ["Wert von ", ["name"]],
-  "305dbd9eab931373": "Header entfernen",
-  "a8f1086a51ee475d": "Variable entfernen",
-  "2226d7644ef2d889": "Every agent gets it from Cadsense Weaver. The agent's own config stays as it is.",
-  "36e2a0868d28e243": "Every agent gets it.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Argumente, eines pro Zeile",
-  "6447d18e36447191": "Header",
-  "9cdd790f59a62a8e": "Umgebungsvariablen",
-  "c9ecf66bcd100d79": "Header hinzufügen",
   "68a76cecbc1e0b6d": "Variable hinzufügen",
-  "2e116dcb2cc9efed": [
-    "Write ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    " to read a value from environment variables instead of saving it here."
-  ],
-  "8bc4b2121710b2ea": "Client-Registrierung",
-  "5f35cdb6701a255d": "Automatisch",
-  "503855211a14e0ae": "Manuell",
-  "c944bf7222363c74": "Use a client you registered with the server, for servers such as Google's that don't let Cadsense Weaver register one.",
-  "116c3a9f4e107384": "Cadsense Weaver registers a client itself when the server signs in with OAuth and allows it.",
-  "43c1f0f9ff920a00": "Client-ID",
-  "c684ff9c409fc8c0": "Client-Secret",
-  "2645be659a9140fb": "Aussteller, falls nicht der des Servers",
-  "7cdd2d273988c65d": "Token-Endpunkt, falls nicht unter der Adresse des Ausstellers",
-  "ef9d2fa913e924e7": "Dieser MCP-Server existiert nicht mehr.",
-  "27b44316eab62b46": "Server hinzufügen",
-  "6983a0a4e3ff0f2d": "Cadsense Weaver already has a server with this name.",
-  "d5ae1220fef464ca": "Verwende Kleinbuchstaben, Ziffern, - und _, beginnend mit einem Buchstaben.",
-  "b8f689eb90bde889": "Gib den Befehl ein, der den Server startet.",
-  "5997d8db800cf069": "Gib die URL des Servers ein.",
-  "eed34bc76fe74838": "Gib eine http://- oder https://-URL ein.",
-  "7c9b0b2119661b39": "Gib die Client-ID ein, die du registriert hast.",
-  "c2ac0eee8da337ef": "Gib ihm einen Namen ohne Leerzeichen.",
-  "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
-  "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
-  "5528dc2da8d80128": "Geheim",
   "db97727a2e498c18": [
     "We do not recommend managing multiple ",
     {
@@ -6861,19 +6700,20 @@
   ],
   "e3f32bcf2e8f7f4e": "Logische Bytes nach Vorgang",
   "2bbe05564ca88fca": "Native counters identify which process is reading or writing. These application-level counters identify known app operations so process spikes can be correlated with specific persistence and logging paths.",
+  "0023a9c2d00793d6": [
+    ["agent"],
+    " braucht eine Anmeldung. Entferne ihn hier und füge ihn in den eigenen Einstellungen von ",
+    ["agent"],
+    " hinzu."
+  ],
+  "11e61f654b2a27aa": ["Ist in ", ["agent"], " nicht gestartet."],
+  "064058d2c9a63be6": "Gespeicherte MCP-Server",
+  "27e946661a3fa9a4": "Eingeschaltet",
+  "f1c4783a0181bbc0": ["Enthält ein Geheimnis: ", ["names"]],
+  "686771154cd8d490": "Aus den eigenen Einstellungen eines Agenten, in Cadsense Weaver ausgeschaltet",
   "73bdcde8e15c5551": "Auswahl nicht verfügbar",
   "8b479a8cc85ec5d8": "Threads durchsuchen",
   "d8506254b2ca66a2": "Geheimnis",
-  "637537952d2b1f0a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Minute",
-        "other": "Minuten"
-      }
-    ]
-  ],
   "defe064067aaf23a": "Gespeichertes Geheimnis, gib einen neuen Wert ein, um es zu ersetzen",
   "baae238d32303934": "Nicht festgelegt",
   "7b421fa00833aeca": "Gib einen Namen ein.",
@@ -7006,10 +6846,8 @@
   "3ac964c639e5b2de": "Uhrzeitformat",
   "6a994710fa6038b8": "In-App-Benachrichtigungen",
   "c1ad7ceaf68ebad5": "Projektreihenfolge",
-  "2cbe9321e5d8acd4": "Inaktive Threads automatisch erledigen",
+  "1b097c415dcc1676": "Inaktive Threads als erledigt markieren",
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
-  "f969738f6417c716": "Bis zum Zurücksetzen der Limits zurückstellen",
-  "d5110e041bd41b25": "Optionen zum Zurückstellen",
   "ce4c1599719b5fd0": "Zeilenumbruch",
   "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
   "ba67250f7e0465a6": "Open subagents proactively",
@@ -7037,7 +6875,7 @@
   "80689a0dc7d82e6c": "Anweisungen für Thread-Titel",
   "3536e53c8aeccfaa": "Standardeinstellungen wiederherstellen?",
   "921adb918d97c345": ["Dadurch wird zurückgesetzt: ", ["settings"], "."],
-  "6fe6f36c8f891637": "Tage der Inaktivität bis zum automatischen Erledigen",
+  "eb48cc23b2b5fdb5": "Tage ohne Aktivität bis zur Markierung als erledigt",
   "6274c9c302ffafc6": "Seitenleiste",
   "2d56fec612cd7754": "Projektreihenfolge auf Standard zurücksetzen",
   "3ab816eed991790d": "Bestätigungen",
@@ -7112,13 +6950,10 @@
   "684552d8719c3a60": "Leer lassen, um „~/“ zu verwenden, wenn sich der Dialog „Projekt hinzufügen“ öffnet.",
   "45d2bd7dfbb9f73a": "Basisverzeichnis für neue Projekte auf Standard zurücksetzen",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
-  "487cb8e319034ca3": "Zurückstellen",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
-  "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
-  "c3f360650bc87130": "Automatisch erledigen",
-  "b15891e39aabdcdc": "Threads in der Seitenleiste ohne Aktivität für diese Dauer werden automatisch erledigt.",
-  "f04a742044ab187f": "Automatisch erledigen auf Standard zurücksetzen",
-  "35529621835469c0": "Jede neue Aktivität hebt den Erledigt-Status eines Threads automatisch auf.",
+  "b41a41bbdc9f5fd4": "Threads nach einer Zeit ohne Aktivität in „Erledigt“ verschieben.",
+  "8556b5acc765fa6a": "Frist für die Markierung als erledigt zurücksetzen",
+  "30391f4aa9b845ca": "Neue Aktivität öffnet den Thread automatisch wieder.",
   "2817cd8f9d90912d": "Textgenerierung",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Modell für Textgenerierung auf Standard zurücksetzen",
@@ -7218,22 +7053,12 @@
   "6d49999f19231b80": "Zurücksetzen",
   "5a0b65cefe9ba43f": "Anordnung · Elemente zum Verschieben ziehen",
   "7a867ef413c4517b": "Abstand",
-  "0f7bd4a3bc5eb8e5": "Der Status eines Threads, etwa „Arbeitet“ oder „Fertig“, erscheint anstelle der Zeit. Ist die Zeit ausgeblendet, bleibt der Status am Ende der oberen Zeile.",
+  "4dd0d2067a4b0d5f": "Der Status eines Threads, etwa „Arbeitet“ oder „Abgeschlossen“, erscheint anstelle der Zeit. Ist die Zeit ausgeblendet, bleibt der Status am Ende der oberen Zeile.",
   "53943fffe1a49f5a": "Lege ein Element hier ab, um es auszublenden.",
   "a6fdb122dbfc803d": "Abstand",
   "fa7abddc6635a0c7": "Vorschau",
   "25432b92f63341de": "Zufällig",
   "819b8358f449c6c2": "Zeilenhöhe",
-  "1da20f6040c60f86": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Stunde",
-        "other": "Stunden"
-      }
-    ]
-  ],
   "10a85bb6ce4c7947": [
     [
       "count",
@@ -7243,43 +7068,6 @@
         "other": "Tage"
       }
     ]
-  ],
-  "4982cc81f15d2b83": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Tag",
-        "other": "Tagen"
-      }
-    ]
-  ],
-  "14c0cbf099871015": "In",
-  "449d7c48b8113f6a": "Heute",
-  "e5ff1b8fe8ba62ee": "Auswahlmöglichkeiten in jedem Zurückstellen-Menü, die nächste zuerst. Wochentage meinen den nächsten nach heute.",
-  "afdaed9cb0f89a4b": "Optionen zum Zurückstellen auf Standard zurücksetzen",
-  "66a753ad66627601": "Für heute vorbei",
-  "39ec5f23729e7744": "Duplikat einer Option oben",
-  "63bd95277a1e654f": "Gleiche Zeit wie eine Option oben",
-  "82d83c6a4bb63a77": ["Zurückstellen-Option ", ["number"]],
-  "278d44d3935722d1": ["Zurückstellen-Option ", ["number"], " entfernen"],
-  "2ac620aaa9462e5e": "Menüs bieten nur „Benutzerdefiniert…“",
-  "ae45aa87831dc0de": ["Menü jetzt: ", ["options"]],
-  "ddeef0c04500cfb2": "Wann",
-  "826fef78c75deb51": "um",
-  "f2fa64d0e10aef83": "Uhrzeit",
-  "1da5390b7fc0b145": "Verringern",
-  "a9d12fc831bed0a8": "Menge",
-  "fb81ab8ccef840ae": "Erhöhen",
-  "dfaf91038762f8cb": "Einheit",
-  "61c679fe5bf0e3ee": "Option hinzufügen",
-  "deba65f5e2f62288": [
-    "Bis zu ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " Optionen"
   ],
   "70a1cf200c5e035f": "Nicht authentifiziert",
   "95e2dbc011342486": [["label"], " verringern"],
@@ -7433,82 +7221,25 @@
   "c8d5543577ecec87": "Anweisungen für Thread-Titel auf Standard zurücksetzen",
   "4a1a459e284d0d3e": "Titel auf wenige Wörter beschränken. Mit dem Hauptthema beginnen.",
   "66029954dc3532cb": "MCP-Server",
-  "bf9f9b222ea7ed46": "You do not have permission to change settings.",
-  "832f9ca6a9404cd0": "These servers apply to all projects. Select All projects to change them.",
-  "1ed037385c0ab77b": "Server dieses Projekts",
-  "fd173c391bab727c": "Sign-ins",
-  "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
+  "f6d44a8276ec5b0e": ["Beim letzten Mal nicht gestartet: ", ["names"]],
+  "69d4a32df90b6452": ["Brauchte beim letzten Mal eine Anmeldung: ", ["names"]],
+  "280f2049d464fa8f": [
+    "Sie stammen aus den eigenen Einstellungen von ",
+    ["agent"],
+    ", behebe oder entferne sie also dort. Die Werkzeuge von Cadsense Weaver funktionieren ohne sie."
+  ],
+  "d98c996595d703b7": "In einer früheren Version hinzugefügt. Agenten nutzen sie, bis du sie entfernst. Füge neue in den eigenen Einstellungen des Agenten hinzu.",
   "87fb3f6be3f8e816": ["Genehmigung für ", ["tool"], " widerrufen"],
-  "c02abe5c5d9dd26b": "Agents reach HTTP MCP servers through Cadsense Weaver, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
-  "f0636125267e255b": ["Abmelden fehlgeschlagen: ", ["server"]],
-  "7f29049c25857579": ["Abgemeldet von ", ["server"]],
   "50c4ca8304c74866": [["server"], " konnte nicht entfernt werden"],
-  "e63d54d19bfab6c5": [["server"], " entfernt"],
   "eed08b094a4a45b1": ["Remove ", ["server"], " from Cadsense Weaver"],
   "3945df5ce3096fc9": ["Abmelden von ", ["server"]],
-  "ca1bdac0c5379462": [["server"], " erneut prüfen"],
   "e173db335036a4d7": ["Turn ", ["server"], " back on for agents in Cadsense Weaver"],
   "68175de4e6df4d1d": [["server"], " entfernen?"],
-  "88159ef0732ea254": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " MCP-Server erfordert Aufmerksamkeit"],
-        "other": [["count"], " MCP-Server erfordern Aufmerksamkeit"]
-      }
-    ]
+  "a2d51084d800dbf6": [
+    "Agenten in diesem Projekt bekommen dann den Server für alle Projekte: ",
+    ["address"]
   ],
-  "7acaee18e3a7470e": ["Anmeldung für ", ["provider"], " erforderlich"],
-  "30a9a76e5bc07697": ["Start in ", ["provider"], " fehlgeschlagen"],
-  "ed16b7112186fcee": "In deinen Agenten gefunden",
-  "ac0e43322ffe0fa7": "Server anzeigen von",
-  "016a98136f181e3e": "Already in Cadsense Weaver.",
-  "df5c807e528ab795": "Uses SSE, which Cadsense Weaver doesn't support.",
-  "62f675cebd956a18": "Deaktiviert",
-  "ac63edd4c337ade8": "Turned off in settings. Cadsense Weaver still holds its sign-in.",
-  "0462bb0803bc46c8": "Lokal",
-  "df1024ed9076eefb": "Runs on this machine. Cadsense Weaver still holds its sign-in.",
-  "4fb23f60717d69d3": "Nur HTTP",
-  "a8d382924c32c59f": "Plain HTTP to another machine; Cadsense Weaver won't send it a sign-in. Cadsense Weaver still holds its sign-in.",
-  "eb18941d08cbd941": "Nicht erreichbar",
-  "56f2dbd498ad43c7": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
-  "6e26e63dc5feafca": "Nutzt Header",
-  "f32721eb9465ffc3": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
-  "2c61b7165fa9c4bb": "Nutzt die hier gesetzten Header. Jeder Agent in diesem Projekt erhält ihn.",
-  "599789f783e8fee1": "Keine Anmeldung",
-  "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
-  "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
-  "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
-  "28a15c6c51067f3f": "Plain HTTP to another machine; Cadsense Weaver won't send it a sign-in.",
-  "87f474254f5564fe": "In den Einstellungen deaktiviert.",
-  "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
-  "0b5843cf39b250c2": "MCP-Server konnten nicht geprüft werden",
-  "91024f68f8908901": "Keine MCP-Server",
-  "cdbde8a55afbeccc": "Füge hier einen hinzu oder übernimm unten einen Server, den deine Agenten nutzen.",
-  "b23637a6f3b224c3": "No MCP servers configured.",
-  "d2186474e9a34805": "Server",
-  "e0f1789c4964d62c": "Adresse oder Befehl",
-  "27e7ad8e58037a82": "Das MCP-Gateway ist aus, daher kannst du dich hier nicht anmelden.",
-  "19eb5d33bba23381": "Das MCP-Gateway ist aus, daher nutzen Agenten diese Anmeldungen nicht.",
-  "714569a9a89f0c1f": "The MCP gateway is off. Turn it on to use sign-ins here.",
-  "1513719fec2eab1c": "Angemeldet",
-  "09699211838572a5": "Anmeldung erforderlich",
-  "4cfc9c05b5b568d7": "Weitere Server",
-  "4d964b4268e79ca6": "Agents in Cadsense Weaver will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
-  "bb8f7fa07872d958": "Cadsense Weaver signs out unless another configuration uses this sign-in.",
-  "42406d0592ee5ab4": "Agents stop getting it from Cadsense Weaver.",
-  "ce3e67b64d87bb9c": "Wird abgemeldet …",
-  "7d15dc75ec276b91": "Konfigurationen deiner Agenten werden gelesen …",
-  "14f96c8b70800339": "Konfigurationen deiner Agenten konnten nicht gelesen werden",
-  "afa0931235ed3081": "Keine MCP-Server gefunden",
-  "949f08d9aff2ddd9": "None of Claude, Codex, Grok Build or Antigravity names one in its config.",
-  "3a47c1420ef44a91": "Alle Agenten",
-  "e9f4c03a60bb16e0": "Von",
-  "1c5d25b5c3efcf91": "SSE-Transport",
-  "239314091a303167": "Added",
-  "3b7f35692d960ae2": "Nicht unterstützt",
-  "773ccf965339a425": "Add",
+  "66be36ddb1335581": "Agenten bekommen ihn nicht mehr von Cadsense Weaver.",
   "885c3f0f158e54e3": "System-Monospace",
   "fcb3d30a4941a9ff": "Schrift der Oberfläche auf Standard zurücksetzen",
   "f34f9a08fba94182": "Everything outside code blocks.",
@@ -7590,7 +7321,6 @@
   "236a3358c0e50ed0": "Allgemein",
   "009cca2f3dd7fb4d": "Chat",
   "6cc80e231e32f6d3": "Tastenkürzel",
-  "6d094f19f872ffda": "Tools",
   "cb42df13dee0dc91": "Geheimnisse",
   "009d54a3c33f470b": "Storage",
   "b9048fe222bb7936": "Info",
@@ -7622,15 +7352,12 @@
   "e404c53a38537561": "long lines code blocks file previews",
   "4af24674bbec752d": "right side panel browser resize size every all threads",
   "097214df6550b5b2": "projekte sortieren seitenleiste manuell erstellt zuletzt",
-  "f1057208d1899124": "zurückstellen vorlagen zeiten später heute abend morgen nächste woche erinnern",
-  "79cc709a153be9b7": "nutzung kontingent rate limit zurücksetzen aufwecken wiederherstellen fortsetzen",
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "c55651d29a848ecd": "sidebar project folders threads multiline details",
   "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",
   "6a6e92b79568d715": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe fenstertitel tab-titel alt tab taskleiste thread status reihenfolge arbeitet genehmigung",
   "0b1746d76383f8d9": "compact compaction context window summarize pause codex claude opencode",
-  "77edc49aa64d5c12": "mcp server gateway sign in oauth token claude codex connector proxy",
   "7db64ecab3d3087b": "cad anmelden abmelden konto part studio verbindung",
   "d2f2aa0fd4e21fc9": "tab complete autovervollständigung vervollständigung nächsten prompt nächste nachricht vorhersagen claude codex ghost text",
   "c6fcc247fc1ddb08": "„Nächsten Prompt vorschlagen“ auf Standard zurücksetzen",
@@ -7669,8 +7396,6 @@
   "6e15bff7b6296497": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles",
   "ba742ef27be1950e": "Intervall der Zustandsprüfung",
   "17705d2a5c2f4986": "aktualisieren verfügbarkeit versionen anmeldestatus modelle hintergrund prüfungen sekunden aus",
-  "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
-  "4df2c6808c4dd13b": "import mcp servers claude codex grok antigravity config",
   "9218dce2812c9f0d": "erlauben deaktivieren aktivieren öffnen steuern vorschau tools sitzungen projekt überschreiben",
   "57f4ae0cbcf14d19": "Browser-Profile",
   "dde823a184dc8596": "Standard-Browserprofil",
@@ -7752,7 +7477,7 @@
   "ade891d044b9530c": "Bis morgen",
   "7737f15cc36390b8": ", braucht dich",
   "47b0ec14afc8d78e": ", fehlgeschlagen",
-  "d65c42826207b5ea": ", fertig",
+  "c4a0680c17b8bb3d": ", abgeschlossen",
   "ed6d7d499e49f776": ", arbeitet",
   "689aaab6a2ebc383": ["Neuer Thread (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Letzte Suchanfragen",
@@ -7771,7 +7496,6 @@
     ", während dieser Rechner überlastet ist. Ihn zu stoppen hilft den übrigen."
   ],
   "5b43574dce682f85": "Fehler aufgetreten",
-  "f923e3ed6cf7fd31": "Thread zurückstellen",
   "9440a93941cd8f94": "Wird eingerichtet",
   "9d97a7f9e1151ede": "Ziel",
   "a64bf8a49e0b84ca": "Arbeitet",
@@ -7780,8 +7504,10 @@
   "853f8ef3cf7eddc8": "Eingabe",
   "4e2cda7e59c8b279": "Limitiert",
   "f2c2d92538d121a6": "Fehlgeschlagen",
-  "615d2fdc0a93bb24": "Aufgeweckt",
-  "3289313a9cc92802": "Fertig",
+  "6161042f53498ea0": "Abgeschlossen",
+  "3289313a9cc92802": "Erledigt",
+  "0757781b553d5bb3": "Wird wieder geöffnet...",
+  "9f25feb90583ab95": "Wieder öffnen",
   "915c92ecde05b381": "Ausstehend",
   "5d951bbad16901a1": "Angeheftet",
   "c44f94c59e5d5430": [
@@ -7794,7 +7520,6 @@
       }
     ]
   ],
-  "2e39e8c8279662d7": "Thread jetzt aufwecken",
   "a8f30f631e2b010e": "Wartet auf die Synchronisierung mit seiner Umgebung",
   "374dac09151d4578": "Ausstehend",
   "f3e8ac2b1320c301": [
@@ -7804,33 +7529,19 @@
       "v": "v"
     }
   ],
-  "4b53176b7af3d87a": "Thread zurückstellen",
-  "8e800a9dfe7f9487": "Erledigen",
-  "dd46b84dfd8849bd": "Erledigt aufheben",
-  "5c3e33c17a1c7cf2": "Aufwecken",
+  "c237763b1075b047": "Als erledigt markieren",
+  "182049c015041be2": "Wieder öffnen",
   "f8fec76a8dea38d4": "Nicht gesendeter Entwurf",
   "b0b811c800c8af57": "Thread loslösen",
-  "4851fe12e61ec84b": "Aufgeweckt-Hinweis schließen",
   "4fca00950ff1db87": "Titel wird neu generiert",
-  "467c8192b9726ba6": "Erledigt aufheben",
-  "9e8470dfcf1004d6": "Thread erledigen",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Thread wieder öffnen",
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
         "=1": "Erledigt,",
-        "other": [["count"], " erledigt,"]
-      }
-    ]
-  ],
-  "dd9debf2966578d0": [
-    [
-      "count",
-      "plural",
-      {
-        "=1": "Zurückgestellt,",
-        "other": [["count"], " zurückgestellt,"]
+        "other": ["Erledigt (", ["count"], "),"]
       }
     ]
   ],
@@ -7970,15 +7681,14 @@
   "0a764ad416af5d9f": "Ordnerpfad kopiert",
   "8b7fe7c0b46f87af": "Ordnerpfad konnte nicht kopiert werden",
   "10f133661b6c6ca9": "Link kopieren: Rechtes Panel oder Thread",
-  "f80e32a081fb3147": "Erledigt aufheben",
-  "7e902de2e09b5afc": "Wecken",
   "232e5d23fb153493": "Archivieren",
   "f9849d33b5718e2e": "Loslösen",
   "3929694003d683ca": "Löschen…",
   "fcdec2506ba52c87": "Organisieren",
   "73d28359cd450c43": "Umbenennen…",
   "1d0c0c1419decff5": "Anheften",
-  "aefb74928bd5de6a": "Erledigen",
+  "fbcbdce878f85753": "Wieder öffnen",
+  "fdf35f8601d2ebe2": "Als erledigt markieren",
   "00965e5fc25107db": ["Unterbrechen (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Nach oben",
   "020d18c320e5dd3f": "Nach unten",
@@ -8101,6 +7811,7 @@
   "d810ec7c6078968a": [["name"], " löschen"],
   "11f73890c3937756": "Features und Variablen",
   "ed0e83be5c4c238b": "Anzeigen",
+  "5ada4dd68270c9ff": "Hinzugefügt",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Dieses Teil",
   "e1dba9a36840f16b": "Anderes Dokument",
@@ -8161,7 +7872,6 @@
     ["names"],
     ". Prüfe das vor dem Zusammenführen."
   ],
-  "83ab6c409a223b17": "Dieses Feature wurde in Onshape nicht neu aufgebaut.",
   "84acaf67487f85b1": "Bohrung hinzufügen",
   "5818dfe43f6f728b": "Fläche extrudieren",
   "6f49840f35868465": "Verrundung hinzufügen",
@@ -8197,6 +7907,8 @@
   "6062abc8cfbbfce1": "Bereich wird geprüft",
   "31b63608686316e5": "Dieser Bereich konnte nicht gelesen werden. Zeichne ihn noch einmal.",
   "238f1adf78fffe0b": "Hier ist nichts. Zeichne um einen Teil des Modells.",
+  "92f64116eb7db158": "Dieses Feature wurde in Onshape nicht neu aufgebaut.",
+  "e1e810be13f8cd1a": "Beim letzten Synchronisieren ist dieses Feature in Onshape fehlgeschlagen und war nicht in der Form.",
   "16b8ae2d3cbb107d": "Dieses Werkzeug braucht eine Form von Onshape. Du kannst es verwenden, sobald dieses Teil dort zusammengeführt wurde.",
   "a00fc679fdb5331f": "Dieses Werkzeug braucht eine Form von Onshape. Wähle in der Reihe der Formen „Haupt“, um es zu verwenden.",
   "2119d95acf97a4ee": "Wenn im Chatfeld eine Frage offen ist, beantworte sie zuerst. Versuche es sonst noch einmal.",
@@ -8307,10 +8019,16 @@
       }
     ]
   ],
-  "845bf824a0703849": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
-  "392e065b22df15f5": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
-  "6f8245f58e16d864": "Um sie zu senden, öffne eines deiner Teile dieses Roboters.",
-  "e255c55b01306c8d": "Dein offenes Teil ist nicht im Dokument des Roboters, daher können sie nicht damit gesendet werden.",
+  "e1652986a0219f38": [["name"], " schließen und senden?"],
+  "2cc2e88369555bdf": [
+    "Neue Teile kommen über ein Part Studio im Arbeitsbereich des Roboters nach Onshape. ",
+    ["name"],
+    " liegt woanders und wird deshalb geschlossen."
+  ],
+  "e5f25997aa2f70c4": "Was du oder ein Agent darin geändert und nicht zusammengeführt habt, geht verloren, samt Verlauf. Um es zu behalten, brich ab und sende es zuerst neben dem Teil.",
+  "ad606abaa225a0f1": "Seine Schritte zum Rückgängigmachen und Wiederholen gehen verloren.",
+  "1d1423f4354e1006": "Schließen und senden",
+  "2732556a7815630e": "Änderungen verwerfen und senden",
   "77f25281e8e28c98": "Der Roboter ist älter als das geöffnete Teil. Synchronisiere, um ihn zu aktualisieren.",
   "a4245f5eb5270bca": "Ein Schnitt durch das Teil",
   "13637234b136936e": "Der Entwurf wurde seitdem geändert. Schließe dies und wähle die Fläche auf der neuen Form noch einmal.",
@@ -8321,5 +8039,23 @@
   "21ce29ba6958c96a": "Diese Form hat noch keine Fläche, die dieses Werkzeug verwenden kann. Hier geht nur der Anfang oder das Ende der Extrusion, mit der ein Teil begann.",
   "0f50ca50581eb3ce": "Auf „Haupt“ fehlt dies in der Vorschau. Wähle „Jetzt“, um es dort hinzuzufügen, oder drücke die Eingabetaste, um es trotzdem hier hinzuzufügen.",
   "c97f58c893793b82": "Dieser Computer hat den neuesten Entwurf noch nicht gebaut, deshalb fehlt dies in der Vorschau. Warte einen Moment oder drücke die Eingabetaste, um es trotzdem hinzuzufügen.",
-  "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal."
+  "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal.",
+  "0638c3d9493eae9b": "Die Konfiguration bestimmt einen Teil dieses Features. Ändere das in Onshape.",
+  "618f41f8fe6b3c37": "Roboter ausblenden",
+  "67c233e8c51fc24b": "Roboter zeigen",
+  "f6670a564a193815": "Von Onshape",
+  "d90c48ca35069c18": "Verknüpfungen werden nicht geprüft",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil, nur auf diesem Computer"],
+        "other": [["count"], " neue Teile, nur auf diesem Computer"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "Die Passung wird nicht geprüft.",
+  "4cf98795323ee1a4": "Dieses Part Studio ist leer. Sag dem Agenten, was er bauen soll.",
+  "a7dfb4038a3b8049": ["Weaver kann „", ["name"], "“ auf diesem Computer noch nicht aufbauen."]
 }

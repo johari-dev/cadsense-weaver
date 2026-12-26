@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  McpServerName,
   NodeId,
   type OrchestrationV2AppThread,
   ProjectId,
@@ -14,6 +15,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as FileSystem from "effect/FileSystem";
+import { FetchHttpClient } from "effect/http";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
@@ -31,6 +35,10 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpSavedServers from "../mcp/McpSavedServers.ts";
 import * as ProjectSettingsOverrideSweep from "../provider/ProjectSettingsOverrideSweep.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -46,6 +54,13 @@ const layerEventPersistence = EventSink.layer.pipe(
     ),
   ),
 );
+const layerSavedMcpServers = McpSavedServers.layer.pipe(
+  Layer.provide(McpGateway.layer),
+  Layer.provide(McpClientOAuth.layer),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(Layer.merge(NodeCrypto.layer, FetchHttpClient.layer)),
+);
+
 const layerServices = Layer.mergeAll(
   LegacyV1ThreadImporter.layer.pipe(Layer.provideMerge(layerEventPersistence)),
   ProjectionReplay.layer.pipe(Layer.provide(layerEventPersistence)),
@@ -488,10 +503,31 @@ it.effect(
               enableAgentBrowserAccess: false,
             },
             [liveProjectId]: { enableAgentBrowserAccess: false },
-            [missingProjectId]: { enableAgentBrowserAccess: false },
+            [missingProjectId]: {
+              mcpServers: {
+                [McpServerName.make("wiki")]: {
+                  enabled: true,
+                  transport: { type: "http", url: "https://wiki.example/mcp", headers: [] },
+                },
+              },
+            },
           },
         });
-        yield* ProjectSettingsOverrideSweep.sweep;
+        // A sign-in that can't be read keeps its project's entry, and only that one.
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { secretsDir } = yield* ServerConfig.ServerConfig;
+        const unreadable = path.join(secretsDir, `mcp-client-oauth-${"0".repeat(32)}.bin`);
+        yield* fs.makeDirectory(unreadable, { recursive: true });
+        const sweep = ProjectSettingsOverrideSweep.sweep.pipe(Effect.provide(layerSavedMcpServers));
+        yield* sweep;
+        assert.sameMembers(
+          Object.keys((yield* serverSettings.getSettings).projectSettingsOverrides),
+          [liveProjectId, missingProjectId],
+        );
+
+        yield* fs.remove(unreadable, { recursive: true });
+        yield* sweep;
         assert.deepStrictEqual((yield* serverSettings.getSettings).projectSettingsOverrides, {
           [liveProjectId]: { enableAgentBrowserAccess: false },
         });

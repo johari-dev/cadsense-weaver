@@ -3,7 +3,7 @@ import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 
 /** The heading that opens and closes a shelf below the project folders. */
 export function SidebarSectionHeader(props: {
-  shelf: "snoozed" | "settled";
+  shelf: "settled";
   label: string;
   /** A muted trailing count. */
   count: number;

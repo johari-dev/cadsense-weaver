@@ -22,7 +22,6 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type OrchestrationV2ExecutionNode,
-  type OrchestrationV2LimitRecovery,
   type OrchestrationV2ThreadProjection,
   orchestrationV2RunWorkStartedAt,
   type RunId,
@@ -614,25 +613,6 @@ export function withoutUsageLimitNoticeRows<
       item.type === "assistant_message" &&
       PROVIDER_LIMIT_NOTICE.test(item.text.trim()));
   return rows.some(hidden) ? rows.filter((row) => !hidden(row)) : rows;
-}
-
-/** Whether a usage-limit recovery holds the thread's snooze, so its notice offers Wake now. */
-export function limitRecoveryOwnsSnooze(input: {
-  readonly runId: RunId | null | undefined;
-  readonly resetAt: string | null | undefined;
-  readonly recovery: OrchestrationV2LimitRecovery | null | undefined;
-  readonly snoozedUntil: string | null | undefined;
-}): boolean {
-  const { runId, resetAt, recovery, snoozedUntil } = input;
-  return (
-    recovery?.snooze === true &&
-    runId != null &&
-    recovery.runId === runId &&
-    resetAt != null &&
-    recovery.resetAt === resetAt &&
-    snoozedUntil != null &&
-    Date.parse(snoozedUntil) === Date.parse(resetAt)
-  );
 }
 
 export function threadRuntimeHasInterruptibleRun(

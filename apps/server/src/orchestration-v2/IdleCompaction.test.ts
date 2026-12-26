@@ -539,15 +539,9 @@ describe("IdleCompactionService", () => {
     }),
   );
 
-  // The service checks eligibility from a snapshot, then dispatches; a Snooze or Settle that
+  // The service checks eligibility from a snapshot, then dispatches; a Settle that
   // commits in between must not be undone by the stale /compact.
-  it.effect.each([
-    {
-      label: "snoozed",
-      command: { type: "thread.snooze", snoozedUntil: DateTime.formatIso(at(60 * MINUTE_MS)) },
-    },
-    { label: "settled", command: { type: "thread.settle" } },
-  ] as const)("drops an idle compaction that reaches a thread the user $label", (test) =>
+  it.effect("drops an idle compaction that reaches a thread the user settled", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
       const settings = { idleCompaction: "beforeCacheExpires" } as const;
@@ -574,7 +568,7 @@ describe("IdleCompactionService", () => {
           events: seedEventsFromRecords(records({ cacheExpiresInMs: 2 * MINUTE_MS }), "stale"),
         });
         yield* orchestrator.dispatch({
-          ...test.command,
+          type: "thread.settle",
           threadId,
           commandId: CommandId.make("user-action"),
         });
@@ -592,8 +586,7 @@ describe("IdleCompactionService", () => {
         });
         const after = yield* projections.getThreadProjection(threadId);
         expect(after.runs.map((run) => run.id)).toEqual([runId]);
-        if (test.label === "snoozed") expect(after.thread.snoozedUntil).not.toBeNull();
-        else expect(after.thread.settledOverride).toBe("settled");
+        expect(after.thread.settledOverride).toBe("settled");
       }).pipe(Effect.provide(runtimeLayer));
     }),
   );

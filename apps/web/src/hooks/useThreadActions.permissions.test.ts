@@ -93,18 +93,9 @@ vi.mock("../state/orchestration", () => ({
 }));
 vi.mock("../state/threads", () => ({
   threadEnvironment: Object.fromEntries(
-    [
-      "archive",
-      "unarchive",
-      "delete",
-      "settle",
-      "unsettle",
-      "pin",
-      "unpin",
-      "snooze",
-      "unsnooze",
-      "stopSession",
-    ].map((action) => [action, action]),
+    ["archive", "unarchive", "delete", "settle", "unsettle", "pin", "unpin", "stopSession"].map(
+      (action) => [action, action],
+    ),
   ),
 }));
 vi.mock("../state/server", async (importOriginal) => {
@@ -221,15 +212,6 @@ const operations = [
   {
     name: "unsettle",
     run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.unsettleThread(ref),
-  },
-  {
-    name: "snooze",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) =>
-      actions.snoozeThread(ref, "2099-01-01T00:00:00Z"),
-  },
-  {
-    name: "unsnooze",
-    run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.unsnoozeThread(ref),
   },
   { name: "pin", run: (actions: ThreadActions, ref: ScopedThreadRef) => actions.pinThread(ref) },
   {

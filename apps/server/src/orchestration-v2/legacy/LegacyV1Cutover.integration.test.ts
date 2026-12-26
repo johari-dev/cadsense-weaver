@@ -903,10 +903,8 @@ describe("orchestration v2 legacy v1 cutover", () => {
             assert.isNotNull(pinned.thread.pinnedAt);
             assert.equal(pinned.thread.pinOrderKey, "a0");
             const snoozed = yield* projections.getThreadProjection(ThreadId.make(SNOOZED_THREAD));
-            assert.equal(
-              snoozed.thread.snoozedUntil?.toString(),
-              DateTime.makeUnsafe("2026-02-01T00:00:00.000Z").toString(),
-            );
+            assert.isNull(snoozed.thread.settledOverride);
+            assert.notProperty(snoozed.thread, "snoozedUntil");
 
             assert.deepStrictEqual(
               snoozed.messages.map((message) => message.id),

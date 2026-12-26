@@ -3,11 +3,10 @@ import { BoxIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "../../env";
-import { openOnshapeSignIn, useOnshapeStatus } from "../../state/onshape";
+import { openOnshapeSignIn, signOutOfOnshape, useOnshapeStatus } from "../../state/onshape";
 import { SettingsRow } from "../settings/settingsLayout";
 import { useSearchableSetting } from "../settings/settingsSearch";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { ReadyMark, RowIcon } from "./WelcomeAgentSetup";
 
 /** What the welcome row and the settings row both show. Only the desktop app can sign in or out. */
@@ -101,16 +100,7 @@ export function OnshapeSettingsRow() {
   const [signingOut, setSigningOut] = useState(false);
   const signOut = async () => {
     setSigningOut(true);
-    try {
-      await window.desktopBridge?.signOutOfOnshape();
-    } catch {
-      // The desktop app is signed out by now, and only failed to delete what it saved.
-      toastManager.add({
-        type: "error",
-        title: gt`Your saved Onshape sign-in could not be deleted`,
-        description: gt`You may be signed in again when the app restarts. To try again, sign in and then sign out.`,
-      });
-    }
+    await signOutOfOnshape();
     setSigningOut(false);
   };
   return (

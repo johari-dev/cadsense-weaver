@@ -253,7 +253,6 @@ describe("getFallbackThreadIdAfterDelete", () => {
       deletedThreadId: ThreadId.make("thread-active"),
       deletedThreadIds: new Set([ThreadId.make("thread-active"), ThreadId.make("thread-newest")]),
       sortOrder: "created_at",
-      now: "2026-03-09T10:10:00.000Z",
     });
 
     expect(fallbackThreadId).toBe(ThreadId.make("thread-next"));
@@ -293,7 +292,6 @@ describe("getFallbackThreadIdAfterDelete", () => {
       ],
       deletedThreadId: ThreadId.make("thread-active"),
       sortOrder: "created_at",
-      now: "2026-03-09T10:10:00.000Z",
     });
 
     expect(fallbackThreadId).toBe(ThreadId.make("thread-visible"));
@@ -362,34 +360,16 @@ describe("resolveSidebarSweepKeys", () => {
 
 describe("navigation after parking a thread", () => {
   it.each([
-    ["settle", "settled", null, "thread", true],
-    ["settle", "settled", null, "other-thread", false],
-    ["snooze", null, "2099-01-01T00:00:00.000Z", "thread", true],
+    ["thread", true],
+    ["other-thread", false],
   ] as const)(
-    "%s with state %s / %s on %s navigates: %s",
-    (
-      action,
-      settledOverride,
-      snoozedUntil,
-      currentThreadKey,
-      expected,
-      hasPendingApprovals: boolean = false,
-    ) => {
+    "navigates after settling only on the same thread (%s)",
+    (currentThreadKey, expected) => {
       expect(
         shouldNavigateAfterThreadPark({
           threadKey: "thread",
           currentThreadKey,
-          action,
-          now: "2026-09-12T10:00:00.000Z",
-          thread: {
-            settledOverride,
-            snoozedUntil,
-            snoozedAt: null,
-            session: null,
-            latestTurn: null,
-            hasPendingApprovals,
-            hasPendingUserInput: false,
-          },
+          thread: { settledOverride: "settled" },
         }),
       ).toBe(expected);
     },
@@ -430,7 +410,6 @@ describe("unseen completion with background work", () => {
       shouldRecedeThreadListRow({
         status,
         isUnread,
-        isWoke: false,
         isActive: false,
         isSelected: false,
       }),

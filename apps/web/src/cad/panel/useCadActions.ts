@@ -1,23 +1,28 @@
 import {
   type AtomCommandResult,
+  isAtomCommandInterrupted,
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  type CadAssemblyStatus,
   type CadBatch,
   type CadBatchId,
   type CadPlacing,
   CadRequestError,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { useState } from "react";
+import { AsyncResult } from "effect/reactivity";
+import { useRef, useState } from "react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
 import { cadEnvironment } from "./cadEnvironment";
 
 export type CadAction =
   | "import"
+  | "cancel"
   | "open-part"
   | "start"
   | "send"
@@ -60,16 +65,20 @@ interface ActionState {
  * are branches: the server may settle a lost merge first, and then fail to delete the branch.
  */
 export function useCadActions(
-  { environmentId, threadId }: ScopedThreadRef,
+  threadRef: ScopedThreadRef,
   situation: string,
   /** Names the batch whose temporary branches are still there, for the user signed in now. */
   branches?: string,
 ) {
+  const { environmentId, threadId } = threadRef;
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
+  const readLink = useAtomCommand(cadEnvironment.readLink, quiet);
   const importPartStudio = useAtomCommand(cadEnvironment.importPartStudio, quiet);
   const openAssembly = useAtomCommand(cadEnvironment.openAssembly, quiet);
   const syncAssembly = useAtomCommand(cadEnvironment.syncAssembly, quiet);
+  const cancelAssembly = useAtomCommand(cadEnvironment.cancelAssembly, quiet);
+  const opening = useRef<AbortController>(null);
   const startPart = useAtomCommand(cadEnvironment.startPart, quiet);
   const setTarget = useAtomCommand(cadEnvironment.setTarget, quiet);
   const sync = useAtomCommand(cadEnvironment.sync, quiet);
@@ -97,7 +106,10 @@ export function useCadActions(
     const result = await call;
     // A lost connection says nothing about the result. The status streams do, once it is back.
     const failed =
-      result._tag === "Failure" && !isAtomCommandOutcomeUnknown(result) && !isQuestion(result)
+      result._tag === "Failure" &&
+      !isAtomCommandOutcomeUnknown(result) &&
+      !isAtomCommandInterrupted(result) &&
+      !isQuestion(result)
         ? { action, error: squashAtomCommandFailure(result), situation, branches }
         : null;
     setState({ pending: null, failed });
@@ -113,17 +125,33 @@ export function useCadActions(
   if (failed !== null && !stillApplies) setState({ ...state, failed: null });
 
   return {
+    /** Of whose chat they are. */
+    threadRef,
     pending: state.pending,
     failed: stillApplies ? failed : null,
     /** Opens whatever the link leads to: an assembly, or else a Part Studio. */
     open: (url: string) => {
-      const input = { environmentId, input: { threadId, url } };
+      const { signal } = (opening.current = new AbortController());
       const openEither = async () => {
-        const opened = await openAssembly(input);
-        return isRefusedFor(opened, "not-an-assembly") ? importPartStudio(input) : opened;
+        const link = await readLink({ environmentId, input: { url } }, { signal });
+        if (link._tag === "Failure") return link;
+        if (link.value._tag !== "tab") {
+          const reason = link.value._tag === "version" ? "saved-version" : "no-tab";
+          return AsyncResult.failure(Cause.fail(new CadRequestError({ reason })));
+        }
+        const input = { environmentId, input: { threadId, url: link.value.url } };
+        const opened = await openAssembly(input, { signal });
+        return isRefusedFor(opened, "not-an-assembly")
+          ? importPartStudio(input, { signal })
+          : opened;
       };
       return run("import", openEither());
     },
+    /** Ends an `open` that has not answered yet. */
+    stopOpening: () => opening.current?.abort(),
+    /** Closes a robot that has nothing to show yet. */
+    cancelAssembly: ({ revision }: CadAssemblyStatus) =>
+      run("cancel", cancelAssembly({ environmentId, input: { threadId, revision } })),
     /**
      * Opens a part of the robot instead of the one that is open. The answer can be `wouldDropWork`, which
      * is a failure like any other unless the caller `canAsk` about it.
@@ -164,6 +192,22 @@ export function useCadActions(
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (revision: number, placing?: SeenPlacing) =>
       run("apply", apply(inputOf(revision, placing))),
+    /**
+     * Sends the new parts on the robot without an open part of its document. `closes` is the draft of an open
+     * part of another one, which the user agreed to close.
+     */
+    applyPlaces: ({ on, revision }: SeenPlacing, closes?: number) =>
+      run(
+        "apply",
+        apply({
+          environmentId,
+          input: {
+            threadId,
+            placing: { on, revision },
+            ...(closes === undefined ? {} : { closes }),
+          },
+        }),
+      ),
     /** Merges the checked branch of the batch as the user confirmed it, and no other. */
     merge: ({ batchId, checkedBranch }: CadBatch) =>
       checkedBranch === null

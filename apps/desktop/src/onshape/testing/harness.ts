@@ -1248,8 +1248,24 @@ const play = async () => {
           site.json(response, 200, {});
         });
         const after = await write("after");
+        site.replies.set(SESSION_INFO, (_request, response) =>
+          site.json(response, 200, { new: "shape" }),
+        );
+        const unreadable = await write("unreadable");
+        site.replies.set(SESSION_INFO, (_request, response) =>
+          site.json(response, 403, { message: "No access" }),
+        );
+        const refused = await write("refused");
         site.replies.delete(SESSION_INFO);
-        return { before, after, landed };
+        site.replies.set(path, (_request, response) => {
+          site.replies.set(SESSION_INFO, (_asked, info) =>
+            site.json(info, 200, { text: "x".repeat(2_000_000) }),
+          );
+          site.json(response, 200, {});
+        });
+        const tooLargeAfter = await write("too large after");
+        site.replies.delete(SESSION_INFO);
+        return { before, after, unreadable, refused, tooLargeAfter, landed };
       })();
       opening.window.close();
       await opening.result;

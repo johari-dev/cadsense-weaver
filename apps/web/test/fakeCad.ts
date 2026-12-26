@@ -29,7 +29,9 @@ import {
   type CadLocalRebuild,
   type CadLocalResult,
   CadNotAvailableError,
+  type CadLink,
   type CadOpenAssemblyInput,
+  type CadReadLinkInput,
   type CadOperation,
   CadPlacedId,
   type CadPlacing,
@@ -51,6 +53,7 @@ import {
   OnshapeVersionId,
   OnshapeWorkspaceId,
   type CadRequestState,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -193,7 +196,8 @@ export const rebuiltHere = (
         : {
             featureId: OnshapeFeatureId.make(stopsAt),
             reason: "not-supported",
-            message: "This computer cannot build a tapped hole yet.",
+            message: "An input of type ParameterReferencePartStudio is not supported locally yet.",
+            unbuildable: features.find(({ featureId }) => featureId === stopsAt)?.name ?? stopsAt,
           },
     leftOut: features.flatMap(({ featureId, name }, index) =>
       isMissing(index) && changed.has(featureId)
@@ -238,6 +242,10 @@ export const milestoneOf = (
 });
 
 export interface CadWorld {
+  /** The only thread that has the part and the robot. Null when every one has them. */
+  readonly onlyIn: ThreadId | null;
+  /** Nobody hears of parts and robots, as on a slow connection. */
+  readonly isSilent: boolean;
   readonly session: OnshapeSession;
   readonly draft: CadDraft | null;
   /** When an agent last changed the draft. */
@@ -297,6 +305,7 @@ type OnshapeWork =
   | { readonly method: "loadBoughtPart"; readonly input: LoadBought }
   | { readonly method: "openAssembly"; readonly input: CadOpenAssemblyInput }
   | { readonly method: "syncAssembly"; readonly input: CadThreadInput }
+  | { readonly method: "cancelAssembly"; readonly input: CadThreadInput & { revision: number } }
   | { readonly method: "import"; readonly input: CadImportInput }
   | { readonly method: "startPart"; readonly input: CadStartPartInput }
   | { readonly method: "setTarget"; readonly input: CadSetTargetInput }
@@ -305,6 +314,8 @@ type OnshapeWork =
   | { readonly method: "merge"; readonly input: CadMergeInput }
   | { readonly method: "checkMerge"; readonly input: CadBatchInput }
   | { readonly method: "discard"; readonly input: CadDiscardInput };
+
+const isIn = (threadId: ThreadId, { onlyIn }: CadWorld) => onlyIn === null || onlyIn === threadId;
 
 const statusOf = ({
   draft,
@@ -334,6 +345,8 @@ const statusOf = ({
 });
 
 const EMPTY: CadWorld = {
+  onlyIn: null,
+  isSilent: false,
   session: { _tag: "signed-in", accountId: OnshapeUserId.make(id("4")), name: "Test user" },
   draft: null,
   draftEditedAt: null,
@@ -365,10 +378,15 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let refusesForget = false;
   let placingEdits = 0;
   let placingAnswers = Promise.resolve();
+  let draftAnswers = Promise.resolve();
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
-    SubscriptionRef.changes(world).pipe(Stream.map(select), Stream.changes);
+    SubscriptionRef.changes(world).pipe(
+      Stream.filter(({ isSilent }) => !isSilent),
+      Stream.map(select),
+      Stream.changes,
+    );
   const work = <A>(call: OnshapeWork, answer: Effect.Effect<A>) =>
     Effect.suspend((): Effect.Effect<A, CadError | CadLocalError> => {
       calls.push(call);
@@ -441,9 +459,11 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   const milestonesLeft: string[] = [];
   const answers = [
     answerRpc(CAD_WS_METHODS.subscribeSession, () => pick(({ session }) => session)),
-    answerRpc(CAD_WS_METHODS.subscribeLocalCopy, () => pick(statusOf)),
-    answerRpc(CAD_WS_METHODS.subscribeAssembly, () =>
-      pick(({ assembly }) => assembly?.status ?? null),
+    answerRpc(CAD_WS_METHODS.subscribeLocalCopy, ({ threadId }: CadThreadInput) =>
+      pick((state) => (isIn(threadId, state) ? statusOf(state) : { copy: null, syncing: false })),
+    ),
+    answerRpc(CAD_WS_METHODS.subscribeAssembly, ({ threadId }: CadThreadInput) =>
+      pick((state) => (isIn(threadId, state) ? (state.assembly?.status ?? null) : null)),
     ),
     answerRpc(CAD_WS_METHODS.readAssembly, () =>
       // Late, as long as the list a test gives is older than the status.
@@ -460,6 +480,22 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
         }),
       ),
     ),
+    answerRpc(CAD_WS_METHODS.readLink, ({ url }: CadReadLinkInput) =>
+      Effect.suspend((): Effect.Effect<CadLink, CadRequestError> => {
+        if (url.includes("/private"))
+          return Effect.fail(new CadRequestError({ reason: "no-access" }));
+        const about = { name: "Practice robot", isViewOnly: false };
+        if (url.includes("/v/"))
+          return Effect.succeed({
+            _tag: "version",
+            mainUrl: url.replace("/v/", "/w/"),
+            name: about.name,
+          });
+        return url.endsWith("/whole")
+          ? Effect.succeed({ _tag: "document", ...about, tabs: [] })
+          : Effect.succeed({ _tag: "tab", ...about, url, hasConfiguration: false });
+      }),
+    ),
     answerRpc(CAD_WS_METHODS.openAssembly, (input: CadOpenAssemblyInput) =>
       input.url.includes("/robot")
         ? work({ method: "openAssembly", input }, Effect.void)
@@ -467,6 +503,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(CAD_WS_METHODS.syncAssembly, (input: CadThreadInput) =>
       work({ method: "syncAssembly", input }, Effect.void),
+    ),
+    answerRpc(CAD_WS_METHODS.cancelAssembly, (input: CadThreadInput & { revision: number }) =>
+      work({ method: "cancelAssembly", input }, Effect.void),
     ),
     answerRpc(CAD_WS_METHODS.subscribePlacing, () =>
       pick((state) => state).pipe(
@@ -490,13 +529,16 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
                   ? now.map((one) =>
                       one.placedId === edit.placedId ? { ...one, place: edit.place } : one,
                     )
-                  : now.concat({
-                      placedId: CadPlacedId.make(`placed-${now.length + 1}`),
-                      part: edit.part,
-                      name: edit.name,
-                      place: edit.place,
-                      placedBy: "user",
-                    }),
+                  : // Nothing in the panel holds a part yet.
+                    edit._tag === "hold"
+                    ? now
+                    : now.concat({
+                        placedId: CadPlacedId.make(`placed-${now.length + 1}`),
+                        part: edit.part,
+                        name: edit.name,
+                        place: edit.place,
+                        placedBy: "user",
+                      }),
             parts,
           ),
         ),
@@ -570,7 +612,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       ),
     ),
     answerRpc(CAD_WS_METHODS.readDraft, () =>
-      Effect.sync(() => SubscriptionRef.getUnsafe(world).draft),
+      Effect.promise(() => draftAnswers).pipe(
+        Effect.map(() => SubscriptionRef.getUnsafe(world).draft),
+      ),
     ),
     answerRpc(CAD_WS_METHODS.readHistory, () => Effect.sync(() => versions.toReversed())),
     answerRpc(CAD_WS_METHODS.readDraftVersion, ({ revision }: CadReadDraftVersionInput) =>
@@ -767,6 +811,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Somebody else changes the placed parts just before the next edit of them. */
     placingEdits: () => placingEdits,
     /** Edits of the placed parts get their answers only once `until` is over. */
+    /** The draft is on its way for so long, while the rest is there. */
+    holdDrafts: (until: Promise<void>) => {
+      draftAnswers = until;
+    },
     answerPlacing: (until: Promise<void>) => {
       placingAnswers = until;
     },

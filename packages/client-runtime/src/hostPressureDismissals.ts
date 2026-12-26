@@ -126,7 +126,7 @@ export function canHideHostPressureUntilClear(targets: ReadonlyArray<HostPressur
   return targets.every((target) => target.pressure.severeSince !== undefined);
 }
 
-/** 9:00 the next local day, the default "Tomorrow" snooze. */
+/** 9:00 the next local day. */
 function tomorrowMorning(now: number): number {
   // oxlint-disable-next-line effecttsgo/global-date -- the device's local calendar, outside any Effect.
   const date = new Date(now);

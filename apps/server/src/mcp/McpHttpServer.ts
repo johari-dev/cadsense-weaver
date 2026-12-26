@@ -19,7 +19,7 @@ import { OrchestratorMcpFailure, PreviewAutomationError } from "@t3tools/contrac
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as CadBatches from "../cad/batch/CadBatches.ts";
-import { CAD_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
+import { CAD_ENABLED, CAD_HOLDS_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
 import * as CadPartAndRobot from "../cad/assembly/CadPartAndRobot.ts";
 import * as CadLocalRebuilds from "../cad/local/CadLocalRebuilds.ts";
 import * as CadDrives from "../cad/mechanism/CadDrives.ts";
@@ -32,7 +32,6 @@ import * as CadPlacedParts from "../cad/assembly/CadPlacedParts.ts";
 import * as CadPictures from "../cad/pictures/CadPictures.ts";
 import * as ServerConfig from "../config.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -51,9 +50,8 @@ import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
 import * as CadPlace from "./toolkits/cad/place.ts";
 import * as CadDrive from "./toolkits/cad/drive.ts";
+import * as CadMates from "./toolkits/cad/mates.ts";
 import * as CadRobot from "./toolkits/cad/robot.ts";
-import { McpServersToolkit } from "./toolkits/mcpServers/tools.ts";
-import * as McpServersHandlers from "./toolkits/mcpServers/handlers.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import * as ThreadHandlers from "./toolkits/thread/handlers.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -1050,11 +1048,6 @@ const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHan
   Layer.provide(OrchestratorMcpService.layer),
 );
 
-const layerMcpServersToolkit = servedToolkitRegistration(
-  McpServersToolkit,
-  McpServersHandlers.layer,
-).pipe(Layer.provide(ThreadCommandExecutor.layer));
-
 export const layerCadToolkit = servedToolkitRegistration(CadToolkit, CadHandlers.layer);
 
 export const layerCadViewToolkit = imageToolRegistration(registerCadView(), CadView.layer);
@@ -1071,10 +1064,14 @@ export const layerCadDriveToolkit = servedToolkitRegistration(
   CadDrive.layer,
 );
 
-export const layerCadPlaceToolkit = servedToolkitRegistration(
-  CadPlace.CadPlaceToolkit,
-  CadPlace.layer,
+export const layerCadMatesToolkit = servedToolkitRegistration(
+  CadMates.CadMatesToolkit,
+  CadMates.layer,
 );
+
+export const cadPlaceToolkitWith = (options: Parameters<typeof CadPlace.layerWith>[0]) =>
+  servedToolkitRegistration(CadPlace.cadPlaceToolkit(options), CadPlace.layerWith(options));
+const layerCadPlaceToolkit = cadPlaceToolkitWith({ canHold: CAD_HOLDS_ENABLED });
 
 export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
   McpServer.layerHttp({
@@ -1090,12 +1087,12 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerThreadToolkit,
-  layerMcpServersToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
   CAD_ENABLED
     ? Layer.mergeAll(
         layerCadToolkit,
+        layerCadMatesToolkit,
         layerCadDriveToolkit.pipe(Layer.provide(CadDrives.layer)),
         // One of them draws at a time, so both must share the service.
         Layer.merge(layerCadViewToolkit, layerCadRobotToolkit).pipe(

@@ -368,6 +368,27 @@ it("never shows another thread's model while switching", async () => {
   expect(app.downloads).toEqual(["red", "blue"]);
 });
 
+it("fades a model in once, and never over a picture that is there already", async () => {
+  await using app = await setUp();
+  const fades = () => app.fake.viewer.canvas.getAnimations().length;
+  app.models.set("a", "red").set("a:batch", "blue");
+  app.open("a");
+  await app.until("live");
+  expect(fades()).toBe(1);
+  await vi.waitFor(() => expect(fades()).toBe(0));
+  app.show(batch);
+  expect(await app.until("live")).toEqual(["red", "blue"]);
+  expect(fades()).toBe(0);
+  // Neither when a still was there first.
+  app.show(synced);
+  await app.until("live");
+  await app.saved();
+  app.open("a");
+  await app.until("live");
+  expect(app.states).toContain("still");
+  expect(fades()).toBe(0);
+});
+
 it("shows a prepared still at once and then the live model at the same view", async () => {
   await using app = await setUp({ limit: MODEL_BYTES });
   app.models.set("a", "red").set("b", "blue");

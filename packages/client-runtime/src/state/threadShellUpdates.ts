@@ -3,7 +3,6 @@ import * as DateTime from "effect/DateTime";
 import type {
   PinThreadInput,
   SetThreadAutoSettleInput,
-  SnoozeThreadInput,
   UnsettleThreadInput,
   UpdateThreadMetadataInput,
 } from "../operations/commands.ts";
@@ -27,8 +26,6 @@ export const settle: ThreadShellUpdate = (thread, now, accepted) =>
         activeOrderAt: null,
         pinnedAt: null,
         pinOrderKey: null,
-        snoozedAt: null,
-        snoozedUntil: null,
       };
 
 export const unsettle =
@@ -47,27 +44,6 @@ export const unsettle =
             : DateTime.makeUnsafe(input.restoreUnsettledAt),
   });
 
-export const snooze =
-  (input: Pick<SnoozeThreadInput, "snoozedUntil">): ThreadShellUpdate =>
-  (thread, now, accepted) =>
-    (!accepted &&
-      ((thread.pendingRuntimeRequest !== null &&
-        thread.pendingRuntimeRequest.kind !== "user_input") ||
-        ["preparing", "queued", "starting"].includes(thread.status))) ||
-    !(Date.parse(input.snoozedUntil) > DateTime.toEpochMillis(now))
-      ? thread
-      : {
-          ...thread,
-          snoozedUntil: DateTime.makeUnsafe(input.snoozedUntil),
-          snoozedAt: now,
-        };
-
-export const unsnooze: ThreadShellUpdate = (thread) => ({
-  ...thread,
-  snoozedUntil: null,
-  snoozedAt: null,
-});
-
 export const setAutoSettle =
   (input: Pick<SetThreadAutoSettleInput, "enabled">): ThreadShellUpdate =>
   (thread, now) => ({
@@ -84,8 +60,6 @@ export const pin =
     ...(thread.settledOverride === "settled"
       ? { settledOverride: "active" as const, settledAt: null, unsettledAt: now }
       : {}),
-    snoozedUntil: null,
-    snoozedAt: null,
   });
 
 export const unpin: ThreadShellUpdate = (thread) => ({

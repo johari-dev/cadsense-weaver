@@ -4,7 +4,13 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  CommandId,
+  OrchestrationV2ThreadLaunchError,
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import appCss from "~/index.css?inline";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -32,7 +39,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -106,9 +113,18 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
-it("a new draft does not load its reserved thread before the server lists it", async () => {
+it("waits for the server to list a draft, then subscribes within 100 ms even after a minute of typing", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
+  using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
+  const subscriptions: ThreadId[] = [];
+  using _detail = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+    (input: { threadId: ThreadId }) => {
+      subscriptions.push(input.threadId);
+      return Stream.never;
+    },
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -118,6 +134,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
   useComposerDraftStore
     .getState()
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, { threadId });
+  useComposerDraftStore.getState().setPrompt(draftId, "Check this design");
 
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
@@ -128,13 +145,122 @@ it("a new draft does not load its reserved thread before the server lists it", a
   await expect.element(page.getByTestId("composer-editor")).toBeVisible();
   // The shell snapshot has arrived once the sidebar lists the project, so the connection is up.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  const send = page.getByRole("button", { name: "Submit message" });
+  await expect.element(send).toBeEnabled();
+  const button = send.element();
+  if (!(button instanceof HTMLButtonElement)) throw new Error("Missing send button");
+  using _timers = fakeTimers();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  await act(() => button.click());
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(launch.calls).toHaveLength(1);
 
+  // A subscription to a missing thread can enter retry backoff that outlasts the launch.
+  expect(subscriptions).toEqual([]);
   const threadRequests = fetchSpy.mock.calls
     .map(([input]) => String(input instanceof Request ? input.url : input))
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
-  // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+
+  using _running = installFakeEnvironment([
+    { ...threadWithHistory(threadId, 1), agent: "running" },
+  ]);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(subscriptions).toEqual([threadId]);
 });
+
+it.each([
+  { openThreadsAtLastUserMessage: false, outcome: "rejected" },
+  { openThreadsAtLastUserMessage: true, outcome: "running" },
+] as const)(
+  "paints the message and work status on the first frame before launch is $outcome",
+  async ({ openThreadsAtLastUserMessage, outcome }) => {
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    await page.viewport(1280, 800);
+    using _environment = installFakeEnvironment([], { acceptCommands: true });
+    using launch = holdRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      Effect.fail(
+        new OrchestrationV2ThreadLaunchError({
+          commandId: CommandId.make("first-send"),
+          projectId: PROJECT_ID,
+          message: "Could not start this thread",
+        }),
+      ),
+    );
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      openThreadsAtLastUserMessage,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make("first-paint");
+    const drafts = useComposerDraftStore.getState();
+    drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("first-paint"),
+    });
+    drafts.setPrompt(draftId, "Check this design");
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    await router.load();
+    await using _app = await render(
+      <>
+        <style>{appCss}</style>
+        <AppRoot router={router} />
+      </>,
+      { router: false },
+    );
+    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+    const send = page.getByRole("button", { name: "Submit message" });
+    await expect.element(send).toBeEnabled();
+
+    // A mounted row can still be transparent while the list measures its contents.
+    const visible = (selector: string) => {
+      const row = document.querySelector(selector);
+      if (!row?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      const rect = row.getBoundingClientRect();
+      return rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
+    };
+    const button = send.element();
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Missing send button");
+    // Assert by frame so a busy test runner cannot turn a delayed frame into a failure.
+    const start = performance.mark("first-send");
+    button.click();
+    // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- The first frame itself is under test. Retrying would miss the blank frame.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const elapsed = performance.measure("first-frame", start.name).duration;
+    const painted = {
+      message: visible("[data-user-message-body]"),
+      working: visible('[data-timeline-row-kind="working"]'),
+    };
+
+    expect(painted, `First frame after ${Math.round(elapsed)} ms`).toEqual({
+      message: true,
+      working: true,
+    });
+    if (outcome === "running") {
+      // A shell update can acknowledge the send before either launch or thread detail arrives.
+      using _detail = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.never);
+      using _running = installFakeEnvironment([
+        { ...threadWithHistory("first-paint", 1), agent: "running" },
+      ]);
+      await expect
+        .element(page.getByText("Thread first-paint", { exact: true }).first())
+        .toBeVisible();
+      await expect.element(page.getByText("Starting Codex").first()).not.toBeInTheDocument();
+      expect(visible("[data-user-message-body]")).toBe(true);
+      expect(visible('[data-timeline-row-kind="working"]')).toBe(true);
+      return;
+    }
+    launch.release();
+    await expect.element(page.getByText("Could not start this thread")).toBeVisible();
+    await expect
+      .element(page.getByTestId("composer-editor"))
+      .toHaveTextContent("Check this design");
+    await expect.element(send).toBeEnabled();
+  },
+);
 
 it.each(["new", "existing"] as const)(
   "Enter while an image compresses shows a cancellable banner, cancels on edit or Esc, and still sends after leaving a %s thread",
