@@ -24,6 +24,7 @@ import {
 
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
+import { CAD_NEW_PART_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { type BoughtParts, boughtId } from "./boughtParts";
 import { AddBoughtPart } from "./CadBoughtPart";
@@ -61,25 +62,25 @@ function useRows(assembly: CadAssembly, newPieces: ReadonlyArray<CadAssemblyPiec
   return { rows, newRows, setOpened, search, setSearch };
 }
 
-export interface ClickedPart {
-  readonly id: string;
-}
+/** A click on the model, or on the new parts count in the header. */
+export type ClickedPart = { readonly id: string } | { readonly newParts: true };
 
 /** What the assembly is made of, in Onshape's own groups. Beside the model, like the list of features. */
 export function CadPartsList(props: {
+  readonly className: string;
   readonly assembly: CadAssembly;
   /** Null for a moment after a sync, while the list is still the one before it. */
   readonly status: CadAssemblyStatus | null;
-  readonly count: number;
+  readonly count: number | null;
   /** The parts that were put on it here, above the others. */
   readonly newPieces: ReadonlyArray<CadAssemblyPiece>;
   /** Those of them that cannot be shown now. */
   readonly unbuilt: ReadonlySet<string>;
-  /** Of the new parts: as in `NewPartsTag`. */
+  /** A merge may already have put the new parts in Onshape. */
   readonly mayBeSent: boolean;
   /** The parts that are lit up. */
   readonly selected: ReadonlyArray<string>;
-  /** The last click, when it was on a part of the model. A new one for every click. */
+  /** A new object for each request to reveal a row. */
   readonly clicked: ClickedPart | null;
   readonly onSelect: (partIds: ReadonlyArray<string>) => void;
   readonly onClose: () => void;
@@ -94,21 +95,30 @@ export function CadPartsList(props: {
 }) {
   const { assembly, status, count, clicked, newPieces, unbuilt, bought } = props;
   const gt = useGT();
-  const all = count + newPieces.length;
   const { rows, newRows, setOpened, search, setSearch } = useRows(assembly, newPieces);
   const list = useRef<HTMLUListElement>(null);
   // A click on the model has to find its row, also in a closed group or one that a search hides.
   // After a sync the model can have a part before the list does. It is lit up only then, so this waits.
   const [shown, setShown] = useState<ClickedPart | null>(null);
-  if (clicked !== null && clicked !== shown && props.selected.includes(clicked.id)) {
-    const { id } = clicked;
-    setShown(clicked);
-    if (![...newRows, ...rows].some((row) => row.isOpen === null && row.partIds.includes(id))) {
-      setOpened((opened) => new Set([...opened, ...groupsAround(id)]));
+  if (clicked !== null && clicked !== shown) {
+    if ("newParts" in clicked) {
+      setShown(clicked);
       setSearch("");
+    } else if (props.selected.includes(clicked.id)) {
+      const { id } = clicked;
+      setShown(clicked);
+      if (![...newRows, ...rows].some((row) => row.isOpen === null && row.partIds.includes(id))) {
+        setOpened((opened) => new Set([...opened, ...groupsAround(id)]));
+        setSearch("");
+      }
     }
   }
   const showRow = useEffectEvent(() => {
+    if (shown !== null && "newParts" in shown) {
+      list.current?.querySelector<HTMLButtonElement>("[data-new-parts] button")?.focus();
+      list.current?.scrollTo({ top: 0 });
+      return;
+    }
     const row = list.current?.querySelector('[aria-pressed="true"]');
     row?.scrollIntoView({ block: "nearest" });
   });
@@ -132,8 +142,10 @@ export function CadPartsList(props: {
     <section
       aria-label={gt`Parts`}
       data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
-      // A narrow panel has no room for it beside a send's card, which is as wide as the panel there.
-      className="@max-2xl:group-has-[[data-robot-send]_section]/robot:hidden pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-64 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-9.5rem)]"
+      className={cn(
+        "pointer-events-auto flex min-h-0 max-h-[calc(100%-5.75rem)] w-64 max-w-full flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl @max-2xl:z-10 @max-2xl:max-h-[calc(100%-8.25rem)]",
+        props.className,
+      )}
     >
       <div className="flex items-center gap-1 border-b py-1.5 pr-2 pl-2.5">
         <h2 className="flex-1 font-medium">
@@ -147,13 +159,18 @@ export function CadPartsList(props: {
           type="search"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder={gt`${plural(
-            { count: all },
-            {
-              one: part`Search ${{ count: all }} part`,
-              other: part`Search ${{ count: all }} parts`,
-            },
-          )}`}
+          placeholder={gt`Search`}
+          aria-label={
+            count === null
+              ? gt`Search`
+              : gt`${plural(
+                  { count },
+                  {
+                    one: part`Search ${{ count }} part`,
+                    other: part`Search ${{ count }} parts`,
+                  },
+                )}`
+          }
           className="h-7 min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
         />
       </label>
@@ -162,12 +179,12 @@ export function CadPartsList(props: {
       )}
       <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
         {newRows.length === 0 ? null : (
-          <li className="mb-1 border-b pb-1">
+          <li data-new-parts className="mb-1 border-b pb-1">
             <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
               <span className="flex-1">
                 {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not in Onshape</T>}
               </span>
-              <span className="tabular-nums">{newPieces.length}</span>
+              <span className={CAD_NEW_PART_CLASS}>+{newPieces.length}</span>
             </h3>
             <ul>
               {newRows.map((row) => (

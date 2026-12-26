@@ -2173,18 +2173,6 @@
   "e9787fb7160934a0": "Nie możesz wrócić, dopóki zmiany są w drodze do Onshape. Po scaleniu nadal będzie widać, co się od tego czasu zmieniło.",
   "b359fdc89c768a3a": "Wartości z Variable Studio są aktualne, z wyjątkiem tych, które zmieniła ta wersja.",
   "91121830d4555a3f": "Kontynuuj stąd",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część, nie ma jej w Onshape."],
-        "few": [["count"], " nowe części, nie ma ich w Onshape."],
-        "many": [["count"], " nowych części, nie ma ich w Onshape."],
-        "other": [["count"], " nowej części, nie ma jej w Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Nie udało się otworzyć linku.",
   "fca27cf2f3dfaccd": "Nie udało się anulować.",
   "8d870b2068d01d62": "Nie udało się otworzyć części.",
@@ -4660,30 +4648,6 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część, może już w Onshape"],
-        "few": [["count"], " nowe części, może już w Onshape"],
-        "many": [["count"], " nowych części, może już w Onshape"],
-        "other": [["count"], " nowej części, może już w Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nowa część, nie ma jej w Onshape"],
-        "few": [["count"], " nowe części, nie ma ich w Onshape"],
-        "many": [["count"], " nowych części, nie ma ich w Onshape"],
-        "other": [["count"], " nowej części, nie ma jej w Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Nowa część",
   "484c26a6d6198f32": ["W: ", ["group"], "."],
   "f4b71fb27c7353cb": "Twoja część.",
@@ -4753,7 +4717,12 @@
     [
       "count",
       "plural",
-      { "one": "Cofnij ją", "few": "Cofnij je", "many": "Cofnij je", "other": "Cofnij je" }
+      {
+        "one": "Cofnij ją",
+        "few": "Cofnij je",
+        "many": "Cofnij je",
+        "other": "Cofnij je"
+      }
     ]
   ],
   "83b73bd330491b6b": "Twoja część jest właśnie odczytywana z Onshape.",
@@ -4869,9 +4838,7 @@
   "2e1718311bb9aea9": "Niesprawdzone przez Onshape",
   "0774304ed5b088ed": "Stan z ostatniej synchronizacji",
   "e217dbc4deaaabfe": "Kształty",
-  "6b44e6302dbc5271": "Z Onshape",
   "09ac823980548f5e": "Jak przed ostatnią synchronizacją",
-  "ade87c0b94288d1a": "Wiązania nie są sprawdzane",
   "00468ccfa8a2ee1b": "Wczytaj resztę",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
   "6580f3cb89bf5670": [
@@ -4893,9 +4860,6 @@
   ],
   "7f65a96032220666": "Cofnij umieszczenie",
   "58166bcf8fb42af3": "Ponów umieszczenie",
-  "d7447ac64dd53b0f": "Nic nie sprawdza, czy pasują.",
-  "6209e8087d5fbe12": "Przygaś robota",
-  "14698c3ab01e81c9": "Pokaż robota",
   "852b649af9d06325": "Nowa, może już w Onshape.",
   "7101e928fb8b879a": "Nowe, nie ma ich w Onshape.",
   "5493ac1df23dbf78": "Umieszczona przez agenta.",
@@ -8577,5 +8541,22 @@
   "21ce29ba6958c96a": "Ten kształt nie ma jeszcze ściany, której to narzędzie może użyć. Działa tu tylko początek lub koniec wyciągnięcia, od którego zaczęła się część.",
   "0f50ca50581eb3ce": "Na „Głównym” tego nie będzie w podglądzie. Wybierz „Teraz”, aby dodać to tam, lub naciśnij Enter, aby mimo to dodać tutaj.",
   "c97f58c893793b82": "Ten komputer nie zbudował jeszcze najnowszej wersji roboczej, więc tego nie będzie w podglądzie. Poczekaj chwilę lub naciśnij Enter, aby mimo to dodać.",
-  "750a20bc517cb9e4": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część. Jeśli ściana jest też na „Głównym”, wybierz „Główny”, kliknij ją tam i ponownie wybierz narzędzie."
+  "750a20bc517cb9e4": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część. Jeśli ściana jest też na „Głównym”, wybierz „Główny”, kliknij ją tam i ponownie wybierz narzędzie.",
+  "618f41f8fe6b3c37": "Przygaś robota",
+  "67c233e8c51fc24b": "Pokaż robota",
+  "f6670a564a193815": "Z Onshape",
+  "d90c48ca35069c18": "Wiązania nie są sprawdzane",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " nowa część, tylko na tym komputerze"],
+        "few": [["count"], " nowe części, tylko na tym komputerze"],
+        "many": [["count"], " nowych części, tylko na tym komputerze"],
+        "other": [["count"], " nowej części, tylko na tym komputerze"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "Dopasowanie nie jest sprawdzane."
 }

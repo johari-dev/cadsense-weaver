@@ -27,7 +27,7 @@ export function InModelHeader({
 
 export function HeaderButton(props: {
   readonly label: string;
-  readonly icon: LucideIcon;
+  readonly icon: LucideIcon | null;
   readonly onClick: MouseEventHandler<HTMLButtonElement>;
   readonly disabled?: boolean;
   readonly children?: ReactNode;
@@ -49,7 +49,7 @@ export function HeaderButton(props: {
           disabled={props.disabled}
           onClick={props.onClick}
         >
-          <Icon aria-hidden />
+          {Icon === null ? null : <Icon aria-hidden />}
           {props.children}
         </Button>
       }
@@ -71,7 +71,7 @@ export function CadModelArea({
   const [source, setSource] = useState<HTMLDivElement | null>(null);
   const [end, setEnd] = useState<HTMLDivElement | null>(null);
   return (
-    <div className="@container flex h-full min-h-0 flex-1 flex-col overflow-hidden [--cad-rail:3rem] pointer-coarse:[--cad-rail:3.5rem]">
+    <div className="@container/model group/model flex h-full min-h-0 flex-1 flex-col overflow-hidden [--cad-rail:3rem] pointer-coarse:[--cad-rail:3.5rem]">
       <div className="hidden min-h-11 tabular-nums shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-2 py-1 has-[>div:not(:empty)]:flex">
         {/* Holding a milestone can hide every button. Keep their row in place. */}
         <div ref={setStart} className="flex min-h-7 items-center gap-0.5 pointer-coarse:min-h-11">
@@ -99,11 +99,11 @@ export function CadModelArea({
   );
 }
 
-/** The top row stays clear. Shorter panels scroll the tools, including when focus moves by keyboard. */
+/** Shorter panels scroll the tools, including when focus moves by keyboard. */
 export function CadToolRail({ children }: { readonly children: ReactNode }) {
   const gt = useGT();
   return (
-    <div className="pointer-events-none absolute top-12 bottom-2.5 left-2.5 pointer-coarse:left-1.5 -ml-(--cad-rail) z-10 flex flex-col justify-center">
+    <div className="pointer-events-none absolute top-2.5 bottom-2.5 left-2.5 pointer-coarse:left-1.5 -ml-(--cad-rail) z-10 flex flex-col justify-center">
       <div
         role="toolbar"
         aria-label={gt`Model tools`}

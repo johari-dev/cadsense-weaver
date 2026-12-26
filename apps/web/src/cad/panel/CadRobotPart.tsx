@@ -74,20 +74,17 @@ export function useOpenPart(props: {
 }
 
 /** The way from the robot to the part that is open beside it. */
-export function ShowPartButton(props: { readonly copy: OpenCopy; readonly onClick: () => void }) {
+export function ShowPartButton(props: {
+  readonly compact?: boolean;
+  readonly copy: OpenCopy;
+  readonly onClick: () => void;
+}) {
   const gt = useGT();
   const name = props.copy.onshape?.name ?? gt`New part`;
   return (
-    <Button
-      size="xs"
-      variant="ghost-muted"
-      className="min-w-0"
-      aria-label={gt`Back to ${{ name }}`}
-      onClick={props.onClick}
-    >
-      <BoxIcon aria-hidden />
-      <span className="truncate">{name}</span>
-    </Button>
+    <HeaderButton icon={BoxIcon} label={gt`Back to ${{ name }}`} onClick={props.onClick}>
+      <span className={cn("max-w-28 truncate", props.compact && "hidden @2xl:block")}>{name}</span>
+    </HeaderButton>
   );
 }
 
@@ -210,6 +207,7 @@ export function CadRobotBar(props: {
           render={
             <span
               role="img"
+              tabIndex={0}
               aria-label={pieces}
               className="flex items-center gap-1 px-1 tabular-nums"
             >

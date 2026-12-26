@@ -282,7 +282,10 @@ it.each([
 
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
-    await expect.element(label).toHaveTextContent("Local onlyNot checked by Onshape");
+    await expect.element(label).toHaveTextContent("Local only");
+    await expect
+      .element(label.getByRole("img", { name: "Local only. Not checked by Onshape" }))
+      .toBeVisible();
     const features = button("5 features");
     const changes = button("3 changes");
     await expect.element(features).toHaveTextContent("5");
@@ -1631,7 +1634,10 @@ it("P1 asks for an open milestone again after a sync at the same version", async
       milestoneShapes: { "milestone-2": shapeOf(2) },
     }),
   );
-  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
+  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local only");
+  await expect
+    .element(shown.getByRole("img", { name: "Gears · Local only. Not checked by Onshape" }))
+    .toBeVisible();
   await expect.poll(app.model, SLOW).toBe("milestone");
   expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-2"]);
 
@@ -1864,7 +1870,10 @@ it("P11 does not call an older shape as last synced, whatever is chosen next", a
   });
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
-  await expect.element(label).toHaveTextContent("Onshape MainAs last synced");
+  await expect.element(label).toHaveTextContent("Onshape Main");
+  await expect
+    .element(label.getByRole("img", { name: "Onshape Main. As last synced" }))
+    .toBeVisible();
   let answer = () => {};
   app.waiting.of = ["synced", "milestone"];
   app.waiting.for = new Promise((resolve) => (answer = resolve));
@@ -1888,7 +1897,10 @@ it("never puts a milestone's shape beside what is known of another rebuild of it
   const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
-  await expect.element(shown).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
+  await expect.element(shown).toHaveTextContent("Gears · Local only");
+  await expect
+    .element(shown.getByRole("img", { name: "Gears · Local only. Not checked by Onshape" }))
+    .toBeVisible();
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   // Another window has it built again, and this time that ends early.

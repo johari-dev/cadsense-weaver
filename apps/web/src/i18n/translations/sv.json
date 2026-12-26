@@ -2034,16 +2034,6 @@
   "e9787fb7160934a0": "Du kan inte gå tillbaka medan dina ändringar är på väg till Onshape. När de har slagits samman kan du fortfarande se vad som har ändrats sedan dess.",
   "b359fdc89c768a3a": "Värden från Variable Studios är de aktuella, utom där den här versionen ändrade dem.",
   "91121830d4555a3f": "Fortsätt härifrån",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ny del, inte i Onshape."],
-        "other": [["count"], " nya delar, inte i Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Länken kunde inte öppnas.",
   "fca27cf2f3dfaccd": "Det gick inte att avbryta.",
   "8d870b2068d01d62": "Delen kunde inte öppnas.",
@@ -4389,26 +4379,6 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ny del, kanske i Onshape"],
-        "other": [["count"], " nya delar, kanske i Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " ny del, inte i Onshape"],
-        "other": [["count"], " nya delar, inte i Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Ny del",
   "484c26a6d6198f32": ["I ", ["group"], "."],
   "f4b71fb27c7353cb": "Din egen.",
@@ -4461,7 +4431,14 @@
     ]
   ],
   "de9e8fd6f113d0df": [
-    ["count", "plural", { "one": "Ta tillbaka den", "other": "Ta tillbaka dem" }]
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ta tillbaka den",
+        "other": "Ta tillbaka dem"
+      }
+    ]
   ],
   "83b73bd330491b6b": "Din del läses just nu från Onshape.",
   "0092c8fbfa699f4e": "Förbereder. Det kan ta en stund.",
@@ -4574,9 +4551,7 @@
   "2e1718311bb9aea9": "Inte kontrollerad av Onshape",
   "0774304ed5b088ed": "Som vid senaste synkroniseringen",
   "e217dbc4deaaabfe": "Former",
-  "6b44e6302dbc5271": "Från Onshape",
   "09ac823980548f5e": "Som före den senaste synkningen",
-  "ade87c0b94288d1a": "Kopplingar kontrolleras inte",
   "00468ccfa8a2ee1b": "Läs in resten",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
   "6580f3cb89bf5670": [
@@ -4595,9 +4570,6 @@
   ],
   "7f65a96032220666": "Ångra placering",
   "58166bcf8fb42af3": "Gör om placering",
-  "d7447ac64dd53b0f": "Inget kontrollerar om de passar.",
-  "6209e8087d5fbe12": "Tona ned roboten",
-  "14698c3ab01e81c9": "Visa roboten",
   "852b649af9d06325": "Ny, kanske i Onshape.",
   "7101e928fb8b879a": "Nya, inte i Onshape.",
   "5493ac1df23dbf78": "Placerad av agenten.",
@@ -8088,5 +8060,20 @@
   "21ce29ba6958c96a": "Den här formen har ännu ingen yta som verktyget kan använda. Här fungerar bara början eller slutet av den extrudering som en del började med.",
   "0f50ca50581eb3ce": "På Huvud kommer det här inte med i förhandsvisningen. Välj Nu för att lägga till det där, eller tryck på Retur för att lägga till det här ändå.",
   "c97f58c893793b82": "Den här datorn har inte byggt det senaste utkastet än, så det här kommer inte med i förhandsvisningen. Vänta en stund eller tryck på Retur för att lägga till ändå.",
-  "750a20bc517cb9e4": "Den här ytan går inte att använda än på en form från den här datorn. Välj den plana start- eller slutytan på den extrudering som delen började med. Finns ytan även på Huvud väljer du Huvud, klickar på den där och väljer verktyget igen."
+  "750a20bc517cb9e4": "Den här ytan går inte att använda än på en form från den här datorn. Välj den plana start- eller slutytan på den extrudering som delen började med. Finns ytan även på Huvud väljer du Huvud, klickar på den där och väljer verktyget igen.",
+  "618f41f8fe6b3c37": "Tona ned roboten",
+  "67c233e8c51fc24b": "Visa roboten",
+  "f6670a564a193815": "Från Onshape",
+  "d90c48ca35069c18": "Kopplingar kontrolleras inte",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ny del, endast på den här datorn"],
+        "other": [["count"], " nya delar, endast på den här datorn"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "Passformen kontrolleras inte."
 }

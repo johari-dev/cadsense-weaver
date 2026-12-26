@@ -602,7 +602,7 @@ function useLocalNews(
   };
 }
 
-/** Says over the model where the shape on screen comes from and what it leaves out. */
+/** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
   readonly copy: LocalCopy;
@@ -651,15 +651,21 @@ export function CadShapeLabel(props: {
     : shown._tag === "synced"
       ? gt`As last synced`
       : null;
+  const label = detail === null ? source : `${source}. ${detail}`;
   return (
     <p
       role="status"
       className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4"
     >
       <SharedTooltipTrigger
-        label={source}
+        label={label}
         render={
-          <span className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground">
+          <span
+            role="img"
+            tabIndex={0}
+            aria-label={label}
+            className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
+          >
             <Icon aria-hidden className="size-3.5 shrink-0" />
             {milestone === null ? (
               <span className="wrap-anywhere">{source}</span>
@@ -672,17 +678,11 @@ export function CadShapeLabel(props: {
           </span>
         }
       />
-      {leavesOut.length === 0 ? (
-        detail === null ? null : (
-          <span className="text-muted-foreground">{detail}</span>
-        )
-      ) : (
-        leavesOut.map((each) => (
-          <span key={each} className="text-warning-foreground">
-            {each}
-          </span>
-        ))
-      )}
+      {leavesOut.map((each) => (
+        <span key={each} className="text-warning-foreground">
+          {each}
+        </span>
+      ))}
     </p>
   );
 }

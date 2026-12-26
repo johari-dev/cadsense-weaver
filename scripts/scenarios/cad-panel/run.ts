@@ -1336,13 +1336,21 @@ const writtenBracket = () => {
     }),
   );
 };
+const seesRobotSource = () =>
+  panel().getByRole("img", { name: "From Onshape. Mates are not checked", exact: true }).waitFor();
+const newPartsBadge = (count: number) =>
+  button(
+    `${count} new ${count === 1 ? "part" : "parts"}, only on this computer. Fit isn't checked.`,
+  );
 const NEW_FEATURES = 13;
 /** Waits until this computer's own shape of the draft is on screen. */
 const seesLocalShape = async (page: Page) => {
   await panel()
     .getByRole("button", { name: /^Now, from this computer$/, pressed: true })
     .waitFor();
-  await panel().getByText("Not checked by Onshape").waitFor();
+  await panel()
+    .getByRole("img", { name: "Local only. Not checked by Onshape", exact: true })
+    .waitFor();
   await seesLiveModel(page);
 };
 /** What this computer made of the draft, once it has built one with so many features. */
@@ -2006,7 +2014,7 @@ chapter("The whole robot", async () => {
     await button("Try again").click();
     await panel().getByText("Onshape gave no shape").waitFor({ state: "detached" });
     await loading().waitFor({ state: "detached" });
-    await sees("Mates are not checked");
+    await seesRobotSource();
     await seesLiveModel(page);
     // It has grown since its first parts, and is framed as a whole. The list lies over its left side.
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
@@ -2184,7 +2192,7 @@ chapter("New parts on the robot", async () => {
     await openCadPanel();
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
     await button("Open").click();
-    await sees("Mates are not checked");
+    await seesRobotSource();
     await parts().getByRole("searchbox").fill("bracket");
     await row("Bracket <1>").click();
     await button("Open part").click();
@@ -2205,11 +2213,14 @@ chapter("New parts on the robot", async () => {
   await step(
     "The panel has both as new, and the pictures show them on a faded robot",
     async (page) => {
-      await sees("2 new parts, not in Onshape.");
       await parts().getByRole("searchbox").fill("");
       await row("Tower brace <1>").waitFor();
       await seesLiveModel(page);
-      await sees("1 change, 2 new parts");
+      await panel()
+        .getByRole("img", { name: "1 change, 2 new parts", exact: true })
+        .getByText(String(1), { exact: true })
+        .waitFor();
+      await newPartsBadge(2).waitFor();
     },
   );
   await step("One click asks for the whole robot again", async (page) => {
@@ -2295,9 +2306,9 @@ chapter("New parts on the robot", async () => {
   );
   await step("Taken back and undone, it is where it was", async () => {
     await button("Take back").click();
-    await sees("1 new part, not in Onshape.");
+    await newPartsBadge(1).waitFor();
     await button("Undo placing").click();
-    await sees("2 new parts, not in Onshape.");
+    await newPartsBadge(2).waitFor();
   });
   await step("One click sends the change and both parts to a temporary branch", async () => {
     const before = robot.placed();
@@ -2338,7 +2349,7 @@ chapter("New parts on the robot", async () => {
     async (page) => {
       await sendMessage("Place Drive motor on the robot at 0, 60, 500");
       await page.getByText("I placed them.").nth(1).waitFor({ timeout: 60_000 });
-      await sees("1 new part, not in Onshape.");
+      await newPartsBadge(1).waitFor();
       robot.moveBattery();
       await sendDraft();
       await ready().getByText("The new part is loose. Hold it with mates in Onshape.").waitFor();
@@ -2374,10 +2385,10 @@ chapter("New parts with no part open", async () => {
     await openCadPanel();
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
     await button("Open").click();
-    await sees("Mates are not checked");
+    await seesRobotSource();
     await sendMessage("Place Drive motor on the robot at 0, 60, 420");
     await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
-    await sees("1 new part, not in Onshape.");
+    await newPartsBadge(1).waitFor();
     return [check("Parts open", await button(/^Back to /).count(), 0)];
   });
   await step("Send is there, and one click brings it to a temporary branch", async (page) => {
@@ -2406,7 +2417,7 @@ chapter("A new part for the robot", async () => {
     await openCadPanel();
     await panel().getByLabel("Onshape link").fill(Onshape.NEW_ROBOT_LINKS.assembly);
     await button("Open").click();
-    await sees("Mates are not checked");
+    await seesRobotSource();
     const before = onshape.asked();
     await sendMessage("Build written-bracket.json as a new part");
     // The panel goes along: to the part that the agent draws, and back when it places that.
@@ -2432,7 +2443,11 @@ chapter("A new part for the robot", async () => {
       .getByText(/add an empty Part Studio to the robot's document in Onshape/)
       .first()
       .waitFor({ timeout: 60_000 });
-    await sees(`${NEW_FEATURES + 1} changes, 2 new parts`);
+    await panel()
+      .getByRole("img", { name: `${NEW_FEATURES + 1} changes, 2 new parts`, exact: true })
+      .getByText(String(NEW_FEATURES + 1), { exact: true })
+      .waitFor();
+    await newPartsBadge(2).waitFor();
     await seesLiveModel(page);
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });
@@ -2518,7 +2533,7 @@ chapter("Hundreds of new parts", async () => {
     await openCadPanel();
     await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
     await button("Open").click();
-    await sees("Mates are not checked");
+    await seesRobotSource();
     await seesLiveModel(page);
     const stop = await page.evaluateHandle(() => {
       let longest = 0;
@@ -2533,7 +2548,7 @@ chapter("Hundreds of new parts", async () => {
     });
     const from = Date.now();
     await sendMessage(`Place ${COUNT} of Bolt on the robot`);
-    await sees(`${COUNT} new parts, not in Onshape.`);
+    await newPartsBadge(COUNT).waitFor();
     const placed = Date.now() - from;
     await agentSaid(page, `I placed all ${COUNT}.`);
     // A row says so for as long as one of its parts is not in the robot's file.
@@ -2568,24 +2583,34 @@ chapter("Hundreds of new parts", async () => {
       `The longest the window did not answer: ${longest} ms`,
     ];
   });
-  await step("The list counts them, open and closed", async () => {
+  await step("The list counts them, open and closed", async (page) => {
     // With what the chapters before this one have merged.
     const partCount = onshape.robot.partCount + onshape.robot.placed().length;
     await parts()
-      .getByPlaceholder(`Search ${partCount + COUNT} parts`)
+      .getByRole("searchbox", { name: `Search ${partCount + COUNT} parts` })
       .waitFor();
     await parts().getByRole("button", { name: "Close", exact: true }).click();
-    await button(`${partCount} parts, ${COUNT} new parts, not in Onshape`).click();
-    await parts().waitFor();
+    await button(
+      `${partCount + COUNT} parts. ${COUNT} new parts, only on this computer. Fit isn't checked.`,
+    )
+      .getByText(String(partCount + COUNT), { exact: true })
+      .waitFor();
+    await newPartsBadge(COUNT).getByText(`+${COUNT}`, { exact: true }).click();
+    await parts()
+      .getByRole("button", { name: /^Row 1\b/ })
+      .first()
+      .and(page.locator(":focus"))
+      .waitFor();
   });
   await step("One undo takes back what the agent placed at once, and redo brings it", async () => {
     await button("Undo placing").click();
-    await sees("300 new parts, not in Onshape.");
+    await newPartsBadge(300).waitFor();
     await button("Undo placing").click();
-    await sees("250 new parts, not in Onshape.");
+    await newPartsBadge(250).waitFor();
     await button("Redo placing").click();
+    await newPartsBadge(300).waitFor();
     await button("Redo placing").click();
-    await sees(`${COUNT} new parts, not in Onshape.`);
+    await newPartsBadge(COUNT).waitFor();
   });
 });
 
@@ -2602,7 +2627,7 @@ chapter("A bought part on the robot", async () => {
       await openCadPanel();
       await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
       await button("Open").click();
-      await sees("Mates are not checked");
+      await seesRobotSource();
       // New parts go to Onshape together with an open part.
       await parts().getByRole("searchbox").fill("bracket");
       await row("Bracket <1>").click();
@@ -2618,7 +2643,7 @@ chapter("A bought part on the robot", async () => {
   await step("They place one themselves, over the robot, and move it by a number", async (page) => {
     const before = onshape.asked();
     await button("Place it myself").click();
-    await sees("1 new part, not in Onshape.");
+    await newPartsBadge(1).waitFor();
     const field = panel().getByRole("textbox", { name: "Moved Up, in millimeters" });
     await field.fill("40");
     await field.press("Enter");
@@ -2632,7 +2657,7 @@ chapter("A bought part on the robot", async () => {
     await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
     // As the panel calls it too.
     await page.getByText("By the name Gas spring (Gas spring, V4).").waitFor();
-    await sees("2 new parts, not in Onshape.");
+    await newPartsBadge(2).waitFor();
     await seesLiveModel(page);
     return [check("Calls to Onshape since", onshape.asked() - before, 0)];
   });

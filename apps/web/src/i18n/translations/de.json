@@ -2042,16 +2042,6 @@
   "e9787fb7160934a0": "Du kannst nicht zurückkehren, solange deine Änderungen auf dem Weg nach Onshape sind. Sobald sie zusammengeführt sind, kannst du weiterhin sehen, was sich seitdem geändert hat.",
   "b359fdc89c768a3a": "Werte aus Variable Studios sind die aktuellen, außer dort, wo diese Version sie geändert hat.",
   "91121830d4555a3f": "Von hier weitermachen",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, nicht in Onshape."],
-        "other": [["count"], " neue Teile, nicht in Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Der Link konnte nicht geöffnet werden.",
   "fca27cf2f3dfaccd": "Abbrechen war nicht möglich.",
   "8d870b2068d01d62": "Das Teil konnte nicht geöffnet werden.",
@@ -4427,26 +4417,6 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, vielleicht in Onshape"],
-        "other": [["count"], " neue Teile, vielleicht in Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " neues Teil, nicht in Onshape"],
-        "other": [["count"], " neue Teile, nicht in Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Neues Teil",
   "484c26a6d6198f32": ["In ", ["group"], "."],
   "f4b71fb27c7353cb": "Deins.",
@@ -4498,7 +4468,16 @@
       }
     ]
   ],
-  "de9e8fd6f113d0df": [["count", "plural", { "one": "Zurücknehmen", "other": "Zurücknehmen" }]],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Zurücknehmen",
+        "other": "Zurücknehmen"
+      }
+    ]
+  ],
   "83b73bd330491b6b": "Dein Teil wird gerade aus Onshape gelesen.",
   "0092c8fbfa699f4e": "Wird vorbereitet. Das kann einen Moment dauern.",
   "57c8f213ebfbd653": "Richtung des Schnitts",
@@ -4616,9 +4595,7 @@
   "2e1718311bb9aea9": "Nicht von Onshape geprüft",
   "0774304ed5b088ed": "Stand der letzten Synchronisierung",
   "e217dbc4deaaabfe": "Formen",
-  "6b44e6302dbc5271": "Von Onshape",
   "09ac823980548f5e": "Wie vor der letzten Synchronisierung",
-  "ade87c0b94288d1a": "Verknüpfungen werden nicht geprüft",
   "00468ccfa8a2ee1b": "Den Rest laden",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
   "6580f3cb89bf5670": [
@@ -4637,9 +4614,6 @@
   ],
   "7f65a96032220666": "Platzieren rückgängig machen",
   "58166bcf8fb42af3": "Platzieren wiederholen",
-  "d7447ac64dd53b0f": "Nichts prüft, ob sie passen.",
-  "6209e8087d5fbe12": "Roboter ausblenden",
-  "14698c3ab01e81c9": "Roboter zeigen",
   "852b649af9d06325": "Neu, vielleicht in Onshape.",
   "7101e928fb8b879a": "Neu, nicht in Onshape.",
   "5493ac1df23dbf78": "Vom Agenten platziert.",
@@ -8153,5 +8127,20 @@
   "21ce29ba6958c96a": "Diese Form hat noch keine Fläche, die dieses Werkzeug verwenden kann. Hier geht nur der Anfang oder das Ende der Extrusion, mit der ein Teil begann.",
   "0f50ca50581eb3ce": "Auf „Haupt“ fehlt dies in der Vorschau. Wähle „Jetzt“, um es dort hinzuzufügen, oder drücke die Eingabetaste, um es trotzdem hier hinzuzufügen.",
   "c97f58c893793b82": "Dieser Computer hat den neuesten Entwurf noch nicht gebaut, deshalb fehlt dies in der Vorschau. Warte einen Moment oder drücke die Eingabetaste, um es trotzdem hinzuzufügen.",
-  "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal."
+  "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal.",
+  "618f41f8fe6b3c37": "Roboter ausblenden",
+  "67c233e8c51fc24b": "Roboter zeigen",
+  "f6670a564a193815": "Von Onshape",
+  "d90c48ca35069c18": "Verknüpfungen werden nicht geprüft",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " neues Teil, nur auf diesem Computer"],
+        "other": [["count"], " neue Teile, nur auf diesem Computer"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "Die Passung wird nicht geprüft."
 }
