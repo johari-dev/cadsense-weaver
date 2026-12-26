@@ -701,7 +701,18 @@ const make = Effect.gen(function* () {
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
     const { threadId, discardRevision, expectedMicroversionId } = input;
     yield* Effect.gen(function* () {
-      const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
+      const opened = yield* copyLock.withLock(
+        threadId,
+        openSynced(threadId).pipe(
+          Effect.tap(({ history }) =>
+            // After a merge of this very part. It is in Onshape by now, whether or not that can be read back.
+            expectedMicroversionId !== undefined &&
+            history.some(({ revision }) => revision === discardRevision)
+              ? copies.noteLanding(threadId)
+              : Effect.void,
+          ),
+        ),
+      );
       yield* requireRevision(opened, discardRevision);
       const { microversionId, ...studio } = opened.manifest.source;
       const { accountId, apiVersion, idsMissing } = opened.manifest;
@@ -1114,8 +1125,10 @@ const make = Effect.gen(function* () {
           stored !== null &&
           Milestones.isOfBase(stored, baseOf(copy)) &&
           contentOf(stored) === present &&
-          // The same shape can be another message's work, and coming back to it has to say whose it is.
-          sameJson((stored.requests ?? inDraft).toSorted(), inDraft.toSorted())
+          // The same shape can be another message's work, and coming back to it has to say whose it is. One
+          // from before Weaver noted that cannot.
+          stored.requests !== undefined &&
+          sameJson(stored.requests.toSorted(), inDraft.toSorted())
         )
           keptIn = milestone.milestoneId;
       }

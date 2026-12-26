@@ -1191,6 +1191,20 @@ it("H4 H6 a shape that is gone comes back or takes the button along, each time",
   await expect.poll(app.model, SLOW).toBe("milestone");
 });
 
+it("says which values an older version is drawn with, also when they cannot be changed here", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.element(comparison).toMatchTextContent(/Its shape is built/);
+  const sentence = comparison.getByText(/Values from Variable Studios are the current ones/);
+  await expect.element(sentence).not.toBeInTheDocument();
+  // One inside another. Weaver reads what it holds and does not offer it for a change.
+  const table = { variableStudioReference: { entityType: "nested" }, variables: [] };
+  await act(() =>
+    app.cad.set({ draft: { ...later, variableTables: [table], variableStudios: [] } }),
+  );
+  await expect.element(sentence).toBeVisible();
+});
+
 it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (width) => {
   const milestones = [milestoneOf("Shafts", 1), milestoneOf("Gears", 2)];
   await using app = await openPanel(

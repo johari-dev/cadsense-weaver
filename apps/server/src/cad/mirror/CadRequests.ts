@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
+import { ACTIVE_RUN_STATUSES } from "../../orchestration-v2/ThreadManagementService.ts";
 
 /** The run that this one only goes on with, after a restart or a usage limit, or because the user said so. */
 const continuedRun = (run: OrchestrationV2Run) =>
@@ -99,6 +100,8 @@ export const layer = Layer.effect(
     const at = Effect.fn("CadRequests.at")(function* (threadId: ThreadId, time: number) {
       const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
         latestRunLimit: RECENT_RUNS,
+        // However many messages wait behind it.
+        runStatuses: ACTIVE_RUN_STATUSES,
       });
       const running = runs
         .filter(
