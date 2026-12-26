@@ -21,11 +21,14 @@ interface Part {
     readonly kind: string;
     readonly radius?: number;
     readonly box: readonly number[];
+    /** In the middle of it: which way it faces. A solid's round ones aren't recorded. */
+    readonly normal?: readonly number[];
   }[];
   readonly corners: readonly (readonly number[])[];
 }
 interface Studio {
   readonly solids: readonly Part[];
+  readonly surfaces: readonly Part[];
   readonly sketchFaces: readonly (readonly number[])[];
   readonly sketchEdges: readonly (readonly number[])[];
   readonly sketchPoints: readonly (readonly number[])[];
@@ -35,13 +38,22 @@ const { features, failed, ...onshape } = recording as unknown as Studio & {
   /** Features that fail in Onshape too. */
   readonly failed: readonly string[];
 };
-/** What the engine can't build yet, and where along X it stands. */
-const OPEN = /^H (up|down|thick)/;
-const isOpen = ({ box: [x = 0] }: Part) => x > 250 && x < 300;
+/**
+ * What the engine can't build yet: a surface with a sharp corner thickened, which it says of the whole
+ * feature. The other surfaces of "H thick" are thickened without it.
+ */
+const isOpen = ({ box: [x, y] }: Part) => x === 260 && y === 18;
+const withoutOpen = (feature: FeatureJson): FeatureJson =>
+  JSON.parse(
+    JSON.stringify(feature).replace(
+      /query=(qCreatedBy\(makeId\(\\"FHup_1\\"\), EntityType\.BODY\));/,
+      "query=qSubtraction($1, qContainsPoint($1, vector(260, 20, 5) * millimeter));",
+    ),
+  );
 
-const run = runtime
-  .partStudio()
-  .rebuild({ features: features.filter(({ name }) => !OPEN.test(name) && !failed.includes(name)) });
+const run = runtime.partStudio().rebuild({
+  features: features.filter(({ name }) => !failed.includes(name)).map(withoutOpen),
+});
 
 const plain = (value: FsValue): unknown => {
   const bare = untag(value);
@@ -66,15 +78,19 @@ export const it = function(context is Context)
     const pointOf = function(q) { return at(evVertexPoint(context, { "vertex" : q })); };
     const faceOf = function(f)
         {
+            const n = evFaceTangentPlane(context, { "face" : f, "parameter" : vector(0.5, 0.5) }).normal;
+            const to = function(c) { return roundToPrecision(c, 5) + 0; };
+            const normal = [to(n[0]), to(n[1]), to(n[2])];
             if (!isQueryEmpty(context, qGeometry(f, GeometryType.CYLINDER)))
-                return { "kind" : "cylinder", "radius" : mm(evSurfaceDefinition(context, { "face" : f }).radius), "box" : boxOf(f) };
-            return { "kind" : isQueryEmpty(context, qGeometry(f, GeometryType.PLANE)) ? "other" : "plane", "box" : boxOf(f) };
+                return { "kind" : "cylinder", "radius" : mm(evSurfaceDefinition(context, { "face" : f }).radius), "box" : boxOf(f), "normal" : normal };
+            return { "kind" : isQueryEmpty(context, qGeometry(f, GeometryType.PLANE)) ? "other" : "plane", "box" : boxOf(f), "normal" : normal };
         };
     const partOf = function(b)
         {
+            const solid = !isQueryEmpty(context, qBodyType(b, BodyType.SOLID));
             return {
                     "box" : boxOf(b),
-                    "volume" : roundToPrecision(evVolume(context, { "entities" : b }) / (millimeter * millimeter * millimeter), 4),
+                    "volume" : solid ? roundToPrecision(evVolume(context, { "entities" : b }) / (millimeter * millimeter * millimeter), 4) : 0,
                     "faces" : each(qOwnedByBody(b, EntityType.FACE), faceOf),
                     "corners" : each(qOwnedByBody(b, EntityType.VERTEX), pointOf)
                 };
@@ -82,6 +98,7 @@ export const it = function(context is Context)
     const drawn = function(what) { return qSketchFilter(qConstructionFilter(qEverything(what), ConstructionObject.NO), SketchObject.YES); };
     return {
             "solids" : each(qBodyType(qEverything(EntityType.BODY), BodyType.SOLID), partOf),
+            "surfaces" : each(qSketchFilter(qConstructionFilter(qBodyType(qEverything(EntityType.BODY), BodyType.SHEET), ConstructionObject.NO), SketchObject.NO), partOf),
             "sketchFaces" : each(drawn(EntityType.FACE), boxOf),
             "sketchEdges" : each(drawn(EntityType.EDGE), boxOf),
             "sketchPoints" : each(drawn(EntityType.VERTEX), pointOf)
@@ -114,11 +131,11 @@ describe("what Onshape built", () => {
     same(onshape.sketchPoints, here.sketchPoints);
   });
 
-  it("is what the engine builds, part by part", () => {
-    const parts = onshape.solids.filter((part) => !isOpen(part));
-    expect(here.solids).toHaveLength(parts.length);
+  it.each(["solids", "surfaces"] as const)("is what the engine builds, for all %s", (which) => {
+    const parts = onshape[which].filter((part) => which === "surfaces" || !isOpen(part));
+    expect(here[which]).toHaveLength(parts.length);
     for (const part of parts) {
-      const [ours, ...more] = here.solids.filter(
+      const [ours, ...more] = here[which].filter(
         ({ box }) => without([part.box], [box]).length === 0,
       );
       expect([ours !== undefined, more.length], part.box.join(" ")).toEqual([true, 0]);
@@ -127,6 +144,12 @@ describe("what Onshape built", () => {
       const walls = ({ faces }: Part) =>
         faces.map(({ kind, radius = 0, box }) => [Number(kind === "plane"), radius, ...box]);
       same(walls(part), walls(ours!));
+      // Which way they face.
+      const facing = ({ faces }: Part) =>
+        faces.flatMap(({ kind, box, normal }) =>
+          normal && (kind === "plane" || which === "surfaces") ? [[...box, ...normal]] : [],
+        );
+      same(facing(part), facing(ours!));
     }
   });
 });

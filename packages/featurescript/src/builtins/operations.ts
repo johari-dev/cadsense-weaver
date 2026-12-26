@@ -283,6 +283,16 @@ export function byBody(model: ModelContext, entities: readonly Entity[]): Map<En
   return groups;
 }
 
+/** Like {@link byBody}, for what's only built on solids here: a surface among them stops. */
+function solidsOf(call: BuiltinCall, model: ModelContext, entities: readonly Entity[]) {
+  const groups = byBody(model, entities);
+  if ([...groups.keys()].some(({ bodyType }) => bodyType !== "SOLID"))
+    return call.unsupported(
+      "Rounding, chamfering or shelling a surface is not supported locally yet. Thicken it first.",
+    );
+  return groups;
+}
+
 /** Replaces one body by the solids of `result`, carrying ids across with `history`. */
 function modifyBody(
   oc: Oc,
@@ -1386,7 +1396,7 @@ export const OPERATION_BUILTINS = {
     const edges = edgesOf(oc, model, resolve(call, model, oc, definition.getField("entities")));
     if (edges.length === 0) return call.fail("Nothing to fillet.");
     rejectUnpropagated(call, oc, model, definition, edges);
-    for (const [body, bodyEdges] of byBody(model, edges)) {
+    for (const [body, bodyEdges] of solidsOf(call, model, edges)) {
       const result = blended(
         call,
         oc,
@@ -1446,7 +1456,7 @@ export const OPERATION_BUILTINS = {
     const turned = new ShapeSet<true>(oc);
     if (overrides !== undefined)
       for (const { shape } of resolve(call, model, oc, overrides)) turned.set(shape, true);
-    for (const [body, bodyEdges] of byBody(model, edges)) {
+    for (const [body, bodyEdges] of solidsOf(call, model, edges)) {
       const alone = bodyEdges.map((edge) => edge.shape);
       // In a replay, loops whose faces meet at a changing angle, when the method is asked for:
       // without one, two recorded hole mouths came out otherwise. Previews keep OpenCascade's own.
@@ -1506,7 +1516,7 @@ export const OPERATION_BUILTINS = {
     const definition = map(call, value, "definition");
     const thickness = magnitude(call, definition.getField("thickness"), "thickness");
     const selected = resolve(call, model, oc, definition.getField("entities"));
-    for (const [body, entities] of byBody(model, selected)) {
+    for (const [body, entities] of solidsOf(call, model, selected)) {
       const faces = entities.filter((entity) => entity.type === "FACE").map((face) => face.shape);
       // The body less its offset (or its offset less the body), else OpenCascade's own shell; each
       // only when it's valid, really a shell, and one with sharp joins (OpenCascade's own rounds
@@ -1708,23 +1718,26 @@ export const OPERATION_BUILTINS = {
       model.geometry,
       solids.map((shape) => ({ shape, bodyType: "SOLID" as const, createdBy: idOf(id) })),
     ).state;
-    // keepTools false deletes sheet bodies selected whole; sketches, construction planes and
-    // solids always stay.
-    if (untag(definition.getField("keepTools")) === false)
+    // keepTools false deletes sheet bodies selected whole, by themselves or by all their faces;
+    // sketches, construction planes and solids always stay.
+    if (untag(definition.getField("keepTools")) === false) {
+      const all = [...model.geometry.entities.values()].filter(({ type }) => type === "FACE");
+      const isWhole = (body: Entity) =>
+        selected.includes(body) ||
+        all.every((face) => face.body !== body.id || selected.includes(face));
       state = removeBodies(
         state,
-        selected
+        [...byBody(model, faces).keys()]
           .filter(
-            (entity) =>
-              entity.type === "BODY" &&
-              entity.bodyType === "SHEET" &&
-              !entity.construction &&
-              ![...model.geometry.entities.values()].some(
-                (face) => face.body === entity.id && face.sketch !== null,
-              ),
+            (body) =>
+              body.bodyType === "SHEET" &&
+              !body.construction &&
+              isWhole(body) &&
+              !all.some((face) => face.body === body.id && face.sketch !== null),
           )
-          .map((body) => body.id),
+          .map(({ id }) => id),
       );
+    }
     model.geometry = state;
     return undefined;
   },

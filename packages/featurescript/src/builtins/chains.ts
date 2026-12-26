@@ -135,7 +135,7 @@ export function edgeOf(oc: Oc, { normal, raised }: Flat, segment: Segment) {
     : new oc.BRepBuilderAPI_MakeEdge(circle, 0, angleOf(segment)).Edge();
 }
 /** Whether a segment is a whole circle. */
-const isWhole = ({ arc }: Segment) => arc?.whole === true;
+export const isWhole = ({ arc }: Segment) => arc?.whole === true;
 
 export interface Chain {
   /** The picked edge it starts from. */

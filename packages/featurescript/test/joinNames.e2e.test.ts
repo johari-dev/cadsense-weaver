@@ -1,0 +1,108 @@
+import { expect, it } from "vite-plus/test";
+
+import { fillAndCut } from "../src/builtins/faceEdit.ts";
+import { imagesOf } from "../src/geometry/Model.ts";
+import { ShapeSet, subShapes } from "../src/geometry/occt.ts";
+import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import { amount, choice, feature, flag, line, regionsOf, written } from "./featureJson.ts";
+
+/**
+ * Who made the faces of a plate with rounded corners, once its top is pushed up.
+ *
+ * Way this goes wrong: where a rounded corner's halves are merged across its seam, what the join did
+ * is asked too late, so every face counts as made by the push and a pick of it finds the whole part.
+ */
+const runtime = await FeatureScriptRuntime.withGeometry();
+const extrude = (id: string, operation: string, depth: string, pick = regionsOf(`${id}_sketch`)) =>
+  feature(id, "extrude", [
+    choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+    choice("operationType", "NewBodyOperationType", operation),
+    pick,
+    choice("endBound", "BoundingType", "BLIND"),
+    flag("oppositeDirection", false),
+    amount("depth", depth),
+    flag("defaultScope", true),
+  ]);
+const corners = [
+  [0, 0],
+  [40, 0],
+  [40, 20],
+  [0, 20],
+] as const;
+
+type Corners = readonly (readonly [number, number])[];
+/** A plate with some upright edges rounded, and its top pushed up into it, or as a part of its own. */
+const pushed = (rounded: Corners, operation: "ADD" | "NEW") =>
+  runtime.partStudio().rebuild({
+    features: [
+      feature(
+        "Plate_sketch",
+        "newSketch",
+        [written("sketchPlane", 'qCreatedBy(makeId("Top"), EntityType.FACE)')],
+        {
+          btType: "BTMSketch-151",
+          entities: corners.map(([x, y], i) => {
+            const [toX, toY] = corners[(i + 1) % 4]!;
+            return line(`l${i}`, [x, y], [toX, toY]);
+          }),
+          constraints: [],
+        },
+      ),
+      extrude("Plate", "NEW", "10 mm"),
+      feature("Round", "fillet", [
+        written(
+          "entities",
+          ...rounded.map(
+            ([x, y]) =>
+              `qContainsPoint(qCreatedBy(makeId("Plate"), EntityType.EDGE), vector(${x}, ${y}, 5) * millimeter)`,
+          ),
+        ),
+        amount("radius", "4 mm"),
+        flag("tangentPropagation", true),
+      ]),
+      extrude(
+        "Push",
+        operation,
+        "3 mm",
+        written("entities", 'qCapEntity(makeId("Plate"), CapType.END, EntityType.FACE)'),
+      ),
+    ],
+  });
+
+it("keeps every face its maker when a plate with rounded corners is pushed", () => {
+  for (const rounded of [corners.slice(0, 1), corners.slice(2, 3), corners]) {
+    const { features, geometry } = pushed(rounded, "ADD");
+    expect(features.map(({ status }) => status)).toEqual(["OK", "OK", "OK", "OK"]);
+    const makers = [...geometry!.entities.values()]
+      .filter(({ type, bodyType }) => type === "FACE" && bodyType === "SOLID")
+      .map(({ createdBy }) => createdBy.join("."));
+    // The bottom and four sides, the corners, and the new top.
+    expect(makers.toSorted()).toEqual([
+      ...Array.from({ length: 5 }, () => "Plate"),
+      "Push",
+      ...rounded.map(() => "Round"),
+    ]);
+  }
+});
+
+it("knows what became of both parts, as moved faces and face patterns ask", () => {
+  const { oc, geometry } = pushed(corners, "NEW");
+  const solids = [...geometry!.entities.values()].filter(
+    ({ type, bodyType }) => type === "BODY" && bodyType === "SOLID",
+  );
+  const [plate, push] = solids.map(({ shape }) => shape);
+  for (const [one, other] of [
+    [plate!, push!],
+    [push!, plate!],
+  ] as const) {
+    const made = fillAndCut(oc!, one, [other], [])!;
+    const there = new ShapeSet<true>(oc!);
+    for (const face of subShapes(oc!, made.shape, "FACE")) there.set(face, true);
+    for (const shape of [one, other]) {
+      const became = subShapes(oc!, shape, "FACE").map((face) => imagesOf(made.history, face));
+      // Only the flat side between the two is gone.
+      expect(became.filter((faces) => faces.length === 0)).toHaveLength(1);
+      expect(became.flat().every((face) => there.has(face))).toBe(true);
+    }
+  }
+});

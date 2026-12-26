@@ -449,6 +449,9 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   the first picked line, outward around a loop, corners run on to a point, ends cut square. It stops
   at arcs at a corner or drawn clockwise, walls that touch themselves or another, too thick ones, and
   an open wall that starts with an edge the sketch didn't draw (which side is the right isn't known).
+- `opExtrude` makes surfaces of lines and arcs as recorded: one of each chain that meets, facing to the
+  right of its first picked line seen against the extrude; a circle's faces outward. By a depth only.
+  A clockwise loop or an arc for which the two rules disagree stops, and so do splines.
 - Still stopping in this area: `opOffsetCurveOnFace`, `opCreateCurvesOnFace`,
   `opMoveCurveBoundary`, `opBoundarySurface`, `opConstrainedSurface`, `opWrap`, `opCreateIsocline`,
   `opSplitByIsocline`; periodic targets, derivatives and `interpolateIndices` in

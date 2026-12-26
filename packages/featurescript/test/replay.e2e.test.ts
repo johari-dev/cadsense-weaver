@@ -1312,7 +1312,8 @@ export const third = function(context is Context, id is Id) { println(getVariabl
     const bow = sketch("Bow_1", TOP, [arc("bow", 0, 10, [0, Math.PI], { clockwise: true })]);
     expect(why(replay([bow, ...peg, about(curve("Bow_1", "bow"))]))).toMatch(/isn't known locally/);
 
-    // A bore the profile already had, on a tube another extrude added to.
+    // A bore the profile already had, on a tube another extrude added to: that one is recorded
+    // (turned.e2e.test.ts has its way).
     const tube = sketch("Tube_1", TOP, [circle("in", [0, 0], 5), circle("out", [0, 0], 8)]);
     const ringOnly = made("IMPRINT", "FACE", "Tube_1/imprint", {
       disambiguationData: [
@@ -1344,7 +1345,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
       ...peg,
       about(made("SWEPT_FACE", "FACE", "Tube_2/opExtrude", from(curve("Tube_1", "in")))),
     ]);
-    expect(why(bored)).toMatch(/isn't known locally/);
+    expect(why(bored)).toBe("");
 
     // A bar whose own end is round: that isn't a boss for its full round to stop at.
     const turn = Math.asin(3 / 8);

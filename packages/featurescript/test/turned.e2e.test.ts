@@ -175,9 +175,11 @@ describe("parts turned about a rod", () => {
     ];
     const row = bored.at(parts.length)!;
     const sleeve = (angle: string) => {
-      const { parameters: turning, ...over } = turned("Flip", "Rod", drawn, angle);
+      const { parameters: turning, ...over } = turned("Flip", "Rod", hinge, angle);
       return [
         ...parts,
+        // Through the rod, so that it stays where it is.
+        sketch("Hinge_sketch", "Top", [line("l", [0, 0], [10, 0])]),
         ...tools,
         feature("Cut", "booleanBodies", [
           choice("operationType", "BooleanOperationType", "SUBTRACTION"),
@@ -209,6 +211,58 @@ describe("parts turned about a rod", () => {
       'qClosestTo(qGeometry(qCreatedBy(makeId("Tools"), EntityType.FACE), GeometryType.CYLINDER), vector(60, 0, 0) * millimeter)';
     const last = rebuild([...sleeve("180 deg"), turned("Once", "Ramp", inner, "90 deg")]);
     expect(last.why).toMatch(unknown);
+  });
+
+  it("knows the axis of a hole its sketch had, where it's extruded the way it's drawn", () => {
+    // Along the extrude, as recorded: seen from above, counterclockwise.
+    const tube = (down: boolean) => {
+      const { parameters: given, ...rod } = extrude("Rod", "20 mm");
+      return [
+        sketch("Rod_sketch", "Top", [circle("c", [0, 0], 5), circle("d", [0, 0], 3)]),
+        {
+          ...rod,
+          parameters: given.map((one) =>
+            one.parameterId === "oppositeDirection"
+              ? flag("oppositeDirection", down)
+              : one.parameterId === "entities"
+                ? written("entities", 'qLargest(qSketchRegion(makeId("Rod_sketch")))')
+                : one,
+          ),
+        },
+        ...parts.slice(2),
+      ];
+    };
+    const wallOf = (radius: string) => `${radius}(${wall})`;
+    const about = (down: boolean, which: "qSmallest" | "qLargest") =>
+      rebuild([...tube(down), turned("Once", "Ramp", wallOf(which), "90 deg")]);
+    const inner = about(false, "qSmallest");
+    expect(inner.why).toBe("");
+    expect(middles(inner)[1]).toEqual([0, 30, 5]);
+    expect(middles(about(false, "qLargest"))[1]).toEqual([0, -30, 5]);
+    // Not recorded.
+    expect(about(true, "qSmallest").why).toMatch(/Which way Onshape takes the axis/);
+    // Nor for one bore of two tubes, end to end, that were extruded away from each other.
+    const lower = extrude("Low", "10 mm");
+    const joined = [
+      ...tube(false),
+      sketch("Low_sketch", "Top", [circle("c", [0, 0], 5), circle("d", [0, 0], 3)]),
+      {
+        ...lower,
+        parameters: lower.parameters.flatMap((one) =>
+          one.parameterId === "oppositeDirection"
+            ? [flag("oppositeDirection", true)]
+            : one.parameterId === "operationType"
+              ? [choice("operationType", "NewBodyOperationType", "ADD"), flag("defaultScope", true)]
+              : one.parameterId === "entities"
+                ? [written("entities", 'qLargest(qSketchRegion(makeId("Low_sketch")))')]
+                : [one],
+        ),
+      },
+    ];
+    for (const which of ["qSmallest", "qLargest"])
+      expect(rebuild([...joined, turned("Once", "Ramp", wallOf(which), "90 deg")]).why).toMatch(
+        /Which way Onshape takes the axis/,
+      );
   });
 
   it("still knows the axis of a rod made longer by its end", () => {
