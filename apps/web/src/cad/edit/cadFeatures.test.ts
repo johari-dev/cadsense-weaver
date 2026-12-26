@@ -320,6 +320,48 @@ describe("variables", () => {
     expect(lengthOf("#width", { ...source, variableChanges })).toBeCloseTo(0.09);
   });
 
+  it("calculates a shared size with its own table, whatever else the part has by that name", () => {
+    const SIZES = OnshapeElementId.make("a".repeat(24));
+    const row = (name: string, expression: string | null, value: string) => ({
+      name,
+      type: "LENGTH",
+      expression,
+      value,
+    });
+    const thk = { ...row("thk", "", "0.012 meter"), expression: "#width * 0.15" };
+    const width = { ...row("width", "", "0.08 meter"), expression: "80 mm" };
+    const source = {
+      ...draft,
+      workingFeatures: [],
+      baseFeatures: [],
+      variableStudios: [{ elementId: SIZES, name: "Sizes", variables: [width, thk] }],
+      variableChanges: [{ elementId: SIZES, name: "width", expression: "90 mm" }],
+    };
+    const lengthOf = (name: string, expression: string | null) =>
+      evaluateSize(
+        `#${name}`,
+        {
+          ...source,
+          variableTables: [
+            { variableStudioReference: { referenceElementId: SIZES }, variables: [thk] },
+            {
+              variableStudioReference: {
+                referenceElementId: "b".repeat(24),
+                referenceVersionId: "c".repeat(24),
+              },
+              variables: [row("width", expression, "0.08 meter")],
+            },
+          ],
+        },
+        0,
+        "length",
+      );
+    for (const expression of ["#stock", null, "80 mm"]) {
+      expect(lengthOf("thk", expression)).toBeCloseTo(0.0135, 9);
+      expect(lengthOf("width", expression)).toBeCloseTo(0.08, 9);
+    }
+  });
+
   it("names a variable that is deleted or defined further down", () => {
     const boss = named(bracket, "Boss").featureId;
     expect(unknownVariable(draft, boss, "#thk + #wall")).toBeNull();

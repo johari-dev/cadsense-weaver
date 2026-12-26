@@ -475,6 +475,8 @@ export interface CadVariable {
   readonly expression: string;
   /** What to calculate with. Null when a new size may have changed it, and only Onshape knows. */
   readonly evaluated: string | null;
+  /** The Variable Studio whose rows `evaluated` refers to. Null when it refers to the part's variables. */
+  readonly studio: CadVariableStudio["elementId"] | null;
   /** Null for a variable that no feature in this Part Studio defines. */
   readonly featureId: OnshapeFeatureId | null;
   /** Null when the variable is measured or read from a table, so there is nothing to type. */
@@ -487,7 +489,8 @@ export const variablesOf = (draft: VariableSource): ReadonlyArray<CadVariable> =
     if (name === null) return [];
     const size = sizesOf(feature).sizes[0] ?? null;
     const expression = size?.expression ?? "";
-    return [{ name, expression, evaluated: expression, featureId: feature.featureId, size }];
+    const { featureId } = feature;
+    return [{ name, expression, evaluated: expression, studio: null, featureId, size }];
   });
   // The tables are as old as the last sync, so they still list variables the draft has deleted.
   const seen = new Set([
@@ -507,6 +510,7 @@ export const variablesOf = (draft: VariableSource): ReadonlyArray<CadVariable> =
           name: row.name,
           expression: shared ?? expressionOf(row) ?? "–",
           evaluated: shared ?? (uncertain.has(row.name) ? null : known),
+          studio: shared === null ? null : elementId,
           featureId: null,
           size: null,
         };
