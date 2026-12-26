@@ -163,6 +163,8 @@ const runTurn = async (threadId, turnId, prompt) => {
     const naming = /name the part (.+), color (#[0-9a-f]{6})/i.exec(prompt);
     // "What is the part called?"
     const isAsked = /what is the part called/i.test(prompt);
+    // What the app put ahead of the user's words, if anything.
+    const told = /what were you told/i.test(prompt) && prompt.split("\n\nUser message:\n");
     // "Save the milestone Wider".
     const milestone = /save the milestone (.+)/i.exec(prompt);
     // "Look at the milestone Plate". The picture goes into the project's folder.
@@ -223,6 +225,8 @@ const runTurn = async (threadId, turnId, prompt) => {
           ? `The bracket is built on this computer. ${rebuilt[0]}`
           : `The check found: ${JSON.stringify(problems)}`,
       );
+    } else if (told) {
+      await say(told.length === 2 ? `The app told me: ${told[0]}` : "The app told me nothing.");
     } else if (naming || isAsked) {
       const { revision, parts } = await use("cad_check", {});
       const featureId = /; part 1 of feature ([^;]+)/.exec(parts[0])[1];
