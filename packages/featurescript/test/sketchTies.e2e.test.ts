@@ -17,13 +17,6 @@ type Constraint = NonNullable<FeatureJson["constraints"]>[number];
 type Spot = [number, number];
 const runtime = await FeatureScriptRuntime.withGeometry();
 
-const dot = (entityId: string, [x, y]: Spot): Entity => ({
-  btType: "BTMSketchPoint-158",
-  entityId,
-  isConstruction: false,
-  x: x / 1000,
-  y: y / 1000,
-});
 /** A constraint with its fields as the feature list types them. */
 const tie = (
   constraintType: string,
@@ -103,6 +96,8 @@ describe("distances to circles", () => {
     ["LEFT", 2, 2, 3],
     ["LEFT", 6, 12, 7],
     ["RIGHT", 9, 3, 8],
+    // Drawn inside, where the far side is 3 mm away.
+    ["RIGHT", 2, 3, 8],
   ])("measures from a point to a circle's %s side, from %i mm", (rim, drawn, length, x) => {
     const [, side] = solved(
       [circle("ring", [0, 0], 5), line("side", [drawn, 0], [drawn, 20])],
