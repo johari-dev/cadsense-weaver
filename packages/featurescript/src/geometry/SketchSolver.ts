@@ -546,9 +546,28 @@ function compile(
   // Everything else relates two entities.
   if (!a || !b) return error(TWO_ENTITY_ERRORS[type] ?? "SKETCH_CONSTRAINT_TWO_ENTITIES");
   if (a.owner === b.owner && a.part === b.part) return error("SKETCH_CONSTRAINT_DIFF_ENTITIES");
-  // Ellipses take a point on them or a shared center; the rest isn't solved here yet.
+  // Ellipses take a point on them, one at the end of an axis, or a shared center; the rest isn't solved here yet.
   const ellipse = pair(a, b, "point", "ellipse");
   if (ellipse && type === "COINCIDENT") return only(onEllipse(ellipse[0].point, ellipse[1]));
+  if (ellipse && type === "QUADRANT") {
+    // At one end of its long or short axis, whichever the point is drawn nearest.
+    const [{ point }, { center, axis, major, minor }] = ellipse;
+    return nearest(
+      [0, 1, 2, 3].map((quarter) => {
+        const radius = quarter % 2 ? minor : major;
+        const off = [Math.cos, Math.sin].map(
+          (part, k) => (x: Vars) =>
+            point.at(x)[k]! -
+            center.at(x)[k]! -
+            x[radius]! * part(x[axis]! + (quarter * Math.PI) / 2),
+        );
+        return {
+          residuals: off.map((f) => residual([point, center, axis, radius], f)),
+          off: Math.hypot(...off.map((f) => f(x0))),
+        };
+      }),
+    );
+  }
   if ((a.kind === "ellipse" || b.kind === "ellipse") && type !== "CONCENTRIC")
     return { unsupported: `Sketch constraint ${type} on ellipses is not supported locally yet.` };
 

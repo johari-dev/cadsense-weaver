@@ -488,7 +488,7 @@ above, sketch constraints of other types (silhouette, rho, curvature, freeze), s
 references to outside geometry the sketch sees as anything but a point, line or circle (a spline or
 ellipse taken over with Use stays as drawn while its edge does), quadrants and
 offsets of curves other than lines and circles, constraints that would move Bezier
-curves, conics or splines (points and tangents at their ends may hold as drawn), ellipse constraints beyond centers, diameters, axis direction and
+curves, conics or splines (points and tangents at their ends may hold as drawn), ellipse constraints beyond centers, diameters, axis direction and ends, and
 points on them, distances between circles that name no sides, patterns of other curves, and `skInterpolatedSpline`, `skInterpolatedSplineSegment`, `skText`, `skImage`.
 
 To confirm against Onshape:
