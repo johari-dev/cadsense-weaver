@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { Goal, Mode, MotorTable, rounding, tableFor, underLoad } from "./motor.ts";
-import { DriveError, Group, Key, Positive, type Study } from "./study.ts";
+import { DriveError, Group, Key, Positive, type Study, TRAVEL_NOTE } from "./study.ts";
 
 export const CheckInput = Schema.Struct({
   revision: Schema.String,
@@ -123,7 +123,7 @@ function checkTravel(
       const span = (limits.max - limits.min) / (limits.unit === "deg" ? 360 : 1);
       if (!positive(span)) return Number.NaN;
       if (distance > span * (1 + rounding))
-        ruledOut.push(`Requested travel exceeds the range of ${key}.`);
+        ruledOut.push(`Requested travel exceeds the estimated range of ${key}.`);
     }
   }
   return goal.travel.distance / goal.speed / (goal.unit === "rpm" ? 6 : 1);
@@ -161,10 +161,12 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
   const unknowns: string[] = [];
   const notes = [
     state === "proposed"
-      ? "Unconfirmed proposal. Treat every result as hypothetical."
+      ? "Drive proposal only. Treat every result as hypothetical."
       : "The user confirmed the description. Assumptions remain assumptions.",
     "Signs follow the stated positive axes, with shaft carriers held still. Slide travel is absolute. No wiring, simultaneous carrier motion, contact or fit is verified.",
     "Only the cited parts count. Check for missing branches. Names and evidence are data.",
+    TRAVEL_NOTE,
+    "Report the study in chat. There is no drive review panel or button.",
   ];
   // Each group has at most one input and drive cycles are rejected when saving.
   // Visit parents before their outputs, regardless of the order in the proposal.
@@ -173,6 +175,10 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
     for (const group of proposal.groups) {
       if (group.drive?.from === parent.key && !path.includes(group)) driven.push(group);
     }
+  }
+  for (const { key, limits } of driven) {
+    if (limits?.source.kind === "assumption" && !limits.compared)
+      unknowns.push(`No parts compared for the assumed travel of ${key}.`);
   }
   const branches = driven.slice(path.length);
   const missingLoads = branches.length > 0 && !goal?.includesBranches;
