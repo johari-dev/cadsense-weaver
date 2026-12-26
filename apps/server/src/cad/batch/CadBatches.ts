@@ -55,6 +55,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -2451,7 +2452,15 @@ const make = Effect.gen(function* () {
     });
     const warnings = [...doubts, ...others.values()];
     const alsoChanges = yield* checkOthers(job, branchId, microversionId);
-    const model = yield* saveShape(job, branchId, microversionId, now.features);
+    const readingShape = yield* Effect.forkChild(
+      saveShape(job, branchId, microversionId, now.features),
+    );
+    const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
+    const isForPlacesOnly =
+      operations.length + variableChanges.length + partLooks.length === 0 &&
+      saved.places?.parts.every(({ part }) => part._tag === "known") === true;
+    // Nothing that is placed comes from that shape, and it stays at its version, so it is read meanwhile.
+    const model = isForPlacesOnly ? null : yield* Fiber.join(readingShape);
     const modelId = model?.modelId ?? null;
     // Before the names, which change nothing about it but give it another version.
     const shape = yield* compareShape(job, model);
@@ -2465,7 +2474,6 @@ const make = Effect.gen(function* () {
     });
     const checkedVersion = inserted?.microversionId ?? namedVersion;
     const { accountId, batch } = job.saved;
-    const { operations, variableChanges = [] } = batch.plan;
     // Placing and naming parts give the branch another version, and take no part away. Somebody else could.
     const hasSameParts = checkedVersion === microversionId || isAllProven(job.saved);
     // After the shape, because a refusal can stop every later read, and the shape matters more.
@@ -2481,6 +2489,8 @@ const make = Effect.gen(function* () {
             branchParts: hasSameParts ? (model?.identities ?? null) : null,
             checkedAgainst: batch.checkedAgainst,
           });
+    // The user can look at it before they merge.
+    yield* Fiber.join(readingShape);
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = {
       problems: warnings.map((problem) => withPlace(problem, shape)),
