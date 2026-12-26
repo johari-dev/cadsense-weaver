@@ -495,6 +495,42 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
   ),
 );
 
+it.live("W3 S1 a part that is not built here as a whole is shown part by part", () =>
+  run(
+    Effect.gen(function* () {
+      // The same in Onshape as without it, so nothing but the feature itself is unknown.
+      const unknown = decodeFeature({ ...custom("someones"), parameters: [] });
+      const world = yield* startWorld([
+        [mine, [...bracket, unknown]],
+        [other, bracket],
+      ]);
+      yield* world.rebuild(other);
+      yield* world.onshapeHas(other);
+      const as = world.saved.get(other)!.bytes;
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const result = yield* world.rebuild();
+      assert.isTrue(isResult(result));
+      assert.isNotNull(result.modelId);
+      // It never passes for all of it.
+      assert.deepInclude(result.stop, { featureId: unknown.featureId, reason: "not-supported" });
+      assert.strictEqual(result.originalStop?.featureId, unknown.featureId);
+      assert.deepEqual(result.partly?.doubtful, []);
+      assert.lengthOf(result.partly!.made, 1);
+      assert.deepEqual(result.leftOut, []);
+      assert.deepEqual(
+        result.features
+          .filter(({ status }) => status === "NOT_BUILT")
+          .map(({ featureId }) => featureId),
+        [unknown.featureId],
+      );
+      assert.notStrictEqual(world.saved.get(mine)!.bytes, as);
+      // What the user adds and nobody here can build is said.
+      yield* world.edit(mine, [addLast(custom("mine-1"), unknown.featureId)]);
+      assert.deepEqual(changesOf(yield* world.rebuild()), ["added Someone's feature"]);
+    }),
+  ),
+);
+
 it.live("W3 shows no solid for a part that Onshape has nothing to draw of", () =>
   run(
     Effect.gen(function* () {

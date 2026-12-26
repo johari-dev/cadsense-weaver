@@ -148,7 +148,9 @@ const shown = (
     count: parts.length,
     colors: new Set(parts.map(({ color }) => color.join())),
     doubtful: partly.doubtful.map(({ name }) => name),
-    missing: partly.missing as ReadonlyArray<string>,
+    missing: partly.features.flatMap(({ featureId, status }) =>
+      status === "NOT_BUILT" ? [featureId as string] : [],
+    ),
   };
 };
 

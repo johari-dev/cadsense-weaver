@@ -16,6 +16,7 @@ import {
   type PartStudio,
   type Rebuild,
   type Rebuilt,
+  type RebuiltFeature,
   type SketchReferences,
   tessellate,
 } from "@t3tools/featurescript";
@@ -70,8 +71,11 @@ export interface Original extends Pick<
 
 /** A draft of such a part, shown part by part. See `partByPart`. */
 export interface BuiltPartly extends Omit<PartByPart, "withheld"> {
-  /** The features that could not be built, or that made something which may not be shown. */
-  readonly missing: ReadonlyArray<OnshapeFeatureId>;
+  /**
+   * Every feature of the draft. `NOT_BUILT` is one that could not be built, or that made something which
+   * may not be shown.
+   */
+  readonly features: ReadonlyArray<CadLocalFeature>;
 }
 
 export interface BuiltDraft {
@@ -280,11 +284,20 @@ export const makeBuilder = (
     readonly onDrawing: () => void;
   },
 ) => {
+  const stateOf = (featureId: OnshapeFeatureId, run?: RebuiltFeature): CadLocalFeature => ({
+    featureId,
+    // Without a run it is suppressed, which is how it should be.
+    status: run?.status ?? "OK",
+    message: run?.message ?? (run?.statusEnum ? readable(run.statusEnum) : null),
+    parameterId: run?.faultyParameters[0] ?? null,
+  });
   let current: { readonly draft: string; readonly studio: PartStudio } | null = null;
   const studioOf = (draft: string) => {
     if (current?.draft !== draft) current = { draft, studio: runtime.partStudio() };
     return current.studio;
   };
+  /** Of its own: the other one ends at the first stop, and would keep nothing after it for this one. */
+  let inParts: typeof current = null;
   const nameIn = (features: DraftToBuild["features"]) => {
     const names = new Map<string, string>(features.map((one) => [one.featureId, shownName(one)]));
     return (featureId: string) => names.get(featureId) ?? "Part";
@@ -295,7 +308,8 @@ export const makeBuilder = (
     given: Pick<DraftToBuild, "features" | "variables" | "references" | "mayFail">,
   ): Rebuilt => {
     const { list, references, rows } = inputsOf(given);
-    const rebuild = studioOf(draft).rebuild(list, {
+    if (inParts?.draft !== draft) inParts = { draft, studio: runtime.partStudio() };
+    const rebuild = inParts.studio.rebuild(list, {
       references,
       mayFail: new Set<string>(given.mayFail),
       leaveOut: true,
@@ -343,10 +357,13 @@ export const makeBuilder = (
       changes: changesBetween(base, draft),
     });
     const leftOut = new Set(draft.rebuild.leftOut);
-    const missing = input.features.flatMap(({ featureId }) =>
-      leftOut.has(featureId) || withheld.has(featureId) ? [featureId] : [],
-    );
-    return { ...shown, missing };
+    const ran = new Map(draft.rebuild.features.map((one) => [one.featureId, one]));
+    const states = input.features.map(({ featureId }): CadLocalFeature => {
+      if (leftOut.has(featureId) || withheld.has(featureId))
+        return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
+      return stateOf(featureId, ran.get(featureId));
+    });
+    return { ...shown, features: states };
   };
 
   const build = ({
@@ -398,13 +415,7 @@ export const makeBuilder = (
         return { featureId, status: "NOT_BUILT", message: null, parameterId: null };
       }
       isPastStop = isStop;
-      return {
-        featureId,
-        // Without a run it is suppressed, which is how it should be.
-        status: run?.status ?? "OK",
-        message: run?.message ?? (run?.statusEnum ? readable(run.statusEnum) : null),
-        parameterId: run?.faultyParameters[0] ?? null,
-      };
+      return stateOf(featureId, run);
     });
     const names = new Map(features.map((one) => [one.featureId, shownName(one)]));
     const fault = last?.fault?.message.replace(/^Uncaught: /, "");

@@ -115,6 +115,8 @@ interface Base {
   endedAt: OnshapeFeatureId | null | undefined;
   /** It ended there twice, so trying again would only cost time. */
   isInVain: boolean;
+  /** How often the worker ended while it built a draft of it part by part. After two, it is left at that. */
+  endedInParts: number;
 }
 
 interface Rebuilding {
@@ -385,6 +387,31 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     };
   });
 
+  /**
+   * Builds a draft part by part, for a part that this computer does not rebuild as a whole. Null when it
+   * has none of its solids as Onshape does, and for a part without a shape of Onshape's.
+   */
+  const buildInParts = Effect.fn("CadLocalRebuilds.buildInParts")(function* (
+    { threadId, ...request }: ToBuild,
+    base: Base,
+  ) {
+    const { onshape, ...original } = base.request;
+    if (typeof onshape?.path !== "string" || base.endedInParts > 1) return null;
+    const answer = yield* builder.build({
+      ...request,
+      draft: threadId,
+      onshape: null,
+      original: { ...original, onshapePath: onshape.path },
+    });
+    if (answer.type === "ended") {
+      base.endedInParts += 1;
+      return null;
+    }
+    base.endedInParts = 0;
+    const { modelId, partly } = answer;
+    return partly && modelId !== null ? { ...partly, modelId } : null;
+  });
+
   /** False once another part has taken the place of this one, or its Variable Studios have changed. */
   const isCurrent = Effect.fnUntraced(function* (threadId: ThreadId, draft: CadDraft) {
     const history = yield* mirror.readHistory({ threadId });
@@ -429,7 +456,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           )
         : [];
     const looks = [...(lastLooks ?? []), ...(draft.partLooks ?? [])];
-    const built = yield* build({ ...toBuild(threadId, modelPath, base.request, draft), looks });
+    const wanted = { ...toBuild(threadId, modelPath, base.request, draft), looks };
+    const built = yield* build(wanted);
 
     if (isBuiltAsInBase(draft, built, base.endedAt)) {
       base.endedAt = undefined;
@@ -438,11 +466,16 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     }
 
     // Only a part that is known to be built here as in Onshape has a shape to show.
-    let isTrusted = base.comparison?.result === "same";
-    const modelId = isTrusted ? built.modelId : null;
+    const isWhole = base.comparison?.result === "same";
+    const inParts =
+      of._tag === "local" && originalStopOf(base, null) !== null
+        ? yield* buildInParts(wanted, base)
+        : null;
+    let isTrusted = isWhole || inParts !== null;
+    const modelId = isWhole ? built.modelId : (inParts?.modelId ?? null);
     // Before the file is given away. Without them only their names cannot be changed, so nothing fails for it.
     const ownParts =
-      modelId === null
+      modelId === null || inParts !== null
         ? []
         : yield* readModelHeader(modelPath).pipe(
             Effect.map((header) => ownPartsIn(header, draft)),
@@ -455,8 +488,24 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           );
     const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
     const originalStop = originalStopOf(base, built.stop);
-    const resultOf = (isTrusted: boolean) => {
-      const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
+    const resultOf = (isTrusted: boolean): CadLocalResult => {
+      const stop = isTrusted && isWhole ? built.stop : withoutShape(base, built.stop);
+      if (isTrusted && inParts !== null) {
+        const { features, made, doubtful, modelId } = inParts;
+        const there = new Set(
+          features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
+        );
+        return {
+          draftRevision: draft.revision,
+          features,
+          stop,
+          ...(originalStop !== null && { originalStop }),
+          // What a deleted feature did to a part that is not built here is told by that part.
+          leftOut: leftOutOf(draft, there, true).filter(({ change }) => change !== "deleted"),
+          modelId,
+          partly: { made, doubtful },
+        };
+      }
       const inShape = new Set(
         built.features.flatMap(({ featureId, status }) =>
           status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
@@ -491,6 +540,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         // names and colors can have them.
         ...(lastLooks !== null &&
           ownParts !== null &&
+          isWhole &&
           !(built.stop && built.stop.reason in ENDED) && {
             keep: { madeOf: madeOf ?? "", result: resultOf(true) },
           }),
@@ -541,6 +591,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           stop: null,
           endedAt: undefined,
           isInVain: false,
+          endedInParts: 0,
         } satisfies Base);
   });
 

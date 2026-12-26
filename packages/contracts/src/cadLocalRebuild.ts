@@ -80,6 +80,19 @@ export const CadLocalResult = Schema.Struct({
    */
   originalStop: Schema.optionalKey(CadLocalStop),
   /**
+   * For a part that this computer does not rebuild as a whole, but some of its solids. The shape is then
+   * Onshape's last one, with what the draft made of those solids in their place. `features` has gaps, and
+   * `stop` still says why it is not all.
+   */
+  partly: Schema.optionalKey(
+    Schema.Struct({
+      /** The parts in the shape that were built here, by its ids. All others are as Onshape had them. */
+      made: Schema.Array(Schema.String),
+      /** Of those others, the ones that the draft may have made different. */
+      doubtful: Schema.Array(Schema.Struct({ partId: Schema.String, name: Schema.String })),
+    }),
+  ),
+  /**
    * The draft's changes that were not built, so no shape can show them. A deleted feature has no place
    * in the draft, so its place before the edits counts: it is one of them when a feature that stood
    * before it is still in the draft and was not built.
@@ -120,7 +133,10 @@ export const CadLocalResult = Schema.Struct({
    */
   syncedFaces: Schema.optionalKey(Schema.Array(CadNamedFace)),
 }).check(
-  Schema.makeFilter(({ features, stop, leftOut, modelId }) => {
+  Schema.makeFilter(({ features, stop, leftOut, modelId, partly }) => {
+    if (partly !== undefined) {
+      return (modelId !== null && stop !== null) || "A shape in parts is there, and is not all.";
+    }
     // What is built is the start of the list, so the first feature that is not ends it.
     const firstNotBuilt = features.findIndex(({ status }) => status === "NOT_BUILT");
     const end = firstNotBuilt === -1 ? features.length : firstNotBuilt;
