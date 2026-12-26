@@ -55,6 +55,7 @@ import {
   LOADED,
   milestoneOf,
   rebuiltHere,
+  SYNCED,
 } from "../../../test/fakeCad";
 import {
   ENVIRONMENT_ID,
@@ -657,6 +658,34 @@ it("22 keeps the way to the sign-in window inside a narrow panel, also in longer
   await shot("robot-older-waiting-narrow");
   await act(() => close(false));
   await opened;
+});
+
+it("F3 F22 asks for no sync that Weaver does by itself, and only then", async () => {
+  const { status, pieces } = robot();
+  const older = { pieces, status: { ...status, isOlderThanPart: true } };
+  const { documentId, workspaceId, microversionId } = older.pieces.assembly.ref;
+  const merged = { _tag: "merged", mergedInto: SYNCED, microversionId, unchecked: false } as const;
+  const { plan } = batchOf(merged);
+  const sentTo = (source: Partial<typeof plan.source>, finishing?: "updating") =>
+    batchOf(merged, {
+      plan: { ...plan, source: { ...plan.source, ...source } },
+      ...(finishing && { finishing }),
+    });
+  const here = { documentId, workspaceId };
+  await using app = await openRobot({ assembly: older, batch: sentTo(here, "updating") });
+  const note = page.getByText("The assembly is older than the open part.");
+  const sync = page.getByRole("button", { name: /^(Synced .*\. )?Sync$/ }).first();
+  await expect.element(sync).toBeDisabled();
+  await expect.element(note).not.toBeInTheDocument();
+  // It has stopped, and the assembly is still the old one.
+  await act(() => app.cad.set({ batch: sentTo(here) }));
+  await expect.element(note).toBeVisible();
+  await expect.element(sync).toBeEnabled();
+  // A part of another document has nothing to do with this assembly.
+  const elsewhere = { documentId: OnshapeDocumentId.make(id("f")), workspaceId };
+  await act(() => app.cad.set({ batch: sentTo(elsewhere, "updating") }));
+  await expect.element(sync).toBeEnabled();
+  await expect.element(note).toBeVisible();
 });
 
 it("16 says of a part where its place is set, and of one that is gone what to do", async () => {

@@ -60,6 +60,8 @@ export class CadPartAndRobot extends Context.Service<
     readonly followMerge: (
       input: CadThreadInput & { readonly source: CadPartStudioRef },
     ) => Effect.Effect<void>;
+    /** Returns once what `followMerge` or a sync has set off is through, also if it failed. */
+    readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
     /**
      * For an agent that is about to read or edit the part. Brings it up to date first if it is older than the
      * robot, waits a while for that, and says why it is older all the same. Null when it is not.
@@ -344,10 +346,12 @@ const make = Effect.gen(function* () {
     });
 
   const syncRobot = andThenRefresh(assemblies.sync);
+  /** The last `followMerge` of each thread. */
+  const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
   )(function* ({ threadId, source }) {
-    yield* assemblies.readFrom({ threadId }).pipe(
+    const fiber = yield* assemblies.readFrom({ threadId }).pipe(
       Effect.flatMap((robot) =>
         robot !== null && isOn(robot, source) && robot.ref.microversionId !== source.microversionId
           ? syncRobot({ threadId })
@@ -358,6 +362,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.forkIn(scope),
     );
+    following.set(threadId, fiber);
   });
 
   /** `status` with a word about which one is older, again whenever `other` has been read anew. */
@@ -408,7 +413,18 @@ const make = Effect.gen(function* () {
         older === "robot" && status !== null ? { ...status, isOlderThanPart: true } : status,
     );
 
+  const settled: CadPartAndRobot["Service"]["settled"] = Effect.fn("CadPartAndRobot.settled")(
+    function* ({ threadId }) {
+      // Only the first of them can set off the second.
+      const follows = following.get(threadId);
+      if (follows !== undefined) yield* Fiber.await(follows);
+      const refreshes = running.get(threadId);
+      if (refreshes !== undefined) yield* Fiber.await(refreshes);
+    },
+  );
+
   return CadPartAndRobot.of({
+    settled,
     openRobot,
     syncRobot,
     openPart: unlessTaken(andThenRefresh(importPart)),
