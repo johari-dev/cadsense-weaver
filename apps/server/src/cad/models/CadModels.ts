@@ -841,7 +841,7 @@ const make = Effect.gen(function* () {
     "CadModels.keptMilestones",
   )(function* (threadId) {
     const recordPath = yield* threadPath(threadId);
-    if (!(yield* fs.exists(recordPath))) return new Set();
+    if (!(yield* fs.exists(recordPath))) return new Set<CadMilestoneId>();
     const { milestones = [] } = yield* readThreadModels(recordPath);
     return new Set(milestones.map(({ milestoneId }) => milestoneId));
   }, Effect.catch(localFailed));

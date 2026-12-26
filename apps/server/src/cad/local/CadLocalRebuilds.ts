@@ -616,6 +616,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const was = old && decodeResult(old.result);
       // Of another revision, it is of what this message or milestone stood for before.
       if (
+        old &&
         was?._tag === "Some" &&
         was.value.modelId === old.modelId &&
         was.value.draftRevision === draft.revision
