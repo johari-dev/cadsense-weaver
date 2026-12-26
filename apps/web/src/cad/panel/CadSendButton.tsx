@@ -46,7 +46,8 @@ export function CadSendButton({
             <Button
               size={props.type === "submit" ? "icon-sm" : "icon-xs"}
               variant="ghost-muted"
-              className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              // Narrower than the others, or a phone's header needs a second line.
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-9"
               aria-label={gt`More ways to send`}
               disabled={props.disabled}
               onPointerDown={props.onPointerDown}
