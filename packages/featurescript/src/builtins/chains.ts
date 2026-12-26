@@ -144,6 +144,8 @@ export interface Chain {
   readonly picked: readonly Segment[];
   readonly segments: readonly Segment[];
   readonly closed: boolean;
+  /** Some of its edges were drawn against its way. */
+  readonly mixed: boolean;
 }
 
 /** `edges` in chains, each the way its first picked edge runs. */
@@ -192,6 +194,7 @@ export function chainsOf(
       picked: links.map(({ one }) => one),
       segments: links.map(({ way }) => way),
       closed: isClosed(),
+      mixed: links.some(({ one, way }) => one.from !== way.from),
     });
   }
   return chains;

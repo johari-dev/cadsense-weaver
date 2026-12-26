@@ -27,7 +27,16 @@ import {
   type Segment,
   type Vec2,
 } from "./chains.ts";
-import { idOf, isOrdered, kernel, magnitude, normalized, resolve, vector } from "./geometryArgs.ts";
+import {
+  idOf,
+  isFacingKnown,
+  isOrdered,
+  kernel,
+  magnitude,
+  normalized,
+  resolve,
+  vector,
+} from "./geometryArgs.ts";
 import type { StdBuiltinName } from "./stdBuiltinNames.generated.ts";
 
 /**
@@ -125,16 +134,19 @@ export const OFFSET_WIRE_BUILTINS = {
     const drawn = new Set(
       segments.filter((_, i) => typeof edges[i]!.sketch?.entityId === "string"),
     );
+    if (!isFacingKnown(call, model, oc, definition.getField("edges")))
+      return call.unsupported(
+        "This pick finds lines of sketches that face opposite ways, and which one Onshape goes by isn't known. Pick them one by one, the one that says the way first.",
+      );
     // All a sketch drew, picked at once, goes by the first it drew, as recorded.
     const ordered = isOrdered(call, model, oc, definition.getField("edges"), { drawn: true });
     const shapes = chainsOf(call, segments, "thin wall").map((chain): Band => {
-      const isMixed = chain.picked.some((one) => !chain.segments.includes(one));
       const oneSided = !chain.closed && right !== left;
       if (oneSided && !drawn.has(chain.first))
         return call.unsupported(
           "Which side of this edge Onshape puts a thin wall's thickness on isn't known. Pick a line drawn in the sketch.",
         );
-      if (oneSided && isMixed && !ordered)
+      if (oneSided && chain.mixed && !ordered)
         return call.unsupported(
           "This pick finds lines drawn both ways, and which one Onshape goes by isn't known. Pick them one by one, the one that says the side first.",
         );
