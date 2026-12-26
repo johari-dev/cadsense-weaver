@@ -2971,13 +2971,25 @@ chapter("One click into main", async () => {
     return [check("Main's width", onshape.mainSize("width") === 88, false)];
   });
   await step("It is in main, with one merge, and the branch is gone", async (page) => {
-    // Slow enough to see everything that is on screen only while Weaver goes on by itself.
+    // What is on screen only while Weaver goes on by itself: the check is one read, held until that is seen.
+    const checkSeen = Promise.withResolvers<void>();
+    onshape.fake.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.fake.interfere({
+          on: isListRead,
+          before: Effect.promise(() => checkSeen.promise),
+        }),
+      ),
+    });
     onshape.slowDown(400);
     const heard = await watchWords(
       page,
       /Merged, not checked yet|Check what happened|from before the merge|Delete the temporary branch|Checking your main workspace|Updating the panel/,
     );
     landing.resolve();
+    await line().getByText("Checking your main workspace").waitFor({ timeout: 60_000 });
+    checkSeen.resolve();
     await isInMain();
     await sees("1 change");
     await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
