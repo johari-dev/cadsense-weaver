@@ -504,10 +504,11 @@ const handlersWith = (
             changes,
             problems: boundedProblems(checkDraft(after).problems),
             rebuilt: bounded([
-              ...rebuilt,
-              ...(result !== null && made === null
+              // There is a shape, so nobody may take an empty list for a draft without parts.
+              ...(result !== null && result.modelId !== null && !made?.length
                 ? ["Which parts came out could not be seen now. Use cad_check for them."]
                 : []),
+              ...rebuilt,
             ]),
             parts: bounded([
               // Without any, nobody knows where the names go.
