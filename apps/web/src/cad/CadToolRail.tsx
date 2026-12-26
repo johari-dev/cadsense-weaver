@@ -12,6 +12,13 @@ import { moveAlong } from "./moveAlong";
 
 type Position = "start" | "source" | "end";
 const Header = createContext<Record<Position, HTMLElement | null> | null>(null);
+const Below = createContext<HTMLElement | null>(null);
+
+/** A tool that needs room of its own. The viewer still gets the full remaining frame. */
+export function BelowModel({ children }: { readonly children: ReactNode }) {
+  const host = use(Below);
+  return host ? createPortal(children, host) : null;
+}
 
 /** Keep each control with its own state and handlers, but lay them out together above the canvas. */
 export function InModelHeader({
@@ -73,6 +80,7 @@ export function CadModelArea({
   readonly another?: ReactNode;
   readonly comparing?: boolean;
 }) {
+  const [below, setBelow] = useState<HTMLDivElement | null>(null);
   const [start, setStart] = useState<HTMLDivElement | null>(null);
   const [source, setSource] = useState<HTMLDivElement | null>(null);
   const [end, setEnd] = useState<HTMLDivElement | null>(null);
@@ -105,9 +113,15 @@ export function CadModelArea({
         className="@container relative min-h-0 flex-1 pb-(--cad-row) pl-(--cad-rail)"
       >
         <div className="absolute inset-0">
-          <Header value={{ start, source, end }}>{children}</Header>
+          <Below value={below}>
+            <Header value={{ start, source, end }}>{children}</Header>
+          </Below>
         </div>
       </div>
+      <div
+        ref={setBelow}
+        className="flex min-h-0 max-h-[48%] flex-col px-2.5 pb-2.5 empty:hidden"
+      />
     </div>
   );
 }

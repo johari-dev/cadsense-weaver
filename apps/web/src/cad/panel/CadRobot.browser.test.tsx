@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   type CadApplyInput,
   type CadAssembly,
+  type CadDrive,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
   CadBatchId,
@@ -3556,4 +3557,217 @@ it("G6 G10 an edit from before does not change the view later, nor what another 
   await act(() => app.cad.set({ draftEditedAt: "zzz" }));
   await act(() => app.cad.set({ draftEditedAt: minute(6) }));
   await onPart();
+});
+
+const sourceOfDrive = { kind: "assumption", detail: "Parallel axes" } as const;
+const shaft = { direction: [1, 0, 0], source: sourceOfDrive };
+const driveStudy: CadDrive.Study = {
+  revision: "before",
+  state: "proposed",
+  history: null,
+  notes: [],
+  gaps: [],
+  unlistedParts: 4,
+  review: { reinspect: [], removed: [], omissionsChanged: false },
+  proposal: {
+    groups: [
+      {
+        key: "input",
+        kind: "motor",
+        pieces: ["arm gear motor"],
+        source: sourceOfDrive,
+        axis: shaft,
+        motor: { model: "Kraken X60", facing: ["along"], source: sourceOfDrive },
+      },
+      {
+        key: "roller",
+        kind: "shaft",
+        pieces: ["arm p2"],
+        source: sourceOfDrive,
+        axis: shaft,
+        drive: {
+          from: "input",
+          kind: "crossed_belt",
+          teeth: { driver: 30, driven: 24 },
+          source: sourceOfDrive,
+        },
+      },
+    ],
+    omissions: ["No load included"],
+  },
+};
+
+it("shows a drive only on its drawing and previews parts without disturbing a pick", async () => {
+  const world = withNew([]);
+  await using app = await openRobot(world, 360);
+  const toggle = button("Drive check");
+  await expect.element(button("Measure")).toBeVisible();
+  await expect.element(toggle).not.toBeInTheDocument();
+  await act(() => app.cad.set({ drive: { study: driveStudy, check: null } }));
+  await toggle.click();
+  const drive = page.getByRole("region", { name: "Drive" });
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/1\.25× motor/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/reversed/));
+  const frame = app.viewer.canvas.closest("[data-cad-frame]")!;
+  expect(frame.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    drive.element().getBoundingClientRect().top,
+  );
+  await shot("drive-narrow");
+  await app.click("arm b2");
+  await drive.getByRole("button", { name: /roller/ }).hover();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm b2", "arm p2"]));
+  await button("Close drive check").click();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["arm b2"]));
+  await toggle.click();
+  await act(() =>
+    app.cad.set({
+      assembly: { ...world.assembly, status: { ...world.assembly.status, isLoading: true } },
+    }),
+  );
+  await expect.element(toggle).not.toBeInTheDocument();
+  await expect.element(drive).not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({
+      assembly: world.assembly,
+      drive: {
+        study: {
+          ...driveStudy,
+          state: "stale",
+          proposal: null,
+          review: { ...driveStudy.review, reinspect: ["roller"] },
+        },
+        check: null,
+      },
+    }),
+  );
+  await expect.element(toggle).toBeVisible();
+  if (drive.elements().length === 0) await toggle.click();
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/CAD changed/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/roller/));
+  await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/1\.25/));
+});
+
+it("marks an unloaded speed ceiling and limits estimates to the named pair in this position", async () => {
+  const study = {
+    ...driveStudy,
+    gaps: [
+      {
+        group: "roller",
+        from: { id: "arm p2", name: "Plate" },
+        to: { id: "bumper", name: "Bumper" },
+        boxGapMm: 28.2,
+        closerBox: { id: "arm p1", name: "Other plate" },
+      },
+    ],
+  };
+  await using app = await openRobot({
+    ...withNew([]),
+    drive: {
+      study,
+      check: {
+        revision: study.revision,
+        output: "roller",
+        mode: { value: "standard", source: sourceOfDrive },
+        goal: { speed: 8000, unit: "rpm", source: sourceOfDrive },
+      },
+    },
+  });
+  await button("Drive check").click();
+  const drive = page.getByRole("region", { name: "Drive" });
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/7,500 rpm/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Out of reach/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/28\.2 mm/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Plate/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Bumper/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Other plate/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Usable stroke unknown/));
+  await shot("drive-goal");
+  await act(() => app.cad.set({ drive: { study: driveStudy, check: null } }));
+  await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/7,500 rpm/));
+  await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/28\.2 mm/));
+});
+
+it("keeps the frame still during a drag and displays small reductions accurately", async () => {
+  const proposal = driveStudy.proposal!;
+  const study = {
+    ...driveStudy,
+    proposal: {
+      ...proposal,
+      groups: proposal.groups.map((group) =>
+        group.drive?.kind === "crossed_belt"
+          ? { ...group, drive: { ...group.drive, teeth: { driver: 1, driven: 64 } } }
+          : group,
+      ),
+    },
+  };
+  await using app = await openRobot({ ...withNew(BRACES), drive: { study, check: null } });
+  await button("Drive check").click();
+  const ratio = page.getByText(/0\.01563× motor/);
+  const frame = app.viewer.canvas.closest("[data-cad-frame]")!;
+  await app.click("placed-1");
+  const up = slider("Up");
+  await expect.element(up).toBeVisible();
+  const height = frame.clientHeight;
+  app.viewer.project = ([x, , z]) => ({ x: 380 + x * 1000, y: frame.clientHeight / 2 - z * 1000 });
+  await drag(
+    up.element(),
+    { x: 0, y: -60 },
+    () => {
+      expect(frame.clientHeight).toBe(height);
+      expect(
+        ratio.elements().every((element) => !element.checkVisibility({ visibilityProperty: true })),
+      ).toBe(true);
+    },
+    { steps: 5 },
+  );
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1100, 0, 60]));
+  await expect.element(ratio).toBeVisible();
+});
+
+it("follows a fresh check on another output and shows what rules out the goal", async () => {
+  const proposal = driveStudy.proposal!;
+  const study = {
+    ...driveStudy,
+    proposal: {
+      ...proposal,
+      groups: [
+        { key: "spare", kind: "shaft" as const, pieces: ["arm p1"], source: sourceOfDrive },
+        ...proposal.groups,
+      ],
+    },
+  };
+  await using app = await openRobot({ ...withNew([]), drive: { study, check: null } });
+  await button("Drive check").click();
+  const drive = page.getByRole("region", { name: "Drive" });
+  const output = drive.getByRole("combobox");
+  await output.selectOptions("spare");
+  await expect.element(output).toHaveValue("spare");
+  await act(() =>
+    app.cad.set({
+      drive: {
+        study,
+        check: {
+          revision: study.revision,
+          output: "roller",
+          mode: { value: "standard", source: sourceOfDrive },
+          goal: {
+            speed: 5000,
+            unit: "rpm",
+            source: sourceOfDrive,
+            includesBranches: true,
+            efficiency: { value: 0.9, source: sourceOfDrive },
+            load: {
+              unit: "N m",
+              resistance: 12,
+              source: { kind: "assumption", detail: "Heavy load" },
+            },
+          },
+        },
+      },
+    }),
+  );
+  await expect.element(output).toHaveValue("roller");
+  await expect.element(drive.getByRole("img", { name: /Assumption.*Heavy load/ })).toBeVisible();
+  await drive.getByText("Out of reach").click();
+  await vi.waitFor(() => expect(drive.element().textContent).toContain("nominal stall effort"));
 });

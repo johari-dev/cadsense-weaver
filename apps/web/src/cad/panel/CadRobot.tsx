@@ -54,6 +54,7 @@ import { PickedPartCard, ShowPartButton, useOpenPart } from "./CadRobotPart";
 import { canSendWith, isOfRobot, needsLinkFor, RobotSend } from "./CadRobotSend";
 import type { InUse } from "./followAgent";
 import type { LinkQuestion } from "./linkQuestion";
+import { DriveTool, useDrivePanel } from "./CadDrivePanel";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
@@ -191,6 +192,7 @@ function OpenedRobot(props: {
     { keepRejected: true },
   );
   /** The ids of the parts that are lit up. */
+  const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
   const [measuring, setMeasuring] = useState(false);
@@ -355,6 +357,20 @@ function OpenedRobot(props: {
   // A sync can take a piece away, and its place may go to nobody.
   const known = new Set([...assembly.pieces, ...newPieces].map(({ path }) => pieceId(path)));
   const lit = measuring ? [] : selected.filter((id) => known.has(id));
+  const highlighted = measuring || !pointed.length ? lit : [...new Set([...lit, ...pointed])];
+  const [driveLayer, setDriveLayer] = useState<HTMLDivElement | null>(null);
+  const [choice, setChoice] = useState<{ assembly: string; output: string; check: string } | null>(
+    null,
+  );
+  const [driveOpen, setDriveOpen] = useState(false);
+  const moving = move !== null && move.place !== onlyOne?.place;
+  const { drive, paused } = useDrivePanel(
+    props.threadRef,
+    status,
+    isListCurrent && phase === "live" && newParts.broken === null ? newParts.placing : null,
+    copy,
+    moving,
+  );
   const hasPick = lit.length > 0 || pickedBought !== null;
   usePanelKeys({
     undo: () => void newParts.step("undo"),
@@ -364,16 +380,17 @@ function OpenedRobot(props: {
       // Without a robot it only waits to go on.
       else if (measuring && viewer !== null) setMeasuring(false);
       else if (cutting) setCutting(false);
+      else if (drive && driveOpen) setDriveOpen(false);
       else return false;
       return true;
     },
   });
-  const showLit = useEffectEvent(() => viewer?.select(lit));
+  const showLit = useEffectEvent(() => viewer?.select(highlighted));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer draws outside React, and forgets what is lit up with every new file of the robot
   useEffect(() => {
     showLit();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another viewer or file has nothing lit up yet, and the list is a new one in every render
-  }, [viewer, lit.join("\n")]);
+  }, [viewer, highlighted.join("\n")]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to clicks on the model, which the viewer draws outside React
   useEffect(() => {
     if (viewer === null) return;
@@ -605,6 +622,9 @@ function OpenedRobot(props: {
       className="pointer-events-none absolute inset-0"
     >
       {opening.question}
+      {drive && driveOpen && !paused && !cutting && !measuring ? (
+        <div ref={setDriveLayer} className="absolute inset-0 overflow-hidden" aria-hidden />
+      ) : null}
       {cutting ? (
         <CadSection viewer={viewer} unit="mm" bar={sectionBar} onClose={() => setCutting(false)} />
       ) : null}
@@ -700,6 +720,28 @@ function OpenedRobot(props: {
               onCut={setCutting}
             />
           )}
+          {viewer && drive ? (
+            <DriveTool
+              key={viewed}
+              panel={drive}
+              paused={paused}
+              chosen={
+                choice?.assembly === viewed &&
+                (!drive.check || choice.check === JSON.stringify(drive.check))
+                  ? choice.output
+                  : undefined
+              }
+              onChoose={(output) =>
+                setChoice({ assembly: viewed, output, check: JSON.stringify(drive.check) })
+              }
+              layer={driveLayer}
+              viewer={viewer}
+              open={driveOpen}
+              onOpen={setDriveOpen}
+              onPoint={setPointed}
+              threadRef={props.threadRef}
+            />
+          ) : null}
           {drawnNew.length === 0 || viewer === null ? null : (
             <RobotVisibility shown={showsRobot} onShow={show} />
           )}

@@ -43,7 +43,7 @@ import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import { writeModelFile } from "../models/writeModelFile.ts";
 import * as CadDrives from "./CadDrives.ts";
-import { DriveCheck } from "./check.ts";
+import { DriveCheck } from "@t3tools/shared/cadDrive";
 
 // Only the open robot is stood in for. Use the app's MCP registration, caller checks and disk store.
 const features = Schema.decodeSync(Schema.Array(OnshapeFeature))(bracket.features);

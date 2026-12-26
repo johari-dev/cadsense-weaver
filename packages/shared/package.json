@@ -100,6 +100,10 @@
       "types": "./src/DrainableWorker.ts",
       "import": "./src/DrainableWorker.ts"
     },
+    "./cadDrive": {
+      "types": "./src/cadDrive.ts",
+      "import": "./src/cadDrive.ts"
+    },
     "./cadAssembly": {
       "types": "./src/cadAssembly.ts",
       "import": "./src/cadAssembly.ts"

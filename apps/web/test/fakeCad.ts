@@ -19,6 +19,7 @@ import {
   type CadBoughtAnswer,
   type CadBoughtPart,
   type CadDraft,
+  type CadDrive,
   type CadDraftVersion,
   type CadError,
   type CadFeatureProblem,
@@ -251,6 +252,7 @@ export interface CadWorld {
   /** When an agent last changed the draft. */
   readonly draftEditedAt: string | null;
   readonly syncing: boolean;
+  readonly drive: CadDrive.Panel | null;
   readonly batch: CadBatch | null;
   /** What this computer made of the draft. Null on a server that cannot rebuild one. */
   readonly rebuild: CadLocalRebuild | null;
@@ -352,6 +354,7 @@ const EMPTY: CadWorld = {
   draft: null,
   draftEditedAt: null,
   syncing: false,
+  drive: null,
   batch: null,
   rebuild: null,
   milestones: [],
@@ -507,6 +510,17 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(CAD_WS_METHODS.cancelAssembly, (input: CadThreadInput & { revision: number }) =>
       work({ method: "cancelAssembly", input }, Effect.void),
+    ),
+    answerRpc(
+      CAD_WS_METHODS.subscribeDrive,
+      ({ threadId, drawing }: CadThreadInput & { drawing: CadDrive.Drawing }) =>
+        pick((state) =>
+          isIn(threadId, state) &&
+          state.assembly?.status.robot?.modelId === drawing.modelId &&
+          state.placing?.revision === drawing.placingRevision
+            ? state.drive
+            : null,
+        ),
     ),
     answerRpc(CAD_WS_METHODS.subscribePlacing, () =>
       pick((state) => state).pipe(

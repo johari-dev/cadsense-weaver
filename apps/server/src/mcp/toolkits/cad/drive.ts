@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadDrives from "../../../cad/mechanism/CadDrives.ts";
-import { DriveCheck } from "../../../cad/mechanism/check.ts";
+import { DriveCheck } from "@t3tools/shared/cadDrive";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
