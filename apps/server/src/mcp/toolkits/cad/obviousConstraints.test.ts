@@ -204,14 +204,18 @@ describe("constraints a sketch shows by itself", () => {
   });
 
   it("leaves whole circles, points and curves with hardly a length as they are", () => {
+    const bent = arc("bent", [0, 0.01], 0.01);
     const alone = [
       { ...arc("ring", [0, 0], 0.01), endParam: 2 * Math.PI },
       { ...arc("whole", [-0.02, 0], 0.01), btType: "BTMSketchCurve-4", endParam: 2 * Math.PI },
-      { ...arc("flat", [0, -1], 1), endParam: 1e-4 },
-      line("dot", [0.05, 0], [0.050000009, 0.000000006]),
+      // So flat that its center could be anywhere, and one whose rounded direction puts its ends off its circle.
+      { ...arc("flat", [-0.99, 0], 1), endParam: 1e-4 },
+      { ...bent, geometry: { ...bent.geometry, xDir: 1.0000001 } },
+      { ...line("other", [0.01, 0.01], [0.02, 0.01]), btType: "BTMSketchCurve-4" },
+      line("dot", [0.01, 0.01], [0.0100009, 0.01]),
       { btType: "BTMSketchPoint-158", entityId: "point", x: 0.01, y: 0.01 },
     ];
-    // It meets the ring, the circle and the point.
+    // It meets each of them.
     const out = line("out", [0.01, 0], [0.01, 0.01]);
     const feature = withObviousConstraints(sketch([...alone, out]));
     expect(shown(sketch([...alone, out]))).toEqual(["VERTICAL out"]);
@@ -232,6 +236,7 @@ describe("constraints a sketch shows by itself", () => {
       sketch([]),
       // A name for two things, and things without a proper one.
       sketch([...rectangle(), line("bottom.end", [0.02, 0.03], [0.03, 0.03])]),
+      sketch([...rectangle(), line("heldByWeaver1", [0.02, 0.03], [0.03, 0.03])]),
       sketch([...rectangle(), line("bottom", [0.02, 0.03], [0.03, 0.03])]),
       sketch([
         { ...arc("round", [0, 0], 0.01), centerId: "round.start" },
@@ -268,6 +273,7 @@ describe("constraints a sketch shows by itself", () => {
     ).toBe("all");
     expect(change([...rectangle(), arc("round", [0.03, 0.02], 0.005)])).toBe("all");
     expect(change(rectangle(0.08))).toBe("all");
+    expect(change(rectangle(0.08).toReversed())).toBe("all");
     // The bottom rises to the right, so it is neither level nor does it meet the right side.
     const [, ...rest] = rectangle();
     const [, startsAtLeft, isLevel] = [added[0], added[3], added[4]];

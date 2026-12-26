@@ -1293,6 +1293,19 @@ live("V22 holds a new sketch as it is in the end, and lets go when it is drawn d
     });
     expect(yield* kinds).toMatchObject({ renamed: ["mine LENGTH"], own: ["mine HORIZONTAL"] });
     expect(third.sketches).toBeUndefined();
+    // However many and long the names are, those that are given are whole, and the rest is counted.
+    const many = yield* call("cad_edit", {
+      revision: third.revision,
+      edits: adding(
+        ...[1, 2, 3, 4, 5, 6, 7].map((at) => ({
+          ...sketch(`mountingPlateProfile${at}`, 0),
+          name: `Mounting plate profile ${at}${at === 1 ? " long".repeat(100) : ""}`,
+        })),
+      ),
+    });
+    expect(many.sketches).toMatch(
+      /^Weaver added .*… ?"? \(mountingPlateProfile1: HORIZONTAL\), .* \(mountingPlateProfile4: HORIZONTAL\), and 3 more\. 7 of 7 .* has no dimension, and \d more\.$/,
+    );
   }),
 );
 

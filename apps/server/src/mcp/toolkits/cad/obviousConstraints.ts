@@ -6,6 +6,7 @@ import { inputsOf, isObject, type JsonObject } from "./feature.ts";
 import { drawingOf } from "./sketchDimensions.ts";
 
 type Json = Schema.Json;
+type Point = readonly [x: number, y: number];
 interface Held {
   readonly kind: "COINCIDENT" | "HORIZONTAL" | "VERTICAL";
   /** Two ends of curves, or one line. */
@@ -22,8 +23,8 @@ const BY_WEAVER = "heldByWeaver";
 const SAME = 1e-8 / Math.SQRT2;
 /** The same where an arc ends: its center can move much further than its ends. */
 const SAME_ON_ARC = 1e-12;
-/** Shorter ones have no direction that is worth holding, and could shrink to nothing. */
-const MIN_LENGTH = 1e-7;
+/** Shorter curves are left alone. Onshape's kernel builds none below 1e-7, and holding one may shorten it. */
+const MIN_LENGTH = 1e-6;
 /** The sine of half the angle of an arc so flat, or so nearly a whole circle, that its center can be anywhere. */
 const MIN_BEND = 1e-3;
 
@@ -91,6 +92,17 @@ const hasClearNames = (entities: ReadonlyArray<Json>): boolean => {
   return true;
 };
 
+/** Whether an arc's ends say where its center is. Rounded directions put them off its circle. */
+const isFirm = (
+  { center, radius }: { readonly center: Point; readonly radius: number },
+  ends: ReadonlyArray<Point>,
+  angle: number,
+) =>
+  Math.abs(Math.sin(angle / 2)) >= MIN_BEND &&
+  ends.every(
+    ([x, y]) => Math.abs(Math.hypot(x - center[0], y - center[1]) - radius) <= SAME_ON_ARC,
+  );
+
 /**
  * What a sketch without constraints already shows: ends of curves that meet, and lines that are exactly
  * horizontal or vertical. It is true as drawn, so nothing has a reason to move, and no part of it follows from
@@ -102,7 +114,7 @@ export const obviousConstraints = (sketch: OnshapeFeature): ReadonlyArray<Held> 
   const { points, curves } = drawingOf(sketch);
   const corners: Array<Corner> = [];
   const joins: Array<Held> = [];
-  const cornerAt = (end: string, [x, y]: readonly [number, number], tolerance: number) => {
+  const cornerAt = (end: string, [x, y]: Point, tolerance: number) => {
     const at = corners.findIndex((one) => {
       const same = Math.min(one.same, tolerance);
       return (
@@ -140,7 +152,7 @@ export const obviousConstraints = (sketch: OnshapeFeature): ReadonlyArray<Held> 
     const isLine = curve.kind === "line";
     if (
       !isLine &&
-      Math.abs(Math.sin((Number(entity.endParam) - Number(entity.startParam)) / 2)) < MIN_BEND
+      !isFirm(curve, [start, end], Number(entity.endParam) - Number(entity.startParam))
     )
       continue;
     const same = isLine ? SAME : SAME_ON_ARC;
@@ -193,12 +205,28 @@ export const withObviousConstraints = (sketch: OnshapeFeature): OnshapeFeature =
   };
 };
 
+/** The names whose places right or up these constraints make equal. */
+const tiedBy = (held: ReadonlyArray<Held>, direction: "HORIZONTAL" | "VERTICAL") => {
+  const groups = new Map<string, ReadonlySet<string>>();
+  const groupOf = (name: string) => groups.get(name) ?? new Set([name]);
+  for (const { kind, of } of held) {
+    if (kind !== "COINCIDENT" && kind !== direction) continue;
+    const both = new Set(endsOf(of).flatMap((name) => [...groupOf(name)]));
+    for (const name of both) groups.set(name, both);
+  }
+  return (names: ReadonlyArray<string>) => names.every((name) => groupOf(names[0]!).has(name));
+};
+/** Two ends, or those of one line. */
+const endsOf = (of: ReadonlyArray<string>) =>
+  of.length === 1 ? [`${of[0]}.start`, `${of[0]}.end`] : of;
+
 /**
- * The changed sketch without those constraints of Weaver that it would not add to the new drawing: they would
+ * The changed sketch without those constraints of Weaver that no longer hold as it is drawn now: they would
  * pull it back to how it was. One that somebody else wrote or changed always stays.
  */
 export const withoutOutdated = (before: OnshapeFeature, after: OnshapeFeature): OnshapeFeature => {
   if (!Array.isArray(before.constraints) || !Array.isArray(after.constraints)) return after;
+  if (Equal.equals(before.entities, after.entities)) return after;
   const old = before.constraints;
   const isOurs = (one: Json): one is JsonObject =>
     isObject(one) &&
@@ -206,16 +234,22 @@ export const withoutOutdated = (before: OnshapeFeature, after: OnshapeFeature): 
     one.entityId.startsWith(BY_WEAVER) &&
     old.some((other: Json) => Equal.equals(one, other));
   if (!after.constraints.some(isOurs)) return after;
-  const saying = (kind: Json | undefined, of: ReadonlyArray<Json | undefined>) =>
-    JSON.stringify([kind, ...of.filter((one) => one !== undefined)]);
-  const stillTrue = new Set(
-    obviousConstraints({ ...after, constraints: [] }).map(({ kind, of }) => saying(kind, of)),
-  );
+  const shown = obviousConstraints({ ...after, constraints: [] });
+  const isLevel = tiedBy(shown, "HORIZONTAL");
+  const isUpright = tiedBy(shown, "VERTICAL");
   const constraints = after.constraints.filter((one: Json) => {
     if (!isOurs(one)) return true;
     const inputs = inputsOf(one.parameters);
-    const of = ["localFirst", "localSecond"].map((id) => inputs.get(id)?.value);
-    return stillTrue.has(saying(one.constraintType, of));
+    const ends = endsOf(
+      ["localFirst", "localSecond"].flatMap((id) => {
+        const name = inputs.get(id)?.value;
+        return typeof name === "string" ? [name] : [];
+      }),
+    );
+    return (
+      (one.constraintType === "VERTICAL" || isLevel(ends)) &&
+      (one.constraintType === "HORIZONTAL" || isUpright(ends))
+    );
   });
   return constraints.length === after.constraints.length ? after : { ...after, constraints };
 };
