@@ -24,6 +24,8 @@ import { cadEnvironment } from "./cadEnvironment";
 
 /** By thread, the send whose merge was asked for. Outlives the view that asked, which can close meanwhile. */
 const useAskedMerges = create<Readonly<Record<string, CadBatch | undefined>>>(() => ({}));
+/** So long the news of a merge may come after the answer to it. Both come from the same server. */
+const NEWS_BY_MS = 5_000;
 const forgetMerge = (key: string, asked: CadBatch) =>
   useAskedMerges.setState((now) => (now[key] === asked ? { [key]: undefined } : now));
 /** The same send can be ready once more on another branch, because main had moved. */
@@ -142,7 +144,9 @@ export function useCadActions(
     const result = await request;
     // The answer can be here before that news, and then the news ends it.
     const isUnderWay = result._tag === "Success" && !isAsAsked(asked, result.value);
-    if (!isUnderWay) forgetMerge(key, asked);
+    // Not only then: by the time this window looks again, all can be as at the click.
+    if (isUnderWay) setTimeout(forgetMerge, NEWS_BY_MS, key, asked);
+    else forgetMerge(key, asked);
     return result;
   };
   const run = async <Result extends AtomCommandResult<unknown, unknown>>(
