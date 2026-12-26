@@ -313,6 +313,30 @@ const seesLiveModel = async (page: Page) => {
   // The frame after the one that made it live.
   await page.waitForTimeout(300);
 };
+const seesNoModel = async (page: Page) => check("Models on screen", await pictures(page), []);
+/** Counts, in every frame until it is asked, how often a model comes on screen where there was none. */
+const watchPictures = async (page: Page) => {
+  await page.evaluate(() => {
+    const seen = { times: 0, isThere: false, isOver: false };
+    Object.assign(globalThis, { cadSeen: seen });
+    const look = () => {
+      const canvases = document.querySelectorAll('section[aria-label^="CAD"] canvas');
+      const isThere = [...canvases].some(
+        (canvas) => getComputedStyle(canvas).visibility !== "hidden",
+      );
+      if (isThere && !seen.isThere) seen.times += 1;
+      seen.isThere = isThere;
+      if (!seen.isOver) requestAnimationFrame(look);
+    };
+    look();
+  });
+  return () =>
+    page.evaluate(() => {
+      const { cadSeen } = globalThis as unknown as { cadSeen: { times: number; isOver: boolean } };
+      cadSeen.isOver = true;
+      return cadSeen.times;
+    });
+};
 /**
  * How wide the bracket is on screen, in percent of the view's height, which its scale follows. Measured
  * in the part of the panel that no control covers.
@@ -1934,34 +1958,48 @@ chapter("The whole robot", async () => {
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   const loading = () => panel().getByRole("progressbar", { name: "Loading parts" });
   const row = (name: string | RegExp) => parts().getByRole("button", { name, exact: true });
-  await step(
-    "An assembly opens from its link, and its parts arrive one after another",
-    async () => {
-      robot.slowDown(700);
-      robot.withhold("Cross tube");
-      robot.slowEdges(true);
-      await openThread("Practice robot");
-      await openCadPanel();
-      await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
-      await button("Open").click();
-      await loading().waitFor();
-      await until("a few of its parts", async () => {
-        const done = await loading().getAttribute("aria-valuenow");
-        return Number(done) >= 4;
-      });
-      // Whatever has a file by now is on screen, and can be turned.
-      await untilShows(running.page, "live");
-      return [check("Kinds of parts", await loading().getAttribute("aria-valuemax"), "11")];
-    },
-  );
-  await step("It says which parts Onshape gave no shape for", async () => {
+  const open = async () => {
+    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+    await button("Open").click();
+    await loading().waitFor();
+  };
+  const arrived = async () => Number(await loading().getAttribute("aria-valuenow"));
+  await step("While an assembly is being read, nothing of it can be seen or used", async (page) => {
+    robot.slowDown(700);
+    robot.withhold("Cross tube");
+    robot.slowEdges(true);
+    await openThread("Practice robot");
+    await openCadPanel();
+    await open();
+    await until("a few of its parts", async () => (await arrived()) >= 4);
+    await sees("Opening Practice robot");
+    await seesNoModel(page);
+    check("The list of parts", await parts().count(), 0);
+    return [check("Kinds of parts", await loading().getAttribute("aria-valuemax"), "11")];
+  });
+  await step("Cancel leads back to the link, and what was read is not read again", async (page) => {
+    const before = await arrived();
+    await button("Cancel").click();
+    await panel().getByLabel("Onshape link").waitFor();
+    const reads = () => onshape.reads.filter((one) => one === "gltf").length;
+    const from = reads();
+    await open();
+    await until("what was here before", async () => (await arrived()) >= before);
+    // Only those that it goes on with. Reading the others again would come before them.
+    check("Reads of what was here", Math.max(0, reads() - from - 4), 0);
+    await seesNoModel(page);
+    return [`${before} kinds were here before`];
+  });
+  await step("All that Onshape has appears at once, and it says what is missing", async (page) => {
+    const shown = await watchPictures(page);
     robot.slowDown(0);
     // The bumpers wait 10 seconds for their edges, and are then drawn without them.
     await loading().waitFor({ state: "detached", timeout: 30_000 });
     robot.slowEdges(false);
     const count = robot.countOf("Cross tube");
     await sees(`${count} parts are not shown: Onshape gave no shape for them.`);
-    return [`${count} cross tubes`];
+    await seesLiveModel(page);
+    return [`${count} cross tubes`, check("Pictures on the way there", await shown(), 1)];
   });
   await step("All of it is there after another try", async (page) => {
     robot.withhold(null);
@@ -2323,6 +2361,39 @@ chapter("New parts on the robot", async () => {
         "JHD at 60, 60, 410 | JHD at -140, 60, 350 | PART at 0, 60, 500",
       ),
     ];
+  });
+});
+
+chapter("New parts with no part open", async () => {
+  const { robot } = onshape;
+  // Other chapters may have put parts there already.
+  const before = robot.placed();
+  const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
+  await step("The robot is open, and the agent places one part", async (page) => {
+    await openThread("Second motor");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+    await button("Open").click();
+    await sees("Mates are not checked");
+    await sendMessage("Place Drive motor on the robot at 0, 60, 420");
+    await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
+    await sees("1 new part, not in Onshape.");
+    return [check("Parts open", await button(/^Back to /).count(), 0)];
+  });
+  await step("Send is there, and one click brings it to a temporary branch", async (page) => {
+    await sendDraft();
+    await card("Ready to merge").waitFor();
+    await sees("The new part is where you placed it.");
+    await seesLiveModel(page);
+    return [check("On the robot in main before the merge", robot.placed(), before)];
+  });
+  await step("It is merged, and the panel is still at the robot", async () => {
+    await button("Merge 1 new part").click();
+    await confirm("Merge 1 new part");
+    await card("Merged").waitFor();
+    await button("Done").click();
+    await parts().waitFor();
+    return [check("On the robot in main", robot.placed(), [...before, "PART at 0, 60, 420"])];
   });
 });
 

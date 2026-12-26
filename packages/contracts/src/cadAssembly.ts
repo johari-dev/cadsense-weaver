@@ -109,7 +109,7 @@ export const CadAssemblyStatus = Schema.Struct({
   /** One for each of its sources, in the same order. */
   shapes: Schema.Array(CadShapeState),
   /**
-   * What can be drawn, null before the first shape. `modelId` changes with every new file. Of an older
+   * What can be drawn, null until the reading has ended. `modelId` changes with every new file. Of an older
    * `revision` it is the robot from before a sync, which stays until every shape of the new one is here.
    * `missing` are the ids of pieces at that revision whose part Onshape names and does not draw.
    */
@@ -118,7 +118,7 @@ export const CadAssemblyStatus = Schema.Struct({
       modelId: Schema.String,
       revision: NonNegativeInt,
       missing: Schema.Array(Schema.String),
-      /** No shape was still to come when it was put together. */
+      /** Every shape had come or failed when it was put together. */
       isWhole: Schema.Boolean,
       /**
        * The parts in it that were placed here and are not in Onshape, by `CadPlacedPart.placedId`. A move
@@ -132,7 +132,10 @@ export const CadAssemblyStatus = Schema.Struct({
   ),
   /** The shapes there are could not be put together on this computer. `robot` is the last that could. */
   isDrawingBroken: Schema.Boolean,
-  /** What ended the reading before it was done, such as Onshape's limit. */
+  /**
+   * What ended the reading before it was done, such as Onshape's limit. Without a shape that is `waiting`,
+   * it is why one of those that `failed` never came.
+   */
   stoppedBy: Schema.NullOr(OnshapeError),
 });
 export type CadAssemblyStatus = typeof CadAssemblyStatus.Type;

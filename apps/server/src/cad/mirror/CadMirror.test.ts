@@ -929,6 +929,98 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    // W4 and W6 of the send from the robot: nobody asked for this import by itself.
+    it.effect("gives way to the import of a send only as the send knew it", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror } = world;
+        /** While Onshape answers the import, which has looked at the copy once by then. */
+        const meanwhile = (work: Effect.Effect<void>) => {
+          let isDone = false;
+          onshape.before = (path) => {
+            if (isDone || !path.endsWith("/features")) return Effect.void;
+            isDone = true;
+            return work;
+          };
+        };
+        const kept = Effect.gen(function* () {
+          const { manifest, workingFeatures } = yield* world.draft;
+          return { manifest, names: names(workingFeatures) };
+        });
+
+        // Opened or started since the send found none. Either waits for an import that is running.
+        yield* world.startPart();
+        const during = <A, E>(replace: Effect.Effect<A, E>) => replace;
+        const none = { revision: null, during };
+        const refused = yield* Effect.flip(mirror.importPartStudio({ threadId, url: URL }, none));
+        expect(refused).toEqual(requestError("draft-changed"));
+        expect(yield* kept).toEqual({ manifest: null, names: [] });
+
+        // Without edits an ordinary import takes its place, and this one only at that revision.
+        const { revision } = yield* world.draft;
+        const input = { threadId, url: URL, discardRevision: revision };
+        meanwhile(
+          world.editWorking((features) => [...features, added("meanwhile")]).pipe(Effect.orDie),
+        );
+        const edited = mirror.importPartStudio(input, { revision, during });
+        expect(yield* Effect.flip(edited)).toEqual(requestError("draft-changed"));
+        expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
+
+        // What it was for has changed.
+        const now = { ...input, discardRevision: (yield* world.draft).revision };
+        let isGone = false;
+        /** What the file says before and after the replacement, which is all within. */
+        const within: number[] = [];
+        const noted = world.readWorking.pipe(
+          Effect.map(({ revision }) => void within.push(revision)),
+          Effect.orDie,
+        );
+        meanwhile(Effect.sync(() => void (isGone = true)));
+        const only = {
+          revision: now.discardRevision,
+          during: <A, E>(replace: Effect.Effect<A, E>) =>
+            Effect.gen(function* () {
+              if (isGone) return yield* requestError("places-changed");
+              yield* noted;
+              return yield* Effect.tap(replace, noted);
+            }),
+        };
+        expect(yield* Effect.flip(mirror.importPartStudio(now, only))).toEqual(
+          requestError("places-changed"),
+        );
+        expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
+
+        // Edits that cannot be read are no revision of the draft, and must not go unseen either.
+        isGone = false;
+        const file = yield* world.fs.readFileString(world.workingPath);
+        meanwhile(world.fs.writeFileString(world.workingPath, "{ half an edit").pipe(Effect.orDie));
+        expect(yield* Effect.flip(mirror.importPartStudio(now, { ...only, during }))).toEqual(
+          requestError("draft-changed"),
+        );
+        expect(yield* world.fs.readFileString(world.workingPath)).toBe("{ half an edit");
+        yield* world.fs.writeFileString(world.workingPath, file);
+        // Nor those that somebody made from an older draft, which are kept in a file of their own.
+        const older = JSON.stringify({ ...JSON.parse(file), revision: 0 });
+        meanwhile(world.fs.writeFileString(world.workingPath, older).pipe(Effect.orDie));
+        expect(yield* Effect.flip(mirror.importPartStudio(now, { ...only, during }))).toEqual(
+          requestError("draft-changed"),
+        );
+        expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
+        expect(yield* world.keptAside).toEqual([older]);
+        const working = world.path.join(world.directory, "working");
+        for (const name of yield* world.fs.readDirectory(working))
+          if (name !== "features.json") yield* world.fs.remove(world.path.join(working, name));
+
+        onshape.before = () => Effect.void;
+        within.length = 0;
+        const opened = yield* mirror.importPartStudio(now, only);
+        const draft = yield* world.draft;
+        expect(draft.revision).toBe(opened);
+        expect(within).toEqual([now.discardRevision, opened]);
+        expect(draft.manifest).not.toBeNull();
+      }),
+    );
+
     it.effect("gives way to an import only when its features may go", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
@@ -1308,7 +1400,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit([...base, added("new")]);
         world.onshape.status = (path) => (path.endsWith("/gltf") ? 499 : 200);
         const failure = yield* Effect.flip(world.sync());
-        expect(failure).toEqual(new OnshapeUnavailableError({ maybeSent: true }));
+        expect(failure).toEqual(new OnshapeUnavailableError({ maybeSent: true, answer: "failed" }));
         expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
         expect(world.models.drops).toEqual([]);
       }),
@@ -1477,7 +1569,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* world.setValues(world.start.revision, change("width", "50 mm"));
         const draft = yield* world.draft;
         world.onshape.edit(base);
-        const failure = new OnshapeUnavailableError({ maybeSent: true });
+        const failure = new OnshapeUnavailableError({
+          maybeSent: true,
+          ...(status !== null && { answer: "failed" }),
+        });
         const isTable = (path: string) => path.endsWith(`/e/${TABLE}/variables`);
         if (status === null) world.onshape.fails = ({ path }) => (isTable(path) ? failure : null);
         else world.onshape.status = (path) => (isTable(path) ? status : 200);
@@ -1779,6 +1874,27 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           { ...nestedRow(null), name: "number" },
         ]);
       }),
+    );
+
+    it.effect.each([
+      ["sends what Weaver cannot read", { microversion: "none" }, "unreadable"],
+      ["answers with an error", { status: () => 503 }, "failed"],
+      [
+        "never answers",
+        { fails: () => new OnshapeUnavailableError({ maybeSent: true }) },
+        undefined,
+      ],
+    ] as const)(
+      "S7 Onshape %s, and only without an answer is it the connection",
+      ([, about, answer]) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          Object.assign(world.onshape, { table: SIZES, ...about });
+          const failure = yield* Effect.flip(world.import());
+          expect(failure).toMatchObject({ _tag: "OnshapeUnavailableError", maybeSent: true });
+          expect("answer" in failure ? failure.answer : undefined).toBe(answer);
+          expect(failure.message.includes("not the connection")).toBe(answer !== undefined);
+        }),
     );
 
     it.effect.each([

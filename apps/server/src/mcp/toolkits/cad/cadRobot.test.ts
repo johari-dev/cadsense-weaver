@@ -18,6 +18,7 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
@@ -318,7 +319,9 @@ const connect = Effect.fn("connect")(function* (
             open: () => Effect.die("An agent opens nothing."),
             readFrom: () => Effect.die("unused"),
             learnTabVersions: () => Effect.die("unused"),
+            studioFor: () => Effect.die("unused"),
             sync: () => Effect.die("An agent syncs nothing."),
+            cancel: () => Effect.die("An agent cancels nothing."),
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),
@@ -498,6 +501,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
         ...status,
         shapes: ["ready", "failed", "waiting"],
         robot: { ...status.robot!, revision: 6, isWhole: false },
+        stoppedBy: new OnshapeUnavailableError({ maybeSent: true, answer: "failed" }),
       },
     });
     const notes = [
@@ -505,6 +509,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
       "The picture is from before everything was loaded, so it can lack parts that are here by now.",
       "1 kind of parts is not loaded yet, and only the user can go on, in the CAD panel.",
       "1 kind of parts could not be loaded.",
+      "Loading stopped: Onshape answered with an error. It is not the connection. Trying again in a few minutes can help.",
       // The old picture was made when these may still have been there.
       LEFT_OUT.replace(
         "Not in the picture",
@@ -1191,7 +1196,11 @@ it("T1 turns about the robot's axes, one after the other", () => {
 });
 
 /** A part that was drawn here, or one with a base in a document of this id. */
-const draftIn = (documentId: string | null, isMerged: boolean): CadDraft => {
+const draftIn = (
+  documentId: string | null,
+  isMerged: boolean,
+  workspaceId: string = assembly.ref.workspaceId,
+): CadDraft => {
   const feature = {
     featureId: OnshapeFeatureId.make("own-1"),
     featureType: "extrude",
@@ -1204,7 +1213,11 @@ const draftIn = (documentId: string | null, isMerged: boolean): CadDraft => {
         : {
             formatVersion: 1,
             name: "Gusset",
-            source: { ...assembly.ref, documentId: OnshapeDocumentId.make(documentId) },
+            source: {
+              ...assembly.ref,
+              documentId: OnshapeDocumentId.make(documentId),
+              workspaceId: OnshapeWorkspaceId.make(workspaceId),
+            },
             accountId: OnshapeUserId.make(id("4")),
             apiVersion: "v17",
             serializationVersion: "1.2.26",
@@ -1228,9 +1241,18 @@ const LINK_NOTE = /empty Part Studio to the robot's document.*Send to Onshape.*t
 for (const [title, draft, note] of [
   ["drawn from nothing", draftIn(null, false), LINK_NOTE],
   ["linked elsewhere and not merged", draftIn(id("e"), false), LINK_NOTE],
-  ["of another document", draftIn(id("e"), true), /not in the robot's document/],
+  [
+    "of another document",
+    draftIn(id("e"), true),
+    /another Onshape document.*take them back, then paste the link.*"Add a bought part"/,
+  ],
+  [
+    "of another workspace of the robot's document",
+    draftIn(DOCUMENT, true, id("8")),
+    /another workspace of the robot's document.*take them back, then open the part from the robot's/,
+  ],
   ["of the robot's document", draftIn(DOCUMENT, true), null],
-  ["missing", undefined, /opens one of their parts of this robot/],
+  ["missing", undefined, /Only the user can send them.*No part has to be open/],
 ] as const)
   live(`F10 tells the agent how the user sends what is placed, with a part ${title}`, () =>
     Effect.gen(function* () {
