@@ -437,11 +437,10 @@ function fixedOrderExact(oc: Oc, shape: Shape): boolean {
  */
 function isKnottedWall(oc: Oc, face: Shape): boolean {
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true);
-  return (
-    surfaceKind(surface) === "SurfaceOfExtrusion" &&
-    surface.NbUIntervals(oc.GeomAbs_Shape.GeomAbs_CN) > 1
-  );
+  return isExtruded(surface) && surface.NbUIntervals(oc.GeomAbs_Shape.GeomAbs_CN) > 1;
 }
+const isExtruded = (surface: InstanceType<Oc["BRepAdaptor_Surface"]>) =>
+  surfaceKind(surface) === "SurfaceOfExtrusion";
 
 /**
  * A solid with knotted walls, by OpenCascade's Gauss-Kronrod rule, which does stop at the knots. It
@@ -473,9 +472,14 @@ const KNOTTED_ACCURACY = 1e-7;
  */
 const KNOTTED_LIMIT = 1e-3;
 
-/** A knotted wall cut square to its curve, measured span by span; one cut any other way isn't. */
-function knottedArea(oc: Oc, face: Shape, stop: (message: string) => never) {
+/**
+ * The area of a wall extruded from any curve but a line or circle, span by span; null for a wall
+ * that isn't one, or that's cut other than square to its curve. Integrated whole, one span's is up
+ * to 1e-4 off.
+ */
+function wallArea(oc: Oc, face: Shape, stop: (message: string) => never) {
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true);
+  if (!isExtruded(surface)) return null;
   const [v0, v1] = [surface.FirstVParameter(), surface.LastVParameter()];
   const square = subShapes(oc, face, "EDGE").every((edge) => {
     const line = new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), oc.TopoDS.Face(face));
@@ -487,31 +491,26 @@ function knottedArea(oc: Oc, face: Shape, stop: (message: string) => never) {
       ? [v0, v1].some((v) => Math.abs(p.Y() - v) < 1e-9 * (v1 - v0))
       : Math.abs(p.X() - q.X()) < 1e-12 * Math.max(1, Math.abs(p.X()));
   });
-  if (!square)
-    return stop(
-      "The area of a wall with this spline outline can't be found accurately enough locally.",
-    );
+  if (!square) return null;
   const smooth = oc.GeomAbs_Shape.GeomAbs_CN;
   const count = surface.NbUIntervals(smooth);
   const breaks = new oc.NCollection_Array1_double(1, count + 1);
   surface.UIntervals(breaks, smooth);
   const whole = oc.BRep_Tool.Surface(oc.TopoDS.Face(face));
   const props = new oc.GProp_GProps();
-  for (let i = 1; i <= count; i++) {
-    const span = new oc.BRepBuilderAPI_MakeFace(
-      whole,
-      breaks.Value(i),
-      breaks.Value(i + 1),
-      v0,
-      v1,
-      1e-9,
-    ).Face();
+  const piece = (from: number, to: number) => {
     const one = new oc.GProp_GProps();
-    oc.BRepGProp.SurfaceProperties(span, one, PROPERTY_ACCURACY, false);
-    props.Add(one, 1);
-  }
+    const span = new oc.BRepBuilderAPI_MakeFace(whole, from, to, v0, v1, 1e-9).Face();
+    oc.BRepGProp.SurfaceProperties(span, one, false, false);
+    return one;
+  };
+  for (let i = 1; i <= count; i++)
+    settle(props, piece, [breaks.Value(i), breaks.Value(i + 1)], () => stop(NO_AREA));
   return props;
 }
+
+const NO_AREA =
+  "The area of a wall with this spline outline can't be found accurately enough locally.";
 
 /**
  * Curves whose length and moments fixed-order integration gets to rounding: their speed is
@@ -549,20 +548,6 @@ function edgeProperties(
     );
     return one;
   };
-  const refine = (a: number, b: number, whole: InstanceType<Oc["GProp_GProps"]>, depth: number) => {
-    const middle = (a + b) / 2;
-    const [left, right] = [piece(a, middle), piece(middle, b)];
-    const sum = left.Mass() + right.Mass();
-    if (Math.abs(sum - whole.Mass()) <= LENGTH_TOLERANCE * Math.max(sum, 1e-300)) {
-      props.Add(left, 1);
-      props.Add(right, 1);
-      return;
-    }
-    if (depth >= MAX_DEPTH)
-      return stop("An edge's length can't be found accurately enough locally.");
-    refine(a, middle, left, depth + 1);
-    refine(middle, b, right, depth + 1);
-  };
   const shape = oc.GeomAbs_Shape.GeomAbs_C3;
   const count = curve.NbIntervals(shape);
   const breaks = new oc.NCollection_Array1_double(1, count + 1);
@@ -571,10 +556,37 @@ function edgeProperties(
     const [a, b] = [breaks.Value(i), breaks.Value(i + 1)];
     for (let k = 0; k < MIN_PIECES; k++) {
       const [p, q] = [a + ((b - a) * k) / MIN_PIECES, a + ((b - a) * (k + 1)) / MIN_PIECES];
-      refine(p, q, piece(p, q), 0);
+      settle(props, piece, [p, q], () =>
+        stop("An edge's length can't be found accurately enough locally."),
+      );
     }
   }
   return props;
+}
+
+/**
+ * Adds to `props` what `piece` measures from `from` to `to`, halved until a piece measures as much as
+ * its halves to `LENGTH_TOLERANCE`.
+ */
+function settle(
+  props: InstanceType<Oc["GProp_GProps"]>,
+  piece: (from: number, to: number) => InstanceType<Oc["GProp_GProps"]>,
+  [from, to]: readonly [number, number],
+  stop: () => never,
+  whole = piece(from, to),
+  depth = 0,
+): void {
+  const middle = (from + to) / 2;
+  const [left, right] = [piece(from, middle), piece(middle, to)];
+  const sum = left.Mass() + right.Mass();
+  if (Math.abs(sum - whole.Mass()) <= LENGTH_TOLERANCE * Math.max(sum, 1e-300)) {
+    props.Add(left, 1);
+    props.Add(right, 1);
+    return;
+  }
+  if (depth >= MAX_DEPTH) stop();
+  settle(props, piece, [from, middle], stop, left, depth + 1);
+  settle(props, piece, [middle, to], stop, right, depth + 1);
 }
 
 /**
@@ -615,10 +627,12 @@ export function properties(
     else oc.BRepGProp.VolumeProperties(shape, props, PROPERTY_ACCURACY, false, false);
   } else
     for (const face of subShapes(oc, shape, "FACE")) {
-      if (isKnottedWall(oc, face)) {
-        props.Add(knottedArea(oc, face, stop), 1);
+      const wall = wallArea(oc, face, stop);
+      if (wall) {
+        props.Add(wall, 1);
         continue;
       }
+      if (isKnottedWall(oc, face)) return stop(NO_AREA);
       const one = new oc.GProp_GProps();
       if (fixedOrderExact(oc, face)) oc.BRepGProp.SurfaceProperties(face, one, false, false);
       else oc.BRepGProp.SurfaceProperties(face, one, PROPERTY_ACCURACY, false);

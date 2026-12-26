@@ -99,6 +99,17 @@ describe("sizes of parts with a spline outline", () => {
     expect(measured.center[0] * 1000).toBeCloseTo(STAR_40.x, 5);
   });
 
+  it("measures the wall of a single span too", () => {
+    // A quarter turn of an ellipse of 20 by 10 mm is 24.2211 mm long: a E(e) over the quarter.
+    const r = run(`const s = newSketchOnPlane(context, id + "s", { "sketchPlane" : XY_PLANE });
+      skEllipse(s, "outline", { "center" : vector(0, 0) * meter, "majorRadius" : 20 * millimeter, "minorRadius" : 10 * millimeter });
+      skSolve(s);
+      opExtrude(context, id + "e", { "entities" : qSketchRegion(id + "s"), "direction" : Z_DIRECTION, "endBound" : BoundingType.BLIND, "endDepth" : 1 * millimeter });
+      ${record("wall", 'evArea(context, { "entities" : qNonCapEntity(id + "e", EntityType.FACE) }) / millimeter^2')}`);
+    expect(r.status, r.why).toBe("OK");
+    expect(r.number("wall")).toBeCloseTo(96.8844822055, 8);
+  });
+
   it("builds and measures one of 300 spans, and tells the larger part", () => {
     // The quick measure is off by a third of the size and more here, or below zero.
     const r = run(`${star("a", 40)} ${star("b", 300, 100)}
