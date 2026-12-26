@@ -3071,11 +3071,22 @@ it("P7 P8 says that it is in main, with what went in, and what nobody looked at"
       `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
     );
   await shot("one-click-in-main");
+  const reported = {
+    alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
+    missingLooks: ["Spacer"],
+  };
+  await act(() => app.cad.set({ batch: agreedBatch(world, mergedState(), reported) }));
+  await expect.element(done.getByText("2 changes, 2 new parts")).toBeVisible();
+  await expect.element(done.getByText("Also updated Side plate.")).toBeVisible();
+  await expect.element(done.getByText("Weaver did not check Gearbox in detail.")).toBeVisible();
+  await expect.element(done.getByText("Skipped names or colors for Spacer.")).toBeVisible();
   // Any of these is for the full card.
   for (const more of [{ unchecked: true }, { lacksLooks: true }]) {
-    await act(() => app.cad.set({ batch: agreedBatch(world, mergedState(more)) }));
+    await act(() => app.cad.set({ batch: agreedBatch(world, mergedState(more), reported) }));
     await expect.element(done).not.toBeInTheDocument();
-    await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+    const mixed = page.getByRole("region", { name: "Merged" });
+    await expect.element(mixed.getByText("Skipped names or colors for Spacer.")).toBeVisible();
+    await expect.element(mixed.getByText(/Side plate/)).toBeVisible();
   }
 });
 

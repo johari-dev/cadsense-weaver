@@ -224,8 +224,12 @@ export type CadMismatch = typeof CadMismatch.Type;
 export const CadOtherTabs = Schema.Struct({
   /** Each was rebuilt on the branch, and nothing in it broke. */
   partStudios: Schema.Array(Schema.String),
-  /** The document's assemblies, and Part Studios whose rollback bar hides some features. */
+  /** Part Studios with hidden features. Older batches also listed the assemblies here. */
   notChecked: Schema.Array(Schema.String),
+  /** Only checked for lost parts of the open Part Studio. */
+  assemblies: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Part Studios with new warnings. */
+  warnings: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type CadOtherTabs = typeof CadOtherTabs.Type;
 
@@ -398,6 +402,8 @@ export type CadPieceChange = typeof CadPieceChange.Type;
 
 /** The names and colors on the checked branch. */
 export const CadLooksCheck = Schema.Struct({
+  /** Missing parts could be due to a shape or face information that was not available. */
+  incomplete: Schema.optionalKey(Schema.Literal(true)),
   count: NonNegativeInt,
   /** Parts that Onshape does not have, or that could not be told apart. A merge leaves these as they are. */
   missing: Schema.Array(
@@ -489,9 +495,9 @@ export const CadAskReason = Schema.Literals([
   "robot",
   /** A placed part can look different in Onshape than here. */
   "placed-part",
-  /** A name or a color finds no part. */
+  /** The check of names and colors is missing or incomplete. */
   "look",
-  /** Other tabs change too, which Weaver does not show. */
+  /** Another tab has a new warning or could not be checked in full. */
   "other-tabs",
   /**
    * Others changed this Part Studio since the last sync, and nobody has seen both together. `names` are theirs.
@@ -543,6 +549,9 @@ export const CadBatch = Schema.Struct({
       isShapeUnsure: Schema.optionalKey(Schema.Literal(true)),
       /** How many features the send did not touch have the same problem as before it. */
       stillFailing: Schema.optionalKey(NonNegativeInt),
+      alsoChanges: Schema.optionalKey(CadOtherTabs),
+      /** The requested names, or the feature names for changes of color alone. */
+      missingLooks: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ),
   /** Only while it is ready, and only after a send with `agreed`. */
