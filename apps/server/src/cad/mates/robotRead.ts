@@ -46,12 +46,15 @@ const isFeature = Schema.is(
 const isPattern = Schema.is(
   Schema.Struct({
     id: Id,
-    status: Status,
+    // Real Onshape leaves it out, here and in the next one.
+    status: Schema.optionalKey(Status),
     suppressed: Schema.Boolean,
     seedToPatternInstances: Schema.Record(Schema.String, Ids),
   }),
 );
-const isMaker = Schema.is(Schema.Struct({ id: Id, status: Status, suppressed: Schema.Boolean }));
+const isMaker = Schema.is(
+  Schema.Struct({ id: Id, status: Schema.optionalKey(Status), suppressed: Schema.Boolean }),
+);
 const isPart = Schema.is(Schema.Struct({ documentId: Id, elementId: Id, partId: Id }));
 const isAssembly = Schema.is(
   Schema.Struct({
@@ -414,11 +417,11 @@ export const robotOf = (read: RobotRead): Robot => {
       notSaid.push(`what is in ${name}`);
   }
   for (const [key, { name, path, json }] of features) {
-    // The limits of those at the top are only in the list. Of the others there is none.
+    // How those at the top are is only in the list. Of those in a module real Onshape says nothing, here or
+    // anywhere in these two answers. Where they put their parts is compared all the same.
     const isAtTop = key === atRoot(path[0] ?? "");
-    const isUsed = isAtTop || copyOf.has(key.slice(0, key.lastIndexOf("|")));
-    if (isAtTop ? !listed.has(path[0]!) : isUsed && !isStatus(json["status"]))
-      notSaid.push(`how ${name} is`);
+    const isReadable = json["status"] === undefined || isStatus(json["status"]);
+    if (!isReadable || (isAtTop && !listed.has(path[0]!))) notSaid.push(`how ${name} is`);
   }
   for (const [key, { name, json }] of occurrences)
     for (const id of Object.keys(object(json["mateStatuses"])))

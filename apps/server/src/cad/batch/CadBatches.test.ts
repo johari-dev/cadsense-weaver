@@ -71,6 +71,7 @@ import { referencesWithoutIds } from "./featureDiff.ts";
 import { sameJson, withIdsFrom } from "../mirror/featureList.ts";
 import type { Robot } from "./placing.ts";
 import { sameFeatureJson } from "./sameFeatureJson.ts";
+import recordedHolds from "../mates/fixtures/held-parts.json" with { type: "json" };
 import recordedHole from "./fixtures/agent-hole.json" with { type: "json" };
 import {
   isAdd,
@@ -13792,6 +13793,54 @@ placing("without an answer, what somebody moved while it merged stays in doubt t
     yield* world.merge;
     assert.isTrue(doubtsHolds((yield* world.read)!.state));
   }),
+);
+
+// Not `placing`, whose last check takes two parts in a row for the same one.
+scenario(
+  "placing: three holds go through with what real Onshape answered to them",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      // Its document, assembly and Part Studio are those of this world, and all else is as recorded.
+      const { rootAssembly } = recordedHolds.start.definition;
+      const studio = rootAssembly.instances.find(({ type }) => type === "Part")!.elementId;
+      const { made, start, before, after } = JSON.parse(
+        JSON.stringify(recordedHolds)
+          .replaceAll(rootAssembly.documentId, "d".repeat(24))
+          .replaceAll(rootAssembly.elementId, ROBOT)
+          .replaceAll(studio, "e".repeat(24))
+          .replaceAll('"JHD"', '"Boss"'),
+      ) as typeof recordedHolds;
+      const was = start.definition.rootAssembly;
+      onshape.editRobot(onshape.mainId, ROBOT, () =>
+        was.occurrences.flatMap(({ path: [id, ...inside], transform }) => {
+          const { name, partId } = was.instances.find((one) => one.id === id)!;
+          return inside.length > 0 || !partId ? [] : [{ id: id!, name, partId, transform }];
+        }),
+      );
+      const parts = onshape.main().robots[ROBOT]!.length;
+      onshape.replay(ROBOT, { copies: made.ids, groups: made.groups.map(({ id }) => id) }, (now) =>
+        now.groups === 3 ? after : now.copies > parts ? before : start,
+      );
+      const at = (nth: number): CadPlacedPart => ({
+        ...heldTo(placedAt(`Plate ${nth}`, known("Boss"), 0), made.groups[nth]!.members[1]),
+        place: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1 + nth / 5, 1, 0.5, 1],
+      });
+      yield* world.place(at(0), at(1), at(2));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.deepEqual(placedIn(state)?.held, { count: 3, moved: [] });
+      yield* world.merge;
+      assert.strictEqual((yield* world.landed).state._tag, "merged");
+      // As they were sent, whatever the recording says.
+      assert.deepEqual(
+        onshape.main().groups[ROBOT]!.map(({ id, members }) => ({ id, members })),
+        made.groups,
+      );
+      assert.deepEqual(world.placing.parts, []);
+    }),
+  undefined,
+  (onshape) => onshape.addAssembly({ name: "Robot", copies: [] }),
 );
 
 const HOLDING_SAVES = 20;
