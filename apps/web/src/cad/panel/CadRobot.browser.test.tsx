@@ -246,6 +246,8 @@ const makeViewer = () => {
   const click = async (partId: string | null) => {
     // The panel listens once it has the robot.
     await vi.waitFor(() => expect(onSelect).not.toBeNull());
+    // It lights up what was clicked by itself, and says so afterwards.
+    asked.lit = partId === null ? [] : [partId];
     await act(() =>
       onSelect?.(
         partId === null
@@ -4178,6 +4180,11 @@ it("holds a new part to the one that is clicked, as one step, and lets it go aga
   await held.hover();
   await vi.waitFor(() => expect(app.asked.lit).toEqual(["placed-1", "bumper"]));
   await shot("robot-hold");
+  // Its name goes away under the mouse.
+  await held.click();
+  await expect.element(page.getByText("Click the part that holds it")).toBeVisible();
+  await vi.waitFor(() => expect(app.asked.lit).toEqual(["placed-1"]));
+  await button("Cancel").click();
   await button("Undo placing").click();
   await expect.element(button("Hold")).toBeVisible();
   await button("Redo placing").click();
@@ -4197,11 +4204,14 @@ it("says why a part cannot hold a new one, and waits for another click", async (
   ];
   await app.click("arm p1");
   await expect.element(inGroup).toBeVisible();
+  // The model has lit up what was clicked, and the new part is still the one that is picked.
+  expect(app.asked.lit).toEqual(["placed-1"]);
   await app.click("placed-2");
   await expect.element(isNew).toBeVisible();
   // Beside everything, which would let go of the part at any other time.
   await app.click(null);
   await expect.element(isNew).toBeVisible();
+  expect(app.asked.lit).toEqual(["placed-1"]);
   await userEvent.keyboard("{Escape}");
   await expect.element(button("Hold")).toBeVisible();
   expect(app.asked.lit).toEqual(["placed-1"]);
@@ -4233,6 +4243,55 @@ it("holds a new part to one in the list, and says when that one was replaced", a
   );
   await expect.element(button("What held it is gone or changed")).toBeVisible();
   await shot("robot-hold-gone");
+});
+
+it("holds nothing to a part that the model still shows and the assembly has no more", async () => {
+  const world = holdable();
+  await using app = await openRobot(world);
+  await app.click("placed-1");
+  await button("Hold").click();
+  // The list is new, and the model is the one from before until the next one has all its shapes.
+  const { pieces, status } = world.assembly;
+  const now = pieces.assembly.pieces.map((one) =>
+    one.path[0] === "bumper" ? { ...one, shape: { source: BOLT, partId: "JHD" } } : one,
+  );
+  const revision = (lastRevision += 1);
+  await act(() =>
+    app.cad.set({
+      assembly: {
+        status: { ...status, revision },
+        pieces: { revision, assembly: { ...pieces.assembly, pieces: now } },
+      },
+    }),
+  );
+  await expect.element(page.getByText("From before the last sync")).toBeVisible();
+  await app.click("bumper");
+  const isOld = page.getByText("The model is not up to date. Choose it in the list.");
+  await expect.element(isOld).toBeVisible();
+  expect(heldTo(app)).toEqual([null, null]);
+  await list.getByRole("button", { name: /^Bumper/ }).click();
+  await vi.waitFor(() => expect(heldTo(app)).toEqual(["bumper", null]));
+});
+
+it("stops choosing with the part let go, and does not go on when it is picked again", async () => {
+  await using app = await openRobot(holdable());
+  await app.click("placed-1");
+  await button("Hold").click();
+  await button("Done").click();
+  await app.click("placed-1");
+  await expect.element(button("Hold")).toBeVisible();
+  await app.click("bumper");
+  await expect.element(button(/^Fixed\. /)).toBeVisible();
+  expect(heldTo(app)).toEqual([null, null]);
+});
+
+it("holds nothing to a bought part that is only in the list", async () => {
+  await using app = await openRobot({ ...holdable(), bought: [LOADED] }, 760, buyer);
+  await app.click("placed-1");
+  await button("Hold").click();
+  await list.getByRole("button", { name: /^Gear 20T/ }).click();
+  await expect.element(page.getByText("That part is not in the assembly.")).toBeVisible();
+  await expect.element(card("Tower brace <1>")).toBeVisible();
 });
 
 it("offers no hold while Weaver does not hold parts", async () => {

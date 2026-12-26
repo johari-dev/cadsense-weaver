@@ -3,6 +3,7 @@ import { pieceId } from "@t3tools/shared/cadAssembly";
 import { holdTargetOf, type NotHoldable } from "@t3tools/shared/cadHoldTarget";
 import { T, useGT } from "gt-react";
 import { LinkIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -10,13 +11,13 @@ import { IconButton } from "../edit/CadFeatureCard";
 import { nameAmong } from "./robotRows";
 
 /** Why a click did not choose what holds the new part. */
-export type NotChosen = NotHoldable | "a-new-part";
+export type NotChosen = NotHoldable | "a-new-part" | "a-bought-part" | "not-as-drawn";
 
-/** What the picked new parts are held to: one part for all of them, several, or nothing. */
+/** What the picked new parts are held to: one part for all of them, not the same for all, or nothing. */
 const holdOf = (assembly: CadAssembly, picked: ReadonlyArray<CadPlacedPart>) => {
   const [first, ...others] = picked;
   const hold = first?.hold;
-  if (others.some((one) => one.hold?.to !== hold?.to)) return { _tag: "several" } as const;
+  if (others.some((one) => one.hold?.to !== hold?.to)) return { _tag: "not-one" } as const;
   if (hold === undefined) return { _tag: "none" } as const;
   const piece = assembly.pieces.find(({ path }) => pieceId(path) === hold.to);
   const now = holdTargetOf(assembly, hold.to);
@@ -41,10 +42,25 @@ export function HoldRow(props: {
   const { onChoose, onLetGo, onPoint, notChosen } = props;
   const gt = useGT();
   const hold = holdOf(props.assembly, props.picked);
+  const [isPointed, setPointed] = useState(false);
+  const holder = hold._tag === "part" && !props.isChoosing ? hold.id : null;
+  if (isPointed && holder === null) setPointed(false);
+  const pointedAt = isPointed ? holder : null;
+  const point = useEffectEvent(onPoint);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the viewer is lit up outside React, and a button that goes away under the mouse sends no leave
+  useEffect(() => {
+    if (pointedAt === null) return;
+    point([pointedAt]);
+    return () => point([]);
+  }, [pointedAt]);
   const whyNot = (reason: NotChosen) => {
     switch (reason) {
       case "a-new-part":
         return gt`A new part cannot hold another one yet.`;
+      case "a-bought-part":
+        return gt`That part is not in the assembly.`;
+      case "not-as-drawn":
+        return gt`The model is not up to date. Choose it in the list.`;
       case "a-group":
       case "inside-a-group":
         return gt`It is inside a group. Only parts outside of groups can hold a new one.`;
@@ -60,7 +76,7 @@ export function HoldRow(props: {
         return gt`That part cannot hold a new one.`;
     }
   };
-  const how = gt`It stays with that part as it is now, as a group in Onshape. Nothing else may move, or the send stops.`;
+  const how = gt`It stays with that part as it is now, as a group in Onshape. If that moves anything else, the send stops.`;
   if (props.isChoosing)
     return (
       <div className="flex items-center gap-2">
@@ -94,7 +110,6 @@ export function HoldRow(props: {
         }
       />
     );
-  const ids = hold._tag === "part" ? [hold.id] : [];
   const Icon = hold._tag === "gone" ? TriangleAlertIcon : LinkIcon;
   return (
     <div role="group" aria-label={gt`What holds it`} className="flex items-center gap-1.5">
@@ -115,29 +130,22 @@ export function HoldRow(props: {
             variant="outline"
             className="min-w-0"
             onClick={() => onChoose(true)}
-            onPointerEnter={() => onPoint(ids)}
-            onPointerLeave={() => onPoint([])}
-            onFocus={() => onPoint(ids)}
-            onBlur={() => onPoint([])}
+            onPointerEnter={() => setPointed(holder !== null)}
+            onPointerLeave={() => setPointed(false)}
+            onFocus={() => setPointed(holder !== null)}
+            onBlur={() => setPointed(false)}
           >
             <span className="truncate">
               {hold._tag === "part"
                 ? hold.name
-                : hold._tag === "several"
-                  ? gt`Held with several parts`
+                : hold._tag === "not-one"
+                  ? gt`Not all held by one part`
                   : gt`What held it is gone or changed`}
             </span>
           </Button>
         }
       />
-      <IconButton
-        icon={XIcon}
-        label={gt`Let it go`}
-        onClick={() => {
-          onPoint([]);
-          onLetGo();
-        }}
-      />
+      <IconButton icon={XIcon} label={gt`Let it go`} onClick={onLetGo} />
     </div>
   );
 }

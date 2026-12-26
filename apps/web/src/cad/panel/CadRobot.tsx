@@ -306,12 +306,10 @@ function OpenedRobot(props: {
         )
       : [];
   // Only where the robot on screen is the one that was checked, or they would be orange in their old places.
+  const isDrawnAsListed =
+    viewer !== null && isListCurrent && status.robot?.revision === status.revision;
   const isChecked =
-    viewer !== null &&
-    isListCurrent &&
-    !status.isLoading &&
-    status.robot?.revision === status.revision &&
-    assembly.ref.microversionId === batch?.checkedAgainst;
+    isDrawnAsListed && !status.isLoading && assembly.ref.microversionId === batch?.checkedAgainst;
   const inSight = new Set(
     isChecked
       ? assembly.pieces.flatMap((piece) =>
@@ -403,8 +401,10 @@ function OpenedRobot(props: {
   } | null>(null);
   const holdingOf = pickedNew.map(({ placedId }) => placedId).join(" ");
   const isHolding = newParts.canHold && holdingOf !== "" && holding?.of === holdingOf;
+  // Or it would go on by itself once they are picked again.
+  if (holding !== null && !isHolding) setHolding(null);
   /** Whether a click on these parts was the answer to that, so that it picks nothing. */
-  const takeHold = useStableCallback((ids: ReadonlyArray<string>) => {
+  const takeHold = useStableCallback((ids: ReadonlyArray<string>, from: "model" | "list") => {
     if (!isHolding) return false;
     const [id, ...others] = ids;
     // Beside everything, or a whole row of them. Nobody meant to hold it to that.
@@ -413,7 +413,10 @@ function OpenedRobot(props: {
       ? "a-new-part"
       : others.length > 0
         ? "a-group"
-        : holdTargetOf(assembly, id);
+        : // The one that is drawn can be another than the one that has this id by now.
+          from === "model" && !(isDrawnAsListed && isConfirmed)
+          ? "not-as-drawn"
+          : holdTargetOf(assembly, id);
     if (typeof target === "string") setHolding({ of: holdingOf, notChosen: target });
     else {
       setHolding(null);
@@ -445,7 +448,8 @@ function OpenedRobot(props: {
   useEffect(() => {
     if (viewer === null) return;
     const stop = viewer.onSelect((pick) => {
-      if (takeHold(pick === null ? [] : [pick.partId])) return;
+      // The viewer has lit up what was clicked already.
+      if (takeHold(pick === null ? [] : [pick.partId], "model")) return showLit();
       setPickedBoughtId(null);
       setSelected(pick === null ? [] : [pick.partId]);
       setClicked(pick && { ids: [pick.partId] });
@@ -724,12 +728,13 @@ function OpenedRobot(props: {
             pickedBought={pickedBoughtId}
             onLoadBought={pickLoaded}
             onPickBought={(id) => {
+              if (isHolding) return setHolding({ of: holdingOf, notChosen: "a-bought-part" });
               setPickedBoughtId(id);
               setSelected([]);
               setClicked(null);
             }}
             onSelect={(ids) => {
-              if (takeHold(ids)) return;
+              if (takeHold(ids, "list")) return;
               setPickedBoughtId(null);
               setSelected(ids);
               setClicked(null);
