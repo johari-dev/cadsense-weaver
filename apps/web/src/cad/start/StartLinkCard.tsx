@@ -142,12 +142,16 @@ export function StartLinkCard({ link }: { readonly link: StartLink }) {
           <T>Try again</T>
         </Button>
       );
-      if (reason === "no-access" && status._tag === "signed-in")
+      if (reason === "no-access")
         return (
           <Card
             isError
             icon={LockIcon}
-            title={gt`${{ name: status.name }} can't open this link`}
+            title={
+              status._tag === "signed-in"
+                ? gt`${{ name: status.name }} can't open this link`
+                : gt`Could not open the link.`
+            }
             text={gt`Ask the owner to share the document with you, or use the account that has it. It may also have been deleted.`}
           >
             <Button size="sm" variant="outline" onClick={() => void link.switchAccount()}>

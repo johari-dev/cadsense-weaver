@@ -45,6 +45,7 @@ import {
   ask,
   launch,
   makeTemporaryFolder,
+  openAgentsPage,
   prepareHome,
   type RunningApp,
   startThread,
@@ -348,20 +349,33 @@ const isBorePicked = async (page: Page) => {
 };
 
 chapter("The ordinary way", async () => {
-  await step("Welcome offers the Onshape sign-in", (page) =>
-    page.getByRole("button", { name: "Sign in to Onshape" }).waitFor({ timeout: STARTUP_MS }),
+  const startLink = () => running.page.getByRole("textbox", { name: "Onshape link" });
+  await step("The first screen asks for a link", () =>
+    startLink().waitFor({ timeout: STARTUP_MS }),
   );
   await step("The app waits while Onshape's page is open", async (page) => {
-    await page.getByRole("button", { name: "Sign in to Onshape" }).click();
+    await startLink().fill(Onshape.ROBOT_LINK);
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByText("Waiting for you to sign in").waitFor();
   });
-  await step("Signed in", async (page) => {
+  await step("Signed in, it goes on to a project with the robot and a chat", async (page) => {
     onshape.sitDown("ada");
-    await page.getByText("Signed in as ada").waitFor();
+    await page.locator('section[aria-label="CAD: Practice robot"]').waitFor();
+    await page.getByRole("button", { name: /^New thread in Practice robot/ }).waitFor();
+    await page.getByTestId("composer-editor").waitFor();
+    await button("Measure").waitFor();
+  });
+  await step("A link without access says so, and makes no project", async (page) => {
+    await page.evaluate(() => void (location.hash = "#/new"));
+    await startLink().fill(Onshape.PRIVATE_LINK);
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "ada can't open this link" }).waitFor();
+    const folders = NodeFS.readdirSync(NodePath.join(home.data, "projects"));
+    return [check("Folders of projects", folders, ["practice-robot"])];
   });
   await step("The right panel offers CAD", async (page) => {
     ({ id: projectId } = await addProject(page, "Bracket", home.project));
-    await page.getByRole("button", { name: "Start", exact: true }).click();
     await openThread("The ordinary way");
     await page.getByRole("button", { name: "Toggle right panel" }).click();
     await page.getByRole("button", { name: /^CAD/ }).waitFor();
@@ -2594,8 +2608,10 @@ chapter("A bought part on the robot", async () => {
 /** What the first chapter leaves behind for the others. */
 const setUp = async () => {
   await running.page
-    .getByRole("button", { name: "Sign in to Onshape" })
+    .getByRole("textbox", { name: "Onshape link" })
     .waitFor({ timeout: STARTUP_MS });
+  await openAgentsPage(running.page);
+  await running.page.getByRole("button", { name: "Sign in to Onshape" }).waitFor();
   await signIn();
   await running.page.getByText("Signed in as ada").waitFor();
   ({ id: projectId } = await addProject(running.page, "Bracket", home.project));

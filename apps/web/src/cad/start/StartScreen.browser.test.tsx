@@ -102,6 +102,9 @@ async function openScreen(at = "/new") {
   stack.use(
     answerRpc(CAD_WS_METHODS.readLink, ({ url }: CadReadLinkInput) =>
       Effect.suspend((): Effect.Effect<CadLink, CadError> => {
+        // Nobody but the user signs in, so nothing is asked of Onshape before.
+        if (cad.now().session._tag === "signed-out")
+          return Effect.fail(new OnshapeSignedOutError());
         server.asked.push({ read: url });
         const answer = server.link(url);
         return "message" in answer ? Effect.fail(answer) : Effect.succeed(answer);
@@ -176,7 +179,8 @@ it("S1 S5 opens a pasted link in a new chat of its project, without another clic
   expect(app.chat()).toMatchObject({
     projectId: ROBOT,
     threadId: (open as { open: CadOpenLinkInput }).open.threadId,
-    cad: { isThere: true, name: "Practice robot" },
+    // The panel fills it in, once it knows what the thread has.
+    cad: expect.anything(),
   });
   await expect.element(page.getByRole("region", { name: /^CAD/ })).toBeVisible();
   expect(useComposerDraftStore.getState().getComposerDraft(other)?.prompt).toBe("Not sent yet");

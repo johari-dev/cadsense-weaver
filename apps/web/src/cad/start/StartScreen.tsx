@@ -26,7 +26,7 @@ import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
-import { newThreadId } from "../../lib/utils";
+import { isMacPlatform, newThreadId } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import { welcomeAgentState } from "../../onboarding/welcomePage.logic";
@@ -118,7 +118,9 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
                 />
                 <InputGroupAddon align="inline-end" className="pe-3">
                   {text === "" ? (
-                    <Kbd>{gt`Ctrl V`}</Kbd>
+                    <Kbd className="px-1.5 whitespace-nowrap">
+                      {isMacPlatform(navigator.platform) ? "⌘V" : "Ctrl V"}
+                    </Kbd>
                   ) : (
                     <Button
                       size="icon-sm"

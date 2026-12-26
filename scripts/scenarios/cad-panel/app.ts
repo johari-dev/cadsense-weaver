@@ -231,6 +231,10 @@ export const ask = async <A, E>(page: Page, use: (client: Client) => Effect.Effe
   );
 };
 
+/** From the first screen to the page with the agents, the sign-in and "Start", which sets up without a link. */
+export const openAgentsPage = (page: Page) =>
+  page.evaluate(() => void (location.hash = "#/welcome?agents=true"));
+
 export const addProject = (page: Page, title: string, folder: string) =>
   ask(page, (client) =>
     client["projects.mutate"]({
