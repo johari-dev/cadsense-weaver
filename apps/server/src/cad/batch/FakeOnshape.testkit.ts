@@ -34,7 +34,8 @@ interface Workspace {
   readonly history: ReadonlyArray<{
     readonly description: string;
     readonly microversionId: OnshapeMicroversionId;
-    readonly nextMicroversionId: OnshapeMicroversionId;
+    /** Of the entry before it. The very first one has an empty text here. */
+    readonly nextMicroversionId: OnshapeMicroversionId | "";
   }>;
   readonly studio: Studio;
   /** What the branch started from, for the three-way merge. */
@@ -481,7 +482,9 @@ export const makeFakeOnshape = (
     from: Studio,
     at: OnshapeMicroversionId,
     tables: Tables = {},
-    history: Workspace["history"] = [],
+    history: Workspace["history"] = [
+      { description: "Created document", microversionId: at, nextMicroversionId: "" },
+    ],
     robots: Robots = {},
     looks: Looks = {},
   ) => {
@@ -833,7 +836,8 @@ export const makeFakeOnshape = (
       const answers = added.map(({ id }) => ({ occurrences: [{ path: [id], transform: null }] }));
       return ok({ insertInstanceResponses: answers });
     }
-    if (isHistoryRead(call)) return ok(workspace.history);
+    // The newest fifty, however many there are.
+    if (isHistoryRead(call)) return ok(workspace.history.slice(0, 50));
     if (call.path.endsWith("/currentmicroversion")) {
       return ok({ microversion: workspace.microversion });
     }

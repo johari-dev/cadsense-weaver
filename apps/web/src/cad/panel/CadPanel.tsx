@@ -66,6 +66,7 @@ import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
+import { useMarkedPlaces } from "./CadShapeCheck";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit } from "./cadChanges";
@@ -900,6 +901,8 @@ function OpenedPartStudio(props: {
   const isUnreadable = phase === "empty" || phase === "failed";
   // Comparing with the synced model does not end the wait for the rebuilt one.
   const rebuiltModel = source._tag !== "batch" ? null : isUnreadable ? NO_MODEL : viewer;
+  const shape = batch?.state._tag === "ready-to-merge" && !isOther ? batch.state.shape : undefined;
+  useMarkedPlaces(phase === "live" && source._tag === "batch" ? viewer : null, shape);
   const hasNotices =
     needsSignIn || actions.failed !== null || broken !== undefined || unreadableEdits;
 

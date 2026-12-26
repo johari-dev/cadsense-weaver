@@ -2615,6 +2615,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "La forme d'Onshape est différente",
   "cd5ecc149906cb2e": "Prêt à fusionner",
   "f76849bae0544ee1": "Fusion dans votre espace de travail principal",
   "dfad555b47820975": "Fusionné, pas encore vérifié",
@@ -2652,6 +2653,8 @@
   "77e61803c4ce2d69": "Les modifications faites sur la branche temporaire dans Onshape sont supprimées avec elle.",
   "24894c6827082fb9": "Supprimer la branche",
   "2fbd421139ce3c29": "Revenir",
+  "165278edef959fdd": "Onshape a construit une forme différente de l'aperçu.",
+  "48d8e14612b787f8": "Examinez les différences avec cad_check, trouvez la cause et corrigez le brouillon.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4345,6 +4348,7 @@
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
+  "b7a81eacea8e3cb7": "Ils obtiendront la forme construite par Onshape, qui diffère de votre aperçu.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
   "baa0adac5266265a": "La fusion a atteint votre espace de travail principal, mais Weaver n'y a pas encore vu tous les noms et couleurs de vos pièces. Votre brouillon les a encore, et la synchronisation les supprime.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
@@ -4584,6 +4588,47 @@
   "463eb2816817a907": "Retourner",
   "b819d267c8cdffcc": "Fermer la coupe",
   "925dceca29b713ad": "Les pièces paraissent creuses jusqu’à la prochaine modification venant d’Onshape.",
+  "03ac87dc8fd83f1c": [
+    "Onshape a moins de matière autour de ",
+    ["at"],
+    ", dans une zone de ",
+    ["size"],
+    "."
+  ],
+  "f6c197f7f1b25bdc": [
+    "Onshape a plus de matière autour de ",
+    ["at"],
+    ", dans une zone de ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "La surface d'Onshape est différente autour de ",
+    ["at"],
+    ", dans une zone de ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "La pièce de la branche temporaire diffère de l'aperçu à un endroit.",
+        "other": [
+          "La pièce de la branche temporaire diffère de l'aperçu à ",
+          ["count"],
+          " endroits."
+        ]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Onshape a ", ["onshape"], " pièces et l'aperçu ", ["here"], "."],
+  "031ba0f5699da951": "Le plus grand :",
+  "f9ecd3da9a5eec18": "L'orange montre où.",
+  "b9051a0c8a181f6a": "La fusion place la forme d'Onshape dans votre espace de travail principal. Regardez-la d'abord, ou laissez l'agent corriger le brouillon.",
+  "c6382c9f960ca85f": "Onshape a construit la même forme que cet ordinateur.",
+  "3a6493181d9b4b7d": "Weaver n'a pas pu comparer la forme d'Onshape à une forme de cet ordinateur. Regardez le modèle avant de fusionner.",
   "5ce0a9e744bc0d05": "Formes",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Principal",
@@ -4596,6 +4641,7 @@
   "289cfba8e660964f": "Sans vos dernières modifications",
   "3d08eca2d7d43f67": "Incomplet",
   "419f0d628cf40808": "Branche",
+  "8bf16630c6413c51": "Branche, d'Onshape. Elle diffère de l'aperçu",
   "cd57cd90108802af": "Branche, d'Onshape",
   "177bcd7ffb068e4d": "Enregistrer un jalon",
   "2d185cc11c991d67": "Afficher les formes",
@@ -8193,6 +8239,7 @@
     ]
   ],
   "1c40409da2de624c": "Tout fusionner",
+  "04b0c238a7120771": "Fusionner quand même",
   "facd55e537db0fe3": [
     [
       "count",

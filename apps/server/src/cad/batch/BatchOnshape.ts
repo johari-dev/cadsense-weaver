@@ -75,12 +75,14 @@ const FailureReasons = Schema.Struct({
 const decodeNames = Schema.decodeUnknownOption(
   Schema.Array(Schema.Struct({ value: Schema.String })),
 );
-/** Newest first, and `nextMicroversionId` is of the one before. The very first one has none. */
+/** The newest fifty, newest first. `nextMicroversionId` is of the one before, and empty in the document's first. */
 const decodeHistory = Schema.decodeUnknownOption(
   Schema.NonEmptyArray(
     Schema.Struct({
       microversionId: OnshapeMicroversionId,
-      nextMicroversionId: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
+      nextMicroversionId: Schema.optionalKey(
+        Schema.NullOr(Schema.Union([Schema.Literal(""), OnshapeMicroversionId])),
+      ),
       description: Schema.optionalKey(Schema.NullOr(Schema.String)),
     }),
   ),
@@ -294,7 +296,7 @@ export const make = (input: {
             const [last, ...earlier] = history.value;
             const entryOf = ({ microversionId, nextMicroversionId, description }: typeof last) => ({
               microversionId,
-              before: nextMicroversionId ?? null,
+              before: nextMicroversionId || null,
               // "Sizes :: Set variable studio variables". A merge names no tab.
               tab: /^(.*?) :: /s.exec(description ?? "")?.[1] ?? null,
             });
