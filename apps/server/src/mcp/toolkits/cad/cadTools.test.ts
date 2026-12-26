@@ -1167,7 +1167,7 @@ live("says who can import a part when the thread has none", () =>
   Effect.gen(function* () {
     const agent = yield* connect(null);
     for (const tool of ["cad_read", "cad_check"])
-      expect(yield* agent.refusal(tool)).toContain("Only the user can import one.");
+      expect(yield* agent.refusal(tool)).toMatch(/Only the user can import one: .*link/);
   }),
 );
 

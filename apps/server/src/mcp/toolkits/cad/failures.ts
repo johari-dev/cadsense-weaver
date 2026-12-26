@@ -10,7 +10,7 @@ export const toFailure = (error: CadLocalError) => {
   switch (error.reason) {
     case "no-local-copy":
       return invalid(
-        "This thread has no Part Studio. Only the user can import one. If they asked you to make a new part, start it with cad_start.",
+        "This thread has no Part Studio. Only the user can import one: they open CAD in the panel to the right of this chat and paste the link of a Part Studio or an assembly there. Tell them so. If they asked you to make a new part, start it with cad_start.",
       );
     case "draft-changed":
       return invalid(

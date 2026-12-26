@@ -8126,5 +8126,6 @@
   "21ce29ba6958c96a": "Esta forma aún no tiene ninguna cara que esta herramienta pueda usar. Aquí solo sirve el inicio o el final de la extrusión con la que empezó una pieza.",
   "0f50ca50581eb3ce": "En Principal, esto no saldrá en la vista previa. Elige Ahora para añadirlo allí o pulsa Intro para añadirlo aquí de todos modos.",
   "c97f58c893793b82": "Este ordenador todavía no ha generado el borrador más reciente, así que esto no saldrá en la vista previa. Espera un momento o pulsa Intro para añadirlo de todos modos.",
-  "750a20bc517cb9e4": "Esta cara todavía no se puede usar en una forma de este ordenador. Elige la cara plana inicial o final de la extrusión con la que empezó la pieza. Si la cara también está en Principal, elige Principal, haz clic en ella allí y vuelve a elegir la herramienta."
+  "750a20bc517cb9e4": "Esta cara todavía no se puede usar en una forma de este ordenador. Elige la cara plana inicial o final de la extrusión con la que empezó la pieza. Si la cara también está en Principal, elige Principal, haz clic en ella allí y vuelve a elegir la herramienta.",
+  "0638c3d9493eae9b": "La configuración determina parte de esta operación. Cámbialo en Onshape."
 }

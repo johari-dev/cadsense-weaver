@@ -1152,6 +1152,52 @@ it("moves a size with the model and hides it behind the camera without losing it
   await expect.element(size).toHaveValue("9 mm");
 });
 
+it("says where to change what a configuration sets, beside the sizes to type", async () => {
+  await using panel = await open();
+  const configured = (feature: (typeof bracket)[number], parameterId: string) => ({
+    ...feature,
+    parameters: (feature.parameters as ReadonlyArray<{ readonly [key: string]: Schema.Json }>).map(
+      (parameter) =>
+        parameter.parameterId !== parameterId
+          ? parameter
+          : {
+              btType: "BTMParameterConfigured-2222",
+              parameterId,
+              configurationParameterId: "List_size",
+              values: [{ enumValue: "Default", value: parameter }],
+            },
+    ),
+  });
+  const note = panel.screen.getByText("The configuration sets part of this feature");
+  const none = panel.screen.getByText("This feature has no sizes to type.");
+  const row = (name: RegExp) => panel.screen.getByRole("button", { name });
+  await row(/\d+ features/).click();
+  await row(/^Corner fillet/).click();
+  await expect.element(panel.screen.getByRole("textbox", { name: /^Corner fillet/ })).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() =>
+    panel.server.save(
+      "user",
+      bracket.map((feature) =>
+        feature.name === "Corner fillet"
+          ? configured(feature, "radius")
+          : feature.name === "Bore"
+            ? configured(feature, "tappedDepthV3")
+            : feature,
+      ),
+    ),
+  );
+  await expect.element(note).toBeVisible();
+  await expect.element(none).not.toBeInTheDocument();
+  // One without a configuration, and one that has both.
+  await row(/^Bore point/).click();
+  await expect.element(none).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  await row(/^Bore ⌀/).click();
+  await expect.element(panel.screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await expect.element(note).toBeVisible();
+});
+
 it("allows no edits while a batch is running", async () => {
   await using panel = await open(true);
   await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "9 mm")));

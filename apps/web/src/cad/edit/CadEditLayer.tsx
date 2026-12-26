@@ -63,6 +63,7 @@ import {
   pointOfNewHole,
   repeatedFeatureIds,
   setSize,
+  isConfigured,
   sizesOf,
   undefinedVariable,
   unknownInTable,
@@ -805,7 +806,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
           <Problem>{reason ?? <T>This feature did not rebuild in Onshape.</T>}</Problem>
         )}
         {sizes.map((size) => renderSize(feature, size))}
-        {sizes.length === 0 ? (
+        {isConfigured(feature) ? (
+          <Note>
+            <T>The configuration sets part of this feature. Change that in Onshape.</T>
+          </Note>
+        ) : sizes.length === 0 ? (
           <Note>
             <T>This feature has no sizes to type.</T>
           </Note>
