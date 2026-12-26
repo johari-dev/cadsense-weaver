@@ -1739,6 +1739,21 @@
   "1559aff73eae2b24": "Impossible de charger les paramètres du navigateur enregistrés.",
   "34c59c18996e6305": "Le navigateur intégré n’est pas disponible dans cet environnement d’exécution.",
   "1045cbe6ba1ca0f2": "L’ouverture de liens n’est pas disponible.",
+  "b90d44e32dabca12": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " changement au modèle"],
+        "other": [["count"], " changements au modèle"]
+      }
+    ]
+  ],
+  "3ed65f8364905f82": "Plus dans le modèle",
+  "badb843fbdb6feec": "A modifié le modèle",
+  "9e9e1b1069264af4": "État d'avant affiché",
+  "1c8799fe40eac97a": "Afficher l'état d'avant",
+  "4abd05ee656548e0": "Afficher ce qu'il y avait",
   "34cb3a8a7b97f460": "Le panneau CAO a cessé de fonctionner",
   "71c09eeb13367433": "Votre brouillon est en sécurité et le chat continue comme avant.",
   "2ca15ba9ec14d00b": "Copier l’ID de trace",
@@ -2102,6 +2117,8 @@
   "8ff51b08b0915a60": "Le Part Studio a changé dans Onshape depuis ce jalon. Vous pouvez voir ce qui a changé, mais pas y revenir.",
   "461c9ff56144b839": "Vos modifications ont été fusionnées dans Onshape, et votre brouillon date d'avant. Synchronisez-le d'abord.",
   "e9787fb7160934a0": "Vous ne pouvez pas revenir en arrière tant que vos modifications sont en route vers Onshape. Une fois fusionnées, vous pourrez toujours voir ce qui a changé depuis.",
+  "b359fdc89c768a3a": "Les valeurs des Variable Studios sont les valeurs actuelles, sauf là où cette version les a modifiées.",
+  "91121830d4555a3f": "Continuer à partir d'ici",
   "8455422b0528b5f2": [
     [
       "count",
@@ -4374,6 +4391,7 @@
   "ef346793fac22db1": "Avant le retour",
   "11c5d341050badf9": "Nom du jalon",
   "3accdf33d2f98e59": "Nommez ce jalon",
+  "7ee3c9eba57911f5": "Ces changements sont venus après. Si vous continuez à partir d'ici, ils restent enregistrés comme jalon.",
   "a1444d18c9f93311": [
     "Ces modifications sont venues ensuite. Si vous continuez à partir de ",
     ["name"],
@@ -4383,9 +4401,11 @@
   "badfc84747ad3df7": "Construction de sa forme. En attendant, le modèle en affiche une autre.",
   "598df1d12e8b8656": "Construction de sa forme.",
   "d7cff263d09de721": "Sa forme est construite.",
+  "a7324580bf968a53": "Le modèle montre une autre forme. Appuyez à nouveau sur le bouton sous votre message pour voir la sienne.",
   "fcaa572b2c024434": "Le modèle affiche une autre forme. Cliquez sur le jalon pour voir la sienne.",
   "52cc401ec4a5cfac": "Il ne contient aucune pièce solide.",
   "151a735cb85269b6": [["name"], " comparé à maintenant"],
+  "08d5f539fb794db6": "Weaver a gardé ceci juste avant que l’agent ne change quoi que ce soit pour ce message.",
   "9624b043bf798463": ["Enregistré par un agent ", ["time"], "."],
   "e394b32e945b3c55": ["Enregistré par vous ", ["time"], "."],
   "4c96167fec28c69e": ["Continuer à partir de ", ["name"]],
@@ -4398,6 +4418,7 @@
   "1b943196d2ee29f8": "Impossible de supprimer la branche temporaire.",
   "d78d65583d67ebf9": "Ce lien n'ouvre ni un Part Studio ni un assemblage Onshape.",
   "b2f7eb99ddad8e4d": "Impossible d'ouvrir le panneau CAO",
+  "5c4bd2589fc2c36b": ["Avant « ", ["message"], " »"],
   "4dee5b05d907e4dd": ["CAO : ", ["name"]],
   "3cd5655c19b9e56a": "CAO",
   "b8b7e55e859d6fa6": "Weaver ne peut pas joindre Onshape ici",

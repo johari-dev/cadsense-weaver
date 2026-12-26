@@ -1739,6 +1739,21 @@
   "1559aff73eae2b24": "Gespeicherte Browsereinstellungen konnten nicht geladen werden.",
   "34c59c18996e6305": "Der integrierte Browser ist in dieser Laufzeitumgebung nicht verfügbar.",
   "1045cbe6ba1ca0f2": "Links können nicht geöffnet werden.",
+  "b90d44e32dabca12": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Änderung am Modell"],
+        "other": [["count"], " Änderungen am Modell"]
+      }
+    ]
+  ],
+  "3ed65f8364905f82": "Jetzt nicht im Modell",
+  "badb843fbdb6feec": "Hat das Modell geändert",
+  "9e9e1b1069264af4": "Stand davor wird gezeigt",
+  "1c8799fe40eac97a": "Stand davor zeigen",
+  "4abd05ee656548e0": "Zeigen, was da war",
   "34cb3a8a7b97f460": "Der CAD-Bereich funktioniert nicht mehr",
   "71c09eeb13367433": "Dein Entwurf ist sicher, und der Chat läuft weiter wie bisher.",
   "2ca15ba9ec14d00b": "Trace-ID kopieren",
@@ -2100,6 +2115,8 @@
   "8ff51b08b0915a60": "Das Part Studio hat sich seit diesem Meilenstein in Onshape geändert. Du kannst sehen, was sich geändert hat, aber nicht zu ihm zurückgehen.",
   "461c9ff56144b839": "Deine Änderungen wurden in Onshape zusammengeführt, und dein Entwurf ist von davor. Synchronisiere ihn zuerst.",
   "e9787fb7160934a0": "Du kannst nicht zurückkehren, solange deine Änderungen auf dem Weg nach Onshape sind. Sobald sie zusammengeführt sind, kannst du weiterhin sehen, was sich seitdem geändert hat.",
+  "b359fdc89c768a3a": "Werte aus Variable Studios sind die aktuellen, außer dort, wo diese Version sie geändert hat.",
+  "91121830d4555a3f": "Von hier weitermachen",
   "8455422b0528b5f2": [
     [
       "count",
@@ -4386,6 +4403,7 @@
   "ef346793fac22db1": "Vor dem Zurückgehen",
   "11c5d341050badf9": "Name des Meilensteins",
   "3accdf33d2f98e59": "Meilenstein benennen",
+  "7ee3c9eba57911f5": "Diese Änderungen kamen später. Wenn du von hier weitermachst, bleiben sie als Meilenstein gespeichert.",
   "a1444d18c9f93311": [
     "Diese Änderungen kamen später. Wenn du ab ",
     ["name"],
@@ -4395,9 +4413,11 @@
   "badfc84747ad3df7": "Die Form wird aufgebaut. Bis dahin zeigt das Modell eine andere.",
   "598df1d12e8b8656": "Die Form wird aufgebaut.",
   "d7cff263d09de721": "Die Form ist aufgebaut.",
+  "a7324580bf968a53": "Das Modell zeigt eine andere Form. Drücke den Knopf unter deiner Nachricht noch einmal, um die richtige zu sehen.",
   "fcaa572b2c024434": "Das Modell zeigt eine andere Form. Klicke auf den Meilenstein, um seine zu sehen.",
   "52cc401ec4a5cfac": "Er enthält keinen Volumenkörper.",
   "151a735cb85269b6": [["name"], " im Vergleich zu jetzt"],
+  "08d5f539fb794db6": "Weaver hat das aufgehoben, direkt bevor der Agent für diese Nachricht etwas geändert hat.",
   "9624b043bf798463": ["Von einem Agenten gespeichert, ", ["time"], "."],
   "e394b32e945b3c55": ["Von dir gespeichert, ", ["time"], "."],
   "4c96167fec28c69e": ["Ab ", ["name"], " weitermachen"],
@@ -4410,6 +4430,7 @@
   "1b943196d2ee29f8": "Der temporäre Branch konnte nicht gelöscht werden.",
   "d78d65583d67ebf9": "Dieser Link öffnet weder ein Onshape Part Studio noch eine Baugruppe.",
   "b2f7eb99ddad8e4d": "Der CAD-Bereich konnte nicht geöffnet werden",
+  "5c4bd2589fc2c36b": ["Vor „", ["message"], "“"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
   "b8b7e55e859d6fa6": "Weaver kann Onshape hier nicht erreichen",

@@ -1324,6 +1324,13 @@ const localParts = async (page: Page) => {
   );
   return decodeModelHeader(file.toString("utf8", 8, 8 + file.readUInt32LE(4))).parts;
 };
+/** A message with what stands under it. The list keeps no order in the page, so it goes by its text. */
+const lineUnder = (page: Page, message: string) =>
+  page
+    .locator("div.group", {
+      has: page.locator("[data-user-message-bubble]", { hasText: message }),
+    })
+    .last();
 const milestones = () =>
   panel()
     .getByRole("button", { name: /, a milestone$/ })
@@ -1468,6 +1475,36 @@ chapter("Milestones", async () => {
       check("In main", namesIn(first.main()), []),
       check("Milestones", await milestones(), all),
     ];
+  });
+  await step("From before the last message, with the user's own words", async (page) => {
+    const before = await widthOnScreen(page);
+    await sendMessage("Set #width to 80 mm");
+    await untilWidth(page, 80);
+    await agentSaid(page, "I set #width to 80 mm");
+    await seesLocalShape(page);
+    await until("the narrow shape", async () => (await widthOnScreen(page)) < before - 2);
+    await button("Show before this", lineUnder(page, "Set #width to 80 mm")).click();
+    const compared = panel().getByRole("region", {
+      name: "Before “Set #width to 80 mm” compared with now",
+    });
+    await compared.getByText("Its shape is built.").waitFor({ timeout: 30_000 });
+    await until("the shape from before", async () => (await widthOnScreen(page)) > before - 2);
+    return [
+      check("The draft's width", await sizeInDraft(page, "#width"), 80),
+      check("On screen it is as wide as before", (await widthOnScreen(page)) > before - 2, true),
+    ];
+  });
+  await step("Going back there takes it out, and brings it back on request", async (page) => {
+    await button("Continue from here").click();
+    await untilWidth(page, 100);
+    await lineUnder(page, "Set #width to 80 mm").getByText("Not in the model now").waitFor();
+    await button("Show what was there", lineUnder(page, "Set #width to 80 mm")).click();
+    const kept = panel().getByRole("region", { name: "Before going back compared with now" });
+    await kept.getByText("Its shape is built.").waitFor({ timeout: 30_000 });
+    await button("Continue from Before going back").click();
+    await untilWidth(page, 80);
+    await lineUnder(page, "Set #width to 80 mm").getByText("1 change to the model").waitFor();
+    return [check("The draft's width", await sizeInDraft(page, "#width"), 80)];
   });
 });
 
