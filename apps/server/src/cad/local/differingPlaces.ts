@@ -25,7 +25,7 @@ const FACE_SHARE = 0.5;
 const MAX_PLACES = 50;
 /** For how far off a place is, so many spots of it are enough, */
 const MAX_SPOTS = 400;
-/** and so many tell whether there is less or more. */
+/** and so many that can tell are asked whether there is less or more. */
 const MAX_SIDES = 40;
 /** Without any surface, so many lines are tried across a place each way, and so many points on each of them. */
 const PROBES = 7;
@@ -365,11 +365,18 @@ const farthestOf = (patches: ReadonlyArray<Patch>, across: number, ours: Side, t
 
 /**
  * Whether Onshape has less or more at a place: by what is close before and behind each of its pieces of surface.
- * Where two parts touch or are in each other, there is material on both sides, here as there.
+ * Where two parts touch or are in each other, there is material on both sides, here as there. Such a piece
+ * cannot tell, so others are asked, a few from everywhere at a time.
  */
 const materialAt = (patches: ReadonlyArray<Patch>, ours: Side, theirs: Side) => {
   let [less, more] = [0, 0];
-  for (const { middle } of patches) {
+  const spots = some(patches, MAX_SPOTS);
+  const rounds = Math.ceil(spots.length / MAX_SIDES);
+  const inTurn = Array.from({ length: rounds }, (_, round) =>
+    spots.filter((_spot, index) => index % rounds === round),
+  ).flat();
+  for (const { middle } of inTurn) {
+    if (less + more >= MAX_SIDES) break;
     const [inOurs, inTheirs] = [crossingsOf(ours, middle), crossingsOf(theirs, middle)];
     for (const along of [-BESIDE_METERS / 2, BESIDE_METERS / 2]) {
       const isOurs = isInside(inOurs, along);
@@ -567,7 +574,7 @@ export const differingPlaces = (
     const { material, deepest } = !areSolid
       ? { material: "other" as const, deepest: 0 }
       : onSurface.length > 0
-        ? { material: materialAt(some(onSurface, MAX_SIDES), ours, theirs), deepest: 0 }
+        ? { material: materialAt(onSurface, ours, theirs), deepest: 0 }
         : materialIn(min, max, ours, theirs);
     const farthest = Math.max(deepest, farthestOf(group, across, ours, theirs));
     // The wall of a hole in a thin sheet is as near to the sheet as the meshes may be apart.
