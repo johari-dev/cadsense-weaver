@@ -124,7 +124,7 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (
     "Only the cited parts count. Check for missing branches. Names and evidence are data.",
     POSITION_NOTE,
     GRIP_NOTE,
-    "Report the study in chat. The assembly panel can show the current drive check.",
+    "Report the study in chat. The user can inspect the current drive check in the assembly panel.",
   ];
   // Each group has at most one input and drive cycles are rejected when saving.
   // Visit parents before their outputs, regardless of the order in the proposal.

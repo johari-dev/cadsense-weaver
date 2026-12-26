@@ -1443,6 +1443,7 @@ function isLoading(phase: CadModelPhase): boolean {
 /** A send is under way, or was merged and not read into the part yet. Until then main is newer because of it. */
 const isSending = (batch: CadBatch | null, draft: CadDraft | null) => {
   if (batch === null) return false;
+  if (batch.finishing) return true;
   const { _tag } = batch.state;
   return _tag.startsWith("merged")
     ? isCopyBehind(batch, draft)

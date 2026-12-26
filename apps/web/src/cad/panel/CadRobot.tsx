@@ -304,6 +304,11 @@ function OpenedRobot(props: {
   );
   const marked = changed.filter((id) => inSight.has(id));
   const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
+  /** Weaver brings it up to a merge by itself, if what was merged can be on it. */
+  const isFollowing =
+    !!batch?.finishing &&
+    batch.plan.source.documentId === assembly.ref.documentId &&
+    batch.plan.source.workspaceId === assembly.ref.workspaceId;
   // Merged parts leave the list before the robot is read again, and that can fail.
   const isBeforeMerge =
     batch !== null &&
@@ -569,7 +574,7 @@ function OpenedRobot(props: {
           {gt`The new parts may already be in Onshape.`}
         </p>
       ) : null}
-      {status.isOlderThanPart && !status.isLoading ? (
+      {status.isOlderThanPart && !status.isLoading && !isFollowing ? (
         <div
           className={cn(
             CAD_SURFACE_CLASS,
@@ -666,7 +671,7 @@ function OpenedRobot(props: {
           />
         ) : null}
         <InModelHeader at="start">
-          <SyncRobot status={status} actions={actions} />
+          <SyncRobot status={status} actions={actions} isUpdating={isFollowing} />
           <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
             <PartsCount
               {...counts}
@@ -725,6 +730,22 @@ function OpenedRobot(props: {
               key={viewed}
               panel={drive}
               paused={paused}
+              selected={lit.length === 1 ? lit[0]! : null}
+              names={
+                new Map([
+                  ...assembly.pieces
+                    .filter(
+                      (piece) =>
+                        piece.kind === "part" &&
+                        piece.state === "shown" &&
+                        noteOf(piece, status) === null,
+                    )
+                    .map((piece) => [pieceId(piece.path), piece.name] as const),
+                  ...newParts.parts
+                    .filter((piece) => drawn.has(piece.placedId))
+                    .map((piece) => [piece.placedId, piece.name] as const),
+                ])
+              }
               chosen={
                 choice?.assembly === viewed &&
                 (!drive.check || choice.check === JSON.stringify(drive.check))
@@ -753,7 +774,12 @@ function OpenedRobot(props: {
 }
 
 /** Reads the assembly from Onshape again. The new parts are kept apart, so there is nothing to lose. */
-function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
+function SyncRobot(props: {
+  readonly status: CadAssemblyStatus;
+  readonly actions: CadActions;
+  /** Weaver reads it again by itself after a merge. A click would only start that anew. */
+  readonly isUpdating: boolean;
+}) {
   const { status, actions } = props;
   const gt = useGT();
   const synced = useRelativeTimeState(status.syncedAt);
@@ -764,7 +790,7 @@ function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions
   return (
     <HeaderButton
       icon={RefreshCwIcon}
-      disabled={isBusy}
+      disabled={isBusy || props.isUpdating}
       label={label}
       tooltip={tooltip}
       onClick={() => void actions.syncAssembly()}
