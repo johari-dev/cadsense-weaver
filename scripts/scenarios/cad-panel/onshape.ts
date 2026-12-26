@@ -31,6 +31,8 @@ const linkTo = (documentId: string, tab: string = EID) =>
   `https://cad.onshape.com/documents/${documentId}/w/${WID}/e/${tab}`;
 export const PART_STUDIO_LINK = linkTo(DID);
 const EMPTY = { first: "1".repeat(24), second: "2".repeat(24) } as const;
+/** Of a document that this account cannot open. */
+export const PRIVATE_LINK = linkTo("9".repeat(24));
 export const EMPTY_LINKS = { first: linkTo(EMPTY.first), second: linkTo(EMPTY.second) } as const;
 const SHARED = "3".repeat(24);
 export const SHARED_LINK = linkTo(SHARED);
@@ -486,6 +488,17 @@ export const start = async (options: {
           return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
         const placed = workspace.robots[ROBOT_TAB.id] ?? [];
         return answer(itsRobot.definition(workspace.microversion, placed));
+      }
+      if (request.method === "GET" && path === `/documents/${documentId}`) {
+        // As Onshape's API description has it. Nobody has recorded one yet.
+        const defaultWorkspace = { id: WID, name: "Main" };
+        return answer({
+          jsonType: "document",
+          id: documentId,
+          name,
+          defaultWorkspace,
+          permission: "OWNER",
+        });
       }
       if (pinned !== undefined && features === undefined) {
         return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
