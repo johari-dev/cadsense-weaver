@@ -124,6 +124,8 @@ export interface CadEditLayerProps {
   readonly onEscape?: () => boolean;
   /** Whether something is in use that would be lost if the panel showed another model now. */
   readonly onHoldModel: (isHeld: boolean) => void;
+  /** A field has text that is not saved, until what this returns is called. */
+  readonly onTyping: () => () => void;
   readonly updateDraft: UpdateDraft;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
@@ -256,7 +258,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [typing, setTyping] = useState(0);
   const startTyping = () => {
     setTyping((count) => count + 1);
-    return () => setTyping((count) => count - 1);
+    const stopTyping = props.onTyping();
+    return () => {
+      setTyping((count) => count - 1);
+      stopTyping();
+    };
   };
   // Another draft's shape keeps this layer, but a milestone's takes it away with all that is open.
   const isHeld =

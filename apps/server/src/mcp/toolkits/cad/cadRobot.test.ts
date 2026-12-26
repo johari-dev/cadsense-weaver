@@ -1268,7 +1268,7 @@ const draftIn = (
     historySince: 1,
   };
 };
-const LINK_NOTE = /empty Part Studio to the assembly's document.*Send to Onshape.*together/;
+const LINK_NOTE = /empty Part Studio to the assembly's document.*click Send.*together.*merges/;
 
 for (const [title, draft, note] of [
   ["drawn from nothing", draftIn(null, false), LINK_NOTE],

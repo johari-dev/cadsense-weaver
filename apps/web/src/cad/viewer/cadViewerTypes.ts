@@ -182,6 +182,13 @@ export type CadViewerFailure = CadViewerError["reason"];
 export const CAMERA_MOVED_BY_USER = "cadcameramovedbyuser";
 
 /**
+ * How another version takes over from the one on screen. "current" keeps the view, whatever its size.
+ * "in-view" goes on to fit a version that is not all in view, if the one before was. Versions that were
+ * only looked at with "current" do not count as the one before.
+ */
+export type CadKeptCamera = "current" | "in-view";
+
+/**
  * One canvas and one GPU context, drawn from a worker. It draws only when something changes.
  * Pick mode and clay are settings of the viewer. Selection, section, explode, focus, places and measuring
  * belong to the model on screen and reset when another one is shown, except as `show` says.
@@ -196,10 +203,10 @@ export interface CadViewer {
   load(modelId: string, bytes: ArrayBuffer): Promise<{ readonly gpuBytes: number }>;
   /**
    * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
-   * newer call rejects it. Null fits the model. "current", for another version of the one on screen,
-   * keeps the camera and its movement, the section, explode, the focus and the places.
+   * newer call rejects it. Null fits the model. A `CadKeptCamera`, for another version of the one on
+   * screen, keeps the camera and its movement, the section, explode, the focus and the places.
    */
-  show(modelId: string, camera: CadCamera | "current" | null): Promise<void>;
+  show(modelId: string, camera: CadCamera | CadKeptCamera | null): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
   camera(): CadCamera | null;
   /** Null whenever `camera` is. */
@@ -308,7 +315,7 @@ export interface CadViewer {
   project(point: Vec3, partId?: string): { readonly x: number; readonly y: number } | null;
   /** The answers of `project` may have changed. At most once per picture, and when the model on screen is released. */
   onViewChange(listener: () => void): Unsubscribe;
-  /** The camera came to rest after the user or `setView` moved it, or `setClay` changed a view at rest. */
+  /** The camera came to rest after the user, `setView` or a fit moved it, or `setClay` changed a view at rest. */
   onCameraSettled(listener: () => void): Unsubscribe;
   onHover(listener: (pick: CadPick | null) => void): Unsubscribe;
   /** The user clicked. A click on nothing reports null. */

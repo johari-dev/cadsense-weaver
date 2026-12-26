@@ -61,12 +61,18 @@ interface BatchCardProps {
   readonly rebuiltModel: RebuiltModel;
   /** A merge would leave copies of the part behind, on a robot in another document. */
   readonly leavesCopies?: boolean;
+  /** Its new parts are on another robot than the one that is open. */
+  readonly isOnOtherRobot?: boolean;
+  /** Only beside the robot, which does not show the part as Onshape rebuilt it. */
+  readonly onShowPart?: (() => void) | undefined;
   /** Only where the card is beside the robot, with its new parts as they are now. */
-  readonly robot?: {
-    readonly placing: CadPlacing | null;
-    /** All that others changed is marked on the model. */
-    readonly showsChanges: boolean;
-  };
+  readonly robot?:
+    | {
+        readonly placing: CadPlacing | null;
+        /** All that others changed is marked on the model. */
+        readonly showsChanges: boolean;
+      }
+    | undefined;
 }
 
 type StoppedFailure = Extract<CadBatchFailure, { readonly _tag: "stopped" }>;
@@ -187,7 +193,8 @@ function useFailureTitle() {
 function useBatchTitle() {
   const gt = useGT();
   const failureTitle = useFailureTitle();
-  return ({ state }: CadBatch): string => {
+  return (batch: CadBatch): string => {
+    const { state } = batch;
     switch (state._tag) {
       case "draft":
       case "applying":
@@ -202,13 +209,15 @@ function useBatchTitle() {
           },
         )}`;
       case "ready-to-merge":
+        // It goes on by itself.
+        if (batch.agreed) return gt`Checking in Onshape`;
         return differs(state.shape) ? gt`Onshape's shape is different` : gt`Ready to merge`;
       case "merging":
         return gt`Merging into your main workspace`;
       case "merged-unverified":
         return gt`Merged, not checked yet`;
       case "merged":
-        return gt`Merged`;
+        return batch.agreed && isAllInMain(batch) ? gt`In Onshape's main` : gt`Merged`;
       case "merged-broken": {
         const [first, ...others] = state.problems.filter(isNewFailure);
         return first !== undefined && others.length === 0
@@ -338,16 +347,21 @@ function Step(props: {
 /** Fewer changes are sent before a bar could tell anything. */
 const BAR_FROM = 20;
 
+/** How many changes are on the branch. Values go first, all before the first operation. */
+const sentCount = ({ state, plan }: CadBatch) => {
+  const total = changeCount(plan);
+  if (state._tag !== "applying") return state._tag === "checking" ? total : 0;
+  const { appliedOperations } = state;
+  return appliedOperations === 0 ? 0 : appliedOperations + (total - plan.operations.length);
+};
+
 function ApplySteps({ batch }: { readonly batch: CadBatch }) {
   const gt = useGT();
   const { state, plan } = batch;
   const total = changeCount(plan);
-  /** Values go first, all before the first operation. */
-  const applied = (operations: number) =>
-    operations === 0 ? 0 : operations + (total - plan.operations.length);
   const branched = batch.branchWorkspaceId !== null;
   const checking = state._tag === "checking";
-  const sent = checking ? total : state._tag === "applying" ? applied(state.appliedOperations) : 0;
+  const sent = sentCount(batch);
   return (
     <ol className="flex flex-col gap-1.5 tabular-nums">
       <Step done={branched} now={!branched}>{gt`Create a temporary branch`}</Step>
@@ -672,6 +686,75 @@ const NewerLeftOut = () => (
 );
 
 /** Merging is held back until the user could have seen the model and what is wrong with it. */
+/** Then the first line says already that others were in the document. */
+const isAboutOthers = ({ asks }: CadBatch) =>
+  asks?.reason === "others-changed" || asks?.reason === "same-look";
+
+/** After a click that was to merge as well: the one reason why it did not, before anything else. */
+function WhyItWaits({
+  batch,
+  rebuiltModel,
+  onShowPart,
+}: Pick<BatchCardProps, "batch" | "rebuiltModel" | "onShowPart">) {
+  const gt = useGT();
+  const listed = useListed();
+  if (batch.asks === undefined) return null;
+  const { reason, names } = batch.asks;
+  const text = () => {
+    switch (reason) {
+      // The title and what follows say it already.
+      case "shape-differs":
+        return null;
+      case "others-changed":
+        return names.length === 0
+          ? gt`Somebody changed this document since your last sync, and nobody could compare the shape. Look if it is right, then send it.`
+          : gt`Somebody changed ${{ names: listed(names) }} in this Part Studio since your last sync. Look if both are right together, then send it.`;
+      case "same-look":
+        return gt`This waits for you because somebody was in this document since your last sync and may have named the same part.`;
+      case "assembly":
+        return gt`This waits for you because an assembly may lose a part.`;
+      case "hole":
+        return gt`This waits for you because nobody could compare where the new hole landed.`;
+      case "feature":
+        return gt`This waits for you because a feature has a problem.`;
+      case "robot":
+        return gt`This waits for you because something else on the robot changed.`;
+      case "placed-part":
+        return gt`This waits for you because a new part may look different in Onshape.`;
+      case "look":
+        return gt`This waits for you because a name or a color found no part.`;
+      case "other-tabs":
+        return gt`This waits for you because it also changes other tabs, which Weaver does not show.`;
+      case "branch":
+        return gt`This waits for you because somebody else may have worked on the temporary branch.`;
+      case "earlier-merge":
+        return gt`This waits for you because nobody knows what became of an earlier merge.`;
+      case "main-keeps-moving":
+        return gt`This waits for you because others keep changing the document while Weaver checks.`;
+      case "places-changed":
+        return gt`This waits for you because the new parts were moved after your click.`;
+      case "unknown":
+        return gt`This waits for you because Weaver could not finish it by itself.`;
+    }
+  };
+  const line = text();
+  if (line === null) return null;
+  return (
+    <>
+      <p className="font-medium text-foreground">{line}</p>
+      {reason !== "others-changed" || rebuiltModel !== NO_MODEL ? null : onShowPart ? (
+        <Button size="xs" variant="outline" className="self-start" onClick={onShowPart}>
+          <T>Show the part</T>
+        </Button>
+      ) : (
+        <p>
+          <T>The rebuilt model is not here, so look at the temporary branch in Onshape.</T>
+        </p>
+      )}
+    </>
+  );
+}
+
 function ReadyToMerge(
   props: BatchCardProps & {
     readonly problems: ReadonlyArray<CadFeatureProblem>;
@@ -727,6 +810,12 @@ function ReadyToMerge(
         </>
       }
     >
+      {props.isOnOtherRobot && batch.plan.placed ? (
+        <p className="font-medium text-warning-foreground">
+          {gt`This is for ${{ name: batch.plan.placed.assembly }}, not for the robot you have open.`}
+        </p>
+      ) : null}
+      <WhyItWaits {...props} />
       {another ? (
         <ShapeDifference
           shape={another}
@@ -758,7 +847,7 @@ function ReadyToMerge(
           </T>
         </p>
       ) : null}
-      <BuiltOnNewerMain batch={batch} />
+      {isAboutOthers(batch) ? null : <BuiltOnNewerMain batch={batch} />}
       {finished || props.leavesCopies ? null : (
         <p role="status">
           <T>You can merge once the rebuilt model has loaded and been checked.</T>
@@ -998,8 +1087,16 @@ function MergeButton(
   );
   const count = changeCount({ ...batch.plan, partLooks });
   const placed = batch.plan.placed?.count ?? 0;
-  const label =
-    placed === 0
+  // The user has said yes once and reads on this card what others did, so this is the second one.
+  const isAnswered =
+    batch.asks?.reason === "others-changed" &&
+    !isAnotherShape &&
+    !props.isOnOtherRobot &&
+    batch.mayBeInMain !== true &&
+    !hasNewerChanges(batch, draft);
+  const label = isAnswered
+    ? gt`Send and merge`
+    : placed === 0
       ? gt`${plural(
           { count },
           {
@@ -1023,6 +1120,7 @@ function MergeButton(
         variant={isAnotherShape ? "outline" : "default"}
         disabled={!props.canMerge || actions.pending !== null}
         onClick={() => {
+          if (isAnswered) return void actions.merge(batch);
           setAsked(batch);
           setOpen(true);
         }}
@@ -1075,7 +1173,7 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
     <Button
       size="xs"
       disabled={actions.pending !== null}
-      onClick={() => void actions.apply(batch.plan.draftRevision, batch.plan.placed)}
+      onClick={() => void actions.resume(batch.plan.draftRevision, batch.plan.placed)}
     >
       {props.label}
     </Button>
@@ -1527,6 +1625,149 @@ const leadsToDraft = ({ state }: CadBatch) =>
   (state._tag === "failed" &&
     !(state.failure._tag === "rejected" && state.failure.step === "discard"));
 
+/** It goes on by itself. It can be ready in between, which is no question to the user. */
+const isUnderWay = ({ state }: CadBatch) =>
+  ["draft", "applying", "checking", "ready-to-merge", "merging"].includes(state._tag);
+
+/** Main has just what was checked, and Weaver has seen it there. */
+const isAllInMain = (batch: CadBatch) =>
+  !isMixedMerge(batch) && !("lacksLooks" in batch.state && batch.state.lacksLooks);
+
+/** What goes in, or went in, as in the button's count. */
+function usePlanSummary() {
+  const gt = useGT();
+  return ({ plan }: CadBatch) => {
+    const changes = changeCount(plan);
+    const parts = plan.placed?.count ?? 0;
+    return [
+      changes === 0
+        ? null
+        : gt`${plural(
+            { count: changes },
+            {
+              one: part`${{ count: changes }} change`,
+              other: part`${{ count: changes }} changes`,
+            },
+          )}`,
+      parts === 0
+        ? null
+        : gt`${plural(
+            { count: parts },
+            {
+              one: part`${{ count: parts }} new part`,
+              other: part`${{ count: parts }} new parts`,
+            },
+          )}`,
+    ]
+      .filter((text) => text !== null)
+      .join(", ");
+  };
+}
+
+/** A send that merges by itself, in one line, and the way out for as long as main is untouched. */
+function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
+  const gt = useGT();
+  const { state } = batch;
+  const isStopping = actions.pending === "stop";
+  const total = changeCount(batch.plan);
+  const where = isStopping
+    ? gt`Stopping`
+    : state._tag === "merging"
+      ? gt`Merging into your main workspace`
+      : state._tag === "applying" && batch.branchWorkspaceId !== null && total > 0
+        ? gt`Sending, ${{ sent: sentCount(batch) }} of ${{ total }}`
+        : state._tag === "draft" || state._tag === "applying"
+          ? gt`Sending to Onshape`
+          : gt`Checking in Onshape`;
+  return (
+    <section
+      aria-label={gt`Send to Onshape and merge`}
+      className={cn(CAD_SURFACE_CLASS, "flex w-full flex-col gap-1.5 py-1 pr-1 pl-3 @2xl:w-75")}
+    >
+      <div className="flex min-h-7 items-center gap-2">
+        <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
+        <p className="min-w-0 flex-1 font-medium tabular-nums">{where}</p>
+        {state._tag === "merging" ? null : (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={actions.pending !== null}
+            onClick={() => void actions.stopSend(batch.batchId)}
+          >
+            <T>Stop</T>
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-col gap-1.5 pr-2 text-muted-foreground empty:hidden">
+        <NewerChanges batch={batch} draft={draft} />
+        {notices}
+      </div>
+    </section>
+  );
+}
+
+/** Where one click has brought it, and what it passed over on the way. */
+function InMain(props: BatchCardProps) {
+  const { batch, draft, notices } = props;
+  const gt = useGT();
+  const summary = usePlanSummary()(batch);
+  const { documentId, workspaceId, elementId } = batch.plan.placed?.on ?? batch.plan.source;
+  const stillFailing = batch.agreed?.stillFailing ?? 0;
+  return (
+    <Card
+      tone="success"
+      batch={batch}
+      buttons={
+        <>
+          <Button
+            size="xs"
+            variant="outline"
+            render={
+              <a
+                href={`https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`}
+                target="_blank"
+                rel="noreferrer"
+              />
+            }
+          >
+            <T>Open in Onshape</T>
+          </Button>
+          <AfterMergeButtons {...props} />
+        </>
+      }
+    >
+      <p className="font-medium text-foreground">{summary}</p>
+      {batch.agreed?.isShapeUnsure ? (
+        <p>
+          <T>
+            Onshape rebuilt everything without new errors. Nobody could compare its shape with the
+            one here, so look at it once.
+          </T>
+        </p>
+      ) : null}
+      {stillFailing === 0 ? null : (
+        <p>
+          {gt`${plural(
+            { count: stillFailing },
+            {
+              one: part`${{ count: stillFailing }} feature has the same problem as before.`,
+              other: part`${{ count: stillFailing }} features have the same problems as before.`,
+            },
+          )}`}
+        </p>
+      )}
+      {batch.plan.placed === undefined ? null : (
+        <p>
+          <HowHeld {...batch.plan.placed} />
+        </p>
+      )}
+      {/* Without newer work, Weaver syncs by itself. */}
+      {hasNewerChanges(batch, draft) ? <LeftToDo batch={batch} draft={draft} /> : null}
+      {notices}
+    </Card>
+  );
+}
+
 /** Where the applied changes stand and what the user can do about them. */
 export function CadBatchCard(props: BatchCardProps) {
   const { batch, draft, actions, notices } = props;
@@ -1534,6 +1775,8 @@ export function CadBatchCard(props: BatchCardProps) {
   const gt = useGT();
   const moreBroke = useMoreBroke();
   if (props.isOfOtherPart && leadsToDraft(batch)) return <OtherPartCard {...props} />;
+  if (batch.agreed && isUnderWay(batch)) return <GoingOn {...props} />;
+  if (batch.agreed && state._tag === "merged" && isAllInMain(batch)) return <InMain {...props} />;
   switch (state._tag) {
     case "draft":
     case "applying":

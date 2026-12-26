@@ -255,16 +255,16 @@ const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts
   const draft = yield* mirror.readDraft({ threadId }).pipe(Effect.orElseSucceed(() => null));
   if (draft === null)
     return [
-      "Only the user can send them, with Send to Onshape at the assembly in the CAD panel. No part has to be open for that.",
+      "Only the user can send them, with Send at the assembly in the CAD panel, which also merges them into main if nothing has to be decided. No part has to be open for that.",
     ];
   const source = draft.manifest?.source;
   if (source?.documentId === on.documentId && source.workspaceId === on.workspaceId) return [];
   return [
     draft.baseFeatures.length === 0
-      ? `Your part has no place in the assembly's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the assembly's document in Onshape, then click Send to Onshape in the CAD panel and paste its link. That sends your part and what is placed together.`
+      ? `Your part has no place in the assembly's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the assembly's document in Onshape, then click Send in the CAD panel and paste its link. That sends your part and what is placed together, and merges both into main if nothing has to be decided.`
       : parts.some(({ part }) => part._tag === "draft")
         ? `Your open part is in another ${source?.documentId === on.documentId ? "workspace of the assembly's document" : "Onshape document than the assembly"}, so its copies cannot be sent. Tell the user: take them back, then ${source?.documentId === on.documentId ? "open the part from the assembly's own workspace" : 'paste the link of the part under "Add a bought part" in the CAD panel'}, and place it from there.`
-        : "Only the user can send them, with Send to Onshape at the assembly in the CAD panel. It asks before it closes your open part, which is in another document.",
+        : "Only the user can send them, with Send at the assembly in the CAD panel, which also merges them into main if nothing has to be decided. It asks before it closes your open part, which is in another document.",
   ];
 });
 
