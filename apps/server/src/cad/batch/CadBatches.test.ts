@@ -617,6 +617,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         hasPart: () => Effect.die("unused"),
         hasSmallPart: () => Effect.die("unused"),
         sketchText: () => Effect.succeed(null),
+        preparePicks: () => Effect.die("unused"),
         learnTabVersion: () => Effect.die("unused"),
         importPartStudio: ({ url, discardRevision }, only) =>
           Effect.gen(function* () {
