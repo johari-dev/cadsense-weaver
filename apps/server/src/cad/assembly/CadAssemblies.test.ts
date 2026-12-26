@@ -264,6 +264,11 @@ const makeWorld = Effect.gen(function* () {
       const { modelId } = yield* shapes.readAssembly({ threadId });
       return partsIn(yield* fs.readFile(fileOf(modelId)));
     }),
+    /** How far that file reaches. */
+    bounds: Effect.gen(function* () {
+      const { modelId } = yield* shapes.readAssembly({ threadId });
+      return headerIn(yield* fs.readFile(fileOf(modelId))).bounds;
+    }),
   };
 });
 type World = Effect.Success<typeof makeWorld>;
@@ -759,16 +764,27 @@ robotTest(
   "R2.23 shows a changed tab as a send has seen it, until Onshape says what it is",
   (world) =>
     Effect.gen(function* () {
-      const { onshape, shapeReads } = world;
+      const { onshape } = world;
       const assemblies = yield* world.start;
       onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
       yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
       const first = yield* settled(assemblies);
-      const { sources } = (yield* assemblies.read({ threadId })).assembly;
+      const { sources, ref } = (yield* assemblies.read({ threadId })).assembly;
       // Any other shape will do for what was seen on the branch.
       const seen = (yield* assemblies.shapeOf({ threadId, source: sources[2]! }))!;
-      const { documentId, elementId } = sources[1]!;
-      yield* assemblies.expectShape({ threadId, documentId, elementId, modelId: seen });
+      const { elementId } = sources[1]!;
+      const expectAt = (version: string) =>
+        assemblies.expectShape({
+          threadId,
+          tab: { ...ref, elementId, microversionId: OnshapeMicroversionId.make(version) },
+          modelId: seen,
+        });
+      const plateNow = () =>
+        assemblies.shapeOf({
+          threadId,
+          source: { ...sources[1]!, microversionId: OnshapeMicroversionId.make(onshape.now) },
+        });
+      yield* expectAt(id("7"));
 
       onshape.now = id("7");
       onshape.tabVersions[PLATE] = "a2".repeat(12);
@@ -781,12 +797,20 @@ robotTest(
       assert.strictEqual(shown.robot?.revision, shown.revision);
       assert.isFalse(shown.robot?.isWhole);
       assert.notStrictEqual(shown.robot?.modelId, first.robot?.modelId);
+      const lengthOf = (bounds: {
+        readonly min: ReadonlyArray<number>;
+        max: ReadonlyArray<number>;
+      }) => bounds.max[0]! - bounds.min[0]!;
+      assert.isBelow(lengthOf(yield* world.bounds), 0.4);
       // It is only looked at, and never taken for what Onshape has.
+      assert.isNull(yield* plateNow());
       yield* held.release;
       const end = yield* settled(assemblies);
       assert.isTrue(end.robot?.isWhole);
-      const plate = { ...sources[1]!, microversionId: OnshapeMicroversionId.make(onshape.now) };
-      assert.notStrictEqual(yield* assemblies.shapeOf({ threadId, source: plate }), seen);
+      assert.closeTo(lengthOf(yield* world.bounds), 0.5, 1e-6);
+      const confirmed = yield* plateNow();
+      assert.isNotNull(confirmed);
+      assert.notStrictEqual(confirmed, seen);
 
       // The next change to it is another one, which nobody has seen.
       onshape.now = id("8");
@@ -798,7 +822,25 @@ robotTest(
       assert.deepEqual((yield* statusOf(assemblies))!.robot, end.robot);
       yield* next.release;
       yield* settled(assemblies);
-      assert.isAbove(shapeReads().length, 0);
+
+      // One cut off by the next change shows nothing of the version that it was expected for.
+      yield* expectAt(id("9"));
+      onshape.now = id("9");
+      onshape.tabVersions[PLATE] = "a4".repeat(12);
+      const cut = yield* hold(onshape, `/m/${onshape.now}/e/${PLATE}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* cut.reached;
+      onshape.now = id("2");
+      onshape.tabVersions[PLATE] = "a5".repeat(12);
+      onshape.lengths[PLATE] = 0.7;
+      const last = yield* hold(onshape, `/m/${onshape.now}/e/${PLATE}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* last.reached;
+      const during = (yield* statusOf(assemblies))!;
+      assert.notStrictEqual(during.robot?.revision, during.revision);
+      yield* last.release;
+      yield* settled(assemblies);
+      assert.closeTo(lengthOf(yield* world.bounds), 0.7, 1e-6);
     }),
 );
 

@@ -528,7 +528,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
     });
     const notes = [
       "The picture is still of the assembly from before the last sync.",
-      "The picture is from before everything was loaded, so it can lack parts that are here by now.",
+      "The picture is from before everything was loaded, so it can lack parts that are here by now, or show some as they were.",
       "1 kind of parts is not loaded yet, and only the user can go on, in the CAD panel.",
       "1 kind of parts could not be loaded.",
       "Loading stopped: Onshape answered with an error. It is not the connection. Trying again in a few minutes can help.",
@@ -540,11 +540,11 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
     ];
     const list = (yield* read({ search: "o" })).structuredContent;
     expect(list.notes).toEqual(notes);
-    expect(list.parts.map((line) => /NOT ON SCREEN: ([^;]+)/.exec(line)?.[1] ?? null)).toEqual([
-      "not loaded yet",
-      "could not be loaded",
-      "its part is gone from the Part Studio",
-      "hidden in Onshape",
+    expect(list.parts.map((line) => /NOT [A-Z ]+: ([^;]+)/.exec(line)?.[0] ?? null)).toEqual([
+      "NOT CONFIRMED: Onshape has not given its shape yet, so the picture has an older one or none",
+      "NOT ON SCREEN: could not be loaded",
+      "NOT ON SCREEN: its part is gone from the Part Studio",
+      "NOT ON SCREEN: hidden in Onshape",
     ]);
     const { drawn, structuredContent } = yield* look();
     expect(structuredContent.notes).toEqual([...notes, "Only 1 of 403 parts are drawn."]);
@@ -1113,7 +1113,9 @@ live("T4 T6 T7 says where pieces are, which have no shape, and keeps a long list
     expect(where).toEqual([
       '"Arm plate <1>"; id arm p1; origin at 138, 0, 0 mm; box X 100..200, Y 0..50, Z -12.3..0 mm',
     ]);
-    expect(notes).toContain('Not drawn at the moment, so nobody knows where: "gone".');
+    expect(notes).toContain(
+      'Not drawn at the moment, or still to be confirmed by Onshape, so nobody knows where or how large: "gone".',
+    );
 
     const many = Array.from({ length: 50 }, () => ({
       action: "place",

@@ -240,7 +240,9 @@ const readRobot = Effect.fn("readRobot")(
   }),
 );
 
-/** Why a piece is not on screen, null when it is. */
+const NOT_CONFIRMED =
+  "Onshape has not given its shape yet, so the picture has an older one or none";
+/** Why a piece is not on screen, or not surely as it is there, null when it is. */
 const reasonOf = ({ state, shape, path }: CadAssemblyPiece, { status }: Robot) => {
   switch (state) {
     case "lost":
@@ -253,7 +255,7 @@ const reasonOf = ({ state, shape, path }: CadAssemblyPiece, { status }: Robot) =
       return "hidden in Onshape";
     case "shown": {
       const loaded = shape && status.shapes[shape.source];
-      if (loaded === "waiting") return "not loaded yet";
+      if (loaded === "waiting") return NOT_CONFIRMED;
       if (loaded === "failed") return "could not be loaded";
       const isMissing =
         status.robot?.revision === status.revision && status.robot.missing.includes(pieceId(path));
@@ -316,7 +318,9 @@ const partLines = (robot: Robot, search: string) => {
           ? `the user's own, Part Studio ${source.elementId}`
           : "from another document at a fixed version"
         : null,
-      reason === null ? null : `NOT ON SCREEN: ${reason}`,
+      reason === null
+        ? null
+        : `${reason === NOT_CONFIRMED ? "NOT CONFIRMED" : "NOT ON SCREEN"}: ${reason}`,
       `id ${firstOf(ids, MAX_IDS, ", ")}`,
     ]
       .filter((text) => text !== null)
@@ -533,7 +537,7 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
             ...(lost.length === 0
               ? []
               : [
-                  `Not drawn at the moment, so nobody knows where: ${lost.map(quotedName).join(", ")}.`,
+                  `Not drawn at the moment, or still to be confirmed by Onshape, so nobody knows where or how large: ${lost.map(quotedName).join(", ")}.`,
                 ]),
             ...(!isRebuilding
               ? []

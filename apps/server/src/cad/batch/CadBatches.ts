@@ -2912,8 +2912,7 @@ const make = Effect.gen(function* () {
     if (modelId !== undefined)
       yield* placedSends.expectShape({
         threadId: job.threadId,
-        documentId: source.documentId,
-        elementId: source.elementId,
+        tab: { ...source, microversionId: main.microversionId },
         modelId,
       });
     // First, because those that are there leave the list, whatever else is missing. They would be sent again.
