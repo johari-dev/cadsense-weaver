@@ -143,6 +143,7 @@ const shown = (
     ),
     count: parts.length,
     colors: new Set(parts.map(({ color }) => color.join())),
+    missesParts: partly.missesParts,
     doubtful: partly.doubtful.map(({ name }) => name),
     missing: partly.features.flatMap(({ featureId, status }) =>
       status === "NOT_BUILT" ? [featureId as string] : [],
@@ -155,6 +156,7 @@ it("puts a part that changed in the place of the old one, and leaves the others 
     parts: { "Part A": 10, "Part B": 20, "Part C": 30 },
     count: 3,
     colors: new Set([COLOR.join()]),
+    missesParts: false,
     doubtful: [],
     missing: ["Hole"],
   });
@@ -162,6 +164,7 @@ it("puts a part that changed in the place of the old one, and leaves the others 
     parts: { "new Part A": 12, "Part B": 20, "Part C": 30 },
     count: 3,
     colors: new Set([COLOR.join()]),
+    missesParts: false,
     doubtful: [],
     missing: ["Hole"],
   });
@@ -253,6 +256,65 @@ it("does not trust a part of which Onshape did not say what made it", () => {
   expect(shown(without, { of })!.doubtful).toEqual(["Part C"]);
   expect(shown(here, { of })!.doubtful).toEqual([]);
   expect(shown(changed("A", "12 mm"), { of })!.parts["new Part A"]).toBe(12);
+});
+
+it("does not show a part that comes back and was never held against Onshape's", () => {
+  const removal = disc("Removal", 60, "50 mm", { cuts: "all", radius: 9 });
+  const before = [...here, ...removal];
+  const of = asOnshape([...original, ...hole, ...removal]);
+  const back = shown(here, { before, of })!;
+  expect(back.parts).toEqual({ "Part A": 10, "Part B": 20 });
+  expect(back.missing).toContain("C");
+  // Nothing else in the shape tells of it.
+  expect(back.missesParts).toBe(true);
+  expect(shown(changed("C", "35 mm"))!.missesParts).toBe(false);
+});
+
+it("follows a doubtful part to what is cut by something drawn on it", () => {
+  // Here it ends lower than in Onshape, and so does a sketch on its end.
+  const of = asOnshape([...original.slice(0, 4), ...disc("C", 60, "33 mm"), ...hole]);
+  const end = 'qCapEntity(makeId("C"), CapType.END, EntityType.FACE)';
+  const cut = disc("Slot", 0, "50 mm", { on: end, cuts: "A", radius: 2 });
+  cut[1] = {
+    ...cut[1]!,
+    parameters: [...cut[1]!.parameters, flag("oppositeDirection", true)],
+  } as (typeof cut)[number];
+  const now = shown([...here, ...cut], { of })!;
+  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 33 });
+  expect(now.doubtful).toContain("Part A");
+  expect(now.doubtful).not.toContain("Part B");
+});
+
+it("follows a doubtful part to what stood on it already, but not to what was made before", () => {
+  const top = 'qCapEntity(makeId("A"), CapType.END, EntityType.FACE)';
+  const mark = (depth: string) =>
+    custom({
+      ...hole[1]!,
+      featureId: "Mark",
+      name: "Mark",
+      parameters: [
+        query("part", bodyOf("A")),
+        { btType: "BTMParameterQuantity-147", parameterId: "wide", expression: depth },
+      ],
+    });
+  const stand = disc("D", 0, "5 mm", { on: top });
+  const of = asOnshape([...original, ...stand, ...hole]);
+  const doubtful = (...order: ReadonlyArray<(depth: string) => ReadonlyArray<object>>) => {
+    const list = (depth: string) => [...here, ...order.flatMap((one) => one(depth))];
+    return shown(list("2 mm"), { before: list("1 mm"), of })!.doubtful;
+  };
+  expect(
+    doubtful(
+      (depth) => [mark(depth)],
+      () => stand,
+    ),
+  ).toEqual(["Part A", "Part D"]);
+  expect(
+    doubtful(
+      () => stand,
+      (depth) => [mark(depth)],
+    ),
+  ).toEqual(["Part A"]);
 });
 
 it("compares every change with the original, whatever was built before", () => {

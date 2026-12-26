@@ -222,7 +222,8 @@ export function CadShapeRow(props: {
   const isReady = batch?.state._tag === "ready-to-merge";
   const isAnother = isReady && differs(batch.state.shape);
   const { partly } = rebuild.result ?? {};
-  const isAllShown = partly?.doubtful.length === 0 && partly.leftOut.length === 0;
+  const isAllShown =
+    partly?.doubtful.length === 0 && partly.leftOut.length === 0 && !partly.missesParts;
   const isWithoutPreview = rebuild.result?.originalStop !== undefined && partly === undefined;
   const isIncomplete =
     rebuild.result !== null && rebuild.result.stop !== null && !isWithoutPreview && !isAllShown;
@@ -632,7 +633,7 @@ function useLocalNews(
         : gt`Your changes that are not shown: ${{ names: listed }}.`;
   if (result.partly !== undefined) {
     const { doubtful } = result.partly;
-    if (doubtful.length === 0 && missing === null) return null;
+    if (doubtful.length === 0 && missing === null && !result.partly.missesParts) return null;
     const some = doubtful
       .slice(0, NAMES_SHOWN)
       .map(({ name }) => name)

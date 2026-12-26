@@ -489,13 +489,21 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
           );
     const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
     const originalStop = originalStopOf(base, built.stop);
-    const partlyOf = ({ features, made, doubtful, modelId }: NonNullable<typeof inParts>) => {
+    const partlyOf = ({
+      features,
+      made,
+      doubtful,
+      missesParts,
+      modelId,
+    }: NonNullable<typeof inParts>) => {
       const there = new Set(
         features.flatMap(({ featureId, status }) => (status === "NOT_BUILT" ? [] : [featureId])),
       );
       // What a deleted feature did to a part that is not built here is told by that part.
       const leftOut = leftOutOf(draft, there, true).filter(({ change }) => change !== "deleted");
-      return { modelId, made, doubtful, leftOut };
+      // A change that is left out tells of it already.
+      const isUntold = missesParts && leftOut.length === 0;
+      return { modelId, made, doubtful, leftOut, ...(isUntold && { missesParts: true as const }) };
     };
     const resultOf = (isThere: boolean): CadLocalResult => {
       const isTrusted = isThere && isWhole;
@@ -607,7 +615,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (entry.running !== null) yield* Fiber.interrupt(entry.running);
     const last = (yield* SubscriptionRef.get(entry.state)).result;
     // Its shape goes when Onshape's is replaced or dropped, and then the rest is of another part.
-    const isKept = !last?.modelId || localRevision === last.draftRevision;
+    const hasFile = Boolean(last?.modelId ?? last?.partly);
+    const isKept = !hasFile || localRevision === last?.draftRevision;
     const result = isSameBase && isKept ? last : null;
     if (result?.draftRevision === revision) return;
 

@@ -411,6 +411,32 @@ describe("provider projection", () => {
     expect(local).toContain("from draft revision 7");
     expect(local).toContain("clicked: an edge at 1, 2, 3 in mm in the Part Studio's coordinates\n");
     expect(local).not.toContain("microversion");
+    // Only some parts of it are from here, and the picked one can be an old one.
+    const inParts = projectComposerContextForProvider({
+      text: "",
+      records: [
+        entry("cad", {
+          version: 1,
+          kind: "cad",
+          contextId: "cad_1",
+          label: "Face",
+          source: null,
+          features: [],
+          faceIds: [],
+          edgeIds: [],
+          leftOut: 0,
+          localShape: {
+            draftRevision: 7,
+            isOlder: false,
+            missing: 0,
+            inParts: { doubtful: 3, names: ["Belt", "Gear"], missesParts: true },
+          },
+        }),
+      ],
+    });
+    expect(inParts).toContain("Onshape's last one, with only some parts rebuilt");
+    expect(inParts).toContain('may be out of date in it: "Belt", "Gear" and 1 more');
+    expect(inParts).toContain("another part that the draft makes is not in this shape");
     // A message from before places were sent, and one about a picked face.
     expect(tell()).toContain("faces: JUC");
     expect(tell()).not.toMatch(/by hand|undefined|middle/);

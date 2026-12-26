@@ -43,8 +43,8 @@ const namesOf = (parts: ReadonlyArray<{ readonly name: string }>) => {
   return parts.length === 0 ? "none" : `${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 };
 /** What the user looks at when only some solids of the part are built here. No tool reads that shape. */
-const seenByUser = ({ made, doubtful }: NonNullable<CadLocalResult["partly"]>) =>
-  `The user sees Onshape's last shape with some parts new. May be out of date: ${namesOf(doubtful)}. New, not checked by Onshape: ${namesOf(made)}.`;
+const seenByUser = ({ made, doubtful, missesParts }: NonNullable<CadLocalResult["partly"]>) =>
+  `The user sees Onshape's last shape with some parts new. May be out of date: ${namesOf(doubtful)}. New, not checked by Onshape: ${namesOf(made)}.${missesParts ? " Another part that the draft makes is not shown." : ""}`;
 
 /**
  * What a rebuild on this computer says, for an agent, in lines short enough to be shown whole. The

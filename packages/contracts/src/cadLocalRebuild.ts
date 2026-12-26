@@ -101,6 +101,8 @@ export const CadLocalResult = Schema.Struct({
       doubtful: Schema.Array(CadShownPart),
       /** Of the draft's changes, the ones that nothing in it shows and no doubtful part tells of. */
       leftOut: Schema.Array(CadLeftOut),
+      /** The draft makes a part that is not in it, and nothing above tells of that. */
+      missesParts: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
   /**

@@ -516,6 +516,10 @@ it.live("W3 S1 a part that is not built here as a whole is shown part by part", 
       assert.lengthOf(result.partly!.made, 1);
       assert.deepEqual(result.partly?.leftOut, []);
       assert.notStrictEqual(world.saved.get(mine)!.bytes, as);
+      // Its file can be dropped, and is made again then.
+      world.saved.delete(mine);
+      assert.isDefined((yield* world.rebuild()).partly);
+      assert.isTrue(world.saved.has(mine));
       // What the user adds and nobody here can build is said.
       yield* world.edit(mine, [addLast(custom("mine-1"), unknown.featureId)]);
       const { partly } = yield* world.rebuild();
