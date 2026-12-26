@@ -89,6 +89,8 @@ export interface CadEditSlotProps {
   readonly readOnly: boolean;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
+  /** A part with nothing in it yet, not even a variable to list. */
+  readonly isBlank: boolean;
   /** Where it says things, at the bottom of the model. Null until the panel is there. */
   readonly wordsPlace: HTMLElement | null;
   /** Buttons for looking at the model, for the toolbar. */
