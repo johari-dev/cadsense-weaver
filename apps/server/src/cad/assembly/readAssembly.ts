@@ -193,10 +193,11 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type, withM
   };
   for (const instance of rootAssembly.instances) add(instance, [], false);
   const placeOf = (path: ReadonlyArray<string>) => columnsOf(places.get(pieceId(path))?.transform);
+  const atTop = rootAssembly.instances.flatMap(({ id, suppressed }) => (suppressed ? [] : [[id]]));
   return {
     sources: Array.from(sources.values(), ({ source }) => source),
     pieces,
-    ...(withMates && { mates: matesOf(owners, rootAssembly.occurrences, placeOf) }),
+    ...(withMates && { mates: matesOf(owners, rootAssembly.occurrences, atTop, placeOf) }),
   };
 };
 

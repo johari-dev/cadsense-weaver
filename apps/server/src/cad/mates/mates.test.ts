@@ -17,7 +17,7 @@ import { readAssembly } from "../assembly/readAssembly.ts";
 import { holdsOf, mateId } from "./holds.ts";
 
 // Nobody has recorded a mate on real Onshape for Weaver. The answers are in the shape of Onshape's public API
-// description, and of published samples where that says nothing. The failures (A1 to H7) are in the lane's list.
+// description, and of published samples where that says nothing.
 
 const decodeAssembly = Schema.decodeEffect(CadAssembly);
 const id = (digit: string) => digit.repeat(24);
@@ -115,7 +115,10 @@ const definitionOf = ({ instances, occurrences, inside, ...lists }: Robot) => ({
   parts: [],
 });
 const read = Effect.fnUntraced(function* (robot: Robot) {
-  const { pieces, mates } = yield* readWith(() => Effect.succeed(definitionOf(robot)));
+  const assembly = yield* readWith(() => Effect.succeed(definitionOf(robot)));
+  const { pieces, mates } = assembly;
+  // What cannot be saved would keep the robot from opening.
+  assert.deepEqual(yield* decodeAssembly(assembly), assembly);
   assert.isDefined(mates);
   const holds = holdsOf({ pieces, mates: mates! });
   const ids = (some: ReadonlyArray<{ readonly path: ReadonlyArray<string> }>) =>
@@ -124,6 +127,7 @@ const read = Effect.fnUntraced(function* (robot: Robot) {
     mates: mates!,
     holds,
     unnamed: ids(holds.unnamed),
+    resting: ids(holds.resting),
     unsure: ids(holds.unsure),
     /** Of several parts only. */
     bodies: holds.bodies.filter(({ parts }) => parts.length > 1).map(({ parts }) => ids(parts)),
@@ -139,7 +143,7 @@ const loose = (...names: ReadonlyArray<string>) => ({
 it.effect("A1 A2 G8 tells what is held from what is not", () =>
   Effect.gen(function* () {
     const parts = loose("Frame", "Plate", "Arm", "Bolt", "Nut", "Old", "Off", "Air1", "Air2");
-    const { bodies, unnamed, unsure, holds, grounding } = yield* read({
+    const { bodies, unnamed, resting, unsure, holds, grounding } = yield* read({
       instances: parts.instances,
       occurrences: parts.occurrences.with(0, at("Frame", UNMOVED, { fixed: true })),
       features: [
@@ -156,7 +160,8 @@ it.effect("A1 A2 G8 tells what is held from what is not", () =>
       ["Arm", "Bolt"],
       ["Air1", "Air2"],
     ]);
-    assert.deepEqual(unnamed, ["Nut", "Old", "Off"]);
+    assert.deepEqual(unnamed, ["Nut"]);
+    assert.deepEqual(resting, ["Old", "Off"]);
     assert.deepEqual(unsure, []);
     assert.deepEqual(["Frame", "Plate", "Bolt", "Air1", "Nut"].map(grounding), [
       "fixed",
@@ -400,12 +405,12 @@ it.effect("H3 F2 carries a doubt about a mate into what rests on it", () =>
 
 it.effect("A2 a mate to a switched-off part holds nothing", () =>
   Effect.gen(function* () {
-    const { bodies, unnamed } = yield* read({
+    const { bodies, unnamed, resting } = yield* read({
       instances: [part("A"), part("Off", { suppressed: true })],
       occurrences: [at("A")],
       features: [mate("M", "FASTENED", ["A", "Off"])],
     });
-    assert.deepEqual([bodies, unnamed], [[], ["A"]]);
+    assert.deepEqual([bodies, unnamed, resting], [[], [], ["A"]]);
   }),
 );
 
@@ -459,5 +464,78 @@ it.effect("B2 reads a robot of 744 parts in modules with thousands of mates quic
       [741],
     );
     assert.strictEqual(robot.grounding("M4 P184"), "leads-to-fixed");
+  }),
+);
+
+it.effect("a pattern with a seed that is no id costs neither the robot nor its other seeds", () =>
+  Effect.gen(function* () {
+    const pattern = { id: "P", name: "Linear 1", suppressed: false, status: "OK" };
+    const { mates, unsure } = yield* read({
+      ...loose("Bolt", "Bolt2", "Nut"),
+      patterns: [
+        { ...pattern, seedToPatternInstances: { "": ["Nut"], " ": ["Nut"], Bolt: ["Bolt2"] } },
+        { ...pattern, seedToPatternInstances: null },
+      ],
+    });
+    assert.deepEqual(mates.patterns[0]?.from, [{ seed: ["Bolt"], copies: [["Bolt2"]] }]);
+    assert.deepEqual(mates.notKnown, { owners: [[]], fixed: [], unread: 1 });
+    assert.deepEqual(unsure, ["Bolt", "Bolt2", "Nut"]);
+  }),
+);
+
+it.effect("a group is broken when one of its members says so", () =>
+  Effect.gen(function* () {
+    const { status: _, ...unsaid } = group("G", ["A", "B", "C"]);
+    const robot = { ...loose("A", "B", "C"), features: [unsaid] };
+    assert.lengthOf((yield* read(robot)).bodies, 1);
+    const [a, b, c] = robot.occurrences;
+    const told = { ...b!, mateStatuses: { G: "ERROR" } };
+    const { bodies, resting } = yield* read({ ...robot, occurrences: [a!, told, c!] });
+    assert.deepEqual([bodies, resting], [[], ["A", "B", "C"]]);
+  }),
+);
+
+it.effect("a group stays in doubt when its first member is switched off", () =>
+  Effect.gen(function* () {
+    const { status: _, ...unsaid } = group("G", ["Off", "A", "B"]);
+    const { bodies, holds } = yield* read({
+      instances: [part("Off", { suppressed: true }), part("A"), part("B")],
+      occurrences: [at("A"), at("B")],
+      features: [unsaid],
+    });
+    assert.deepEqual(bodies, [["A", "B"]]);
+    assert.lengthOf(holds.bodyOf(["A"])!.unconfirmed, 1);
+  }),
+);
+
+it.effect("does not know whether a module is fixed that Onshape gives no place for", () =>
+  Effect.gen(function* () {
+    const { mates, unnamed, unsure } = yield* read({
+      instances: [module("Left"), part("A")],
+      occurrences: [at("Left Plate"), at("A")],
+      inside: { instances: [part("Plate")] },
+    });
+    assert.deepEqual(mates.notKnown.fixed, [["Left"]]);
+    assert.deepEqual([unnamed, unsure], [["A"], ["Left"]]);
+  }),
+);
+
+it.effect("joins a thousand modules of one group", () =>
+  Effect.gen(function* () {
+    const inside = Array.from({ length: 19 }, (_, one) => `P${one}`);
+    const modules = Array.from({ length: 1_000 }, (_, one) => `M${one}`);
+    const { bodies } = yield* read({
+      instances: modules.map((one) => module(one)),
+      occurrences: modules.flatMap((one) => [
+        at(one),
+        ...inside.map((name) => at(`${one} ${name}`)),
+      ]),
+      features: [group("All", modules)],
+      inside: { instances: inside.map((name) => part(name)) },
+    });
+    assert.deepEqual(
+      bodies.map((body) => body.length),
+      [19_000],
+    );
   }),
 );

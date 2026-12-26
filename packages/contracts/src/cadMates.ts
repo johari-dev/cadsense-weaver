@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** Of a piece, as in `CadAssemblyPiece.path`. An empty one is the open assembly itself, at its origin. */
 const Path = Schema.Array(TrimmedNonEmptyString);
@@ -92,6 +92,8 @@ export const CadMates = Schema.Struct({
     owners: Schema.Array(Path),
     /** Pieces of the open assembly that may be fixed. */
     fixed: Schema.Array(Path),
+    /** Mates, groups, relations and patterns that Weaver could not read at all. */
+    unread: NonNegativeInt,
   }),
 });
 export type CadMates = typeof CadMates.Type;

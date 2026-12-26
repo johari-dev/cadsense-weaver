@@ -177,6 +177,8 @@ const connect = Effect.fn("connect")(function* (
     readonly isBroughtUpToDate?: boolean;
     /** Why it is older than the open part. */
     readonly lag?: CadPartAndRobot.RobotLag;
+    /** Asking about the open part can read Onshape. */
+    readonly onLags?: () => void;
     /** The robot is synced while the draft is rebuilt. */
     readonly isSyncedMeanwhile?: () => boolean;
     /** Why the open part is older than the robot. */
@@ -299,6 +301,7 @@ const connect = Effect.fn("connect")(function* (
               ),
             lags: () =>
               bringUpToDate.pipe(
+                Effect.tap(Effect.sync(() => world?.onLags?.())),
                 Effect.as({ robot: world?.lag ?? null, part: world?.partLag ?? null }),
               ),
             partStatus: () => Stream.die("unused"),
@@ -1264,7 +1267,7 @@ const matesWith = (features: ReadonlyArray<CadMateFeature>, more: Partial<CadMat
   features,
   patterns: [],
   fixed: [],
-  notKnown: { owners: [], fixed: [] },
+  notKnown: { owners: [], fixed: [], unread: 0 },
   ...more,
 });
 const held = [
@@ -1294,13 +1297,14 @@ live("A3 A4 says what each mate allows, where, and what is broken, and never tha
         "1 body of several parts that are fastened or grouped. Mates let sides turn (1).",
         '1 broken: "Stop". 1 switched off.',
         "1 piece fixed in place.",
-        'No mate or group names 1: "Nut <1>".',
+        'Only mates that are off, broken or at rest name 1: "Nut <1>".',
       ],
       lines: [
         '"Stop" lets slide "Arm plate <2>" (arm p2), 2 parts together and "Frame <1>" (frame); axis (-1, 0, 0) through 0, 310, 455 mm; BROKEN in Onshape; id id-Stop',
         '"Old" fastens "Nut <1>" (nut) and "Frame <1>" (frame); SWITCHED OFF, so it holds nothing; id id-Old',
         '"Pivot" lets turn "Arm plate <1>" (arm p1), 2 parts together and "Frame <1>" (frame); axis (-1, 0, 0) through 0, 310, 455 mm; id id-Pivot',
         '"Plates" fastens "Arm plate <1>" (arm p1), 2 parts together and "Arm plate <2>" (arm p2), 2 parts together; in "Arm <1>" (arm); id arm id-Plates',
+        '"Frame <1>" (frame): fixed in place',
       ],
       nextCursor: null,
       notes: [],
@@ -1322,7 +1326,7 @@ live("A11 answers about one part, by id or name, with what it is fastened to", (
     ]);
     expect(about.notes.join(" ")).toContain('no part or group "Wheel"');
     expect((yield* mates({ of: ["Nut"] })).structuredContent.lines).toContain(
-      '"Nut <1>" (nut): no mate or group that works names it, and it is not fixed',
+      '"Nut <1>" (nut): only mates that are off, broken or at rest name it, and it is not fixed',
     );
     expect((yield* mates({ only: "unnamed" })).structuredContent.lines).toHaveLength(1);
     expect((yield* mates({ only: "joints" })).structuredContent.lines).toHaveLength(2);
@@ -1357,19 +1361,23 @@ live("A13 says once that nothing is fixed, and does not list every part for it",
     const free = matesWith([mateOf("Pivot", "revolute", ["arm p1", "frame"])]);
     const { mates } = yield* connect({ status, pieces: held, mates: free });
     expect((yield* mates()).structuredContent.summary).toContain(
-      "Nothing is fixed in place or held to the assembly's origin, so all of it can be dragged.",
+      "Nothing was found that is fixed in place or held to the assembly's origin.",
     );
   }),
 );
 
 live("H1 says what it does not know instead of that there is none", () =>
   Effect.gen(function* () {
-    const unsaid = matesWith([], { notKnown: { owners: [[]], fixed: [] } });
+    const unsaid = matesWith([], { notKnown: { owners: [[]], fixed: [], unread: 2 } });
     const { mates } = yield* connect({ status, pieces: held, mates: unsaid });
     const { summary, notes } = (yield* mates()).structuredContent;
     expect(summary).toContain("Weaver does not know whether anything is fixed in place.");
     expect(summary.join(" ")).not.toContain("No mate or group names");
     expect(notes.join(" ")).toContain("there can be more");
+    expect(summary[0]).toContain("2 that Weaver cannot read");
+    const { lines } = (yield* mates({ only: "unnamed" })).structuredContent;
+    expect(lines).toContain('"Nut <1>" (nut): Weaver could not determine what holds it');
+    expect(lines.join(" ")).not.toContain("no mate");
   }),
 );
 
@@ -1379,5 +1387,109 @@ live("A10 a robot from an older Weaver has not read them, and that is not none",
     const { summary, lines } = (yield* mates()).structuredContent;
     expect(summary.join(" ")).toContain("was not read");
     expect(lines).toEqual([]);
+  }),
+);
+
+live("says that something is held to the origin only when a working mate does it", () =>
+  Effect.gen(function* () {
+    const toOrigin = mateOf("Ground", "fastened", ["frame", ""], { isOff: true, state: "broken" });
+    const { mates } = yield* connect({ status, pieces: held, mates: matesWith([toOrigin]) });
+    const { summary } = (yield* mates()).structuredContent;
+    expect(summary).toContain(
+      "Nothing was found that is fixed in place or held to the assembly's origin.",
+    );
+    expect(summary).toContain('1 broken: "Ground". 1 switched off, 1 of them broken too.');
+  }),
+);
+
+live("says so when Onshape did not say whether the only mate to the origin works", () =>
+  Effect.gen(function* () {
+    const toOrigin = mateOf("Ground", "fastened", ["frame", ""], { state: "unknown" });
+    const { mates } = yield* connect({ status, pieces: held, mates: matesWith([toOrigin]) });
+    expect((yield* mates()).structuredContent.summary).toContain(
+      "A mate names the assembly's origin, and Onshape did not say whether it works.",
+    );
+    expect((yield* mates({ of: ["frame"] })).structuredContent.lines[0]).toContain(
+      "only by a mate of which Onshape did not say whether it works",
+    );
+  }),
+);
+
+live("tells apart mates of one name, and says when a joint cannot do what it allows", () =>
+  Effect.gen(function* () {
+    const pieces = ["left", "right"].flatMap((one) => [
+      { ...piece(one, `Module <${one}>`, null), transform: UNMOVED },
+      { ...piece(`${one} plate`, "Plate <1>", PLATE), transform: UNMOVED },
+      { ...piece(`${one} shaft`, "Shaft <1>", PLATE), transform: UNMOVED },
+    ]);
+    const pivots = ["left", "right"].map((one) => ({
+      ...mateOf("Pivot", "revolute", [`${one} shaft`, `${one} plate`], { owner: [one] }),
+      id: "pivot",
+    }));
+    const gear: CadMateFeature = {
+      _tag: "relation",
+      owner: [],
+      id: "gear",
+      name: 'Gear"\n; id other',
+      isOff: false,
+      state: "ok",
+      kind: "gear",
+      mates: pivots.map(({ owner, id }) => ({ owner, id })),
+      ratio: 0.5,
+      length: null,
+      isReversed: true,
+    };
+    const stiff = { ...mateOf("Weld", "fastened", ["left shaft", "left plate"]), owner: ["left"] };
+    const hold = mateOf("Hold", "fastened", ["left", ""]);
+    const { mates } = yield* connect({
+      status,
+      pieces,
+      mates: matesWith([...pivots, gear, stiff, hold], {
+        patterns: [
+          {
+            owner: [],
+            id: "pattern",
+            name: "Linear 1",
+            isOff: false,
+            state: "ok",
+            from: [{ seed: ["left"], copies: [["right"]] }],
+          },
+        ],
+      }),
+    });
+    const { lines } = (yield* mates()).structuredContent;
+    expect(lines).toContain(
+      '"Gear\\"\\n; id other" gear relation of "Pivot" (left pivot) and "Pivot" (right pivot); ratio 0.5; reversed; id gear',
+    );
+    const [left, right] = ["left", "right"].map((one) =>
+      lines.find((line) => line.endsWith(`id ${one} pivot`))!,
+    );
+    expect(left).toContain("but both sides are fastened or grouped together as well");
+    expect(right).not.toContain("but both sides");
+    expect(lines.at(-1)).toBe(
+      'The pattern "Linear 1" copies "Module <left>" (left) to "Module <right>" (right); what holds the copies is not known',
+    );
+    // What holds the module says something about the shaft in it, and is not said to hold that.
+    const shaft = (yield* mates({ of: ["left shaft"] })).structuredContent.lines;
+    expect(shaft.find((line) => line.includes('"Hold"'))).toMatch(
+      /^Holds a group around what you asked about: /,
+    );
+  }),
+);
+
+live("reading the mates never asks Onshape", () =>
+  Effect.gen(function* () {
+    let asked = 0;
+    const onLags = () => void (asked += 1);
+    const { mates } = yield* connect({
+      status,
+      pieces: held,
+      mates: heldMates,
+      onLags,
+      fellBehind: () => true,
+    });
+    const { notes } = (yield* mates()).structuredContent;
+    expect(asked).toBe(0);
+    expect(notes.join(" ")).toContain("OLDER THAN THE OPEN PART");
   }),
 );

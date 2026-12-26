@@ -75,8 +75,13 @@ const decodeRelation = Schema.decodeUnknownOption(
   }),
 );
 const decodePattern = Schema.decodeUnknownOption(
-  Schema.Struct({ ...Head.fields, seedToPatternInstances: Schema.Record(Schema.String, Ids) }),
+  Schema.Struct({
+    ...Head.fields,
+    seedToPatternInstances: Schema.Record(Schema.String, Schema.Unknown),
+  }),
 );
+const decodeId = Schema.decodeUnknownOption(Id);
+const decodeIds = Schema.decodeUnknownOption(Ids);
 const decodeNumber = Schema.decodeUnknownOption(Schema.Finite);
 const decodeStatuses = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown));
 
@@ -129,12 +134,13 @@ const frameIn = (raw: unknown, place: ReadonlyArray<number> | null) => {
 const UNMOVED = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 /**
- * What holds the pieces, from the same answer that has the pieces. `placeOf` gives the transform of a piece,
- * column by column, null when it has none. Never fails: what it cannot read is `other` or `notKnown`.
+ * What holds the pieces, from the same answer that has the pieces. `atTop` are those of the open assembly itself
+ * that are on. `placeOf` gives the transform of a piece, column by column, null when it has none. Never fails: what it cannot read is `other` or `notKnown`.
  */
 export const matesOf = (
   owners: ReadonlyArray<MateOwner>,
   occurrences: ReadonlyArray<Occurrence>,
+  atTop: ReadonlyArray<Path>,
   placeOf: (path: Path) => ReadonlyArray<number> | null,
 ): CadMates => {
   const statuses = new Map(
@@ -145,6 +151,7 @@ export const matesOf = (
   const notKnown = new Map<string, Path>();
   const features: Array<CadMateFeature> = [];
   const patterns: Array<CadMates["patterns"][number]> = [];
+  let unread = 0;
 
   const featureOf = (raw: unknown, owner: Path): CadMateFeature | null => {
     const read = Option.getOrNull(decodeFeature(raw));
@@ -152,11 +159,23 @@ export const matesOf = (
     const { id, suppressed, status, featureType, featureData: data } = read;
     const name = Option.match(decodeName(data), { onNone: () => "", onSome: (one) => one.name });
     const inRobot = (path: Path) => [...owner, ...path];
-    const common = { owner, id, name, isOff: suppressed, state: stateOf(status) };
     const ends = Option.getOrNull(decodeEnds(data))?.matedEntities;
     const members = Option.getOrNull(decodeMembers(data))?.occurrences;
-    // A piece can say that the mate is broken where the mate itself says nothing.
-    const isBrokenAt = (path: Path) => stateOf(statuses.get(pieceId(path))?.[id]) === "broken";
+    const named = (
+      ends?.map((one) => one.matedOccurrence) ?? members?.map((one) => one.occurrence)
+    )?.map(inRobot);
+    const said = stateOf(status);
+    // A piece can say that it is broken where the feature itself says nothing.
+    const isBroken =
+      said === "unknown" &&
+      named?.some((path) => stateOf(statuses.get(pieceId(path))?.[id]) === "broken") === true;
+    const common = {
+      owner,
+      id,
+      name,
+      isOff: suppressed,
+      state: isBroken ? "broken" : said,
+    } as const;
     if (featureType === "mate" && ends?.length === 2) {
       const type = Option.getOrNull(decodeMateType(data))?.mateType ?? "";
       const kind = Object.hasOwn(KINDS, type) ? KINDS[type] : undefined;
@@ -165,18 +184,10 @@ export const matesOf = (
         const place = path.length === 0 ? UNMOVED : placeOf(path);
         return { path, frame: frameIn(matedCS ?? mateConnectorCS, place) };
       });
-      const isBroken = [first!, second!].some(({ path }) => isBrokenAt(path));
-      if (kind !== undefined)
-        return {
-          _tag: "mate",
-          ...common,
-          ...(common.state === "unknown" && isBroken && { state: "broken" }),
-          kind,
-          ends: [first!, second!],
-        };
+      if (kind !== undefined) return { _tag: "mate", ...common, kind, ends: [first!, second!] };
     }
     if (featureType === "mateGroup" && members !== undefined)
-      return { _tag: "group", ...common, members: members.map((one) => inRobot(one.occurrence)) };
+      return { _tag: "group", ...common, members: named ?? [] };
     const relation = Option.getOrNull(decodeRelation(data));
     if (featureType === "mateRelation" && relation !== null) {
       const { relationType, mates, relationRatio, relationLength, reverseDirection } = relation;
@@ -193,8 +204,7 @@ export const matesOf = (
         isReversed: typeof reverseDirection === "boolean" ? reverseDirection : null,
       };
     }
-    const named = ends?.map((one) => one.matedOccurrence) ?? members?.map((one) => one.occurrence);
-    const names = named?.map(inRobot) ?? (featureType === "mateRelation" ? [] : null);
+    const names = named ?? (featureType === "mateRelation" ? [] : null);
     return { _tag: "other", ...common, type: featureType, names };
   };
 
@@ -210,35 +220,45 @@ export const matesOf = (
       // One of the mates' own connectors, which holds nothing by itself.
       if (feature?._tag === "other" && feature.type === "mateConnector") continue;
       if (feature === null || (feature._tag === "other" && feature.names === null)) isMissing();
-      if (feature !== null) features.push(feature);
+      if (feature === null) unread += 1;
+      else features.push(feature);
     }
     for (const raw of ofPatterns ?? []) {
       const read = Option.getOrNull(decodePattern(raw));
       if (read === null) {
+        unread += 1;
         isMissing();
         continue;
       }
+      const from = Object.entries(read.seedToPatternInstances).flatMap(([key, value]) => {
+        const seed = Option.getOrNull(decodeId(key));
+        const copies = Option.getOrNull(decodeIds(value));
+        if (seed !== null && copies !== null)
+          return { seed: [...owner, seed], copies: copies.map((copy) => [...owner, copy]) };
+        isMissing();
+        return [];
+      });
       patterns.push({
         owner,
         id: read.id,
         name: Option.match(decodeName(raw), { onNone: () => "", onSome: (one) => one.name }),
         isOff: read.suppressed,
         state: stateOf(read.status),
-        from: Object.entries(read.seedToPatternInstances).map(([seed, copies]) => ({
-          seed: [...owner, seed],
-          copies: copies.map((copy) => [...owner, copy]),
-        })),
+        from,
       });
     }
   }
-  const atTop = occurrences.filter(({ path }) => path.length === 1);
+  // Also one that Onshape lists no place for.
+  const isFixed = new Map(occurrences.map(({ path, fixed }) => [pieceId(path), fixed]));
+  const saidOf = (path: Path) => isFixed.get(pieceId(path));
   return {
     features,
     patterns,
-    fixed: atTop.flatMap(({ path, fixed }) => (fixed === true ? [path] : [])),
+    fixed: atTop.filter((path) => saidOf(path) === true),
     notKnown: {
       owners: [...notKnown.values()],
-      fixed: atTop.flatMap(({ path, fixed }) => (typeof fixed === "boolean" ? [] : [path])),
+      fixed: atTop.filter((path) => typeof saidOf(path) !== "boolean"),
+      unread,
     },
   };
 };
