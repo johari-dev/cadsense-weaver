@@ -1,6 +1,6 @@
 import type { CadAssembly, CadAssemblyPiece, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { EyeIcon, LaptopIcon, MessageSquareIcon } from "lucide-react";
+import { EyeIcon, LaptopIcon, MessageSquareIcon, Undo2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
