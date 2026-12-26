@@ -48,7 +48,6 @@ interface LegacyThreadRow {
   readonly settled_at: string | null;
   readonly unsettled_at: string | null;
   readonly snoozed_until: string | null;
-  readonly snoozed_at: string | null;
   readonly pinned_at: string | null;
   readonly auto_settle_disabled_at: string | null;
   readonly pin_order_key: string | null;
@@ -183,9 +182,16 @@ function nullableDateTime(value: string | null, fallback: DateTime.Utc): DateTim
   return value === null ? null : dateTimeOr(value, fallback);
 }
 
+// A retired timer counts as activity once, at its expiry or the upgrade, whichever came first.
+function lastWake(until: string, now: DateTime.Utc) {
+  return DateTime.min(dateTimeOr(until, now), now);
+}
+
 function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): OrchestrationV2AppThread {
   const createdAt = dateTimeOr(row.created_at, dateTimeOr(row.updated_at, importedAt));
   const updatedAt = dateTimeOr(row.updated_at, createdAt);
+  const stillParked =
+    row.snoozed_until != null && Date.parse(row.snoozed_until) > DateTime.toEpochMillis(importedAt);
   const threadId = ThreadId.make(row.thread_id);
   const modelSelection = modelSelectionFor(row);
   const branch = row.branch?.trim() || null;
@@ -214,11 +220,15 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
     createdAt,
     updatedAt,
     archivedAt: nullableDateTime(row.archived_at, updatedAt),
-    settledOverride: settledOverrideFor(row.settled_override),
-    settledAt: nullableDateTime(row.settled_at, updatedAt),
+    settledOverride:
+      stillParked && row.settled_override === "settled"
+        ? null
+        : settledOverrideFor(row.settled_override),
+    settledAt: stillParked ? null : nullableDateTime(row.settled_at, updatedAt),
     unsettledAt: nullableDateTime(row.unsettled_at, updatedAt),
-    snoozedUntil: nullableDateTime(row.snoozed_until, updatedAt),
-    snoozedAt: nullableDateTime(row.snoozed_at, updatedAt),
+    ...(row.snoozed_until == null
+      ? {}
+      : { lastSnoozeWakeAt: lastWake(row.snoozed_until, importedAt) }),
     pinnedAt: nullableDateTime(row.pinned_at, updatedAt),
     autoSettleDisabledAt: nullableDateTime(row.auto_settle_disabled_at, updatedAt),
     pinOrderKey: row.pin_order_key?.trim() || null,
@@ -414,6 +424,44 @@ const make = Effect.gen(function* () {
 
   const reconcileShellsBase = Effect.gen(function* () {
     const now = yield* DateTime.now;
+    // Retire timers before recovery, including on archived threads that can be restored later.
+    // The metadata event omits the old field, so replay and restarts keep the same wake time.
+    // Skip parsing payloads without the legacy key.
+    const parked = yield* sql<{ readonly payload_json: string; readonly until: string }>`
+      SELECT payload_json, json_extract(payload_json, '$.snoozedUntil') AS until
+      FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND instr(payload_json, '"snoozedUntil"') > 0
+        AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END IS NOT NULL
+    `.pipe(NodeSqliteClient.readOnly);
+    for (const row of parked) {
+      const decoded = decodeStoredThread(row.payload_json);
+      if (Option.isNone(decoded)) continue;
+      const thread = decoded.value;
+      const recovery = thread.limitRecovery;
+      const until = Date.parse(row.until);
+      const stillParked = until > DateTime.toEpochMillis(now);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`migration:retire-timer:${yield* randomUuidV4}`),
+            type: "thread.metadata-updated",
+            threadId: thread.id,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              lastSnoozeWakeAt: lastWake(row.until, now),
+              ...(stillParked && thread.settledOverride === "settled"
+                ? { settledOverride: null, settledAt: null }
+                : {}),
+              ...(stillParked && recovery?.autoResume && until > Date.parse(recovery.resetAt)
+                ? { limitRecovery: { ...recovery, autoResume: false } }
+                : {}),
+            },
+          },
+        ],
+      });
+    }
     const repairRows = yield* sql<LegacyRepairRow>`
       SELECT
         thread.thread_id,
@@ -431,7 +479,6 @@ const make = Effect.gen(function* () {
         thread.settled_at,
         thread.unsettled_at,
         thread.snoozed_until,
-        thread.snoozed_at,
         thread.pinned_at,
         thread.auto_settle_disabled_at,
         thread.pin_order_key,
@@ -450,8 +497,6 @@ const make = Effect.gen(function* () {
         ON thread.thread_id = legacy_import.thread_id
       WHERE json_type(projection.payload_json, '$.pinnedAt') IS NULL
          OR json_type(projection.payload_json, '$.pinOrderKey') IS NULL
-         OR json_type(projection.payload_json, '$.snoozedUntil') IS NULL
-         OR json_type(projection.payload_json, '$.snoozedAt') IS NULL
          OR json_type(projection.payload_json, '$.unsettledAt') IS NULL
          OR json_type(projection.payload_json, '$.activeOrderKey') IS NULL
       ORDER BY thread.created_at ASC, thread.thread_id ASC
@@ -470,9 +515,6 @@ const make = Effect.gen(function* () {
             ? legacy.autoSettleDisabledAt
             : current.autoSettleDisabledAt,
         pinOrderKey: current.pinOrderKey === undefined ? legacy.pinOrderKey : current.pinOrderKey,
-        snoozedUntil:
-          current.snoozedUntil === undefined ? legacy.snoozedUntil : current.snoozedUntil,
-        snoozedAt: current.snoozedAt === undefined ? legacy.snoozedAt : current.snoozedAt,
         unsettledAt: current.unsettledAt === undefined ? legacy.unsettledAt : current.unsettledAt,
         activeOrderKey:
           current.activeOrderKey === undefined ? legacy.activeOrderKey : current.activeOrderKey,
@@ -512,7 +554,6 @@ const make = Effect.gen(function* () {
         thread.settled_at,
         thread.unsettled_at,
         thread.snoozed_until,
-        thread.snoozed_at,
         thread.pinned_at,
         thread.auto_settle_disabled_at,
         thread.pin_order_key,

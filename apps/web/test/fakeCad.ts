@@ -304,6 +304,7 @@ type OnshapeWork =
   | { readonly method: "loadBoughtPart"; readonly input: LoadBought }
   | { readonly method: "openAssembly"; readonly input: CadOpenAssemblyInput }
   | { readonly method: "syncAssembly"; readonly input: CadThreadInput }
+  | { readonly method: "cancelAssembly"; readonly input: CadThreadInput & { revision: number } }
   | { readonly method: "import"; readonly input: CadImportInput }
   | { readonly method: "startPart"; readonly input: CadStartPartInput }
   | { readonly method: "setTarget"; readonly input: CadSetTargetInput }
@@ -500,6 +501,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     ),
     answerRpc(CAD_WS_METHODS.syncAssembly, (input: CadThreadInput) =>
       work({ method: "syncAssembly", input }, Effect.void),
+    ),
+    answerRpc(CAD_WS_METHODS.cancelAssembly, (input: CadThreadInput & { revision: number }) =>
+      work({ method: "cancelAssembly", input }, Effect.void),
     ),
     answerRpc(CAD_WS_METHODS.subscribePlacing, () =>
       pick((state) => state).pipe(
