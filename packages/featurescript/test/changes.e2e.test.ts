@@ -1,0 +1,224 @@
+import { describe, expect, it } from "vite-plus/test";
+import { changesBetween } from "../src/replay/Changes.ts";
+import type { FeatureJson } from "../src/replay/FeatureList.ts";
+import type { Rebuild } from "../src/replay/PartStudio.ts";
+import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import {
+  amount,
+  choice,
+  circle,
+  curve,
+  feature,
+  flag,
+  from,
+  line,
+  made,
+  picks,
+  regionsOf,
+  written,
+} from "./featureJson.ts";
+
+/**
+ * Two rebuilds of a part, held against each other. Ways this goes wrong:
+ * - something that came out otherwise passes for the same: a feature that a size reaches through another
+ *   variable, a sketch or a pick; a part that only moved, or that is gone;
+ * - a feature that was left out passes for unchanged although what it uses is another now: a variable, a
+ *   part it names in plain words or in a packed pick, a part that something else changed since it was
+ *   made, or anything at all, for one that doesn't say what it uses;
+ * - what did the same again counts as changed: a feature on the line of a sketch that stayed where it was,
+ *   one beside the change, one after it that has the same shape in hand, or all of it after a rename;
+ * - of two parts that look alike, the one that's gone is taken for the one that stayed.
+ */
+const runtime = await FeatureScriptRuntime.withGeometry();
+
+const size = (name: string, expression: string) =>
+  feature(`V_${name}`, "assignVariable", [
+    choice("mode", "VariableMode", "ASSIGNED"),
+    choice("variableType", "VariableType", "LENGTH"),
+    { btType: "BTMParameterString-149", parameterId: "name", value: name },
+    amount("lengthValue", expression),
+  ]);
+const sketch = (id: string, ...entities: NonNullable<FeatureJson["entities"]>) =>
+  feature(id, "newSketch", [written("sketchPlane", 'qCreatedBy(makeId("Top"), EntityType.FACE)')], {
+    btType: "BTMSketch-151",
+    entities,
+    constraints: [],
+  });
+const extrude = (id: string, of: string, depth: string, cutsAll = false) =>
+  feature(id, "extrude", [
+    choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+    choice("operationType", "NewBodyOperationType", cutsAll ? "REMOVE" : "NEW"),
+    regionsOf(of),
+    choice("endBound", "BoundingType", "BLIND"),
+    amount("depth", depth),
+    ...(cutsAll ? [flag("defaultScope", true)] : []),
+  ]);
+/** One this computer has no way to build, with the inputs it was given. */
+const custom = (id: string, ...parameters: FeatureJson["parameters"]) =>
+  feature(id, "someoneElses", parameters, { namespace: "d0123456789abcdef01234567::v1::m2" });
+const bodyOf = (id: string) => `qCreatedBy(makeId("${id}"), EntityType.BODY)`;
+
+// Two rods: the first as high as #a, the other as #b says.
+const rods = [
+  sketch("One", circle("one", [0, 0], 5)),
+  extrude("Rod_1", "One", "#a"),
+  sketch("Two", circle("two", [40, 0], 5)),
+  extrude("Rod_2", "Two", "#b"),
+];
+const sizes = (a: string, b = "20 mm") => [size("a", a), size("b", b)];
+
+const compared = (then: readonly FeatureJson[], now: readonly FeatureJson[]) => {
+  const run = (features: readonly FeatureJson[], studio = runtime.partStudio()) => ({
+    list: { features },
+    rebuild: studio.rebuild({ features }, { leaveOut: true }),
+  });
+  const makers = (rebuild: Rebuild, ids: ReadonlySet<string>) =>
+    [...ids]
+      .map((id) => rebuild.geometry!.entities.get(id)!)
+      .flatMap(({ bodyType, createdBy }) => (bodyType === "SOLID" ? [createdBy[0]] : []))
+      .toSorted();
+  const said = (before: ReturnType<typeof run>, after: ReturnType<typeof run>) => {
+    const { features, gone, made: added } = changesBetween(before, after);
+    return {
+      features: now.map(({ featureId }) => featureId).filter((id) => features.has(id)),
+      gone: makers(before.rebuild, gone),
+      made: makers(after.rebuild, added),
+    };
+  };
+  const studio = runtime.partStudio();
+  const kept = said(run(then, studio), run(now, studio));
+  // One studio keeps what's unchanged, two have nothing in common. It says the same.
+  expect(said(run(then), run(now))).toEqual(kept);
+  return kept;
+};
+const nothing = { features: [], gone: [], made: [] };
+
+describe("what a change made different", () => {
+  it("names the features a size reaches, and the parts they made", () => {
+    expect(compared([...sizes("10 mm"), ...rods], [...sizes("10 mm"), ...rods])).toEqual(nothing);
+    expect(compared([...sizes("10 mm"), ...rods], [...sizes("12 mm"), ...rods])).toEqual({
+      features: ["V_a", "Rod_1"],
+      gone: ["Rod_1"],
+      made: ["Rod_1"],
+    });
+    // Through another variable, too.
+    const [a] = sizes("10 mm");
+    const both = (first: FeatureJson) => [first, size("b", "2 * #a"), ...rods];
+    expect(compared(both(a!), both(size("a", "12 mm"))).features).toEqual([
+      "V_a",
+      "V_b",
+      "Rod_1",
+      "Rod_2",
+    ]);
+    // Another way to write the same size, and another name, change nothing after them.
+    const renamed = rods.map((one) => ({ ...one, name: `${one.name} again` }));
+    expect(compared([...sizes("10 mm"), ...rods], [...sizes("1 cm"), ...renamed])).toEqual({
+      ...nothing,
+      features: ["V_a"],
+    });
+  });
+
+  it("tells a part that moved or is gone from one that looks like it", () => {
+    const pair = (x: number) => [
+      sketch("One", circle("one", [x, 0], 5)),
+      extrude("Rod_1", "One", "10 mm"),
+      sketch("Two", circle("two", [40, 0], 5)),
+      extrude("Rod_2", "Two", "10 mm"),
+    ];
+    expect(compared(pair(0), pair(1))).toEqual({
+      features: ["One", "Rod_1"],
+      gone: ["Rod_1"],
+      made: ["Rod_1"],
+    });
+    expect(compared(pair(0), pair(0).slice(2))).toEqual({ ...nothing, gone: ["Rod_1"] });
+    expect(compared(pair(0).slice(0, 2), pair(0))).toEqual({
+      features: ["Two", "Rod_2"],
+      gone: [],
+      made: ["Rod_2"],
+    });
+    // Two of the same in one place: one of them went.
+    const twice = [...pair(0), extrude("Rod_3", "Two", "10 mm")];
+    expect(compared(twice, pair(0)).gone).toHaveLength(1);
+  });
+
+  it("doesn't pass on what a feature has no use for", () => {
+    // The rod's axis is a line that stays while the other one moves.
+    const lines = (x: number) => [
+      sketch("Lines", line("still", [0, 20], [0, 30]), line("moves", [x, 20], [x, 30])),
+      sketch("One", circle("one", [20, 0], 5)),
+      extrude("Rod_1", "One", "10 mm"),
+      feature("Around", "circularPattern", [
+        choice("patternType", "PatternType", "PART"),
+        written("entities", bodyOf("Rod_1")),
+        picks("axis", curve("Lines", "still")),
+        amount("angle", "90 deg"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("equalSpace", false),
+      ]),
+    ];
+    expect(compared(lines(5), lines(6)).features).toEqual(["Lines"]);
+  });
+
+  it("counts a feature that was left out as changed when what it uses is", () => {
+    const swept = made("SWEPT_BODY", "BODY", "Rod_1/opExtrude", from(curve("One", "one")));
+    const with_ = (one: FeatureJson) => (a: string, b?: string) => [...sizes(a, b), ...rods, one];
+    const reach = (one: FeatureJson, a: string, b?: string) =>
+      compared(with_(one)("10 mm"), with_(one)(a, b)).features.includes("X");
+    // By its name, in a packed pick, and by a variable it reads.
+    for (const uses of [
+      written("part", bodyOf("Rod_1")),
+      picks("part", swept),
+      amount("wide", "#a + 1 mm"),
+    ]) {
+      const more = [uses, written("other", bodyOf("One"))];
+      expect(reach(custom("X", ...more), "12 mm")).toBe(true);
+      expect(reach(custom("X", ...more), "10 mm", "25 mm")).toBe(false);
+    }
+    // One that doesn't say what it uses can use anything. An import can't: it comes from elsewhere.
+    expect(reach(custom("X", amount("wide", "3 mm")), "12 mm")).toBe(true);
+    expect(reach(custom("X"), "10 mm", "25 mm")).toBe(true);
+    expect(reach(custom("X"), "10 mm")).toBe(false);
+    expect(reach(feature("X", "importDerived", []), "12 mm")).toBe(false);
+    // Nor does one say it that cuts all there is, or whose pick can't be read.
+    const all = [written("part", bodyOf("Rod_2")), flag("defaultScope", true)];
+    expect(reach(custom("X", ...all), "12 mm")).toBe(true);
+    const torn = written("part", 'qCompressed(1.0,"&nonsense",id)');
+    expect(reach(custom("X", torn, written("other", bodyOf("Rod_2"))), "12 mm")).toBe(true);
+    // One that was edited is another.
+    const other = custom("X", written("part", bodyOf("Rod_2")), amount("wide", "4 mm"));
+    const plain = custom("X", written("part", bodyOf("Rod_2")), amount("wide", "3 mm"));
+    expect(compared(with_(plain)("10 mm"), with_(other)("10 mm")).features).toEqual(["X"]);
+  });
+
+  it("follows a part that others changed before it was used, and features that were left out", () => {
+    const hole = (radius: number) => [
+      sketch("Dot", circle("dot", [40, 0], radius)),
+      extrude("Hole", "Dot", "50 mm", true),
+    ];
+    const part = (radius: number, ...rest: FeatureJson[]) => [
+      ...sizes("10 mm"),
+      ...rods,
+      ...hole(radius),
+      ...rest,
+    ];
+    const onTwo = custom("X", written("part", bodyOf("Rod_2")));
+    const onOne = custom("Y", written("part", bodyOf("Rod_1")));
+    // Rod_2 is still said to be made by its extrude, but has another hole.
+    expect(compared(part(1, onTwo, onOne), part(2, onTwo, onOne)).features).toEqual([
+      "Dot",
+      "Hole",
+      "X",
+    ]);
+    // What the first of these made of the rod isn't known, nor then what the second one found.
+    const first = custom("First", written("part", bodyOf("Rod_1")), amount("wide", "#b"));
+    const second = custom("Second", written("part", bodyOf("Rod_1")));
+    const onFirst = custom("Third", written("part", bodyOf("First")));
+    const chain = [first, second, onFirst];
+    expect(
+      compared(
+        [...sizes("10 mm"), ...rods, ...chain],
+        [...sizes("10 mm", "25 mm"), ...rods, ...chain],
+      ).features,
+    ).toEqual(["V_b", "Rod_2", "First", "Second", "Third"]);
+  });
+});

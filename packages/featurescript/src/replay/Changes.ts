@@ -78,7 +78,7 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
     ...is.at.keys(),
     ...[...start.values()].flatMap(({ createdBy: [id] }) => id ?? []),
   ]);
-  const uses = new Map(is.features.map((one) => [one.featureId, usedBy(is.text(one), ids)]));
+  const uses = new Map(is.features.map((one) => [one.featureId, usedBy(one, is.text(one), ids)]));
 
   is.features.forEach((feature, index) => {
     const id = feature.featureId;
@@ -153,9 +153,17 @@ const idsIn = (pick: SavedValue): string[] => {
  * Which of `ids` a feature's inputs refer to. Null when it could be anything: it refers to nothing by name
  * or takes all there is, or a pick of it can't be read.
  */
-const usedBy = (text: string, ids: ReadonlySet<string>): ReadonlySet<string> | null => {
+const usedBy = (
+  { featureId, featureType }: FeatureJson,
+  text: string,
+  ids: ReadonlySet<string>,
+): ReadonlySet<string> | null => {
   if (/"defaultScope"[^{}]*"value":true/.test(text)) return null;
-  const used = new Set([...ids].filter((id) => text.includes(id)));
+  const words = new Set(text.match(/\w+/g));
+  // An id can have other signs in it, too.
+  const used = new Set(
+    [...ids].filter((id) => (/\W/.test(id) ? text.includes(id) : words.has(id))),
+  );
   // The text is JSON, and the pick a string in a string of it.
   for (const [, packed] of text.matchAll(/qCompressed\([\d.]+,\s*\\"(.*?)\\"/g)) {
     try {
@@ -168,7 +176,9 @@ const usedBy = (text: string, ids: ReadonlySet<string>): ReadonlySet<string> | n
       throw error;
     }
   }
-  return used.size > 0 ? used : null;
+  used.delete(featureId);
+  // An import brings parts of another document, and uses nothing here that it doesn't name.
+  return used.size > 0 || featureType === "importDerived" ? used : null;
 };
 
 const variablesOf = (model: Rebuild["models"][number]) =>
