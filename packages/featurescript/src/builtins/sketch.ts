@@ -6,6 +6,7 @@ import {
   DIMENSION_TYPES,
   GEOMETRIC_CONSTRAINT_TYPES,
   isFree,
+  PATTERN_TYPES,
   Sketch,
   withGuess,
   type SketchConstraint,
@@ -304,6 +305,8 @@ const REFERENCE_FIELDS: readonly string[] = [
   ...EXTERNAL_FIRST,
   ...EXTERNAL_SECOND,
   "localMirror",
+  "localMidpoint",
+  "localSecondOffset",
   // The edge an `externalVertex` ends; the vertex says it all.
   "externalVertexEdge",
 ];
@@ -389,6 +392,79 @@ function partOf(entity: SketchEntity, part: SketchRef["part"]): Vec2 | null {
 const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
 
 /**
+ * Reads a sketch pattern: `localInstance<thing>,<step>` for a circular one and
+ * `localInstance<thing>,<step>,<step>` for a linear one name each copy of each thing. A deleted one's
+ * name is empty.
+ */
+function patternOf(
+  call: BuiltinCall,
+  { sketch }: SketchHandle,
+  id: string,
+  type: (typeof PATTERN_TYPES)[number],
+  definition: FsMap,
+): SketchConstraint {
+  const named = (field: string) => {
+    const name = untag(definition.getField(field));
+    if (typeof name !== "string" || name === "") return null;
+    return (
+      sketch.ref(name) ??
+      call.unsupported(
+        `A sketch pattern of ${name}, which isn't there, is not supported locally yet.`,
+      )
+    );
+  };
+  const things = new Map<
+    number,
+    { readonly at: readonly [number, number]; readonly ref: SketchRef }[]
+  >();
+  const most: [number, number] = [0, 0];
+  for (const [key] of definition.entries()) {
+    const field = String(untag(key));
+    const found = /^localInstance(\d+),(\d+)(?:,(\d+))?$/.exec(field);
+    if (!found) continue;
+    const at = [Number(found[2]), Number(found[3] ?? 0)] as const;
+    [most[0], most[1]] = [Math.max(most[0], at[0]), Math.max(most[1], at[1])];
+    const ref = named(field);
+    if (ref) things.set(Number(found[1]), [...(things.get(Number(found[1])) ?? []), { at, ref }]);
+  }
+  // The copies are entities of their own, so another number of them would have to be drawn anew.
+  const counts = ["patternc1", "patternc2"].map((field, i) => {
+    const count = untag(definition.getField(field));
+    return typeof count === "number" ? count : most[i]! + 1;
+  });
+  if (
+    counts.some((count, i) => count !== most[i]! + 1 && !(i === 1 && type === "CIRCULAR_PATTERN"))
+  )
+    return call.unsupported(
+      "A sketch pattern with another number of copies than are drawn is not supported locally yet.",
+    );
+  const copies = [...things.values()].flatMap((all) => {
+    const [first, ...others] = all.sort((p, q) => p.at[0] - q.at[0] || p.at[1] - q.at[1]);
+    return others.map(({ at, ref }) => ({
+      of: first!.ref,
+      is: ref,
+      steps: [at[0] - first!.at[0], at[1] - first!.at[1]] as const,
+    }));
+  });
+  const rest = {
+    id,
+    copies,
+    first: null,
+    second: null,
+    mirror: null,
+    direction: "MINIMUM",
+    alignment: "UNSPECIFIED",
+  } as const;
+  if (type === "LINEAR_PATTERN")
+    return { ...rest, type, ways: [named("localDirection1"), named("localDirection2")] };
+  const pivot = named("localPivot");
+  if (!pivot)
+    return call.unsupported("A sketch pattern without a pivot is not supported locally yet.");
+  const open = untag(definition.getField("openPattern")) === true;
+  return { ...rest, type, pivot, open, count: counts[0]! };
+}
+
+/**
  * Reads an `skConstraint` definition, resolving its references against the sketch's entities and
  * the model, and narrowing its type to one the solver handles. Null for one that says no more than
  * what's drawn.
@@ -401,6 +477,10 @@ function constraintOf(
 ): SketchConstraint | null {
   const { sketch } = handle;
   const given = String(untag(definition.getField("constraintType")));
+  const pattern = PATTERN_TYPES.find((known) => known === given);
+  if (pattern) return patternOf(call, handle, id, pattern, definition);
+  // Such a dimension only shows a size the others give.
+  if (untag(definition.getField("driven")) === true) return null;
   for (const [key] of definition.entries()) {
     const name = String(untag(key));
     if (/^(local|external)/.test(name) && !REFERENCE_FIELDS.includes(name))
@@ -448,6 +528,26 @@ function constraintOf(
     direction: choice("direction", DIRECTIONS),
     alignment: choice("alignment", ALIGNMENTS),
   };
+  const both = (first: SketchRef | null, second: SketchRef | null) =>
+    first && second
+      ? ([first, second] as const)
+      : regenError(call, "SKETCH_CONSTRAINT_TWO_ENTITIES");
+  const middle = given === "MIDPOINT" ? ref("localMidpoint") : null;
+  if (middle) {
+    const ends = both(
+      ref("localEntity1") ?? outside(["externalEntity1"], null),
+      ref("localEntity2") ?? outside(["externalEntity2"], null),
+    );
+    return { ...fields, first: middle, second: null, type: "MIDDLE", ends };
+  }
+  const offset = given === "OFFSET" ? ref("localSecondOffset") : null;
+  if (offset) {
+    const pairs = [
+      both(ref("localOffset"), ref("localMaster") ?? outside(["externalMaster"], null)),
+      both(offset, ref("localSecond") ?? outside(["externalSecond"], null)),
+    ];
+    return { ...fields, first: null, second: null, type: "OFFSETS", pairs };
+  }
   if (given === "BEZIER_DEGREE") {
     const degree = value("bezierDegree");
     const bezier = sketch.entities.find(({ id }) => id === localFirst?.entity);
@@ -474,7 +574,17 @@ function constraintOf(
   if (dimension) {
     if (length === null) return regenError(call, "SKETCH_DIMENSION_DIST_ERROR");
     if (!Number.isFinite(length)) return regenError(call, "SKETCH_DIMENSION_INFINITY");
-    return { ...fields, type: dimension, length };
+    // Named for the second one first.
+    const [second, first] = ["halfSpace0", "halfSpace1"].map((field) => {
+      const half = untag(definition.getField(field));
+      return half === "LEFT" ? 1 : half === "RIGHT" ? -1 : null;
+    });
+    return {
+      ...fields,
+      type: dimension,
+      length,
+      ...(first && second && { rims: [first, second] as const }),
+    };
   }
   if (given === "NONE") return regenError(call, "SKETCH_CONSTRAINT_UNKNOWN");
   return call.unsupported(`Sketch constraint ${given} is not supported locally yet.`);

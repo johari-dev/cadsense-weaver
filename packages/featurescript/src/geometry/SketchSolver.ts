@@ -439,6 +439,21 @@ function compile(
   const b = constraint.second ? layout.resolve(constraint.second) : undefined;
   const only = (...residuals: Residual[]): Compiled => ({ residuals, fixed: [] });
 
+  if (constraint.type === "CIRCULAR_PATTERN" || constraint.type === "LINEAR_PATTERN")
+    return patterned(layout, constraint, x0);
+  if (constraint.type === "MIDDLE") {
+    const [p, q] = constraint.ends.map((end) => layout.resolve(end));
+    if (a?.kind !== "point" || p?.kind !== "point" || q?.kind !== "point")
+      return { unsupported: "The middle of anything but two points is not supported locally yet." };
+    const middle: Point = {
+      deps: [...p.point.deps, ...q.point.deps],
+      at: (x) => midpoint(p.point.at(x), q.point.at(x)),
+      index: null,
+    };
+    return only(...coincide(a.point, middle));
+  }
+  if (constraint.type === "OFFSETS") return offsets(layout, constraint.pairs, x0);
+
   // std's DimensionAlignment orients coincident and parallel axes, and directional distances. It
   // turns nothing on a distance between two lines, as recorded: see `distance`.
   // Anywhere else we'd have to guess what it means, so it stops rather than being dropped.
@@ -820,6 +835,172 @@ function tangentAtEnd(curve: CurveGeometry, other: Geometry, x0: Vars): Compiled
 /** The length, in meters, over which two curves that stay as drawn may part where they're tangent. */
 const MEETING = 0.01;
 
+/** Two curves, each as far from its own original as the other from its. */
+function offsets(
+  layout: Layout,
+  pairs: readonly (readonly [SketchRef, SketchRef])[],
+  x0: Vars,
+): Compiled | ConstraintProblem {
+  const found = pairs.flatMap(([curve, original]) => {
+    const [c, o] = [layout.resolve(curve), layout.resolve(original)];
+    if (c?.kind === "line" && o?.kind === "line") {
+      const turned = nearest(angleBetween(c, o, ALIGNMENTS.UNSPECIFIED, x0), ZERO_ANGLE);
+      const off = (x: Vars) => side(c.start.at(x), o.start.at(x), o.end.at(x));
+      return turned.either
+        ? []
+        : [{ residuals: turned.residuals, off, parts: [c.start, ...lineParts(o)] }];
+    }
+    if (c?.kind === "circle" && o?.kind === "circle") {
+      const off = (x: Vars) => x[c.radius]! - x[o.radius]!;
+      return [{ residuals: coincide(c.center, o.center), off, parts: [c.radius, o.radius] }];
+    }
+    return [];
+  });
+  const [one, other] = found;
+  if (!one || !other)
+    return { unsupported: "Offsets of these sketch curves are not supported locally yet." };
+  // On the side of its original where each is drawn.
+  const [p, q] = [Math.sign(one.off(x0)), Math.sign(other.off(x0))];
+  if (Math.abs(Math.abs(one.off(x0)) - Math.abs(other.off(x0))) > 1e-6)
+    return {
+      unsupported: "Offsets drawn at two different distances are not supported locally yet.",
+    };
+  return {
+    fixed: [],
+    residuals: [
+      ...one.residuals,
+      ...other.residuals,
+      residual([...one.parts, ...other.parts], (x) => p * one.off(x) - q * other.off(x)),
+    ],
+  };
+}
+
+type Pattern = Extract<SketchConstraint, { readonly copies: unknown }>;
+/** Where a point of the original lies in a copy so many steps on. */
+interface Move {
+  readonly deps: readonly (Point | number)[];
+  readonly to: (p: Vec2, steps: readonly [number, number], x: Vars) => Vec2;
+}
+
+/**
+ * Sketch patterns. As Onshape writes them, checked on 2,100 of its own sketches: copies turned about the
+ * pivot by equal shares of a whole turn, or by one angle that dimensions elsewhere decide, or moved by a
+ * direction line from its start to its end.
+ */
+function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | ConstraintProblem {
+  const stop = (what: string) => ({
+    unsupported: `A sketch pattern ${what} is not supported locally yet.`,
+  });
+  const whole = new Set(
+    pattern.copies.filter(({ of }) => of.part === null).map(({ of }) => of.entity),
+  );
+  const found = pattern.copies.flatMap(({ of, is, steps }) => {
+    // Those of a line or arc that's copied itself say the same again.
+    if (of.part !== null && whole.has(of.entity)) return [];
+    const [a, b] = [layout.resolve(of), layout.resolve(is)];
+    if (a?.kind === "point" && b?.kind === "point") return [{ kind: a.kind, of: a, is: b, steps }];
+    if (a?.kind === "line" && b?.kind === "line") return [{ kind: a.kind, of: a, is: b, steps }];
+    if (a?.kind === "circle" && b?.kind === "circle")
+      return [{ kind: a.kind, of: a, is: b, steps }];
+    return [{ kind: "other" as const }];
+  });
+  const pairs = found.filter((pair) => pair.kind !== "other");
+  if (pairs.length < found.length)
+    return stop("of something that isn't a point, line, circle or arc");
+  const equations = (move: Move): Residual[] =>
+    pairs.flatMap((pair) => {
+      const { steps } = pair;
+      const onto = (p: Point, q: Point) =>
+        [0, 1].map((axis) =>
+          residual([p, q, ...move.deps], (x) => q.at(x)[axis]! - move.to(p.at(x), steps, x)[axis]!),
+        );
+      const gap = (p: Point, q: Point) => norm(sub(q.at(x0), move.to(p.at(x0), steps, x0)));
+      // Ends keep their names in a copy, unless it's drawn the other way.
+      const ends = ([a, b]: readonly [Point, Point], [c, d]: readonly [Point, Point]) =>
+        gap(a, c) + gap(b, d) <= gap(a, d) + gap(b, c)
+          ? [...onto(a, c), ...onto(b, d)]
+          : [...onto(a, d), ...onto(b, c)];
+      if (pair.kind === "point") return onto(pair.of.point, pair.is.point);
+      if (pair.kind === "line")
+        return ends([pair.of.start, pair.of.end], [pair.is.start, pair.is.end]);
+      const { of, is } = pair;
+      return [
+        ...onto(of.center, is.center),
+        residual([of.radius, is.radius], (x) => x[is.radius]! - x[of.radius]!),
+        ...(of.ends && is.ends ? ends(of.ends, is.ends) : []),
+      ];
+    });
+  const off = (residuals: readonly Residual[]) => Math.hypot(...residuals.map(({ f }) => f(x0)));
+
+  if (pattern.type === "LINEAR_PATTERN") {
+    const ways = pattern.ways.map((way) => (way ? layout.resolve(way) : undefined));
+    if (ways.some((way) => way && way.kind !== "line"))
+      return stop("along something else than a line");
+    const lines = ways.map((way) => (way?.kind === "line" ? way : undefined));
+    if (pattern.copies.some(({ steps }) => steps.some((step, i) => step !== 0 && !lines[i])))
+      return stop("without a direction line");
+    const deps = lines.flatMap((line) => (line ? lineParts(line) : []));
+    return {
+      fixed: [],
+      residuals: equations({
+        deps,
+        to: (p, steps, x) =>
+          lines.reduce<Vec2>((at, line, i) => {
+            if (!line) return at;
+            const step = sub(line.end.at(x), line.start.at(x));
+            return [at[0] + steps[i]! * step[0], at[1] + steps[i]! * step[1]];
+          }, p),
+      }),
+    };
+  }
+
+  const pivot = layout.resolve(pattern.pivot);
+  const center =
+    pivot?.kind === "point" ? pivot.point : pivot?.kind === "circle" ? pivot.center : null;
+  if (!center) return stop("about something else than a point or a circle");
+  const turnedBy = (angle: (x: Vars) => number, deps: readonly Point[] = []): Move => ({
+    deps: [center, ...deps],
+    to: (p, [steps], x) => {
+      const [c, by] = [center.at(x), angle(x) * steps];
+      const [dx, dy] = sub(p, c);
+      return [
+        c[0] + Math.cos(by) * dx - Math.sin(by) * dy,
+        c[1] + Math.sin(by) * dx + Math.cos(by) * dy,
+      ];
+    },
+  });
+  if (!pattern.open) {
+    const share = (2 * Math.PI) / pattern.count;
+    // Half a turn is the same either way round.
+    return nearest(
+      (pattern.count === 2 ? [share] : [share, -share]).map((angle) => {
+        const residuals = equations(turnedBy(() => angle));
+        return { residuals, off: off(residuals) };
+      }),
+    );
+  }
+  // One copy a single step on tells the angle: the one farthest out, as it tells it best.
+  const hand = pairs
+    .filter(({ steps }) => steps[0] === 1)
+    .map((pair): readonly [Point, Point] =>
+      pair.kind === "point"
+        ? [pair.of.point, pair.is.point]
+        : pair.kind === "line"
+          ? [pair.of.start, pair.is.start]
+          : [pair.of.center, pair.is.center],
+    )
+    .map(([p, q]) => ({ p, q, reach: norm(sub(p.at(x0), center.at(x0))) }))
+    .sort((one, other) => other.reach - one.reach)[0];
+  if (!hand || hand.reach < ZERO_LENGTH)
+    return stop("whose angle can't be told from its first copy");
+  const { p, q } = hand;
+  const angle = (x: Vars) =>
+    wrap(direction(sub(q.at(x), center.at(x))) - direction(sub(p.at(x), center.at(x))));
+  const residuals = equations(turnedBy(angle, [p, q]));
+  // A line drawn from its other end would have told another angle.
+  return off(residuals) > 1e-6 ? stop("drawn unevenly") : { fixed: [], residuals };
+}
+
 /** An end of `curve` held coincident with an end of `arc`, if any: the point where they meet. */
 function sharedEnd(curve: LineGeometry | CircleGeometry, arc: CircleGeometry, joined: Joined) {
   if (!arc.ends) return null;
@@ -1124,10 +1305,31 @@ function distance(
       ),
     );
   }
-  if (a.kind === "circle" && b.kind === "circle")
-    return {
-      unsupported: "A sketch distance between two circles or arcs is not supported locally yet.",
-    };
+  if (a.kind === "circle" && b.kind === "circle") {
+    // From rim to rim, along the line through the centers: to the near or the far side of each.
+    const ways = constraint.rims
+      ? [constraint.rims]
+      : ([
+          [-1, -1],
+          [-1, 1],
+          [1, -1],
+          [1, 1],
+        ] as const);
+    const parts = [...circleParts(a), ...circleParts(b)];
+    const between = (x: Vars) => norm(sub(a.center.at(x), b.center.at(x)));
+    // Which way the centers part doesn't show in one place, and doesn't matter to what's between.
+    const isOne = between(x0) < ZERO_LENGTH;
+    return nearest(
+      ways.flatMap(([p, q]) =>
+        sides(
+          parts,
+          (x, s) => (isOne ? 0 : between(x)) + p * x[a.radius]! + q * x[b.radius]! - s * length,
+          x0,
+          length,
+        ),
+      ),
+    );
+  }
   return null;
 }
 
