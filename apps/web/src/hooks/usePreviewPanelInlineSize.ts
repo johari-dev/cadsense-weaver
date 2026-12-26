@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { createContext, useState, useSyncExternalStore } from "react";
 
 import { type ResizableWidthHandlers, useResizableWidth } from "./useResizableWidth";
 import { observeResize } from "../lib/observeResize";
@@ -17,11 +17,22 @@ const PREVIEW_PANEL_MAX_WIDTH_FRACTION = 0.7;
 const SIBLING_COLUMN_MIN_WIDTH = 360;
 const PREVIEW_PANEL_DEFAULT_WIDTH = 540;
 
+// A wide sidebar can leave too little room even above the window's sheet breakpoint.
+export const CadCoversChat = createContext(false);
+
+export function useRoomForSplit(row: HTMLElement | null) {
+  return useSyncExternalStore(
+    (notify) => (row ? observeResize(row, notify) : () => {}),
+    () => row === null || row.clientWidth >= PREVIEW_PANEL_MIN_WIDTH + SIBLING_COLUMN_MIN_WIDTH,
+    () => true,
+  );
+}
+
 export function usePreviewPanelInlineSize(
   options: {
     readonly enabled?: boolean | undefined;
     readonly widthStorageKey?: string | undefined;
-    readonly defaultWidth?: number | undefined;
+    readonly defaultWidth?: number | "half" | undefined;
     readonly container?: HTMLElement | null | undefined;
   } = {},
 ): PreviewPanelInlineSize {
@@ -30,9 +41,14 @@ export function usePreviewPanelInlineSize(
   const [maxWidth, setMaxWidth] = useState(() =>
     getPreviewPanelMaxWidth(typeof window === "undefined" ? 1280 : window.innerWidth),
   );
-  const { width, handlers } = useResizableWidth({
+  const { defaultWidth = PREVIEW_PANEL_DEFAULT_WIDTH } = options;
+  const [halfWidth, setHalfWidth] = useState(() =>
+    defaultWidth === "half" && container ? container.clientWidth / 2 : PREVIEW_PANEL_DEFAULT_WIDTH,
+  );
+  const { width, handlers, resetWidth } = useResizableWidth({
     storageKey: options.widthStorageKey ?? PREVIEW_PANEL_WIDTH_STORAGE_KEY,
-    defaultWidth: options.defaultWidth ?? PREVIEW_PANEL_DEFAULT_WIDTH,
+    defaultWidth: defaultWidth === "half" ? halfWidth : defaultWidth,
+    legacyDefaultWidth: PREVIEW_PANEL_DEFAULT_WIDTH,
     minWidth: PREVIEW_PANEL_MIN_WIDTH,
     maxWidth,
     edge: "left",
@@ -42,10 +58,11 @@ export function usePreviewPanelInlineSize(
     // The panel's own window: a thread pop-out has its own width.
     const view = host.ownerDocument.defaultView ?? window;
     // Ref callbacks run before paint, so the width is clamped without an over-wide
-    // flash on mount. Only the derived cap is stored: the row resizes every frame
-    // of a sidebar drag, but an unchanged cap skips re-rendering the owner.
+    // flash on mount. Measure the row after the sidebar has taken its share.
     const measure = () => {
-      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, row?.clientWidth));
+      const rowWidth = row?.clientWidth;
+      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, rowWidth));
+      if (defaultWidth === "half" && rowWidth) setHalfWidth(rowWidth / 2);
     };
     measure();
     let frame = 0;
@@ -64,7 +81,11 @@ export function usePreviewPanelInlineSize(
       stopObserving?.();
     };
   };
-  return { width, handlers, observeRow };
+  return {
+    width,
+    handlers: defaultWidth === "half" ? { ...handlers, onDoubleClick: resetWidth } : handlers,
+    observeRow,
+  };
 }
 
 function getPreviewPanelMaxWidth(viewportWidth: number, containerWidth?: number): number {
