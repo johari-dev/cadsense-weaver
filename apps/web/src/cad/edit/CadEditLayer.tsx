@@ -203,9 +203,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [open, setOpen] = useState<OpenTool | null>(null);
-  /** Picked on Main, to start once this computer's shape is there. */
-  const [starting, setStarting] = useState<FeatureToolKind | null>(null);
-  if (starting !== null && local === null) setStarting(null);
   const [typed, setTyped] = useState<TypedSize | null>(null);
   const [addedId, setAddedId] = useState<OnshapeFeatureId | null>(null);
   /** The model version being circled, null while the circle tool is off. */
@@ -219,10 +216,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
 
   // Measuring takes the model over, and the old pick must not become the next tool's first one.
   if (props.measuring && lastSelection?.from === "model") setSelection(null);
-  const modelVersion =
-    local === null
+  const versionOf = (shape: CadLocalResult | null) =>
+    shape === null
       ? (draft.manifest?.source.microversionId ?? "none")
-      : `this computer, ${local.draftRevision}`;
+      : `this computer, ${shape.draftRevision}`;
+  const modelVersion = versionOf(local);
   const selection =
     lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
       ? null
@@ -313,8 +311,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     changeTool({ tool: used, click: pick });
     viewer?.select(pickedIds(used));
   };
-  /** Why a tool cannot be used on this computer's shape, null when it can. */
-  const refusalOnLocal = (kind: FeatureToolKind) => {
+  /** Why a tool cannot be used on this shape from this computer, null when it can. */
+  const refusalOn = (local: CadLocalResult | null, kind: FeatureToolKind) => {
     if (local === null) return null;
     if (kind === "hole" || kind === "extrude") {
       if (local.draftRevision !== draft.revision)
@@ -341,24 +339,26 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     // Such as a side of the part, which only Onshape can find.
     (pick === null || !!props.built.syncedFaces?.some(({ faceId }) => faceId === pick.id));
   const chooseTool = (kind: FeatureToolKind | null) => {
-    if (kind !== null && kind !== tool?.kind) {
-      const pick = selection?.from === "model" ? selection.pick : null;
-      const isUsable =
-        pick !== null && !("problem" in pickWithTool(startTool(kind, draft.workingFeatures), pick));
-      if (worksOnNow(kind, isUsable ? pick : null)) {
-        props.onStopMeasuring();
-        setStarting(kind);
-        return props.onShowNow?.();
-      }
-    }
-    const refusal = kind === null ? null : refusalOnLocal(kind);
+    const picked = selection?.from === "model" ? selection.pick : null;
+    const canUse = (one: CadEditPick) =>
+      kind !== null && !("problem" in pickWithTool(startTool(kind, draft.workingFeatures), one));
+    const goesToNow =
+      kind !== null &&
+      kind !== tool?.kind &&
+      worksOnNow(kind, picked !== null && canUse(picked) ? picked : null);
+    if (goesToNow) props.onShowNow?.();
+    const refusal = kind === null ? null : refusalOn(goesToNow ? props.built : local, kind);
     if (refusal !== null) return setNotice(refusal);
     props.onStopMeasuring();
-    const picked = selection?.from === "model" ? selection.pick : null;
     select(null);
     setCircling(null);
     if (kind === null || kind === tool?.kind) return closeTool();
     const empty = startTool(kind, draft.workingFeatures);
+    if (goesToNow) {
+      const modelVersion = versionOf(props.built);
+      const nothing = { click: null, problem: null, saving: false };
+      return setOpen({ id: Symbol(kind), tool: empty, modelVersion, ...nothing });
+    }
     // What was already picked is the first pick, when the tool can use it.
     const seeded = picked && pickOnShape(empty, picked);
     const isSeeded = seeded !== null && !("problem" in seeded);
@@ -428,10 +428,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         : last,
     );
   };
-  const startHere = useEffectEvent((kind: FeatureToolKind) => {
-    setStarting(null);
-    chooseTool(kind);
-  });
   const onPick = useEffectEvent((clicked: CadEditPick | null) => {
     if (props.measuring) return;
     const named = clicked === null ? null : inDraftIds(clicked, props.batch, draft);
@@ -473,18 +469,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       viewer?.select([]);
       // The picks belong to the model that is going away.
       setSelection((last) => (last?.from === "model" ? null : last));
-      setOpen(null);
+      // A tool without any can already be the next one's.
+      setOpen((last) => (last !== null && lastPick(last.tool) === null ? last : null));
       setCircling(null);
       // An unmounted layer never renders that, and a save finishing later must not see the tool open.
       latestOpen.current = null;
     };
   }, [viewer]);
-
-  const isThere = local !== null && viewer !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the viewer knows when the shape that the tool waits for is live. After the effect above, which closes what was open on the one before.
-  useEffect(() => {
-    if (starting !== null && isThere) startHere(starting);
-  }, [starting, isThere]);
 
   const edit = (
     build: Parameters<DraftWriter["run"]>[1],
@@ -1059,7 +1050,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               key={kind}
               active={tool?.kind === kind}
               disabled={readOnly || viewer === null}
-              isOff={refusalOnLocal(kind) !== null}
+              isOff={refusalOn(local, kind) !== null}
               icon={icon}
               label={m(TOOL_NAMES[kind])}
               onClick={() => chooseTool(kind)}
