@@ -219,7 +219,7 @@ const originalStopOf = (base: Base, draftStop: CadLocalStop | null): CadLocalSto
   if (base.comparison?.result === "differs") {
     return { featureId: null, reason: "differs-from-onshape", message: why };
   }
-  return base.stop && { ...base.stop, noShapeWhy: why };
+  return base.stop && withoutShape(base, base.stop);
 };
 
 /** The stop of a draft of a part that was not found to be the same as in Onshape. */
