@@ -83,6 +83,8 @@ interface Outline {
   readonly constraints: ReadonlyArray<Constraint>;
   /** Whose places are given from the origin. The others follow from the sizes. Default: all nodes. */
   readonly placed?: ReadonlyArray<number>;
+  /** What the places are called where they are not what the step gave: the corner of one drawn around its middle. */
+  readonly placeNames?: Readonly<Record<Axis, string>>;
 }
 interface Constraint {
   readonly called?: string;
@@ -139,7 +141,18 @@ const polygon = (id: string, spots: ReadonlyArray<Spot>): Outline => {
   };
 };
 
-const rectangle = (id: string, corner: Spot, wide: Formula, high: Formula): Outline => {
+/** `at` is its lower left corner, or its middle. */
+const rectangle = (
+  id: string,
+  at: Spot,
+  wide: Formula,
+  high: Formula,
+  isCentered: boolean,
+): Outline => {
+  if (wide.mm <= 0 || high.mm <= 0) throw new Error(`${id} has no size`);
+  const corner = isCentered
+    ? { x: minus(at.x, times(wide, 0.5)), y: minus(at.y, times(high, 0.5)) }
+    : at;
   const [right, top] = [plus(corner.x, wide), plus(corner.y, high)];
   const outline = polygon(id, [
     corner,
@@ -160,10 +173,12 @@ const rectangle = (id: string, corner: Spot, wide: Formula, high: Formula): Outl
       side("height", `${id}.2`, high),
     ],
     placed: [0],
+    ...(isCentered && { placeNames: { x: "left", y: "bottom" } }),
   };
 };
 
 const circles = (id: string, first: Spot, diameter: Formula, count: number, around: Spot) => {
+  if (diameter.mm <= 0) throw new Error(`${id} has no size`);
   const [dx, dy] = [minus(first.x, around.x), minus(first.y, around.y)];
   const all = Array.from({ length: count }, (_, at) => {
     const angle = (2 * Math.PI * at) / count;
@@ -200,6 +215,7 @@ const circles = (id: string, first: Spot, diameter: Formula, count: number, arou
 
 /** Two sides and two round ends around the middles `from` and `to`. */
 const slot = (id: string, from: Spot, to: Spot, width: Formula): Outline => {
+  if (width.mm <= 0) throw new Error(`${id} has no size`);
   const [dx, dy] = [to.x.mm - from.x.mm, to.y.mm - from.y.mm];
   const length = Math.hypot(dx, dy);
   if (length < 1e-4) throw new Error(`both ends of ${id} are the same`);
@@ -262,7 +278,7 @@ const slot = (id: string, from: Spot, to: Spot, width: Formula): Outline => {
  */
 const constraintsOf = (
   id: string,
-  { nodes, sides, constraints, placed }: Outline,
+  { nodes, sides, constraints, placed, placeNames = { x: "x", y: "y" } }: Outline,
 ): ReadonlyArray<Json> => {
   const groups: Record<Axis, Array<Set<number>>> = {
     x: nodes.map((_, at) => new Set([at])),
@@ -286,15 +302,17 @@ const constraintsOf = (
         const node = nodes[[...group][0]!]!;
         const place = node[axis];
         const [first] = local(node.name);
+        const called = at === 0 ? placeNames[axis] : `${placeNames[axis]}${at + 1}`;
         if (place.isPlain && Math.abs(place.mm) < 1e-6)
           return {
+            called,
             constraintType: axis === "x" ? "VERTICAL" : "HORIZONTAL",
             parameters: [first!, pick("externalSecond", ORIGIN)],
           };
         // Onshape measures from the point to the origin, and the size itself is never negative.
         const isBehind = place.mm < 0;
         return {
-          called: at === 0 ? axis : `${axis}${at + 1}`,
+          called,
           constraintType: "DISTANCE",
           parameters: [
             first!,
@@ -316,13 +334,187 @@ const constraintsOf = (
 
 const objects = (value: Json | undefined): ReadonlyArray<JsonObject> =>
   Array.isArray(value) ? value.filter(isObject) : [];
-const belongsTo = (id: string) => (name: Json | undefined) =>
-  typeof name === "string" && (name === id || name.startsWith(`${id}.`));
-/** Whether a constraint names something of the outline. */
-const isAbout = (id: string, constraint: JsonObject) =>
-  ["localFirst", "localSecond"].some((one) =>
-    belongsTo(id)(inputsOf(constraint.parameters).get(one)?.value),
+/** What an outline's constraints are called behind its own name. */
+const OWN = /^(c\d+|width|height|left|bottom|(diameter|x|y)\d*)$/;
+const after = (id: string, name: Json | undefined) =>
+  typeof name === "string" && name.startsWith(`${id}.`) ? name.slice(id.length + 1) : null;
+
+/** What of a sketch is an outline that a step drew, and what else holds on to it or has a name like its own. */
+const partsOf = (sketch: JsonObject, id: string) => {
+  const entities = objects(sketch.entities).filter(
+    ({ entityId }) => entityId === id || /^\d+$/.test(after(id, entityId) ?? ""),
   );
+  const names = entities.map(({ entityId }) => String(entityId));
+  // In any field, since people's constraints name things in many ways.
+  const isAbout = (value: Json): boolean =>
+    typeof value === "string"
+      ? names.some(
+          (name) =>
+            value === name ||
+            value.startsWith(`${name}.`) ||
+            value.includes(`"${name}"`) ||
+            value.includes(`"${name}.`),
+        )
+      : typeof value === "object" && value !== null && Object.values(value).some(isAbout);
+  const own: Array<JsonObject> = [];
+  const others: Array<JsonObject> = [];
+  const namesakes: Array<JsonObject> = [];
+  for (const one of objects(sketch.constraints)) {
+    const isCalledSo = after(id, one.entityId) !== null;
+    const locals = [...inputsOf(one.parameters)].flatMap(([key, { value = null }]) =>
+      key.startsWith("local") ? [value] : [],
+    );
+    if (!locals.some(isAbout) && !isAbout(one.parameters ?? null)) {
+      if (isCalledSo) namesakes.push(one);
+    } else if (OWN.test(after(id, one.entityId) ?? "") && locals.every(isAbout)) own.push(one);
+    else others.push(one);
+  }
+  return { entities, own, others, namesakes };
+};
+/** The sketch with the outline instead of what was its own before. */
+const withOutline = (sketch: JsonObject, id: string, outline: Outline): JsonObject => {
+  const { entities: before, own } = partsOf(sketch, id);
+  const entities = objects(sketch.entities);
+  const place = before[0] === undefined ? entities.length : entities.indexOf(before[0]);
+  const rest = entities.filter((one) => !before.includes(one));
+  return {
+    ...sketch,
+    entities: [...rest.slice(0, place), ...outline.entities, ...rest.slice(place)],
+    constraints: [
+      ...objects(sketch.constraints).filter((one) => !own.includes(one)),
+      ...constraintsOf(id, outline),
+    ],
+  };
+};
+/** The sizes of a lone circle that nothing holds, as it is drawn. */
+const looseCircle = ([one, ...more]: ReadonlyArray<JsonObject>) => {
+  const { xCenter, yCenter, radius } = isObject(one?.geometry) ? one.geometry : {};
+  return more.length === 0 &&
+    one?.startParam === undefined &&
+    typeof xCenter === "number" &&
+    typeof yCenter === "number" &&
+    typeof radius === "number"
+    ? {
+        x: plain(xCenter / METERS),
+        y: plain(yCenter / METERS),
+        diameter: plain((2 * radius) / METERS),
+      }
+    : null;
+};
+const drawAnew = (sketchId: string, id: string) =>
+  `Draw it anew instead: change ${sketchId}, and in the next line, indented, the whole outline ${id} as it is to be`;
+
+/** What a constraint says, to see whether it is still the one that a step would write. */
+const meaningOf = (one: JsonObject) => {
+  const inputs = inputsOf(one.parameters);
+  const said = ["localFirst", "localSecond", "direction", "alignment"].map(
+    (key) => inputs.get(key)?.value ?? "",
+  );
+  const isFromOrigin = JSON.stringify(inputs.get("externalSecond") ?? "").includes("Origin");
+  return [one.entityId, one.constraintType, ...said, isFromOrigin].join("|");
+};
+/**
+ * The outline with one of its sizes or places set, drawn anew so that all of it stays as its step said: the same
+ * middle, circles that are alike, a place on the other side of the origin. Throws where that is not certain.
+ */
+const resized = (
+  sketch: JsonObject,
+  id: string,
+  which: string,
+  formula: Formula,
+  lengths: ReadonlyMap<string, number>,
+): JsonObject => {
+  const refuse = (): never => {
+    throw new Error(
+      `${id} has no ${which} that can be set by itself. ${drawAnew(String(sketch.featureId), id)}`,
+    );
+  };
+  const { entities, own } = partsOf(sketch, id);
+  const known = new Map(
+    own.flatMap((one): ReadonlyArray<readonly [string, Formula]> => {
+      const inputs = inputsOf(one.parameters);
+      const called = after(id, one.entityId) ?? "";
+      const { expression } = inputs.get("length") ?? {};
+      if (typeof expression !== "string")
+        return inputs.has("externalSecond") ? [[called, plain(0)]] : [];
+      const read = readFormula(expression, lengths);
+      const isBehind = inputs.get("alignment")?.value === "ALIGNED";
+      return [[called, isBehind ? minus(plain(0), read) : read]];
+    }),
+  );
+  const get = (called: string) => (called === which ? formula : (known.get(called) ?? refuse()));
+  /** Draws `now`, if a step would also have written what is there. */
+  const redraw = (was: Outline, now: Outline) => {
+    const [old, there] = [constraintsOf(id, was).filter(isObject), own].map((all) =>
+      all.map(meaningOf).toSorted().join("\n"),
+    );
+    return old === there ? withOutline(sketch, id, now) : refuse();
+  };
+  const was = (called: string) => known.get(called) ?? refuse();
+  if (entities.length === 1 && known.has("diameter")) {
+    const zero = { x: plain(0), y: plain(0) };
+    const draw = (from: (called: string) => Formula) =>
+      circles(id, { x: from("x"), y: from("y") }, from("diameter"), 1, zero);
+    return redraw(draw(was), draw(get));
+  }
+  if (known.has("diameter") && which === "diameter") {
+    const alike = own.filter(({ constraintType }) => constraintType === "DIAMETER");
+    if (alike.length !== entities.length || formula.mm <= 0) return refuse();
+    const constraints = objects(sketch.constraints).map((one) =>
+      alike.includes(one) ? (withSize(one, "length", formula) ?? one) : one,
+    );
+    return { ...sketch, constraints };
+  }
+  if (known.has("height")) {
+    const isCentered = known.has("left");
+    const corner = isCentered ? { x: was("left"), y: was("bottom") } : { x: was("x"), y: was("y") };
+    const [wide, high] = [was("width"), was("height")];
+    const old = rectangle(id, corner, wide, high, false);
+    if (!isCentered)
+      return redraw(
+        old,
+        rectangle(id, { x: get("x"), y: get("y") }, get("width"), get("height"), false),
+      );
+    /** The middle along one axis, which a formula for the corner no longer tells. */
+    const middle = (from: Formula, size: Formula, called: Axis) =>
+      which === called
+        ? formula
+        : from.isPlain && size.isPlain
+          ? plus(from, times(size, 0.5))
+          : null;
+    const [x, y] = [middle(corner.x, wide, "x"), middle(corner.y, high, "y")];
+    const isTouched = { x: ["x", "width"].includes(which), y: ["y", "height"].includes(which) };
+    if ((isTouched.x && x === null) || (isTouched.y && y === null)) return refuse();
+    const [newWide, newHigh] = [get("width"), get("height")];
+    const placed = {
+      x: x === null ? corner.x : minus(x, times(newWide, 0.5)),
+      y: y === null ? corner.y : minus(y, times(newHigh, 0.5)),
+    };
+    const placeNames = { x: "left", y: "bottom" };
+    return redraw(
+      { ...old, placeNames },
+      { ...rectangle(id, placed, newWide, newHigh, false), placeNames },
+    );
+  }
+  if (known.has("width") && which === "width" && formula.mm > 0) {
+    const constraints = objects(sketch.constraints).map((one) =>
+      own.includes(one) && one.entityId === `${id}.width`
+        ? (withSize(one, "length", formula) ?? one)
+        : one,
+    );
+    return { ...sketch, constraints };
+  }
+  return refuse();
+};
+const withSize = (holder: JsonObject, id: string, formula: Formula): JsonObject | null => {
+  let isFound = false;
+  const parameters = objects(holder.parameters).map((one) =>
+    one.parameterId === id && typeof one.expression === "string"
+      ? ((isFound = true), { ...one, expression: formula.text })
+      : one,
+  );
+  return isFound ? { ...holder, parameters } : null;
+};
 
 const PLANES: Readonly<Record<string, readonly [number, number, number]>> = {
   Top: [0, 0, 1],
@@ -367,27 +559,42 @@ const words = (line: string) => line.match(/\S+/g) ?? [];
 /** `"A name"` at the end of a step, for people. */
 const NAMED = /\s+"([^"]+)"\s*$/;
 
+/** What the steps of one call may be called. A dot would make `r.x` an outline and a place of another one. */
+const NAME = /^[\w-]+$/;
+
 /**
- * Turns short steps, one in each line, into edits of the draft. `lengths` gives the variables in meters as they
- * are with the features so far. Fails with the number of the line and what is wrong in it, for the agent.
+ * Turns short steps, one in each line, into edits of the draft. `lengthsOf` gives the variables in meters behind
+ * these features. Fails with the number of the line and what is wrong in it, for the agent.
  */
 export const readSteps = (
   source: string,
   before: ReadonlyArray<OnshapeFeature>,
-  lengthsOf: (features: ReadonlyArray<OnshapeFeature>) => ReadonlyMap<string, number>,
+  lengthsOf: (features: ReadonlyArray<JsonObject>) => ReadonlyMap<string, number>,
 ): Result.Result<ReadonlyArray<StepEdit>, string> => {
   const edits: Array<StepEdit> = [];
-  const features = new Map<string, JsonObject>(before.map((one) => [one.featureId, { ...one }]));
+  let features = new Map<string, JsonObject>(before.map((one) => [one.featureId, { ...one }]));
   const { directions, note } = directionsOf(before);
-  const lengths = new Map(lengthsOf(before));
+  /** Those that count where the step stands: a variable is only there for the features after it. */
+  let lengths = lengthsOf(before);
+  const listBefore = (id: string) => {
+    const all = [...features.values()];
+    return all.slice(
+      0,
+      all.findIndex((one) => one.featureId === id),
+    );
+  };
+  /** Whether an outline of this call was drawn with a formula, so for the variables as they were then. */
+  let hasFormulas = false;
 
-  const add = (feature: JsonObject) => {
+  const add = (feature: JsonObject, at = features.size) => {
     const id = String(feature.featureId);
     if (features.has(id) || PLANES[id] !== undefined || id === "Origin")
       throw new Error(`the name ${id} is taken`);
-    features.set(id, feature);
+    const all = [...features];
+    const afterFeatureId = all[at - 1]?.[0] ?? "Origin";
+    features = new Map(all.toSpliced(at, 0, [id, feature]));
     note(feature);
-    edits.push({ action: "add", feature });
+    edits.push({ action: "add", feature, ...(at < all.length && { afterFeatureId }) });
   };
   /** Writes a feature anew, in the step that added it when that is one of these. */
   const write = (feature: JsonObject) => {
@@ -435,18 +642,12 @@ export const readSteps = (
           );
           if (found === null) return undefined;
           const [at, wide, high] = [spot(found[2]!), length(found[3]!), length(found[4]!)];
-          if (wide.mm <= 0 || high.mm <= 0) throw new Error(`${id} has no size`);
-          const corner =
-            found[1] === undefined
-              ? at
-              : { x: minus(at.x, times(wide, 0.5)), y: minus(at.y, times(high, 0.5)) };
-          return rectangle(id, corner, wide, high);
+          return rectangle(id, at, wide, high, found[1] !== undefined);
         }
         case "circle": {
           const found = /^(\S+)\s+d\s*(.+?)(?:\s+x\s*(\d+)\s+around\s+(\S+))?$/.exec(rest);
           if (found === null) return undefined;
           const [diameter, count] = [length(found[2]!), Number(found[3] ?? 1)];
-          if (diameter.mm <= 0) throw new Error(`${id} has no size`);
           if (count < 1 || count > 100) throw new Error(`${count} circles are not possible`);
           return circles(id, spot(found[1]!), diameter, count, spot(found[4] ?? "0,0"));
         }
@@ -465,6 +666,8 @@ export const readSteps = (
           return undefined;
       }
     };
+    if (!NAME.test(id) || id.startsWith("axis"))
+      throw new Error(`${id} is no name for an outline. Use letters and digits`);
     const outline = read();
     if (outline === undefined)
       throw new Error(
@@ -475,17 +678,17 @@ export const readSteps = (
   /** The sketch with the outline drawn, instead of the old one of that name if it is meant to change. */
   const drawIn = (sketch: JsonObject, line: string, isChange: boolean): JsonObject => {
     const [id, outline] = outlineOf(line);
-    const [entities, constraints] = [objects(sketch.entities), objects(sketch.constraints)];
-    const isOld = (one: JsonObject) => belongsTo(id)(one.entityId);
-    const names = () =>
-      [...new Set(entities.map(({ entityId }) => String(entityId).replace(/\.\d+$/, "")))].join(
-        ", ",
+    const all = [...objects(sketch.entities), ...objects(sketch.constraints)];
+    if (!isChange && all.some(({ entityId }) => entityId === id || after(id, entityId) !== null))
+      throw new Error(`the sketch already has ${id}`);
+    const { entities, others, namesakes } = partsOf(sketch, id);
+    if (isChange && entities.length === 0) {
+      const names = objects(sketch.entities).map((one) =>
+        String(one.entityId).replace(/\.\d+$/, ""),
       );
-    if (!isChange && entities.some(isOld)) throw new Error(`the sketch already has ${id}`);
-    if (isChange && !entities.some(isOld))
-      throw new Error(`the sketch has no ${id}. It has ${names()}`);
+      throw new Error(`the sketch has no outline ${id}. It has ${[...new Set(names)].join(", ")}`);
+    }
     // A size that somebody else gave it would pull the new drawing back.
-    const others = constraints.filter((one) => isAbout(id, one) && !isOld(one));
     const sizes = others.flatMap((one) => {
       const { expression } = inputsOf(one.parameters).get("length") ?? {};
       return typeof expression === "string" ? [`${String(one.entityId)} = ${expression}`] : [];
@@ -494,13 +697,12 @@ export const readSteps = (
       throw new Error(
         `${id} is held by constraints that no step drew${sizes.length === 0 ? "" : `, with the sizes ${sizes.join(", ")}. Set one of those: set ${String(sketch.featureId)} ${sizes[0]!.split(" ")[0]} 12`}`,
       );
-    const place = isChange ? entities.findIndex(isOld) : entities.length;
-    const rest = entities.filter((one) => !isOld(one));
-    return {
-      ...sketch,
-      entities: [...rest.slice(0, place), ...outline.entities, ...rest.slice(place)],
-      constraints: [...constraints.filter((one) => !isOld(one)), ...constraintsOf(id, outline)],
-    };
+    if (isChange && namesakes.length > 0)
+      throw new Error(
+        `${namesakes.map(({ entityId }) => String(entityId)).join(", ")} is called like ${id} but holds something else, so use edits for this sketch`,
+      );
+    hasFormulas ||= outline.nodes.some(({ x, y }) => !x.isPlain || !y.isPlain);
+    return withOutline(sketch, id, outline);
   };
 
   const faceOf = (name: string) => {
@@ -538,14 +740,18 @@ export const readSteps = (
     const plane = String(
       objects(inputsOf(sketch.parameters).get("sketchPlane")?.queries)[0]?.queryString ?? "",
     );
-    const ways = new Set<string>();
+    const WAYS = ["new", "add", "cut", "back", "both", "through"];
+    const said = words(rest).filter((word) => WAYS.includes(word));
+    const ways = new Set(said);
     const depth = words(rest)
-      .filter((word) =>
-        ["new", "add", "cut", "back", "both", "through"].includes(word)
-          ? (ways.add(word), false)
-          : true,
-      )
+      .filter((word) => !WAYS.includes(word))
       .join(" ");
+    const against = [
+      ["new", "add", "cut"],
+      ["back", "both"],
+    ].find((some) => said.filter((word) => some.includes(word)).length > 1);
+    if (against !== undefined || ways.size < said.length)
+      throw new Error(`${id} can only be one of ${(against ?? said).join(", ")}`);
     if ((depth === "") !== ways.has("through"))
       throw new Error(`${id} needs either a depth or through`);
     // From a face, a cut goes into the part, and everything else away from it.
@@ -572,8 +778,25 @@ export const readSteps = (
 
   const revolve = (id: string, sketchId: string, axis: string, way: string, name: string) => {
     const sketch = existing(sketchId, "newSketch");
-    const line = `axis${axis}`;
-    if (!objects(sketch.entities).some(({ entityId }) => entityId === line)) {
+    const level = axis === "X" ? "HORIZONTAL" : "VERTICAL";
+    /** Whether that is the axis a step drew. Something else can have its name. */
+    const isAxis = (name: string) =>
+      objects(sketch.entities).some(
+        ({ entityId, isConstruction }) => entityId === name && isConstruction === true,
+      ) &&
+      ["COINCIDENT", level].every((type, at) =>
+        objects(sketch.constraints).some(
+          ({ entityId, constraintType }) =>
+            entityId === `${name}.c${at + 1}` && constraintType === type,
+        ),
+      );
+    const isTaken = (name: string) =>
+      [...objects(sketch.entities), ...objects(sketch.constraints)].some(
+        ({ entityId }) => entityId === name || after(name, entityId) !== null,
+      );
+    let line = `axis${axis}`;
+    for (let at = 2; isTaken(line) && !isAxis(line); at++) line = `axis${axis}${at}`;
+    if (!isTaken(line)) {
       const zero = plain(0);
       const end = axis === "X" ? { x: plain(10), y: zero } : { x: zero, y: plain(10) };
       const held = [
@@ -581,7 +804,7 @@ export const readSteps = (
           constraintType: "COINCIDENT",
           parameters: [...local(`${line}.start`), pick("externalSecond", ORIGIN)],
         },
-        { constraintType: axis === "X" ? "HORIZONTAL" : "VERTICAL", parameters: local(line) },
+        { constraintType: level, parameters: local(line) },
         { constraintType: "LENGTH", parameters: [...local(line), size("length", plain(10))] },
       ];
       write({
@@ -614,51 +837,75 @@ export const readSteps = (
   };
 
   const setVariable = (name: string, value: string) => {
-    const formula = length(value);
-    const old = [...features.values()].find(
-      (one) =>
-        one.featureType === "assignVariable" &&
-        inputsOf(one.parameters).get("name")?.value === name,
-    );
-    if (old === undefined) {
-      if (lengths.has(name))
-        throw new Error(`#${name} is in a Variable Studio. Use edits with set_variable for it`);
-      add(
-        featureOf(`var_${name}`, "assignVariable", `#${name}`, [
-          choice("mode", "VariableMode", "ASSIGNED"),
-          choice("variableType", "VariableType", "LENGTH"),
-          text("name", name),
-          size("lengthValue", formula),
-        ]),
+    const all = [...features.values()];
+    const isCalled = (one: JsonObject, some: string) =>
+      one.featureType === "assignVariable" && inputsOf(one.parameters).get("name")?.value === some;
+    const [old, ...more] = all.filter((one) => isCalled(one, name));
+    if (more.length > 0)
+      throw new Error(
+        `several features set #${name}. Say which: set ${String(old?.featureId)} lengthValue ${value}`,
       );
-    } else setSize(String(old.featureId), "lengthValue", formula);
-    lengths.set(name, formula.mm * METERS);
-  };
-  const withSize = (holder: JsonObject, id: string, formula: Formula): JsonObject | null => {
-    let isFound = false;
-    const parameters = objects(holder.parameters).map((one) =>
-      one.parameterId === id && typeof one.expression === "string"
-        ? ((isFound = true), { ...one, expression: formula.text })
-        : one,
+    if (old !== undefined) return setSize(String(old.featureId), "lengthValue", value);
+    if (lengths.has(name))
+      throw new Error(`#${name} is in a Variable Studio. Use edits with set_variable for it`);
+    const formula = length(value);
+    // Ahead of everything that may use it, also of what was there before, and behind what it uses itself.
+    const used = [...formula.text.matchAll(/#(\w+)/g)].map(([, one]) =>
+      all.findLastIndex((feature) => isCalled(feature, one!)),
     );
-    return isFound ? { ...holder, parameters } : null;
+    const others = all.findIndex(({ featureType }) => featureType !== "assignVariable");
+    add(
+      featureOf(`var_${name}`, "assignVariable", `#${name}`, [
+        choice("mode", "VariableMode", "ASSIGNED"),
+        choice("variableType", "VariableType", "LENGTH"),
+        text("name", name),
+        size("lengthValue", formula),
+      ]),
+      Math.max(others === -1 ? all.length : others, ...used.map((at) => at + 1)),
+    );
   };
-  const setSize = (id: string, which: string, formula: Formula) => {
+  const setSize = (id: string, which: string, value: string) => {
     const feature = existing(id);
+    lengths = lengthsOf(listBefore(id));
+    const formula = length(value);
     const own = withSize(feature, which, formula);
-    if (own !== null) return write(own);
+    if (own !== null) {
+      if (["depth", "radius", "width"].includes(which) && formula.mm <= 0)
+        throw new Error(`${which} has to be more than 0`);
+      write(own);
+      if (feature.featureType !== "assignVariable") return;
+      const name = String(inputsOf(feature.parameters).get("name")?.value);
+      const now = lengthsOf([...listBefore(id), own]).get(name);
+      if (now === undefined || Math.abs(now / METERS - formula.mm) > 1e-6)
+        throw new Error(`#${name} is no length that somebody typed, so it cannot be set`);
+      if (hasFormulas)
+        throw new Error(`set #${name} before the first outline of this call that uses a variable`);
+      return;
+    }
     const constraints = objects(feature.constraints);
+    const [, outline = "", called = ""] = /^(.+)\.(\w+)$/.exec(which) ?? [];
+    const { entities, own: drawn, others } = partsOf(feature, outline);
+    if (entities.length > 0 && ["width", "height", "diameter", "x", "y"].includes(called)) {
+      if (drawn.some(({ entityId }) => OWN.test(after(outline, entityId) ?? "")))
+        return write(resized(feature, outline, called, formula, lengths));
+      const loose = others.length === 0 ? looseCircle(entities) : null;
+      if (loose !== null && Object.hasOwn(loose, called)) {
+        const { x, y, diameter } = { ...loose, ...Object.fromEntries([[called, formula]]) };
+        return write(
+          withOutline(feature, outline, circles(outline, { x, y }, diameter, 1, { x, y })),
+        );
+      }
+      if (!constraints.some(({ entityId }) => entityId === which))
+        throw new Error(`${outline} has no size ${which} yet. ${drawAnew(id, outline)}`);
+    }
     const at = constraints.findIndex(({ entityId }) => entityId === which);
     const held = constraints[at] && withSize(constraints[at], "length", formula);
-    if (held) return write({ ...feature, constraints: constraints.with(at, held) });
-    const [outline = ""] = which.split(".");
-    if (
-      which.includes(".") &&
-      objects(feature.entities).some((one) => belongsTo(outline)(one.entityId))
-    )
-      throw new Error(
-        `${outline} has no size ${which} yet. Draw it anew instead: change ${id}, and in the next line, indented, the whole outline ${outline} as it is to be`,
-      );
+    if (held) {
+      if (drawn.some((one) => one.entityId === which))
+        throw new Error(`${which} cannot be set by itself. ${drawAnew(id, outline)}`);
+      if (formula.mm < 0) throw new Error(`${which} is a size, which is never less than 0`);
+      return write({ ...feature, constraints: constraints.with(at, held) });
+    }
     const all = [
       ...objects(feature.parameters).flatMap((one) =>
         typeof one.expression === "string" ? [String(one.parameterId)] : [],
@@ -677,10 +924,13 @@ export const readSteps = (
   let isChange = false;
   for (let at = 0; at < lines.length; at++) {
     const start = at;
-    const line = lines[at]!.replace(/(^|\s)\/\/.*$/, "").trimEnd();
+    const isRaw = /^\s*raw\s/.test(lines[at]!);
+    const line = (isRaw ? lines[at]! : lines[at]!.replace(/(^|\s)\/\/.*$/, "")).trimEnd();
     if (line.trim() === "") continue;
     try {
+      lengths = lengthsOf([...features.values()]);
       if (/^\s/.test(line) && sketchId !== null) {
+        lengths = lengthsOf(listBefore(sketchId));
         write(drawIn(existing(sketchId), closeUp(line.trim()), isChange));
         continue;
       }
@@ -688,13 +938,18 @@ export const readSteps = (
       const step = line.trim();
       const people = NAMED.exec(step)?.[1];
       const short = step.replace(NAMED, "");
-      const variable = /^#(\w+)\s*=\s*(.+)$/.exec(step);
+      const variable = /^#([A-Za-z_]\w*)\s*=\s*(.+)$/.exec(step);
       if (variable !== null) {
         setVariable(variable[1]!, variable[2]!);
         continue;
       }
-      const [kind, id = "", ...rest] = words(short);
+      const [kind = "", id = "", ...rest] = words(short);
       const named = people ?? id;
+      const isNew = ["sketch", "extrude", "revolve", "fillet", "chamfer"].includes(kind);
+      if (isNew && !NAME.test(id))
+        throw new Error(`"${id}" is no name for a step. Use letters and digits`);
+      if (people !== undefined && !isNew && kind !== "name" && kind !== "raw")
+        throw new Error(`${kind} takes no name in quotes`);
       if (kind === "raw") {
         let json = step.slice(3).trim();
         let feature: Json | undefined;
@@ -731,11 +986,13 @@ export const readSteps = (
         kind === "revolve" &&
         rest[1] === "around" &&
         /^[XY]$/.test(rest[2] ?? "") &&
+        rest.length <= 4 &&
         ["new", "add", "cut", undefined].includes(rest[3])
       ) {
         revolve(id, rest[0]!, rest[2]!, rest[3] ?? "new", named);
       } else if ((kind === "fillet" || kind === "chamfer") && rest.length >= 2) {
         const amount = length(rest.slice(0, -1).join(" "));
+        if (amount.mm <= 0) throw new Error(`${id} has no size`);
         const edges = pick("entities", edgesOf(rest.at(-1)!));
         add(
           featureOf(
@@ -762,17 +1019,19 @@ export const readSteps = (
         features.delete(id);
         edits.push({ action: "delete", featureId: id });
       } else if (kind === "set" && rest.length >= 2) {
-        setSize(id, rest[0]!, length(rest.slice(1).join(" ")));
-      } else if (kind === "name" && (people !== undefined || rest.length > 0)) {
+        setSize(id, rest[0]!, rest.slice(1).join(" "));
+      } else if (kind === "name") {
+        const [, name, color] =
+          /^name\s+\S+(?:\s+"([^"]+)")?(?:\s+(#[\da-f]{6}))?$/i.exec(step) ?? [];
+        if (name === undefined && color === undefined)
+          throw new Error(
+            'write name plate "Side plate", with a color such as #336699 behind it or not',
+          );
         existing(id);
-        const color = rest.find((word) => /^#[\da-f]{6}$/i.test(word));
-        const [, nameInside] = /"([^"]+)"/.exec(step) ?? [];
-        if (nameInside === undefined && color === undefined)
-          throw new Error('write name plate "Side plate" #336699');
         edits.push({
           action: "set_part",
           featureId: id,
-          ...(nameInside !== undefined && { name: nameInside }),
+          ...(name !== undefined && { name }),
           ...(color !== undefined && { color }),
         });
       } else throw new Error(`"${step.slice(0, 80)}" is not understood`);

@@ -1,27 +1,37 @@
-import { OnshapeFeature } from "@t3tools/contracts";
+import { type CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import { type FeatureListJson, FeatureScriptRuntime } from "@t3tools/featurescript";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { inputsOf, isObject } from "./feature.ts";
-import { readFormula } from "./formula.ts";
+import { lengthOf } from "./expression.ts";
+import { inputsOf, isObject, type JsonObject } from "./feature.ts";
+import { minus, plus, readFormula, times } from "./formula.ts";
+import { lengthsBefore } from "./sketchDimensions.ts";
 import { readSteps } from "./steps.ts";
 
 // Failures these guard against: a formula becomes a number, or means something else than what was written; a sketch
 // is defined twice or not wholly; sides that are only equal by chance are tied; a size points to the wrong side; an
-// outline that somebody else dimensioned is drawn over; a step that is not understood is skipped or guessed.
+// outline that somebody else dimensioned is drawn over; a step that is not understood is skipped or guessed; setting
+// one size breaks what the step said of the rest; a length is worked out with variables as they are not there.
 
 const decode = Schema.decodeUnknownSync(OnshapeFeature);
 const lengths = new Map([
   ["w", 0.04],
   ["h", 0.02],
 ]);
-const read = (steps: string, before: ReadonlyArray<OnshapeFeature> = []) =>
-  readSteps(steps, before, () => lengths);
-const edits = (steps: string, before?: ReadonlyArray<OnshapeFeature>) =>
-  Result.getOrThrow(read(steps, before));
-const refusal = (steps: string, before?: ReadonlyArray<OnshapeFeature>) => {
-  const result = read(steps, before);
+const draft = {
+  variableTables: [],
+  variableStudios: [],
+  variableChanges: [],
+} as unknown as CadDraft;
+/** `there` are lengths that no feature sets. */
+const read = (steps: string, before: ReadonlyArray<OnshapeFeature> = [], there = lengths) =>
+  readSteps(steps, before, (features) => new Map([...there, ...lengthsBefore(draft, features)]));
+const edits = (steps: string, before?: ReadonlyArray<OnshapeFeature>, there?: typeof lengths) =>
+  Result.getOrThrow(read(steps, before, there));
+const refusal = (steps: string, before?: ReadonlyArray<OnshapeFeature>, there?: typeof lengths) => {
+  const result = read(steps, before, there);
   return Result.isFailure(result) ? result.failure : "accepted";
 };
 const list = (value: unknown) => (Array.isArray(value) ? value.filter(isObject) : []);
@@ -56,6 +66,38 @@ describe("lengths in steps", () => {
     const formula = readFormula(written, lengths);
     expect(formula.text).toBe(text);
     expect(formula.mm).toBeCloseTo(mm, 9);
+  });
+
+  it("means the same to somebody else who reads what it writes", () => {
+    const atoms = ["#w", "#h", "3", "-#h", "(2 * 3)", "(4 / 2)", "(#w - 5)", "(-#h + 1)", "2 cm"];
+    const signs = ["+", "-", "*", "/"];
+    const written = atoms.flatMap((a) =>
+      signs.flatMap((one) =>
+        atoms.flatMap((b) => [
+          `${a} ${one} ${b}`,
+          `(${a} ${one} ${b}) / 2`,
+          `9 - (${a} ${one} ${b})`,
+        ]),
+      ),
+    );
+    const formulas = written.flatMap((text) => {
+      const one = Result.try(() => readFormula(text, lengths));
+      return Result.isSuccess(one) ? [one.success] : [];
+    });
+    expect(formulas.length).toBeGreaterThan(400);
+    const some = formulas.filter((_, at) => at % 9 === 0);
+    const all = [
+      ...formulas,
+      ...some.flatMap((a) => some.flatMap((b) => [plus(a, b), minus(a, b)])),
+      ...some.flatMap((a) => [times(a, 0.5), times(a, -0.25), minus(readFormula("0", lengths), a)]),
+    ];
+    const wrong = all.filter(
+      ({ text, mm }) =>
+        Math.abs((lengthOf(text, lengths) ?? Number.NaN) * 1000 - mm) >
+        1e-6 * Math.max(1, Math.abs(mm)),
+    );
+    expect(wrong).toEqual([]);
+    expect(all.filter((one) => Number.isNaN(one.mm))).toEqual([]);
   });
 
   it.each(["", "#nix", "#w * #h", "10 / #w", "(#w", "abc", "10 mm 5", "3..4"])(
@@ -179,10 +221,246 @@ describe("steps", () => {
     expect(refusal(steps)).toContain(why);
   });
 
+  it.each([
+    ["extrude q s 5 add cut", "q can only be one of new, add, cut"],
+    ["extrude q s 5 both back", "q can only be one of back, both"],
+    ["revolve q s around X new 90 deg", "is not understood"],
+    ['name p "Part" #oops', 'write name plate "Side plate"'],
+    ['name p "Part" twice', 'write name plate "Side plate"'],
+    ['delete p "Part"', "delete takes no name in quotes"],
+    ["sketch a.b on Top", '"a.b" is no name for a step'],
+    ["fillet f 0 p.along", "f has no size"],
+    ["set p depth 0", "depth has to be more than 0"],
+    ["set s r.width -5", "r has no size"],
+    ["change s\n  circle c.d 1,1 d 2", "c.d is no name for an outline"],
+    ["change s\n  circle axisX 1,1 d 2", "axisX is no name for an outline"],
+    ["change s\n  slot c 0,0 10,0 w -2", "c has no size"],
+    ["#k = 5\nchange s\n  circle c #k,0 d 2\n#k = 9", "set #k before the first outline"],
+  ])("does not guess what %j could mean", (steps, why) => {
+    expect(refusal(steps, drawn())).toContain(why);
+  });
+
+  it("draws nothing over that only has a name like the outline, or is held in a way of its own", () => {
+    const [sketch, ...rest] = drawn();
+    const circle = list(sketch!.entities).at(-1)!;
+    const held = (entityId: string, parameterId: string, value: string) => ({
+      btType: "BTMSketchConstraint-2",
+      entityId,
+      constraintType: "DIAMETER",
+      parameters: [
+        { btType: "BTMParameterString-149", parameterId, value },
+        { btType: "BTMParameterQuantity-147", parameterId: "length", expression: "8 mm" },
+      ],
+    });
+    const withThese = (
+      entities: ReadonlyArray<JsonObject>,
+      constraints: ReadonlyArray<JsonObject>,
+    ) => [decode({ ...sketch, entities: [...entities], constraints: [...constraints] }), ...rest];
+    const two = ["a.x", "a.y"].map((entityId) => ({ ...circle, entityId }));
+    expect(refusal("change s\n  circle a 2,2 d 5", withThese(two, []))).toContain(
+      "has no outline a",
+    );
+    for (const field of ["localEntity1", "localFirst", "anything"])
+      expect(
+        refusal("change s\n  circle c 1,2 d 3", withThese([circle], [held("mine", field, "c")])),
+      ).toContain("mine = 8 mm");
+    const other = { ...circle, entityId: "z" };
+    expect(
+      refusal(
+        "change s\n  circle c 1,2 d 3",
+        withThese([circle, other], [held("c.dimension", "localFirst", "z")]),
+      ),
+    ).toContain("c.dimension is called like c but holds something else");
+    expect(
+      refusal("sketch t on Top\n  circle c 0,0 d 1\n  circle c 1,2 d 3", withThese([circle], [])),
+    ).toContain("already has c");
+  });
+
+  it("puts a new variable ahead of what uses it, and behind what it uses", () => {
+    const before = [...edits("#a = 7"), ...edits("sketch s on Top\n  rect r 0,0 60 x 40")].flatMap(
+      (one) => (one.action === "add" ? [decode(one.feature)] : []),
+    );
+    const [b, c, sketch] = edits("#b = #a + 1\n#c = 3\nchange s\n  rect r 0,0 #b x #c", before);
+    expect(b).toMatchObject({ action: "add", afterFeatureId: "var_a" });
+    expect(c).toMatchObject({ action: "add", afterFeatureId: "var_b" });
+    expect(sketch).toMatchObject({ action: "replace", featureId: "s" });
+    const [first] = edits("#b = 1", before.slice(1));
+    expect(first).toMatchObject({ action: "add", afterFeatureId: "Origin" });
+    // One that is there already, but only further down, does not count here.
+    const late = [...before.slice(1), before[0]!];
+    expect(refusal("change s\n  rect r 0,0 #a x 5", late)).toContain(
+      "no length #a before this step",
+    );
+    expect(refusal("delete var_a\nsketch t on Top\n  rect r 0,0 #a x 5", before)).toContain(
+      "no length #a",
+    );
+  });
+
   it("says how to move an outline that has no place of its own yet", () => {
     const [sketch, ...rest] = drawn();
     const before = [decode({ ...sketch, constraints: [] }), ...rest];
-    expect(refusal("set s c.x 20", before)).toContain("Draw it anew instead: change s");
+    expect(refusal("set s r.x 20", before)).toContain("Draw it anew instead: change s");
+    // A lone circle has one middle, so it can go where it is told.
+    const [moved] = edits("set s c.x 20", before);
+    expect(moved?.action === "replace" && sizes(moved.feature)).toEqual([
+      "c.diameter = 5 mm",
+      "c.x = 20 mm",
+      "c.y = 10 mm",
+    ]);
     expect(refusal("set p width 20", before)).toContain("p has no size width. It has depth");
+  });
+});
+
+describe("the shape that comes out", async () => {
+  const engine = await FeatureScriptRuntime.withGeometry();
+  const after = (steps: string, before: ReadonlyArray<OnshapeFeature> = []) => {
+    let features = [...before];
+    for (const one of edits(steps, before, new Map()))
+      if (one.action === "add") {
+        const { afterFeatureId } = one;
+        const at =
+          afterFeatureId === undefined
+            ? features.length
+            : features.findIndex(({ featureId }) => featureId === afterFeatureId) + 1;
+        features = features.toSpliced(at, 0, decode(one.feature));
+      } else if (one.action === "replace")
+        features = features.map((old) =>
+          old.featureId === one.featureId ? decode(one.feature) : old,
+        );
+      else if (one.action === "delete")
+        features = features.filter(({ featureId }) => featureId !== one.featureId);
+    return features;
+  };
+  /** The volume and the center of mass of all solids, in mm, or why it did not come to that. */
+  const solid = (features: ReadonlyArray<OnshapeFeature>) => {
+    const run = engine.partStudio().rebuild({ features } as unknown as FeatureListJson);
+    const bad = run.features.filter(({ status }) => status !== "OK" && status !== "INFO");
+    if (!run.complete || bad.length > 0 || !run.oc)
+      return bad.map(({ featureId, message }) => `${featureId}: ${message}`);
+    const { oc } = run;
+    let [volume, x, y, z] = [0, 0, 0, 0];
+    for (const one of run.geometry?.entities.values() ?? []) {
+      if (one.type !== "BODY" || one.bodyType !== "SOLID" || !one.shape) continue;
+      const properties = new oc.GProp_GProps();
+      oc.BRepGProp.VolumeProperties(one.shape, properties, false, false, false);
+      const [mass, center] = [properties.Mass(), properties.CentreOfMass()];
+      volume += mass;
+      x += mass * center.X();
+      y += mass * center.Y();
+      z += mass * center.Z();
+    }
+    return [volume * 1e9, ...[x, y, z].map((one) => (one / volume) * 1e3)].map(
+      (one) => Math.round(one * 1e3) / 1e3 + 0,
+    );
+  };
+
+  /** Each number of the drawing a little off. Only what is wholly defined goes back to where it was. */
+  const nudged = (features: ReadonlyArray<OnshapeFeature>) => {
+    let at = 0;
+    const nudge = (value: unknown) =>
+      typeof value === "number" ? value + 2e-4 * Math.sin(++at * 1.7) : value;
+    return features.map((one) =>
+      one.featureType !== "newSketch"
+        ? one
+        : decode({
+            ...one,
+            entities: list(one.entities).map((entity) => ({
+              ...entity,
+              geometry: Object.fromEntries(
+                Object.entries(isObject(entity.geometry) ? entity.geometry : {}).map(
+                  ([key, value]) =>
+                    /^(pnt|xCenter|yCenter|radius)/.test(key) ? [key, nudge(value)] : [key, value],
+                ),
+              ),
+            })),
+          }),
+    );
+  };
+  it.each([
+    "rect r 5,-10 60 x #w",
+    "rect r center #w / 2,0 #w x #h",
+    "circle c 10,20 d 8",
+    "circle c 30,0 d 8 x6 around 0,0",
+    "circle c #w,#h d 8 x5 around 3,#h / 2",
+    "poly p 0,0 40,0 40,10 0,30",
+    "poly p -10,-10 30,0 5,25",
+    "poly p 0,0 #w,0 #w,#h #w - 5,#h #w - 5,5 5,5 5,#h 0,#h",
+    "slot g 10,10 50,10 w 8",
+    "slot g 0,0 0,#w w #h / 2",
+    "slot g 10,-10 50,40 w 8",
+  ])("is held by its constraints alone: %s", (outline) => {
+    for (const face of ["Top", "Front", "Right"]) {
+      const features = after(`#w = 40\n#h = 20\nsketch s on ${face}\n  ${outline}\nextrude p s 6`);
+      expect(solid(features)[0]).toBeGreaterThan(0);
+      expect(solid(nudged(features))).toEqual(solid(features));
+    }
+  });
+
+  it("would notice an outline that lacks one constraint", () => {
+    const [sketch, ...rest] = after("sketch s on Top\n  rect r 5,-10 60 x 40\nextrude p s 6");
+    for (const [at] of list(sketch!.constraints).entries()) {
+      const loose = decode({ ...sketch, constraints: list(sketch!.constraints).toSpliced(at, 1) });
+      expect(solid(nudged([loose, ...rest]))).not.toEqual(solid([sketch!, ...rest]));
+    }
+  });
+
+  /** A part after a step, and the same part drawn like that from the start. */
+  it.each([
+    ["circle c -10,5 d 4", "set s c.x 20", "circle c 20,5 d 4"],
+    ["circle c 10,5 d 4", "set s c.x -20", "circle c -20,5 d 4"],
+    ["circle c 0,5 d 4", "set s c.x 12", "circle c 12,5 d 4"],
+    ["circle c 10,5 d 4", "set s c.y 0", "circle c 10,0 d 4"],
+    ["circle c 10,0 d 4 x4 around 0,0", "set s c.diameter 8", "circle c 10,0 d 8 x4 around 0,0"],
+    ["rect r center 0,0 10 x 20", "set s r.width 30", "rect r center 0,0 30 x 20"],
+    ["rect r center 4,-3 10 x 20", "set s r.x -9", "rect r center -9,-3 10 x 20"],
+    ["rect r 4,-3 10 x 20", "set s r.width 30", "rect r 4,-3 30 x 20"],
+    ["rect r 4,-3 10 x 20", "set s r.y 7", "rect r 4,7 10 x 20"],
+    ["rect r center #w,0 10 x 20", "set s r.height 6", "rect r center #w,0 10 x 6"],
+    ["slot g 5,5 30,9 w 6", "set s g.width 9", "slot g 5,5 30,9 w 9"],
+    ["circle c #w / 2 - 30,0 d 4", "#w = 80", "circle c 10,0 d 4"],
+  ])("%s, then %s", (outline, step, now) => {
+    const steps = (one: string) => `#w = 70\nsketch s on Top\n  ${one}\nextrude p s 6`;
+    expect(solid(after(step, after(steps(outline))))).toEqual(solid(after(steps(now))));
+  });
+
+  it.each([
+    ["rect r center #w,0 10 x 20", "set s r.width 30", "r has no width that can be set by itself"],
+    ["rect r center 0,0 #w x 20", "set s r.width 30", "r has no width that can be set by itself"],
+    ["circle c 10,0 d 4 x4 around 0,0", "set s c.x 8", "Draw it anew instead: change s"],
+    ["poly p 0,0 40,0 40,10 0,30", "set s p.x2 8", "Draw it anew instead: change s"],
+    ["slot g 5,5 30,9 w 6", "set s g.x 8", "Draw it anew instead: change s"],
+  ])("%s refuses %s", (outline, step, why) => {
+    const before = after(`#w = 70\nsketch s on Top\n  ${outline}`);
+    expect(refusal(step, before, new Map())).toContain(why);
+  });
+
+  it("works out every length with the variables as they are there", () => {
+    const [x] = [1].map(
+      (at) =>
+        solid(
+          after(
+            "#w = 10\n#half = #w / 2\n#w = 30\nsketch s on Top\n  circle c #half - 10,0 d 4\nextrude p s 6",
+          ),
+        )[at],
+    );
+    expect(x).toBe(5);
+    const later = after(
+      "set var_w lengthValue 50\nsketch t on Top\n  rect r 0,0 #w x 2\nextrude q t 1",
+      after("#w = 10"),
+    );
+    expect(solid(later)[0]).toBe(100);
+  });
+
+  it("turns around the axis, whatever else has its name", () => {
+    const [sketch] = after("sketch s on Top\n  rect r 0,4 10 x 5");
+    const circle = list(after("sketch s on Top\n  circle c 40,20 d 4")[0]!.entities)[0]!;
+    const named = decode({
+      ...sketch,
+      entities: [...list(sketch!.entities), { ...circle, entityId: "axisX" }],
+    });
+    const plain = after(
+      "sketch s on Top\n  rect r 0,4 10 x 5\n  circle c 40,20 d 4\nrevolve p s around X",
+    );
+    expect(solid(after("revolve p s around X", [named]))).toEqual(solid(plain));
   });
 });

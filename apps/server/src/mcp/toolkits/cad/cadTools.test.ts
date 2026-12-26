@@ -1735,18 +1735,31 @@ live("short steps draw a part that stays changeable, in one step to undo", () =>
     expect(third.changes[0]).toContain('"Base plate"');
     expect(third.parts).toEqual([expect.stringMatching(/^"Base plate"; .* 80 x 40 x 15 mm /)]);
 
+    // A new variable goes ahead of the sketch that was there and now uses it.
+    const fourth = yield* call("cad_edit", {
+      revision: third.revision,
+      steps: "#edge = 24\nchange top\n  rect b center #width / 2,20 #edge x #edge",
+    });
+    expect(fourth.problems).toEqual([]);
+    expect(fourth.rebuilt[0]).toBe("The whole draft was rebuilt on this computer.");
+    expect((yield* now).workingFeatures.slice(0, 3).map(({ featureId }) => featureId)).toEqual([
+      "var_width",
+      "var_edge",
+      "base",
+    ]);
+
     // One line that is not understood, and nothing of the call is saved.
-    const nothing = { revision: third.revision, steps: "delete round\nsketch x on plate.side" };
+    const nothing = { revision: fourth.revision, steps: "delete round\nsketch x on plate.side" };
     expect(yield* refusal("cad_edit", nothing)).toMatch(
       /^Step 2: there is no face plate\.side.* Nothing was saved\.$/,
     );
     const both = {
-      revision: third.revision,
+      revision: fourth.revision,
       steps: "delete round",
       edits: [{ action: "delete", featureId: "round" }],
     };
     expect(yield* refusal("cad_edit", both)).toContain("either steps or edits");
-    expect((yield* now).revision).toBe(third.revision);
+    expect((yield* now).revision).toBe(fourth.revision);
   }),
 );
 
