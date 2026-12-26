@@ -2250,6 +2250,8 @@ chapter("New parts on the robot", async () => {
   await step("One brace moves up by an arrow, and then exactly", async (page) => {
     await row("Tower brace <1>").click();
     await button("Tower brace <1>. New, not in Onshape. Placed by the agent.").waitFor();
+    // The parts list can lie over the selected brace and its arrows.
+    await parts().getByRole("button", { name: "Close", exact: true }).click();
     await dragUp(page);
     await until(
       "the arrow to have moved it up",
@@ -2316,7 +2318,8 @@ chapter("New parts on the robot", async () => {
     await button("Take back").click();
     await newPartsBadge(1).waitFor();
     await button("Undo placing").click();
-    await newPartsBadge(2).waitFor();
+    await newPartsBadge(2).click();
+    await parts().waitFor();
   });
   await step("One click sends the change and both parts to a temporary branch", async () => {
     const before = robot.placed();
