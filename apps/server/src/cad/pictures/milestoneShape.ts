@@ -63,7 +63,7 @@ export const milestoneShape = Effect.fn("cad.milestoneShape")(function* (
   const saved = Option.getOrElse(
     yield* Stream.runHead(mirror.milestones({ threadId })),
     (): ReadonlyArray<CadMilestone> => [],
-  );
+  ).filter((one) => !one.option);
   const milestone = saved.findLast((one) => milestoneName(one) === name.trim());
   if (milestone === undefined)
     return yield* new MilestoneNotFound({

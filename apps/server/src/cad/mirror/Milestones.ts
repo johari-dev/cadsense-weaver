@@ -24,7 +24,7 @@ import { contentIdOf, moveToBase } from "./featureList.ts";
 import { hasSameTables } from "./variableChanges.ts";
 
 /** A milestone with its draft, in a file of its own that is never written again. */
-const StoredMilestone = Schema.Struct({
+export const StoredMilestone = Schema.Struct({
   formatVersion: Schema.Literal(1),
   milestone: Schema.Struct(Struct.omit(CadMilestone.fields, ["canRestore"])),
   draft: Schema.Struct(Struct.omit(CadMilestoneDraft.fields, ["variableChanges"])),

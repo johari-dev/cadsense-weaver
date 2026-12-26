@@ -43,7 +43,12 @@ export { measureSolid } from "./builtins/edges.ts";
 export { toGlb } from "./geometry/Glb.ts";
 export { entitiesByBody, type Entity, type GeometryState } from "./geometry/Model.ts";
 export type { PickOptions, WrittenPick } from "./geometry/WritePick.ts";
-export { tessellate, type BodyMesh, type TessellateOptions } from "./geometry/Tessellate.ts";
+export {
+  isDrawnBody,
+  tessellate,
+  type BodyMesh,
+  type TessellateOptions,
+} from "./geometry/Tessellate.ts";
 export {
   sketchReferences,
   type FeatureListJson,

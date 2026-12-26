@@ -18,6 +18,7 @@ const isUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 export interface MilestoneChoice {
   readonly id: symbol;
   readonly milestoneId: CadMilestoneId;
+  readonly revision: number;
   /** Asked again by itself, because someone else had the server build another one meanwhile. */
   readonly isRepeat: boolean;
 }

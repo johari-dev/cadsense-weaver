@@ -590,6 +590,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadMirror.CadMirror)({
+        offerOptions: () => Effect.die("unused"),
+        chooseOption: () => Effect.die("unused"),
         sketchText: () => Effect.succeed(null),
         learnTabVersion: () => Effect.die("unused"),
         importPartStudio: ({ url, discardRevision }, only) =>
@@ -723,6 +725,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
+        measureOption: () => Effect.die("unused"),
         watch: () => Stream.never,
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),

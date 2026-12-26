@@ -25,6 +25,7 @@ import { invalid, STILL_EDITING, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
+import { cadOptions } from "./options.ts";
 import { partLag } from "./partLag.ts";
 import { rebuildLines } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
@@ -515,6 +516,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       };
     }),
   ),
+  cad_options: McpToolAccess.actsAsCaller((input) => cadOptions(input, operationsFor)),
   cad_milestone: McpToolAccess.actsAsCaller(({ revision, name }) =>
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
