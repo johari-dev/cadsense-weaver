@@ -54,19 +54,20 @@ export const PanelKeysContext = createContext<RefObject<PanelKeys | null> | null
 export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
   const keysRef = useRef<PanelKeys | null>(null);
   const focusedRef = useRef<EventTarget | null>(null);
-  const isPressedRef = useRef(false);
+  /** Whether the last click or focus was in the panel, for when nothing has the focus after it. */
+  const wasInRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- after a click on the model, or when what had the focus is gone, keys land outside the panel
   useEffect(() => {
     const element = panel.current;
     const page = element?.ownerDocument;
     if (!element || !page) return;
     /** Before React hears of it, which says so if it was in the panel after all. */
-    const press = () => {
-      isPressedRef.current = false;
+    const leave = () => {
+      wasInRef.current = false;
     };
-    /** In the panel itself, or nowhere since a click there, as after one on the model. */
+    /** In the panel itself, or nowhere since, as after a click on the model. */
     const isOn = (target: Node) =>
-      element.contains(target) || (isPressedRef.current && target.contains(element));
+      element.contains(target) || (wasInRef.current && target.contains(element));
     const isIn = ({ target }: KeyboardEvent) =>
       isOn(target as Node) || (target !== null && focusedRef.current === target);
     const keyDown = (event: KeyboardEvent) => {
@@ -88,11 +89,13 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
       if (!event.repeat) keysRef.current?.[step]();
     };
     panels.add(isIn);
-    page.addEventListener("pointerdown", press, true);
+    page.addEventListener("pointerdown", leave, true);
+    page.addEventListener("focusin", leave, true);
     page.addEventListener("keydown", keyDown);
     return () => {
       panels.delete(isIn);
-      page.removeEventListener("pointerdown", press, true);
+      page.removeEventListener("pointerdown", leave, true);
+      page.removeEventListener("focusin", leave, true);
       page.removeEventListener("keydown", keyDown);
     };
   }, [panel]);
@@ -100,9 +103,10 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
     keysRef,
     noteFocus: (event: FocusEvent) => {
       focusedRef.current = event.target;
+      wasInRef.current = true;
     },
     notePress: () => {
-      isPressedRef.current = true;
+      wasInRef.current = true;
     },
   };
 }

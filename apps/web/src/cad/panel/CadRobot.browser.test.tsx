@@ -1368,6 +1368,10 @@ it("cancels a drag that still runs by the undo key, and leaves what was before i
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
   await drag(up, { x: 0, y: -60 }, async () => {
     expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]);
+    // Still held from the undo before, it is not a wish about this drag.
+    const held = { key: "z", code: "KeyZ", ctrlKey: true, repeat: true, bubbles: true };
+    await act(() => up.dispatchEvent(new KeyboardEvent("keydown", held)));
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]);
     // Nothing takes the focus from the arrow meanwhile.
     await userEvent.keyboard("{Tab}{Control>}z{/Control}");
     expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
@@ -1415,7 +1419,26 @@ it("keeps the undo key from the thread list in its fields and menus, where it mo
   await page.getByTestId("composer-editor").click();
   await userEvent.keyboard("{Control>}z{/Control}");
   expect(isOurs).toEqual([true, true, false]);
-  expect(app.cad.placingEdits()).toBe(1);
+  // Nor after the user has left the panel by keyboard, and then nothing has the focus.
+  await drag(slider("Up").element(), { x: 0, y: -60 });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]));
+  const chat = page.getByTestId("composer-editor").element() as HTMLElement;
+  await act(() => {
+    chat.focus();
+    chat.blur();
+  });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true, false, false]);
+  expect(app.cad.placingEdits()).toBe(2);
+  // It is, when what had the focus was in the panel.
+  const right = slider("Right").element() as HTMLElement;
+  await act(() => {
+    right.focus();
+    right.blur();
+  });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true, false, false, true]);
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
 });
 
 it("leaves the undo key to a number while it is typed, and to the chat", async () => {
