@@ -6,7 +6,7 @@ const WORDS = new Set(
    minute minutes hr hour hours unitless PI true false undefined`.split(/\s+/),
 );
 /** Meters in each length unit. */
-const METERS: ReadonlyMap<string, number> = new Map(
+export const METERS: ReadonlyMap<string, number> = new Map(
   (
     [
       [["mm", "millimeter", "millimeters"], 0.001],
