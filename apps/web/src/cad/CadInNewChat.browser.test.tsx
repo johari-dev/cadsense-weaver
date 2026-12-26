@@ -109,7 +109,8 @@ it("E3 E5 E6 E7 keeps a part that was opened before the first message, and lists
     cad: { name: "Gearbox plate" },
   });
 
-  await page.getByRole("button", { name: "New thread in render" }).first().click();
+  // The one in the chat's header.
+  await page.getByRole("button", { name: "New thread in render" }).last().click();
   await expect.poll(app.isOpen).toBe(false);
   await expect.element(panel).not.toBeInTheDocument();
   await row.click();
