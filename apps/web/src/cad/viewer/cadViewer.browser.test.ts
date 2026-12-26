@@ -2847,6 +2847,163 @@ it("V22 still knows what was there before a look when the next version never cam
   expect(isInPicture(viewer, pair(0.05))).toBe(true);
 });
 
+// A panel that is made narrower. The failures (W1 to W13) are in the lane's list.
+const narrow = async (opened: ReturnType<typeof open>, width: number) => {
+  const drawn = vi.fn<() => void>();
+  opened.viewer.onViewChange(drawn);
+  opened.host.style.width = `${width}px`;
+  await until(() => expect(drawn).toHaveBeenCalled());
+};
+/** Whether the middles of the cubes are in a picture this wide. */
+const isWithin = (viewer: CadViewer, width: number, parts: ReadonlyArray<TestPart>) =>
+  parts.every(({ at }) => {
+    const { x } = viewer.project(at)!;
+    return x > 0 && x < width;
+  });
+
+it("W1 W3 W4 fits what the narrower canvas cuts off, once it has kept its size", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  await narrow(opened, 200);
+  // Nothing on the way there.
+  expect(viewer.camera()).toEqual(FRONT_CAMERA);
+  expect(isWithin(viewer, 200, pair(0.025))).toBe(false);
+  viewer.followSize();
+  const fitted = await restingCamera(viewer);
+  expect(isWithin(viewer, 200, pair(0.025))).toBe(true);
+  expect(fitted.azimuth).toBe(FRONT_CAMERA.azimuth);
+  await narrow(opened, 400);
+  viewer.followSize();
+  expect(await restingCamera(viewer)).toEqual(fitted);
+  // Narrower and back before it has kept a size.
+  await narrow(opened, 90);
+  await narrow(opened, 400);
+  viewer.followSize();
+  expect(await restingCamera(viewer)).toEqual(fitted);
+});
+
+it("W2 W7 stays with somebody who has moved closer, or who is turning the part", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  const close = { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance / 3 };
+  await viewer.show("cubes", close);
+  await narrow(opened, 200);
+  viewer.followSize();
+  expect(await restingCamera(viewer)).toEqual(close);
+
+  await narrow(opened, 400);
+  await viewer.show("cubes", FRONT_CAMERA);
+  await rightButton("mousePressed", 50);
+  await rightButton("mouseMoved", 90);
+  await until(() => expect(viewer.camera()!.azimuth).not.toBe(FRONT_CAMERA.azimuth));
+  await narrow(opened, 200);
+  viewer.followSize();
+  await rightButton("mouseReleased", 90);
+  expect((await restingCamera(viewer)).distance).toBe(FRONT_CAMERA.distance);
+});
+
+it("W5 W6 judges no canvas without a size, and leaves a view alone that was brought here", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer, host } = opened;
+  await viewer.load("other", cubes(pair(0.024)));
+  host.style.width = "0";
+  await until(async () => expect(await viewer.capture()).toBeNull());
+  viewer.followSize();
+  host.style.width = "400px";
+  viewer.followSize();
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  // As another thread's part does that was left like this in a wider panel.
+  host.style.width = "200px";
+  await viewer.show("other", FRONT_CAMERA);
+  viewer.followSize();
+  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+});
+
+it("W9 goes by where the camera is headed", async () => {
+  using opened = await openCubes(pair(0.05));
+  const { viewer } = opened;
+  // From so far away that it is in the picture at both sizes on the way there.
+  await viewer.show("cubes", { ...FRONT_CAMERA, distance: FRONT_CAMERA.distance * 10 });
+  viewer.setView("top");
+  await narrow(opened, 200);
+  viewer.followSize();
+  expect((await restingCamera(viewer)).elevation).toBeCloseTo(Math.PI / 2, 6);
+  expect(isWithin(viewer, 200, pair(0.05))).toBe(true);
+});
+
+it("W10 W12 fits a part that has grown while the canvas was made narrower", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  await viewer.load("large", cubes(pair(0.05)));
+  await narrow(opened, 200);
+  await viewer.show("large", "in-view");
+  viewer.followSize();
+  await restingCamera(viewer);
+  expect(isWithin(viewer, 200, pair(0.05))).toBe(true);
+});
+
+it("W14 leaves the view alone when an equal version comes while the canvas is being resized", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  const before = await restingCamera(viewer);
+  await viewer.load("equal", cubes(pair(0.025)));
+  await narrow(opened, 200);
+  await viewer.show("equal", "in-view");
+  expect(await restingCamera(viewer)).toEqual(before);
+});
+
+it("W16 leaves a part alone that has grown and fits the wider canvas, until that is narrow again", async () => {
+  using opened = await openCubes(pair(0.025));
+  const { viewer } = opened;
+  const before = await restingCamera(viewer);
+  await viewer.load("larger", cubes(pair(0.033)));
+  await narrow(opened, 800);
+  await viewer.show("larger", "in-view");
+  expect(await restingCamera(viewer)).toEqual(before);
+  expect(isWithin(viewer, 800, pair(0.038))).toBe(true);
+  await narrow(opened, 400);
+  expect(isWithin(viewer, 400, pair(0.038))).toBe(false);
+  viewer.followSize();
+  expect((await restingCamera(viewer)).distance).toBeGreaterThan(before.distance);
+  expect(isWithin(viewer, 400, pair(0.038))).toBe(true);
+});
+
+it.each(["a part that has grown", "somebody"])(
+  "W17 fits again in a narrow canvas what %s had fitted into the wide one just before",
+  async (who) => {
+    using opened = await openCubes(pair(0.025));
+    const { viewer } = opened;
+    const grows = who !== "somebody";
+    await viewer.load("huge", cubes(pair(0.075)));
+    await narrow(opened, 800);
+    if (grows) await viewer.show("huge", "in-view");
+    else viewer.setView("fit");
+    const wide = await restingCamera(viewer);
+    const corners = pair(grows ? 0.08 : 0.03);
+    expect(isWithin(viewer, 800, corners)).toBe(true);
+    await narrow(opened, 400);
+    expect(isWithin(viewer, 400, corners)).toBe(false);
+    viewer.followSize();
+    expect((await restingCamera(viewer)).distance).toBeGreaterThan(wide.distance);
+    expect(isWithin(viewer, 400, corners)).toBe(true);
+  },
+);
+
+it("W13 leaves a zoom alone that came after the new size", async () => {
+  using opened = await openCubes(pair(0.01));
+  const { viewer } = opened;
+  await narrow(opened, 200);
+  // So close that it would still have fitted the width before, and does not fit this one.
+  expect(isWithin(viewer, 200, pair(0.015))).toBe(true);
+  viewer.canvas.dispatchEvent(
+    new WheelEvent("wheel", { deltaY: -240, clientX: 100, clientY: 150, cancelable: true }),
+  );
+  await until(() => expect(viewer.camera()!.distance).toBeLessThan(FRONT_CAMERA.distance * 0.9));
+  const closer = await restingCamera(viewer);
+  viewer.followSize();
+  expect(await restingCamera(viewer)).toEqual(closer);
+});
+
 // A part that grew while its thread was closed. The failures (G1 to G13) are in the lane's list.
 it("G1 G4 G6 opens a part that has grown since fitted, from its first picture on", async () => {
   using opened = await openPair();
