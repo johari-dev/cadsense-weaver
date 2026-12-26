@@ -59,8 +59,8 @@ export const problemsByFeature = (
 type HoleSpot = Pick<CadEditPick, "point"> & {
   readonly normal: CadEditPick["point"];
   /**
-   * For a face with a name, which other changes can move or cut away: a digest of the draft that it was
-   * picked on. Only while nothing but the hole was added to that, the face is where it was.
+   * For a face of this computer's own shape, which other changes can move or cut away: a digest of the draft
+   * that it was picked on. Only while nothing but the hole was added to that, the face is where it was.
    */
   readonly pickedOn?: string;
   /** Onshape's id of the face, where it was clicked on Onshape's shape. The hole can hold it by its name. */
@@ -68,7 +68,8 @@ type HoleSpot = Pick<CadEditPick, "point"> & {
 };
 
 const STORAGE_KEY = "t3code:cad-hole-spots";
-const KEPT_SPOTS = 200;
+/** Of all drafts in this browser. One takes about a hundred bytes. */
+const KEPT_SPOTS = 1_000;
 
 const readSpots = (): Readonly<Record<string, HoleSpot>> => {
   try {

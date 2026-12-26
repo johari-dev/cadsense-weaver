@@ -18,7 +18,7 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import type { useGT } from "gt-react";
 
-import { applyOperations, type DraftStep, draftStep } from "./cadFeatures";
+import { applyOperations, draftOperations, type DraftStep, draftStep } from "./cadFeatures";
 import { valueChanges } from "./sharedSizes";
 
 export type Vec3 = readonly [number, number, number];
@@ -243,10 +243,12 @@ export class DraftWriter {
       if (saved._tag === "Failure") return input.explain(saved);
       this.#own.add(saved.value.revision);
       if (saved.value.revision > this.#latest.revision) {
+        const workingFeatures = applyOperations(draft.workingFeatures, operations);
         this.#latest = {
           ...draft,
           revision: saved.value.revision,
-          workingFeatures: applyOperations(draft.workingFeatures, operations),
+          workingFeatures,
+          operations: draftOperations(draft.baseFeatures, workingFeatures),
           variableChanges,
           partLooks,
         };

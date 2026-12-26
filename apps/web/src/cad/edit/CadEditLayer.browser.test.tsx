@@ -982,6 +982,31 @@ it("builds on its own last save while the screen is still behind", async () => {
   expect(expressionIn(panel.server.features, BORE, "holeDiameterV3")).toBe("9 mm");
 });
 
+it("does not name a face on its own last change while the screen is still behind", async () => {
+  await using panel = await openWithChat();
+  const { screen, server, viewer } = panel;
+  server.late = true;
+  await viewer.clickFace([BORE]);
+  await screen.getByRole("button", { name: "Suppress Bore" }).click();
+  await expect.poll(() => server.revision).toBe(2);
+  // The rebuild of it is here before the draft is.
+  const name = { face: "the top", part: "the plate" };
+  const built: CadLocalResult = {
+    ...rebuiltHere(server),
+    draftRevision: 2,
+    syncedFaces: [{ faceId: "JXK", ...name }],
+  };
+  await screen.rerender(panel.panel({ built }));
+  await screen.getByRole("button", { name: "Add hole" }).click();
+  await viewer.click({ id: "JXK", normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
+  await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.revision).toBe(3);
+  const saved = JSON.stringify(server.features.slice(-2));
+  expect(saved).toContain('"deterministicIds":["JXK"]');
+  expect(saved).not.toContain(name.face);
+});
+
 it("undoes only once the version list has caught up, then keeps focus for the next undo", async () => {
   await using panel = await open();
   await act(() => {
@@ -2376,11 +2401,7 @@ it("adds a hole on Onshape's shape by the face's name once this computer knows i
   const named = await addHole();
   expect(named).toContain(JSON.stringify(`query=${face};`));
   expect(named).not.toMatch(/JXK|JHD/);
-  // The draft has a change now, so what is clicked on Onshape's shape can be otherwise in it.
-  await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
-  expect(await addHole()).toContain('"deterministicIds":["JXK"]');
-
-  // A push would close the first hole, also where the names of the faces are not known.
+  // A push would close that hole, also where the names of the faces are not known.
   await screen.rerender(panel.panel({ built: null }));
   const count = server.features.length;
   await screen.getByRole("button", { name: "Extrude a face" }).click();
@@ -2391,6 +2412,11 @@ it("adds a hole on Onshape's shape by the face's name once this computer knows i
     .element(screen.getByText(/^Another new feature already uses this face/))
     .toBeVisible();
   expect(server.features).toHaveLength(count);
+  await userEvent.keyboard("{Escape}");
+
+  // The draft has a change now, so what is clicked on Onshape's shape can be otherwise in it.
+  await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
+  expect(await addHole()).toContain('"deterministicIds":["JXK"]');
 
   // Onshape has sealed the first hole. The second one does not take the check of its depth away.
   const holes = server.features.filter(
