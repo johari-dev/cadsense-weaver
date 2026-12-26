@@ -20,6 +20,7 @@ import {
 /** One model that a panel asked for. */
 export interface CadModelRequest {
   readonly source: CadShownSource;
+  /** Of an assembly the id of its file, because only the status with that id says what the file is worth. */
   readonly revision: string;
   /** Only for as long as a button is held, to compare. */
   readonly isHeld?: boolean;
@@ -85,6 +86,13 @@ const stillKey = (thread: ScopedThreadRef, source: CadPictureSource | CadShownSo
 /** The server's answer about one model holds until the panel hears of another revision or batch. */
 const versionOf = (source: CadPictureSource | CadShownSource, revision: string) =>
   JSON.stringify([source._tag === "batch" ? source.batchId : null, revision]);
+
+/**
+ * Whether the server has answered with a newer assembly than was asked for. It gives the one it has now, and the
+ * status that says whether Onshape has confirmed that one is still on its way. It brings another request.
+ */
+const isAheadOf = ({ source, revision }: CadModelRequest, file: { readonly modelId: string }) =>
+  source._tag === "assembly" && file.modelId !== revision;
 
 /** Resolves once `view` has painted the page as it is now. A hidden window does not paint. */
 const painted = (view: Window) =>
@@ -190,7 +198,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
   ) => {
     const file = await input.readModel(thread, source, signal);
     const version = versionOf(source, revision);
-    known.set(stillKey(thread, source), { version, modelId: file?.modelId ?? null });
+    if (file === null || !isAheadOf({ source, revision }, file))
+      known.set(stillKey(thread, source), { version, modelId: file?.modelId ?? null });
     return file;
   };
 
@@ -325,6 +334,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         setStill(null);
         return onState({ phase: "empty" });
       }
+      // What was on screen stays there until then.
+      if (isAheadOf(request, file)) return waitForNext();
       const hasStill = last?.modelId === file.modelId;
       if (live === null) {
         const current = hasStill ? last : null;
