@@ -2957,6 +2957,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__cad_check",
   "mcp__t3-code__cad_view",
   "mcp__t3-code__cad_read_robot",
+  "mcp__t3-code__cad_read_drive",
   "mcp__t3-code__cad_view_robot",
   "mcp__t3-code__html_preview",
   "mcp__t3-code__html_render",

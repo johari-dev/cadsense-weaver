@@ -8180,6 +8180,7 @@
   "392e065b22df15f5": "Your part's last changes are still open. Finish them beside the part first.",
   "6f8245f58e16d864": "To send them, open one of your parts of this robot.",
   "e255c55b01306c8d": "Your open part is not in the robot's document, so they cannot be sent with it.",
+  "77f25281e8e28c98": "The robot is older than the open part. Sync to bring it up to date.",
   "a4245f5eb5270bca": "A cut through the part",
   "13637234b136936e": "The draft has changed since. Close this and pick the face again on the new shape.",
   "4ffcc4ad9cf08371": "This variable is defined further down. Send it first.",

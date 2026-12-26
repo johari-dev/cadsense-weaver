@@ -1980,6 +1980,33 @@ chapter("The whole robot", async () => {
       return [check("Changes in the draft", await button("1 change").count(), 0)];
     },
   );
+  await step("A merge of the bracket updates the robot too", async () => {
+    const width = robot.width();
+    const areTheSame = async () => {
+      const input = { threadId: await currentThread(running.page) };
+      const { manifest } = await ask(running.page, (client) => client["cad.readDraft"](input));
+      const { assembly } = await ask(running.page, (client) => client["cad.readAssembly"](input));
+      return assembly.ref.microversionId === manifest?.source.microversionId;
+    };
+    await draftSize("width", `${width + 7} mm`);
+    await sendDraft();
+    await mergeOpened();
+    await confirm("Merge 1 change");
+    await card("Merged").waitFor();
+    await untilDraft("width", width + 7);
+    // Without a sync of its own.
+    await until("the robot to have the merge", areTheSame);
+    const merged = robot.width();
+    await button("Done").click();
+    robot.setWidth(`${width} mm`);
+    await button(/Sync/).click();
+    await untilDraft("width", width);
+    await until("the robot to follow a sync of the part", areTheSame);
+    return [
+      check("Main's width after the merge", merged, width + 7),
+      check("Changes in the draft", await button("1 change").count(), 0),
+    ];
+  });
   await step("The agent hears where an area was circled, also on the robot", async (page) => {
     await seesLiveModel(page);
     const before = onshape.asked();

@@ -247,8 +247,8 @@ export const readTabs = Effect.fn("readTabs")(function* (
 });
 
 /**
- * An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. What is
- * asked for after `readAt` can only be newer.
+ * An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. It is
+ * at least as new as `askedAt`.
  */
 export const readAssembly = Effect.fn("readAssembly")(function* (
   input: AssemblyRead,
@@ -256,13 +256,13 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
   {
     readonly assembly: CadAssembly;
     readonly tabVersions: TabVersions;
-    readonly readAt: DateTime.Utc;
+    readonly askedAt: DateTime.Utc;
   },
   OnshapeError | CadRequestError
 > {
   const { tab } = input;
+  const askedAt = yield* DateTime.now;
   const { microversionId, ...found } = yield* readPieces(input);
-  const readAt = yield* DateTime.now;
   const { tabs, versions } = yield* readTabs(input, microversionId).pipe(
     // Only for its name and to read less, which is not worth losing the robot for.
     Effect.catch((error) =>
@@ -279,6 +279,6 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       ...found,
     },
     tabVersions: versions,
-    readAt,
+    askedAt,
   };
 });

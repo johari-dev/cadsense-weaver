@@ -66,6 +66,7 @@ import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../../config.ts";
+import * as CadPartAndRobot from "../assembly/CadPartAndRobot.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { type DraftBody, NewId } from "../assembly/draftBodies.ts";
 import { readPieces } from "../assembly/readAssembly.ts";
@@ -979,6 +980,7 @@ const withPlace = (problem: CadFeatureProblem, shape: CadShapeCheck): CadFeature
 const make = Effect.gen(function* () {
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const mirror = yield* CadMirror.CadMirror;
+  const together = yield* CadPartAndRobot.CadPartAndRobot;
   const models = yield* CadModels.CadModels;
   const rebuilds = yield* CadLocalRebuilds.CadLocalRebuilds;
   const placedSends = yield* CadPlacedSends.CadPlacedSends;
@@ -2543,8 +2545,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Brings the merged result into the local copy, unless the draft has newer edits or is another part by
-   * now, then removes the branches. Runs only when main holds the whole draft; otherwise both stay for the user to decide.
+   * Brings the merged result into the local copy, unless the draft has newer edits or is another part by now,
+   * and into the robot it is on in any case. Then removes the branches. Runs only when main holds the whole
+   * draft; otherwise both stay for the user to decide.
    */
   const afterMerge = Effect.fn("CadBatches.afterMerge")(
     function* (input: CadBatchInput) {
@@ -2553,14 +2556,17 @@ const make = Effect.gen(function* () {
       if (!isMerged(state)) return;
       const { threadId } = input;
       const { microversionId } = state;
-      yield* mirror
-        .sync({
+      yield* together
+        .syncPart({
           threadId,
           discardRevision: plan.draftRevision,
           // Only this main was seen to hold the draft. Someone may have restored an older one since.
           expectedMicroversionId: microversionId,
         })
         .pipe(
+          Effect.tapError(() =>
+            together.followMerge({ threadId, source: { ...plan.source, microversionId } }),
+          ),
           // Then the draft stays. Anything else also keeps the branches.
           Effect.catchIf(
             (error) =>
@@ -2905,7 +2911,7 @@ const make = Effect.gen(function* () {
     // Nothing was read into it yet, and only the check of its place says that something is there by now.
     if (draft.baseFeatures.length === 0)
       return { ...draft, manifest: { ...draft.manifest, apiVersion: OnshapeApiVersion.literal } };
-    yield* mirror.sync({ threadId }).pipe(
+    yield* together.syncPart({ threadId }).pipe(
       Effect.catchIf(
         (error) => error._tag === "CadRequestError" && error.reason === "draft-has-edits",
         () => Effect.fail(requestError("draft-of-other-app")),

@@ -464,7 +464,19 @@ function OpenedRobot(props: {
           onShowRobot={show}
         />
       ) : null}
-      {status.isLoading || ((hasNew || isGoneDrawn) && phase === "live") ? null : (
+      {status.isOlderThanPart && !status.isLoading ? (
+        <p role="alert" className={CAD_NOTE_CLASS}>
+          <T>The robot is older than the open part. Sync to bring it up to date.</T>
+        </p>
+      ) : null}
+      {status.isLoading ? null : (hasNew || isGoneDrawn) && phase === "live" ? (
+        // Not all on screen is from Onshape, and the new parts have a note of their own.
+        isOlder ? (
+          <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
+            <T>As before the last sync</T>
+          </p>
+        ) : null
+      ) : (
         <RobotLabel status={status} phase={phase} />
       )}
       {cutting ? (
