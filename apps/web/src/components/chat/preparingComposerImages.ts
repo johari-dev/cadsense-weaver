@@ -1,4 +1,8 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopedThreadKey,
+  scopeProjectRef,
+} from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import { useEffect, useRef } from "react";
@@ -10,6 +14,7 @@ import {
   type ComposerThreadTarget,
   useComposerDraftStore,
 } from "../../composerDraftStore";
+import { cadOnItsWay, watchChatLinks } from "../../cad/chatLinks";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { composerDraftContentChanged } from "./composerSend.logic";
 
@@ -170,7 +175,7 @@ export function invalidatePendingSubmit(targetKey: string) {
   heldSends.get(targetKey)?.({ status: "cancelled" });
 }
 
-/** Whether a send from the target's draft is waiting on its images to finish preparing. */
+/** Whether a send from the target's draft is waiting on its images or its CAD. */
 export function useComposerSendHeld(targetKey: string): boolean {
   return useHeldSendStore((state) => state.targetKeys[targetKey] === true);
 }
@@ -206,22 +211,32 @@ function composerSendSettingsChanged(
 }
 
 /**
- * Holds a send made while the draft still has images compressing. Resolves ready once they join
- * the draft, or cancelled if the draft is edited or the send cancelled. Null means nothing needs
+ * Holds a send made while the draft still has images compressing, or the CAD of a link from it is on its
+ * way into the thread. Resolves ready once they join the draft and the CAD is there, or cancelled if the draft
+ * is edited or moved to another project, the CAD does not come or the send is cancelled. Null means nothing needs
  * to wait. Lives outside the composer so leaving the thread still completes the send.
  */
 export function holdComposerSend(
   draftTarget: ComposerThreadTarget,
+  threadKey: string,
 ): Promise<HeldComposerSendResult> | null {
   const targetKey = composerTargetKey(draftTarget);
-  if (countPreparingComposerImages(targetKey) === 0) return null;
+  if (countPreparingComposerImages(targetKey) === 0 && cadOnItsWay(threadKey) === null) return null;
   if (heldSends.has(targetKey)) return Promise.resolve({ status: "cancelled" });
   return new Promise((resolve) => {
     let draft = useComposerDraftStore.getState().getComposerDraft(draftTarget);
+    /** What the send was meant for. */
+    const projectNow = () => {
+      if (typeof draftTarget !== "string") return null;
+      const session = useComposerDraftStore.getState().getDraftSession(draftTarget);
+      return session && scopedProjectKey(scopeProjectRef(session.environmentId, session.projectId));
+    };
+    const project = projectNow();
     const settle = (result: HeldComposerSendResult) => {
       if (heldSends.get(targetKey) !== settle) return;
       heldSends.delete(targetKey);
       stopWatchingImages();
+      stopWatchingLinks();
       stopWatchingDraft();
       useHeldSendStore.setState((state) => {
         const targetKeys = { ...state.targetKeys };
@@ -231,16 +246,33 @@ export function holdComposerSend(
       resolve(result);
     };
     heldSends.set(targetKey, settle);
-    const stopWatchingImages = usePreparingComposerImageStore.subscribe((state) => {
-      if (state.byTargetKey[targetKey]) return;
+    /** What the send waits for besides its images. The user can ask for a CAD while it waits. */
+    let awaited: Promise<boolean> | null = null;
+    const look = () => {
+      const cad = cadOnItsWay(threadKey);
+      if (cad !== null && cad !== awaited) {
+        awaited = cad;
+        void cad.then((isOpen) => {
+          awaited = null;
+          // Without its CAD, the user may want to say something else.
+          if (isOpen) look();
+          else settle({ status: "cancelled" });
+        });
+      }
+      if (awaited !== null || countPreparingComposerImages(targetKey) > 0) return;
       // Let joinPreparedImagesToDraft finish inserting compressed images in this tick first.
       queueMicrotask(() => settle({ status: "ready" }));
-    });
+    };
+    const stopWatchingImages = usePreparingComposerImageStore.subscribe(look);
+    const stopWatchingLinks = watchChatLinks(look);
+    look();
     const stopWatchingDraft = useComposerDraftStore.subscribe((state) => {
       const next = state.getComposerDraft(draftTarget);
       if (
         !preparedImagesJoiningDraft &&
-        (composerDraftContentChanged(draft, next) || composerSendSettingsChanged(draft, next))
+        (composerDraftContentChanged(draft, next) ||
+          composerSendSettingsChanged(draft, next) ||
+          projectNow() !== project)
       ) {
         settle({ status: "cancelled" });
       }

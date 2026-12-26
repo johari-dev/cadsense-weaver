@@ -19,6 +19,7 @@ import { robotContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import { cadEnvironment } from "./cadEnvironment";
 import { CadConfirm } from "./CadConfirm";
+import { PartMates } from "./CadMates";
 import { PIECE_NOTES } from "./CadPartsList";
 import { OpenTabInOnshape } from "./OpenOnshapeButton";
 import { groupOf, nameAmong, noteOf, type PickedPart, studioOf, withoutNumber } from "./robotRows";
@@ -91,7 +92,13 @@ export function ShowPartButton(props: {
 }
 
 /** A tap on the part name or link gives the same detail as hover and keyboard focus. */
-export function PartDetail(props: { readonly label: string; readonly children: ReactNode }) {
+export function PartDetail(props: {
+  readonly label: string;
+  /** Only what `children` do not say yet. The whole label when left out. */
+  readonly detail?: string;
+  readonly side?: "top" | "right";
+  readonly children: ReactNode;
+}) {
   const [open, setOpen] = useState<"pressed" | boolean>(false);
   return (
     <Tooltip
@@ -115,7 +122,9 @@ export function PartDetail(props: { readonly label: string; readonly children: R
       >
         {props.children}
       </TooltipTrigger>
-      <TooltipPopup role="tooltip">{props.label}</TooltipPopup>
+      <TooltipPopup role="tooltip" side={props.side ?? "top"}>
+        {props.detail ?? props.label}
+      </TooltipPopup>
     </Tooltip>
   );
 }
@@ -134,6 +143,8 @@ export function PickedPartCard(props: {
   readonly isSignedIn: boolean;
   readonly onOpen: (url: string, name: string) => void;
   readonly onShowPart: () => void;
+  /** Lights up others beside the picked part, none for an empty list. */
+  readonly onPoint: (ids: ReadonlyArray<string>) => void;
 }) {
   const { picked, assembly, status, copy, actions, onShowPart } = props;
   const { piece } = picked;
@@ -155,62 +166,69 @@ export function PickedPartCard(props: {
 
   const linked = gt`From another document, at a fixed version. It can only be changed there.`;
   const isOpening = actions.pending === "open-part";
+  /** What holds it is said below. */
+  const hasMates = count === 1 && assembly.mates !== undefined;
   return (
     <div
       className={cn(
         CAD_SURFACE_CLASS,
-        "flex max-w-full items-center gap-2 px-2.5 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11",
+        "flex max-w-full flex-col px-2.5 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11",
       )}
     >
-      <div role="status" className="min-w-0">
-        {group === undefined ? (
-          <p className="font-medium wrap-anywhere">{title}</p>
-        ) : (
-          <PartDetail
-            label={`${title}. ${gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`}`}
-          >
-            {title}
-          </PartDetail>
+      <div className="flex items-center gap-2">
+        <div role="status" className="me-auto min-w-0">
+          {group === undefined ? (
+            <p className="font-medium wrap-anywhere">{title}</p>
+          ) : (
+            <PartDetail
+              label={`${title}. ${gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`}`}
+            >
+              {title}
+            </PartDetail>
+          )}
+          {note !== null ? (
+            <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
+          ) : status === null || hasMates ? null : (
+            <p className="text-muted-foreground">
+              <T>Its place is set in Onshape.</T>
+            </p>
+          )}
+        </div>
+        {note === "lost" ? <OpenTabInOnshape tab={assembly.ref} /> : null}
+        {ask === null ? null : (
+          <IconButton
+            icon={MessageSquareIcon}
+            label={gt`Ask about this`}
+            onClick={() => ask(robotContextRecord(picked, assembly, title))}
+          />
         )}
-        {note !== null ? (
-          <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
-        ) : status === null ? null : (
-          <p className="text-muted-foreground">
-            <T>Its place is set in Onshape.</T>
-          </p>
+        {piece.shape !== null && studio === null ? (
+          <PartDetail label={linked}>
+            <Link2Icon aria-hidden className="size-4 text-muted-foreground" />
+          </PartDetail>
+        ) : null}
+        {studio === null || (!props.isSignedIn && !isOpenAlready) ? null : (
+          <Button
+            size="xs"
+            className="shrink-0"
+            disabled={actions.pending !== null}
+            onClick={() => {
+              const { documentId, workspaceId, elementId } = studio;
+              if (isOpenAlready) onShowPart();
+              else
+                props.onOpen(
+                  `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+                  name,
+                );
+            }}
+          >
+            {isOpening ? <T>Opening</T> : <T>Open part</T>}
+          </Button>
         )}
       </div>
-      {note === "lost" ? <OpenTabInOnshape tab={assembly.ref} /> : null}
-      {ask === null ? null : (
-        <IconButton
-          icon={MessageSquareIcon}
-          label={gt`Ask about this`}
-          onClick={() => ask(robotContextRecord(picked, assembly, title))}
-        />
-      )}
-      {piece.shape !== null && studio === null ? (
-        <PartDetail label={linked}>
-          <Link2Icon aria-hidden className="size-4 text-muted-foreground" />
-        </PartDetail>
+      {count === 1 ? (
+        <PartMates key={picked.ids[0]} assembly={assembly} piece={piece} onPoint={props.onPoint} />
       ) : null}
-      {studio === null || (!props.isSignedIn && !isOpenAlready) ? null : (
-        <Button
-          size="xs"
-          className="shrink-0"
-          disabled={actions.pending !== null}
-          onClick={() => {
-            const { documentId, workspaceId, elementId } = studio;
-            if (isOpenAlready) onShowPart();
-            else
-              props.onOpen(
-                `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
-                name,
-              );
-          }}
-        >
-          {isOpening ? <T>Opening</T> : <T>Open part</T>}
-        </Button>
-      )}
     </div>
   );
 }

@@ -19,7 +19,7 @@ export const firstFew = (items: ReadonlyArray<string>, max: number) =>
     : items.join(", ");
 
 /** The sizes a person would name the feature by: its number fields in use, or a sketch's dimensions. */
-const sizesOf = (feature: OnshapeFeature): ReadonlyArray<string> => {
+export const sizesOf = (feature: OnshapeFeature): ReadonlyArray<string> => {
   const inUse = quantitiesInUse(feature);
   const topLevel = inputsOf(feature.parameters);
   const choices = CHOICES.flatMap((id) => {

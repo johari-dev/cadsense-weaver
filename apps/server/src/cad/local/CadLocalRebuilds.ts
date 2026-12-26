@@ -115,6 +115,8 @@ interface Base {
   readonly request: BaseRequest;
   /** Null while nothing is known. */
   comparison: Comparison | null;
+  /** Where the unedited part itself cannot be built any further here. Null while no such place is known. */
+  stop: CadLocalStop | null;
   /**
    * The feature at which the worker ended instead, the last time. Null when it was loading or drawing,
    * undefined when it did not end yet.
@@ -202,20 +204,36 @@ const isBuiltAsInBase = (
   );
 };
 
+/** Why there is no shape. Not what is shown instead, because only its reader knows that. */
+const whyNoShape = ({ comparison }: Base) =>
+  comparison?.result === "differs"
+    ? `This computer does not rebuild the original part as Onshape does: ${comparison.how}.`
+    : comparison?.result === "same"
+      ? // Then its shape was there, and was dropped again.
+        "The part changed while this computer was building it."
+      : "This computer could not rebuild the original part completely and compare it with Onshape's.";
+
 /**
- * Why there is no shape, for a draft of a part that was not found to be the same as in Onshape. Not what
- * is shown instead, because only its reader knows that.
+ * What keeps every draft of this part without a shape. Null when the next rebuild may have one, or when
+ * `draftStop` is a failure that the unedited part does not have.
  */
-const withoutShape = ({ comparison }: Base, draftStop: CadLocalStop | null): CadLocalStop => {
-  const why =
-    comparison?.result === "differs"
-      ? `This computer does not rebuild the original part as Onshape does: ${comparison.how}.`
-      : comparison?.result === "same"
-        ? // Then its shape was there, and was dropped again.
-          "The part changed while this computer was building it."
-        : "This computer could not rebuild the original part completely and compare it with Onshape's.";
+const originalStopOf = (base: Base, draftStop: CadLocalStop | null): CadLocalStop | null => {
+  const isOwnFailure =
+    draftStop?.reason === "failed" &&
+    (draftStop.featureId !== base.stop?.featureId || draftStop.message !== base.stop?.message);
+  if (isOwnFailure) return null;
+  const why = whyNoShape(base);
+  if (base.comparison?.result === "differs") {
+    return { featureId: null, reason: "differs-from-onshape", message: why };
+  }
+  return base.stop && withoutShape(base, base.stop);
+};
+
+/** The stop of a draft of a part that was not found to be the same as in Onshape. */
+const withoutShape = (base: Base, draftStop: CadLocalStop | null): CadLocalStop => {
+  const why = whyNoShape(base);
   if (draftStop === null) {
-    const reason = comparison?.result === "differs" ? "differs-from-onshape" : "not-compared";
+    const reason = base.comparison?.result === "differs" ? "differs-from-onshape" : "not-compared";
     return { featureId: null, reason, message: why };
   }
   const own = /[.!?]$/.test(draftStop.message) ? draftStop.message : `${draftStop.message}.`;
@@ -298,9 +316,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       first.type === "ended" && first.reason === "crashed" ? yield* builder.build(request) : first;
     if (last.type === "built") {
       base.comparison = last.comparison;
+      base.stop = last.stop;
       return;
     }
     base.isInVain = last.featureId === base.endedAt;
+    const { featureId, reason } = last;
+    base.stop = base.isInVain ? { featureId, reason, message: ENDED[reason] } : null;
     base.endedAt = last.featureId;
   });
 
@@ -422,6 +443,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     if (isBuiltAsInBase(draft, built, base.endedAt)) {
       base.endedAt = undefined;
       base.isInVain = false;
+      base.stop = null;
     }
 
     // Only a part that is known to be built here as in Onshape has a shape to show.
@@ -441,6 +463,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             ),
           );
     const syncedFaces = base.comparison?.result === "same" ? base.comparison.names : undefined;
+    const originalStop = originalStopOf(base, built.stop);
     const resultOf = (isTrusted: boolean) => {
       const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
       const inShape = new Set(
@@ -452,6 +475,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         draftRevision: draft.revision,
         features: built.features,
         stop,
+        ...(originalStop !== null && { originalStop }),
         // Without a feature to blame, nothing that was built can be relied on.
         leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
         modelId: isTrusted ? modelId : null,
@@ -520,7 +544,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const request = yield* baseRequest(threadId, draft, shape);
     return known !== null && sameJson(known.request, request)
       ? known
-      : ({ request, comparison: null, endedAt: undefined, isInVain: false } satisfies Base);
+      : ({
+          request,
+          comparison: null,
+          stop: null,
+          endedAt: undefined,
+          isInVain: false,
+        } satisfies Base);
   });
 
   /** Takes `draft` in hand instead of an older one. Does nothing if that is done or under way. */

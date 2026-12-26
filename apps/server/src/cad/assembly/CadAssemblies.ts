@@ -73,9 +73,13 @@ const MOMENT = { times: 20, schedule: Schedule.spaced("50 millis") };
 export class CadAssemblies extends Context.Service<
   CadAssemblies,
   {
-    /** Replaces the thread's assembly. Ends once the pieces are known. Their shapes follow. */
+    /**
+     * Replaces the thread's assembly. Ends once the pieces are known. Their shapes follow. `onSaved` hears its
+     * revision as soon as it is there, also when the caller is interrupted in that moment.
+     */
     readonly open: (
       input: CadThreadInput & { readonly url: string },
+      onSaved?: (revision: number) => void,
     ) => Effect.Effect<void, CadError>;
     /**
      * Reads it again as it is in the workspace now, and every shape that is not here yet. That of a tab which
@@ -752,13 +756,21 @@ const make = Effect.gen(function* () {
     yield* draw(threadId, opened);
   });
 
-  const start = Effect.fn("CadAssemblies.start")(function* (threadId: ThreadId, url: string) {
+  const start = Effect.fn("CadAssemblies.start")(function* (
+    threadId: ThreadId,
+    url: string,
+    onSaved?: (revision: number) => void,
+  ) {
     const tab = Option.getOrNull(PartStudioReads.parseTabUrl(url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const read = yield* readAssembly({ bridge, tab, accountId });
     // Whoever cancels now gets the whole of it, or it would be open after a restart only.
-    yield* Effect.uninterruptible(replaceWith(threadId, url, accountId, read));
+    yield* Effect.uninterruptible(
+      replaceWith(threadId, url, accountId, read).pipe(
+        Effect.map((revision) => onSaved?.(revision)),
+      ),
+    );
   });
   const replaceWith = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -814,10 +826,11 @@ const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
     yield* announce(threadId);
+    return saved.revision;
   });
 
-  const open: CadAssemblies["Service"]["open"] = ({ threadId, url }) =>
-    threadLock.withLock(threadId, start(threadId, url));
+  const open: CadAssemblies["Service"]["open"] = ({ threadId, url }, onSaved) =>
+    threadLock.withLock(threadId, start(threadId, url, onSaved));
 
   const sync: CadAssemblies["Service"]["sync"] = ({ threadId, seen }) =>
     find(threadId).pipe(

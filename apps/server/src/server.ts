@@ -4,6 +4,8 @@ import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgr
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as CadRpc from "./cad/CadRpc.ts";
+import { CAD_ENABLED } from "./cad/enabled.ts";
+import * as CadTurnNote from "./mcp/toolkits/cad/turnNote.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -113,6 +115,7 @@ import * as ResourceMonitorBinary from "./resourceTelemetry/ResourceMonitorBinar
 import * as ProcessGroupMetrics from "./resourceTelemetry/ProcessGroupMetrics.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
+import * as TurnNotes from "./orchestration-v2/TurnNotes.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
@@ -573,6 +576,7 @@ const layerMakeServer = Layer.unwrap(
     );
 
     return layerServerApplication.pipe(
+      Layer.provideMerge(CAD_ENABLED ? CadTurnNote.layer : Layer.empty),
       Layer.provideMerge(CadRpc.layerServices),
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(McpSavedServers.layer.pipe(Layer.provide(layerServerSettings))),
@@ -583,6 +587,7 @@ const layerMakeServer = Layer.unwrap(
         ),
       ),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
+      Layer.provideMerge(TurnNotes.layer),
       Layer.provide(layerActivation),
       Layer.provideMerge(layerHttpServer),
       Layer.provide(DatabaseMigrationProgress.layer),
