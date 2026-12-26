@@ -7918,5 +7918,6 @@
   "21ce29ba6958c96a": "This shape has no face that this tool can use yet. Only the start or end of the extrude that a part began with works here.",
   "0f50ca50581eb3ce": "On Main, this will not be in the preview. Choose Now to add it there, or press Enter to add it here anyway.",
   "c97f58c893793b82": "This computer has not built the newest draft yet, so this will not be in the preview. Wait a moment, or press Enter to add it anyway.",
-  "750a20bc517cb9e4": "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with. If the face is on Main too, choose Main, click it there, and pick the tool again."
+  "750a20bc517cb9e4": "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with. If the face is on Main too, choose Main, click it there, and pick the tool again.",
+  "0638c3d9493eae9b": "The configuration sets part of this feature. Change that in Onshape."
 }

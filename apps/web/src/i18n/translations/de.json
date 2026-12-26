@@ -8036,5 +8036,6 @@
   "21ce29ba6958c96a": "Diese Form hat noch keine Fläche, die dieses Werkzeug verwenden kann. Hier geht nur der Anfang oder das Ende der Extrusion, mit der ein Teil begann.",
   "0f50ca50581eb3ce": "Auf „Haupt“ fehlt dies in der Vorschau. Wähle „Jetzt“, um es dort hinzuzufügen, oder drücke die Eingabetaste, um es trotzdem hier hinzuzufügen.",
   "c97f58c893793b82": "Dieser Computer hat den neuesten Entwurf noch nicht gebaut, deshalb fehlt dies in der Vorschau. Warte einen Moment oder drücke die Eingabetaste, um es trotzdem hinzuzufügen.",
-  "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal."
+  "750a20bc517cb9e4": "Diese Fläche geht auf einer Form von diesem Computer noch nicht. Wähle die flache Anfangs- oder Endfläche der Extrusion, mit der das Teil begann. Gibt es die Fläche auch auf „Haupt“, wähle „Haupt“, klicke sie dort an und wähle das Werkzeug noch einmal.",
+  "0638c3d9493eae9b": "Die Konfiguration bestimmt einen Teil dieses Features. Ändere das in Onshape."
 }
