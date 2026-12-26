@@ -28,24 +28,21 @@ const decodePartColor = Schema.decodeUnknownOption(PartColor);
 const decodePartBody = Schema.decodeUnknownOption(PartBody);
 const isColor = Schema.is(CadColor);
 
-const decodeIdentities = Schema.decodeUnknownOption(
-  Schema.NonEmptyArray(
-    Schema.Struct({
-      elementId: Schema.String,
-      microversionId: Schema.String,
-      configurationId: Schema.NullOr(Schema.Literal("")),
-      partId: NonBlankString,
-      partIdentity: NonBlankString,
-      bodyType: Schema.Literals(["solid", "sheet", "wire"]),
-    }),
-  ),
-);
+const ListedPart = Schema.Struct({
+  elementId: Schema.String,
+  microversionId: Schema.String,
+  configurationId: Schema.NullOr(Schema.Literal("")),
+  partId: NonBlankString,
+  partIdentity: Schema.NullOr(NonBlankString),
+  bodyType: Schema.Literals(["solid", "sheet", "wire"]),
+});
+const decodeIdentities = Schema.decodeUnknownOption(Schema.Array(ListedPart));
 
 /** Unlike the drawable bodies, this must account for every row, including hidden parts and curves. */
 export const partIdentities = (body: unknown, elementId: string, microversionId: string) => {
   const parts = decodeIdentities(body);
   if (Option.isNone(parts)) return null;
-  const byId = new Map<string, (typeof parts.value)[number]>();
+  const byId = new Map<string, typeof ListedPart.Type>();
   for (const part of parts.value) {
     if (
       part.elementId !== elementId ||
