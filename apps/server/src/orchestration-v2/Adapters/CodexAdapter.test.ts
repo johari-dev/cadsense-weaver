@@ -1938,57 +1938,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("signs a Codex MCP server in only while it isn't connected in the thread", () =>
-    Effect.gen(function* () {
-      let statusCalls = 0;
-      const authorizationUrl =
-        "https://linear.example/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A50123%2Fcallback%2Fabc&state=s1";
-      const { harness, thread } = yield* openCodexHarness({
-        scenario: "codex-mcp-sign-in",
-        client: {
-          onRequest: (method, params, ctrl, fallback) => {
-            if (method === "mcpServerStatus/list") {
-              statusCalls += 1;
-              return Effect.succeed({
-                data: [
-                  {
-                    name: "linear",
-                    runtimeStatus: statusCalls === 1 ? "connected" : "authenticationRequired",
-                    authStatus: "oAuth",
-                    tools: {},
-                    resources: [],
-                    resourceTemplates: [],
-                  },
-                ],
-              });
-            }
-            if (method === "mcpServer/oauth/login") {
-              const threadId = (params as { readonly threadId: string }).threadId;
-              return ctrl
-                .schedule(
-                  ctrl.emitNotification("mcpServer/oauthLogin/completed", {
-                    name: "linear",
-                    threadId,
-                    success: true,
-                  }),
-                )
-                .pipe(Effect.as({ authorizationUrl }));
-            }
-            return fallback();
-          },
-        },
-      });
-      const mcpSignIn = harness.session.mcpSignIn!;
-      const input = { providerThread: thread.currentProviderThread(), server: "linear" };
-      assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl: null });
-      assert.deepEqual(yield* mcpSignIn.start(input), { authorizationUrl });
-      yield* mcpSignIn.complete({
-        ...input,
-        callbackUrl: "127.0.0.1:50123/callback/abc?code=c1&state=s1",
-      });
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
-
   it.effect.each(["before", "during"] as const)(
     "keeps MCP startup failures %s the turn out of chat and routes sign-in to the session",
     (timing) =>

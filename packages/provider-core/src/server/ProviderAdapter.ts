@@ -23,7 +23,6 @@ import {
   ProviderInteractionMode,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderMcpSignInError,
   PositiveInt,
   ProviderUserInputAnswers,
   ProviderSessionId,
@@ -742,34 +741,6 @@ export interface ProviderAdapterMcpApps {
   }) => Effect.Effect<{ readonly contents: ReadonlyArray<unknown> }, ProviderAdapterError>;
 }
 
-/**
- * Signs one of the session's MCP servers in. `start` returns the page to approve
- * on; `complete` takes the address the browser was sent back to afterwards,
- * usually a localhost page that may sit on another machine, and finishes here.
- */
-export interface ProviderAdapterMcpSignIn {
-  readonly start: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-  }) => Effect.Effect<
-    { readonly authorizationUrl: string | null },
-    ProviderMcpSignInError | ProviderAdapterError
-  >;
-  readonly complete: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-    readonly callbackUrl: string;
-  }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
-  /**
-   * Connects a server again in the live session, after T3 signed it in for the gateway. A
-   * provider without it reopens the session instead.
-   */
-  readonly reconnect?: (input: {
-    readonly providerThread: OrchestrationV2ProviderThread;
-    readonly server: string;
-  }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
-}
-
 export type ProviderAdapterSubagentOutcome = {
   readonly status: "completed" | "failed" | "cancelled";
   readonly completedAt: NonNullable<OrchestrationV2Subagent["completedAt"]>;
@@ -965,8 +936,6 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterError>;
   /** Absent means non-interactive apps with plain tool rows. */
   readonly mcpApps?: ProviderAdapterMcpApps;
-  /** Absent when the agent has no way to sign an MCP server in. */
-  readonly mcpSignIn?: ProviderAdapterMcpSignIn;
   readonly rollbackThread: (
     input: ProviderAdapterRollbackThreadInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;
