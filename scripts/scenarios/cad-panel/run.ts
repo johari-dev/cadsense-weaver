@@ -192,16 +192,20 @@ const openCadPanel = async () => {
 };
 /**
  * For after a crash, which can lose what the app wrote last: the panel may be closed, open on the choice of
- * what to show, or there. It can come a moment after its thread, and a click before that would close it
- * again, so this asks the button, which knows at once.
+ * what to show, or there. It can come a moment after its thread, also by itself for what an agent made. A
+ * click in that moment closes it again, so this looks until it is there.
  */
 const bringBackCadPanel = async () => {
   const toggle = running.page.getByRole("button", { name: "Toggle right panel" });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
   const choice = running.page.getByLabel("Open a surface").getByRole("button", { name: /^CAD/ });
-  await panel().or(choice).first().waitFor();
-  if (await choice.isVisible()) await choice.click();
-  await panel().waitFor();
+  // What it is about to click can be gone by then. The next look says so.
+  const click = (one: Locator) => one.click({ timeout: 1_000 }).catch(() => undefined);
+  await until("the CAD panel to be there", async () => {
+    if (await panel().isVisible()) return true;
+    if (await choice.isVisible()) await click(choice);
+    else if ((await toggle.getAttribute("aria-pressed")) !== "true") await click(toggle);
+    return false;
+  });
 };
 /** What a chapter that ended early may have left in a document it shares. */
 const removeBranches = (document: typeof onshape.fake) => {
@@ -1844,7 +1848,8 @@ chapter("A part from nothing", async () => {
       .getByText(/The whole draft was rebuilt on this computer/)
       .first()
       .waitFor();
-    await openCadPanel();
+    // Nobody has opened the panel.
+    await panel().waitFor();
     await seesLocalShape(page);
     await button("Send to Onshape").waitFor();
     return [check("Asked of Onshape", onshape.asked() - calls, 0)];
