@@ -8410,7 +8410,7 @@ const spacersLost = {
 const listsParts = ({ path }: OnshapeCall) => path.startsWith("/parts/");
 
 for (const count of [1, 35]) {
-  scenario(`W1 changing a radius skips all ${count} assemblies`, (world) =>
+  scenario(`W1 changing a radius skips the assembly scan (${count} tabs)`, (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       for (let i = 0; i < count; i++) onshape.addAssembly(twoSpacers);
@@ -8436,8 +8436,9 @@ scenario("W2 W4 a replacement on newer main still costs the assembly both copies
     world.change(all(remove("Boss"), addLast(extrude("new", "New", "Sketch", "5 mm"))));
     yield* world.apply;
     const { state } = yield* world.settled;
-    assert.deepEqual(state, { ...READY, assemblies: spacersLost });
-    assert.isTrue(onshape.calls.some(({ path }) => path.startsWith("/parts/") && path.includes(onshape.main().microversion)));
+    const shape = { _tag: "not-compared", reason: "newer-main" };
+    assert.deepEqual(state, { ...READY, shape, assemblies: spacersLost });
+    assert.isTrue(onshape.calls.filter(listsParts).some(({ path }) => path.includes(onshape.main().microversion)));
   }),
 );
 
