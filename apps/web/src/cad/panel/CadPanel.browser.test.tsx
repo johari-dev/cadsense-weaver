@@ -126,11 +126,10 @@ function StandInModel({ source, facts, children }: CadModelSlotProps) {
 }
 
 /** Stands where the editing controls will be, and says whether they would work. */
-const StandInEditLayer = ({ readOnly, notes, toolbar }: CadEditSlotProps) => (
+const StandInEditLayer = ({ readOnly, toolbar }: CadEditSlotProps) => (
   <>
     <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
     {toolbar ? <p className="sr-only">Toolbar here</p> : null}
-    <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center">{notes}</div>
   </>
 );
 

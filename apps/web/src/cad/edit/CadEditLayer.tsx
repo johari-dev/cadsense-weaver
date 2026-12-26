@@ -113,12 +113,10 @@ export interface CadEditLayerProps {
   readonly shows: "synced" | "batch" | CadLocalResult;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
-  /** For what this says at the bottom of the model, while a card is there. Null while that place is free. */
+  /** Where this says things, at the bottom of the model. Null until the panel is there. */
   readonly wordsPlace: HTMLElement | null;
   /** Measure, section, explode and views, placed in the toolbar. */
   readonly viewTools: ReactNode;
-  /** What the panel says about the model, placed below the model. */
-  readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */
   readonly measuring: boolean;
   /** The user picked one of the tools here. */
@@ -350,8 +348,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     changeTool({ tool: used, click: pick });
     viewer?.select(pickedIds(used));
   };
-  /** Why a tool cannot be used on this computer's shape, null when it can. */
-  const refusalOnLocal = (kind: FeatureToolKind) => {
+  /** Why a tool cannot be used on the shape on screen, null when it can. */
+  const refusalOf = (kind: FeatureToolKind) => {
+    // Its ids are not the draft's, and what they name can be made by a feature further down.
+    if (shows === "batch")
+      return gt`This shape is on a temporary branch, so nothing can be added to it. Choose another shape first.`;
     if (local === null) return null;
     if (kind === "hole" || kind === "extrude") {
       if (local.draftRevision !== draft.revision)
@@ -381,7 +382,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     return namedFaces.some(({ face, part }) => face === picked?.face && part === picked.part);
   };
   const chooseTool = (kind: FeatureToolKind | null) => {
-    const refusal = kind === null ? null : refusalOnLocal(kind);
+    const refusal = kind === null ? null : refusalOf(kind);
     if (refusal !== null) return setNotice(refusal);
     props.onStopMeasuring();
     const picked = selection?.from === "model" ? selection.pick : null;
@@ -906,33 +907,35 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const selected = findIn(draft.workingFeatures, selection?.featureId ?? null);
   const featureCount = draft.workingFeatures.length;
 
-  const words = (
-    <>
-      {/* A size that is only selected says nothing, or every other change would. */}
-      {hint === null || ("none" in hint && tool === null && typed === null) ? null : (
-        <p className="rounded-md border bg-card px-2 py-1" role="status">
-          <HintText hint={hint} />
-        </p>
-      )}
-      {props.notes}
-      {circling === null ? null : <div ref={setCirclePrompt} className="empty:hidden" />}
-      {notice === null ? null : (
-        <div
-          className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
-          role="alert"
-        >
-          <TriangleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
-          <span>{notice}</span>
-          <IconButton icon={XIcon} label={gt`Dismiss`} onClick={() => setNotice(null)} />
-        </div>
-      )}
-      {tool === null || viewer === null || lastPick(tool) !== null ? null : (
-        <p className="rounded-md border bg-card px-2 py-1" role="status">
-          {open?.problem ?? m(TOOL_PROMPTS[tool.kind])}
-        </p>
-      )}
-    </>
-  );
+  const words =
+    props.wordsPlace &&
+    createPortal(
+      <>
+        {/* A size that is only selected says nothing, or every other change would. */}
+        {hint === null || ("none" in hint && tool === null && typed === null) ? null : (
+          <p className="rounded-md border bg-card px-2 py-1" role="status">
+            <HintText hint={hint} />
+          </p>
+        )}
+        {circling === null ? null : <div ref={setCirclePrompt} className="empty:hidden" />}
+        {notice === null ? null : (
+          <div
+            className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
+            role="alert"
+          >
+            <TriangleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
+            <span>{notice}</span>
+            <IconButton icon={XIcon} label={gt`Dismiss`} onClick={() => setNotice(null)} />
+          </div>
+        )}
+        {tool === null || viewer === null || lastPick(tool) !== null ? null : (
+          <p className="rounded-md border bg-card px-2 py-1" role="status">
+            {open?.problem ?? m(TOOL_PROMPTS[tool.kind])}
+          </p>
+        )}
+      </>,
+      props.wordsPlace,
+    );
   return (
     <div
       ref={root}
@@ -1074,13 +1077,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         </InModelHeader>
       )}
 
-      {props.wordsPlace === null ? (
-        <div className="absolute inset-x-2.5 bottom-2.5 ml-(--cad-rail) mb-(--cad-row) flex flex-col items-center gap-1.5">
-          {words}
-        </div>
-      ) : (
-        createPortal(words, props.wordsPlace)
-      )}
+      {words}
       {props.toolbar ? (
         <CadToolRail>
           <ToolButton
@@ -1105,7 +1102,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               key={kind}
               active={tool?.kind === kind}
               disabled={readOnly || viewer === null}
-              isOff={refusalOnLocal(kind) !== null}
+              isOff={refusalOf(kind) !== null}
               icon={icon}
               label={m(TOOL_NAMES[kind])}
               onClick={() => chooseTool(kind)}

@@ -378,6 +378,7 @@ function Panel(props: {
   const state = useSyncExternalStore(server.subscribe, () => server.state);
   const [chat, setChat] = useState("");
   const [isNow, setNow] = useState(false);
+  const [wordsPlace, setWordsPlace] = useState<HTMLElement | null>(null);
   const section = useRef<HTMLElement>(null);
   const { keys, noteFocus, notePress } = usePanelKeysIn(section);
   return (
@@ -393,6 +394,10 @@ function Panel(props: {
           <button type="button" className="absolute inset-0">
             Model
           </button>
+          <div
+            ref={setWordsPlace}
+            className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-20"
+          />
           <ComposerHandleContext
             value={composer === undefined ? null : { current: composer as ChatComposerHandle }}
           >
@@ -407,7 +412,6 @@ function Panel(props: {
               shows={isNow && props.now ? props.now : (props.shows ?? "synced")}
               onHoldModel={props.onHoldModel ?? (() => {})}
               onTyping={() => () => {}}
-              notes={null}
               onStopMeasuring={() => {}}
               readOnly={props.readOnly ?? false}
               readVersion={server.readVersion}
@@ -417,7 +421,7 @@ function Panel(props: {
               newestRevision={props.newestRevision ?? state.draft.revision}
               onShowNow={props.now === undefined || isNow ? null : () => setNow(true)}
               toolbar
-              wordsPlace={null}
+              wordsPlace={wordsPlace}
               updateDraft={server.updateDraft}
               viewer={isNow && props.isLoaded === false ? null : viewer}
               viewTools={null}

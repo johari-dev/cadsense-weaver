@@ -89,12 +89,10 @@ export interface CadEditSlotProps {
   readonly readOnly: boolean;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
-  /** For what it says at the bottom of the model, while a card is there. Null while that place is free. */
+  /** Where it says things, at the bottom of the model. Null until the panel is there. */
   readonly wordsPlace: HTMLElement | null;
   /** Buttons for looking at the model, for the toolbar. */
   readonly viewTools: ReactNode;
-  /** What the panel says about the model, for below the model. */
-  readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */
   readonly measuring: boolean;
   /** Call this when the user picks an editing tool. */
