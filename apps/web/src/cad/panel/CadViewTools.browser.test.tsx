@@ -11,7 +11,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { type Locator, page, userEvent } from "vite-plus/test/browser";
+import { cdp, type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -295,6 +295,25 @@ it("keeps every tool within reach in a small window", async () => {
   await userEvent.keyboard("{ArrowUp}{Enter}");
   await expect.element(page.getByRole("menuitem", { name: "Top" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
+
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  await vi.waitFor(() => {
+    const bar = tools.element();
+    const box = select.element().getBoundingClientRect();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(bar.scrollWidth).toBe(bar.clientWidth);
+    expect(bar.getBoundingClientRect().right).toBeLessThanOrEqual(
+      sheet.element().querySelector("canvas")!.getBoundingClientRect().left,
+    );
+    expect(isOnTop(list.getByRole("button", { name: "Close" }))).toBe(true);
+  });
+  await page.screenshot({ path: "__screenshots__/cad-panel/tools-touch.png" });
 });
 
 // A thread's revisions only go up, so the second run starts above where the first one ended.
