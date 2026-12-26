@@ -1236,7 +1236,7 @@ live("V8 says which new sketches a person can hardly change by hand", () =>
       edits: adding(loose!, rail!, plateSketch, undimensioned),
     });
     expect(first.sketches).toBe(
-      '2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no constraints, "Square" (square) has no dimension.',
+      'Weaver added constraints that already hold as drawn to "Rail sketch" (railSketch: COINCIDENT, HORIZONTAL, VERTICAL). 2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no dimension, "Square" (square) has no dimension.',
     );
     // Only what this call draws counts: the rest may be the user's.
     const second = yield* call("cad_edit", {
@@ -1310,6 +1310,115 @@ live("V8 says which new sketches a person can hardly change by hand", () =>
     });
     expect(fourth.sketches).toBe(
       '3 of 8 new sketches are hard to change by hand: "placed" (placed) has no dimension, "labelled" (labelled) has no dimension, "blank" (blank) has no dimension.',
+    );
+  }),
+);
+
+live("V22 holds a new sketch as it is in the end, and lets go when it is drawn differently", () =>
+  Effect.gen(function* () {
+    const { call, now, mirror, revision } = yield* emptyPart();
+    const sketch = (featureId: string, up: number, constraints: ReadonlyArray<object> = []) => ({
+      ...plateSketch,
+      featureId,
+      name: featureId,
+      constraints,
+      entities: [
+        {
+          btType: "BTMSketchCurveSegment-155",
+          entityId: "a",
+          startParam: 0,
+          endParam: 0.01,
+          geometry: {
+            btType: "BTCurveGeometryLine-117",
+            pntX: 0,
+            pntY: 0,
+            dirX: Math.cos(up),
+            dirY: Math.sin(up),
+          },
+        },
+      ],
+    });
+    const own = (constraintType: string) => ({
+      btType: "BTMSketchConstraint-2",
+      entityId: "mine",
+      constraintType,
+      parameters: [{ btType: "BTMParameterString-149", parameterId: "localFirst", value: "a" }],
+    });
+    const change = (featureId: string, changes: object) => ({
+      action: "update",
+      featureId,
+      changes,
+    });
+    const kinds = Effect.map(now, ({ workingFeatures }) =>
+      Object.fromEntries(
+        workingFeatures.map(({ featureId, constraints }) => [
+          featureId,
+          (constraints as ReadonlyArray<{ entityId: string; constraintType: string }>).map(
+            (one) => `${one.entityId} ${one.constraintType}`,
+          ),
+        ]),
+      ),
+    );
+    const slanted = sketch("s", 0.5).entities;
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: [
+        ...adding(
+          sketch("renamed", 0),
+          sketch("redrawn", 0),
+          sketch("own", 0),
+          sketch("again", 0),
+          sketch("gone", 0),
+        ),
+        change("renamed", { name: "Renamed" }),
+        change("redrawn", { entities: slanted }),
+        change("own", { constraints: [own("HORIZONTAL")] }),
+        { action: "delete", featureId: "gone" },
+        { action: "delete", featureId: "again" },
+        ...adding({ ...sketch("again", Math.PI / 2), name: "Again" }),
+      ],
+    });
+    expect(yield* kinds).toEqual({
+      renamed: ["heldByWeaver1 HORIZONTAL"],
+      redrawn: [],
+      own: ["mine HORIZONTAL"],
+      again: ["heldByWeaver1 VERTICAL"],
+    });
+    expect(first.sketches).toContain(
+      'Weaver added constraints that already hold as drawn to "Renamed" (renamed: HORIZONTAL), "Again" (again: VERTICAL). 4 of 4',
+    );
+    // One version for the drawing and what Weaver added to it, whose undo leads to the empty part.
+    const versions = yield* mirror.readHistory({ threadId: mine });
+    expect(versions.map((one) => one.revision)).toEqual([first.revision, revision]);
+    expect(versions[0]).toMatchObject({ undoTo: revision });
+    // In later calls a dimension leaves Weaver's constraint alone, and a slanted line takes only that away.
+    const dimension = {
+      ...own("LENGTH"),
+      parameters: [...own("LENGTH").parameters, quantity("length", "10 mm")],
+    };
+    const second = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [change("renamed", { constraints: [dimension] })],
+    });
+    expect((yield* kinds).renamed).toEqual(["heldByWeaver1 HORIZONTAL", "mine LENGTH"]);
+    const third = yield* call("cad_edit", {
+      revision: second.revision,
+      edits: [change("renamed", { entities: slanted }), change("own", { entities: slanted })],
+    });
+    expect(yield* kinds).toMatchObject({ renamed: ["mine LENGTH"], own: ["mine HORIZONTAL"] });
+    expect(third.sketches).toBeUndefined();
+    // However many and long the names are, those that are given are whole, and the rest is counted.
+    const many = yield* call("cad_edit", {
+      revision: third.revision,
+      edits: adding(
+        ...[1, 2, 3, 4, 5, 6, 7].map((at) => ({
+          ...sketch(`mountingPlateProfile${at}`, 0),
+          name: `Mounting plate profile ${at}${at === 1 ? " long".repeat(100) : ""}`,
+        })),
+      ),
+    });
+    expect(many.sketches).toMatch(
+      /^Weaver added .*… ?"? \(mountingPlateProfile1: HORIZONTAL\), .* \(mountingPlateProfile4: HORIZONTAL\), and 3 more\. 7 of 7 .* has no dimension, and \d more\.$/,
     );
   }),
 );
