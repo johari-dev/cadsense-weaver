@@ -306,7 +306,6 @@ function OpenedRobot(props: {
   usePanelKeys({
     undo: () => void newParts.step("undo"),
     redo: () => void newParts.step("redo"),
-    hasPick,
     escape: () => {
       if (hasPick) letGo();
       else if (measuring) setMeasuring(false);

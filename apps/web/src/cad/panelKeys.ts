@@ -14,14 +14,13 @@ import { isMacPlatform } from "../lib/utils";
 
 export type PanelStep = "undo" | "redo";
 
-const TEXT = "input, textarea, [contenteditable]:not([contenteditable=false])";
+/** A field that is already saved has nothing of its own to undo, to drop or to spell. */
+const TEXT = "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])";
 
 /** What the keys of the panel mean for what it shows now. Each part of it says only what is its own. */
 interface PanelKeys extends Partial<Readonly<Record<PanelStep, () => void>>> {
   /** Null while there is no model to fit. */
   readonly fit?: (() => void) | null;
-  /** Whatever is typed over a pick is about that: its size, or a wish for the chat. */
-  readonly hasPick?: boolean;
   /** Closes or lets go of one thing, the last first. Returns whether there was something. */
   readonly escape?: () => boolean;
 }
@@ -36,7 +35,6 @@ export const panelStepOf = (event: KeyboardEvent): PanelStep | null => {
   return pressed.has("y") && !mac && !event.shiftKey ? "redo" : null;
 };
 
-/** Not with Shift, which begins a sentence for the chat. */
 const isFit = ({ key, shiftKey, ctrlKey, metaKey, altKey }: KeyboardEvent) =>
   key.toLowerCase() === "f" && !shiftKey && !ctrlKey && !metaKey && !altKey;
 
@@ -62,7 +60,10 @@ const panels = new Set<{
 export const isStepInPanel = (event: KeyboardEvent) =>
   panelStepOf(event) !== null && [...panels].some(({ isIn }) => isIn(event));
 
-/** Whether this letter is for the model. Any other that is typed beside a field begins a message in the chat. */
+/**
+ * Whether this letter is for the model. After Escape in a field nothing has the focus, and then the chat
+ * would take it, as any letter that is typed nowhere.
+ */
 export const isFitInPanel = (event: KeyboardEvent) => [...panels].some(({ fits }) => fits(event));
 
 /** For whatever would close with the panel in it: whether something in there takes this Escape first. */
@@ -102,13 +103,10 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
       isFit(event) &&
       isOn(event.target as Node) &&
       (event.target as HTMLElement).closest(TEXT) === null &&
-      parts().some(({ fit }) => fit) &&
-      !parts().some(({ hasPick }) => hasPick);
+      parts().some(({ fit }) => fit);
     const keyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      // Text has an undo of its own, but not in a field that is already saved.
-      const types = target.closest(`:is(${TEXT}):not([data-saved])`);
-      if (event.defaultPrevented || types !== null || !isOn(target)) return;
+      if (event.defaultPrevented || target.closest(TEXT) !== null || !isOn(target)) return;
       if (event.key === "Escape") {
         // Otherwise the same key would stop the agent too. One press closes one thing, however long it is held.
         if (event.repeat || parts().some(({ escape }) => escape?.())) event.preventDefault();

@@ -1579,30 +1579,18 @@ it("lets go of a part on Escape, then of the tools, and then gives Escape away",
   expect(used).toEqual([true, true, false]);
 });
 
-it("fits the robot by F, unless a part is picked, or there is no robot", async () => {
+it("fits the robot by F, whatever is picked or open, and leaves the letter to a search", async () => {
   await using app = await openRobot(withNew(BRACES));
-  const chat = page.getByTestId("composer-editor");
-  // A search is no pick.
-  await list.getByPlaceholder(/^Search/).fill("br");
-  await list.getByRole("heading", { name: "Parts" }).click();
+  const search = list.getByPlaceholder(/^Search/);
   const before = app.asked.fits;
-  await userEvent.keyboard("f");
-  expect(app.asked.fits).toBe(before + 1);
-  await expect.element(chat).toHaveTextContent("");
-  // Nor does a tool hide one. What is typed over it is a wish.
+  await search.click();
+  await userEvent.keyboard("frame");
+  await expect.element(search).toHaveValue("frame");
+  expect(app.asked.fits).toBe(before);
   await button("Section").click();
   await app.click("bumper");
-  await list.getByRole("heading", { name: "Parts" }).click();
-  await userEvent.keyboard("fix it");
-  await expect.element(chat).toHaveTextContent("fix it");
+  await userEvent.keyboard("f");
   expect(app.asked.fits).toBe(before + 1);
-});
-
-it("leaves F to the chat while there is no model", async () => {
-  await using _app = await openRobot({ draft: null });
-  await page.getByText("Open a part or a whole robot").click();
-  await userEvent.keyboard("find a part");
-  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("find a part");
 });
 
 it("lets go of a part on Escape before a narrow window closes the panel", async () => {

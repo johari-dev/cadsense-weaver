@@ -737,7 +737,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     redo: () => {
       if (!readOnly) redo();
     },
-    hasPick: selection !== null,
     escape: () => {
       if (tool !== null || circling !== null) {
         closeTool();
