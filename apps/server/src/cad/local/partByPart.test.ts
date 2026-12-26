@@ -128,7 +128,15 @@ const changed = (id: string, depth: string, features: ReadonlyArray<object> = he
 
 const shown = (
   now: ReadonlyArray<object>,
-  { before = here, of = onshape, on = builder() } = {},
+  {
+    before = here,
+    of = onshape,
+    on = builder(),
+  }: {
+    readonly before?: ReadonlyArray<object>;
+    readonly of?: Uint8Array;
+    readonly on?: ReturnType<typeof builder>;
+  } = {},
 ) => {
   const partly = on.buildPartly(given(now), { ...given(before), onshape: of });
   if (partly === null) return null;
