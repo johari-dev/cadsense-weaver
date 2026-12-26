@@ -63,7 +63,6 @@ import type {
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
 import { readThreadPreviewState } from "./previewStateStore";
-import { selectThreadRightPanelState, useRightPanelStore } from "./rightPanelStore";
 import {
   readInstanceCustomModels,
   resolveAppModelSelection,
@@ -421,8 +420,11 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyStickyModelFields &
   LegacyV2StoreFields;
 
-/** The part or robot that is open in the CAD tab of a chat without a message. Its name, if it has one. */
-const DraftCad = Schema.Struct({ name: Schema.NullOr(Schema.String) });
+/**
+ * The CAD tab of a chat without a message. While nothing `isThere`, a link can still be on its way: until
+ * Onshape says what it is, nobody but the open tab knows. `name` is of the part or robot, if it has one.
+ */
+const DraftCad = Schema.Struct({ isThere: Schema.Boolean, name: Schema.NullOr(Schema.String) });
 export type DraftCad = typeof DraftCad.Type;
 const isDraftCad = Schema.is(DraftCad);
 
@@ -601,7 +603,7 @@ interface ComposerDraftStoreState {
       interactionMode?: ProviderInteractionMode;
     },
   ) => void;
-  /** Notes what the CAD tab has open, null for nothing. Only for a thread that waits for its first message. */
+  /** Notes what the CAD tab has, null without a tab. Only for a thread that waits for its first message. */
   setDraftCad: (threadRef: ScopedThreadRef, cad: DraftCad | null) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
   clearProjectDraftThreadById: (
@@ -1496,22 +1498,7 @@ function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): b
   return Object.keys(readThreadPreviewState(ref).sessions).length > 0;
 }
 
-/**
- * Whether the CAD tab of a draft has something, or may be about to: a link can be on its way there, and
- * until Onshape says what it is, nobody but the open tab knows.
- */
-export function draftHasCad(draftThread: DraftThreadState): boolean {
-  if (draftThread.cad !== undefined) return true;
-  const ref = scopeThreadRef(draftThread.environmentId, draftThread.threadId);
-  return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).surfaces.some(
-    ({ kind }) => kind === "cad",
-  );
-}
-
-/**
- * Whether a draft has anything to lose: what the user wrote or pasted, or what its CAD tab has or may be
- * about to have. Only `cad` says that there is a part, for the list and for what is saved.
- */
+/** Whether a draft has anything to lose: what the user wrote or pasted, or what its CAD tab has or waits for. */
 export function draftHasContent(
   state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
   draftKey: string,
@@ -1520,7 +1507,7 @@ export function draftHasContent(
   return (
     composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) ||
     hasPendingKeys(draftKey) ||
-    (session !== undefined && draftHasCad(session))
+    session?.cad !== undefined
   );
 }
 
@@ -1591,6 +1578,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.runtimeMode === right.runtimeMode &&
     left.interactionMode === right.interactionMode &&
     left.cad?.name === right.cad?.name &&
+    left.cad?.isThere === right.cad?.isThere &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -2057,7 +2045,7 @@ export function partializeComposerDraftStoreState(
           mappedDraftKeys.has(threadKey) ||
           isDraftThreadPromoting(draftThread) ||
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
-          draftThread.cad !== undefined ||
+          draftThread.cad?.isThere === true ||
           state.sendingDraftsByThreadKey[threadKey] !== undefined ||
           draftThreadHasOpenPreview(draftThread),
       )
@@ -2758,13 +2746,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           set((state) => {
             const draftId = state.getDraftIdByRef(threadRef);
             const existing = draftId && state.draftThreadsByThreadKey[draftId];
-            if (!draftId || !existing || existing.cad?.name === cad?.name) return state;
+            if (!draftId || !existing) return state;
             const { cad: _before, ...rest } = existing;
+            const next = { ...rest, ...(cad && { cad }) };
+            if (draftThreadsEqual(existing, next)) return state;
             return {
-              draftThreadsByThreadKey: {
-                ...state.draftThreadsByThreadKey,
-                [draftId]: { ...rest, ...(cad && { cad }) },
-              },
+              draftThreadsByThreadKey: { ...state.draftThreadsByThreadKey, [draftId]: next },
             };
           });
         },
