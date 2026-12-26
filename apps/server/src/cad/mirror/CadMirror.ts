@@ -173,6 +173,7 @@ export class CadMirror extends Context.Service<
       input: CadThreadInput & {
         readonly revision: number;
         readonly proposals: ReadonlyArray<Options.Proposal>;
+        readonly startShape: string;
         readonly extend?: CadMilestoneId;
       },
     ) => Effect.Effect<ReadonlyArray<CadMilestone>, CadLocalError>;
@@ -1067,7 +1068,7 @@ const make = Effect.gen(function* () {
   });
 
   const offerOptions: CadMirror["Service"]["offerOptions"] = Effect.fn("CadMirror.offerOptions")(
-    function* ({ threadId, revision, proposals, extend }) {
+    function* ({ threadId, revision, proposals, extend, startShape }) {
       const result = yield* copyLock.withLock(
         threadId,
         Effect.gen(function* () {
@@ -1093,6 +1094,7 @@ const make = Effect.gen(function* () {
             return yield* refuse("invalid-edit");
           for (const { name, tradeoff, workingFeatures, volumeMm3, shape } of proposals) {
             if (
+              shape === (previous?.startShape ?? startShape) ||
               items.some((one) => one.shape === shape) ||
               workingListProblem(copy.baseFeatures, workingFeatures) !== null
             )
@@ -1120,6 +1122,7 @@ const make = Effect.gen(function* () {
           const group = {
             items,
             start: previous?.start ?? present,
+            startShape: previous?.startShape ?? startShape,
             historySince: historySinceOf(copy),
             messageId: yield* asked.current(threadId),
           };

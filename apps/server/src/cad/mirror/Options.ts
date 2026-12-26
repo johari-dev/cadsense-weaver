@@ -1,4 +1,10 @@
-import { type CadDraft, type CadMilestone, MessageId, NonNegativeInt } from "@t3tools/contracts";
+import {
+  type CadDraft,
+  type CadMilestone,
+  CadOption,
+  MessageId,
+  NonNegativeInt,
+} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,11 +26,15 @@ export interface Proposal {
 const Group = Schema.Struct({
   historySince: NonNegativeInt,
   start: Schema.String,
+  startShape: Schema.String,
   messageId: Schema.NullOr(MessageId),
   items: Schema.Array(
     Schema.Struct({
       shape: Schema.String,
-      stored: StoredMilestone,
+      stored: Schema.Struct({
+        ...StoredMilestone.fields,
+        milestone: Schema.Struct({ ...StoredMilestone.fields.milestone.fields, option: CadOption }),
+      }),
     }),
   ).check(Schema.isMinLength(2), Schema.isMaxLength(4)),
 });
@@ -59,7 +69,7 @@ export function summaries(group: Group, present: string): ReadonlyArray<CadMiles
     return {
       ...milestone,
       canRestore: group.start === present || current !== undefined,
-      option: { ...milestone.option!, isCurrent: current === item },
+      option: { ...milestone.option, isCurrent: current === item },
     };
   });
 }

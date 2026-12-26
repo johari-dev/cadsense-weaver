@@ -84,8 +84,10 @@ export function CadShapeRow(props: {
   const { copy, batch, rebuild, lookingAt, onLookAt, shapes, shown } = props;
   const milestones = props.milestones.filter((one) => !one.option);
   const options = props.milestones.filter((one) => one.option);
-  const offer = options[0]?.milestoneId;
-  const [picker, setPicker] = useState<{ id: CadMilestoneId; open: boolean }>();
+  // A refinement appends a choice to the same set. Show it even after an earlier choice.
+  const latest = options.at(-1);
+  const offer = latest && `${latest.milestoneId} ${copy.draftRevision}`;
+  const [picker, setPicker] = useState<{ id: string; open: boolean }>();
   const preview = lookingAt?.milestone.option ? lookingAt : null;
   const gt = useGT();
   const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
@@ -107,7 +109,7 @@ export function CadShapeRow(props: {
     !isSaving &&
     (preview !== null ||
       (lookingAt === null &&
-        (picker?.id === offer ? picker.open : !options.some((one) => one.option?.isCurrent))));
+        (picker?.id === offer ? picker.open : latest?.draftRevision === copy.draftRevision)));
   const canSave =
     copy.operationCount > 0 &&
     !milestones.some((one) => one.name !== null && one.draftRevision === copy.draftRevision);

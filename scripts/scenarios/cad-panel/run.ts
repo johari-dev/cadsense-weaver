@@ -1479,10 +1479,18 @@ chapter("Design options", async () => {
     await button("Options").waitFor();
     return [check("No saved tiles", await milestones(), [])];
   });
-  await step("Use C in the chat", async (page) => {
+  await step("Refining B opens the new option without changing the draft", async (page) => {
+    await sendMessage("Refine B");
+    await agentSaid(page, "D is ready");
+    await button("Preview D · 105 mm").click();
+    await panel().getByText("105 mm, on this computer").waitFor();
+    return [check("B is still the draft", await sizeInDraft(page, "#width"), 100)];
+  });
+  await step("Use C in the chat while looking at D", async (page) => {
     await sendMessage("Use the widest option");
     await untilWidth(page, 110);
     await agentSaid(page, "110 mm is in the local draft");
+    await button("Options").waitFor();
     await seesLocalShape(page);
   });
   await step("One undo per choice", async (page) => {

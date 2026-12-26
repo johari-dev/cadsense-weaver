@@ -144,9 +144,16 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
       threadId,
       revision,
       proposals,
+      startShape: base.shape,
       ...(refine && { extend: CadMilestoneId.make(refine) }),
     })
-    .pipe(Effect.mapError(toFailure));
+    .pipe(
+      Effect.mapError((error) =>
+        refine && error._tag === "CadRequestError" && error.reason === "invalid-edit"
+          ? invalid("The refinement must differ from the starting part and every existing option.")
+          : toFailure(error),
+      ),
+    );
   return {
     revision,
     choices: lines(saved),

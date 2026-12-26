@@ -110,6 +110,8 @@ export function CadOptions(props: {
             <p role="status" className="min-w-28 flex-1 wrap-anywhere text-muted-foreground">
               {lookingAt.failure !== null ? (
                 cadFailureText(lookingAt.failure, messages)
+              ) : lookingAt.result?.modelId && !lookingAt.isShown && !lookingAt.isOnScreen ? (
+                <T>Another shape is in use. Press the option again to see it.</T>
               ) : !active.canRestore ? (
                 <T>Your draft changed. Undo the edits or ask for new options.</T>
               ) : selected.isCurrent ? (

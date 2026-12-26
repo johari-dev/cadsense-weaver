@@ -331,7 +331,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const milestone = found !== undefined && isOfPart(found, copy) ? found : null;
     // A chat choice is a draft edit too. Return to the edited model when it lands.
     if (
-      milestone?.option?.isCurrent &&
+      milestone?.option &&
+      milestones.some((one) => one.option?.isCurrent) &&
       lookingAt?.isWanted &&
       lookingAt.choice.revision !== copy.draftRevision
     )
@@ -565,11 +566,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             syncing={syncing}
             // Not for as long as the other one is held, or the form would come and go with it.
             isHeld={isFlipped}
-            showsMilestone={
-              !!milestone?.option ||
-              isMilestoneChosen ||
-              (!isFlipped && onScreen?.facts.milestone != null)
-            }
+            showsOption={!!milestone?.option || !!onScreen?.facts.milestone?.option}
+            showsMilestone={isMilestoneChosen || (!isFlipped && onScreen?.facts.milestone != null)}
             isAsking={link.isAsking}
             onAsk={() => link.ask()}
             onClose={() => link.stop()}

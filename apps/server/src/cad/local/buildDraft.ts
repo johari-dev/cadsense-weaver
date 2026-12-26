@@ -9,6 +9,7 @@ import type {
 import { shownName } from "@t3tools/shared/cadNames";
 import {
   entitiesByBody,
+  isDrawnBody,
   type Entity,
   type FeatureListJson,
   type FeatureScriptRuntime,
@@ -43,8 +44,8 @@ export type TableVariable = { readonly name: string } & (
 );
 
 export interface DraftToBuild {
-  /** Names the draft. Another draft than the last one is built from its first feature. */
   readonly measureSolid?: boolean;
+  /** Names the draft. Another draft than the last one is built from its first feature. */
   readonly draft: string;
   readonly features: ReadonlyArray<OnshapeFeature>;
   /** What the part's Variable Studios give it. Of two with one name, the last counts. */
@@ -73,11 +74,9 @@ export interface BuiltDraft {
 /** Open Cascade measures the solid in cubic meters, independently of tessellation. */
 const volumeOf = ({ geometry, oc }: Rebuild) => {
   if (geometry === null || oc === null) return {};
-  const bodies = [...geometry.entities.values()].filter(
-    (entity) => entity.type === "BODY" && entity.bodyType === "SOLID",
-  );
+  const bodies = [...geometry.entities.values()].filter((entity) => isDrawnBody(geometry, entity));
   const [body] = bodies;
-  if (!body || bodies.length !== 1) return {};
+  if (body?.bodyType !== "SOLID" || bodies.length !== 1) return {};
   const props = new oc.GProp_GProps();
   oc.BRepGProp.VolumeProperties(body.shape, props, false, false, false);
   const volumeMm3 = props.Mass() * 1e9;
