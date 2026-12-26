@@ -1964,6 +1964,15 @@ chapter("The whole robot", async () => {
     await button("14 features").waitFor();
     await sees("2 pieces in it");
   });
+  await step("Its sizes from a table inside another one can be read, not changed", async () => {
+    await button("14 features").click();
+    await button("Variables").click();
+    const fixed = panel().getByRole("region", { name: "Variable Studio", exact: true });
+    await fixed.getByText("#corner").waitFor();
+    await fixed.getByText("5 mm").waitFor();
+    await button("14 features").click();
+    return [check("Fields to type in", await fixed.getByRole("textbox").count(), 0)];
+  });
   await step(
     "Somebody changes it in Onshape, and one sync of the robot updates it too",
     async () => {

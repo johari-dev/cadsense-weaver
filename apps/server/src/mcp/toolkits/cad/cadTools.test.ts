@@ -834,6 +834,30 @@ live("G1 G6 refuses a shared size that is not there, and saves nothing of the ca
   }),
 );
 
+live("G13 lists sizes that Onshape gives only the value of, and lets features use them", () =>
+  Effect.gen(function* () {
+    const nested = (name: string, value: string | null) => ({
+      ...size(name, ""),
+      expression: null,
+      value,
+    });
+    const agent = yield* connect(bracket.features, [
+      { ...standards, variables: [nested("corner", "0.07 meter"), nested("tilt", null)] },
+    ]);
+    const { variables } = yield* agent.call("cad_read");
+    const why =
+      "(from a Variable Studio, not editable here, Onshape does not say how it is worked out)";
+    expect(variables).toContain(`#corner: 70 mm ${why}`);
+    expect(variables).toContain(`#tilt: no value ${why}`);
+    const thicker = update(ids.thickness, {
+      parameterId: "lengthValue",
+      expression: "#corner / 5",
+    });
+    const { problems } = yield* agent.call("cad_edit", { revision: 1, edits: [thicker] });
+    expect(problems).toEqual([]);
+  }),
+);
+
 live("G5 says what is wrong with a shared size", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features, [sizes]);

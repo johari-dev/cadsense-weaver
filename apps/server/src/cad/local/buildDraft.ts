@@ -24,8 +24,11 @@ import { type ModelDetails, writeModelFile } from "../models/writeModelFile.ts";
 
 export type TableVariable = { readonly name: string } & (
   | {
-      /** What Onshape worked out, such as `0.025 meter`, so whatever its formula needs is not needed here. */
-      readonly value: string;
+      /**
+       * What Onshape worked out, such as `0.025 meter`, so whatever its formula needs is not needed here. Null
+       * when nobody here knows it.
+       */
+      readonly value: string | null;
     }
   | {
       /** To be worked out here. It may refer to variables before it in the list. */
@@ -174,7 +177,7 @@ const isReadable = (name: string, value: string) =>
 const inputOf = (variable: TableVariable) =>
   "formula" in variable
     ? variable.formula
-    : isReadable(variable.name, variable.value)
+    : variable.value !== null && isReadable(variable.name, variable.value)
       ? variable.value
       : null;
 

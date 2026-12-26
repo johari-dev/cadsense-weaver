@@ -1,5 +1,5 @@
 import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
-import { OnshapeFeature as OnshapeFeatureSchema } from "@t3tools/contracts";
+import { OnshapeElementId, OnshapeFeature as OnshapeFeatureSchema } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,6 +12,7 @@ import {
   sizesOf,
   typedExpression,
   unknownVariable,
+  type VariableSource,
   variablesOf,
 } from "./cadFeatures";
 import recordedBracket from "./fixtures/bracket-features.json";
@@ -213,6 +214,49 @@ describe("variables", () => {
     ).toEqual([
       ["thk", "12 mm", true],
       ["wall", "3 mm", false],
+    ]);
+  });
+
+  it("takes the value of one without an expression, unless a new size may reach it", () => {
+    const SIZES = OnshapeElementId.make("a".repeat(24));
+    const listed = (name: string, expression: string | null, value: string | null) => ({
+      name,
+      type: "LENGTH",
+      expression,
+      value,
+    });
+    const nested = {
+      ...draft,
+      workingFeatures: [],
+      baseFeatures: [],
+      variableStudios: [
+        {
+          elementId: SIZES,
+          name: "Sizes",
+          variables: [{ name: "wall", type: "LENGTH", expression: "3 mm", value: "0.003 meter" }],
+        },
+      ],
+      variableTables: [
+        {
+          variableStudioReference: { referenceElementId: "b".repeat(24) },
+          variables: [
+            listed("wall", null, "0.003 meter"),
+            listed("turn", null, "0.5235987755982988 radian"),
+            listed("odd", null, null),
+            listed("double", "#wall * 2", "0.006 meter"),
+          ],
+        },
+      ],
+    };
+    const shown = (source: VariableSource) =>
+      variablesOf(source).map(({ name, expression }) => `${name} ${expression}`);
+    expect(shown(nested)).toEqual(["wall 3 mm", "turn 30 deg", "odd ", "double #wall * 2"]);
+    const variableChanges = [{ elementId: SIZES, name: "wall", expression: "4 mm" }];
+    expect(shown({ ...nested, variableChanges })).toEqual([
+      "wall ",
+      "turn 30 deg",
+      "odd ",
+      "double ",
     ]);
   });
 

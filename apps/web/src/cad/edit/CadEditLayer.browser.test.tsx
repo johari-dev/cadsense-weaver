@@ -3159,6 +3159,29 @@ it("P5 P8 says where each variable comes from and who else uses it", async () =>
   expect(fixed.getByRole("textbox").query()).toBeNull();
 });
 
+it("P11 lists a size that Onshape gives only the value of, with nothing to type in", async () => {
+  const listed = (name: string, value: string | null) => ({
+    ...row(name, ""),
+    expression: null,
+    value,
+  });
+  await using panel = await openVariables({
+    variableStudios: [],
+    variableTables: [
+      {
+        variableStudioReference: { referenceElementId: SIZES },
+        variables: [listed("corner", "0.07 meter"), listed("odd", null)],
+      },
+    ],
+  });
+  const fixed = panel.screen.getByRole("region", { name: "Variable Studio", exact: true });
+  await expect.element(fixed.getByText("#corner")).toBeVisible();
+  await expect.element(fixed.getByText("70 mm")).toBeVisible();
+  await expect.element(fixed.getByText("#odd")).toBeVisible();
+  await expect.element(fixed.getByText("–")).toBeVisible();
+  expect(fixed.getByRole("textbox").query()).toBeNull();
+});
+
 it("P8 P10 keeps the sizes in sight when names are many or long", async () => {
   const long = "a_name_that_is_much_longer_than_the_list_is_wide";
   await using panel = await openVariables({

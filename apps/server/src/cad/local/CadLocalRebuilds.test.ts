@@ -1255,7 +1255,7 @@ it.live("K5 another worker, library or kernel is another engine", () =>
 /** The bracket as someone draws it who keeps its sizes in a Variable Studio. */
 const withoutSizes = bracket.filter(({ featureType }) => featureType !== "assignVariable");
 const SIZES = OnshapeElementId.make("a".repeat(24));
-type Row = readonly [name: string, expression: string, value: string];
+type Row = readonly [name: string, expression: string | null, value: string | null];
 const tableOf = (
   variableStudioReference: TestTable["variableStudioReference"],
   rows: ReadonlyArray<Row>,
@@ -1293,6 +1293,60 @@ it.live("T1 T5 T7 a part with its sizes in a Variable Studio is built like one w
         withoutSizes.map(({ featureId }) => featureId),
       );
       assert.strictEqual(world.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+    }),
+  ),
+);
+
+/** What a part lists of a Variable Studio with another one inside. That one's rows have no expression. */
+const OUTER = "b".repeat(24);
+const outerTable = (...rows: ReadonlyArray<Row>) => tableOf({ referenceElementId: OUTER }, rows);
+
+it.live(
+  "T9 a size without an expression is built with its value, and one without a value stops",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const own = yield* startWorld();
+        yield* own.rebuild();
+        const known = [width[0], null, width[2]] as const;
+        const world = yield* startWorld([[mine, withoutSizes]], {
+          variableTables: [outerTable(known, ["thk", null, thk[2]]), ownTable()],
+        });
+        assert.isNull((yield* world.rebuild()).stop);
+        assert.strictEqual(world.saved.get(mine)!.bytes, own.saved.get(mine)!.bytes);
+
+        yield* world.syncTables(mine, [outerTable(known, ["thk", null, null]), ownTable()]);
+        const { stop } = yield* world.rebuild();
+        const user = withoutSizes.find(({ name }) => name === "Base")!;
+        assert.strictEqual(stop?.featureId, user.featureId);
+        assert.include(
+          stop!.message,
+          "cannot read the value of #thk, which comes from a Variable Studio",
+        );
+      }),
+    ),
+);
+
+it.live("T9 a new value does not leave the old one in a table that may have it inside", () =>
+  run(
+    Effect.gen(function* () {
+      const inside = [
+        [width[0], null, width[2]],
+        ["thk", null, "0.012 meter"],
+      ] as const;
+      const world = yield* startWorld([[mine, withoutSizes]], {
+        variableTables: [
+          studioTable(width, ["other", "1 mm", "0.001 meter"], thk),
+          outerTable(...inside, ["double", "#thk * 2", "0.024 meter"]),
+          ownTable(),
+        ],
+      });
+      yield* setValues(world, { other: "2 mm" });
+      assert.isNull((yield* world.rebuild()).stop, "nothing here uses that one");
+      yield* setValues(world, { width: "90 mm" });
+      const { stop, modelId } = yield* world.rebuild();
+      assert.include(stop?.message, "#width");
+      assert.isNull(modelId);
     }),
   ),
 );

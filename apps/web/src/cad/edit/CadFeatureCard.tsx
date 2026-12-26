@@ -8,7 +8,7 @@ import type {
   OnshapeVariableTable,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, expressionOf } from "@t3tools/shared/cadVariables";
 import {
   BoxIcon,
   CircleIcon,
@@ -418,9 +418,9 @@ function Variables(props: CardProps) {
           name={gt`Variable Studio`}
           note={gt`These can only be changed in Onshape.`}
         >
-          {table.variables.map(({ name, expression }) => (
-            <VariableRow key={name} name={name} note={overridden(name)}>
-              <PlainValue expression={expression} />
+          {table.variables.map((row) => (
+            <VariableRow key={row.name} name={row.name} note={overridden(row.name)}>
+              <PlainValue expression={expressionOf(row) ?? "–"} />
             </VariableRow>
           ))}
         </VariableGroup>

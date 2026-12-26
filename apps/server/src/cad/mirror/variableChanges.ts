@@ -4,7 +4,7 @@ import {
   type CadVariableStudio,
   type OnshapeElementId,
 } from "@t3tools/contracts";
-import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, outdatedNames } from "@t3tools/shared/cadVariables";
 
 import type { TableVariable } from "../local/buildDraft.ts";
 import { sameJson } from "./featureList.ts";
@@ -96,9 +96,12 @@ export const insertedVariables = ({
   const inserted = variableTables.flatMap((table) => {
     if (!table.variableStudioReference) return [];
     const elementId = changeableStudioOf(table);
+    const outdated = outdatedNames({ variableStudios, variableChanges }, table);
     return table.variables.map(({ name, type, value }): TableVariable => {
       const row = elementId === null ? "" : inTable(elementId, name);
-      return reached.has(row) ? { name, formula: `#${row}`, type, shownAs: name } : { name, value };
+      return reached.has(row)
+        ? { name, formula: `#${row}`, type, shownAs: name }
+        : { name, value: outdated.has(name) ? null : value };
     });
   });
   // One that the part does without may hold what cannot be worked out here. A row needs only earlier ones.

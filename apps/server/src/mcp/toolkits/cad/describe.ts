@@ -1,6 +1,6 @@
 import type { CadDraft, CadVariableStudio, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, expressionOf } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
 import { allInputs, inputsOf, inputText, isObject, NOT_SHOWN, withoutNoise } from "./feature.ts";
@@ -173,9 +173,12 @@ const variableRows = (draft: CadDraft): ReadonlyArray<VariableRows> => {
     ...fixed.map((table) => ({
       header: null,
       place: "a Variable Studio that is not editable here",
-      rows: table.variables.map(({ name, expression }) => ({
+      rows: table.variables.map(({ name, expression, value }) => ({
         name,
-        text: `#${name}: ${expression} (from a Variable Studio, not editable here)`,
+        text:
+          expression === null
+            ? `#${name}: ${expressionOf({ expression, value }) ?? "no value"} (from a Variable Studio, not editable here, Onshape does not say how it is worked out)`
+            : `#${name}: ${expression} (from a Variable Studio, not editable here)`,
       })),
     })),
   ];
