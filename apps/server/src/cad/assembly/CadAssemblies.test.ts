@@ -93,6 +93,10 @@ const makeOnshape = () => {
     before: (_path: string): Effect.Effect<void> => Effect.void,
     fails: (_path: string, _query?: OnshapeCall["query"]): OnshapeError | null => null,
     status: (_path: string): number => 200,
+    /** The version of a tab alone, as the list of tabs says it. None unless a test sets one. */
+    tabVersions: {} as Record<string, string>,
+    /** What a tab is made of. */
+    features: {} as Record<string, ReadonlyArray<object>>,
     /** Tabs that lack this level of detail, or every one, as a large imported one does. */
     unprepared: [] as ReadonlyArray<string>,
     lacks: "every",
@@ -128,7 +132,18 @@ const makeOnshape = () => {
     const tab = /\/e\/([0-9a-f]{24})/.exec(path)?.[1] ?? "";
     if (path.startsWith("/assemblies/")) return { body: definition(tab) };
     if (path.endsWith("/elements"))
-      return { body: [ROBOT, SECOND].map((one) => ({ id: one, name: `Robot ${one[0]}` })) };
+      return {
+        body: [
+          ...[ROBOT, SECOND].map((one) => ({ id: one, name: `Robot ${one[0]}` })),
+          ...Object.entries(onshape.tabVersions).map(([one, microversionId]) => ({
+            id: one,
+            name: `Tab ${one[0]}`,
+            microversionId,
+          })),
+        ],
+      };
+    if (path.endsWith("/features"))
+      return { body: { isComplete: true, features: onshape.features[tab] ?? [] } };
     if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shapeOf(tab).faces) };
     if (path.endsWith("/tessellatededges"))
       return { bytes: new TextEncoder().encode(JSON.stringify(shapeOf(tab).edges)) };
@@ -463,6 +478,162 @@ robotTest("R2.11 a limit on the edges ends the load, and says so", (world) =>
     const { shapes, stoppedBy } = yield* settled(assemblies);
     assert.deepEqual(stoppedBy, limited);
     assert.notInclude(shapes, "failed");
+  }),
+);
+
+// Ways this can go wrong: a tab that did not change is read again; one that did shows its shape from before,
+// also when only its own list says so; so does a tab that has something from another one; an answer that
+// never came counts as the same; or what is known is lost, or asked for again, after a restart.
+const importOf = (dependsOnBlob: boolean, more: ReadonlyArray<object> = []) => ({
+  btType: "BTMFeature-134",
+  featureId: "import",
+  featureType: "importForeign",
+  name: "Import 1",
+  namespace: "",
+  parameters: [
+    { btType: "BTMParameterBoolean-144", parameterId: "dependsOnBlob", value: dependsOnBlob },
+    { btType: "BTMParameterForeignId-146", parameterId: "foreignId", foreignId: id("6") },
+    ...more,
+  ],
+});
+const asPlain = { btType: "BTMFeature-134", featureId: "one", name: "One", namespace: "" };
+const extrude = {
+  ...asPlain,
+  featureType: "extrude",
+  parameters: [{ btType: "BTMParameterQuantity-147", parameterId: "depth", expression: "5 mm" }],
+};
+
+robotTest("R2.12 a sync reads only the tabs that changed, also after a restart", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+    onshape.features = { [ARM]: [importOf(false)] };
+    /** Somebody saves, and only what is given here is new. Says what the sync read. */
+    const syncAfter = Effect.fnUntraced(function* (
+      now: string,
+      service: typeof assemblies,
+      versions = {},
+    ) {
+      onshape.now = id(now);
+      Object.assign(onshape.tabVersions, versions);
+      onshape.calls.length = 0;
+      yield* service.sync({ threadId });
+      const status = yield* settled(service);
+      assert.deepEqual(status.shapes, ["ready", "ready", "ready"]);
+      assert.deepEqual(status.robot?.missing, []);
+      const of = (ending: string) =>
+        onshape.calls
+          .filter(({ path }) => path.endsWith(ending))
+          .map(({ path }) => (path.includes(ARM) ? "arm" : "plate"));
+      return { shapes: of("/gltf"), features: of("/features"), status };
+    });
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const first = yield* settled(assemblies);
+    assert.lengthOf(shapeReads(), 3);
+    assert.deepEqual(
+      onshape.calls.filter(({ path }) => path.endsWith("/features")),
+      [],
+    );
+
+    onshape.lengths[PLATE] = 0.5;
+    const second = yield* syncAfter("7", assemblies, { [PLATE]: "a2".repeat(12) });
+    assert.deepInclude(second, { shapes: ["plate"], features: ["arm"] });
+    assert.notStrictEqual(second.status.robot?.modelId, first.robot?.modelId);
+    // Only the file of the arm is kept as it is, and what it is made of need not be asked again.
+    const later = yield* world.start;
+    const third = yield* syncAfter("8", later);
+    assert.deepInclude(third, { shapes: [], features: ["plate"] });
+    assert.strictEqual(third.status.robot?.modelId, second.status.robot?.modelId);
+    assert.deepInclude(yield* syncAfter("9", later), { shapes: [], features: [] });
+
+    onshape.lengths[ARM] = 0.7;
+    const last = yield* syncAfter("e", later, { [ARM]: "b2".repeat(12) });
+    assert.deepInclude(last, { shapes: ["arm"], features: [] });
+    assert.notStrictEqual(last.status.robot?.modelId, third.status.robot?.modelId);
+  }),
+);
+
+for (const [what, features, status] of [
+  ["has a part from another tab", [{ ...extrude, featureType: "importDerived" }], 200],
+  ["has a custom feature", [{ ...extrude, namespace: "e1::m2" }], 200],
+  [
+    "has a sketch from another tab",
+    [{ ...extrude, parameters: [{ btType: "BTMParameterReferencePartStudio-3302" }] }],
+    200,
+  ],
+  ["has an import that follows its file", [importOf(true)], 200],
+  [
+    "has an import that follows its file, and names none",
+    [{ ...importOf(true), parameters: importOf(true).parameters.slice(0, 1) }],
+    200,
+  ],
+  [
+    "has an import that does not say what it follows",
+    [{ ...importOf(false), parameters: [] }],
+    200,
+  ],
+  [
+    "has an import with something unknown",
+    [importOf(false, [{ btType: "BTMParameterNew-9", parameterId: "new" }])],
+    200,
+  ],
+  ["does not say what it is made of", [extrude], 403],
+] as const)
+  robotTest(`R2.13 reads a tab again at the same version when it ${what}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape, shapeReads } = world;
+      const assemblies = yield* world.start;
+      onshape.tabVersions = { [ARM]: "b1".repeat(12) };
+      onshape.features = { [ARM]: features };
+      onshape.status = (path) => (path.endsWith("/features") ? status : 200);
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const before = yield* settled(assemblies);
+      let asked = 0;
+      for (const now of ["7", "8"]) {
+        onshape.now = id(now);
+        onshape.lengths[ARM] = Number(now) / 10;
+        onshape.calls.length = 0;
+        yield* assemblies.sync({ threadId });
+        const after = yield* settled(assemblies);
+        assert.isTrue(shapeReads().some(({ path }) => path.includes(ARM)));
+        asked += onshape.calls.filter(({ path }) => path.endsWith("/features")).length;
+        assert.notStrictEqual(after.robot?.modelId, before.robot?.modelId);
+      }
+      // Once it is known, nobody has to ask again.
+      assert.strictEqual(asked, status === 200 ? 1 : 2);
+    }),
+  );
+
+robotTest("R2.15 takes no version that Onshape could not have given", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [PLATE]: " ", [ARM]: "b1".repeat(12) };
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    onshape.now = id("7");
+    yield* assemblies.sync({ threadId });
+    assert.strictEqual((yield* settled(assemblies)).name, "Robot a");
+    // The plate again, and not the arm, whose version is a real one.
+    assert.lengthOf(shapeReads(), 4);
+    assert.include(shapeReads().at(-1)?.path, PLATE);
+  }),
+);
+
+robotTest("R2.14 reads every tab again when Onshape does not list the tabs", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = { [PLATE]: "a1".repeat(12), [ARM]: "b1".repeat(12) };
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    onshape.now = id("7");
+    onshape.status = (path) => (path.endsWith("/elements") ? 403 : 200);
+    yield* assemblies.sync({ threadId });
+    yield* settled(assemblies);
+    // All but the motor, which is fixed at its version.
+    assert.lengthOf(shapeReads(), 5);
   }),
 );
 

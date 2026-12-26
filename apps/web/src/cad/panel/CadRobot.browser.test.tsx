@@ -18,6 +18,8 @@ import {
   OnshapeMicroversionId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  CadMilestoneId,
+  MessageId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
@@ -74,6 +76,8 @@ const thread = threadWithHistory("thread-robot", 1);
 const buyer = threadWithHistory("thread-buyer", 1);
 /** The same for what this computer built. */
 const saver = threadWithHistory("thread-saver", 1);
+/** The same for what a message changed. */
+const asker = threadWithHistory("thread-asker", 1);
 const DOCUMENT = OnshapeDocumentId.make(id("d"));
 
 const source = (digit: string, isLinked = false) => ({
@@ -2177,6 +2181,53 @@ it("G4 goes along in a narrow window too, where the panel lies over the chat", a
   await onPart();
   await agent.places();
   await onRobot();
+});
+
+it("the chat's wish to see the part from before a message goes before the agent's place", async () => {
+  const world = withNew(BRACES);
+  const before = milestoneOf(null, 2, { milestoneId: CadMilestoneId.make("request-0") });
+  const kept = {
+    ...world,
+    draft: draftOf(CHANGES, 4),
+    rebuild: { rebuilding: null, result: rebuiltHere(4) },
+    requests: [
+      {
+        messageId: MessageId.make(`${asker.id}-user-0`),
+        before,
+        changes: 1,
+        isInDraft: true,
+        keptIn: null,
+      },
+    ],
+  };
+  await using app = await openRobot(kept, 760, asker);
+  const agent = agentIn(app, world, asker);
+  await agent.places();
+  await onRobot();
+  const ref = scopeThreadRef(ENVIRONMENT_ID, asker.id);
+  // Closed, so that the panel comes up with both: the agent's last place and the wish.
+  await act(() => useRightPanelStore.getState().close(ref));
+  await agent.places();
+  await page.getByRole("button", { name: "Show before this" }).click();
+  await onPart();
+  const card = page.getByRole("region", { name: /^Before “.*” compared/ });
+  await expect.element(card).toBeVisible();
+  await agent.places();
+  await onPart();
+
+  // The same with the part on screen already, where the wish moves nothing.
+  await agent.hears();
+  await agent.places();
+  await onRobot();
+  await agent.draws();
+  await onPart();
+  await card.getByRole("button", { name: "Close" }).click();
+  await agent.hears();
+  await page.getByRole("button", { name: "Show before this" }).click();
+  await expect.element(card).toBeVisible();
+  await agent.places();
+  await onPart();
+  await expect.element(card).toBeVisible();
 });
 
 it("G4 a question that left the screen holds nothing back", async () => {

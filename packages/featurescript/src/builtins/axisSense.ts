@@ -27,7 +27,7 @@ export function axisSense(
   model: ModelContext,
   entity: Entity,
 ): Vec3 | null {
-  if (model.hasMovedBodies()) return null;
+  if (model.wasMoved(entity.id)) return null;
   const state = model.geometry;
   if (entity.type === "EDGE") return edgeSense(call, oc, state, model, entity.id);
   if (entity.type !== "FACE") return null;

@@ -1730,6 +1730,21 @@
   "1559aff73eae2b24": "Saved browser settings could not be loaded.",
   "34c59c18996e6305": "The integrated browser is unavailable in this runtime.",
   "1045cbe6ba1ca0f2": "Link opening is unavailable.",
+  "b90d44e32dabca12": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " change to the model"],
+        "other": [["count"], " changes to the model"]
+      }
+    ]
+  ],
+  "3ed65f8364905f82": "Not in the model now",
+  "badb843fbdb6feec": "Changed the model",
+  "9e9e1b1069264af4": "Showing before this",
+  "1c8799fe40eac97a": "Show before this",
+  "4abd05ee656548e0": "Show what was there",
   "34cb3a8a7b97f460": "The CAD panel stopped working",
   "71c09eeb13367433": "Your draft is safe, and the chat goes on as before.",
   "2ca15ba9ec14d00b": "Copy trace ID",
@@ -2093,6 +2108,8 @@
   "8ff51b08b0915a60": "The Part Studio has changed in Onshape since this milestone, so you can see what has changed but not go back to it.",
   "461c9ff56144b839": "Your changes were merged into Onshape, and your draft is from before that. Sync it first.",
   "e9787fb7160934a0": "You cannot go back while your changes are on their way to Onshape. Once they are merged, you can still see what has changed since.",
+  "b359fdc89c768a3a": "Values from Variable Studios are the current ones, except where this version changed them.",
+  "91121830d4555a3f": "Continue from here",
   "8455422b0528b5f2": [
     [
       "count",
@@ -4294,6 +4311,7 @@
   "a8f362dc0ed4f168": "Place it myself",
   "24d5399708e9867d": "Remove from list",
   "09763c231b8c2625": ["Was ", ["value"]],
+  "ded3bbb3774f2ec9": "Its field closed.",
   "bdad1a43dd00bd8f": "Changes",
   "19d4b890532a5103": "Added",
   "d6c8fad26b565faa": "Deleted",
@@ -4314,6 +4332,7 @@
   "ef346793fac22db1": "Before going back",
   "11c5d341050badf9": "Milestone name",
   "3accdf33d2f98e59": "Name this milestone",
+  "7ee3c9eba57911f5": "These changes came later. If you continue from here, they stay saved as a milestone.",
   "a1444d18c9f93311": [
     "These changes came later. If you continue from ",
     ["name"],
@@ -4323,9 +4342,11 @@
   "badfc84747ad3df7": "Building its shape. Until then the model shows another one.",
   "598df1d12e8b8656": "Building its shape.",
   "d7cff263d09de721": "Its shape is built.",
+  "a7324580bf968a53": "The model shows another shape. Press the button under your message again to see its own.",
   "fcaa572b2c024434": "The model shows another shape. Press the milestone to see its own.",
   "52cc401ec4a5cfac": "It has no solid part.",
   "151a735cb85269b6": [["name"], " compared with now"],
+  "08d5f539fb794db6": "Weaver kept this just before the agent changed anything for this message.",
   "9624b043bf798463": ["Saved by an agent ", ["time"], "."],
   "e394b32e945b3c55": ["Saved by you ", ["time"], "."],
   "4c96167fec28c69e": ["Continue from ", ["name"]],
@@ -4338,6 +4359,7 @@
   "1b943196d2ee29f8": "Could not delete the temporary branch.",
   "d78d65583d67ebf9": "This link does not open an Onshape Part Studio or assembly.",
   "b2f7eb99ddad8e4d": "The CAD panel could not open",
+  "5c4bd2589fc2c36b": ["Before “", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
   "b8b7e55e859d6fa6": "Weaver cannot reach Onshape here",
@@ -5976,6 +5998,7 @@
   "92644435a810d293": "Profiles separate cookies and logins. Incognito data is cleared when the app closes.",
   "2c32ea76d24fae44": "You’ve reached the profile limit",
   "12ba7656499a5d7b": ["Rename ", ["name"]],
+  "3394744be0eea5dd": "Name of the part",
   "45c58c290029a7fc": "Default",
   "dffcdfb797dc8a95": [["name"], " options"],
   "f0d321812ac7d718": "Removing…",
