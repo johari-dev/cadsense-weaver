@@ -945,6 +945,8 @@ scenario("H a failure that came late is told of both at once, and only then trie
     assert.deepEqual(yield* Fiber.join(waiting), { part: null, robot: "being-read" });
     yield* Deferred.succeed(released, undefined);
     yield* passTime(Effect.repeat(world.status, { times: 5 }));
+    // Whoever only asks about the part neither takes it away nor tries again.
+    assert.isNull(yield* together.partLag({ threadId }));
     assert.deepEqual(yield* together.lags({ threadId }), { part: null, robot: "not-read" });
     assert.strictEqual(asks, 1);
     onshape.fails = () => null;

@@ -135,6 +135,10 @@ const MAX_PLACED_LINES = 60;
 const MAX_BODIES = 40;
 /** Agents' tool calls end at about 60 seconds. */
 const CALL_TIMEOUT_MS = 55_000;
+/** A robot that is being read can keep the drawing waiting for minutes. The last one is there meanwhile. */
+const DRAWN_BY_MS = 40_000;
+const NOT_DRAWN_ANEW =
+  "The new parts on the robot could not be drawn anew in time, so the picture has them as they were before.";
 const DEFAULT_VIEWS: ReadonlyArray<CadPictureView> = ["isometric", "front"];
 
 const withoutNumber = (name: string) => name.replace(/ <\d+>$/, "");
@@ -148,7 +152,7 @@ interface Robot {
   readonly placing: CadPlacing;
   /** Nobody waited for the draft's rebuild, so its placed parts are drawn as they were, or not at all. */
   readonly isRebuilding: boolean;
-  /** That it, or what comes from the open part, is older than the other and could not be brought up to it. */
+  /** That it, what comes from the open part, or the picture is older than the rest, and could not be renewed. */
   readonly older: ReadonlyArray<string>;
 }
 
@@ -165,6 +169,7 @@ const readRobot = Effect.fn("readRobot")(
     ) => Effect.Effect<Option.Option<A>, OrchestratorMcpFailure>,
     usesPart: boolean,
   ) {
+    const startedAt = yield* Clock.currentTimeMillis;
     const { thread } = yield* McpInvocationContext.McpInvocationContext;
     const assemblies = yield* CadAssemblies.CadAssemblies;
     const together = yield* CadPartAndRobot.CadPartAndRobot;
@@ -190,7 +195,13 @@ const readRobot = Effect.fn("readRobot")(
       !ofRobot?.isBeingRead &&
       (!isRebuilding || placing.parts.every(({ part }) => part._tag !== "draft"));
     // In their newest shape, also when nobody looks at the robot, and without one that was taken back.
-    if (canDraw && (placing.parts.length > 0 || isAnyDrawn)) yield* drawing.draw({ threadId });
+    const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
+    const drawn =
+      canDraw && (placing.parts.length > 0 || isAnyDrawn)
+        ? yield* drawing
+            .draw({ threadId })
+            .pipe(Effect.timeoutOption(Math.max(1_000, DRAWN_BY_MS - spentMs)))
+        : Option.some(undefined);
     const status = yield* readStatus;
     const { assembly, revision } = yield* assemblies.read({ threadId });
     // A sync can come in between. States are for the pieces of their own revision, and so is what was asked
@@ -201,6 +212,7 @@ const readRobot = Effect.fn("readRobot")(
     const older = [
       ...(fellBehind ? [ROBOT_FELL_BEHIND] : []),
       ...[ofRobot, ofPart].flatMap((lag) => lag?.words ?? []),
+      ...(Option.isNone(drawn) ? [NOT_DRAWN_ANEW] : []),
     ];
     const robot: Robot = { assembly, status: status.value, placing, isRebuilding, older };
     return { ...robot, made: Option.getOrNull(made) };

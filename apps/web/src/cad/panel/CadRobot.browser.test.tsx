@@ -499,6 +499,23 @@ it("R5.24 says that the robot is older than the open part, also with new parts o
   await expect.element(note).not.toBeInTheDocument();
 });
 
+it("R5.25 says that the robot is from before the last sync, also with new parts on it", async () => {
+  const world = withNew(BRACES);
+  const { status, pieces } = world.assembly;
+  await using app = await openRobot(world);
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+  await expect.element(page.getByText("As before the last sync")).not.toBeInTheDocument();
+  // The list of parts is of the new sync, and Onshape stopped before all of its shapes were here.
+  const revision = status.revision + 1;
+  const assembly = {
+    pieces: { ...pieces, revision },
+    status: { ...status, revision, shapes: ["ready", "waiting", "ready"] as const },
+  };
+  await act(() => app.cad.set({ assembly }));
+  await expect.element(page.getByText("As before the last sync")).toBeVisible();
+  await expect.element(page.getByText("2 new parts, not in Onshape.")).toBeVisible();
+});
+
 it("R5.4 R5.5 a list from before a sync gets no states of the new one, nor keeps what is gone", async () => {
   const before = robot();
   await using app = await openRobot({ assembly: before });

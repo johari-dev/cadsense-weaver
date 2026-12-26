@@ -210,10 +210,12 @@ const make = Effect.gen(function* () {
     const missed = unheard.get(threadId);
     if (missed !== undefined) {
       const older = yield* olderOne(threadId);
-      const isStillSo = older !== null && missed[older] !== null;
       // The user can have synced one of them since, or opened another part.
-      if (!isStillSo || asked.includes(older)) unheard.delete(threadId);
-      if (isStillSo && asked.includes(older)) return { ...NOTHING, [older]: missed[older] };
+      const isStillSo = older !== null && missed[older] !== null;
+      // Trying it again now would keep whoever does ask about it waiting.
+      if (isStillSo && !asked.includes(older)) return NOTHING;
+      unheard.delete(threadId);
+      if (isStillSo) return { ...NOTHING, [older]: missed[older] };
     }
     const fiber = yield* start(threadId);
     const lags = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(AGENT_WAIT));

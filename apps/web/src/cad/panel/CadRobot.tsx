@@ -469,7 +469,8 @@ function OpenedRobot(props: {
           <T>The robot is older than the open part. Sync to bring it up to date.</T>
         </p>
       ) : null}
-      {status.isLoading || ((hasNew || isGoneDrawn) && phase === "live") ? null : (
+      {/* The new parts have a note of their own, which does not say that the robot is of an older sync. */}
+      {status.isLoading || ((hasNew || isGoneDrawn) && phase === "live" && !isOlder) ? null : (
         <RobotLabel status={status} phase={phase} />
       )}
       {cutting ? (

@@ -165,6 +165,8 @@ const connect = Effect.fn("connect")(function* (
     readonly partLagTakes?: Duration.Input;
     /** The part was synced since the agent asked, and the robot could not be read. */
     readonly fellBehind?: () => boolean;
+    /** Drawing waits for a robot that is being read. */
+    readonly drawWaits?: () => boolean;
     /** Asking about it brings it up to date, once. */
     readonly isBroughtUpToDate?: boolean;
     /** Why it is older than the open part. */
@@ -256,8 +258,8 @@ const connect = Effect.fn("connect")(function* (
                 }).pipe(
                   Effect.andThen(
                     Effect.flatMap(placed.read({ threadId }), ({ parts }) =>
-                      // Drawing waits for a robot that is being read.
                       world?.lag === "being-read" ||
+                      world?.drawWaits?.() ||
                       (world?.isRebuilding?.() && parts.some(({ part }) => part._tag === "draft"))
                         ? Effect.never
                         : Effect.void,
@@ -987,6 +989,22 @@ live("shows the old picture, and says so, while the robot is being read", () =>
     const { isError, structuredContent } = yield* look();
     expect(isError).toBe(false);
     expect(structuredContent.notes[0]).toContain("The robot is OLDER THAN THE OPEN PART");
+  }),
+);
+
+live("shows the old picture, and says so, when that begins only while the agent waits", () =>
+  Effect.gen(function* () {
+    let isBeingRead = false;
+    const is = () => isBeingRead;
+    const { place, look } = yield* connect({ status, drawWaits: is, fellBehind: is });
+    yield* place(0, { action: "place", part: "arm p1", at: [0, 0, 0] });
+    expect((yield* look()).text).not.toContain("drawn anew");
+    isBeingRead = true;
+    const { isError, structuredContent } = yield* passingTime(look(), "250 millis");
+    expect(isError).toBe(false);
+    expect(structuredContent.notes[0]).toContain("The robot is OLDER THAN THE OPEN PART");
+    expect(structuredContent.notes[1]).toContain("could not be drawn anew in time");
+    expect(yield* Clock.currentTimeMillis).toBeLessThan(55_000);
   }),
 );
 
