@@ -2,7 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { CadMilestoneId, MessageId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -28,9 +28,6 @@ import {
 import { installFakeSocket } from "../../test/fakeSocket";
 import { act, render } from "../../test/render";
 import { type CadModelSlotProps, cadPanelSlots } from "./panel/slots";
-
-// As in the desktop app. A browser offers no CAD.
-vi.mock(import("./enabled"), async (original) => ({ ...(await original()), CAD_OFFERED: true }));
 
 // Failures these guard against: the agent makes a part and nothing of it is on screen; the panel comes back
 // after the user closed it, moves the text they are typing, or takes the keyboard; it opens for the user's
