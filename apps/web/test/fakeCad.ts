@@ -70,7 +70,7 @@ const source = {
   microversionId: SYNCED,
 };
 
-const feature = (
+export const feature = (
   featureId: string,
   featureType: string,
   name: string,
@@ -350,6 +350,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let refusal: CadError | CadLocalError | null = null;
   let losesAnswers = false;
   let refusesSaves = false;
+  let savesAnswered: Promise<void> | null = null;
   let refusesPlacing = false;
   let refusesForget = false;
   let placingEdits = 0;
@@ -578,16 +579,22 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
             return yield* new CadRequestError({ reason: "draft-changed" });
           }
           const workingFeatures = applyOperations(draft.workingFeatures, operations);
+          // As the server, which drops a look whose feature is gone.
+          const looks = partLooks?.filter(({ madeBy }) =>
+            workingFeatures.some(({ featureId }) => featureId === madeBy),
+          );
           const next: CadDraft = {
             ...draft,
             revision: revision + 1,
             workingFeatures,
             operations: draftOperations(draft.baseFeatures, workingFeatures),
-            ...(partLooks && { partLooks }),
+            ...(looks && { partLooks: looks }),
           };
           if (versions.length === 0) versions.push(versionOf(draft, null));
           versions.push(versionOf(next, revision));
           yield* SubscriptionRef.update(world, (state) => ({ ...state, draft: next }));
+          const until = savesAnswered;
+          if (until !== null) yield* Effect.promise(() => until);
           return { revision: next.revision };
         }),
     ),
@@ -728,6 +735,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Fails every later save, while on, as if someone else had just changed the draft. */
     refuseSaves: (on: boolean) => {
       refusesSaves = on;
+    },
+    /** Saves happen at once, and get their answers only once `until` is over. */
+    answerSaves: (until: Promise<void> | null) => {
+      savesAnswered = until;
     },
     /** Fails every later call to Onshape with this, until null. */
     /** Somebody else changes the placed parts just before the next edit of them. */

@@ -93,10 +93,41 @@ export const changedLooks = (
 
 /** The draft's own parts, which the user can rename. */
 export type OwnParts = NonNullable<CadLocalResult["ownParts"]>;
-export const isSameBody = (
-  one: Pick<CadPartLook, "madeBy" | "nth">,
-  other: Pick<CadPartLook, "madeBy" | "nth">,
-) => one.madeBy === other.madeBy && one.nth === other.nth;
+type OwnPart = OwnParts[number];
+
+const isSameNumber = (one: CadPartLook, other: CadPartLook) =>
+  one.madeBy === other.madeBy && one.nth === other.nth;
+/** Another part can have the number of the one that the look was for. Then its look is not in the rebuild. */
+const isLookOf = (look: CadPartLook, part: OwnPart) =>
+  isSameNumber(look, part.look) &&
+  (Equal.equals(look.given, part.look.given) ||
+    ((part.look.name !== undefined || part.look.color !== undefined) &&
+      look.name === part.look.name &&
+      Equal.equals(look.color, part.look.color)));
+
+/** The rows for parts: every look, with its part if that is known, and then the parts without one. */
+export const partRows = (
+  looks: ReadonlyArray<LookChange> = [],
+  ownParts: OwnParts = [],
+): ReadonlyArray<{
+  readonly key: string;
+  readonly look: LookChange | null;
+  readonly part: OwnPart | undefined;
+}> => {
+  const keyOf = ({ madeBy, nth }: CadPartLook) => `${madeBy} ${nth}`;
+  const named = looks.map((look) => ({
+    key: keyOf(look),
+    look,
+    part: ownParts.find((part) => isLookOf(look, part)),
+  }));
+  const taken = new Set(named.map(({ part }) => part));
+  const keys = new Set(named.map(({ key }) => key));
+  const others = ownParts.flatMap((part) => {
+    const key = keyOf(part.look);
+    return taken.has(part) ? [] : { key: keys.has(key) ? `other ${key}` : key, look: null, part };
+  });
+  return [...named, ...others];
+};
 
 /**
  * The draft's looks with another name for one part of its last rebuild. Null when somebody has named or colored
@@ -104,17 +135,21 @@ export const isSameBody = (
  */
 export const renamed = (
   { revision, partLooks = [] }: Pick<CadDraft, "revision" | "partLooks">,
-  { look }: OwnParts[number],
+  part: OwnPart,
   name: string,
   /** The revision that the rebuild was of. */
   builtFrom: number | undefined,
 ): ReadonlyArray<CadPartLook> | null => {
-  const now = partLooks.find((one) => isSameBody(one, look));
-  const isOfThisPart = now === undefined || Equal.equals(now.given, look.given);
-  if (revision !== builtFrom && !isOfThisPart) return null;
-  // The draft can have a newer color than the rebuild.
-  const known = now !== undefined && isOfThisPart ? now : look;
-  return [...partLooks.filter((one) => one !== now), { ...known, name }];
+  const { madeBy, nth, given } = part.look;
+  const now = partLooks.find((one) => isSameNumber(one, part.look));
+  const isItsLook = now !== undefined && isLookOf(now, part);
+  if (now !== undefined && !isItsLook && revision !== builtFrom) return null;
+  // Its color is the draft's. An undo can have taken away the one that the rebuild has.
+  const color = isItsLook ? now.color : undefined;
+  return [
+    ...partLooks.filter((one) => one !== now),
+    { madeBy, nth, given, name, ...(color && { color }) },
+  ];
 };
 
 export interface CadChange {
