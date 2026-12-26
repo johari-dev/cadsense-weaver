@@ -13,6 +13,7 @@ import {
   OnshapeFeatureId,
   OnshapeUnavailableError,
   OnshapeWorkspaceId,
+  type CadShapeCheck,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Deferred from "effect/Deferred";
@@ -51,7 +52,7 @@ import {
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
 import { CadServerLostError } from "../store/downloadModel";
-import { type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
+import { type CadFocus, type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
 import {
   type CadEditSlotProps,
   type CadModelPhase,
@@ -75,7 +76,12 @@ const usePhase = create<{ readonly phase: CadModelPhase; readonly error?: unknow
 const renders: Array<string> = [];
 
 /** All that the panel itself asks of a live viewer. */
-const viewer = { boundsOf: () => Promise.resolve(null) } as Partial<CadViewer> as CadViewer;
+/** What the panel has asked the model on screen to mark. */
+let focus: CadFocus | null = null;
+const viewer = {
+  boundsOf: () => Promise.resolve(null),
+  setFocus: (next) => (focus = next),
+} as Partial<CadViewer> as CadViewer;
 
 /** Stands where the viewer will be: a plate that says which version it shows. */
 function StandInModel({ source, facts, children }: CadModelSlotProps) {
@@ -241,6 +247,31 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
 };
 const MAY_BE_OVER = ["picks-unreadable", "too-few-bar-moves"];
 
+/** Bores that Onshape put on the corners of the plate, where the preview has none. */
+const CUT_CORNERS = {
+  _tag: "differs",
+  places: [
+    {
+      min: [0.1055, 0.03, 0],
+      max: [0.1345, 0.0586, 0.006],
+      off: 0.0143,
+      material: "less",
+      faceIds: ["JHD", "JHH"],
+      featureIds: [],
+    },
+    {
+      min: [0.01, 0.01, 0.006],
+      max: [0.02, 0.02, 0.006],
+      off: 0.003,
+      material: "more",
+      faceIds: [],
+      featureIds: [],
+    },
+  ],
+  placeCount: 6,
+  parts: { here: 1, onshape: 2 },
+} satisfies CadShapeCheck;
+
 /** One entry or more for every state, so a new one must say what the panel shows for it. */
 const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?: string }>> = {
   draft: [
@@ -324,6 +355,41 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       },
       says: "features[2] has no name.",
       next: "Merge 3 changes",
+    },
+    {
+      name: "ready-and-compared",
+      show: during({ _tag: "ready-to-merge", problems: [], shape: { _tag: "same" } }),
+      says: "Onshape built the same shape as this computer did.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-not-compared",
+      show: during({
+        _tag: "ready-to-merge",
+        problems: [],
+        shape: { _tag: "not-compared", reason: "not-built-here" },
+      }),
+      says: "Weaver could not compare Onshape's shape with one from this computer.",
+      next: "Merge 3 changes",
+    },
+    {
+      name: "ready-but-another-shape",
+      show: during({ _tag: "ready-to-merge", problems: [], shape: CUT_CORNERS }),
+      says: "The part on the temporary branch differs from the preview in 6 places.",
+      next: "Merge anyway",
+    },
+    {
+      name: "ready-but-thinner",
+      show: during({
+        _tag: "ready-to-merge",
+        problems: [],
+        shape: {
+          ...CUT_CORNERS,
+          places: [{ ...CUT_CORNERS.places[0]!, min: [0, 0, 0], max: [0.0254, 0.00254, 0.0001] }],
+        },
+      }),
+      says: "in an area of 1 × 0.1 × < 0.01 in.",
+      next: "Merge anyway",
     },
     {
       name: "ready-with-old-problem",
@@ -1206,6 +1272,50 @@ it("merges and discards only after a second, deliberate step", async () => {
     .toBeInTheDocument();
   const panel = page.getByRole("region", { name: /^CAD/ }).element();
   await vi.waitFor(() => expect(panel.contains(document.activeElement)).toBe(true));
+});
+
+it("marks where Onshape built something else, and asks before that is merged", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const ready = (shape: CadShapeCheck) => during({ _tag: "ready-to-merge", problems: [], shape });
+  using cad = installFakeCad(ready(CUT_CORNERS));
+  await using _app = await openPanel(WIDE);
+  await expect
+    .element(page.getByRole("region", { name: "Ready to merge" }))
+    .not.toBeInTheDocument();
+  const card = page.getByRole("region", { name: "Onshape's shape is different" });
+  await expect
+    .element(card)
+    .toMatchTextContent(
+      /less material around \(4\.72; 1\.74; 0\.12\) in, in an area of 1\.14 × 1\.13 × 0\.24 in\. Orange shows where\./,
+    );
+  await expect.element(card.getByText("Onshape has 2 parts, and the preview has 1.")).toBeVisible();
+  await card.screenshot({ path: "__screenshots__/cad-panel/another-shape.png" });
+  expect(focus).toMatchObject({
+    clear: "all",
+    marked: ["JHD", "JHH"],
+    // Nothing of Onshape's own is there to mark, so its place gets a frame.
+    boxes: [{ min: [0.01, 0.01, 0.006] }],
+  });
+
+  await card.getByRole("button", { name: "Merge anyway" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).toMatchTextContent(/differs from your preview/);
+  await cancelWithEnter();
+  expect(cad.calls).toEqual([]);
+
+  // The next check finds nothing. A question that is still open is about what the user saw.
+  await card.getByRole("button", { name: "Merge anyway" }).click();
+  await act(() => cad.set(ready({ _tag: "same" })));
+  await vi.waitFor(() => expect(focus).toBeNull());
+  await expect.element(dialog).toMatchTextContent(/differs from your preview/);
+  await cancelWithEnter();
+  await expect.element(page.getByRole("region", { name: "Ready to merge" })).toBeVisible();
+
+  await act(() => cad.set(ready(CUT_CORNERS)));
+  await card.getByRole("button", { name: "Merge anyway" }).click();
+  await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
+  await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
 });
 
 it("names its tab after the Part Studio once there is one", async () => {

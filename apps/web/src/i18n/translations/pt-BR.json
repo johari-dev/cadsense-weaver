@@ -2614,6 +2614,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "A forma do Onshape é diferente",
   "cd5ecc149906cb2e": "Pronto para mesclar",
   "f76849bae0544ee1": "Mesclando no seu espaço de trabalho principal",
   "dfad555b47820975": "Mesclado, ainda não verificado",
@@ -2651,6 +2652,8 @@
   "77e61803c4ce2d69": "As edições feitas na ramificação temporária no Onshape são excluídas junto com ela.",
   "24894c6827082fb9": "Excluir ramificação",
   "2fbd421139ce3c29": "Voltar",
+  "165278edef959fdd": "O Onshape construiu uma forma diferente da prévia.",
+  "48d8e14612b787f8": "Veja as diferenças com cad_check, descubra o motivo e corrija o rascunho.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4327,6 +4330,7 @@
   "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
   "2926ff17aaf8f56a": "Isso não causou erros novos lá, mas o Weaver não mostra.",
   "83ceb96c5f367aa8": "O Weaver não conseguiu verificar se todas as montagens mantêm suas peças.",
+  "b7a81eacea8e3cb7": "Elas receberão a forma construída pelo Onshape, que difere da sua prévia.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",
   "baa0adac5266265a": "A mesclagem chegou ao seu espaço de trabalho principal, mas o Weaver ainda não viu lá todos os nomes e cores das suas peças. Seu rascunho ainda os tem, e a sincronização os descarta.",
   "a9a190b01e92c420": "A mesclagem chegou ao seu espaço de trabalho principal. O Weaver ainda não confirmou que todos os recursos continuam sendo reconstruídos lá.",
@@ -4558,6 +4562,43 @@
   "463eb2816817a907": "Virar",
   "b819d267c8cdffcc": "Fechar seção",
   "925dceca29b713ad": "As peças parecem ocas até a próxima alteração vinda do Onshape.",
+  "03ac87dc8fd83f1c": [
+    "O Onshape tem menos material perto de ",
+    ["at"],
+    ", em uma área de ",
+    ["size"],
+    "."
+  ],
+  "f6c197f7f1b25bdc": [
+    "O Onshape tem mais material perto de ",
+    ["at"],
+    ", em uma área de ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "A superfície do Onshape é outra perto de ",
+    ["at"],
+    ", em uma área de ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "A peça na ramificação temporária difere da prévia em um lugar.",
+        "other": ["A peça na ramificação temporária difere da prévia em ", ["count"], " lugares."]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["O Onshape tem ", ["onshape"], " peças e a prévia tem ", ["here"], "."],
+  "031ba0f5699da951": "O maior:",
+  "f9ecd3da9a5eec18": "O laranja mostra onde.",
+  "b9051a0c8a181f6a": "A mesclagem leva a forma do Onshape para seu espaço de trabalho principal. Veja-a primeiro ou deixe o agente corrigir o rascunho.",
+  "c6382c9f960ca85f": "O Onshape construiu a mesma forma que este computador.",
+  "3a6493181d9b4b7d": "O Weaver não conseguiu comparar a forma do Onshape com uma deste computador. Veja o modelo antes de mesclar.",
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Principal",
@@ -4570,6 +4611,7 @@
   "289cfba8e660964f": "Sem suas alterações mais recentes",
   "3d08eca2d7d43f67": "Incompleto",
   "419f0d628cf40808": "Ramificação",
+  "8bf16630c6413c51": "Ramificação, do Onshape. Difere da prévia",
   "cd57cd90108802af": "Ramificação, do Onshape",
   "177bcd7ffb068e4d": "Salvar marco",
   "2d185cc11c991d67": "Mostrar formas",
@@ -8151,6 +8193,7 @@
     ]
   ],
   "1c40409da2de624c": "Mesclar tudo",
+  "04b0c238a7120771": "Mesclar mesmo assim",
   "facd55e537db0fe3": [
     [
       "count",

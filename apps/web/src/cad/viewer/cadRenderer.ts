@@ -60,6 +60,8 @@ export interface CadHighlights {
   readonly hint: ReadonlyArray<CadHintVolume> | null;
   /** One of `LOOKS` for each part. Null while none is in focus. */
   readonly looks: Uint8Array | null;
+  /** Faces in the color of a marked part. */
+  readonly marked: ReadonlyArray<CadEntity>;
 }
 export const LOOKS = { clear: 0, faded: 1, marked: 2 };
 export const NO_HIGHLIGHTS: CadHighlights = {
@@ -68,6 +70,7 @@ export const NO_HIGHLIGHTS: CadHighlights = {
   measured: null,
   hint: null,
   looks: null,
+  marked: [],
 };
 
 export interface CadScene {
@@ -755,7 +758,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
   let highlighted: ReturnType<typeof writeHighlights> | null = null;
   function writeHighlights(model: CadGpuModel, explode: number, highlights: CadHighlights) {
     const { geometry } = model;
-    const { hovered, selected, measured, looks } = highlights;
+    const { hovered, selected, measured, looks, marked } = highlights;
     // Four times its look, plus 1 if it is hovered or 2 if it is selected.
     const states = new Float32Array(geometry.header.parts.length);
     const lookOf = (part: number) => (looks?.[part] ?? LOOKS.clear) * 4;
@@ -787,6 +790,7 @@ export function createCadRenderer(canvas: OffscreenCanvas) {
       lines.push({ start, count: points.length - 1, color, width });
     };
     for (const [entity, state, look] of [
+      ...marked.map((each) => [each, LOOKS.marked * 4, CAD_LOOK.selection] as const),
       ...(hovered ? [[hovered, 1, CAD_LOOK.hover] as const] : []),
       ...selected.map((each) => [each, 2, CAD_LOOK.selection] as const),
     ]) {

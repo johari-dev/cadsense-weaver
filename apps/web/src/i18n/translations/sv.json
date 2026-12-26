@@ -2592,6 +2592,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "Onshapes form är annorlunda",
   "cd5ecc149906cb2e": "Redo att slås samman",
   "f76849bae0544ee1": "Slår samman till din huvudarbetsyta",
   "dfad555b47820975": "Sammanslaget, inte kontrollerat ännu",
@@ -2629,6 +2630,8 @@
   "77e61803c4ce2d69": "Ändringar som gjorts på den tillfälliga grenen i Onshape tas bort tillsammans med den.",
   "24894c6827082fb9": "Ta bort gren",
   "2fbd421139ce3c29": "Gå tillbaka",
+  "165278edef959fdd": "Onshape byggde en annan form än förhandsvisningen.",
+  "48d8e14612b787f8": "Titta på skillnaderna med cad_check, ta reda på varför och rätta utkastet.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4301,6 +4304,7 @@
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
   "2926ff17aaf8f56a": "Det gav inga nya fel där, men Weaver visar det inte.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
+  "b7a81eacea8e3cb7": "De får formen som Onshape byggde, och den skiljer sig från din förhandsvisning.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
   "baa0adac5266265a": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte sett alla namn och färger på dina delar där. Ditt utkast har dem kvar, och en synkning tar bort dem.",
   "a9a190b01e92c420": "Sammanslagningen nådde din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
@@ -4534,6 +4538,47 @@
   "463eb2816817a907": "Vänd",
   "b819d267c8cdffcc": "Stäng snittet",
   "925dceca29b713ad": "Delar ser ihåliga ut tills nästa ändring från Onshape.",
+  "03ac87dc8fd83f1c": [
+    "Onshape har mindre material runt ",
+    ["at"],
+    ", i ett område på ",
+    ["size"],
+    "."
+  ],
+  "f6c197f7f1b25bdc": [
+    "Onshape har mer material runt ",
+    ["at"],
+    ", i ett område på ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "Onshapes yta är en annan runt ",
+    ["at"],
+    ", i ett område på ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Delen på den tillfälliga grenen skiljer sig från förhandsvisningen på ett ställe.",
+        "other": [
+          "Delen på den tillfälliga grenen skiljer sig från förhandsvisningen på ",
+          ["count"],
+          " ställen."
+        ]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Onshape har ", ["onshape"], " delar och förhandsvisningen ", ["here"], "."],
+  "031ba0f5699da951": "Det största:",
+  "f9ecd3da9a5eec18": "Orange visar var.",
+  "b9051a0c8a181f6a": "Sammanslagningen för in Onshapes form i din huvudarbetsyta. Titta på den först, eller låt agenten rätta utkastet.",
+  "c6382c9f960ca85f": "Onshape byggde samma form som den här datorn.",
+  "3a6493181d9b4b7d": "Weaver kunde inte jämföra Onshapes form med en från den här datorn. Titta på modellen innan du slår samman.",
   "5ce0a9e744bc0d05": "Former",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Huvud",
@@ -4546,6 +4591,7 @@
   "289cfba8e660964f": "Utan dina senaste ändringar",
   "3d08eca2d7d43f67": "Ofullständig",
   "419f0d628cf40808": "Gren",
+  "8bf16630c6413c51": "Gren, från Onshape. Skiljer sig från förhandsvisningen",
   "cd57cd90108802af": "Gren, från Onshape",
   "177bcd7ffb068e4d": "Spara milstolpe",
   "2d185cc11c991d67": "Visa former",
@@ -8094,6 +8140,7 @@
     ]
   ],
   "1c40409da2de624c": "Slå samman allt",
+  "04b0c238a7120771": "Slå samman ändå",
   "facd55e537db0fe3": [
     [
       "count",

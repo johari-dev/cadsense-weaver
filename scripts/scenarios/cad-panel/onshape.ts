@@ -128,13 +128,67 @@ const newHoles = (features: Features) =>
     return [{ featureId: feature.featureId, x: Number(x), y: Number(y), radius }];
   });
 
+/** The rounding at the foot of the boss: its feature, its face, and the edge between it and the boss. */
+const ROUNDING = { feature: "FEvBCnzgXP9N4WH_1", face: "JXC", edge: "JXB" } as const;
+/** The flat faces of the plate, which a hole opens. */
+const PLATE = { top: "JXK", bottom: "JWm" } as const;
+/** What Onshape can make of the very same features. */
+interface Whims {
+  /** New holes start inside the part, as was seen once. */
+  readonly sealsHoles: boolean;
+  /** It drills one more, that nobody asked for. */
+  readonly addsHole: boolean;
+}
+const STRAY = { featureId: FEATURES.bore, x: 0.022, y: -0.004, radius: 0.003 };
+
+/** What is left of a flat triangle outside of a convex outline that goes counterclockwise from above. */
+const outsideOf = (triangle: ReadonlyArray<Point>, outline: ReadonlyArray<Point>) => {
+  const pieces: Array<ReadonlyArray<Point>> = [];
+  let rest = triangle;
+  for (const [at, from] of outline.entries()) {
+    const to = outline[(at + 1) % outline.length]!;
+    const side = ([x, y]: Point) =>
+      (to[0] - from[0]) * (y - from[1]) - (to[1] - from[1]) * (x - from[0]);
+    const keep = (inside: boolean) =>
+      rest.flatMap((point, index) => {
+        const next = rest[(index + 1) % rest.length]!;
+        const [here, there] = [side(point), side(next)].map((value) =>
+          inside ? value : -value,
+        ) as [number, number];
+        const share = here / (here - there);
+        const crossing = point.map((value, axis) => value + share * (next[axis]! - value));
+        return [
+          ...(here >= 0 ? [point] : []),
+          ...(here > 0 !== there > 0 && here !== 0 && there !== 0
+            ? [crossing as unknown as Point]
+            : []),
+        ];
+      });
+    const outside = keep(false);
+    if (outside.length > 2) pieces.push(outside);
+    rest = keep(true);
+    if (rest.length < 3) break;
+  }
+  return pieces;
+};
+
 /** The recorded bracket is 80 mm wide and 12 mm thick, with an 8 mm bore. This moves its points to match. */
-const shapeOf = (part: Features, sealsHoles: boolean, name = bracket.name) => {
+const shapeOf = (part: Features, { sealsHoles, addsHole }: Whims, name = bracket.name) => {
   const features = asRecorded(part);
   const wider = (sizeOf(features, "width") - 80) / 2000;
   const thicker = (sizeOf(features, "thickness") - 12) / 1000;
   const bore = sizeOf(features, "bore") / 8;
-  const move = ([x, y, z]: Point): Point => {
+  const isRounded = features.some(({ featureId }) => featureId === ROUNDING.feature);
+  /** Without the rounding, the boss goes down to the plate, and the plate up to the boss. */
+  const unrounded = (point: Point): Point => {
+    const [x, y, z] = point;
+    const out = Math.hypot(x, y);
+    if (isRounded || Math.abs(z - 0.013) > 0.0011) return point;
+    if (Math.abs(out - 0.012) < 1e-4) return [x, y, 0.012];
+    return Math.abs(out - 0.014) < 1e-4 ? [(x * 12) / 14, (y * 12) / 14, z] : point;
+  };
+  const move = (recorded: Point): Point => {
+    const [x, y, z] = unrounded(recorded);
     const scale = Math.abs(Math.hypot(x, y) - 0.004) < 1e-4 ? bore : 1;
     return [
       x * scale + (Math.abs(x) > 0.0349 ? Math.sign(x) * wider : 0),
@@ -144,7 +198,11 @@ const shapeOf = (part: Features, sealsHoles: boolean, name = bracket.name) => {
   };
   const points = (bracket.points as unknown as ReadonlyArray<Point>).map(move);
   const vector = ([x, y, z]: Point) => ({ x, y, z });
-  const faces = bracket.faces.map((face) => {
+  const recorded = {
+    faces: bracket.faces.filter(({ id }) => isRounded || id !== ROUNDING.face),
+    edges: bracket.edges.filter(({ id }) => isRounded || id !== ROUNDING.edge),
+  };
+  const faces = recorded.faces.map((face) => {
     // Every recorded face is smooth, so a corner's normal is the average of the triangles around it.
     const normals = new Map<number, [number, number, number]>();
     for (const corners of face.triangles) {
@@ -169,30 +227,64 @@ const shapeOf = (part: Features, sealsHoles: boolean, name = bracket.name) => {
     const facets = face.triangles.map((indices) => ({ indices, normals: indices.map(unit) }));
     return { id: face.id, appearance: null, facets };
   });
-  for (const { featureId, x, y, radius } of newHoles(features)) {
-    // Only its wall, which is all that the app looks at. Onshape was seen to start one inside the part.
-    const top = sizeOf(features, "thickness") / (sealsHoles ? 2_000 : 1_000);
-    const first = points.length;
-    const angles = Array.from({ length: SEGMENTS }, (_, at) => (at / SEGMENTS) * Math.PI * 2);
-    for (const z of [top, 0]) {
-      for (const angle of angles) {
-        points.push([x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, z]);
-      }
-    }
-    const inward = (at: number) =>
-      vector([-Math.cos(angles[at % SEGMENTS]!), -Math.sin(angles[at % SEGMENTS]!), 0]);
-    const facets = angles.flatMap((_, at) => {
-      const next = (at + 1) % SEGMENTS;
-      const corners = [
-        [at, next, next + SEGMENTS],
-        [at, next + SEGMENTS, at + SEGMENTS],
-      ];
-      return corners.map((indices) => ({
-        indices: indices.map((index) => index + first),
-        normals: indices.map(inward),
-      }));
+  const lines = recorded.edges.map((edge) => ({
+    id: edge.id,
+    points: (edge.points as unknown as ReadonlyArray<Point>).map(move),
+  }));
+  /** Adds a flat or round face made of these corners, each with its normal. */
+  const addFace = (
+    id: string,
+    triangles: ReadonlyArray<ReadonlyArray<Point>>,
+    normalAt: (point: Point) => Point,
+  ) => {
+    const facets = triangles.map((corners) => {
+      const indices = corners.map((corner) => points.push(corner) - 1);
+      return { indices, normals: corners.map((corner) => vector(normalAt(corner))) };
     });
-    faces.push({ id: `NEW${featureId}`, appearance: null, facets });
+    return { id, appearance: null, facets };
+  };
+  const fan = (corners: ReadonlyArray<Point>) =>
+    corners.slice(2).map((corner, at) => [corners[0]!, corners[at + 1]!, corner]);
+  const drilled = [...newHoles(features), ...(addsHole ? [STRAY] : [])];
+  for (const [index, { featureId, x, y, radius }] of drilled.entries()) {
+    const thickness = sizeOf(features, "thickness") / 1_000;
+    const isStray = index === drilled.length - 1 && addsHole;
+    const top = sealsHoles && !isStray ? thickness / 2 : thickness;
+    const rim = (z: number) =>
+      Array.from({ length: SEGMENTS }, (_, at): Point => {
+        const angle = (at / SEGMENTS) * Math.PI * 2;
+        return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius, z];
+      });
+    const name = `NEW${featureId}${isStray ? "stray" : ""}`;
+    const [upper, lower] = [rim(top), rim(0)];
+    const wall = upper.flatMap((from, at) => {
+      const next = (at + 1) % SEGMENTS;
+      return [
+        [from, upper[next]!, lower[next]!],
+        [from, lower[next]!, lower[at]!],
+      ];
+    });
+    const inward = ([px, py]: Point): Point => [(x - px) / radius, (y - py) / radius, 0];
+    faces.push(addFace(name, wall, inward));
+    for (const [id, up] of [
+      [PLATE.top, 1],
+      [PLATE.bottom, -1],
+    ] as const) {
+      if (up === 1 && top !== thickness) {
+        faces.push(addFace(`${name}end`, fan(upper.toReversed()), () => [0, 0, -1]));
+        continue;
+      }
+      const at = faces.findIndex((face) => face.id === id);
+      const triangles = faces[at]!.facets.flatMap(({ indices }) =>
+        outsideOf(
+          indices.map((index) => points[index]!),
+          upper,
+        ).flatMap(fan),
+      );
+      faces[at] = addFace(id, triangles, () => [0, 0, up]);
+    }
+    for (const [at, ring] of [upper, lower].entries())
+      lines.push({ id: `${name}rim${at}`, points: [...ring, ring[0]!] });
   }
   const body = { id: bracket.body, name, appearance: null, faces };
   return {
@@ -202,10 +294,7 @@ const shapeOf = (part: Features, sealsHoles: boolean, name = bracket.name) => {
       bodies: [
         {
           id: bracket.body,
-          edges: bracket.edges.map((edge) => ({
-            id: edge.id,
-            vertices: (edge.points as unknown as ReadonlyArray<Point>).map(move).map(vector),
-          })),
+          edges: lines.map(({ id, points: along }) => ({ id, vertices: along.map(vector) })),
         },
       ],
     },
@@ -327,6 +416,7 @@ export const start = async (options: {
   remember();
   let person: Site.User | undefined;
   let sealsHoles = false;
+  let addsHole = false;
   let refusesScripts = false;
   let cutNextWrite: (() => void) | undefined;
   let asked = 0;
@@ -410,7 +500,7 @@ export const start = async (options: {
           );
         }
         if (path.endsWith("/tessellatededges"))
-          return answer(shapeOf(features, sealsHoles, look?.name).edges);
+          return answer(shapeOf(features, { sealsHoles, addsHole }, look?.name).edges);
         if (path.endsWith("/gltf") && withholdsShape) {
           const message = "An illegal argument was provided, check your request.";
           return site.json(response, 400, { message, status: 400 }, headers);
@@ -421,7 +511,7 @@ export const start = async (options: {
             "x-api-version": "v17",
             ...headers,
           });
-          return void response.end(shapeOf(features, sealsHoles, look?.name).glb());
+          return void response.end(shapeOf(features, { sealsHoles, addsHole }, look?.name).glb());
         }
         if (path.endsWith("/featurescript")) {
           if (!refusesScripts) return answer(faceMakers(features));
@@ -562,6 +652,8 @@ export const start = async (options: {
       fake.interfere({ on, before: Effect.sync(() => void (cutNextWrite = between)) }),
     /** From now on new holes start inside the part, and Onshape still says that they are fine. */
     sealHoles: (seals: boolean) => void (sealsHoles = seals),
+    /** Whether it drills a hole through the plate that nobody asked for, in every shape from now on. */
+    addHole: (adds: boolean) => void (addsHole = adds),
     /** From now on Onshape lists the bracket and gives no shape for it, or gives it again. */
     withholdShape: (withholds: boolean) => void (withholdsShape = withholds),
     /** From now on Onshape does not say which feature made a face. */

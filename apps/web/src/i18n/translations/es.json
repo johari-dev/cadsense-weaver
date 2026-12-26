@@ -2593,6 +2593,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "La forma de Onshape es distinta",
   "cd5ecc149906cb2e": "Listo para fusionar",
   "f76849bae0544ee1": "Fusionando en tu espacio de trabajo principal",
   "dfad555b47820975": "Fusionado, aún sin comprobar",
@@ -2630,6 +2631,8 @@
   "77e61803c4ce2d69": "Las ediciones hechas en la rama temporal en Onshape se eliminan con ella.",
   "24894c6827082fb9": "Eliminar rama",
   "2fbd421139ce3c29": "Volver",
+  "165278edef959fdd": "Onshape construyó una forma distinta de la vista previa.",
+  "48d8e14612b787f8": "Mira las diferencias con cad_check, averigua la causa y corrige el borrador.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4306,6 +4309,7 @@
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
   "2926ff17aaf8f56a": "Eso no causó errores nuevos allí, pero Weaver no lo muestra.",
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
+  "b7a81eacea8e3cb7": "Recibirán la forma que construyó Onshape, que difiere de tu vista previa.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
   "baa0adac5266265a": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha visto allí todos los nombres y colores de tus piezas. Tu borrador aún los tiene, y al sincronizar se pierden.",
   "a9a190b01e92c420": "La fusión llegó a tu espacio de trabajo principal. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
@@ -4537,6 +4541,47 @@
   "463eb2816817a907": "Dar la vuelta",
   "b819d267c8cdffcc": "Cerrar la sección",
   "925dceca29b713ad": "Las piezas se verán huecas hasta el próximo cambio desde Onshape.",
+  "03ac87dc8fd83f1c": [
+    "Onshape tiene menos material alrededor de ",
+    ["at"],
+    ", en una zona de ",
+    ["size"],
+    "."
+  ],
+  "f6c197f7f1b25bdc": [
+    "Onshape tiene más material alrededor de ",
+    ["at"],
+    ", en una zona de ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "La superficie de Onshape es otra alrededor de ",
+    ["at"],
+    ", en una zona de ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "La pieza de la rama temporal difiere de la vista previa en un lugar.",
+        "other": [
+          "La pieza de la rama temporal difiere de la vista previa en ",
+          ["count"],
+          " lugares."
+        ]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Onshape tiene ", ["onshape"], " piezas y la vista previa ", ["here"], "."],
+  "031ba0f5699da951": "El mayor:",
+  "f9ecd3da9a5eec18": "El naranja muestra dónde.",
+  "b9051a0c8a181f6a": "La fusión lleva la forma de Onshape a tu espacio de trabajo principal. Mírala primero o deja que el agente corrija el borrador.",
+  "c6382c9f960ca85f": "Onshape construyó la misma forma que este equipo.",
+  "3a6493181d9b4b7d": "Weaver no pudo comparar la forma de Onshape con una de este equipo. Mira el modelo antes de fusionar.",
   "5ce0a9e744bc0d05": "Formas",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Principal",
@@ -4549,6 +4594,7 @@
   "289cfba8e660964f": "Sin tus últimos cambios",
   "3d08eca2d7d43f67": "Incompleto",
   "419f0d628cf40808": "Rama",
+  "8bf16630c6413c51": "Rama, de Onshape. Difiere de la vista previa",
   "cd57cd90108802af": "Rama, de Onshape",
   "177bcd7ffb068e4d": "Guardar hito",
   "2d185cc11c991d67": "Mostrar formas",
@@ -8128,6 +8174,7 @@
     ]
   ],
   "1c40409da2de624c": "Fusionar todo",
+  "04b0c238a7120771": "Fusionar de todos modos",
   "facd55e537db0fe3": [
     [
       "count",
