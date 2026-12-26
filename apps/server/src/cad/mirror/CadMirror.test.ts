@@ -1046,6 +1046,119 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    // Ways a shape that follows its copy can go wrong: the send waits for it all the same; nobody sees that it is still
+    // coming; it is stored for another copy; or one that never came counts as there, and is never asked for again.
+    const forSend = { revision: null, during: <A, E>(replace: Effect.Effect<A, E>) => replace };
+    const statusUntil = (world: Effect.Success<typeof makeWorld>, isSyncing: boolean) =>
+      world.mirror.status({ threadId }).pipe(
+        Stream.filter(({ syncing }) => syncing === isSyncing),
+        Stream.runHead,
+        Effect.map((status) => Option.getOrThrow(status).copy!),
+      );
+    it.effect("ends the import of a send with the features, and the shape follows", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, models } = world;
+        onshape.table = SIZES;
+        const answer = yield* Deferred.make<void>();
+        onshape.before = (path) => (path.endsWith("/gltf") ? Deferred.await(answer) : Effect.void);
+        yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
+        expect(names((yield* world.draft).workingFeatures)).toEqual(names(base));
+        expect(models.saves).toEqual([]);
+        expect(yield* statusUntil(world, true)).toMatchObject({ faceMakersKnown: false });
+        // Its own table and the one it uses, and no word to the other tabs.
+        expect(onshape.calls.filter(({ path }) => path.endsWith("/variables"))).toHaveLength(2);
+        yield* Deferred.succeed(answer, undefined);
+        expect(yield* statusUntil(world, false)).toMatchObject({ faceMakersKnown: true });
+        expect(models.saves).toHaveLength(1);
+        // It is known by now, so an unchanged main costs no other look at it.
+        yield* world.sync();
+        expect(models.saves).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+    it.effect("stores the shape that follows for no other copy", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, models } = world;
+        const answer = yield* Deferred.make<void>();
+        const first = `/m/${onshape.microversion}/`;
+        onshape.before = (path) =>
+          path.includes(first) && path.endsWith("/gltf") ? Deferred.await(answer) : Effect.void;
+        yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
+        onshape.edit([variable, sketch, extrude]);
+        yield* world.sync();
+        yield* Deferred.succeed(answer, undefined);
+        yield* statusUntil(world, false);
+        expect(models.saves.map(({ microversionId }) => microversionId)).toEqual([version(2)]);
+      }).pipe(Effect.scoped),
+    );
+    it.effect("leaves a shape alone that a sync of the same version has brought meanwhile", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, models } = world;
+        const [reached, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        onshape.before = (path) =>
+          path.endsWith("/gltf")
+            ? Effect.flatMap(Deferred.succeed(reached, undefined), (isFirst) =>
+                isFirst ? Deferred.await(answer) : Effect.void,
+              )
+            : Effect.void;
+        yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
+        yield* Deferred.await(reached);
+        yield* world.sync();
+        // The first one is not waited for any more, though Onshape still owes its answer.
+        expect(yield* statusUntil(world, false)).toMatchObject({ faceMakersKnown: true });
+        expect(models.saves).toHaveLength(1);
+        yield* Deferred.succeed(answer, undefined);
+        for (let turn = 0; turn < 50; turn += 1) yield* Effect.yieldNow;
+        expect(models.saves).toHaveLength(1);
+        expect(models.drops).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+    it.effect("stops waiting for the old shape also when the caller leaves with the new copy", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, disk } = world;
+        const first = `/m/${onshape.microversion}/`;
+        onshape.before = (path) =>
+          path.includes(first) && path.endsWith("/gltf") ? Effect.never : Effect.void;
+        yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
+        onshape.edit([variable, sketch, extrude]);
+        const syncing = yield* Effect.forkChild(world.sync());
+        disk.before = (target) =>
+          Effect.sync(() => {
+            if (target.endsWith("local-copy.json")) syncing.interruptUnsafe();
+          });
+        expect(Exit.hasInterrupts(yield* Fiber.await(syncing))).toBe(true);
+        expect((yield* world.draft).manifest?.source.microversionId).toBe(version(2));
+        yield* statusUntil(world, false).pipe(Effect.timeout("5 seconds"));
+      }).pipe(Effect.scoped),
+    );
+    it.effect("knows of a part that draws nothing that nothing is missing", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.refuses = new Set(["FINE"]);
+        world.onshape.hasParts = false;
+        yield* world.mirror.importPartStudio({ threadId, url: URL }, forSend);
+        const copy = yield* statusUntil(world, false);
+        expect(copy).toMatchObject({ faceMakersKnown: true, partsWithoutShape: 0 });
+      }).pipe(Effect.scoped),
+    );
+    it.effect("asks again with the next sync for a shape that never followed", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, models } = world;
+        const silent = new OnshapeUnavailableError({ maybeSent: true });
+        onshape.fails = ({ path }) => (path.endsWith("/gltf") ? silent : null);
+        yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
+        yield* statusUntil(world, false);
+        expect(models.saves).toEqual([]);
+        onshape.fails = () => null;
+        yield* world.sync();
+        expect(models.saves).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("gives way to an import only when its features may go", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

@@ -727,10 +727,15 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     if (!sameJson(requests, stored.requests)) yield* store(paths, { ...stored, requests });
   }, Effect.uninterruptible);
 
-  /** Records when main was last checked, or the tab's version. The draft and its revision stay as they are. */
+  /** Records what was found out about the copy since it was saved. The draft and its revision stay as they are. */
   const touch = Effect.fn("LocalCopies.touch")(function* (
     threadId: ThreadId,
-    known: Partial<Pick<CadManifest, "syncedAt" | "mainAt" | "tabVersion">>,
+    {
+      faceMakersKnown,
+      ...known
+    }: Partial<Pick<CadManifest, "syncedAt" | "mainAt" | "tabVersion">> & {
+      readonly faceMakersKnown?: true;
+    },
   ) {
     const paths = pathsOf(threadId);
     const stored = yield* read(paths).pipe(
@@ -739,7 +744,11 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       }),
     );
     if (stored?.manifest)
-      yield* store(paths, { ...stored, manifest: { ...stored.manifest, ...known } });
+      yield* store(paths, {
+        ...stored,
+        ...(faceMakersKnown && { faceMakersKnown }),
+        manifest: { ...stored.manifest, ...known },
+      });
   }, Effect.uninterruptible);
 
   const readVersion = Effect.fn("LocalCopies.readVersion")(function* (

@@ -21,7 +21,7 @@ import { newPartContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import type { drawnParts, NewParts } from "./newParts";
 import { PartDetail } from "./CadRobotPart";
-import { AssemblyInOnshape } from "./OpenOnshapeButton";
+import { OpenTabInOnshape } from "./OpenOnshapeButton";
 import { nameAmong, withoutNumber } from "./robotRows";
 import { CAD_SURFACE_CLASS, CAD_ADDED_CLASS } from "./surface";
 
@@ -205,7 +205,7 @@ export function MovedTooLate(props: {
           .filter((line) => line !== "")
           .join(" ")}
       </p>
-      <AssemblyInOnshape on={props.on} />
+      <OpenTabInOnshape tab={props.on} />
       <Button size="xs" variant="ghost-muted" className="shrink-0" onClick={props.onRead}>
         <T>Got it</T>
       </Button>

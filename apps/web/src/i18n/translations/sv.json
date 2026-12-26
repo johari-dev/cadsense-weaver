@@ -4284,6 +4284,12 @@
   "d16debbaee65e143": "Vissa ändringar kan finnas på den tillfälliga grenen.",
   "0fdb0998050ec0c6": "Weaver kunde inte bekräfta vad som hände med sammanslagningen, och Onshape har ändrats sedan dess. Vissa av de här ändringarna kan finnas i din huvudarbetsyta. Granska det i Onshape innan du skickar igen.",
   "f25315c0fa93b677": "Någon sparade i Onshape precis före sammanslagningen. Där ni båda ändrade samma sak behölls bara en version. Granska resultatet i Onshape.",
+  "e9fab2b7f815e2c4": [
+    "Någon sparade i Onshape precis före sammanslagningen, och den kan ha skrivit över ändringarna i: ",
+    { "i": 1, "v": "v" },
+    "."
+  ],
+  "5d02503e84aaec21": "För att få tillbaka något av det, öppna Versioner och historik i Onshape. Posten precis före sammanslagningen har dokumentet som personen lämnade det. Om sammanslagningen finns där två gånger, titta före den första.",
   "dc7085f821f6e022": "Din huvudarbetsyta kan innehålla mer eller mindre än det som kontrollerades. Granska det i Onshape.",
   "fb1122d05169b5ac": "Ta bort den tillfälliga grenen innan du skickar igen.",
   "0da81292839ee215": "Din lokala kopia är från före sammanslagningen. Synkronisera för att uppdatera den.",
