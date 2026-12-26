@@ -1778,7 +1778,7 @@ export default function ChatView(props: ChatViewProps) {
   useShowAgentsPart({
     // In a narrow window the panel would cover the chat.
     threadRef:
-      CAD_ENABLED && isServerThread && !embedded && !backgroundThread && !shouldUsePlanSidebarSheet
+      CAD_ENABLED && isServerThread && !embedded && !backgroundThread && !prefersPlanSidebarSheet
         ? activeThreadRef
         : null,
     draftTarget: composerDraftTarget,

@@ -188,19 +188,42 @@ it("O6 O7 stays behind the tab that the user is in", async () => {
   expect(app.active()).toBe("files");
 });
 
-it("O8 does not cover the chat of a narrow window", async () => {
+it("O8 does not cover the chat of a narrow window, also after a panel that filled it", async () => {
   await using app = await openChat(threadWithHistory("thread-narrow", 1), { width: 900 });
+  await act(() => {
+    app.panels.open(app.ref, "files");
+    app.panels.setMaximized(app.ref, true);
+    app.panels.close(app.ref);
+  });
   await app.edits();
   await app.goesOn();
   expect(app.isOpen()).toBe(false);
 });
 
+it("O8 leaves the chat beside it when the panel filled the window before it was closed", async () => {
+  await using app = await openChat(threadWithHistory("thread-maximized", 1));
+  await act(() => {
+    app.panels.open(app.ref, "files");
+    app.panels.setMaximized(app.ref, true);
+    app.panels.close(app.ref);
+  });
+  await app.edits();
+  await expect.element(panel).toBeVisible();
+  await app.goesOn();
+});
+
 it("O4 waits for the user to come back from the settings, in that chat alone", async () => {
   await using app = await openChat(threadWithHistory("thread-away", 1));
+  // They leave the message box with it, which it would else take for the moment to open.
+  await composer.click();
+  await userEvent.keyboard("Make it");
+  await app.edits();
+  await app.goesOn();
   await act(() => app.router.navigate({ to: "/settings/general" }));
   await expect.poll(() => app.router.state.location.pathname).toBe("/settings/general");
-  await app.edits();
-  await expect.poll(app.isOpen).toBe(false);
+  await expect.element(page.getByRole("dialog").first()).toBeVisible();
+  expect(app.isOpen()).toBe(false);
+  await act(() => useComposerDraftStore.getState().clearComposerContent(app.ref));
   await act(() => app.router.navigate({ to: `/${ENVIRONMENT_ID}/${app.ref.threadId}` }));
   await expect.element(panel).toBeVisible();
   const other = scopeThreadRef(ENVIRONMENT_ID, threadWithHistory("thread-other", 1).id);

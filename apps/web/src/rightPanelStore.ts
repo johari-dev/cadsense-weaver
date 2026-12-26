@@ -661,9 +661,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const active = surfaces.find(({ id }) => id === activeSurfaceId);
           // In front of a side chat it would unmount what is typed there.
           const activate = !isOpen || (!isUserInPanel && active?.kind !== "thread");
-          return automaticUpdate(state, scopedThreadKey(ref), (thread) =>
-            upsertSurface(thread, singletonSurface("cad"), activate),
-          );
+          return automaticUpdate(state, scopedThreadKey(ref), ({ maximized, ...thread }) => ({
+            ...upsertSurface(thread, singletonSurface("cad"), activate),
+            // One that was closed while it filled the window would take the chat away.
+            ...(isOpen && maximized && { maximized }),
+          }));
         }),
       open: (ref, kind) =>
         set((state) =>
