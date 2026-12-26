@@ -502,6 +502,26 @@ it("still warns of a feature that failed in a part without a preview", async () 
   await expect.element(app.panel).not.toMatchTextContent(/No preview of changes/);
 });
 
+it("names a feature of the draft that cannot be built, too, in a part without a preview", async () => {
+  const why = "This computer does not rebuild the original part as Onshape does.";
+  const originalStop = { featureId: null, reason: "differs-from-onshape", message: why } as const;
+  const stop = { ...rebuiltHere(3, "bolts").stop!, unbuildable: "Bolt holes", noShapeWhy: why };
+  const { features } = rebuiltHere(3, "bolts");
+  await using app = await openPanel({
+    draft,
+    ...rebuilt(withoutPreview(3, { features, stop, originalStop })),
+  });
+  await expect
+    .element(
+      app.panel.getByText(
+        /Weaver cannot build “Bolt holes” on this computer yet\. This computer does not/,
+      ),
+      SLOW,
+    )
+    .toBeVisible();
+  await expect.element(app.panel.getByText("No preview of changes for this part")).toBeVisible();
+});
+
 it("says nothing of a missing preview once Onshape has the changes", async () => {
   await using app = await openPanel({ draft, ...rebuilt(withoutPreview(3)) });
   const title = app.panel.getByText("No preview of changes for this part");
@@ -518,6 +538,13 @@ it("says nothing of a missing preview once Onshape has the changes", async () =>
     await expect.element(main).toHaveAttribute("aria-pressed", "true");
     await expect.element(title).not.toBeInTheDocument();
   }
+  // What was changed after it was sent is only here.
+  const newer = { draft: draftOf(CHANGES, 4), ...rebuilt(withoutPreview(4)) };
+  await act(() =>
+    app.cad.set({ ...newer, batch: batchOf({ _tag: "ready-to-merge", problems: [] }) }),
+  );
+  await main.click();
+  await expect.element(title).toBeVisible();
   // Without it the changes are only here again.
   await act(() => app.cad.set({ batch: null }));
   await expect.element(title).toBeVisible();
