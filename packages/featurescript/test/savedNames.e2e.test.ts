@@ -170,6 +170,91 @@ describe("parts named by their edges", () => {
       expect(rebuilt(drawn, raised(one), ...drill(lower)).why).toMatch(gone);
   });
 
+  // Six lines from (-20, 0) to (20, 0), up and down.
+  const zigzag = [-20, -12, -6, 0, 6, 12, 20].map((x, i): Spot => [x, i % 2 ? 2 : 0]);
+  const zig = zigzag.slice(1).map((to, i) => line(`z${i}`, zigzag[i]!, to));
+  const across = (...between: NonNullable<FeatureJson["entities"]>) =>
+    sketch("Stairs", ...zig.slice(0, 3), ...between, ...zig.slice(3));
+  const byZig = ["z0", "z1", "z2", "z3", "z4", "z5"];
+  const onEnd = (names: string[]) =>
+    feature(
+      "Top",
+      "newSketch",
+      [
+        picks(
+          "sketchPlane",
+          made("CAP_FACE", "FACE", "Up/opExtrude", {
+            isStart: false,
+            ...from(...names.map(curve)),
+          }),
+        ),
+      ],
+      { btType: "BTMSketch-151", entities: [circle("t", [0, 0], 1)], constraints: [] },
+    );
+
+  it("nor one side of a line for the other, when both have the same curves around them", () => {
+    const disc = across(circle("disc", [0, 0], 20));
+    for (const y of [-10, 10]) {
+      const up = [disc, raised(region(0, y))];
+      expect(volumes(...up)).toHaveLength(1);
+      expect(rebuilt(...up, ...drill(bodyOf(...byZig))).why).toMatch(gone);
+      expect(rebuilt(...up, onEnd(byZig)).why).toMatch(gone);
+    }
+    // With nothing on the other side, it's clear.
+    const half = across(line("a", [20, 0], [0, -30]), line("b", [0, -30], [-20, 0]));
+    expect(rebuilt(half, extrude("Up", "Stairs", "1 mm"), onEnd(byZig)).why).toBe("");
+  });
+
+  it("nor for two regions together on the other side of it", () => {
+    const side = (name: string, y: number) => {
+      const corners: Spot[] = [
+        [20, 0],
+        [20, y],
+        [-20, y],
+        [-20, 0],
+      ];
+      return corners.slice(1).map((to, i) => line(`${name}${i}`, corners[i]!, to));
+    };
+    const drawn = sketch(
+      "Stairs",
+      line("low", [0, 2], [0, -20]),
+      ...zig.slice(0, 3),
+      ...side("u", 12),
+      ...side("d", -20),
+      ...zig.slice(3),
+      line("high", [0, 2], [0, 12]),
+    );
+    for (const y of [-10, 8]) {
+      const up = [drawn, raised(region(-10, y), region(10, y))];
+      expect(volumes(...up)).toHaveLength(1);
+      expect(rebuilt(...up, ...drill(bodyOf(...byZig))).why).toMatch(gone);
+      expect(rebuilt(...up, onEnd(byZig)).why).toMatch(gone);
+    }
+  });
+
+  it("knows a round plate by its holes, and still when a later sketch has its outline", () => {
+    // Its name could also be that of the plate with a hole in the middle of the list filled in.
+    const holes = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+      circle(`h${i}`, [14 * Math.cos((i * Math.PI) / 4), 14 * Math.sin((i * Math.PI) / 4)], 2),
+    );
+    const drawn = sketch("Stairs", circle("disc", [0, 0], 20), ...holes);
+    const plate = bodyOf("disc", "h0", "h1", "h5", "h6", "h7");
+    const later = feature(
+      "Later",
+      "newSketch",
+      [written("sketchPlane", 'qCapEntity(makeId("Up"), CapType.END, EntityType.FACE)')],
+      { btType: "BTMSketch-151", entities: [circle("l", [0, 0], 3)], constraints: [] },
+    );
+    const up = [drawn, raised(region(0, 0)), later];
+    expect(
+      volumes(
+        ...up,
+        sketch("Holes", circle("h", [0, 0], 1)),
+        extrude("Cut", "Holes", "1 mm", picks("booleanScope", plate)),
+      ),
+    ).toEqual(near((400 - 32 - 1) * Math.PI));
+  });
+
   it("nor with an outline that the sketch has from the face it's on", () => {
     const base = [sketch("Base", circle("disc", [0, 0], 20)), extrude("Under", "Base", "1 mm")];
     const drawn = feature(
@@ -217,6 +302,45 @@ describe("parts named by their edges", () => {
     ]);
     expect(rebuilt(drawn, raised(region(-9.5, -1)), round).why).toBe("");
     expect(rebuilt(drawn, raised(region(9.5, -1)), round).why).toMatch(gone);
+  });
+
+  it("doesn't take the chamfer of a corner of six curves for one of another", () => {
+    // Six lines meet in the middle of a disc, and a seventh may, too. Two quarters have none in them.
+    const spokes = [0, 90, 120, 180, 270, 300].map((angle, i) => {
+      const at = (angle * Math.PI) / 180;
+      return line(`p${i}`, [0, 0], [10 * Math.cos(at), 10 * Math.sin(at)]);
+    });
+    const wheel = (from_: number) =>
+      sketch(
+        "Stairs",
+        ...spokes.slice(0, 3),
+        line("extra", [-from_, from_], [-7, 7]),
+        circle("disc", [0, 0], 10),
+        ...spokes.slice(3),
+      );
+    const six = from(...["p0", "p1", "p2", "p3", "p4", "p5"].map(curve));
+    const middle =
+      'qContainsPoint(qCreatedBy(makeId("Up"), EntityType.EDGE), vector(0, 0, 0.5) * millimeter)';
+    const bevel = feature("Bevel", "chamfer", [
+      choice("chamferType", "ChamferType", "EQUAL_OFFSETS"),
+      written("entities", middle),
+      amount("width", "0.1 mm"),
+    ]);
+    const onBevel = feature(
+      "Top",
+      "newSketch",
+      [picks("sketchPlane", made("BLEND_FACE", "FACE", "Bevel/opChamfer", six))],
+      { btType: "BTMSketch-151", entities: [circle("t", [0, 0], 0.01)], constraints: [] },
+    );
+    const part = (from_: number, x: number, y: number) => [
+      wheel(from_),
+      raised(region(x, y)),
+      bevel,
+    ];
+    expect(rebuilt(...part(1, 4, 3)).why).toBe("");
+    expect(rebuilt(...part(0, -4, -3)).why).toBe("");
+    expect(rebuilt(...part(1, 4, 3), onBevel).why).toBe("");
+    expect(rebuilt(...part(0, -4, -3), onBevel).why).toMatch(gone);
   });
 
   it.each([
