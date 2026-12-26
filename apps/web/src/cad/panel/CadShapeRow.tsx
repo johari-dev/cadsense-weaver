@@ -348,7 +348,7 @@ export function CadShapeRow(props: {
             <p
               className={cn(
                 "font-medium",
-                folded && "truncate leading-8 pointer-coarse:leading-12",
+                folded && "truncate leading-6",
                 shownNews.isProblem && "text-warning-foreground",
               )}
             >

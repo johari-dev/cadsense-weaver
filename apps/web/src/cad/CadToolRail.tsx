@@ -52,8 +52,7 @@ export function HeaderButton(props: {
         <Button
           variant="ghost"
           size={props.children == null ? "icon-xs" : "compact"}
-          // The base button is larger on a wide window, but the header also has numbers that are no button.
-          className="sm:text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           aria-label={props.label}
           aria-expanded={props.expanded}
           aria-controls={props.controls}
@@ -61,7 +60,10 @@ export function HeaderButton(props: {
           onClick={props.onClick}
         >
           {Icon === null ? null : <Icon aria-hidden />}
-          {props.children}
+          {/* The button's own text is larger on a wide window than the header's numbers that are no button. */}
+          {props.children == null ? null : (
+            <span className="contents text-xs">{props.children}</span>
+          )}
         </Button>
       }
     />
