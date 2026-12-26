@@ -1122,7 +1122,7 @@ live("V8 says which new sketches a person can hardly change by hand", () =>
       edits: adding(loose!, rail!, plateSketch, undimensioned),
     });
     expect(first.sketches).toBe(
-      '2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no constraints, "Square" (square) has no dimension.',
+      'Weaver added constraints for ends that meet and lines that are exactly horizontal or vertical to "Rail sketch" (railSketch). 2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no dimension, "Square" (square) has no dimension.',
     );
     // Only what this call draws counts: the rest may be the user's.
     const { sketches } = yield* call("cad_edit", {

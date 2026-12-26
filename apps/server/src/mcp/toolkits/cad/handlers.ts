@@ -24,11 +24,12 @@ import { changeLines, featureLine, featurePage, firstFew, variableLines } from "
 import { invalid, STILL_EDITING, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
+import { withObviousConstraints } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
 import { rebuildLines } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
-import { looseSketches } from "./sketches.ts";
+import { heldSketches, looseSketches } from "./sketches.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -189,7 +190,9 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
           : BUILT_IN.has(after)
             ? null
             : (yield* existing(after)).featureId;
-      const feature = yield* complete(added);
+      const drawn = yield* complete(added);
+      const feature = drawn.featureType === "newSketch" ? withObviousConstraints(drawn) : drawn;
+      current.set(featureId, feature);
       operations.push({ _tag: "add-feature", feature, afterFeatureId });
       order.splice(afterFeatureId === null ? 0 : order.indexOf(afterFeatureId) + 1, 0, featureId);
     } else if (edit.action === "update") {
@@ -441,7 +444,9 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
                 : "the draft changed again right after"
             }. Use cad_read, then cad_check.`,
           };
-        const loose = looseSketches(operations);
+        const sketches = [heldSketches(edits, operations), looseSketches(operations)]
+          .flatMap((line) => line ?? [])
+          .join(" ");
         return {
           revision: named.revision,
           changes: bounded([...lookLines(after, named.bodies), ...changeLines(after)]),
@@ -451,7 +456,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
             // Those of the shape after the edit, if it is known.
             parts: bounded(partLines(after, named.bodies).parts),
           }),
-          ...(loose !== null && { sketches: clip(loose) }),
+          ...(sketches !== "" && { sketches: clip(sketches) }),
           ...(late !== null && { warning: late.words }),
         };
       }),

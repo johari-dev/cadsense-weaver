@@ -2,6 +2,7 @@ import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 
 import { isObject } from "./feature.ts";
+import type { CadEdit } from "./tools.ts";
 
 /** What keeps a person from changing this sketch by hand, or null. */
 const looseness = ({ entities, constraints }: OnshapeFeature) => {
@@ -13,6 +14,29 @@ const looseness = ({ entities, constraints }: OnshapeFeature) => {
     Array.isArray(constraint.parameters) &&
     constraint.parameters.some((one) => isObject(one) && typeof one.expression === "string");
   return list.some(isDimension) ? null : "no dimension";
+};
+
+/** One line about the new sketches that got their constraints from Weaver. */
+export const heldSketches = (
+  edits: ReadonlyArray<CadEdit>,
+  operations: ReadonlyArray<CadOperation>,
+): string | null => {
+  const isBare = (constraints: unknown) => !Array.isArray(constraints) || constraints.length === 0;
+  const bare = new Set(
+    edits.flatMap((edit) =>
+      edit.action === "add" && isBare(edit.feature.constraints) ? [edit.feature.featureId] : [],
+    ),
+  );
+  const held = operations.flatMap((one) =>
+    one._tag === "add-feature" &&
+    bare.has(one.feature.featureId) &&
+    !isBare(one.feature.constraints)
+      ? [`"${shownName(one.feature)}" (${one.feature.featureId})`]
+      : [],
+  );
+  return held.length === 0
+    ? null
+    : `Weaver added constraints for ends that meet and lines that are exactly horizontal or vertical to ${held.join(", ")}.`;
 };
 
 /** One line about the new sketches that fall apart, or keep their size, when somebody changes them by hand. */

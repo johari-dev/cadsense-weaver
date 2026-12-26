@@ -25,7 +25,7 @@ interface Drawing {
   readonly curves: ReadonlyMap<string, Curve>;
 }
 
-const drawingOf = (sketch: OnshapeFeature): Drawing => {
+export const drawingOf = (sketch: OnshapeFeature): Drawing => {
   const points = new Map<string, Point>();
   const curves = new Map<string, Curve>();
   for (const { entityId: id, geometry, startParam, endParam, x, y } of objects(sketch.entities)) {
