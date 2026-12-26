@@ -116,6 +116,8 @@ interface Compiled {
   readonly either?: readonly (readonly Residual[])[];
   /** A sided equation's other branches, farther from the drawing than the one in `residuals`. */
   readonly others?: readonly (readonly Residual[])[];
+  /** Whether a solution is one this was compiled for. Its equations hold for others too. */
+  readonly isKept?: (x: Vars) => boolean;
 }
 
 /** One way a sided equation can hold, and how far the drawing is from it (in its own units). */
@@ -895,6 +897,7 @@ function offsets(
       ...other.residuals,
       residual([...one.parts, ...other.parts], (x) => p * one.off(x) - q * other.off(x)),
     ],
+    isKept: (x) => p * one.off(x) >= ZERO_LENGTH && q * other.off(x) >= ZERO_LENGTH,
   };
 }
 
@@ -1001,9 +1004,10 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
   });
   if (!pattern.open) {
     const share = (2 * Math.PI) / pattern.count;
-    // Half a turn is the same either way round.
+    // Half a turn is the same either way round, and so are copies that are all half a turn away.
+    const isHalf = pairs.every(({ steps }) => (2 * steps[0]) % pattern.count === 0);
     return nearest(
-      (pattern.count === 2 ? [share] : [share, -share]).map((angle) => {
+      (isHalf ? [share] : [share, -share]).map((angle) => {
         const residuals = equations(turnedBy(() => angle));
         return { residuals, off: off(residuals) };
       }),
@@ -1459,6 +1463,7 @@ export function solveConstraints(
     drawn: ReadonlySet<Residual>;
     others: readonly (readonly Residual[])[];
   }[] = [];
+  const sidesKept: { constraint: SketchConstraint; isKept: (x: Vars) => boolean }[] = [];
   for (const constraint of constraints) {
     const compiled = compile(layout, constraint, x0, joined);
     if (!("residuals" in compiled)) return null;
@@ -1467,6 +1472,7 @@ export function solveConstraints(
       fixed.add(index);
       fixedBy.set(index, [...(fixedBy.get(index) ?? []), constraint]);
     }
+    if (compiled.isKept) sidesKept.push({ constraint, isKept: compiled.isKept });
     if (compiled.either) {
       forks.push(compiled.either);
       forkOf.set(compiled.either, constraint);
@@ -1739,6 +1745,11 @@ export function solveConstraints(
   }
   if (!holds(residuals, x, 1) || !measurable(x, kept)) return null;
   if (!forks.every((fork) => fork.some((branch) => holds(branch, x, 1)))) return null;
+  const crossed = sidesKept.find(({ isKept }) => !isKept(x));
+  if (crossed)
+    return unsupported(
+      `The sketch would have to move the offset curves of ${crossed.constraint.id} onto or across their originals, and what Onshape does then isn't known.`,
+    );
   // A distance between lines holds the ends of one, each to zeroLength. On a short line, or one the
   // solve made short, that hides an angle which contradicts it.
   for (const constraint of constraints) {

@@ -122,6 +122,20 @@ describe("points and dimensions", () => {
     expect(ring!.radius).toBeCloseTo(5, 6);
   });
 
+  it("stops at a dimension that can't be read", () => {
+    const ring = circle("ring", [0, 0], 5);
+    const size = tie("DIAMETER", { localFirst: "ring", length: "30 mm" });
+    const driven = { btType: "BTMParameterString-149", parameterId: "driven", value: "true" };
+    expect(solve([ring], [{ ...size, parameters: [...size.parameters!, driven] }]).why).toMatch(
+      /driven isn't true or false/,
+    );
+    const half = { btType: "BTMParameterString-149", parameterId: "halfSpace0", value: "left" };
+    const gap = distance("12 mm", "ring", "at");
+    expect(
+      solve([ring, dot("at", [9, 0])], [{ ...gap, parameters: [...gap.parameters!, half] }]).why,
+    ).toMatch(/halfSpace0 is neither LEFT nor RIGHT/);
+  });
+
   it("holds what isn't a dimension, whatever it says about showing a size", () => {
     const [side] = solved(
       [line("side", [0, 0], [25, 7])],
@@ -428,6 +442,13 @@ describe("patterns", () => {
     expect(said(wrong("localInstance0,1", { parameterId: "localInstance2,1" })).why).toMatch(
       /doesn't list every copy/,
     );
+    expect(said(wrong("localInstance0,1", { parameterId: "localInstance0,01" })).why).toMatch(
+      /localInstance0,01 is not supported/,
+    );
+    const along = { btType: "BTMParameterString-149", parameterId: "localDirection1", value: "h0" };
+    expect(said({ ...pattern, parameters: [...pattern.parameters!, along] }).why).toMatch(
+      /localDirection1 is not supported/,
+    );
     expect(said(change("patternc1", "4 mm")).why).toMatch(/patternc1 has to be a plain number/);
     expect(said(wrong("localInstance0,1", { parameterId: "localInstance0,1,0" })).why).toMatch(
       /localInstance0,1,0 is not supported locally yet for a CIRCULAR_PATTERN/,
@@ -509,11 +530,39 @@ describe("offsets of two curves at once", () => {
     expect(run("external 0.start").why).toMatch(/Two things in a sketch have the name external 0/);
   });
 
+  it.each([
+    ["onto its original", 10],
+    ["across it", 6],
+  ])("stops where a size would move an offset curve %s", (_, across) => {
+    const { why } = solve(
+      [base, wall, circle("bend", [0, -20], 5), circle("round", [0, -20], 7)],
+      [
+        fix("base"),
+        fix("bend"),
+        offset("bend", "round"),
+        tie("DIAMETER", { localFirst: "round", length: `${across} mm` }),
+      ],
+    );
+    expect(why).toMatch(/onto or across their originals/);
+  });
+
+  it("stops where one side of a constraint is said twice", () => {
+    const drawn = [base, wall, line("third", [0, 9], [20, 9]), dot("m", [10, 5])];
+    const said = (type: string, fields: Readonly<Record<string, string>>) =>
+      solve(drawn, [tie(type, fields)]).why;
+    expect(
+      said("OFFSET", { localOffset: "wall", localMaster: "base", localEntity2: "third" }),
+    ).toMatch(/both localEntity2 and localMaster/);
+    expect(
+      said("PARALLEL", { localFirst: "wall", localEntity1: "third", localSecond: "base" }),
+    ).toMatch(/both localFirst and localEntity1/);
+  });
+
   it("stops at offsets that say too little, or more than is known", () => {
     const drawn = [base, wall, circle("bend", [0, -20], 5), circle("round", [0, -20], 7)];
     const said = (fields: Readonly<Record<string, string>>) =>
       solve(drawn, [tie("OFFSET", { localMaster: "base", localOffset: "wall", ...fields })]).why;
-    expect(said({ localSecond: "bend" })).toMatch(/another number of originals/);
+    expect(said({ localSecond: "bend" })).toMatch(/both localSecond and localMaster/);
     expect(said({ localSecondOffset: "round" })).toMatch(/another number of originals/);
     expect(
       said({ localSecond: "bend", localSecondOffset: "round", alignment: "ANTI_ALIGNED" }),

@@ -399,7 +399,10 @@ function partOf(entity: SketchEntity, part: SketchRef["part"]): Vec2 | null {
 const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
 
 /** What else a sketch pattern names besides its copies. */
-const PATTERN_FIELDS = ["localPivot", "localDirection1", "localDirection2"];
+const PATTERN_FIELDS = {
+  CIRCULAR_PATTERN: ["localPivot"],
+  LINEAR_PATTERN: ["localDirection1", "localDirection2"],
+} satisfies Record<(typeof PATTERN_TYPES)[number], readonly string[]>;
 
 /**
  * Reads a sketch pattern: `localInstance<thing>,<step>` for a circular one and
@@ -437,9 +440,12 @@ function patternOf(
   const most: [number, number] = [0, 0];
   for (const [key] of definition.entries()) {
     const field = String(untag(key));
-    const found = /^localInstance(\d+),(\d+)(?:,(\d+))?$/.exec(field);
+    const found = /^localInstance(0|[1-9]\d*),(0|[1-9]\d*)(?:,(0|[1-9]\d*))?$/.exec(field);
     if (!found) {
-      if (/^(local|external)/.test(field) && !PATTERN_FIELDS.includes(field))
+      if (
+        /^(local|external)/.test(field) &&
+        !(PATTERN_FIELDS[type] as readonly string[]).includes(field)
+      )
         return call.unsupported(`The sketch pattern field ${field} is not supported locally yet.`);
       continue;
     }
@@ -522,12 +528,37 @@ function constraintOf(
   if (pattern) return patternOf(call, handle, id, pattern, definition);
   // Such a dimension only shows a size the others give.
   const sized = [...DIMENSION_TYPES, "ANGLE", "CENTERLINE_DIMENSION"].includes(given);
-  if (sized && untag(definition.getField("driven")) === true) return null;
+  const driven = untag(definition.getField("driven"));
+  if (sized && driven !== undefined && typeof driven !== "boolean")
+    return call.unsupported(
+      "A sketch dimension whose driven isn't true or false is not supported locally yet.",
+    );
+  if (sized && driven) return null;
   for (const [key] of definition.entries()) {
     const name = String(untag(key));
     if (/^(local|external)/.test(name) && !REFERENCE_FIELDS.includes(name))
       return call.unsupported(`The sketch constraint field ${name} is not supported locally yet.`);
   }
+  // What each side of it is may be said once. A double offset has two originals, counted below.
+  const isDouble = given === "OFFSET" && definition.getField("localSecondOffset") !== undefined;
+  const saidOnce = [
+    [...FIRST, ...EXTERNAL_FIRST],
+    isDouble ? ["localMaster", "externalMaster"] : [...SECOND, ...EXTERNAL_SECOND],
+    isDouble ? ["localSecond", "externalSecond"] : [],
+  ];
+  for (const fields of saidOnce) {
+    const said = fields.filter((field) => definition.getField(field) !== undefined);
+    if (said.length > 1)
+      return call.unsupported(
+        `A sketch constraint with both ${said.slice(0, 2).join(" and ")} is not supported locally yet.`,
+      );
+  }
+  const stray = [...SECOND, ...EXTERNAL_SECOND].find(
+    (field) =>
+      isDouble && !/Master$|Second$/.test(field) && definition.getField(field) !== undefined,
+  );
+  if (stray)
+    return call.unsupported(`A double sketch offset with ${stray} is not supported locally yet.`);
   const ref = (field: string) => {
     const name = untag(definition.getField(field));
     if (name === undefined) return null;
@@ -627,7 +658,12 @@ function constraintOf(
     if (!Number.isFinite(length)) return regenError(call, "SKETCH_DIMENSION_INFINITY");
     const halves = ["halfSpace0", "halfSpace1"].map((field) => {
       const half = untag(definition.getField(field));
-      return half === "LEFT" ? 1 : half === "RIGHT" ? -1 : null;
+      if (half === undefined) return null;
+      return half === "LEFT"
+        ? 1
+        : half === "RIGHT"
+          ? -1
+          : call.unsupported(`The sketch constraint field ${field} is neither LEFT nor RIGHT.`);
     });
     return { ...fields, type: dimension, length, halves: [halves[0]!, halves[1]!] };
   }
