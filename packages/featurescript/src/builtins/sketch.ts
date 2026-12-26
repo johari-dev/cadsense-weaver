@@ -404,7 +404,7 @@ function patternOf(
   id: string,
   type: (typeof PATTERN_TYPES)[number],
   definition: FsMap,
-): SketchConstraint {
+): SketchConstraint | null {
   const named = (field: string) => {
     const name = untag(definition.getField(field));
     if (typeof name !== "string" || name === "") return null;
@@ -429,6 +429,8 @@ function patternOf(
     const ref = named(field);
     if (ref) things.set(Number(found[1]), [...(things.get(Number(found[1])) ?? []), { at, ref }]);
   }
+  // All its copies were deleted.
+  if ([...things.values()].every((all) => all.length < 2)) return null;
   // The copies are entities of their own, so another number of them would have to be drawn anew.
   const counts = ["patternc1", "patternc2"].map((field, i) => {
     const count = untag(definition.getField(field));

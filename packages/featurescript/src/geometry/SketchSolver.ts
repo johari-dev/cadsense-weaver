@@ -231,13 +231,17 @@ class Layout {
   readonly implicit = new Map<string, Residual[]>();
   /** The curves that stay as drawn, by the unknowns of the points they go by. */
   readonly shaped = new Map<number, string>();
+  private effort = 0;
   /** The size of the entity whose unknowns are being added. */
   private size = 1e-3;
   private readonly geometry = new Map<string, Geometry>();
   /** How to read each entity back from the unknowns, in sketch order. */
   private readonly readers: ((x: Vars) => SketchEntity)[] = [];
 
-  constructor(entities: readonly SketchEntity[]) {
+  constructor(
+    entities: readonly SketchEntity[],
+    private readonly onTooMuch?: () => never,
+  ) {
     for (const entity of entities) {
       const owner = entity.id;
       const first = this.x0.length;
@@ -380,6 +384,12 @@ class Layout {
     return [...this.geometry.values()].filter(
       (g): g is LineGeometry => g.kind === "line" && g.part === null,
     );
+  }
+
+  /** Counts one step on so many equations, and stops the solve past MOST_EFFORT. */
+  spend(equations: number) {
+    this.effort += equations ** 2;
+    if (this.effort > MOST_EFFORT) this.onTooMuch?.();
   }
 
   resolve(ref: SketchRef): Geometry | undefined {
@@ -682,8 +692,7 @@ function compile(
             ? g.point
             : null;
       const [p, q] = [center(a), center(b)];
-      if (!p || !q || (a.kind === "point" && b.kind === "point"))
-        return error("SKETCH_CONCENTRIC_INPUT_ERROR");
+      if (!p || !q) return error("SKETCH_CONCENTRIC_INPUT_ERROR");
       return only(...coincide(p, q));
     }
     case "MIDPOINT": {
@@ -1332,16 +1341,18 @@ function distance(
   }
   const rims = (x: Vars) =>
     round.reduce((sum, { circle, half }) => sum + half! * x[circle.radius]!, 0);
-  // One inside the other can be measured either way along the line. Drawn around one center there is
-  // no such line; `solveConstraints` stops if they'd part.
-  return between(x0) < ZERO_LENGTH
-    ? only(residual(parts, (x) => rims(x) - length))
-    : nearest(
-        [1, -1].map((way) => {
-          const off = (x: Vars) => way * between(x) + rims(x) - length;
-          return { residuals: [residual(parts, off)], off: Math.abs(off(x0)) };
-        }),
-      );
+  // One inside the other can be measured either way along that line.
+  const ways = [1, -1].map((way) => {
+    const off = (x: Vars) => way * between(x) + rims(x) - length;
+    return { residuals: [residual(parts, off)], off: Math.abs(off(x0)) };
+  });
+  if (between(x0) >= ZERO_LENGTH) return nearest(ways);
+  // Drawn around one center there is no such line; `solveConstraints` stops if they'd part.
+  return {
+    residuals: [residual(parts, (x) => rims(x) - length)],
+    fixed: [],
+    others: ways.map(({ residuals }) => residuals),
+  };
 }
 
 // ------------------------------------------------------------------ solving
@@ -1397,7 +1408,11 @@ export function solveConstraints(
   },
 ): SketchEntity[] | null {
   if (constraints.length === 0) return [...entities];
-  const layout = new Layout(entities);
+  const layout = new Layout(entities, () =>
+    unsupported(
+      "This sketch doesn't hold as drawn, and is too big to search for how it would. Draw it nearer to its constraints.",
+    ),
+  );
   const x0 = Float64Array.from(layout.x0);
   const joined = coincidentPoints(layout, constraints);
   const residuals: Residual[] = [];
@@ -1704,7 +1719,8 @@ export function solveConstraints(
     );
     const parted = (v: Vars) =>
       centers[0] && centers[1] ? norm(sub(centers[0].at(v), centers[1].at(v))) : 0;
-    if ((l?.kind === "circle" || m?.kind === "circle") && parted(x0) < ZERO_LENGTH) {
+    const sided = constraint.halves?.some(Boolean);
+    if (sided && (l?.kind === "circle" || m?.kind === "circle") && parted(x0) < ZERO_LENGTH) {
       if (parted(x) >= ZERO_LENGTH)
         return unsupported(
           `The sketch would have to part the centers that distance ${constraint.id} is drawn around, and how Onshape does that isn't known here.`,
@@ -1745,6 +1761,12 @@ function combinations<T>(forks: readonly (readonly T[])[]): T[][] {
 
 /** Perturbed starts a degenerate group gets after its plain solve fails. */
 const SEEDS = 4;
+/**
+ * The most a sketch's solve may cost, one Jacobian or damped step on `m` equations counting m^2:
+ * about 15 seconds. Only big sketches that don't hold as drawn get there, by searching. The run
+ * stops there, always at the same place whatever the computer.
+ */
+const MOST_EFFORT = 5e8;
 
 /** Equations that share no free unknowns with any other group's. */
 interface Group {
@@ -2193,6 +2215,7 @@ function iterate(
   let damping = 1e-9;
   for (let iteration = 0; iteration < 100 && !holds(residuals, x, 1e-4); iteration++) {
     if (++work.done > work.limit) break;
+    layout.spend(residuals.length);
     const full = jacobian(x, residuals, unknowns, layout);
     // Once left out, an equation stays out of this run: taking it back as soon as it looks
     // independent again would switch the steps' direction back and forth.
@@ -2206,6 +2229,7 @@ function iterate(
     const normal = normalMatrix(J);
     let improved = false;
     while (!improved && damping < 1e8 && ++work.done <= work.limit) {
+      layout.spend(residuals.length);
       const step = dampedStep(J, normal, target, damping);
       if (!step) {
         damping *= 10;
