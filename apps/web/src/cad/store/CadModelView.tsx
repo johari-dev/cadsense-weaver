@@ -170,7 +170,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     requested.current = request;
     show();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another attempt asks for the same again
-  }, [request, attempt]);
+  }, [request, props.isHeld, attempt]);
 
   return (
     <div className="relative size-full">

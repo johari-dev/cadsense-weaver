@@ -2678,7 +2678,7 @@ async function openPair() {
   return opening;
 }
 
-// A part that outgrows the view. The failures (V1 to V18) are in the lane's list.
+// A part that outgrows the view. The failures (V1 to V23) are in the lane's list.
 it("V1 V3 fits a part that has outgrown the view from the same side, and no smaller one", async () => {
   using opened = await openPair();
   const { viewer } = opened;
@@ -2715,25 +2715,41 @@ it("V10 V11 goes by where the camera is headed", async () => {
   expect(isInPicture(viewer, pair(0.2))).toBe(true);
 });
 
+/** The right button in the viewer, which the browser stops calling active once its menu was due. */
+const rightButton = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) => {
+  const frame = window.frameElement?.getBoundingClientRect();
+  return cdp().send("Input.dispatchMouseEvent", {
+    type,
+    x: (frame?.x ?? 0) + x,
+    y: (frame?.y ?? 0) + 100,
+    button: "right",
+    buttons: type === "mouseReleased" ? 0 : 2,
+    clickCount: 1,
+  });
+};
+
 it("V4 V12 does not take the part from the hand that turns it, whichever button that uses", async () => {
   using opened = await openPair();
   const { viewer } = opened;
-  const frame = window.frameElement?.getBoundingClientRect();
-  const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number) =>
-    cdp().send("Input.dispatchMouseEvent", {
-      type,
-      x: (frame?.x ?? 0) + x,
-      y: (frame?.y ?? 0) + 100,
-      button: "right",
-      buttons: type === "mouseReleased" ? 0 : 2,
-      clickCount: 1,
-    });
-  await mouse("mousePressed", 100);
-  await mouse("mouseMoved", 140);
+  await rightButton("mousePressed", 100);
+  await rightButton("mouseMoved", 140);
   await until(() => expect(viewer.camera()!.azimuth).not.toBe(FRONT_CAMERA.azimuth));
   await viewer.show("large", "in-view");
-  await mouse("mouseMoved", 150);
-  await mouse("mouseReleased", 150);
+  await rightButton("mouseMoved", 150);
+  await rightButton("mouseReleased", 150);
+  expect((await restingCamera(viewer)).distance).toBe(FRONT_CAMERA.distance);
+});
+
+it("V20 does not take it from a hand that starts to turn before the new version is drawn", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await rightButton("mousePressed", 100);
+  viewer.suspend();
+  const shown = viewer.show("large", "in-view");
+  await rightButton("mouseMoved", 140);
+  viewer.resume();
+  await shown;
+  await rightButton("mouseReleased", 140);
   expect((await restingCamera(viewer)).distance).toBe(FRONT_CAMERA.distance);
 });
 
@@ -2772,16 +2788,49 @@ it("V14 V15 V16 is not moved by a look at another version in between", async () 
   expect(isInPicture(viewer, pair(0.05))).toBe(true);
 });
 
-it("V17 leaves the view alone for a part that stays in view while the canvas has no size", async () => {
+it("V17 V21 judges a version that comes while the canvas has no size once it has one", async () => {
   using opened = await openPair();
   const { viewer, host } = opened;
   await viewer.load("same", cubes(pair(0.011)));
-  host.style.height = "0";
-  await until(async () => expect(await viewer.capture()).toBeNull());
-  const shown = viewer.show("same", "in-view");
-  host.style.height = "300px";
-  await shown;
-  expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  const showHidden = async (modelId: string) => {
+    host.style.height = "0";
+    await until(async () => expect(await viewer.capture()).toBeNull());
+    const shown = viewer.show(modelId, "in-view");
+    host.style.height = "300px";
+    await shown;
+    return restingCamera(viewer);
+  };
+  expect(await showHidden("same")).toEqual(FRONT_CAMERA);
+  await showHidden("large");
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
+});
+
+it.each(["in-view", "current"] as const)(
+  "V19 forgets a larger version that was replaced before it was drawn, by one shown with %s",
+  async (camera) => {
+    using opened = await openPair();
+    const { viewer } = opened;
+    viewer.suspend();
+    viewer.show("large", "in-view").catch(() => {});
+    const shown = viewer.show("cubes", camera);
+    viewer.resume();
+    await shown;
+    expect(await restingCamera(viewer)).toEqual(FRONT_CAMERA);
+  },
+);
+
+it("V22 still knows what was there before a look when the next version never came", async () => {
+  using opened = await openPair();
+  const { viewer } = opened;
+  await viewer.load("gone", cubes(pair(0.02)));
+  await viewer.show("huge", "current");
+  viewer.suspend();
+  viewer.show("gone", "in-view").catch(() => {});
+  viewer.release("gone");
+  viewer.resume();
+  await viewer.show("large", "in-view");
+  await restingCamera(viewer);
+  expect(isInPicture(viewer, pair(0.05))).toBe(true);
 });
 
 it("carries a movement on into the other version", async () => {

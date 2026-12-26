@@ -1272,6 +1272,21 @@ it("V14 tells the model that it is only held, so that the view stays, and no lon
   expect(isHeld.get("milestone")).toBe(false);
 });
 
+it("V23 shows a shape for good when it is chosen while it is held", async () => {
+  await using app = await openPanel(compared);
+  await expect.poll(app.model, SLOW).toBe("local");
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await now.click();
+  const { length } = app.asked;
+  await letGo("b");
+  // The same shape as before, but now it is the one that a later one is compared with.
+  await expect.poll(() => app.asked.slice(length).map(({ _tag }) => _tag)).toEqual(["local"]);
+  await expect.poll(app.model, SLOW).toBe("local");
+});
+
 it("H1 H2 B lets go with the window, and is a letter wherever somebody types", async () => {
   await using app = await openPanel(compared);
   await gears.click();
