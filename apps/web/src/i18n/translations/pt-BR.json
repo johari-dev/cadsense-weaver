@@ -2058,17 +2058,6 @@
   "e9787fb7160934a0": "Você não pode voltar enquanto suas alterações estão a caminho do Onshape. Depois de mescladas, você ainda poderá ver o que mudou desde então.",
   "b359fdc89c768a3a": "Os valores dos Variable Studios são os atuais, exceto onde esta versão os alterou.",
   "91121830d4555a3f": "Continuar daqui",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " peça nova, não está no Onshape."],
-        "many": [["count"], " peças novas, não estão no Onshape."],
-        "other": [["count"], " peças novas, não estão no Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "Não foi possível abrir o link.",
   "fca27cf2f3dfaccd": "Não foi possível cancelar.",
   "8d870b2068d01d62": "Não foi possível abrir a peça.",
@@ -4381,12 +4370,12 @@
   "da160fc1ca06fab5": ["Fechar ", ["name"]],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "a30bab612a9993f9": "Peças",
-  "4dacce77e010579a": "Novas, talvez no Onshape",
-  "5f161ebdf6ca68a5": "Novas, não estão no Onshape",
   "252afd47fd479350": "Peças compradas",
   "b2b5ab84bf342e8b": "não colocada",
   "5b9a5d5bab8d0285": "Esta montagem está vazia.",
   "207fdb9952893c4f": "Nenhuma peça tem esse nome.",
+  "896f557e8904de2c": "Novas, não estão no Onshape.",
+  "8eb9a8b86ee1bb28": "Nova, talvez no Onshape.",
   "71e76e863097aec0": "De outro documento",
   "7d04b60f57cfa3bf": [
     [
@@ -4398,31 +4387,8 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " peça nova, talvez no Onshape"],
-        "many": [["count"], " peças novas, talvez no Onshape"],
-        "other": [["count"], " peças novas, talvez no Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " peça nova, não está no Onshape"],
-        "many": [["count"], " peças novas, não estão no Onshape"],
-        "other": [["count"], " peças novas, não estão no Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Nova peça",
   "484c26a6d6198f32": ["Em ", ["group"], "."],
-  "f4b71fb27c7353cb": "Sua peça.",
   "8a87998706dbd7fd": "De outro documento, em uma versão fixa. Só pode ser alterado lá.",
   "2507cf0af260dd99": ["Abrir ", ["name"], " e descartar suas alterações?"],
   "0c87aaf6fa40ce5a": "Sua nova peça só existe neste computador. Ela será perdida com tudo o que contém.",
@@ -4471,7 +4437,16 @@
       }
     ]
   ],
-  "de9e8fd6f113d0df": [["count", "plural", { "one": "Retirar", "other": "Retirar" }]],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Retirar",
+        "other": "Retirar"
+      }
+    ]
+  ],
   "83b73bd330491b6b": "Sua peça está sendo lida do Onshape.",
   "0092c8fbfa699f4e": "Preparando. Isso pode levar um momento.",
   "57c8f213ebfbd653": "Direção do corte",
@@ -4579,11 +4554,10 @@
   "2e1718311bb9aea9": "Não verificado pelo Onshape",
   "0774304ed5b088ed": "Como na última sincronização",
   "e217dbc4deaaabfe": "Formas",
-  "6b44e6302dbc5271": "Do Onshape",
   "09ac823980548f5e": "Como antes da última sincronização",
-  "ade87c0b94288d1a": "As restrições de montagem não são verificadas",
   "00468ccfa8a2ee1b": "Carregar o restante",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Colocada pelo agente.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4601,12 +4575,6 @@
   ],
   "7f65a96032220666": "Desfazer posicionamento",
   "58166bcf8fb42af3": "Refazer posicionamento",
-  "d7447ac64dd53b0f": "Nada verifica se encaixam.",
-  "6209e8087d5fbe12": "Esmaecer o robô",
-  "14698c3ab01e81c9": "Mostrar o robô",
-  "852b649af9d06325": "Nova, talvez no Onshape.",
-  "7101e928fb8b879a": "Novas, não estão no Onshape.",
-  "5493ac1df23dbf78": "Colocada pelo agente.",
   "3f43171afdb752a5": "Não está desenhada agora. Ainda está sendo construída, ou sua peça não a gera mais.",
   "a28dff6e4d10f8e1": "Entendi",
   "368eb73a01ecd1b4": "Sincronizar",
@@ -7802,6 +7770,7 @@
   "d810ec7c6078968a": ["Excluir ", ["name"]],
   "11f73890c3937756": "Recursos e variáveis",
   "ed0e83be5c4c238b": "Mostrar",
+  "5ada4dd68270c9ff": "Adicionado",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Esta peça",
   "e1dba9a36840f16b": "Outro documento",
@@ -8020,5 +7989,21 @@
   "0f50ca50581eb3ce": "Em Principal, isto não aparecerá na prévia. Escolha Agora para adicionar lá ou pressione Enter para adicionar aqui mesmo assim.",
   "c97f58c893793b82": "Este computador ainda não gerou o rascunho mais recente, então isto não aparecerá na prévia. Aguarde um momento ou pressione Enter para adicionar mesmo assim.",
   "750a20bc517cb9e4": "Esta face ainda não pode ser usada em uma forma deste computador. Escolha a face plana inicial ou final da extrusão com que a peça começou. Se a face também estiver em Principal, escolha Principal, clique nela lá e escolha a ferramenta de novo.",
-  "0638c3d9493eae9b": "A configuração define parte deste recurso. Altere isso no Onshape."
+  "0638c3d9493eae9b": "A configuração define parte deste recurso. Altere isso no Onshape.",
+  "618f41f8fe6b3c37": "Esmaecer o robô",
+  "67c233e8c51fc24b": "Mostrar o robô",
+  "f6670a564a193815": "Do Onshape",
+  "d90c48ca35069c18": "As restrições de montagem não são verificadas",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " peça nova, apenas neste computador"],
+        "many": [["count"], " peças novas, apenas neste computador"],
+        "other": [["count"], " peças novas, apenas neste computador"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "O encaixe não é verificado."
 }

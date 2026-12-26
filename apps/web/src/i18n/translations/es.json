@@ -2046,17 +2046,6 @@
   "e9787fb7160934a0": "No puedes volver mientras tus cambios van de camino a Onshape. Una vez fusionados, podrás seguir viendo qué ha cambiado desde entonces.",
   "b359fdc89c768a3a": "Los valores de Variable Studios son los actuales, salvo donde esta versión los cambió.",
   "91121830d4555a3f": "Continuar desde aquí",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " pieza nueva, no está en Onshape."],
-        "many": [["count"], " piezas nuevas, no están en Onshape."],
-        "other": [["count"], " piezas nuevas, no están en Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "No se pudo abrir el enlace.",
   "fca27cf2f3dfaccd": "No se pudo cancelar.",
   "8d870b2068d01d62": "No se pudo abrir la pieza.",
@@ -4361,12 +4350,12 @@
   "da160fc1ca06fab5": ["Cerrar ", ["name"]],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "a30bab612a9993f9": "Piezas",
-  "4dacce77e010579a": "Nuevas, quizá en Onshape",
-  "5f161ebdf6ca68a5": "Nuevas, no están en Onshape",
   "252afd47fd479350": "Piezas compradas",
   "b2b5ab84bf342e8b": "sin colocar",
   "5b9a5d5bab8d0285": "Este ensamblaje está vacío.",
   "207fdb9952893c4f": "Ninguna pieza tiene este nombre.",
+  "896f557e8904de2c": "Nuevas, no están en Onshape.",
+  "8eb9a8b86ee1bb28": "Nueva, quizá en Onshape.",
   "71e76e863097aec0": "De otro documento",
   "7d04b60f57cfa3bf": [
     [
@@ -4378,31 +4367,8 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " pieza nueva, quizá en Onshape"],
-        "many": [["count"], " piezas nuevas, quizá en Onshape"],
-        "other": [["count"], " piezas nuevas, quizá en Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " pieza nueva, no está en Onshape"],
-        "many": [["count"], " piezas nuevas, no están en Onshape"],
-        "other": [["count"], " piezas nuevas, no están en Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Pieza nueva",
   "484c26a6d6198f32": ["En ", ["group"], "."],
-  "f4b71fb27c7353cb": "Tuyo.",
   "8a87998706dbd7fd": "De otro documento, en una versión fija. Solo se puede cambiar allí.",
   "2507cf0af260dd99": ["¿Abrir ", ["name"], " y descartar tus cambios?"],
   "0c87aaf6fa40ce5a": "Tu pieza nueva solo está en este ordenador. Se perderá con todo lo que contiene.",
@@ -4451,7 +4417,16 @@
       }
     ]
   ],
-  "de9e8fd6f113d0df": [["count", "plural", { "one": "Retirarla", "other": "Retirarlas" }]],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Retirarla",
+        "other": "Retirarlas"
+      }
+    ]
+  ],
   "83b73bd330491b6b": "Se está leyendo tu pieza de Onshape.",
   "0092c8fbfa699f4e": "Preparando. Puede tardar un momento.",
   "57c8f213ebfbd653": "Dirección del corte",
@@ -4563,11 +4538,10 @@
   "2e1718311bb9aea9": "Sin comprobar por Onshape",
   "0774304ed5b088ed": "Según la última sincronización",
   "e217dbc4deaaabfe": "Formas",
-  "6b44e6302dbc5271": "De Onshape",
   "09ac823980548f5e": "Como antes de la última sincronización",
-  "ade87c0b94288d1a": "Las relaciones de posición no se comprueban",
   "00468ccfa8a2ee1b": "Cargar el resto",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Colocada por el agente.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4585,12 +4559,6 @@
   ],
   "7f65a96032220666": "Deshacer colocación",
   "58166bcf8fb42af3": "Rehacer colocación",
-  "d7447ac64dd53b0f": "Nada comprueba si encajan.",
-  "6209e8087d5fbe12": "Atenuar el robot",
-  "14698c3ab01e81c9": "Mostrar el robot",
-  "852b649af9d06325": "Nueva, quizá en Onshape.",
-  "7101e928fb8b879a": "Nuevas, no están en Onshape.",
-  "5493ac1df23dbf78": "Colocada por el agente.",
   "3f43171afdb752a5": "Ahora no se dibuja. Aún se está construyendo, o tu pieza ya no la genera.",
   "a28dff6e4d10f8e1": "Entendido",
   "368eb73a01ecd1b4": "Sincronizar",
@@ -7780,6 +7748,7 @@
   "d810ec7c6078968a": ["Eliminar ", ["name"]],
   "11f73890c3937756": "Operaciones y variables",
   "ed0e83be5c4c238b": "Mostrar",
+  "5ada4dd68270c9ff": "Añadido",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Esta pieza",
   "e1dba9a36840f16b": "Otro documento",
@@ -8010,5 +7979,21 @@
   "0f50ca50581eb3ce": "En Principal, esto no saldrá en la vista previa. Elige Ahora para añadirlo allí o pulsa Intro para añadirlo aquí de todos modos.",
   "c97f58c893793b82": "Este ordenador todavía no ha generado el borrador más reciente, así que esto no saldrá en la vista previa. Espera un momento o pulsa Intro para añadirlo de todos modos.",
   "750a20bc517cb9e4": "Esta cara todavía no se puede usar en una forma de este ordenador. Elige la cara plana inicial o final de la extrusión con la que empezó la pieza. Si la cara también está en Principal, elige Principal, haz clic en ella allí y vuelve a elegir la herramienta.",
-  "0638c3d9493eae9b": "La configuración determina parte de esta operación. Cámbialo en Onshape."
+  "0638c3d9493eae9b": "La configuración determina parte de esta operación. Cámbialo en Onshape.",
+  "618f41f8fe6b3c37": "Atenuar el robot",
+  "67c233e8c51fc24b": "Mostrar el robot",
+  "f6670a564a193815": "De Onshape",
+  "d90c48ca35069c18": "Las relaciones de posición no se comprueban",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza nueva, solo en este equipo"],
+        "many": [["count"], " piezas nuevas, solo en este equipo"],
+        "other": [["count"], " piezas nuevas, solo en este equipo"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "No se comprueba el encaje."
 }

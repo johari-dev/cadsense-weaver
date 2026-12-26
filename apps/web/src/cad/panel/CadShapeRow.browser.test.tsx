@@ -282,7 +282,14 @@ it.each([
 
     await act(() => app.cad.set({ draft, ...rebuilt(rebuiltHere(3)) }));
     await expect.poll(app.model, SLOW).toBe("local");
-    await expect.element(label).toHaveTextContent("Local onlyNot checked by Onshape");
+    await expect.element(label).toHaveTextContent("Local only");
+    await expect
+      .element(label.getByRole("img", { name: "Local only. Not checked by Onshape" }))
+      .toBeVisible();
+    const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
+    expect(row.element().getBoundingClientRect().bottom).toBeLessThan(
+      canvas.getBoundingClientRect().bottom,
+    );
     const features = button("5 features");
     const changes = button("3 changes");
     await expect.element(features).toHaveTextContent("5");
@@ -1637,7 +1644,10 @@ it("P1 asks for an open milestone again after a sync at the same version", async
       milestoneShapes: { "milestone-2": shapeOf(2) },
     }),
   );
-  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
+  await expect.element(shown, SLOW).toHaveTextContent("Gears · Local only");
+  await expect
+    .element(shown.getByRole("img", { name: "Gears · Local only. Not checked by Onshape" }))
+    .toBeVisible();
   await expect.poll(app.model, SLOW).toBe("milestone");
   expect(app.cad.milestonesBuilding).toEqual(["milestone-2", "milestone-2"]);
 
@@ -1876,7 +1886,10 @@ it("P11 does not call an older shape as last synced, whatever is chosen next", a
   });
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
-  await expect.element(label).toHaveTextContent("Onshape MainAs last synced");
+  await expect.element(label).toHaveTextContent("Onshape Main");
+  await expect
+    .element(label.getByRole("img", { name: "Onshape Main. As last synced" }))
+    .toBeVisible();
   let answer = () => {};
   app.waiting.of = ["synced", "milestone"];
   app.waiting.for = new Promise((resolve) => (answer = resolve));
@@ -1900,7 +1913,10 @@ it("never puts a milestone's shape beside what is known of another rebuild of it
   const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
   await gears.click();
   await expect.poll(app.model, SLOW).toBe("milestone");
-  await expect.element(shown).toHaveTextContent("Gears · Local onlyNot checked by Onshape");
+  await expect.element(shown).toHaveTextContent("Gears · Local only");
+  await expect
+    .element(shown.getByRole("img", { name: "Gears · Local only. Not checked by Onshape" }))
+    .toBeVisible();
   await now.click();
   await expect.poll(app.model, SLOW).toBe("local");
   // Another window has it built again, and this time that ends early.
@@ -2015,6 +2031,16 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   const changes = page.getByRole("list", { name: "Changes" });
   await expect.element(changes.getByText("Plate of theirs")).toBeVisible();
   await expect.element(button("Rename Plate of theirs")).not.toBeInTheDocument();
+  const additions = changes.getByRole("img", { name: "New part" });
+  await vi.waitFor(() => expect(additions.elements()).toHaveLength(2));
+  await expect
+    .element(
+      changes
+        .getByRole("listitem")
+        .filter({ hasText: "Plate of theirs" })
+        .getByRole("img", { name: "New part" }),
+    )
+    .not.toBeInTheDocument();
   const field = changes.getByRole("textbox", { name: "Name of the part" });
 
   // Escape, an empty name and the same name save nothing.
@@ -2043,6 +2069,7 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/rename-part.png" });
   await changes.getByText("Plate of theirs").click();
   await expect.element(button("Rename Spacer")).toBeVisible();
+  await vi.waitFor(() => expect(additions.elements()).toHaveLength(2));
   await expect.element(button("8 changes")).toBeVisible();
   const spacer = { ...lookAt("spacer"), name: "Spacer" };
   const both = [plate, { ...gusset, name: "Tower gusset" }, spacer];
