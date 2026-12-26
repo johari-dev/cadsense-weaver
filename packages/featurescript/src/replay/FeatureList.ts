@@ -433,18 +433,18 @@ const definition = (
 // ------------------------------------------------------------------ sketches
 
 /** The kinds of sketch entity there's no way to draw here, in words. */
-const UNDRAWN: Readonly<Record<string, string>> = {
-  CurveGeometryInterpolatedSpline: "a spline through points",
-  CurveGeometrySpline: "a spline",
-  CurveGeometryControlPointSpline: "a Bézier curve",
-  CurveGeometryConic: "a conic",
-  SketchTextEntity: "text",
-  SketchImageEntity: "an image",
-};
+const UNDRAWN = new Map([
+  ["CurveGeometryInterpolatedSpline", "a spline through points"],
+  ["CurveGeometrySpline", "a spline"],
+  ["CurveGeometryControlPointSpline", "a Bézier curve"],
+  ["CurveGeometryConic", "a conic"],
+  ["SketchTextEntity", "text"],
+  ["SketchImageEntity", "an image"],
+]);
 const undrawn = (what: string) => unbuildable(`A sketch with ${what}`);
 /** A kind that isn't known at all may just be misspelled, so the stop isn't final. */
 const undrawnKind = (node: { readonly btType: string }) => {
-  const words = UNDRAWN[kindOf(node)];
+  const words = UNDRAWN.get(kindOf(node));
   return words ? undrawn(words) : unreplayable(`A sketch element of type ${literal(node.btType)}`);
 };
 
@@ -459,9 +459,8 @@ function sketchEntity(entity: SketchEntityJson): string {
   if (kindOf(entity) === "SketchPoint")
     return `skPoint(sketch, ${id}, {"position" : ${at(entity.x, entity.y)}, ${construction}});`;
   const geometry = entity.geometry;
-  if (!geometry && /^SketchCurve(Segment)?$/.test(kindOf(entity)))
-    return unreplayable("A sketch curve without geometry");
-  if (!geometry) return undrawnKind(entity);
+  if (!["SketchCurve", "SketchCurveSegment"].includes(kindOf(entity))) return undrawnKind(entity);
+  if (!geometry) return unreplayable("A sketch curve without geometry");
   const n = (field: string): number => {
     const value = geometry[field];
     return typeof value === "number" ? value : unreplayable(`A sketch curve without ${field}`);
