@@ -748,6 +748,10 @@ robotTest(
       assert.isNotNull(end.stoppedBy);
       assert.isFalse(end.robot?.isWhole);
       assert.include(yield* world.drawn, "Arm");
+      // Also when it is put together anew after a restart.
+      const extra = yield* extraOf(world, ["new-1"]);
+      yield* (yield* world.start).drawWith({ threadId, on: onTab(ROBOT), extra });
+      assert.include(yield* world.drawn, "Arm");
     }),
 );
 
