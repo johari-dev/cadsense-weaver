@@ -4,7 +4,10 @@ import type { Ref } from "react";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/ui/input-group";
 
 /** Where the user pastes the address of a tab in Onshape. */
-export function CadLinkField(props: {
+export function CadLinkField({
+  ref,
+  ...props
+}: {
   readonly ref?: Ref<HTMLInputElement>;
   readonly url: string;
   readonly onChange: (url: string) => void;
@@ -20,7 +23,7 @@ export function CadLinkField(props: {
         <LinkIcon aria-hidden />
       </InputGroupAddon>
       <InputGroupInput
-        ref={props.ref}
+        ref={ref}
         size="sm"
         type="url"
         value={props.url}
