@@ -4486,7 +4486,7 @@
   "b9cbc6a994f1468b": ["表示されていない変更: ", ["names"], "。"],
   "3c3ccc6412e2d530": "そのため、表示できる形状はありません。",
   "09ade70c08a168e3": "そのため、変更を含まない、Onshape にある状態のパーツが表示されます。",
-  "edd8f3260c329af3": "Onshape may still build what is missing here.",
+  "edd8f3260c329af3": "ここにないものも、Onshape なら作成できる可能性があります。",
   "a0eb78605adc58d5": [
     [
       "count",
