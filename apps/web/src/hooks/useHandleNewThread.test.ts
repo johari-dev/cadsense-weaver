@@ -26,7 +26,7 @@ vi.mock("../composerDraftStore", () => {
     interactionMode: "default",
   };
   return {
-    composerDraftHasUserContent: () => false,
+    draftHasContent: () => false,
     markPromotedDraftThreadByRef: vi.fn(),
     useComposerDraftStore: Object.assign(() => null, {
       getState: () => ({

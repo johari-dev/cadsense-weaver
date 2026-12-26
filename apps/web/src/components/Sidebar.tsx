@@ -1646,7 +1646,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           session.promotedTo == null &&
           (scopedProjectKeys === null ||
             scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)) &&
-          composerDraftHasUserContent(store.draftsByThreadKey[draftKey]),
+          (session.cad?.isThere === true ||
+            composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );
   // Only order, section, or draft changes need layout reads and motion.
