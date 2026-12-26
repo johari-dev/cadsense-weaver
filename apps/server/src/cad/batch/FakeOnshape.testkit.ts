@@ -621,6 +621,31 @@ export const makeFakeOnshape = (
       elementType: "ASSEMBLY",
     }));
 
+  const tabVersions = new Map<string, string>();
+  /** The same for the same content. */
+  const tabVersionOf = (content: string) => {
+    const version = tabVersions.get(content) ?? `${tabVersions.size}`.padStart(24, "7");
+    tabVersions.set(content, version);
+    return version;
+  };
+  /** The Part Studio's features as a read of them answers. */
+  const listOf = ({ id, studio, tables, microversion }: Workspace) => {
+    const states = [...statusesOf(studio, tables)].filter(([key]) => !hiddenStates.has(key));
+    const isUnread = unreadLists > 0;
+    if (isUnread) unreadLists -= 1;
+    return {
+      ...studio,
+      features: studio.features.map((feature) =>
+        resolved(feature, { isUnread, inMain: id === mainId }),
+      ),
+      isComplete: true,
+      featureStates: Object.fromEntries(
+        states.map(([key, featureStatus]) => [key, { featureStatus, inactive: false }]),
+      ),
+      sourceMicroversion: microversion,
+    };
+  };
+
   const partsIn = ({ features }: Studio): ReadonlyArray<string> =>
     partsOf?.(features) ??
     features.flatMap(({ featureId, featureType, suppressed }) =>
@@ -650,17 +675,30 @@ export const makeFakeOnshape = (
 
     if (call.path.endsWith("/configuration"))
       return ok({ configurationParameters: [], sourceMicroversion: call.path.split("/")[5] });
-    if (isTabsRead(call))
-      return ok([
-        { id: "e".repeat(24), name: "Plate", elementType: "PARTSTUDIO" },
-        ...studios.map(({ tab, name }) => ({ id: tab, name, elementType: "PARTSTUDIO" })),
-        ...Object.keys(workspaces.get(mainId)!.tables).map((id) => ({
-          id,
-          name: tableName(id),
-          elementType: "VARIABLESTUDIO",
+    if (isTabsRead(call)) {
+      const at = versions.get(/\/m\/([0-9a-f]{24})\//.exec(call.path)?.[1] ?? "");
+      const { studio, tables, robots, groups } = at ?? workspaces.get(mainId)!;
+      return ok(
+        [
+          { id: "e".repeat(24), name: "Plate", elementType: "PARTSTUDIO", content: studio },
+          ...studios.map(({ tab, name }) => ({ id: tab, name, elementType: "PARTSTUDIO" })),
+          ...Object.entries(tables).map(([id, content]) => ({
+            id,
+            name: tableName(id),
+            elementType: "VARIABLESTUDIO",
+            content,
+          })),
+          ...assemblyTabs().map((tab) => ({
+            ...tab,
+            content: [robots[tab.id] ?? [], groups[tab.id] ?? []],
+          })),
+        ].map(({ content, ...tab }: { readonly id: string; readonly content?: unknown }) => ({
+          ...tab,
+          // Seen on real Onshape: each tab has its own, which stays until something in that tab changes.
+          microversionId: tabVersionOf(JSON.stringify([tab.id, content])),
         })),
-        ...assemblyTabs(),
-      ]);
+      );
+    }
     if (isMatesRead(call)) {
       const [, version = "", tab = ""] = /\/m\/([0-9a-f]{24})\/e\/(\d{24})\//.exec(call.path) ?? [];
       const groups = versions.get(version)?.groups[tab] ?? [];
@@ -782,6 +820,8 @@ export const makeFakeOnshape = (
     }
 
     const pinned = /\/(?:partstudios|parts)\/d\/[^/]+\/m\/([0-9a-f]{24})\/e\//.exec(call.path)?.[1];
+    const past = versions.get(pinned ?? "");
+    if (past !== undefined && isListRead(call)) return ok(listOf(past));
     if (pinned !== undefined) {
       const isKnown = [...workspaces.values()].some((one) => one.microversion === pinned);
       if (!isKnown) return refuse(404, "Not found.");
@@ -1131,24 +1171,7 @@ export const makeFakeOnshape = (
       });
       return ok(namesVersions ? { sourceMicroversion: microversion } : {});
     }
-    if (call.path.endsWith("/features")) {
-      const states = [...statusesOf(studio, workspace.tables)].filter(
-        ([key]) => !hiddenStates.has(key),
-      );
-      const isUnread = unreadLists > 0;
-      if (isUnread) unreadLists -= 1;
-      return ok({
-        ...studio,
-        features: studio.features.map((feature) =>
-          resolved(feature, { isUnread, inMain: workspace.id === mainId }),
-        ),
-        isComplete: true,
-        featureStates: Object.fromEntries(
-          states.map(([key, featureStatus]) => [key, { featureStatus, inactive: false }]),
-        ),
-        sourceMicroversion: workspace.microversion,
-      });
-    }
+    if (call.path.endsWith("/features")) return ok(listOf(workspace));
     return refuse(400, `The stand-in does not know ${call.method} ${call.path}`);
   };
 

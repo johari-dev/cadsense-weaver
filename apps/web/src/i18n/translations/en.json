@@ -4243,6 +4243,12 @@
   "d16debbaee65e143": "Some changes may be on the temporary branch.",
   "0fdb0998050ec0c6": "Weaver could not confirm what became of the merge, and Onshape has changed since. Some of these changes may be in your main workspace. Look it over in Onshape before you send again.",
   "f25315c0fa93b677": "Someone saved to Onshape just before the merge. Where you both changed the same thing, only one version was kept. Look it over in Onshape.",
+  "e9fab2b7f815e2c4": [
+    "Someone saved to Onshape just before the merge, and this may have overwritten their changes to: ",
+    { "i": 1, "v": "v" },
+    "."
+  ],
+  "5d02503e84aaec21": "To get something of theirs back, open Versions and history in Onshape. The entry right before your merge has the document as they left it. If your merge is there twice, look before the first one.",
   "dc7085f821f6e022": "Your main workspace may have more or less than what was checked. Look it over in Onshape.",
   "fb1122d05169b5ac": "Delete the temporary branch before you send again.",
   "0da81292839ee215": "Your local copy is from before the merge. Sync to catch it up.",

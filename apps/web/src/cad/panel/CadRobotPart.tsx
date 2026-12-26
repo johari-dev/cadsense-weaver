@@ -20,7 +20,7 @@ import { useAskInChat } from "../edit/useAskInChat";
 import { cadEnvironment } from "./cadEnvironment";
 import { CadConfirm } from "./CadConfirm";
 import { PIECE_NOTES } from "./CadPartsList";
-import { AssemblyInOnshape } from "./OpenOnshapeButton";
+import { OpenTabInOnshape } from "./OpenOnshapeButton";
 import { groupOf, nameAmong, noteOf, type PickedPart, studioOf, withoutNumber } from "./robotRows";
 import { CAD_SURFACE_CLASS } from "./surface";
 import { type CadActions, wouldDropWork } from "./useCadActions";
@@ -180,7 +180,7 @@ export function PickedPartCard(props: {
           </p>
         )}
       </div>
-      {note === "lost" ? <AssemblyInOnshape on={assembly.ref} /> : null}
+      {note === "lost" ? <OpenTabInOnshape tab={assembly.ref} /> : null}
       {ask === null ? null : (
         <IconButton
           icon={MessageSquareIcon}

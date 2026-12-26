@@ -53,6 +53,8 @@ import {
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
 import { act, render } from "../../../test/render";
+import { environmentCatalog } from "../../connection/catalog";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { CadServerLostError } from "../store/downloadModel";
 import { type CadFocus, type CadViewer, CadViewerError } from "../viewer/cadViewerTypes";
 import {
@@ -155,6 +157,9 @@ const thread = threads[WIDE];
 const CAD_THREAD = scopeThreadRef(ENVIRONMENT_ID, thread.id);
 
 const socket = installFakeSocket();
+/** How many connections there have been. It goes up once the app can send again. */
+const connections = () =>
+  appAtomRegistry.get(environmentCatalog.sessionGenerationAtom(ENVIRONMENT_ID));
 
 async function openPanel(width: keyof typeof threads) {
   const ref = scopeThreadRef(ENVIRONMENT_ID, threads[width].id);
@@ -475,6 +480,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       name: "merged-with-other-edits",
       show: during({ _tag: "merged", ...raced }),
       says: "Where you both changed the same thing, only one version was kept.",
+      next: "Sync",
+    },
+    {
+      name: "merged-over-their-edit",
+      show: during({ _tag: "merged", ...raced, overwritten: ["Fillet 1", "Practice robot"] }),
+      says: "this may have overwritten their changes to: Fillet 1, Practice robot.",
       next: "Sync",
     },
     {
@@ -1094,8 +1105,11 @@ it("asks for the link when the discard is known, however its answer goes", async
     await button("Use another link").click();
     await button("Delete branch").click();
     await expect.element(button("Back to draft")).toBeDisabled();
+    const before = connections();
     await act(() => socket.drop());
     await expect.element(button("Back to draft")).toBeEnabled();
+    // Without the next connection the panel would only say that it cannot delete the branch now.
+    await expect.poll(connections, { timeout: 20_000 }).toBeGreaterThan(before);
   }
   await button("Back to draft").click();
   await button("Delete branch").click();
@@ -1692,6 +1706,29 @@ it("locks the draft while edits to it would be lost", async () => {
   await expect
     .element(page.getByText("Delete the temporary branch before you send again."))
     .toBeVisible();
+});
+
+it("O8 says where the document is as somebody else left it right before the merge", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(during({ _tag: "merged", ...raced }));
+  await using _app = await openPanel(WIDE);
+  const where = page.getByText(
+    /open Versions and history in Onshape\. The entry right before your merge .* before the first one\./,
+  );
+  await expect.element(where).toBeVisible();
+  const { documentId, workspaceId, elementId } = draft.manifest!.source;
+  await expect
+    .element(page.getByRole("link", { name: "Open in Onshape" }))
+    .toHaveAttribute(
+      "href",
+      `https://cad.onshape.com/documents/${documentId}/w/${workspaceId}/e/${elementId}`,
+    );
+  // Nobody is known to have saved.
+  for (const state of [lost, { ...merge, unchecked: true }, merge]) {
+    await act(() => cad.set(during({ _tag: "merged", ...state })));
+    await expect.element(where).not.toBeInTheDocument();
+  }
 });
 
 it("asks before a sync drops a version that another save may have replaced", async () => {
