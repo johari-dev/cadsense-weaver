@@ -64,7 +64,7 @@ import {
   CadViewerError,
   type Vec3,
 } from "../viewer/cadViewerTypes";
-import { isStepForPanel } from "../panelKeys";
+import { isStepInPanel } from "../panelKeys";
 import { __forgetKeptViews } from "./robotOrPart";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
@@ -1312,15 +1312,20 @@ it("N4 N11 drags a picked part along an arrow, and types the exact number", asyn
   await vi.waitFor(() => expect(placeOf(app, "placed-1")?.[0]).toBe(1_100));
 });
 
-it("undoes a drag by key at once, one drag at a time, and redoes it", async () => {
-  await using app = await openRobot(withNew(BRACES));
-  // What the thread list asks before it takes the key for itself.
+/** What the thread list hears for each undo and redo key, before it would take that for itself. */
+const askAsThreadList = () => {
   const isOurs: Array<boolean> = [];
   const ask = (event: KeyboardEvent) => {
-    if (event.key.toLowerCase() === "z" || event.key === "y") isOurs.push(isStepForPanel(event));
+    if (/^[zy]$/i.test(event.key)) isOurs.push(isStepInPanel(event));
   };
   window.addEventListener("keydown", ask, true);
   onTestFinished(() => window.removeEventListener("keydown", ask, true));
+  return isOurs;
+};
+
+it("undoes a drag by key at once, one drag at a time, and redoes it", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const isOurs = askAsThreadList();
   const failure = page.getByText("The new parts changed a moment ago. Look at them and try again.");
   const isAt = (z: number) =>
     vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, z]));
@@ -1347,8 +1352,12 @@ it("undoes a drag by key at once, one drag at a time, and redoes it", async () =
   await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
   await isAt(120);
   expect(isOurs).toEqual([true, true, true, true, true]);
+  // The key where a Russian layout types another letter.
+  const inRussian = { key: "я", code: "KeyZ", ctrlKey: true, bubbles: true, cancelable: true };
+  await act(() => up.dispatchEvent(new KeyboardEvent("keydown", inRussian)));
+  await isAt(60);
   // Two drags, and each step back and forth. The one without anything to undo asked for nothing.
-  expect(app.cad.placingEdits()).toBe(6);
+  expect(app.cad.placingEdits()).toBe(7);
 });
 
 it("cancels a drag that still runs by the undo key, and leaves what was before it", async () => {
@@ -1359,10 +1368,52 @@ it("cancels a drag that still runs by the undo key, and leaves what was before i
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
   await drag(up, { x: 0, y: -60 }, async () => {
     expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]);
-    await userEvent.keyboard("{Control>}z{/Control}");
+    // Nothing takes the focus from the arrow meanwhile.
+    await userEvent.keyboard("{Tab}{Control>}z{/Control}");
     expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
   });
   expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  expect(app.cad.placingEdits()).toBe(1);
+});
+
+it("does not undo the move before one that is refused", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  const up = slider("Up").element();
+  await drag(up, { x: 0, y: -60 });
+  await expect.element(button("Undo placing")).toBeEnabled();
+  app.cad.refuseNextPlacing();
+  await drag(up, { x: 0, y: -60 });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await expect
+    .element(page.getByText("The new parts changed a moment ago. Look at them and try again."))
+    .toBeVisible();
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
+  // Now the user has seen it.
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
+});
+
+it("keeps the undo key from the thread list in its fields and menus, where it moves nothing", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const isOurs = askAsThreadList();
+  await app.click("placed-1");
+  await drag(slider("Up").element(), { x: 0, y: -60 });
+  await expect.element(button("Undo placing")).toBeEnabled();
+  await list.getByPlaceholder("Search 12 parts").click();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await button("Views").click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true]);
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  await userEvent.keyboard("{Escape}");
+  // Somewhere else, it is not the panel's.
+  const chat = document.body.appendChild(document.createElement("textarea"));
+  onTestFinished(() => chat.remove());
+  await page.elementLocator(chat).click();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true, false]);
   expect(app.cad.placingEdits()).toBe(1);
 });
 

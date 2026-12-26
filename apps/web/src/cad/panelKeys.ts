@@ -1,4 +1,13 @@
-import { createContext, type RefObject, use, useEffect, useEffectEvent, useRef } from "react";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import {
+  createContext,
+  type FocusEvent,
+  type RefObject,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+} from "react";
 
 import { isMacPlatform } from "../lib/utils";
 
@@ -10,16 +19,14 @@ interface PanelKeys extends Readonly<Record<PanelStep, () => void>> {
   readonly escape?: () => boolean;
 }
 
-type Key = Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">;
-
-/** Which of the two this key asks for, null for any other. */
-export const panelStepOf = (event: Key): PanelStep | null => {
+/** Which of the two this key asks for, null for any other. The key counts, not what a layout types with it. */
+export const panelStepOf = (event: KeyboardEvent): PanelStep | null => {
   const mac = isMacPlatform(navigator.platform);
   const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (!mod || event.altKey) return null;
-  const key = event.key.toLowerCase();
-  if (key === "z") return event.shiftKey ? "redo" : "undo";
-  return key === "y" && !mac && !event.shiftKey ? "redo" : null;
+  const pressed = resolveEventKeys(event);
+  if (pressed.has("z")) return event.shiftKey ? "redo" : "undo";
+  return pressed.has("y") && !mac && !event.shiftKey ? "redo" : null;
 };
 
 /** The keys as a button's tooltip shows them. */
@@ -28,63 +35,76 @@ export const panelStepKeys = (step: PanelStep) => {
   return step === "undo" ? "Ctrl Z" : "Ctrl Shift Z";
 };
 
-/** Whether a key goes to a panel, one for each that is on screen. */
+/** Whether the user is in a panel, one for each that is on screen. */
 const panels = new Set<(event: KeyboardEvent) => boolean>();
 
-/** Undo and redo belong to a CAD panel while the user is in it, also when it has nothing left to undo. */
-export const isStepForPanel = (event: KeyboardEvent) =>
-  panelStepOf(event) !== null && [...panels].some((isFor) => isFor(event));
+/**
+ * Whether this undo or redo is pressed in a CAD panel, or in a menu or question of one. Nobody else may take
+ * it then, also when the panel does nothing with it.
+ */
+export const isStepInPanel = (event: KeyboardEvent) =>
+  panelStepOf(event) !== null && [...panels].some((isIn) => isIn(event));
 
 export const PanelKeysContext = createContext<RefObject<PanelKeys | null> | null>(null);
 
 /**
- * Listens to the keys that the whole panel has in common, and gives what the views in it need to say what
- * the keys do. A field with text of its own keeps them.
+ * Listens to the keys that the whole panel has in common. `keysRef` is for the views in it, to say what the
+ * keys do. The panel's element takes the other two, which React also calls for its menus and questions.
  */
 export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
-  const keys = useRef<PanelKeys | null>(null);
+  const keysRef = useRef<PanelKeys | null>(null);
+  const focusedRef = useRef<EventTarget | null>(null);
+  const isPressedRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- after a click on the model, or when what had the focus is gone, keys land outside the panel
   useEffect(() => {
     const element = panel.current;
     const page = element?.ownerDocument;
     if (!element || !page) return;
-    let clickedInside = false;
-    const press = (event: PointerEvent) => {
-      clickedInside = element.contains(event.target as Node | null);
+    /** Before React hears of it, which says so if it was in the panel after all. */
+    const press = () => {
+      isPressedRef.current = false;
     };
-    const isFor = (event: KeyboardEvent) => {
+    /** In the panel itself, or nowhere since a click there, as after one on the model. */
+    const isOn = (target: Node) =>
+      element.contains(target) || (isPressedRef.current && target.contains(element));
+    const isIn = ({ target }: KeyboardEvent) =>
+      isOn(target as Node) || (target !== null && focusedRef.current === target);
+    const keyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
-      // A field whose text is already saved has nothing of its own to undo.
-      const types = target.closest?.(
+      // Text has an undo of its own, but not in a field that is already saved.
+      const types = target.closest(
         "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])",
       );
-      if (types) return false;
-      // A click on the model leaves the focus on whatever holds the panel, or on nothing.
-      return element.contains(target) || (clickedInside && target.contains(element));
-    };
-    const keyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !isFor(event)) return;
+      if (event.defaultPrevented || types !== null || !isOn(target)) return;
       if (event.key === "Escape") {
         // Otherwise the same key would stop the agent too.
-        if (keys.current?.escape?.()) event.preventDefault();
+        if (keysRef.current?.escape?.()) event.preventDefault();
         return;
       }
       const step = panelStepOf(event);
       if (step === null) return;
       event.preventDefault();
       // One press is one step, or a held key would go on long after it is let go.
-      if (!event.repeat) keys.current?.[step]();
+      if (!event.repeat) keysRef.current?.[step]();
     };
-    panels.add(isFor);
+    panels.add(isIn);
     page.addEventListener("pointerdown", press, true);
     page.addEventListener("keydown", keyDown);
     return () => {
-      panels.delete(isFor);
+      panels.delete(isIn);
       page.removeEventListener("pointerdown", press, true);
       page.removeEventListener("keydown", keyDown);
     };
   }, [panel]);
-  return keys;
+  return {
+    keysRef,
+    noteFocus: (event: FocusEvent) => {
+      focusedRef.current = event.target;
+    },
+    notePress: () => {
+      isPressedRef.current = true;
+    },
+  };
 }
 
 /** Says what the keys of the panel do for as long as the caller is on screen. */

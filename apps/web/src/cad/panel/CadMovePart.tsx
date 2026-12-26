@@ -224,10 +224,10 @@ export function MoveArrows(props: { readonly viewer: CadViewer; readonly move: M
     move.drop(at, now.start, now.by);
   };
   const nudge = (at: Direction) => (event: KeyboardEvent<HTMLDivElement>) => {
-    if (drag.current !== null && panelStepOf(event) !== null) {
-      // The panel would undo what was before this drag, which is not over yet.
+    if (drag.current !== null) {
+      // It is not over yet, so an undo is of this drag. No key may do anything else, or take the focus away.
       event.preventDefault();
-      if (panelStepOf(event) === "undo") cancel();
+      if (event.key === "Escape" || panelStepOf(event.nativeEvent) === "undo") cancel();
       return;
     }
     const steps = {

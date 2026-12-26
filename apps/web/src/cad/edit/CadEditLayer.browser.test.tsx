@@ -374,10 +374,16 @@ function Panel(props: {
   const [chat, setChat] = useState("");
   const [isNow, setNow] = useState(false);
   const section = useRef<HTMLElement>(null);
-  const keys = usePanelKeysIn(section);
+  const { keysRef, noteFocus, notePress } = usePanelKeysIn(section);
   return (
-    <PanelKeysContext value={keys}>
-      <section aria-label="CAD" className="relative h-125 w-190" ref={section}>
+    <PanelKeysContext value={keysRef}>
+      <section
+        aria-label="CAD"
+        className="relative h-125 w-190"
+        onFocus={noteFocus}
+        onPointerDownCapture={notePress}
+        ref={section}
+      >
         <CadModelArea>
           <button type="button" className="absolute inset-0">
             Model
