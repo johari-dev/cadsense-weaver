@@ -105,6 +105,8 @@ export interface CadEditSlotProps {
   readonly built: CadLocalResult | null;
   /** Whether this computer builds drafts at all. Then `built` follows the draft. */
   readonly canBuild: boolean;
+  /** The newest draft there is, which can be known a moment before `draft` is here. */
+  readonly newestRevision: number;
   /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
   readonly onShowNow: (() => void) | null;
   readonly updateDraft: (

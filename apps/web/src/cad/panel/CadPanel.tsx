@@ -1059,6 +1059,7 @@ function OpenedPartStudio(props: {
           robot={props.robot}
           built={props.lastRebuild}
           canBuild={props.canBuild}
+          newestRevision={copy?.draftRevision ?? draft.revision}
           onShowNow={props.onShowNow}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />

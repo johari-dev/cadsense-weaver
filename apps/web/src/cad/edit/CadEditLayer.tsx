@@ -130,6 +130,8 @@ export interface CadEditLayerProps {
   readonly built: CadLocalResult | null;
   /** Whether this computer builds drafts at all. Then `built` follows the draft. */
   readonly canBuild: boolean;
+  /** The newest draft there is, which can be known a moment before `draft` is here. */
+  readonly newestRevision: number;
   /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
   readonly onShowNow: (() => void) | null;
 }
@@ -231,17 +233,19 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     lastSelection?.from === "model" && lastSelection.modelVersion !== modelVersion
       ? null
       : lastSelection;
+  const closeTool = () => {
+    setOpen(null);
+    if (open?.viewer === null) setMissed(open.modelVersion);
+  };
   // Closed for good, not hidden, or a form would come back later and catch what is typed elsewhere.
   if (open !== null) {
     const isWaiting = open.viewer === null;
     const isGone =
       open.modelVersion !== modelVersion ||
       // Nothing can be added to an older one any more.
-      (isWaiting ? local?.draftRevision !== draft.revision : open.viewer !== viewer);
-    if (props.measuring || readOnly || isGone) {
-      setOpen(null);
-      if (isWaiting) setMissed(open.modelVersion);
-    } else if (isWaiting && viewer !== null) setOpen({ ...open, viewer });
+      (isWaiting ? local?.draftRevision !== props.newestRevision : open.viewer !== viewer);
+    if (props.measuring || readOnly || isGone) closeTool();
+    else if (isWaiting && viewer !== null) setOpen({ ...open, viewer });
   }
   const canCircle = props.toolbar && shows !== "batch" && !props.measuring;
   if (circling !== null && (!canCircle || circling !== modelVersion)) setCircling(null);
@@ -291,7 +295,6 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   }, [open, circling, selection, viewer]);
   const changeTool = (next: Partial<OpenTool>) =>
     setOpen((last) => last && { ...last, problem: null, isAsking: false, ...next });
-  const closeTool = () => setOpen(null);
   const problems = problemsByFeature(props.batch, draft);
   const modelFeatures =
     local === null
@@ -350,7 +353,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const worksOnNow = (kind: FeatureToolKind, pick: CadEditPick | null) => {
     const { built, onShowNow } = props;
     if (onShowNow === null || (kind !== "hole" && kind !== "extrude")) return false;
-    if (built?.stop !== null || built.draftRevision !== draft.revision) return false;
+    if (built?.stop !== null || built.draftRevision !== props.newestRevision) return false;
     const { namedFaces = [], syncedFaces = [] } = built;
     if (pick === null) return namedFaces.length > 0;
     // A side of the part has no name, and what the draft has pushed or cut is not there any more.

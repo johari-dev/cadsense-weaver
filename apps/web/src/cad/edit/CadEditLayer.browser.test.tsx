@@ -360,6 +360,7 @@ function Panel(props: {
   robot?: CadAssembly;
   built?: CadLocalResult | null;
   canBuild?: boolean;
+  newestRevision?: number;
   /** This computer's shape, for when the user or a tool goes to it. Its model takes until `isLoaded`. */
   now?: CadLocalResult;
   isLoaded?: boolean;
@@ -397,6 +398,7 @@ function Panel(props: {
               robot={props.robot ?? null}
               built={props.built ?? null}
               canBuild={props.canBuild ?? false}
+              newestRevision={props.newestRevision ?? state.draft.revision}
               onShowNow={props.now === undefined || isNow ? null : () => setNow(true)}
               toolbar
               updateDraft={server.updateDraft}
@@ -2468,6 +2470,38 @@ describe("a tool on Main while the draft has changes", () => {
     await screen.getByRole("button", { name: "Add hole" }).click();
     await expect.poll(() => onHoldModel.mock.lastCall).toEqual([true]);
   });
+
+  it("does not start on a shape that is known to be older than the draft", async () => {
+    await using panel = await openOnMain();
+    const { isOn, isOnMain, now, screen, show } = panel;
+    await show({ isLoaded: false });
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await isOnMain(false);
+    // The draft itself comes a moment later.
+    const newestRevision = now.draftRevision + 1;
+    await show({ isLoaded: false, newestRevision });
+    await isOn("Add hole", false);
+    await show({ newestRevision });
+    await isOn("Add hole", false);
+  });
+
+  it.each(["Select", "Escape"])(
+    "goes to a shape that never comes only once, after %s",
+    async (by) => {
+      await using panel = await openOnMain();
+      const { isOn, isOnMain, main, screen, show } = panel;
+      await show({ isLoaded: false });
+      await screen.getByRole("button", { name: "Add hole" }).click();
+      await isOnMain(false);
+      if (by === "Escape") await userEvent.keyboard("{Escape}");
+      else await screen.getByRole("button", { name: by, exact: true }).click();
+      await isOn("Add hole", false);
+      await main.click();
+      await screen.getByRole("button", { name: "Add hole" }).click();
+      await isOn("Add hole", true);
+      await isOnMain(true);
+    },
+  );
 
   it("closes a tool without a pick when its model goes away", async () => {
     await using panel = await openWithChat();
