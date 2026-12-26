@@ -7887,6 +7887,51 @@ for (const [title, lose, wanted] of [
     }),
   );
 
+tableScenario("U1 V12 main shows a lost merge, and what else to look at cannot be read", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.changeVariable();
+    world.change(addLast(extrude("new-pocket", "Pocket", "Sketch", "2 mm")));
+    yield* world.apply;
+    const { plan } = yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    assert.deepEqual(world.merges, []);
+    // The list of features came before, with one that Onshape made for this batch.
+    const from = onshape.calls.length;
+    onshape.interfere({
+      on: (call) => isVersionRead(call) && onshape.calls.slice(from).some(isListRead),
+      answer: { status: 403, body: { message: "No access" } },
+    });
+    yield* Effect.exit(world.merge);
+    assert.notStrictEqual((yield* world.settled).state._tag, "merged");
+    assert.deepEqual(world.merges, [plan.draftRevision]);
+  }),
+);
+
+scenario("U3 what somebody puts into a temporary branch is not in main for it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addLast(extrude("new-pocket", "Pocket", "Sketch", "2 mm")));
+    yield* world.apply;
+    const old = onshape.workspace((yield* world.settled).branchWorkspaceId!)!;
+    // Main has changed since, so the batch starts over on another branch.
+    onshape.edit(onshape.mainId, "Boss to 9 mm", setValue("Boss", "depth", "9 mm"));
+    onshape.interfere({
+      on: isCreateBranch,
+      after: Effect.sync(() => {
+        const next = onshape.branches().find(({ id }) => id !== old.id)!;
+        onshape.edit(next.id, "merges the old branch", () => old.studio.features);
+      }),
+    });
+    yield* world.merge;
+    yield* world.settled;
+    assert.isFalse(onshape.readMain().some(({ name }) => name === "Pocket"));
+    assert.deepEqual(world.merges, []);
+  }),
+);
+
 const withRadius = setValue("Fillet", "radius", "4 mm");
 for (const [title, before, lose, meanwhile, wanted] of [
   [
