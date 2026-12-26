@@ -11774,3 +11774,70 @@ placing(
       assert.isFalse(world.onshape.calls.some(isSetLook));
     }),
 );
+
+// Onshape gives only the newest fifty entries of a history. The failures (H1 to H5) are in the lane's list.
+
+const manyParts = Array.from({ length: 55 }, (_, at) =>
+  extrude(`part-${at}`, `Part ${at}`, "Sketch", "8 mm"),
+);
+const addMany: Change = (features) => [...features, ...manyParts];
+/** Something happens right after that many of these calls. */
+const afterCall = (world: World, isOne: (call: OnshapeCall) => boolean, count: number) => {
+  const { onshape } = world;
+  onshape.interfere({
+    on: (call) => isOne(call) && onshape.calls.filter(isOne).length === count,
+    after: workInAnotherTab(onshape),
+  });
+};
+
+for (const [when, count] of [
+  ["near the start", 3],
+  ["between two looks at the history", 45],
+] as const)
+  scenario(`H1 someone works in another tab ${when} of a send of more than 50 writes`, (world) =>
+    Effect.gen(function* () {
+      world.change(addMany);
+      afterCall(world, isAdd, count);
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    }),
+  );
+
+placing("H2 H3 more than 50 parts and their names go in, with few looks at the history", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addMany);
+    world.look(...manyParts.map(({ featureId }, at) => lookOf(featureId, { name: `Rib ${at}` })));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    const names = Object.values(looksInMain(world)).map(({ name }) => name);
+    assert.deepEqual(names.toSorted(), manyParts.map((_, at) => `Rib ${at}`).toSorted());
+    // One in the middle of the features, one at their end, and one for each forty names.
+    assert.strictEqual(onshape.calls.filter(isHistoryRead).length, 4);
+  }),
+);
+
+placing("H4 someone works on the branch between two groups of names", (world) =>
+  Effect.gen(function* () {
+    world.change(addMany);
+    world.look(...manyParts.map(({ featureId }, at) => lookOf(featureId, { name: `Rib ${at}` })));
+    afterCall(world, isSetLook, 42);
+    yield* world.apply;
+    assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+  }),
+);
+
+placing("H5 a long send that is cut off after a look in the middle is finished", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addMany);
+    onshape.interfere({
+      on: (call) => isAdd(call) && onshape.calls.filter(isAdd).length === 48,
+      lose: "answer",
+    });
+    yield* world.apply;
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    yield* finish(world);
+    const added = onshape.main().studio.features.filter(({ name }) => /^Part \d+$/.test(name));
+    assert.lengthOf(added, manyParts.length);
+  }),
+);
