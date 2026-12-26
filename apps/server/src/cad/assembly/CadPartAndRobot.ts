@@ -340,8 +340,8 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const syncRobot = andThenRefresh(assemblies.sync);
   const compareBoth = andThenRefresh(() => Effect.void);
+  const syncRobot = andThenRefresh(assemblies.sync);
   /** The last `followMerge` of each thread. */
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
