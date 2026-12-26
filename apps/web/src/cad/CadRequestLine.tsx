@@ -1,7 +1,6 @@
 import type { CadRequestState, MessageId, ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
-
 import { BoxIcon, HistoryIcon } from "lucide-react";
 
 import { Button } from "../components/ui/button";

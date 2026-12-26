@@ -11,8 +11,8 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { expect, it } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { expect, it, onTestFinished } from "vite-plus/test";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -142,7 +142,7 @@ it("shows the part from before a message, and goes back there on request", async
   const chip = page.getByRole("img", { name: /CAD selection, Circled area/ });
   await expect.element(chip).toMatchTextContent(/Circled area.*Local only.*2 more left out/);
   const count = page.getByRole("img", { name: "3 changes to the model" });
-  await expect.element(count).toHaveTextContent("3");
+  await expect.element(count.getByText("3", { exact: true })).toBeVisible();
   await page.screenshot({ path: "__screenshots__/cad-panel/request-lines.png" });
   await count.hover();
   await expect.element(page.getByRole("tooltip")).toHaveTextContent("3 changes to the model");
@@ -175,6 +175,21 @@ it("shows the part from before a message, and goes back there on request", async
   await expect
     .element(page.getByRole("region", { name: "Before going back compared with now" }))
     .toBeVisible();
+});
+
+it("names the model count and the history button without hovering on touch", async () => {
+  await using _app = await openApp(false);
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  await expect.element(page.getByText("3 changes to the model", { exact: true })).toBeVisible();
+  await expect.element(show.last().getByText("Show before this")).toBeVisible();
+  expect(show.last().element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+  await show.last().click();
+  await expect.element(shapeOf("request-2")).toBeInTheDocument();
 });
 
 it("says only what is known of work that is not in the draft, and nothing of another part", async () => {
