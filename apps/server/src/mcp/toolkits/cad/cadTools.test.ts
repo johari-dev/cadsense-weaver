@@ -103,6 +103,7 @@ interface Result {
   readonly parts: ReadonlyArray<string>;
   readonly notChecked: ReadonlyArray<string>;
   readonly notNamed?: ReadonlyArray<string>;
+  readonly sketches?: string;
   readonly warning?: string;
 }
 
@@ -1094,6 +1095,108 @@ live("V7 a check and a read in the same moment as the edit are of the draft afte
     expect(checked.revision).toBe(saved.revision);
     expect(checked.parts).toEqual(['"Side rail"; part 1 of feature rail']);
     expect(read.revision).toBe(saved.revision);
+  }),
+);
+
+live("V8 says which new sketches a person can hardly change by hand", () =>
+  Effect.gen(function* () {
+    const { call, revision } = yield* emptyPart();
+    const [loose, rail] = blocks("rail", "Rail", [0]);
+    const undimensioned = {
+      ...plateSketch,
+      featureId: "square",
+      name: "Square",
+      constraints: [
+        {
+          btType: "BTMSketchConstraint-2",
+          entityId: "flat",
+          constraintType: "HORIZONTAL",
+          parameters: [
+            { btType: "BTMParameterString-149", parameterId: "localFirst", value: "bottom" },
+          ],
+        },
+      ],
+    };
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(loose!, rail!, plateSketch, undimensioned),
+    });
+    expect(first.sketches).toBe(
+      '2 of 3 new sketches are hard to change by hand: "Rail sketch" (railSketch) has no constraints, "Square" (square) has no dimension.',
+    );
+    // Only what this call draws counts: the rest may be the user's.
+    const second = yield* call("cad_edit", {
+      revision: first.revision,
+      edits: [update("rail", quantity("depth", "8 mm"))],
+    });
+    expect(second.sketches).toBeUndefined();
+    // What counts is the sketch as it is saved, not as it was first drawn in the same call.
+    const bare = (featureId: string) => ({
+      ...plateSketch,
+      featureId,
+      name: featureId,
+      constraints: [],
+    });
+    const third = yield* call("cad_edit", {
+      revision: second.revision,
+      edits: [
+        ...adding(bare("finished"), bare("gone")),
+        {
+          action: "update",
+          featureId: "finished",
+          changes: { constraints: plateSketch.constraints },
+        },
+        { action: "delete", featureId: "gone" },
+      ],
+    });
+    expect(third.sketches).toBeUndefined();
+    // What each of them has says enough about it, or nothing at all.
+    const [flat] = undimensioned.constraints;
+    const text = (parameterId: string, value: string) => ({
+      btType: "BTMParameterString-149",
+      parameterId,
+      value,
+    });
+    const follows = (constraintType: string, which: string) => ({
+      btType: "BTMSketchConstraint-2",
+      entityId: `held.${which}`,
+      constraintType,
+      parameters: [
+        text("localFirst", `bottom.${which}`),
+        {
+          btType: "BTMParameterQueryList-148",
+          parameterId: "externalSecond",
+          queries: [
+            {
+              btType: "BTMIndividualQuery-138",
+              queryString: `query=qCreatedBy(makeId("rail"), EntityType.EDGE);`,
+            },
+          ],
+        },
+      ],
+    });
+    const point = { btType: "BTMSketchPoint-158", entityId: "point", x: 0, y: 0 };
+    const flatWith = (more: object) => ({ ...flat, parameters: [...flat!.parameters, more] });
+    const fourth = yield* call("cad_edit", {
+      revision: third.revision,
+      edits: adding(
+        { ...bare("projected"), constraints: [follows("PROJECTED", "start")] },
+        {
+          ...bare("between"),
+          constraints: [follows("COINCIDENT", "start"), follows("COINCIDENT", "end")],
+        },
+        { ...bare("points"), entities: [point] },
+        { ...bare("held points"), entities: [point], constraints: [flat] },
+        // Nobody can build it, but it is saved, so the answer may not fail.
+        { ...bare("odd"), entities: [{ ...point, btType: { toString: null } }] },
+        { ...bare("placed"), constraints: [follows("COINCIDENT", "start")] },
+        { ...bare("labelled"), constraints: [flatWith(quantity("labelDistance", "2 mm"))] },
+        { ...bare("blank"), constraints: [flatWith(quantity("length", " "))] },
+      ),
+    });
+    expect(fourth.sketches).toBe(
+      '3 of 8 new sketches are hard to change by hand: "placed" (placed) has no dimension, "labelled" (labelled) has no dimension, "blank" (blank) has no dimension.',
+    );
   }),
 );
 
