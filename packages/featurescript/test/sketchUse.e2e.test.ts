@@ -227,6 +227,14 @@ describe("curves taken over from outside", () => {
       [30, 0],
     ]);
     expect(isTaken(straight, swings)).toBe(false);
+    // The same by a few hundredths of a millimeter, right at the start.
+    const nudged = cubic("taken", [
+      [0, 0],
+      [-1, 0.00015],
+      [20, 0],
+      [30, 0],
+    ]);
+    expect(isTaken(straight, nudged)).toBe(false);
     // All but a hair of an ellipse, whose ends are as good as one place on half of it.
     expect(isTaken(oval("given", [0, 180]), oval("taken", [0.0005, 359.9995]))).toBe(false);
   });
@@ -242,19 +250,46 @@ describe("curves taken over from outside", () => {
       [-20, 20],
       [-20, 0],
     ];
-    const loop = (id: string): Entity => {
-      const { geometry } = cubic(id, poles, [0.5, 0.5, 0.5]);
+    const loop = (id: string, along = poles): Entity => {
+      const { geometry } = cubic(id, along, [0.5, 0.5, 0.5]);
       return { ...circle(id, [0, 0], 1), geometry: { ...geometry!, isPeriodic: true } };
     };
-    const onFront = (plane: typeof TOP) =>
-      runtime.partStudio().rebuild({
-        features: [
-          sketch("Given", picks("sketchPlane", plane), [loop("given")]),
-          sketch("Taken", picks("sketchPlane", TOP), [loop("taken")], use()),
-        ],
-      }).features.at(-1)!;
+    const onFront = (plane: typeof TOP, given = loop("given"), taken = loop("taken")) =>
+      runtime
+        .partStudio()
+        .rebuild({
+          features: [
+            sketch("Given", picks("sketchPlane", plane), [given]),
+            sketch("Taken", picks("sketchPlane", TOP), [taken], use()),
+          ],
+        })
+        .features.at(-1)!;
     expect(onFront(TOP).status, onFront(TOP).fault?.message).toBe("OK");
+    // The same loop drawn the other way round.
+    expect(isTaken(loop("given"), loop("taken", poles.toReversed()))).toBe(true);
     expect(onFront(FRONT).fault?.message).toMatch(/isn't where it was drawn/);
+    // From above this one runs a little past 30 mm, back past 0 and forward again, all on one line.
+    const winding = cubic("given", [
+      [0, 0],
+      [90.3, 10],
+      [-60.3, 20],
+      [30, 30],
+    ]);
+    const straight = cubic("taken", [
+      [0, 0],
+      [10, 0],
+      [20, 0],
+      [30, 0],
+    ]);
+    expect(onFront(FRONT, winding, straight).fault?.message).toMatch(/isn't where it was drawn/);
+    // One that's steeper in between, and seen from above is the straight one.
+    const rising = cubic("given", [
+      [0, 0],
+      [10, 30],
+      [20, -5],
+      [30, 9],
+    ]);
+    expect(onFront(FRONT, rising, straight).status).toBe("OK");
   });
 
   it("looks at where an ellipse's part ends up, not at where it was drawn", () => {
