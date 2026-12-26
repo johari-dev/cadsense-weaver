@@ -3525,6 +3525,42 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
   );
 
+  it.effect("Q14 a step that is saved late is still for the message of its edit", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, disk } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      const [held, free] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const late = yield* mirror.inSteps(
+        threadId,
+        Effect.gen(function* () {
+          const { revision } = yield* addFeature(mirror, "One");
+          // Something else has the copy when the second step begins, and the tool has answered meanwhile.
+          disk.before = () =>
+            Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(free)));
+          yield* Effect.forkChild(
+            mirror.saveMilestone({ threadId, revision, name: "Now" }, "agent"),
+          );
+          yield* Deferred.await(held);
+          const given = { count: 1, min: [0, 0, 0], max: [1, 1, 1] } as const;
+          const look = { madeBy: id("One"), nth: 0, name: "Plate", given };
+          return yield* Effect.forkDetach(
+            mirror.updateDraft({ threadId, revision, operations: [], partLooks: [look] }, "agent", {
+              joinsLast: true,
+            }),
+            { startImmediately: true },
+          );
+        }),
+      );
+      request.now = MessageId.make("second");
+      disk.before = () => Effect.void;
+      yield* Deferred.succeed(free, undefined);
+      yield* Fiber.join(late);
+      expect(yield* requestsIn(yield* world.restart)).toEqual([["first", 2, true]]);
+    }),
+  );
+
   // Failures these guard against: a message that changed nothing gets a line; a number counts another
   // message's work; work that was taken out, or that came back, is told wrong, also after a restart.
   it.effect("Q4 tells what came of each message, and what of it is still in the draft", () =>

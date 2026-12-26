@@ -151,8 +151,15 @@ export const importParts = Effect.fn("importParts")(function* (
   });
   let afterAgentSaves: Effect.Effect<void, CadLocalError> = Effect.void;
   let afterAgentStarts: Effect.Effect<void> = Effect.void;
+  let beforeReads: Effect.Effect<void> = Effect.void;
   const mirror = CadMirror.CadMirror.of({
     ...real,
+    // As the real one, which opens the files in one go.
+    readDraft: (input) =>
+      Effect.suspend(() => beforeReads).pipe(
+        Effect.andThen(real.readDraft(input)),
+        Effect.uninterruptible,
+      ),
     updateDraft: (input, author, about) =>
       real
         .updateDraft(input, author, about)
@@ -207,6 +214,10 @@ export const importParts = Effect.fn("importParts")(function* (
       afterAgentStarts = effect;
     },
     /** Runs between an agent's save and whatever the tool does next. */
+    /** Happens before each time a draft is read, and cannot be cut off. */
+    beforeReads: (effect: Effect.Effect<void>) => {
+      beforeReads = effect;
+    },
     afterAgentSaves: (effect: Effect.Effect<void, CadLocalError>) => {
       afterAgentSaves = effect;
     },

@@ -11,13 +11,13 @@ import { shownName } from "@t3tools/shared/cadNames";
 import { quotedName } from "@t3tools/shared/cadAssembly";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import type { DraftBody } from "../../../cad/assembly/draftBodies.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../../../cad/mirror/CadMirror.ts";
 import { bodyFor, givenIn } from "../../../cad/models/partLooks.ts";
+import { inTime } from "./inTime.ts";
 import type { CadEdit } from "./tools.ts";
 
 const hexOf = (color: NonNullable<CadPartLook["color"]>) =>
@@ -228,7 +228,7 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
         ? "The draft changed right after. Use cad_read."
         : error.message,
     );
-  const ready = yield* Effect.gen(function* () {
+  const looking = Effect.gen(function* () {
     const result = yield* rebuilds.rebuild({ threadId });
     const draft = yield* mirror.readDraft({ threadId });
     if (result.draftRevision !== revision || draft.revision !== revision)
@@ -251,20 +251,14 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
     const bodies = yield* drawing.bodiesIn({ threadId, result });
     const set = setOn(draft.partLooks ?? [], meant, bodies);
     return { ...set, revision, bodies, isUnsure: false };
-  }).pipe(
-    Effect.catch((error) => Effect.succeed(failed(error))),
-    Effect.timeoutOrElse({
-      duration: waitMs.forShape,
-      orElse: () =>
-        Effect.succeed(
-          none("This computer is still building the shape. Name it once cad_check lists it."),
-        ),
-    }),
-  );
+  }).pipe(Effect.catch((error) => Effect.succeed(failed(error))));
+  const ready =
+    (yield* inTime(looking, waitMs.forShape)) ??
+    none("This computer is still building the shape. Name it once cad_check lists it.");
   const { looks, bodies, refused } = ready;
   if (looks === null || refused.length === meant.length) return ready;
   const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
-  const named = yield* toItsEnd(
+  const named = yield* inTime(
     mirror
       .updateDraft({ threadId, revision, operations: [], partLooks: looks }, "agent", {
         joinsLast: true,
@@ -276,23 +270,6 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
     waitMs.forAll - spentMs,
   );
   return named ?? { revision, refused, bodies, isUnsure: true };
-});
-
-/**
- * Runs a save that nobody may cut off, because only its end says what is saved. Null when it takes longer than
- * that. It goes on then.
- */
-export const toItsEnd = Effect.fnUntraced(function* <A, E, R>(
-  save: Effect.Effect<A, E, R>,
-  waitMs: number,
-) {
-  const saving = yield* Effect.forkDetach(save);
-  return yield* Fiber.join(saving).pipe(
-    Effect.timeoutOrElse({
-      duration: Math.max(0, waitMs),
-      orElse: () => Effect.succeed(null),
-    }),
-  );
 });
 
 /** One line for each name and color that is new in the draft. */

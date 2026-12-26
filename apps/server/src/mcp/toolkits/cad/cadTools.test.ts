@@ -20,8 +20,10 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -732,15 +734,38 @@ const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return [result, (yield* Clock.currentTimeMillis) - from] as const;
   });
 
+/**
+ * Holds the agent's next saves up, one after another, once they are on disk. Each `began` is done when that one
+ * is. The clock stands still in between, because the real engine builds meanwhile.
+ */
+const holdSaves = Effect.fn("holdSaves")(function* (
+  copies: Effect.Success<ReturnType<typeof importParts>>,
+  ...holds: ReadonlyArray<Effect.Effect<void>>
+) {
+  const saves = yield* Effect.forEach(holds, (hold) =>
+    Effect.map(Deferred.make<void>(), (began) => ({ hold, began })),
+  );
+  const left = [...saves];
+  copies.afterAgentSaves(
+    Effect.suspend(() => {
+      const next = left.shift();
+      return next === undefined
+        ? Effect.void
+        : Effect.andThen(Deferred.succeed(next.began, undefined), next.hold);
+    }),
+  );
+  return saves.map(({ began }) => Deferred.await(began));
+});
+
 live("V9 tells of a name that is set, also when saving it takes long", () =>
   Effect.gen(function* () {
     const { call, copies, revision, now } = yield* emptyPart();
-    let saves = 0;
-    copies.afterAgentSaves(
-      Effect.suspend(() => ((saves += 1) === 2 ? Effect.sleep("40 seconds") : Effect.void)),
-    );
+    const [, isNaming] = yield* holdSaves(copies, Effect.void, Effect.sleep("40 seconds"));
     const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
-    const [saved] = yield* timed(call("cad_edit", { revision, edits }));
+    const editing = yield* Effect.forkChild(call("cad_edit", { revision, edits }));
+    yield* isNaming!;
+    yield* TestClock.adjust("40 seconds");
+    const saved = yield* Fiber.join(editing);
     expect(saved.notNamed).toBeUndefined();
     expect(saved.revision).toBe((yield* now).revision);
     expect((yield* now).partLooks).toMatchObject([{ name: "Side rail" }]);
@@ -750,20 +775,79 @@ live("V9 tells of a name that is set, also when saving it takes long", () =>
 live("V14 answers in time when the disk hangs, and does not say more than it knows", () =>
   Effect.gen(function* () {
     const { call, refusal, copies, revision, now } = yield* emptyPart();
-    const waits = ["12 seconds", "49 seconds", "70 seconds"] as const;
-    let saves = 0;
-    copies.afterAgentSaves(Effect.suspend(() => Effect.sleep(waits[saves++] ?? "0 seconds")));
+    const [isDrawing, isNaming, isAdding] = yield* holdSaves(
+      copies,
+      Effect.sleep("12 seconds"),
+      Effect.sleep("49 seconds"),
+      Effect.sleep("70 seconds"),
+    );
     const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
-    const [saved, named] = yield* timed(call("cad_edit", { revision, edits }));
-    expect(named).toBeLessThan(56_000);
+    const editing = yield* Effect.forkChild(call("cad_edit", { revision, edits }));
+    yield* isDrawing!;
+    yield* TestClock.adjust("12 seconds");
+    yield* isNaming!;
+    // 50 seconds after its start, and before the disk is done.
+    yield* TestClock.adjust("38 seconds");
+    const saved = yield* Fiber.join(editing);
     expect(saved.warning).toContain("nobody knows yet whether they are set");
     expect(saved.notNamed).toBeUndefined();
+    expect(saved.revision).toBe(revision + 1);
 
-    const draft = yield* now;
-    const more = { revision: draft.revision, edits: adding(...blocks("lid", "Lid", [0.1])) };
-    const [why, refused] = yield* timed(refusal("cad_edit", more));
-    expect(refused).toBeLessThan(56_000);
-    expect(why).toContain("nobody knows yet whether this edit is saved");
+    yield* TestClock.adjust("20 seconds");
+    const more = { revision: (yield* now).revision, edits: adding(...blocks("lid", "Lid", [0.1])) };
+    const refusing = yield* Effect.forkChild(refusal("cad_edit", more));
+    yield* isAdding!;
+    yield* TestClock.adjust("50 seconds");
+    expect(yield* Fiber.join(refusing)).toContain("nobody knows yet whether this edit is saved");
+  }),
+);
+
+live("V16 answers in time when the draft cannot be read, before and after the edit is saved", () =>
+  Effect.gen(function* () {
+    const { request, copies, revision } = yield* emptyPart();
+    // Without looking at the draft after each call, as `call` does.
+    const editing = (from: number, id: string) =>
+      timed(
+        request("tools/call", {
+          name: "cad_edit",
+          arguments: { revision: from, edits: adding(...blocks(id, id, [0])) },
+        }),
+      );
+    copies.afterAgentSaves(Effect.sync(() => copies.beforeReads(Effect.sleep("70 seconds"))));
+    const [saved, after] = yield* editing(revision, "rail");
+    expect(after).toBeLessThan(56_000);
+    expect(JSON.stringify(saved)).toContain("Saved, but not checked");
+    const [refused, before] = yield* editing(revision + 1, "lid");
+    expect(before).toBeLessThan(56_000);
+    expect(JSON.stringify(refused)).toContain("Nothing was saved. Try again.");
+  }),
+);
+
+live("V17 never gives the revision of somebody else's edit for its own", () =>
+  Effect.gen(function* () {
+    const { call, refusal, copies, revision, now } = yield* emptyPart();
+    const undone = yield* Deferred.make<void>();
+    const undoing = Effect.flatMap(now, ({ workingFeatures }) =>
+      copies.editAsUser(
+        mine,
+        workingFeatures.map(({ featureId }) => ({ _tag: "delete-feature", featureId })),
+      ),
+    ).pipe(
+      Effect.orDie,
+      Effect.andThen(Deferred.succeed(undone, undefined)),
+      Effect.andThen(Effect.sleep("70 seconds")),
+    );
+    const [, isNaming] = yield* holdSaves(copies, Effect.void, undoing);
+    const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+    const editing = yield* Effect.forkChild(call("cad_edit", { revision, edits }));
+    yield* isNaming!;
+    yield* Deferred.await(undone);
+    yield* TestClock.adjust("50 seconds");
+    const saved = yield* Fiber.join(editing);
+    expect(saved.warning).toContain("nobody knows yet whether they are set");
+    expect(saved.revision).toBeLessThan((yield* now).revision);
+    const more = { revision: saved.revision, edits: adding(...blocks("lid", "Lid", [1])) };
+    expect(yield* refusal("cad_edit", more)).toContain("draft changed");
   }),
 );
 

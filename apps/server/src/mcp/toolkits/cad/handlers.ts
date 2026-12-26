@@ -18,18 +18,11 @@ import { milestoneName } from "../../../cad/pictures/milestoneShape.ts";
 import { BUILT_IN } from "../../../cad/mirror/featureList.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import {
-  lookLines,
-  looksWith,
-  nameAfter,
-  notNamedLines,
-  partLines,
-  partsMeant,
-  toItsEnd,
-} from "./looks.ts";
+import { lookLines, looksWith, nameAfter, notNamedLines, partLines, partsMeant } from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
 import { invalid, toFailure } from "./failures.ts";
+import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
@@ -337,7 +330,13 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         const thread = yield* threadId;
         const lag = yield* partLag;
         if (lag?.canEdit === false) return yield* invalid(`${lag.words} Nothing was changed.`);
-        const draft = yield* readDraft;
+        const left = (byMs: number) =>
+          Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
+        const draft = yield* inTime(readDraft, yield* left(NAMED_BY_MS));
+        if (draft === null)
+          return yield* invalid(
+            "Reading the draft takes very long on this computer. Nothing was saved. Try again.",
+          );
         // Before its edits are looked at, which may name features that are gone since.
         if (draft.revision !== revision)
           return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
@@ -349,9 +348,14 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           operations,
           edits,
           // Without them no part can be named, which the answer says.
-          drawing.bodiesAt({ threadId: thread, draftRevision: draft.revision }).pipe(
-            Effect.timeout("20 seconds"),
-            Effect.orElseSucceed(() => []),
+          Effect.map(
+            inTime(
+              drawing
+                .bodiesAt({ threadId: thread, draftRevision: draft.revision })
+                .pipe(Effect.orElseSucceed(() => [])),
+              20_000,
+            ),
+            (found) => found ?? [],
           ),
         );
         const [first] = refused;
@@ -362,9 +366,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         // Looking for the bodies can take long, and the robot can have been synced meanwhile.
         const late = yield* partLag;
         if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
-        const left = (byMs: number) =>
-          Effect.map(Clock.currentTimeMillis, (now) => Math.max(0, byMs - (now - startedAt)));
-        const drawn = yield* toItsEnd(
+        const drawn = yield* inTime(
           mirror
             .updateDraft(
               {
@@ -392,13 +394,11 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
                 forAll: yield* left(ANSWERED_BY_MS),
               });
         const notNamed = bounded(notNamedLines([...refused, ...named.refused]));
-        const after = yield* readDraft.pipe(
-          Effect.timeout("4 seconds"),
-          Effect.orElseSucceed(() => null),
-        );
+        const after = yield* inTime(readDraft.pipe(Effect.orElseSucceed(() => null)), 4_000);
         if (named.isUnsure)
           return {
-            revision: after?.revision ?? named.revision,
+            // The last one that is sure. A later one may hold somebody else's edits.
+            revision: named.revision,
             changes: [],
             problems: [],
             ...(notNamed.length > 0 && { notNamed }),

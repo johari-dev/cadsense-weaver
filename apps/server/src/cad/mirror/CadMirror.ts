@@ -865,6 +865,14 @@ const make = Effect.gen(function* () {
       author,
       about,
     ) {
+      // Before it waits for anything: by the time it is saved, the agent can be at the next message.
+      const last = lastByAgent.get(threadId);
+      const messageId =
+        author !== "agent"
+          ? null
+          : about?.joinsLast && last?.revision === revision
+            ? last.messageId
+            : yield* asked.current(threadId);
       const saved = yield* Effect.gen(function* () {
         const copy = yield* openExisting(threadId);
         if (copy.revision !== revision) return yield* refuse("draft-changed");
@@ -895,13 +903,6 @@ const make = Effect.gen(function* () {
           variableChanges,
           partLooks: looksOn(workingFeatures.success, partLooks ?? inherited),
         };
-        const last = lastByAgent.get(threadId);
-        const messageId =
-          author !== "agent"
-            ? null
-            : about?.joinsLast && last?.revision === revision
-              ? last.messageId
-              : yield* asked.current(threadId);
         const request =
           author === "agent" ? yield* noteRequest(threadId, copy, next, messageId) : null;
         const now = yield* copies.save(threadId, copy, next, {
