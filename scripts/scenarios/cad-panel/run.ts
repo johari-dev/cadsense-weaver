@@ -2643,7 +2643,7 @@ chapter("A new part for the robot", async () => {
     await sees(/^Add an empty Part Studio to the assembly's document in Onshape/);
     const before = writesTo(onshape.empty.second);
     await sendTo(Onshape.EMPTY_LINKS.second);
-    await sees(/Weaver can only send both together/);
+    await sees(/in the same Onshape document and the same workspace/);
     return [
       check("Written there", writesTo(onshape.empty.second) - before, 0),
       check("Written to the robot's document", writesTo(newRobot.fake), 0),
