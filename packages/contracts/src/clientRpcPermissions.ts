@@ -13,12 +13,8 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
-  // An MCP sign-in stores a credential for the agent, as an account sign-in does.
-  [WS_METHODS.providerMcpSignInStart]: AuthProvidersManageScope,
-  [WS_METHODS.mcpGatewaySignInStart]: AuthProvidersManageScope,
-  [WS_METHODS.mcpGatewaySignInComplete]: AuthProvidersManageScope,
+  // A saved server is a command agents run, and its sign-in goes with it.
   [WS_METHODS.mcpGatewayRemoveServer]: AuthProvidersManageScope,
-  [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Restarts the server, as an update does.

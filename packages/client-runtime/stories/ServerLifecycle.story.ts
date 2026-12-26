@@ -2,10 +2,7 @@ import {
   AgentToolsList,
   DEFAULT_SERVER_SETTINGS,
   HostResourcesSnapshot,
-  McpGatewayServers,
-  McpServerIcons,
   ProviderInstanceId,
-  ProviderMcpSignInCompleteResult,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
   ServerProcessResourceHistoryInput,
@@ -73,7 +70,6 @@ const mcpFixture = () => {
   const baseSettings: ServerSettings = {
     ...DEFAULT_SERVER_SETTINGS,
     disabledSkills: [],
-    mcpGatewayEnabled: false,
     projectSettingsOverrides: {},
     secretProviders: {},
     mcpServers: {
@@ -92,22 +88,7 @@ const setupMcpSteps = (host: HostRef) =>
       mcpServers: [],
       skills: [],
     })),
-    Server.replyRpc(host, WS_METHODS.mcpGatewayServers, McpGatewayServers, () => ({
-      enabled: true,
-      servers: [],
-    })),
-    Server.replyRpc(host, WS_METHODS.mcpServerIcons, McpServerIcons, () => ({ icons: {} })),
-    Server.replyRpc(
-      host,
-      WS_METHODS.mcpGatewaySignInComplete,
-      ProviderMcpSignInCompleteResult,
-      () => ({
-        signedInAt: "2026-09-01T00:00:00.000Z",
-      }),
-    ),
     Server.mountAtom(host, "toolsList", undefined, { await: true }),
-    Server.mountAtom(host, "mcpServerIcons", undefined, { await: true }),
-    Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
   ] as const;
 
 const HISTORY_BASE_ISO = "2026-06-17T12:00:00.000Z";
@@ -579,154 +560,97 @@ describe("Spec: Server Lifecycle Stream and Host Resources", () => {
   });
 });
 
-describe("Spec: Server MCP and Tools Selective Invalidation", () => {
-  it.effect(
-    "selectively invalidates toolsList, mcpGatewayServers, and mcpServerIcons on targeted config changes and revision bumps",
-    () => {
-      const { baseProvider, baseSettings } = mcpFixture();
-      const host = Server.host("env-mcp-invalidation", {
-        label: "MCP & Tools Host",
-        httpBaseUrl: "https://mcp.example.test",
-        serverConfig: { providers: [baseProvider], settings: baseSettings },
-      });
-      const skillToggled: ServerSettings = {
-        ...baseSettings,
-        disabledSkills: ["skill-a"],
-      };
-      const gatewayEnabled: ServerSettings = { ...skillToggled, mcpGatewayEnabled: true };
-      const v2Settings: ServerSettings = {
-        ...gatewayEnabled,
-        mcpServers: {
-          linear: {
-            enabled: true,
-            transport: { type: "http", url: "https://mcp.linear.app/v2", headers: [] },
-          },
+describe("Spec: Server Tools Selective Invalidation", () => {
+  it.effect("refetches toolsList only when skills or MCP servers change", () => {
+    const { baseProvider, baseSettings } = mcpFixture();
+    const host = Server.host("env-mcp-invalidation", {
+      label: "MCP & Tools Host",
+      httpBaseUrl: "https://mcp.example.test",
+      serverConfig: { providers: [baseProvider], settings: baseSettings },
+    });
+    const skillToggled: ServerSettings = { ...baseSettings, disabledSkills: ["skill-a"] };
+    const serverMoved: ServerSettings = {
+      ...skillToggled,
+      mcpServers: {
+        linear: {
+          enabled: true,
+          transport: { type: "http", url: "https://mcp.linear.app/v2", headers: [] },
         },
-      };
+      },
+    };
 
-      return Story.make({ name: "mcp-and-tools-selective-invalidation", hosts: [host] })(
-        Server.connect(host, { microtaskScheduler: true }),
-        ...setupMcpSteps(host),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 1,
-          [WS_METHODS.mcpGatewayServers]: 1,
-          [WS_METHODS.mcpServerIcons]: 1,
-        }),
+    return Story.make({ name: "tools-selective-invalidation", hosts: [host] })(
+      Server.connect(host, { microtaskScheduler: true }),
+      ...setupMcpSteps(host),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 1 }),
 
-        // Unrelated config churn leaves all three queries untouched.
-        Server.pushConfigSnapshot(host, (current) => ({
-          ...current,
-          providers: [
-            {
-              ...baseProvider,
-              checkedAt: "2026-01-01T00:01:00.000Z",
-              workspaceSnapshots: [
-                {
-                  cwd: "/repo",
-                  checkedAt: "2026-01-01T00:01:00.000Z",
-                  slashCommands: [{ name: "compact" }],
-                  skills: [],
-                },
-              ],
-            },
-          ],
-          settings: { ...baseSettings, idleCompaction: "onReturn" as const },
-        })),
-        Server.expectConfig(host, "unrelated config applied", () => {}, {
-          awaitPredicate: (cfg) => cfg.settings.idleCompaction === "onReturn",
-        }),
-        Story.settle(1),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 1,
-          [WS_METHODS.mcpGatewayServers]: 1,
-          [WS_METHODS.mcpServerIcons]: 1,
-        }),
+      // Unrelated config churn leaves the query untouched.
+      Server.pushConfigSnapshot(host, (current) => ({
+        ...current,
+        providers: [
+          {
+            ...baseProvider,
+            checkedAt: "2026-01-01T00:01:00.000Z",
+            workspaceSnapshots: [
+              {
+                cwd: "/repo",
+                checkedAt: "2026-01-01T00:01:00.000Z",
+                slashCommands: [{ name: "compact" }],
+                skills: [],
+              },
+            ],
+          },
+        ],
+        settings: {
+          ...baseSettings,
+          idleCompaction: "onReturn" as const,
+          mcpGatewayEnabled: true,
+        },
+      })),
+      Server.expectConfig(host, "unrelated config applied", () => {}, {
+        awaitPredicate: (cfg) => cfg.settings.idleCompaction === "onReturn",
+      }),
+      Story.settle(1),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 1 }),
 
-        // Skill toggle refetches only toolsList.
-        Server.pushSettings(host, skillToggled),
-        Server.expectAtom(host, "toolsList"),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 2,
-          [WS_METHODS.mcpGatewayServers]: 1,
-          [WS_METHODS.mcpServerIcons]: 1,
-        }),
+      Server.pushSettings(host, skillToggled),
+      Server.expectAtom(host, "toolsList"),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 2 }),
 
-        // Toggling mcpGatewayEnabled refetches only mcpGatewayServers.
-        Server.pushSettings(host, gatewayEnabled),
-        Server.expectAtom(host, "mcpGatewayServers"),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 2,
-          [WS_METHODS.mcpGatewayServers]: 2,
-          [WS_METHODS.mcpServerIcons]: 1,
-        }),
+      Server.pushSettings(host, serverMoved),
+      Server.expectAtom(host, "toolsList"),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 3 }),
+    );
+  });
 
-        // Changing an MCP HTTP URL refreshes gateway servers, server icons, and toolsList.
-        Server.pushSettings(host, v2Settings),
-        Server.expectAtom(host, "mcpGatewayServers"),
-        Server.expectAtom(host, "mcpServerIcons"),
-        Server.expectAtom(host, "toolsList"),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 3,
-          [WS_METHODS.mcpServerIcons]: 2,
-        }),
+  it.effect("skips refetching on a fresh remount, and refetches once after a missed change", () => {
+    const { baseProvider, baseSettings } = mcpFixture();
+    const host = Server.host("env-mcp-remount", {
+      label: "MCP Remount Host",
+      httpBaseUrl: "https://mcp-remount.example.test",
+      serverConfig: { providers: [baseProvider], settings: baseSettings },
+    });
 
-        // Sign-in completion and manual revision bump refresh gateway + icons, leaving tools untouched.
-        Server.runCommand(host, "mcpGatewaySignInComplete", {
-          server: "linear",
-          callbackUrl: "http://127.0.0.1:4321/callback?code=ok",
-        }),
-        Server.expectAtom(host, "mcpGatewayServers"),
-        Server.expectAtom(host, "mcpServerIcons"),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 4,
-          [WS_METHODS.mcpServerIcons]: 3,
-        }),
+    return Story.make({ name: "tools-remount-freshness", hosts: [host] })(
+      Server.connect(host, { microtaskScheduler: true }),
+      ...setupMcpSteps(host),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 1 }),
 
-        Server.bumpMcpGatewayRevision(host),
-        Server.expectAtom(host, "mcpGatewayServers"),
-        Server.expectAtom(host, "mcpServerIcons"),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 5,
-          [WS_METHODS.mcpServerIcons]: 4,
-        }),
-      );
-    },
-  );
+      // Remounting while fresh after trigger disposal does not refetch.
+      Server.unmountAtom(host, "toolsList"),
+      Server.mountAtom(host, "toolsList", undefined, { await: true }),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 1 }),
 
-  it.effect(
-    "skips refetching mcpGatewayServers on fresh remount and refetches once if settings changed while unmounted",
-    () => {
-      const { baseProvider, baseSettings } = mcpFixture();
-      const host = Server.host("env-mcp-remount", {
-        label: "MCP Remount Host",
-        httpBaseUrl: "https://mcp-remount.example.test",
-        serverConfig: { providers: [baseProvider], settings: baseSettings },
-      });
+      // Settings changing while unmounted stay quiet until remount, then refetch once.
+      Server.unmountAtom(host, "toolsList"),
+      Server.pushSettings(host, { ...baseSettings, disabledSkills: ["skill-a"] }),
+      Story.settle(1),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 1 }),
 
-      return Story.make({ name: "mcp-gateway-remount-freshness", hosts: [host] })(
-        Server.connect(host, { microtaskScheduler: true }),
-        ...setupMcpSteps(host),
-        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
-
-        // Remounting while fresh after trigger disposal does not refetch.
-        Server.unmountAtom(host, "mcpGatewayServers"),
-        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
-        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
-
-        // Settings changing while unmounted stay quiet until remount, then refetch once.
-        Server.unmountAtom(host, "mcpGatewayServers"),
-        Server.pushSettings(host, { ...baseSettings, mcpGatewayEnabled: true }),
-        Story.settle(1),
-        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
-
-        Server.mountAtom(host, "mcpGatewayServers", undefined, { await: true }),
-        Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 2 }),
-      );
-    },
-  );
+      Server.mountAtom(host, "toolsList", undefined, { await: true }),
+      Server.expectRpc(host, { [WS_METHODS.toolsList]: 2 }),
+    );
+  });
 });
 
 describe("Spec: Server Resource Telemetry Histories", () => {

@@ -121,22 +121,3 @@ export const gatewayStillAllows = (
   // Routes hold the expanded config sessions use; settings keep the `${NAME}` references.
   return expandsTo(server.transport, upstream.transport);
 };
-
-/**
- * The server the gateway would route this thread to under current settings, for one its session
- * doesn't route yet, such as one an agent just added. Undefined when the gateway wouldn't. Its
- * address may still hold `${NAME}` references; callers check it once they are expanded.
- */
-export const gatewayCandidate = (
-  settings: ServerSettings,
-  thread: Parameters<typeof gatewayStillAllows>[1],
-  name: string,
-): McpGatewayUpstream | undefined => {
-  if (!settings.mcpGatewayEnabled || thread === null) return undefined;
-  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
-    (candidate) => candidate.name === name,
-  );
-  return server?.transport.type === "http"
-    ? { name: server.name, transport: server.transport }
-    : undefined;
-};
