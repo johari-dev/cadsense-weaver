@@ -388,7 +388,8 @@ function parameterValue(
     case "ParameterQuantity": {
       // The sketcher leaves out the expression of a count, such as a Bézier curve's degree.
       const { value: count, units } = parameter;
-      const expression = parameter.expression ?? "";
+      const expression: unknown = parameter.expression ?? "";
+      if (typeof expression !== "string") return unreplayable("An expression that isn't text");
       const value = quantity(
         expression === "" && units === "" && typeof count === "number" ? String(count) : expression,
       );
@@ -483,6 +484,7 @@ const pointsOf = (entity: SketchEntityJson, points: readonly Point[], constructi
   );
 const lineOf = (entity: SketchEntityJson, name: string, start: Point, end: Point) =>
   `skLineSegment(sketch, ${literal(`${entity.entityId}.${name}`)}, {"start" : ${at(...start)}, "end" : ${at(...end)}, ${partOf(entity, true)}});`;
+const ODD_RANGE = "A sketch spline whose startParam or endParam isn't a number";
 const isWhole = (entity: SketchEntityJson) => kindOf(entity) === "SketchCurve";
 /** Parameters closer than this are one: the sketcher ends a whole curve at 0.9999999999999999. */
 const SAME_PARAMETER = 1e-12;
@@ -502,7 +504,11 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
   const points = pairsOf(geometry, "interpolationPoints");
   const inner = Object.entries(geometry["derivatives"] ?? {});
   const isInner = ([key, value]: readonly [string, unknown]) =>
-    /^[1-9]\d*$/.test(key) && Number(key) < points.length - 1 && typeof value === "object" && value;
+    /^[1-9]\d*$/.test(key) &&
+    Number(key) < points.length - 1 &&
+    typeof value === "object" &&
+    value !== null &&
+    Object.values(value).filter(Number.isFinite).length >= 2;
   if (inner.length > 0)
     return inner.every(isInner)
       ? undrawn("a spline given a direction at a point between its ends")
@@ -535,6 +541,7 @@ function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): stri
   if (closed) return draw([...points, first]);
 
   const { startParam = 0, endParam = 1 } = entity;
+  if (![startParam, endParam].every(Number.isFinite)) return unreplayable(ODD_RANGE);
   if (Math.abs(startParam) > SAME_PARAMETER || Math.abs(endParam - 1) > SAME_PARAMETER)
     return unreplayable("Part of a sketch spline through points");
   if (Math.hypot(first[0] - last[0], first[1] - last[1]) < 1e-8)
@@ -594,11 +601,13 @@ function splineByControlPoints(entity: SketchEntityJson, geometry: Geometry): st
   const isAt = (parameter: number, end: number) =>
     Math.abs(parameter - end) <= SAME_PARAMETER * (last - first);
   const { startParam = first, endParam = last } = entity;
-  if (geometry["isBezier"] === true) {
-    const [start, end] = [poles[0]!, poles.at(-1)!];
-    if (isWhole(entity) || Math.hypot(start[0] - end[0], start[1] - end[1]) < 1e-8)
-      return unreplayable("A closed sketch Bézier curve");
-  }
+  if (![startParam, endParam].every(Number.isFinite)) return unreplayable(ODD_RANGE);
+  const [start, end] = [poles[0]!, poles.at(-1)!];
+  const meets = Math.hypot(start[0] - end[0], start[1] - end[1]) < 1e-8;
+  if (geometry["isBezier"] === true && (isWhole(entity) || meets))
+    return unreplayable("A closed sketch Bézier curve");
+  if (geometry["isPeriodic"] === true && !meets && isAt(startParam, first) && isAt(endParam, last))
+    return unreplayable("A closed sketch spline whose ends aren't in one place");
   const isBezier =
     geometry["isBezier"] === true &&
     poles.length === degree + 1 &&

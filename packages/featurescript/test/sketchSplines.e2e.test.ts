@@ -264,6 +264,8 @@ describe("splines by their control points", () => {
     ];
     expect(area([bezier, floor], ties(degree))).toEqual([expect.closeTo(388.8, 6)]);
     expect(why([bezier, floor], ties({ ...degree, value: 4 }))).toMatch(/another degree/);
+    const count = { ...degree, expression: 3 } as never;
+    expect(why([bezier, floor], ties(count))).toMatch(/An expression that isn't text/);
     const empty = { ...degree, expression: null, units: undefined } as never;
     expect(why([bezier, floor], ties(empty))).toMatch(/The expression ""/);
     // Its polygon can be dimensioned, but not made to move.
@@ -431,6 +433,35 @@ describe("splines that stop", () => {
     expect(why([start, wave(), base])).toMatch(named);
   });
 
+  it("stops at a spline that crosses itself, whose loop would go missing", () => {
+    const ring = circle("ring", [100, 0], 5);
+    const crossed: Point[] = [
+      [0, 0],
+      [40, 40],
+      [-20, 40],
+      [20, 0],
+    ];
+    const bezier = (construction: boolean) =>
+      segment(poles(crossed, 3, ONE_SPAN, { isBezier: true }), { isConstruction: construction });
+    expect(why([bezier(false), ring])).toMatch(/wave \(a Bézier curve\) crosses itself/);
+    expect(area([bezier(true), ring])).toEqual([expect.closeTo(25 * Math.PI, 5)]);
+    // An eight through points: the two halves meet in the middle.
+    const eight = through(
+      [
+        [0, 0],
+        [10, 10],
+        [20, 0],
+        [10, -10],
+        [-10, 10],
+        [-20, 0],
+        [0, -3],
+      ],
+      [30, 60],
+      [60, 10],
+    );
+    expect(why([segment(eight), ring])).toMatch(/crosses itself/);
+  });
+
   it("keeps a trim, or stops where the kernel would round it away", () => {
     const steep: Point[] = [
       [0, 0],
@@ -514,6 +545,16 @@ describe("splines that stop", () => {
     ["An open sketch spline without ends", wave({}, { btType: "BTMSketchCurve-4" })],
     ["derivatives written this way", wave({ derivatives: { 0: [0.02, 0.05] } })],
     ["derivatives written this way", wave({ derivatives: { 1: null } })],
+    ["derivatives written this way", wave({ derivatives: { 1: [] } })],
+    ["endParam isn't a number", wave({}, { endParam: "1/2" as never })],
+    [
+      "endParam isn't a number",
+      segment(poles(HILLS, 3, HILLS_KNOTS), { startParam: null as never }),
+    ],
+    [
+      "A closed sketch spline whose ends aren't in one place",
+      segment(poles(HILLS, 3, HILLS_KNOTS, { isPeriodic: true })),
+    ],
     [
       "splinePointParamCount written this way",
       wave({}, { parameters: [{ ...amount("splinePointParamCount", ""), value: 1.5 }] }),

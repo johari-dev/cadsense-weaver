@@ -1,5 +1,6 @@
 import {
   addSketch,
+  crossingItself,
   degenerate,
   describe,
   DIMENSION_TYPES,
@@ -634,6 +635,11 @@ export const SKETCH_BUILTINS = {
     // Checked on the solved geometry: constraints may size what was drawn empty.
     if (solved.some(degenerate)) return regenError(call, "SKETCH_INPUT_INVALID");
     const oc = model.oc!;
+    const crossed = crossingItself(oc, target.plane, solved);
+    if (crossed)
+      return call.unsupported(
+        `${crossed.id} (${describe(crossed)}) crosses itself, and which regions that makes is not supported locally yet.`,
+      );
     const before = model.geometry.entities;
     model.geometry = addSketch(oc, model.geometry, target, solved);
     recordOwnerPlane(oc, model, before, target.plane);

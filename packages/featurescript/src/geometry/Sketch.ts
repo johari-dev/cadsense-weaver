@@ -127,6 +127,10 @@ const PARTS: Readonly<Record<SketchEntity["kind"], readonly SketchPart[]>> = {
   spline: ["start", "end"],
 };
 
+/** The points constraints can name on an entity as it is: a closed curve has no ends. */
+const partsOf = (entity: SketchEntity): readonly SketchPart[] =>
+  isFree(entity) && !curveEnds(entity) ? [] : PARTS[entity.kind];
+
 /** Curves that go by points of their own, which nothing here works out anew: they stay as drawn. */
 export type FreeCurve = SketchBezier | SketchConic | SketchFitSpline | SketchSpline;
 export const isFree = (entity: SketchEntity): entity is FreeCurve =>
@@ -505,8 +509,8 @@ export class Sketch {
     return this.ref(name) !== null;
   }
   /** Whether an entity has the name of one of this one's points. */
-  isNamedBy({ id, kind }: SketchEntity): boolean {
-    const own = new Set(PARTS[kind].map((part) => `${id}.${part}`));
+  isNamedBy(entity: SketchEntity): boolean {
+    const own = new Set(partsOf(entity).map((part) => `${entity.id}.${part}`));
     return this.entities.some((other) => own.has(other.id));
   }
 
@@ -520,7 +524,7 @@ export class Sketch {
     if (dot < 0) return null;
     const [id, part] = [name.slice(0, dot), name.slice(dot + 1)];
     const entity = this.entities.find((candidate) => candidate.id === id);
-    const known = entity ? PARTS[entity.kind].find((candidate) => candidate === part) : undefined;
+    const known = entity ? partsOf(entity).find((candidate) => candidate === part) : undefined;
     return entity && known ? { entity: id, part: storedPart(entity, known) } : null;
   }
 }
@@ -778,6 +782,68 @@ function loopsOf(oc: Oc, regions: readonly Shape[], loops: readonly Shape[]): Sh
       if (loop !== undefined) found.set(region, loop);
     }
   return found;
+}
+
+/**
+ * The first of `entities` whose curve crosses itself, leaving out construction: OpenCascade doesn't
+ * cut a curve with itself, so the loop's region would be missing. It's followed as a chain of short
+ * lines, so a loop much smaller than the curve's bends can go by.
+ */
+export function crossingItself(
+  oc: Oc,
+  plane: SketchPlane,
+  entities: readonly SketchEntity[],
+): FreeCurve | undefined {
+  return entities.filter(isFree).find((entity) => {
+    if (entity.construction || entity.kind === "conic") return false;
+    const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edgeOf(oc, plane, entity)));
+    const smooth = oc.GeomAbs_Shape.GeomAbs_CN;
+    const count = curve.NbIntervals(smooth);
+    const breaks = new oc.NCollection_Array1_double(1, count + 1);
+    curve.Intervals(breaks, smooth);
+    const y = cross(plane.normal, plane.x);
+    const at = (t: number): Vec2 => {
+      const point = xyz(curve.Value(t));
+      const along = (axis: Vec3) => axis.reduce((sum, n, i) => sum + n * point[i]!, 0);
+      return [along(plane.x), along(y)];
+    };
+    const spans = Array.from({ length: count }, (_, i) => {
+      const [from, to] = [breaks.Value(i + 1), breaks.Value(i + 2)];
+      return Array.from({ length: STEPS }, (_, k) => at(from + ((to - from) * k) / STEPS));
+    });
+    return chainCrosses([...spans.flat(), at(curve.LastParameter())]);
+  });
+}
+/** Lines each span of a curve is followed by. */
+const STEPS = 48;
+
+/** Whether a chain of lines crosses itself; that its last point may be its first doesn't count. */
+function chainCrosses(points: readonly Vec2[]): boolean {
+  const last = points.length - 2;
+  const lines = points.slice(1).map((end, index) => {
+    const start = points[index]!;
+    return { index, start, end, low: Math.min(start[0], end[0]), high: Math.max(start[0], end[0]) };
+  });
+  const isLoop = same(points[0]!, points.at(-1)!);
+  /** Which side of the line from `a` to `b` a point is on. */
+  const side = (a: Vec2, b: Vec2, p: Vec2) =>
+    Math.sign((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+  // From left to right, each against those that still reach it.
+  let open: typeof lines = [];
+  for (const line of lines.sort((p, q) => p.low - q.low)) {
+    open = open.filter((other) => other.high >= line.low);
+    for (const other of open) {
+      const apart = Math.abs(other.index - line.index);
+      if (apart <= 1 || (isLoop && apart === last)) continue;
+      if (
+        side(line.start, line.end, other.start) !== side(line.start, line.end, other.end) &&
+        side(other.start, other.end, line.start) !== side(other.start, other.end, line.end)
+      )
+        return true;
+    }
+    open.push(line);
+  }
+  return false;
 }
 
 /**
