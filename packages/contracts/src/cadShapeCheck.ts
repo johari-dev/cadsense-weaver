@@ -28,7 +28,7 @@ export const CadShapeCheck = Schema.Union([
   /** Nobody knows whether they are the same. Never say that they are. The reason is for looking into it. */
   Schema.TaggedStruct("not-compared", {
     reason: Schema.Literals([
-      /** The comparison with this computer's shape came to no result. */
+      /** The shape comparison produced no result. */
       "not-built-here",
       /** Nothing says that all of the branch's shape is here. */
       "no-shape",
