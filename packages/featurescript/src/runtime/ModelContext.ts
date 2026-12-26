@@ -19,7 +19,7 @@ export interface ContextState {
   readonly operations: ReadonlyMap<string, OperationRecord>;
   /** The feature pattern instances now running, outermost first. */
   readonly patternInstances: readonly PatternInstance[];
-  /** The ids of everything that was moved outside a pattern after it was made. */
+  /** The ids of everything that was moved after it was made. */
   readonly moved: ReadonlySet<string>;
   /** Each solved sketch's plane, and the shapes of what it drew. */
   readonly sketches: readonly { readonly plane: SketchPlane; readonly drawn: ShapeSet<true> }[];
@@ -290,19 +290,26 @@ export class ModelContext {
   operation(id: readonly string[]): OperationRecord | undefined {
     return this.state.operations.get(keyOf(id));
   }
-  /** Notes that operation `id` moves `bodies` and all they have. */
-  noteMoved(id: readonly string[], bodies: readonly Entity[]) {
-    if (this.isPatternInstance(id)) return;
-    const ids = new Set(bodies.map((body) => body.id));
-    const parts = [...this.geometry.entities.values()].filter(({ body }) => ids.has(body));
+  /** Notes that `bodies` and all they have are moved. */
+  noteMoved(bodies: readonly Entity[]) {
+    // An instance of a feature pattern puts what it made itself into place. That's told by what made it.
+    const ids = new Set(
+      bodies.flatMap(({ id, createdBy }) => (this.isPatternInstance(createdBy) ? [] : [id])),
+    );
+    this.noteMovedParts(
+      [...this.geometry.entities.values()].filter(({ id, body }) => ids.has(id) || ids.has(body)),
+    );
+  }
+  /** Notes that just these entities are moved, like a wall by itself. */
+  noteMovedParts(parts: readonly Entity[]) {
     this.state = {
       ...this.state,
-      moved: new Set([...this.state.moved, ...ids, ...parts.map((part) => part.id)]),
+      moved: new Set([...this.state.moved, ...parts.map(({ id }) => id)]),
     };
   }
   /**
-   * Whether an entity, or anything it was made of, was moved outside a pattern since it was made:
-   * what made it then doesn't tell where it is or which way it runs.
+   * Whether an entity, or anything it was made of, was moved since it was made: what made it then
+   * doesn't tell where it is or which way it runs.
    */
   wasMoved(id: string): boolean {
     const { lineage, origins } = this.geometry;

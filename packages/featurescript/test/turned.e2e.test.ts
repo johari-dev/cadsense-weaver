@@ -65,6 +65,7 @@ describe("parts turned about a rod", () => {
     sketch("Axis_sketch", "Top", [line("l", [0, 40], [10, 40])]),
   ];
   const wall = 'qGeometry(qCreatedBy(makeId("Rod"), EntityType.FACE), GeometryType.CYLINDER)';
+  const hinge = 'sketchEntityQuery(makeId("Hinge_sketch"), EntityType.EDGE, "l")';
   const drawn = 'sketchEntityQuery(makeId("Axis_sketch"), EntityType.EDGE, "l")';
 
   it("still knows the axis of a rod that stayed, once other parts have moved", () => {
@@ -85,9 +86,44 @@ describe("parts turned about a rod", () => {
   it("stops at the axis of a rod that moved itself", () => {
     const over = [...parts, turned("Over", "Rod", drawn, "180 deg")];
     expect(middles(rebuild(over))[0]).toEqual([0, 80, -10]);
-    expect(rebuild([...over, turned("Once", "Ramp", wall, "90 deg")]).why).toMatch(
-      /Which way Onshape takes the axis/,
-    );
+    const unknown = /Which way Onshape takes the axis/;
+    expect(rebuild([...over, turned("Once", "Ramp", wall, "90 deg")]).why).toMatch(unknown);
+    // Turned over by a pattern that repeats the turn of another rod, for the rod next to it.
+    const nearest = "qClosestTo(qAllSolidBodies(), vector(-20, 0, 20) * millimeter)";
+    const { parameters, ...turn } = turned("Over", "First", hinge, "180 deg");
+    const pattern = [
+      sketch("First_sketch", "Top", [circle("c", [-20, 0], 5)]),
+      extrude("First", "20 mm"),
+      ...parts,
+      sketch("Hinge_sketch", "Top", [line("l", [-20, 0], [0, 0])]),
+      {
+        ...turn,
+        parameters: [
+          written("entities", nearest),
+          ...parameters.filter(({ parameterId }) => parameterId !== "entities"),
+        ],
+      },
+      feature("Repeat", "linearPattern", [
+        choice("patternType", "PatternType", "FEATURE"),
+        {
+          btType: "BTMParameterFeatureList-1749",
+          parameterId: "instanceFunction",
+          featureIds: ["Over"],
+        },
+        written("directionOne", hinge),
+        amount("distance", "20 mm"),
+        { ...amount("instanceCount", "2"), isInteger: true },
+        flag("oppositeDirection", false),
+        flag("isCentered", false),
+        flag("hasSecondDir", false),
+        flag("fullFeaturePattern", true),
+      ]),
+    ];
+    expect(middles(rebuild(pattern)).slice(0, 2)).toEqual([
+      [-20, 0, -10],
+      [0, 0, -10],
+    ]);
+    expect(rebuild([...pattern, turned("Once", "Ramp", wall, "90 deg")]).why).toMatch(unknown);
   });
 });
 

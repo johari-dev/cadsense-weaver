@@ -70,10 +70,15 @@ export function faceParameters(
     );
     if (projection.NbPoints() === 0) continue;
     const { U, V } = projection.LowerDistanceParameters();
-    const within = (t: number) => (more ? Math.min(1, Math.max(0, t)) : t);
+    // Back on the face, where it's a little farther from the point.
+    const [u, v] = [
+      Math.min(box.UMax, Math.max(box.UMin, U)),
+      Math.min(box.VMax, Math.max(box.VMin, V)),
+    ];
+    const place = new oc.BRepAdaptor_Surface(face, false).Value(u, v);
     return {
-      parameters: [within((U - box.UMin) / across), within((V - box.VMin) / along)],
-      off: projection.LowerDistance(),
+      parameters: [(u - box.UMin) / across, (v - box.VMin) / along],
+      off: place.Distance(new oc.gp_Pnt(...point)),
     };
   }
   return null;

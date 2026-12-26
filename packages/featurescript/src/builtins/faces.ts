@@ -368,6 +368,15 @@ export const FACE_BUILTINS = {
         "Moving faces through a list of transforms is not supported locally yet.",
       );
     const trsf = toTrsf(call, oc, steps[0]);
+    const rims = new ShapeSet<true>(oc);
+    for (const { shape } of selected)
+      for (const edge of subShapes(oc, shape, "EDGE")) rims.set(edge, true);
+    model.noteMovedParts([
+      ...selected,
+      ...[...model.geometry.entities.values()].filter(
+        ({ type, shape }) => type === "EDGE" && rims.has(shape),
+      ),
+    ]);
     for (const [body, entities] of byBody(model, selected)) {
       const faces = entities.map((face) => face.shape);
       rejectReFillet(call, oc, definition, body, faces);
