@@ -179,6 +179,7 @@ import { useTheme } from "../hooks/useTheme";
 import { copyActiveReference } from "../lib/copyThreadReference";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider";
+import { CadCoversChat, useRoomForSplit } from "../hooks/usePreviewPanelInlineSize";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
@@ -793,7 +794,7 @@ export default function ChatView(props: ChatViewProps) {
     view.addEventListener("dragend", clearWorkspaceFileDrag);
     return () => view.removeEventListener("dragend", clearWorkspaceFileDrag);
   }, [isWorkspaceFileDragActive, view]);
-  const prefersPlanSidebarSheet = useRightPanelSheetLayout();
+  const viewportNeedsSheet = useRightPanelSheetLayout();
   const isMobileViewport = useMediaQuery("max-sm");
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
@@ -1082,7 +1083,8 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelState = poppedOut
     ? withoutConversationSurfaces(storedRightPanelState)
     : storedRightPanelState;
-  const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
+  const roomForSplit = useRoomForSplit(workspaceLayoutElement);
+  const cadCoversChat = viewportNeedsSheet || !roomForSplit;
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
       null)
@@ -1104,10 +1106,6 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
   );
   const rightPanelPresent = rightPanelPresence.present;
-  const rightPanelControlsInPanel =
-    shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
-  // One mount point for open and closed, so the toggles are not remounted.
-  const rightPanelControlsAtRoot = !rightPanelControlsInPanel;
   // What the panel draws, which outlives `rightPanelState` while the panel animates closed.
   const renderedRightPanelState =
     rightPanelPresence.value !== null && poppedOut
@@ -1118,6 +1116,13 @@ export default function ChatView(props: ChatViewProps) {
     renderedRightPanelSurfaces.find(
       (surface) => surface.id === renderedRightPanelState?.activeSurfaceId,
     ) ?? null;
+  const shouldUsePlanSidebarSheet =
+    (renderedRightPanelSurface?.kind === "cad" ? cadCoversChat : viewportNeedsSheet) &&
+    rightPanelState.maximized !== true;
+  const rightPanelControlsInPanel =
+    shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
+  // One mount point for open and closed, so the toggles are not remounted.
+  const rightPanelControlsAtRoot = !rightPanelControlsInPanel;
   const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
     activePreviewMiniPlayer?.source ?? null,
     renderedRightPanelSurface,
@@ -1790,7 +1795,12 @@ export default function ChatView(props: ChatViewProps) {
   useShowAgentsPart({
     // In a narrow window the panel would cover the chat.
     threadRef:
-      CAD_ENABLED && isServerThread && !embedded && !backgroundThread && !prefersPlanSidebarSheet
+      CAD_ENABLED &&
+      isServerThread &&
+      !embedded &&
+      !backgroundThread &&
+      workspaceLayoutElement !== null &&
+      !cadCoversChat
         ? activeThreadRef
         : null,
     isPanelVisible: rightPanelOpen,
@@ -3380,7 +3390,7 @@ export default function ChatView(props: ChatViewProps) {
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >
-          {rightPanelContent}
+          <CadCoversChat value={cadCoversChat}>{rightPanelContent}</CadCoversChat>
         </ChatRightPanel>
       ) : null}
 
