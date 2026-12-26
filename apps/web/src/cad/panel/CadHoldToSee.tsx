@@ -83,7 +83,7 @@ export function CadHoldToSee(props: {
       onContextMenu={(event) => event.preventDefault()}
     >
       {isVersionShown ? <T>Hold to see now</T> : <T>Hold to see before</T>}
-      <Kbd>B</Kbd>
+      <Kbd aria-hidden>B</Kbd>
     </Button>
   );
 }
