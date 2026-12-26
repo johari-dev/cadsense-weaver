@@ -2726,8 +2726,7 @@
   "9eb2967f4680b7f4": "To czeka na ciebie, bo jedna z operacji ma problem.",
   "c90b292e33268213": "To czeka na ciebie, bo w złożeniu zmieniło się coś jeszcze.",
   "88b830a73c704a40": "To czeka na ciebie, bo nowa część może wyglądać inaczej w Onshape.",
-  "f184884dca4a9698": "To czeka na ciebie, bo nazwa lub kolor nie znalazły żadnej części.",
-  "8a73d062c30c28bd": "To czeka na ciebie, bo zmienia też inne karty, których Weaver nie pokazuje.",
+  "125f735e8d42100d": "Weaver nie mógł sprawdzić wszystkich nazw i kolorów.",
   "5741fa0c068c10ab": "To czeka na ciebie, bo ktoś inny mógł pracować na tymczasowej gałęzi.",
   "90ace12df0126b96": "To czeka na ciebie, bo nie wiadomo, co stało się z wcześniejszym scaleniem.",
   "a44f8200ea6f8dfd": "To czeka na ciebie, bo inni ciągle zmieniają dokument, gdy Weaver sprawdza.",
@@ -2787,7 +2786,9 @@
     ". Scalenie to pominie."
   ],
   "8596753f9284469c": ["Zmienia też: ", ["names"], "."],
+  "bd01f6a77b886c34": ["Nowe ostrzeżenia w ", ["names"], "."],
   "b602abfc34b8c215": ["Nie sprawdzono: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver nie sprawdził szczegółowo ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " traci część."],
   "e992fe44772d3680": "Te zmiany pozostawiają w złożeniach kopie bez części.",
   "10b3aab1494055a6": "część bez nazwy",
@@ -3016,7 +3017,6 @@
   "880f88aeff828c3d": "Nie udało się dodać wątku",
   "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",
   "986d460ef539bde2": "Rozwiń kompozytor",
-  "8c0b1d41a7ce30df": "Włącz dostawcę w Ustawieniach",
   "409d88c5c6a1eabc": "Zapytaj o cokolwiek...",
   "c1f54d3646d691c0": "Przeszukiwanie umiejętności obszaru roboczego...",
   "162c2231ff3c1679": "Przeszukiwanie plików obszaru roboczego...",
@@ -3028,7 +3028,6 @@
   "f0974c4ebb196184": "Wpisz swoją odpowiedź",
   "5ab6871c01dee1db": "Wpisz własną odpowiedź albo zostaw puste, aby użyć wybranej opcji",
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
-  "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
   "6f4555929091e289": "Zabezpiecz klucz",
   "c26bcadea290b1d5": ["Zabezpiecz wszystkie (", ["count"], ")"],
@@ -3133,7 +3132,6 @@
   "cd358c393d027b01": "Nie znaleziono umiejętności. Wpisz /, aby przeglądać polecenia dostawcy.",
   "9b58ae686ab3c847": "Brak pasujących plików lub folderów.",
   "c073826b4a985c97": "Brak pasującego polecenia.",
-  "4d6e99a8f2d89906": "Otwórz ustawienia dostawcy",
   "4a2910e1cc245da8": "Brak dostępnego dostawcy",
   "aca49af80df5d1da": ["Uprawnienia: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Uprawnienia: ", ["mode"]],
@@ -3184,6 +3182,8 @@
   "9054f861ada4acbf": ["Wysyłanie, ", ["sent"], " z ", ["total"]],
   "09a06c1aad2f09ef": "Wysyłanie do Onshape",
   "2a10d75ff2e63d92": "Wyślij do Onshape i scal",
+  "7f5e6f6a1148e0cd": ["Zaktualizowano też ", ["names"], "."],
+  "fdae19521427e771": ["Pominięto nazwy lub kolory dla ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",
@@ -4569,7 +4569,10 @@
   "f25315c0fa93b677": "Tuż przed scaleniem ktoś zapisał zmiany w Onshape. Tam, gdzie obie strony zmieniły to samo, zachowano tylko jedną wersję. Obejrzyj wynik w Onshape.",
   "e9fab2b7f815e2c4": [
     "Tuż przed scaleniem ktoś zapisał zmiany w Onshape, a scalenie mogło nadpisać jego zmiany w: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Aby odzyskać coś z tych zmian, otwórz w Onshape „Wersje i historię”. Wpis tuż przed scaleniem zawiera dokument w stanie, w jakim ta osoba go zostawiła. Jeśli scalenie jest tam dwa razy, zajrzyj przed pierwsze.",
@@ -4642,7 +4645,6 @@
   "1b943196d2ee29f8": "Nie udało się usunąć tymczasowej gałęzi.",
   "d78d65583d67ebf9": "Ten link nie otwiera ani Part Studio, ani złożenia Onshape.",
   "51d94ca8b76deed0": "Twoje konto Onshape zmieniło się podczas otwierania linku. Spróbuj ponownie.",
-  "447b4ebad66d5b86": "Otwórz inny CAD w nowym wątku",
   "b2f7eb99ddad8e4d": "Nie udało się otworzyć panelu CAD",
   "5c4bd2589fc2c36b": ["Przed „", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4784,6 +4786,17 @@
   "be60331bb28ef2a7": "Nowa część",
   "484c26a6d6198f32": ["W: ", ["group"], "."],
   "8a87998706dbd7fd": "Z innego dokumentu, w stałej wersji. Można to zmienić tylko tam.",
+  "ffcf0a1f302836c4": ["Nie udało się odczytać wymiarów. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " ma jeszcze kroki do cofnięcia. Otwórz tę część, aby ją zmienić."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " ma zmiany, których nie ma w Onshape. Najpierw je wyślij, aby zmienić tę część tutaj."
+  ],
+  "9073d6f8546ef5b2": "Otwieranie",
+  "8ec70e4dfcb51478": "Otwórz część",
   "2507cf0af260dd99": ["Otworzyć ", ["name"], " i odrzucić zmiany?"],
   "0c87aaf6fa40ce5a": "Nowa część jest tylko na tym komputerze. Przepadnie wraz z całą zawartością.",
   "b62c056f0808978c": [
@@ -4806,8 +4819,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Jej położenie ustala się w Onshape.",
-  "1f40c29145ca5402": "Otwieranie",
-  "5e40b66f7fcd5a6d": "Otwórz część",
+  "259b96d6c84311ec": "Odczytywanie wymiarów",
+  "73a482f2b8d7ae8f": "W jej miejsce otwarto inną część. Kliknij tę ponownie, aby ją zmienić.",
+  "e69b47eace7b5e2a": "Otwórz część, aby pracować na jej ścianach",
   "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
   "efc2a6d700f1e004": ["Synchronizuj ", ["name"]],
   "f4757084a77b0221": "Aby została w złożeniu, otwórz ją z obszaru roboczego złożenia i umieść ponownie.",
@@ -8484,6 +8498,7 @@
   "fd456475fa59e481": ["Dostępne też w: ", ["name"]],
   "8228afa006fc1962": ["Dostępne też w: ", ["names"], " i ", ["name"]],
   "aba29e77e52bca46": "Usuń",
+  "4ce1a5caa80e57fa": "Ta część nie ma operacji do zmiany.",
   "069c84d48bb8efc7": "To Part Studio nie ma zmiennych.",
   "6a2d7c0594301600": "Ta część ustawia własną wartość.",
   "f0a116feca124895": "Może się zmienić wraz z nowymi wymiarami.",
@@ -8744,5 +8759,9 @@
       }
     ]
   ],
-  "c5e293804b6df582": "Po wysłaniu Twoje zmiany zostaną sprawdzone w Onshape."
+  "c5e293804b6df582": "Po wysłaniu Twoje zmiany zostaną sprawdzone w Onshape.",
+  "0af7f2aa07a7e954": "Skonfiguruj agenta, aby wysłać wiadomość",
+  "795a33e189ecbd90": ["Co zmienić w ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Otwórz inny CAD",
+  "156fb2cf39d219ca": "Otwórz link"
 }

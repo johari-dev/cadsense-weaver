@@ -70,7 +70,7 @@ import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
 import { CadRobot } from "./CadRobot";
-import { CadOpenAnother, useLinkFocus } from "./CadOpenAnother";
+import { CadOpenAnother } from "./CadOpenAnother";
 import { CadRobotBar } from "./CadRobotPart";
 import { CadShapeLabel, CadShapeRow, useShapesFolded } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
@@ -94,7 +94,13 @@ import {
 } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type OpenEdits, OpenEditNote, useOpenEdits } from "./openEdits";
-import { type CadActions, type SendWay, useCadActions } from "./useCadActions";
+import {
+  type CadActions,
+  type SendWay,
+  useCadActions,
+  useEndsMerge,
+  useIsMerging,
+} from "./useCadActions";
 
 interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
@@ -129,7 +135,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   const milestonesQuery = useEnvironmentQuery(
     rebuildQuery.data === null ? null : cadEnvironment.milestones(target),
   );
-  const [isMerging, setMerging] = useState(false);
+  useEndsMerge(threadRef, batchQuery.isSuccess ? batchQuery.data : undefined);
+  const isMerging = useIsMerging(threadRef);
   /** The shape the user picked, and the branch there was then. */
   const [picked, setPicked] = useState<{
     readonly threadKey: string;
@@ -296,6 +303,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           copy={copy}
           syncing={syncing}
           link={link}
+          openEdits={openEdits}
+          onStay={() => robotOrPart.keep({ view: "robot" })}
           onShowPart={() => choose("part")}
         />
       );
@@ -513,7 +522,6 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onScreen={visibleShape}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
-            onMerging={setMerging}
             newOnRobot={
               assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
             }
@@ -775,8 +783,6 @@ function ImportForm(props: {
   const { actions, url } = props;
   const gt = useGT();
   const errorId = useId();
-  const field = useRef<HTMLInputElement>(null);
-  useLinkFocus(props.threadRef, field, props.onChange);
   const busy = props.syncing || actions.pending !== null;
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
@@ -798,7 +804,6 @@ function ImportForm(props: {
         }}
       >
         <CadLinkField
-          ref={field}
           url={url}
           onChange={props.onChange}
           readOnly={busy}
@@ -870,7 +875,6 @@ function OpenedPartStudio(props: {
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
   readonly openEdits: OpenEdits;
-  readonly onMerging: (isMerging: boolean) => void;
   /** The new parts on the robot, to send with this part. Null without any that can go together with it. */
   readonly newOnRobot: CadPlacing | null;
   /** The robot the part is open beside, null without one or while it is not known. */
@@ -920,13 +924,7 @@ function OpenedPartStudio(props: {
   /** Which names were not saved. The list can close with their fields in it, also when a batch takes its place. */
   const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
-  const { onMerging } = props;
-  const isMerging = actions.pending === "merge";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the row of shapes is beside the model and must not change the draft under a merge, whose state comes from the server only later
-  useEffect(() => {
-    onMerging(isMerging);
-    return () => onMerging(false);
-  }, [isMerging, onMerging]);
+  const isMerging = useIsMerging(threadRef);
   const isGone = (props.milestone !== null || props.isFlipped) && phase === "empty";
   const reportGone = useEffectEvent(props.onGone);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only the store learns that the server no longer has the shape, when it asks for the file
@@ -1153,6 +1151,7 @@ function OpenedPartStudio(props: {
         }
         onDismiss={() => setDismissed(dismissalOf(batch))}
         onAskBeforeSync={askBeforeSync}
+        openEdits={openEdits}
       />
     );
 
@@ -1237,6 +1236,7 @@ function OpenedPartStudio(props: {
           onShowNow={props.onShowNow}
           updateDraft={openEdits.updateDraft}
           onTyping={openEdits.startTyping}
+          runEdit={openEdits.runEdit}
         />
       )}
       {viewer !== null && draft !== null && toolbar && measuring ? (

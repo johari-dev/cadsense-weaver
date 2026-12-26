@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -9,8 +9,20 @@ import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/serve
 
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 
+/** The turn that starts, in its thread. A turn that has to start again has the same run. */
+export interface StartingTurn {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+}
+
+export interface Note {
+  readonly text: string;
+  /** Runs when the turn could not start with it. It may then start again without any notes. */
+  readonly unsent?: Effect.Effect<void>;
+}
+
 /** What to tell the agent of a thread, or null for nothing. It is only read as the turn starts. */
-export type TurnNote = (threadId: ThreadId) => Effect.Effect<string | null>;
+export type TurnNote = (turn: StartingTurn) => Effect.Effect<Note | null>;
 
 /** So long a note may hold up the start of a turn. The turn is worth more than any note. */
 const WAIT_MS = 1_500;
@@ -23,7 +35,7 @@ export class TurnNotes extends Context.Service<
   TurnNotes,
   {
     readonly signUp: (note: TurnNote) => Effect.Effect<void>;
-    readonly of: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
+    readonly of: (turn: StartingTurn) => Effect.Effect<ReadonlyArray<Note>>;
   }
 >()("t3/orchestration-v2/TurnNotes") {}
 
@@ -32,12 +44,12 @@ export const layer = Layer.sync(TurnNotes, () => {
   return TurnNotes.of({
     // oxlint-disable-next-line effecttsgo/effect-fn-opportunity -- it only adds to a list
     signUp: (note) => Effect.sync(() => void notes.push(note)),
-    of: Effect.fn("TurnNotes.of")(function* (threadId) {
+    of: Effect.fn("TurnNotes.of")(function* (turn) {
       const all = yield* Effect.forEach(
         notes,
         (note) =>
           // On its own, because a disk that hangs would also hold up whoever stops waiting for it.
-          Effect.forkDetach(Effect.suspend(() => note(threadId))).pipe(
+          Effect.forkDetach(Effect.suspend(() => note(turn))).pipe(
             Effect.flatMap((running) => Fiber.join(running)),
             Effect.timeoutOption(WAIT_MS),
             Effect.map(Option.getOrNull),
@@ -58,21 +70,24 @@ export const layer = Layer.sync(TurnNotes, () => {
  */
 export const sessionWith = (
   session: ProviderAdapterSessionRuntime,
-  notes: Effect.Effect<ReadonlyArray<string>>,
+  notes: Effect.Effect<ReadonlyArray<Note>>,
 ): ProviderAdapterSessionRuntime => {
   const startTurn: ProviderAdapterSessionRuntime["startTurn"] = (input) =>
     Effect.flatMap(notes, (all) => {
+      if (all.length === 0) return session.startTurn(input);
       const words = input.message.text;
-      const text = withInlineContext(all.join("\n\n"), words);
-      return session.startTurn(
-        all.length === 0
-          ? input
-          : {
-              ...input,
-              message: { ...input.message, text },
-              inlineContextLength: text.length - words.length,
-            },
-      );
+      const text = withInlineContext(all.map((note) => note.text).join("\n\n"), words);
+      return session
+        .startTurn({
+          ...input,
+          message: { ...input.message, text },
+          inlineContextLength: text.length - words.length,
+        })
+        .pipe(
+          Effect.onError(() =>
+            Effect.forEach(all, ({ unsent }) => unsent ?? Effect.void, { discard: true }),
+          ),
+        );
     });
   // Not a plain copy: some fields say how the session is at the moment they are read.
   return Object.defineProperties({} as ProviderAdapterSessionRuntime, {

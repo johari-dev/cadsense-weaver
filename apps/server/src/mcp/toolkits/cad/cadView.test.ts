@@ -228,6 +228,7 @@ const connect = Effect.fn("connect")(function* (
               }),
           }),
           Layer.succeed(CadBatches.CadBatches)({
+            watchDraft: () => Stream.never,
             latest: () => Stream.make(world.batch),
             setTarget: () => Effect.die("Looking links nothing."),
             apply: () => Effect.die("Looking applies nothing."),

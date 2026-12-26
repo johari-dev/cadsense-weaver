@@ -11,6 +11,7 @@ import {
   type CadApplyInput,
   type CadAskReason,
   type CadManifest,
+  type CadLocalRebuild,
   type CadBatch,
   CadBatchId,
   type CadBatchState,
@@ -43,6 +44,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -51,6 +53,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
@@ -417,10 +420,15 @@ const startWorld = Effect.fn("startWorld")(function* (
     draft = { ...draft, workingFeatures, workingFilesProblem, ...(partLooks && { partLooks }) };
     return Effect.void;
   });
+  const local = yield* SubscriptionRef.make<CadLocalRebuild>({ rebuilding: null, result: null });
+  let signedIn = accountId;
+  const accounts = new Set([accountId]);
   const bridge: OnshapeBridge.OnshapeBridge["Service"] = {
     call: (call) =>
       Effect.suspend(() => {
         if (isDead()) return Effect.never;
+        if (signedIn !== accountId && call.accountId !== signedIn)
+          return Effect.fail(new OnshapeSignedOutError());
         const isElsewhere = call.path.includes(places.elsewhere.documentId);
         return (isElsewhere ? elsewhere : onshape).call(call);
       }),
@@ -753,7 +761,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ),
     Layer.provide(
       Layer.succeed(CadLocalRebuilds.CadLocalRebuilds)({
-        watch: () => Stream.never,
+        watch: () => SubscriptionRef.changes(local),
         rebuild: () => Effect.die("A batch needs no preview."),
         rebuildMilestone: () => Effect.die("A batch needs no milestone."),
         compareSent: (input) =>
@@ -821,13 +829,30 @@ const startWorld = Effect.fn("startWorld")(function* (
 
   const click = (name: string) => void onshape.events.push(`User: clicks ${name}`);
 
+  const previewDeletes = new Set<OnshapeCall>();
   const checkWrite = (call: OnshapeCall) => {
     // M8, R14: checked on every write of every scenario.
     if (!isMerge(call) && !isCreateBranch(call)) {
       assert.notInclude(call.path, onshape.mainId, "wrote to main");
     }
-    if (isDeleteBranch(call)) return;
-    const saved = JSON.parse(NodeFS.readFileSync(file, "utf8")) as { readonly batch: CadBatch };
+    const preview = NodePath.join(
+      config.stateDir,
+      "cad-previews",
+      places[place].documentId + ".json",
+    );
+    const readSaved = (name: string) =>
+      JSON.parse(NodeFS.readFileSync(name, "utf8")) as { readonly batch: CadBatch };
+    const privateBatch = NodeFS.existsSync(preview) ? readSaved(preview) : null;
+    const id = privateBatch?.batch.branchWorkspaceId;
+    const isPreview =
+      privateBatch &&
+      ((isCreateBranch(call) && JSON.stringify(call).includes("preview")) ||
+        (id && call.path.includes(id)));
+    if (isDeleteBranch(call)) {
+      if (isPreview) previewDeletes.add(call);
+      return;
+    }
+    const saved = isPreview ? privateBatch : readSaved(file);
     // A bar that was left in the middle goes back to the end before the check reads the branch.
     if (isBarMove(call) && saved.batch.state._tag === "checking") return;
     assert.strictEqual(saved.batch.state._tag, isMerge(call) ? "merging" : "applying");
@@ -844,6 +869,27 @@ const startWorld = Effect.fn("startWorld")(function* (
     settled,
     landed,
     rested,
+    previewDeletes,
+    accounts,
+    switchAccount: () => {
+      signedIn = OnshapeUserId.make("7".repeat(24));
+      accounts.add(signedIn);
+      draft = { ...draft, manifest: { ...draft.manifest!, accountId: signedIn } };
+    },
+    watch: () => batches().watchDraft({ threadId }),
+    built: (complete = false) =>
+      SubscriptionRef.set(local, {
+        rebuilding: null,
+        result: {
+          draftRevision: draft.revision,
+          features: [],
+          leftOut: [],
+          modelId: complete ? "here" : null,
+          stop: complete
+            ? null
+            : { featureId: null, reason: "not-supported", message: "Custom feature" },
+        },
+      }),
     draft: () => draft,
     merges,
     placing,
@@ -1077,6 +1123,8 @@ const startWorld = Effect.fn("startWorld")(function* (
       return yield* batches().merge({ threadId, batchId, checkedBranch: checkedBranch! });
     }),
     /** Clicks made on an old view of the batch. */
+    tryMerge: (batchId: CadBatchId) =>
+      batches().merge({ threadId, batchId, checkedBranch: onshape.main().microversion }),
     mergeSeen: ({ batchId, checkedBranch }: CadBatch) =>
       batches().merge({ threadId, batchId, checkedBranch: checkedBranch! }),
     checkSeen: ({ batchId }: CadBatch) => batches().checkMerge({ threadId, batchId }),
@@ -1179,13 +1227,16 @@ const checkInvariants = (world: World) => {
   const merges = calls.filter(isMerge).length;
   assert.isAtMost(merges, clicks().merge, "M7: merged without a click");
   if (clicks().merge + clicks().discard === 0) {
-    assert.isFalse(calls.some(isDeleteBranch), "M7: discarded without a click");
+    assert.isFalse(
+      calls.some((call) => isDeleteBranch(call) && !world.previewDeletes.has(call)),
+      "M7: discarded without a click",
+    );
   }
   // In both together, because a part belongs to one Part Studio.
   const names = [onshape, elsewhere].flatMap((each) => summary(each.main().studio.features));
   assert.strictEqual(new Set(names).size, names.length, "R9: a feature landed twice");
   assert.isTrue(
-    calls.every((call) => call.accountId === accountId),
+    calls.every((call) => call.accountId !== undefined && world.accounts.has(call.accountId)),
     "M9: a call went out without the account",
   );
 };
@@ -5195,6 +5246,206 @@ const withSizes = (onshape: World["onshape"]) =>
   onshape.editTable(onshape.main().id, SIZES, () => sizes);
 const sizesIn = (world: World) =>
   world.onshape.main().tables[SIZES]?.map(({ name, expression }) => `${name} ${expression}`);
+const previewed = (world: World) =>
+  world.watch().pipe(
+    Stream.map((state) => state.preview),
+    Stream.filter((value) => value !== undefined),
+    Stream.filter((preview) => preview._tag !== "building"),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.timeout("6 seconds"),
+  );
+
+scenario(
+  "Preview: an incomplete rebuild of a shared value has a shape but no Send or Merge",
+  (world) =>
+    Effect.gen(function* () {
+      world.changeVariable();
+      yield* world.built();
+      const shown = yield* previewed(world);
+      if (shown._tag !== "ready") return assert.fail(shown._tag);
+      assert.strictEqual(shown.modelId, "what Onshape rebuilt");
+      assert.strictEqual(world.onshape.calls.filter(isTableWrite).length, 1);
+      assert.strictEqual(world.onshape.branches().length, 1);
+      assert.include(world.onshape.branches()[0]!.name, "preview");
+      assert.deepEqual(world.onshape.main().tables[SIZES], sizes);
+      assert.isNull(yield* world.read);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(world.tryMerge(shown.batchId))));
+      assert.deepEqual(yield* previewed(world), shown);
+      assert.strictEqual(world.onshape.calls.filter(isCreateBranch).length, 1);
+    }),
+  plate,
+  withSizes,
+);
+
+scenario("Preview: a complete rebuild and an unchanged draft make no calls", (world) =>
+  Effect.gen(function* () {
+    yield* world.built();
+    const heard = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
+    assert.isUndefined(heard[0]?.preview);
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built(true);
+    const complete = yield* world.watch().pipe(Stream.take(1), Stream.runCollect);
+    assert.isUndefined(complete[0]?.preview);
+    assert.deepEqual(world.onshape.calls, []);
+  }),
+);
+
+scenario("Preview: a refused feature comes back by name with the reason from Onshape", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "#missing"));
+    yield* world.built();
+    const shown = yield* previewed(world);
+    if (shown._tag !== "failed") return assert.fail(shown._tag);
+    assert.include(shown.problems[0], {
+      name: "Fillet 1",
+      reason: "A parameter does not match its feature spec",
+    });
+    assert.isNull(yield* world.read);
+  }),
+);
+
+scenario(
+  "Preview: a late shape cannot replace the latest change, and rapid edits coalesce",
+  (world) =>
+    Effect.gen(function* () {
+      const waiting = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      world.onshape.interfere({
+        on: isShapeRead,
+        after: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      });
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      const result = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      for (const depth of ["7 mm", "8 mm", "9 mm"]) {
+        world.change(setValue("Boss", "depth", depth));
+        yield* world.built();
+      }
+      yield* Deferred.succeed(release, undefined);
+      const shown = yield* Fiber.join(result);
+      assert.strictEqual(shown._tag, "ready");
+      assert.strictEqual(shown.draftRevision, world.draft().revision);
+      assert.strictEqual(world.onshape.calls.filter(isUpdate).length, 2);
+      assert.strictEqual(world.onshape.branches().length, 1);
+      assert.isNull(yield* world.read);
+    }),
+);
+
+scenario(
+  "Preview: after a restart only the unchanged preview goes, even with another branch beside it",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      const own = onshape.branches()[0]!;
+      const other = onshape.addWorkspace(own.name);
+      const deleted = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isDeleteBranch,
+        after: Deferred.succeed(deleted, undefined).pipe(Effect.asVoid),
+      });
+      yield* world.restart;
+      yield* Deferred.await(deleted).pipe(Effect.timeout("3 seconds"));
+      assert.isUndefined(onshape.workspace(own.id));
+      assert.strictEqual(onshape.branches().length, 1);
+      assert.isDefined(onshape.workspace(other.id));
+      assert.isNull(yield* world.read);
+    }),
+);
+
+scenario("Preview: somebody else's edit survives the next preview", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    const { id } = onshape.branches()[0]!;
+    onshape.edit(id, "changes the fillet", setValue("Fillet", "radius", "2 mm"));
+    world.change(setValue("Boss", "depth", "7 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    assert.isDefined(onshape.workspace(id));
+    assert.isFalse(onshape.calls.some(isDeleteBranch));
+  }),
+);
+
+scenario(
+  "Preview: a branch refusal leaves the draft editable and a later preview can succeed",
+  (world) =>
+    Effect.gen(function* () {
+      world.onshape.interfere({ on: isCreateBranch, answer: { status: 403, body: {} } });
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      assert.include(yield* previewed(world), { _tag: "unavailable", reason: "permission" });
+      assert.isNull(yield* world.read);
+      world.change(setValue("Boss", "depth", "7 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+    }),
+);
+
+scenario(
+  "Preview: after a merge a newer draft still based on the old main never doubles an addition",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(addLast(extrude("added", "New boss", "Sketch", "3 mm")));
+      yield* applyAndSettle(world);
+      world.change(setValue("Boss", "depth", "9 mm"));
+      yield* world.merge;
+      yield* world.landed;
+      yield* world.refreshed;
+      yield* world.built();
+      assert.notStrictEqual((yield* previewed(world))._tag, "ready");
+      assert.strictEqual(world.onshape.calls.filter(isAdd).length, 1);
+    }),
+);
+
+scenario(
+  "Preview: a previous account's inaccessible branch does not block the new account",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      const first = onshape.branches()[0]!;
+      world.switchAccount();
+      world.change(setValue("Boss", "depth", "7 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      assert.isDefined(onshape.workspace(first.id));
+      assert.strictEqual(onshape.branches().length, 2);
+    }),
+);
+
+scenario(
+  "Preview: restart after a write and a hand-deleted branch leaves the next draft free",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const waiting = yield* Deferred.make<void>();
+      onshape.interfere({
+        on: isHistoryRead,
+        before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      world.change(setValue("Boss", "depth", "6 mm"));
+      yield* world.built();
+      const running = yield* Effect.forkScoped(previewed(world));
+      yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+      yield* Fiber.interrupt(running);
+      onshape.removeWorkspace(onshape.branches()[0]!.id);
+      yield* world.restart;
+      world.change(setValue("Boss", "depth", "7 mm"));
+      yield* world.built();
+      assert.strictEqual((yield* previewed(world))._tag, "ready");
+      assert.strictEqual(onshape.branches().length, 1);
+    }),
+);
+
 const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
 
 /**
@@ -5294,14 +5545,14 @@ for (const { what, calls, prepare, edits, value } of plans)
 
 const conflicting = setValue("Fillet", "radius", "6 mm");
 for (const [title, saveCount, prepare] of [
-  ["a batch that merges", 19, () => undefined],
+  ["a batch that merges", 20, () => undefined],
   [
     "a batch that conflicts",
     6,
     ({ onshape }: World) => onshape.edit(onshape.mainId, "fillet radius to 6 mm", conflicting),
   ],
 ] as const) {
-  const change = saveCount === 19 ? everyKind : setValue("Fillet", "radius", "4 mm");
+  const change = saveCount === 20 ? everyKind : setValue("Fillet", "radius", "4 mm");
   for (let nth = 1; nth <= saveCount; nth += 1) {
     scenario(
       `L11 R14 M6 Weaver dies right after save ${nth} of ${saveCount} of ${title}`,
@@ -5318,7 +5569,7 @@ for (const [title, saveCount, prepare] of [
           });
           yield* Effect.raceFirst(died, drive);
           yield* world.restart;
-          if (saveCount === 19) {
+          if (saveCount === 20) {
             yield* finish(world);
             assert.deepEqual(summary(world.onshape.main().studio.features), everyKindInMain);
             return;
@@ -8562,7 +8813,11 @@ tableScenario(
       onshape.addAssembly({ name: "Robot", copies: [] });
       world.changeVariable();
       yield* world.apply;
-      const alsoChanges = { partStudios: ["Side plate", "Cover"], notChecked: ["Robot"] };
+      const alsoChanges = {
+        partStudios: ["Side plate", "Cover"],
+        notChecked: [],
+        assemblies: ["Robot"],
+      };
       const ready = { ...READY, alsoChanges };
       assert.deepEqual((yield* world.settled).state, ready);
       yield* world.restart;
@@ -8986,7 +9241,7 @@ for (const [reason, on] of [
         on: (call) => on(call) && call.path.includes(onshape.main().microversion),
         answer: { status: 404, body: [] },
       });
-      onshape.interfere({ on: isAssemblyRead, lose: "answer" });
+      for (let i = 0; i < 2; i++) onshape.interfere({ on: isAssemblyRead, lose: "answer" });
       world.change(setValue("Fillet", "radius", "4 mm"));
       yield* world.apply;
       const assemblies = { lostParts: [], isComplete: false };
@@ -9104,7 +9359,10 @@ for (const [title, on, isLostNamed] of [
         Effect.gen(function* () {
           world.onshape.addAssembly({ name: "Broken", copies: [] });
           world.onshape.addAssembly(twoSpacers);
-          world.onshape.interfere({ on, ...interference });
+          // Both attempts at this read fail. Other assemblies still answer.
+          let path: string | undefined;
+          const sameRead = (call: OnshapeCall) => on(call) && (path ??= call.path) === call.path;
+          for (let i = 0; i < 2; i++) world.onshape.interfere({ on: sameRead, ...interference });
           world.change(remove("Boss"));
           yield* world.apply;
           const { lostParts } = spacersLost;
@@ -9144,6 +9402,144 @@ scenario("shape: the user sees the checked branch before merging, and main after
     yield* world.merge;
     yield* world.landed;
     yield* world.refreshed;
+    assert.isNull(world.shape());
+  }),
+);
+
+scenario(
+  "shape: the checked branch's stays until the refresh after the merge is through",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { batchId, checkedBranch } = yield* world.settled;
+      let during: unknown = "not looked";
+      world.beforeSync(() => void (during = world.shape()));
+      yield* world.merge;
+      yield* world.refreshed;
+      assert.deepEqual(during, { batchId, microversionId: checkedBranch! });
+      assert.isNull(world.shape());
+    }),
+);
+
+scenario(
+  "shape: a merge that nobody could check keeps it over a restart, until main is here",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { batchId } = yield* world.settled;
+      onshape.interfere({
+        on: isMerge,
+        after: Effect.sync(() =>
+          onshape.interfere({ on: () => true, fail: new OnshapeSignedOutError() }),
+        ),
+      });
+      const { through } = yield* follow(world);
+      yield* world.merge;
+      yield* through("merged-unverified");
+      yield* world.restart;
+      assert.strictEqual((yield* world.read)!.state._tag, "merged-unverified");
+      // The panel shows it as soon as the user has it checked.
+      assert.strictEqual(world.shape()?.batchId, batchId);
+      yield* world.merge;
+      yield* world.refreshed;
+      assert.isNull(world.shape());
+    }),
+);
+
+scenario("shape: a lost merge that lands during Discard keeps it until main's is here", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const { batchId } = yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.merge;
+    yield* world.settled;
+    const request = onshape.calls.find(isMerge)!;
+    onshape.interfere({
+      on: isDeleteBranch,
+      before: Effect.sync(() => onshape.arriveLate(request)),
+    });
+    let during: unknown = "not looked";
+    world.beforeSync(() => void (during = world.shape()));
+    assert.strictEqual((yield* world.discard).state._tag, "merged");
+    yield* world.refreshed;
+    assert.deepInclude(during, { batchId });
+    assert.isNull(world.shape());
+  }),
+);
+
+scenario("the assembly is brought up to a merge before the part is read again", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.deepEqual(
+      onshape.events.filter((event) => /^Weaver: (brings|refreshes)/.test(event)),
+      ["Weaver: brings the robot up to main", "Weaver: refreshes the draft from main"],
+    );
+  }),
+);
+
+scenario(
+  "shape: the panel hears of it for as long as it is there, also when newer work stays",
+  (world) =>
+    Effect.gen(function* () {
+      const { heard, through } = yield* follow(world);
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      yield* world.settled;
+      world.change(setValue("Fillet", "radius", "5 mm"));
+      yield* world.merge;
+      yield* through("merged");
+      const said = heard
+        .filter(({ state }) => state._tag.startsWith("merged"))
+        .map(({ hasBranchShape = false }) => hasBranchShape);
+      assert.isTrue(said[0]);
+      assert.isFalse(said.at(-1));
+      assert.isNull(world.shape());
+      yield* world.restart;
+      assert.notProperty(yield* world.read, "hasBranchShape");
+    }),
+);
+
+scenario("shape: a merge that main cannot be refreshed from leaves none", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.edit(onshape.mainId, "Fillet to 6 mm", setValue("Fillet", "radius", "6 mm")),
+      ),
+    });
+    const { through } = yield* follow(world);
+    yield* world.merge;
+    yield* through("merged");
+    assert.isNull(world.shape());
+  }),
+);
+
+scenario("shape: one left behind by a server that ended goes with the next start", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    world.breakModels("die");
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.isNotNull(world.shape(), "it had to stay for this to mean anything");
+    world.breakModels(false);
+    yield* world.restart;
+    assert.strictEqual((yield* world.read)!.state._tag, "merged");
     assert.isNull(world.shape());
   }),
 );
@@ -11123,7 +11519,7 @@ placing("B7 a send that was cut off does not go on with a part that was moved si
   }),
 );
 
-const PLACING_SAVES = 17;
+const PLACING_SAVES = 18;
 for (let nth = 1; nth <= PLACING_SAVES; nth += 1) {
   placing(`B2 B8 Weaver dies right after save ${nth} of ${PLACING_SAVES}`, (world) =>
     Effect.gen(function* () {
@@ -12258,7 +12654,7 @@ placing("N7 a merge that leaves the names behind is not called done", (world) =>
   }),
 );
 
-const NAMING_SAVES = 15;
+const NAMING_SAVES = 16;
 for (let nth = 1; nth <= NAMING_SAVES; nth += 1)
   placing(`N3 Weaver dies right after save ${nth} of ${NAMING_SAVES} of a name`, (world) =>
     Effect.gen(function* () {
@@ -12911,6 +13307,178 @@ const waits = Effect.fn("waits")(function* (
   assert.isFalse(world.onshape.calls.some(isMerge));
   return batch;
 });
+
+// A shared value must not need a second click just because it is shared. A new problem, a
+// hidden feature, a lost part or an incomplete check must still prevent an unattended merge.
+tableScenario(
+  "one click: shared value reports the other tabs after merging, even on reopening",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+      onshape.addAssembly({ name: "Gearbox", copies: [] });
+      world.changeVariable();
+      yield* world.sendAll;
+      const batch = yield* world.rested;
+      assert.strictEqual(batch.state._tag, "merged", describeState(batch.state));
+      assert.deepEqual(sizesIn(world), newSizes);
+      assert.lengthOf(onshape.calls.filter(isListOf(SIDE)), 1);
+      yield* world.refreshed;
+      yield* world.restart;
+      assert.deepEqual((yield* world.read)?.agreed, {
+        alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
+      });
+    }),
+);
+
+for (const status of ["WARNING", "ERROR", "UNKNOWN"] as const)
+  for (const old of [true, false])
+    tableScenario(
+      `one click: shared value with ${old ? "old" : "new"} ${status} in another tab`,
+      (world) =>
+        Effect.gen(function* () {
+          world.onshape.addStudio({
+            ...breaksSide,
+            status: (tables) => (old || widthIn(tables) === "50 mm" ? status : "OK"),
+          });
+          world.changeVariable();
+          yield* world.sendAll;
+          if (old) assert.strictEqual((yield* world.rested).state._tag, "merged");
+          else if (status !== "WARNING") yield* waits(world, "failed");
+          else {
+            const { state } = yield* waits(world, "ready-to-merge", "other-tabs");
+            assert.deepInclude(state._tag === "ready-to-merge" && state.alsoChanges, {
+              warnings: ["Side plate"],
+            });
+          }
+        }),
+    );
+
+tableScenario("one click: shared value with a hidden feature waits", (world) =>
+  Effect.gen(function* () {
+    world.onshape.addStudio({ ...breaksSide, status: () => "OK", isRolledBack: true });
+    world.changeVariable();
+    yield* world.sendAll;
+    yield* waits(world, "ready-to-merge", "other-tabs");
+  }),
+);
+
+tableScenario(
+  "one click: shared value with an old error while main moves is checked again",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addStudio({ ...breaksSide, status: () => "ERROR" });
+      onshape.interfere({
+        on: (call) => isListOf(SIDE)(call) && call.path.includes(onshape.mainId),
+        before: Effect.sync(() => onshape.editElsewhere(onshape.mainId)),
+      });
+      world.changeVariable();
+      yield* world.sendAll;
+      assert.strictEqual((yield* world.rested).state._tag, "merged");
+      assert.lengthOf(onshape.calls.filter(isCreateBranch), 2);
+    }),
+);
+
+for (const why of ["no model", "unidentified body", "nothing else to send"] as const)
+  scenario(`one click: skipped appearance waits with ${why}`, (world) =>
+    Effect.gen(function* () {
+      if (why !== "nothing else to send") world.change(wider);
+      if (why === "no model") world.breakModels("fail");
+      if (why === "unidentified body") world.placing.inOnshape = [];
+      world.look(lookOf("Fillet", { color: graphite }));
+      yield* world.sendAll;
+      yield* waits(world, "ready-to-merge", "look");
+      assert.lengthOf(world.draft().partLooks ?? [], 1);
+    }),
+  );
+
+scenario("one click: a missing color does not hold back the geometry", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.look(lookOf("Fillet", { color: graphite }));
+    yield* world.sendAll;
+    const batch = yield* world.rested;
+    assert.strictEqual(batch.state._tag, "merged", describeState(batch.state));
+    assert.deepEqual(batch.agreed, { missingLooks: ["Fillet 1"] });
+    assert.isTrue(sameFeatureJson(world.onshape.main().studio.features, wider(plate)));
+    assert.isFalse(world.onshape.calls.some(isSetLook));
+  }),
+);
+
+for (const failures of [1, 2])
+  scenario(`one click: retries only the missing assembly read (${failures} failures)`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly({ name: "Gearbox", copies: [] });
+      onshape.addAssembly({ name: "Frame", copies: [] });
+      const first = (call: OnshapeCall) => isAssemblyRead(call) && call.path.includes(ROBOT);
+      for (let i = 0; i < failures; i++) onshape.interfere({ on: first, lose: "answer" });
+      world.change(remove("Boss"));
+      yield* world.sendAll;
+      if (failures === 1) assert.strictEqual((yield* world.rested).state._tag, "merged");
+      else yield* waits(world, "ready-to-merge", "assembly");
+      assert.lengthOf(onshape.calls.filter(first), 2);
+      assert.lengthOf(onshape.calls.filter(isAssemblyRead), 3);
+    }),
+  );
+
+// Identical feature lists alone cannot prove that a teammate only touched an unrelated tab.
+for (const what of [
+  "robot",
+  "gap",
+  "table",
+  "duplicate name",
+  "unknown history",
+  "derived",
+] as const)
+  placing(`one click: proof of an unrelated edit in main (${what})`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      if (what === "table") onshape.editTable(onshape.mainId, SIZES, () => sizes);
+      if (what === "duplicate name") onshape.addStudio({ tab: SIDE, name: "Robot", uses: [] });
+      if (what === "derived") world.change(addLast(feature("new", "importDerived", "Derived", [])));
+      else world.change(wider);
+      onshape.editRobot(onshape.mainId, ROBOT, () => [copyOf("Base", "Extrude/1+0", 0.2)]);
+      const mainHistory = (call: OnshapeCall) =>
+        isHistoryRead(call) && call.path.includes(onshape.mainId);
+      if (what === "gap" || what === "unknown history")
+        onshape.interfere({
+          on: mainHistory,
+          answer: {
+            status: 200,
+            body: what === "gap" ? [{ ...onshape.main().history[0], nextMicroversionId: "" }] : [],
+          },
+        });
+      world.comparing.check = { _tag: "not-compared", reason: "out-of-time" };
+      yield* world.sendAll;
+      if (what === "robot") {
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        assert.lengthOf(onshape.calls.filter(mainHistory), 1);
+      } else yield* waits(world, "ready-to-merge", "others-changed");
+    }),
+  );
+
+placing("one click: Stop while proving main changed elsewhere takes back the merge", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(wider);
+    onshape.editRobot(onshape.mainId, ROBOT, () => [copyOf("Base", "Extrude/1+0", 0.2)]);
+    world.comparing.check = { _tag: "not-compared", reason: "out-of-time" };
+    const stopped = yield* Deferred.make<Exit.Exit<CadBatch, unknown>>();
+    onshape.interfere({
+      on: (call) => isHistoryRead(call) && call.path.includes(onshape.mainId),
+      before: Effect.exit(world.stopSend).pipe(
+        Effect.flatMap((exit) => Deferred.succeed(stopped, exit)),
+        Effect.forkDetach({ startImmediately: true }),
+        Effect.asVoid,
+      ),
+    });
+    yield* world.sendAll;
+    assert.isTrue(Exit.isSuccess(yield* Deferred.await(stopped)));
+    yield* waits(world, "ready-to-merge");
+  }),
+);
 
 scenario("one click: a clean change goes into main, and its branch is gone", (world) =>
   Effect.gen(function* () {
@@ -14078,7 +14646,7 @@ scenario(
   (onshape) => onshape.addAssembly({ name: "Robot", copies: [] }),
 );
 
-const HOLDING_SAVES = 20;
+const HOLDING_SAVES = 21;
 for (let nth = 1; nth <= HOLDING_SAVES; nth += 1) {
   placing(`Weaver dies right after save ${nth} of ${HOLDING_SAVES} with a hold`, (world) =>
     Effect.gen(function* () {

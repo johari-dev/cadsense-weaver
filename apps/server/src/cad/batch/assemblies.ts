@@ -72,10 +72,18 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
     const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
     return status === 200 ? body : yield* unusableAnswer(status);
   });
+  // Retry only the unanswered read, inside the same deadline. Respect a block or a sign-out.
+  const read = <A>(path: string, decode: (body: unknown) => Effect.Effect<A, Schema.SchemaError>) =>
+    Effect.flatMap(get(path), decode).pipe(
+      Effect.retry({
+        times: 1,
+        while: (error) => error._tag === "OnshapeUnavailableError" || error._tag === "SchemaError",
+      }),
+    );
   /** This Part Studio's copies in one assembly, by their id. */
   const copiesIn = Effect.fnUntraced(function* (workspaceId: OnshapeWorkspaceId, tab: string) {
-    const { rootAssembly } = yield* Effect.flatMap(
-      get(`/assemblies/d/${documentId}/w/${workspaceId}/e/${tab}`),
+    const { rootAssembly } = yield* read(
+      `/assemblies/d/${documentId}/w/${workspaceId}/e/${tab}`,
       decodeAssembly,
     );
     return new Map(
@@ -104,8 +112,8 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
       copies: copies.length,
     }));
   });
-  const mainNow = Effect.flatMap(
-    get(`/documents/d/${documentId}/w/${mainId}/currentmicroversion`),
+  const mainNow = read(
+    `/documents/d/${documentId}/w/${mainId}/currentmicroversion`,
     decodeVersion,
   ).pipe(Effect.map(({ microversion }) => microversion));
   const orNull = <A, E>(effect: Effect.Effect<A, E>, millis: number) =>
@@ -151,7 +159,7 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
 
   const nothingSure: CadAssemblyCheck = { lostParts: [], isComplete: false };
   const tabs = yield* inTime(
-    Effect.flatMap(get(`/documents/d/${documentId}/m/${microversionId}/elements`), decodeTabs),
+    read(`/documents/d/${documentId}/m/${microversionId}/elements`, decodeTabs),
   );
   if (tabs === null) return nothingSure;
   const found = yield* Effect.forEach(

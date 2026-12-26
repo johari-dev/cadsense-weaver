@@ -51,10 +51,25 @@ export const whyAsk = (
   if (!problems.every(isNoNews)) return "feature";
   const parts = whyAskOfPlaced(placed, plan.placed ?? null);
   if (parts !== null) return parts;
-  const namesParts = (plan.partLooks?.length ?? 0) > 0;
-  if (looks === undefined ? namesParts : !namesParts || !areLooksClean(looks)) return "look";
-  if (alsoChanges !== undefined) return "other-tabs";
-  if (shape?._tag === "not-compared" && !isMainNewer && !PASSED_OVER.has(shape.reason))
+  if (looks === undefined ? plan.partLooks?.length : !accountsForLooks(looks, plan.partLooks))
+    return "look";
+  if (looks?.count === 0 && !changesPart && !plan.placed) return "look";
+  if (alsoChanges !== undefined) {
+    const {
+      partStudios,
+      notChecked,
+      assemblies: _assemblies,
+      warnings = [],
+      ...other
+    } = alsoChanges;
+    if (notChecked.length || warnings.length || !partStudios.length || !hasNoMore(other))
+      return "other-tabs";
+  }
+  if (
+    shape?._tag === "not-compared" &&
+    !(isMainNewer && shape.reason === "newer-main") &&
+    !PASSED_OVER.has(shape.reason)
+  )
     return "unknown";
   if (shape === undefined && changesPart) return "unknown";
   if (hasNewHole && shape?._tag !== "same") return "hole";
@@ -87,5 +102,15 @@ const whyAskOfPlaced = (
   return isAllThere && hasNoMore(rest) ? null : "unknown";
 };
 
-const areLooksClean = ({ count: _count, missing, ...rest }: NonNullable<Checked["looks"]>) =>
-  hasNoMore(rest) && missing.length === 0;
+/** A skipped name or color is reported after the merge. An incomplete check still stops it. */
+const accountsForLooks = (
+  { count, missing, incomplete, ...rest }: NonNullable<Checked["looks"]>,
+  wanted: CadPlan["partLooks"] = [],
+) =>
+  !incomplete &&
+  hasNoMore(rest) &&
+  wanted.length > 0 &&
+  count + missing.length === wanted.length &&
+  missing.every(({ madeBy, nth }) =>
+    wanted.some((one) => one.madeBy === madeBy && one.nth === nth),
+  );

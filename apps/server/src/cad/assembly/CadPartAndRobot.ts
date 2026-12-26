@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -18,6 +19,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
 import * as CadMirror from "../mirror/CadMirror.ts";
+import type { OnlyInPlaceOf } from "../mirror/CadMirror.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { standsAlone } from "../variableUsers.ts";
 import * as CadAssemblies from "./CadAssemblies.ts";
@@ -51,14 +53,22 @@ export class CadPartAndRobot extends Context.Service<
     readonly openRobot: (input: CadOpenAssemblyInput) => Effect.Effect<void, CadError>;
     readonly syncRobot: CadAssemblies.CadAssemblies["Service"]["sync"];
     /** As in `CadMirror`, and otherwise like `openRobot`. */
-    readonly openPart: (input: CadImportInput) => Effect.Effect<void, CadError>;
+    readonly openPart: (
+      input: CadImportInput,
+      /** With `onlyOver`, what holds the placed parts still while the part is replaced. */
+      during?: OnlyInPlaceOf["during"],
+    ) => Effect.Effect<void, CadError>;
     readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
-     * For a merge that was not read into the open part, such as one with newer work. Brings the robot up to
-     * `source`, as main has it now, if that is on it. Without the caller waiting.
+     * Brings the robot up to a merge that made this `source`, as main has it now, if that is on it. Without the
+     * caller waiting. `isPartNext` when `syncPart` comes right after it, which then compares the two. Otherwise
+     * the merge was not read into the open part, such as one with newer work.
      */
     readonly followMerge: (
-      input: CadThreadInput & { readonly source: CadPartStudioRef },
+      input: CadThreadInput & {
+        readonly source: CadPartStudioRef;
+        readonly isPartNext?: boolean;
+      },
     ) => Effect.Effect<void>;
     /** Returns once what `followMerge` or a sync has set off is through, also if it failed. */
     readonly settled: (input: CadThreadInput) => Effect.Effect<void>;
@@ -104,6 +114,7 @@ const make = Effect.gen(function* () {
       readonly isTold: boolean;
       readonly studio: Omit<CadPartStudioRef, "microversionId">;
       readonly unknown: { readonly part: boolean; readonly robot: boolean };
+      readonly robotRevision: number;
     } | null,
     CadLocalError
   > {
@@ -130,7 +141,7 @@ const make = Effect.gen(function* () {
     // but the robot shows nothing but shapes.
     const isTold = isChanged || older === "robot";
     const unknown = { part: tabVersion === undefined, robot: onRobot === null };
-    return { older, isTold, studio, unknown };
+    return { older, isTold, studio, unknown, robotRevision: robot.revision };
   });
 
   /** Reads the open part again. Says why it could not, null when it could. */
@@ -146,8 +157,8 @@ const make = Effect.gen(function* () {
       ),
     );
   /** Keeps what is placed on the robot, and the robot from before until the new one is here. */
-  const readRobot = (threadId: ThreadId) =>
-    assemblies.sync({ threadId }).pipe(
+  const readRobot = (threadId: ThreadId, seen: number) =>
+    assemblies.sync({ threadId, seen }).pipe(
       Effect.as(null),
       Effect.catch((error) =>
         Effect.logWarning("Could not bring a CAD robot up to its part.", { error }).pipe(
@@ -178,7 +189,8 @@ const make = Effect.gen(function* () {
           continue;
         }
         const part = found.older === "part" ? yield* readPart(threadId, found.studio) : null;
-        const robot = found.older === "robot" ? yield* readRobot(threadId) : null;
+        const robot =
+          found.older === "robot" ? yield* readRobot(threadId, found.robotRevision) : null;
         if (part !== null || robot !== null) return found.isTold ? { part, robot } : NOTHING;
       }
       // The last round can have done it.
@@ -333,18 +345,37 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const compareBoth = andThenRefresh(() => Effect.void);
   const syncRobot = andThenRefresh(assemblies.sync);
+  const openPart = Effect.fn("CadPartAndRobot.openPart")(function* (
+    input: CadImportInput,
+    during: OnlyInPlaceOf["during"] = (replace) => replace,
+  ) {
+    const read = ({ onlyOver, ...input }: CadImportInput) =>
+      Effect.asVoid(
+        mirror.importPartStudio(input, onlyOver && { revision: onlyOver.draft, during }),
+      );
+    yield* unlessTaken(andThenRefresh(read))(input);
+  });
   /** The last `followMerge` of each thread. */
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
-  )(function* ({ threadId, source }) {
-    const fiber = yield* assemblies.readFrom({ threadId }).pipe(
-      Effect.flatMap((robot) =>
-        robot !== null && isOn(robot, source) && robot.ref.microversionId !== source.microversionId
-          ? syncRobot({ threadId })
-          : Effect.void,
-      ),
+  )(function* ({ threadId, source, isPartNext = false }) {
+    const mergedBy = DateTime.formatIso(yield* DateTime.now);
+    const follow = Effect.gen(function* () {
+      for (let round = 0; round < MAX_ROUNDS; round += 1) {
+        const robot = yield* assemblies.readFrom({ threadId });
+        if (robot === null || !isOn(robot, source)) return;
+        const hasIt =
+          robot.ref.microversionId === source.microversionId || robot.askedAt > mergedBy;
+        if (hasIt) break;
+        // Somebody else can have read it since, from before the merge or after it.
+        yield* assemblies.sync({ threadId, seen: robot.revision });
+      }
+      if (!isPartNext) yield* compareBoth({ threadId });
+    });
+    const fiber = yield* follow.pipe(
       Effect.catch((error) =>
         Effect.logWarning("Could not bring a CAD robot up to a merge.", { error }),
       ),
@@ -415,7 +446,7 @@ const make = Effect.gen(function* () {
     settled,
     openRobot,
     syncRobot,
-    openPart: unlessTaken(andThenRefresh((input) => Effect.asVoid(mirror.importPartStudio(input)))),
+    openPart,
     syncPart: andThenRefresh(mirror.sync),
     followMerge,
     partLag,

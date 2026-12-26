@@ -2567,8 +2567,7 @@
   "9eb2967f4680b7f4": "Ceci vous attend, car une fonction a un problème.",
   "c90b292e33268213": "Ceci vous attend, car autre chose a changé dans l'assemblage.",
   "88b830a73c704a40": "Ceci vous attend, car une nouvelle pièce peut avoir un autre aspect dans Onshape.",
-  "f184884dca4a9698": "Ceci vous attend, car un nom ou une couleur n'a trouvé aucune pièce.",
-  "8a73d062c30c28bd": "Ceci vous attend, car cela modifie aussi d'autres onglets, que Weaver ne montre pas.",
+  "125f735e8d42100d": "Weaver n’a pas pu vérifier tous les noms et toutes les couleurs.",
   "5741fa0c068c10ab": "Ceci vous attend, car quelqu'un d'autre a pu travailler sur la branche temporaire.",
   "90ace12df0126b96": "Ceci vous attend, car personne ne sait ce qu'est devenue une fusion précédente.",
   "a44f8200ea6f8dfd": "Ceci vous attend, car d'autres modifient sans cesse le document pendant que Weaver vérifie.",
@@ -2626,7 +2625,9 @@
     ". Une fusion l'omet."
   ],
   "8596753f9284469c": ["Modifie aussi ", ["names"], "."],
+  "bd01f6a77b886c34": ["Nouveaux avertissements dans ", ["names"], "."],
   "b602abfc34b8c215": ["Non vérifié : ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver n’a pas vérifié ", ["names"], " en détail."],
   "c43ae77689b329eb": [["assembly"], " perd une pièce."],
   "e992fe44772d3680": "Ces modifications laissent des copies sans pièce dans des assemblages.",
   "10b3aab1494055a6": "une pièce sans nom",
@@ -2835,7 +2836,6 @@
   "880f88aeff828c3d": "Impossible d’ajouter le fil",
   "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",
   "986d460ef539bde2": "Agrandir la zone de saisie",
-  "8c0b1d41a7ce30df": "Activez un fournisseur dans les Paramètres",
   "409d88c5c6a1eabc": "Demandez ce que vous voulez...",
   "c1f54d3646d691c0": "Recherche des skills de l’espace de travail...",
   "162c2231ff3c1679": "Recherche des fichiers de l’espace de travail...",
@@ -2847,7 +2847,6 @@
   "f0974c4ebb196184": "Saisissez votre réponse",
   "5ab6871c01dee1db": "Saisissez votre propre réponse, ou laissez vide pour utiliser l’option sélectionnée",
   "dda50387fe076103": "Choisissez un projet ci-dessus pour démarrer un fil",
-  "94722bcbd8fb621e": "Activez un fournisseur dans les Paramètres pour envoyer un message",
   "aa043d5d3cbc027c": "Utiliser le prompt suggéré",
   "6f4555929091e289": "Protéger la clé",
   "c26bcadea290b1d5": ["Tout protéger (", ["count"], ")"],
@@ -2950,7 +2949,6 @@
   "cd358c393d027b01": "Aucun skill trouvé. Essayez / pour parcourir les commandes du fournisseur.",
   "9b58ae686ab3c847": "Aucun fichier ni dossier correspondant.",
   "c073826b4a985c97": "Aucune commande correspondante.",
-  "4d6e99a8f2d89906": "Ouvrir les paramètres des fournisseurs",
   "4a2910e1cc245da8": "Aucun fournisseur disponible",
   "aca49af80df5d1da": ["Autorisations : ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Autorisations : ", ["mode"]],
@@ -2999,6 +2997,8 @@
   "9054f861ada4acbf": ["Envoi, ", ["sent"], " sur ", ["total"]],
   "09a06c1aad2f09ef": "Envoi vers Onshape",
   "2a10d75ff2e63d92": "Envoyer vers Onshape et fusionner",
+  "7f5e6f6a1148e0cd": ["Mise à jour également de ", ["names"], "."],
+  "fdae19521427e771": ["Noms ou couleurs ignorés pour ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",
@@ -4336,7 +4336,10 @@
   "f25315c0fa93b677": "Quelqu'un a enregistré dans Onshape juste avant la fusion. Là où vous avez modifié la même chose, une seule version a été gardée. Vérifiez le résultat dans Onshape.",
   "e9fab2b7f815e2c4": [
     "Quelqu'un a enregistré dans Onshape juste avant la fusion, et celle-ci a peut-être écrasé ses modifications sur : ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Pour récupérer quelque chose de son travail, ouvrez « Versions et historique » dans Onshape. L'entrée juste avant la fusion contient le document tel que cette personne l'a laissé. Si la fusion y figure deux fois, regardez avant la première.",
@@ -4409,7 +4412,6 @@
   "1b943196d2ee29f8": "Impossible de supprimer la branche temporaire.",
   "d78d65583d67ebf9": "Ce lien n'ouvre ni un Part Studio ni un assemblage Onshape.",
   "51d94ca8b76deed0": "Votre compte Onshape a changé pendant l'ouverture du lien. Réessayez.",
-  "447b4ebad66d5b86": "Ouvrir un autre CAD dans un nouveau fil",
   "b2f7eb99ddad8e4d": "Impossible d'ouvrir le panneau CAO",
   "5c4bd2589fc2c36b": ["Avant « ", ["message"], " »"],
   "4dee5b05d907e4dd": ["CAO : ", ["name"]],
@@ -4547,6 +4549,17 @@
   "be60331bb28ef2a7": "Nouvelle pièce",
   "484c26a6d6198f32": ["Dans ", ["group"], "."],
   "8a87998706dbd7fd": "D'un autre document, à une version fixe. Modifiable uniquement là-bas.",
+  "ffcf0a1f302836c4": ["Ses dimensions n'ont pas pu être lues. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " a encore des étapes à annuler. Ouvrez cette pièce pour la modifier."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " a des modifications qui ne sont pas dans Onshape. Envoyez-les d'abord pour modifier cette pièce ici."
+  ],
+  "9073d6f8546ef5b2": "Ouverture",
+  "8ec70e4dfcb51478": "Ouvrir la pièce",
   "2507cf0af260dd99": ["Ouvrir ", ["name"], " et abandonner vos modifications ?"],
   "0c87aaf6fa40ce5a": "Votre nouvelle pièce n'existe que sur cet ordinateur. Elle sera perdue avec tout son contenu.",
   "b62c056f0808978c": [
@@ -4567,8 +4580,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Sa position est définie dans Onshape.",
-  "1f40c29145ca5402": "Ouverture",
-  "5e40b66f7fcd5a6d": "Ouvrir la pièce",
+  "259b96d6c84311ec": "Lecture de ses dimensions",
+  "73a482f2b8d7ae8f": "Une autre pièce a été ouverte à sa place. Cliquez de nouveau sur celle-ci pour la modifier.",
+  "e69b47eace7b5e2a": "Ouvrir la pièce pour travailler sur ses faces",
   "0856e7e2cfcf77fc": ["Aller à ", ["name"]],
   "efc2a6d700f1e004": ["Synchroniser ", ["name"]],
   "f4757084a77b0221": "Pour la garder dans l'assemblage, ouvrez-la depuis l'espace de travail de l'assemblage et placez-la de nouveau.",
@@ -4904,7 +4918,10 @@
     [
       "count",
       "plural",
-      { "one": ["Liée à ", ["count"], " pièce"], "other": ["Liée à ", ["count"], " pièces"] }
+      {
+        "one": ["Liée à ", ["count"], " pièce"],
+        "other": ["Liée à ", ["count"], " pièces"]
+      }
     ]
   ],
   "b817d92a79191143": "Onshape n'a pas dit si toutes ces contraintes fonctionnent.",
@@ -8085,6 +8102,7 @@
   "fd456475fa59e481": ["Aussi disponible dans ", ["name"]],
   "8228afa006fc1962": ["Aussi disponible dans ", ["names"], " et ", ["name"]],
   "aba29e77e52bca46": "Supprimer",
+  "4ce1a5caa80e57fa": "Cette pièce n'a aucune fonction à modifier.",
   "069c84d48bb8efc7": "Ce Part Studio n'a pas de variables.",
   "6a2d7c0594301600": "Cette pièce définit sa propre valeur.",
   "f0a116feca124895": "Peut changer avec vos nouvelles dimensions.",
@@ -8350,5 +8368,9 @@
       }
     ]
   ],
-  "c5e293804b6df582": "Envoyer vos modifications les vérifie dans Onshape."
+  "c5e293804b6df582": "Envoyer vos modifications les vérifie dans Onshape.",
+  "0af7f2aa07a7e954": "Configurez un agent pour envoyer un message",
+  "795a33e189ecbd90": ["Que faut-il changer sur ", { "i": 1, "v": "v" }, " ?"],
+  "ebf64faa4e2faaed": "Ouvrir un autre CAD",
+  "156fb2cf39d219ca": "Ouvrir le lien"
 }

@@ -2583,8 +2583,7 @@
   "9eb2967f4680b7f4": "Isto espera por você porque um recurso tem um problema.",
   "c90b292e33268213": "Isto espera por você porque algo mais mudou na montagem.",
   "88b830a73c704a40": "Isto espera por você porque uma peça nova pode ficar diferente no Onshape.",
-  "f184884dca4a9698": "Isto espera por você porque um nome ou uma cor não encontrou nenhuma peça.",
-  "8a73d062c30c28bd": "Isto espera por você porque também altera outras abas, que o Weaver não mostra.",
+  "125f735e8d42100d": "O Weaver não pôde verificar todos os nomes e cores.",
   "5741fa0c068c10ab": "Isto espera por você porque outra pessoa pode ter trabalhado no branch temporário.",
   "90ace12df0126b96": "Isto espera por você porque ninguém sabe o que aconteceu com uma mesclagem anterior.",
   "a44f8200ea6f8dfd": "Isto espera por você porque outras pessoas continuam alterando o documento enquanto o Weaver verifica.",
@@ -2642,7 +2641,9 @@
     ". A mesclagem deixa isso de fora."
   ],
   "8596753f9284469c": ["Também altera ", ["names"], "."],
+  "bd01f6a77b886c34": ["Novos avisos em ", ["names"], "."],
   "b602abfc34b8c215": ["Não verificado: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["O Weaver não verificou ", ["names"], " em detalhes."],
   "c43ae77689b329eb": [["assembly"], " perde uma peça."],
   "e992fe44772d3680": "Estas alterações deixam cópias sem peça nas montagens.",
   "10b3aab1494055a6": "uma peça sem nome",
@@ -2852,7 +2853,6 @@
   "880f88aeff828c3d": "Não foi possível adicionar a thread",
   "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
   "986d460ef539bde2": "Expandir o editor de mensagens",
-  "8c0b1d41a7ce30df": "Ative um provedor nas Configurações",
   "409d88c5c6a1eabc": "Pergunte qualquer coisa...",
   "c1f54d3646d691c0": "Pesquisando skills do workspace...",
   "162c2231ff3c1679": "Pesquisando arquivos do workspace...",
@@ -2864,7 +2864,6 @@
   "f0974c4ebb196184": "Digite sua resposta",
   "5ab6871c01dee1db": "Digite sua própria resposta ou deixe em branco para usar a opção selecionada",
   "dda50387fe076103": "Escolha um projeto acima para iniciar uma thread",
-  "94722bcbd8fb621e": "Ative um provedor nas Configurações para enviar uma mensagem",
   "aa043d5d3cbc027c": "Usar prompt sugerido",
   "6f4555929091e289": "Proteger chave",
   "c26bcadea290b1d5": ["Proteger todas (", ["count"], ")"],
@@ -2967,7 +2966,6 @@
   "cd358c393d027b01": "Nenhuma skill encontrada. Use / para ver os comandos do provedor.",
   "9b58ae686ab3c847": "Nenhum arquivo ou pasta correspondente.",
   "c073826b4a985c97": "Nenhum comando correspondente.",
-  "4d6e99a8f2d89906": "Abrir configurações do provedor",
   "4a2910e1cc245da8": "Nenhum provedor disponível",
   "aca49af80df5d1da": ["Permissões: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Permissões: ", ["mode"]],
@@ -3016,6 +3014,8 @@
   "9054f861ada4acbf": ["Enviando, ", ["sent"], " de ", ["total"]],
   "09a06c1aad2f09ef": "Enviando ao Onshape",
   "2a10d75ff2e63d92": "Enviar ao Onshape e mesclar",
+  "7f5e6f6a1148e0cd": ["Também houve atualização em ", ["names"], "."],
+  "fdae19521427e771": ["Nomes ou cores de ", ["names"], " foram ignorados."],
   "adbcb90b1ff997c2": [
     [
       "count",
@@ -4335,7 +4335,10 @@
   "f25315c0fa93b677": "Alguém salvou no Onshape logo antes da mesclagem. Onde os dois lados alteraram a mesma coisa, só uma versão foi mantida. Confira no Onshape.",
   "e9fab2b7f815e2c4": [
     "Alguém salvou no Onshape logo antes da mesclagem, e ela pode ter sobrescrito as alterações dessa pessoa em: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "Para recuperar algo dessa pessoa, abra \"Versões e histórico\" no Onshape. A entrada logo antes da mesclagem tem o documento como ela o deixou. Se a mesclagem aparecer duas vezes, veja antes da primeira.",
@@ -4408,7 +4411,6 @@
   "1b943196d2ee29f8": "Não foi possível excluir a ramificação temporária.",
   "d78d65583d67ebf9": "Este link não abre um Part Studio nem uma montagem do Onshape.",
   "51d94ca8b76deed0": "Sua conta do Onshape mudou enquanto o link era aberto. Tente novamente.",
-  "447b4ebad66d5b86": "Abrir outro CAD em uma nova thread",
   "b2f7eb99ddad8e4d": "Não foi possível abrir o painel de CAD",
   "5c4bd2589fc2c36b": ["Antes de “", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4542,6 +4544,14 @@
   "be60331bb28ef2a7": "Nova peça",
   "484c26a6d6198f32": ["Em ", ["group"], "."],
   "8a87998706dbd7fd": "De outro documento, em uma versão fixa. Só pode ser alterado lá.",
+  "ffcf0a1f302836c4": ["Não foi possível ler as medidas. ", ["reason"]],
+  "a803e169bd51feed": [["name"], " ainda tem etapas para desfazer. Abra esta peça para alterá-la."],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " tem alterações que não estão no Onshape. Envie-as primeiro para alterar esta peça aqui."
+  ],
+  "9073d6f8546ef5b2": "Abrindo",
+  "8ec70e4dfcb51478": "Abrir peça",
   "2507cf0af260dd99": ["Abrir ", ["name"], " e descartar suas alterações?"],
   "0c87aaf6fa40ce5a": "Sua nova peça só existe neste computador. Ela será perdida com tudo o que contém.",
   "b62c056f0808978c": [
@@ -4562,8 +4572,9 @@
     ]
   ],
   "b705a1e6ead13b86": "A posição dela é definida no Onshape.",
-  "1f40c29145ca5402": "Abrindo",
-  "5e40b66f7fcd5a6d": "Abrir peça",
+  "259b96d6c84311ec": "Lendo as medidas",
+  "73a482f2b8d7ae8f": "Outra peça foi aberta no lugar dela. Clique nesta de novo para alterá-la.",
+  "e69b47eace7b5e2a": "Abrir a peça para trabalhar nas faces",
   "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
   "efc2a6d700f1e004": ["Sincronizar ", ["name"]],
   "f4757084a77b0221": "Para mantê-la na montagem, abra-a no espaço de trabalho da montagem e posicione-a de novo.",
@@ -4879,7 +4890,10 @@
     [
       "count",
       "plural",
-      { "one": ["Unida a ", ["count"], " peça"], "other": ["Unida a ", ["count"], " peças"] }
+      {
+        "one": ["Unida a ", ["count"], " peça"],
+        "other": ["Unida a ", ["count"], " peças"]
+      }
     ]
   ],
   "b817d92a79191143": "O Onshape não disse se todos esses posicionamentos funcionam.",
@@ -8062,6 +8076,7 @@
   "fd456475fa59e481": ["Também disponível em ", ["name"]],
   "8228afa006fc1962": ["Também disponível em ", ["names"], " e ", ["name"]],
   "aba29e77e52bca46": "Excluir",
+  "4ce1a5caa80e57fa": "Esta peça não tem recursos para alterar.",
   "069c84d48bb8efc7": "Este Part Studio não tem variáveis.",
   "6a2d7c0594301600": "Esta peça define o próprio valor.",
   "f0a116feca124895": "Pode mudar com suas novas medidas.",
@@ -8319,5 +8334,9 @@
       }
     ]
   ],
-  "c5e293804b6df582": "Ao enviar suas alterações, elas são verificadas no Onshape."
+  "c5e293804b6df582": "Ao enviar suas alterações, elas são verificadas no Onshape.",
+  "0af7f2aa07a7e954": "Configure um agente para enviar uma mensagem",
+  "795a33e189ecbd90": ["O que deve mudar em ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Abrir outro CAD",
+  "156fb2cf39d219ca": "Abrir o link"
 }

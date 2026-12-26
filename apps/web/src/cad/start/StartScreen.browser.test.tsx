@@ -292,6 +292,18 @@ it("S15 brings the chat with the open CAD at the next try, and opens nothing twi
   expect(app.chat()?.cad).toBeDefined();
 });
 
+it("N14 shows the way on for a link that was typed, and only for a link", async () => {
+  await using app = await openScreen();
+  const go = button("Open the link");
+  await field.fill("a bracket");
+  await expect.element(go).not.toBeInTheDocument();
+  await field.fill(LINK);
+  await shot("typed");
+  await go.click();
+  await vi.waitFor(() => expect(app.chat()).not.toBeNull());
+  expect(app.server.asked).toHaveLength(2);
+});
+
 it("S14 S15 cannot be cancelled on the way to the chat, and Enter tries only that again", async () => {
   await using app = await openScreen();
   const { navigate } = app.router;

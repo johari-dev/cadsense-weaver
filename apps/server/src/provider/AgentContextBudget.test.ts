@@ -12,10 +12,12 @@ import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as UserWords from "../mcp/toolkits/cad/userWords.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(UserWords.layer),
   Layer.provide(CadRpc.layerServices.pipe(Layer.provide(AssetSigner.layer))),
   Layer.provide(Layer.mergeAll(McpProviderSessions.layer, ThreadViewers.layer)),
   Layer.provide(PreviewBrowser.layer),

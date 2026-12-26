@@ -231,7 +231,7 @@ export function PartMates(props: {
   if (lines.length === 0) return null;
   return (
     // In a low window it gives the directions of a cut their room.
-    <ul className="flex max-h-36 flex-col items-start overflow-y-auto overscroll-contain [@media(max-height:36rem)]:max-h-[calc(9rem-var(--cad-compass,0px))]">
+    <ul className="flex max-h-36 min-w-0 flex-col items-start overflow-y-auto overscroll-contain [@media(max-height:36rem)]:max-h-[calc(9rem-var(--cad-compass,0px))]">
       {shown.map((line) => {
         const { icon: Icon, tone, text, detail } = wordsOf(line);
         return (

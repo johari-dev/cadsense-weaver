@@ -39,6 +39,7 @@ it.each<[string, Partial<Checked>]>([
   ["nothing at all", {}],
   ["a feature that failed before", { problems: [problem(true, "ERROR")] }],
   ["a warning from before", { problems: [problem(true, "WARNING")] }],
+  ["other studios that rebuilt", { alsoChanges: { partStudios: ["Other"], notChecked: [] } }],
   ["a shape nobody could compare", { shape: { _tag: "not-compared", reason: "out-of-time" } }],
 ])("goes on with %s", (_title, found) => {
   expect(whyAsk(plan, { ...clean, ...found }, around)).toBeNull();
@@ -79,9 +80,9 @@ it.each<[string, CadAskReason, object]>([
     { assemblies: { lostParts: [], isComplete: false } },
   ],
   [
-    "other tabs that change too",
+    "a tab with hidden features",
     "other-tabs",
-    { alsoChanges: { partStudios: ["Other"], notChecked: [] } },
+    { alsoChanges: { partStudios: ["Other"], notChecked: ["Other"] } },
   ],
   [
     "a problem from before that nobody can judge now",
@@ -122,11 +123,7 @@ it.each<[string, CadAskReason, object]>([
     { placed: { ...clean.placed, held: { count: 1, moved: [] } } },
   ],
   ["names that nobody looked at", "look", { looks: undefined }],
-  [
-    "a name without its part",
-    "look",
-    { looks: { count: 0, missing: [{ madeBy: "F", nth: 0, name: "" }] } },
-  ],
+  ["a name missing from the check", "look", { looks: { count: 0, missing: [] } }],
   // What a later version adds, before anybody has decided about it here.
   ["something new in the check", "unknown", { holds: [] }],
   ["something new about the parts", "unknown", { placed: { ...clean.placed, unsureHolds: [] } }],

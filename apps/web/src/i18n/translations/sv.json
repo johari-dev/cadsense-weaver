@@ -2559,8 +2559,7 @@
   "9eb2967f4680b7f4": "Det här väntar på dig eftersom en funktion har ett problem.",
   "c90b292e33268213": "Det här väntar på dig eftersom något annat i sammanställningen har ändrats.",
   "88b830a73c704a40": "Det här väntar på dig eftersom en ny del kan se annorlunda ut i Onshape.",
-  "f184884dca4a9698": "Det här väntar på dig eftersom ett namn eller en färg inte hittade någon del.",
-  "8a73d062c30c28bd": "Det här väntar på dig eftersom det också ändrar andra flikar, som Weaver inte visar.",
+  "125f735e8d42100d": "Weaver kunde inte verifiera alla namn och färger.",
   "5741fa0c068c10ab": "Det här väntar på dig eftersom någon annan kan ha arbetat på den tillfälliga grenen.",
   "90ace12df0126b96": "Det här väntar på dig eftersom ingen vet vad som hände med en tidigare sammanslagning.",
   "a44f8200ea6f8dfd": "Det här väntar på dig eftersom andra fortsätter att ändra dokumentet medan Weaver kontrollerar.",
@@ -2618,7 +2617,9 @@
     ". En sammanslagning utelämnar det."
   ],
   "8596753f9284469c": ["Ändrar också ", ["names"], "."],
+  "bd01f6a77b886c34": ["Nya varningar i ", ["names"], "."],
   "b602abfc34b8c215": ["Inte kontrollerat: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver kontrollerade inte ", ["names"], " i detalj."],
   "c43ae77689b329eb": [["assembly"], " förlorar en del."],
   "e992fe44772d3680": "De här ändringarna lämnar kopior utan del i sammanställningar.",
   "10b3aab1494055a6": "en del utan namn",
@@ -2828,7 +2829,6 @@
   "880f88aeff828c3d": "Det gick inte att lägga till tråden",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
   "986d460ef539bde2": "Expandera inmatningsfältet",
-  "8c0b1d41a7ce30df": "Aktivera en leverantör i Inställningar",
   "409d88c5c6a1eabc": "Fråga vad som helst...",
   "c1f54d3646d691c0": "Söker färdigheter i arbetsytan...",
   "162c2231ff3c1679": "Söker filer i arbetsytan...",
@@ -2840,7 +2840,6 @@
   "f0974c4ebb196184": "Skriv ditt svar",
   "5ab6871c01dee1db": "Skriv ditt eget svar eller lämna tomt för att använda det valda alternativet",
   "dda50387fe076103": "Välj ett projekt ovan för att starta en tråd",
-  "94722bcbd8fb621e": "Aktivera en leverantör i Inställningar för att skicka ett meddelande",
   "aa043d5d3cbc027c": "Använd föreslagen prompt",
   "6f4555929091e289": "Skydda nyckel",
   "c26bcadea290b1d5": ["Skydda alla (", ["count"], ")"],
@@ -2943,7 +2942,6 @@
   "cd358c393d027b01": "Inga färdigheter hittades. Prova / för att bläddra bland leverantörens kommandon.",
   "9b58ae686ab3c847": "Inga matchande filer eller mappar.",
   "c073826b4a985c97": "Inget matchande kommando.",
-  "4d6e99a8f2d89906": "Öppna leverantörsinställningar",
   "4a2910e1cc245da8": "Ingen leverantör tillgänglig",
   "aca49af80df5d1da": ["Behörigheter: ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Behörigheter: ", ["mode"]],
@@ -2992,6 +2990,8 @@
   "9054f861ada4acbf": ["Skickar, ", ["sent"], " av ", ["total"]],
   "09a06c1aad2f09ef": "Skickar till Onshape",
   "2a10d75ff2e63d92": "Skicka till Onshape och slå samman",
+  "7f5e6f6a1148e0cd": ["Uppdaterade även ", ["names"], "."],
+  "fdae19521427e771": ["Hoppade över namn eller färger för ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",
@@ -4307,7 +4307,10 @@
   "f25315c0fa93b677": "Någon sparade i Onshape precis före sammanslagningen. Där ni båda ändrade samma sak behölls bara en version. Granska resultatet i Onshape.",
   "e9fab2b7f815e2c4": [
     "Någon sparade i Onshape precis före sammanslagningen, och den kan ha skrivit över ändringarna i: ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "5d02503e84aaec21": "För att få tillbaka något av det, öppna Versioner och historik i Onshape. Posten precis före sammanslagningen har dokumentet som personen lämnade det. Om sammanslagningen finns där två gånger, titta före den första.",
@@ -4380,7 +4383,6 @@
   "1b943196d2ee29f8": "Det gick inte att ta bort den tillfälliga grenen.",
   "d78d65583d67ebf9": "Den här länken öppnar varken en Part Studio eller en sammanställning i Onshape.",
   "51d94ca8b76deed0": "Ditt Onshape-konto ändrades medan länken öppnades. Försök igen.",
-  "447b4ebad66d5b86": "Öppna en annan CAD i en ny tråd",
   "b2f7eb99ddad8e4d": "CAD-panelen kunde inte öppnas",
   "5c4bd2589fc2c36b": ["Före ”", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
@@ -4518,6 +4520,17 @@
   "be60331bb28ef2a7": "Ny del",
   "484c26a6d6198f32": ["I ", ["group"], "."],
   "8a87998706dbd7fd": "Från ett annat dokument, i en fast version. Den kan bara ändras där.",
+  "ffcf0a1f302836c4": ["Måtten kunde inte läsas. ", ["reason"]],
+  "a803e169bd51feed": [
+    ["name"],
+    " har fortfarande steg att ångra. Öppna den här delen för att ändra den."
+  ],
+  "d24ffbc8a453f916": [
+    ["name"],
+    " har ändringar som inte finns i Onshape. Skicka dem först för att ändra den här delen här."
+  ],
+  "9073d6f8546ef5b2": "Öppnar",
+  "8ec70e4dfcb51478": "Öppna delen",
   "2507cf0af260dd99": ["Öppna ", ["name"], " och kasta dina ändringar?"],
   "0c87aaf6fa40ce5a": "Din nya del finns bara på den här datorn. Den går förlorad med allt i den.",
   "b62c056f0808978c": [
@@ -4538,8 +4551,9 @@
     ]
   ],
   "b705a1e6ead13b86": "Dess plats bestäms i Onshape.",
-  "1f40c29145ca5402": "Öppnar",
-  "5e40b66f7fcd5a6d": "Öppna delen",
+  "259b96d6c84311ec": "Läser måtten",
+  "73a482f2b8d7ae8f": "En annan del öppnades i stället. Klicka på den här igen för att ändra den.",
+  "e69b47eace7b5e2a": "Öppna delen för att arbeta på dess ytor",
   "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
   "efc2a6d700f1e004": ["Synka ", ["name"]],
   "f4757084a77b0221": "Öppna den från sammanställningens arbetsyta och placera den igen för att behålla den i sammanställningen.",
@@ -8014,6 +8028,7 @@
   "fd456475fa59e481": ["Finns också i ", ["name"]],
   "8228afa006fc1962": ["Finns också i ", ["names"], " och ", ["name"]],
   "aba29e77e52bca46": "Ta bort",
+  "4ce1a5caa80e57fa": "Den här delen har inga funktioner att ändra.",
   "069c84d48bb8efc7": "Den här Part Studion har inga variabler.",
   "6a2d7c0594301600": "Den här delen anger sitt eget värde.",
   "f0a116feca124895": "Kan ändras med dina nya mått.",
@@ -8259,5 +8274,9 @@
       }
     ]
   ],
-  "c5e293804b6df582": "När du skickar dina ändringar kontrolleras de i Onshape."
+  "c5e293804b6df582": "När du skickar dina ändringar kontrolleras de i Onshape.",
+  "0af7f2aa07a7e954": "Konfigurera en agent för att skicka ett meddelande",
+  "795a33e189ecbd90": ["Vad ska ändras på ", { "i": 1, "v": "v" }, "?"],
+  "ebf64faa4e2faaed": "Öppna en annan CAD",
+  "156fb2cf39d219ca": "Öppna länken"
 }

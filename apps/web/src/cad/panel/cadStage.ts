@@ -18,7 +18,10 @@ export const hasBranches = ({ branchWorkspaceId, replacedBranchIds }: CadBatch) 
   branchWorkspaceId !== null || replacedBranchIds.length > 0;
 
 /** Every workspace of a document has the same element ids. */
-export const isSamePart = (one: CadPartStudioRef, other: CadPartStudioRef) =>
+export const isSamePart = (
+  one: Omit<CadPartStudioRef, "microversionId">,
+  other: Omit<CadPartStudioRef, "microversionId">,
+) =>
   one.documentId === other.documentId &&
   one.workspaceId === other.workspaceId &&
   one.elementId === other.elementId;
@@ -126,13 +129,24 @@ export function locksDraft(batch: CadBatch, draft: CadDraft | null): boolean {
   }
 }
 
+/**
+ * Weaver is bringing the copy up to a merge. Until then it is still from before the send, so the branch's shape, which
+ * is what was merged, is the newest there is to look at.
+ */
+const isComingUp = (batch: CadBatch, { onshape }: LocalCopy) =>
+  batch.finishing !== undefined &&
+  batch.hasBranchShape === true &&
+  (batch.state._tag === "merged-unverified" || batch.state._tag === "merged") &&
+  onshape !== null &&
+  isFromSameBase(batch, onshape.source);
+
 /** Main, this computer's rebuild of the draft or of a milestone, or the temporary branch. */
 export type CadShape = CadModelSource["_tag"];
 
 /**
  * The shapes there are to look at, from main to the temporary branch. This computer's is one of them
  * while the draft has changes. The branch's is, once Onshape has rebuilt every change on it and until
- * main has them. Onshape has no shape of a part it has never seen.
+ * the copy has them from main. Onshape has no shape of a part it has never seen.
  */
 export const shapesOf = (
   copy: LocalCopy,
@@ -158,7 +172,11 @@ export const shapesOf = (
   if (copy.operationCount > 0 && local && modelId) {
     shapes.push({ _tag: "local", draftRevision: local.draftRevision, modelId });
   }
-  if (batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging") {
+  if (
+    batch?.state._tag === "ready-to-merge" ||
+    batch?.state._tag === "merging" ||
+    (batch !== null && isComingUp(batch, copy))
+  ) {
     shapes.push({ _tag: "batch", batchId: batch.batchId });
   }
   return shapes;

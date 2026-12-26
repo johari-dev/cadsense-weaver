@@ -108,6 +108,13 @@ export function DraftHeroHeadline({
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
 
+  const cad = useComposerDraftStore(({ getDraftSession }) =>
+    draftId ? getDraftSession(draftId)?.cad : undefined,
+  );
+  const cadName = cad?.isThere ? (cad.name ?? gt`New part`) : null;
+  // When the names match, the name in the question is itself the project picker.
+  const projectBelow = isScratchDraft || (cadName !== null && resolvedProjectTitle !== cadName);
+
   // The picker can change the draft's target while the no-project home is
   // still being opened; a stale continuation must not retarget it again. Picking
   // a project clears the pending request, and the draft session is compared
@@ -193,7 +200,13 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      {hasResolvedProject && !isScratchDraft ? (
+      {cadName !== null ? (
+        <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight text-balance wrap-anywhere sm:text-3xl">
+          <T>
+            What should change on <Var>{projectBelow ? cadName : projectSelector}</Var>?
+          </T>
+        </h1>
+      ) : hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
           {projectSelector}
         </DraftHeroProjectHeading>
@@ -210,11 +223,12 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
-      {scratchWorkspaceRoot === null ? null : (
-        <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
-          {isScratchDraft ? projectSelector : orStartWithoutProject}
+      {projectBelow || scratchWorkspaceRoot !== null ? (
+        <p className="mt-2 flex min-h-6 w-full flex-wrap items-center justify-center gap-x-2 text-sm">
+          {projectBelow ? projectSelector : null}
+          {orStartWithoutProject}
         </p>
-      )}
+      ) : null}
     </div>
   );
 }

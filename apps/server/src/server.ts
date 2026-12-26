@@ -6,6 +6,7 @@ import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.t
 import * as CadRpc from "./cad/CadRpc.ts";
 import { CAD_ENABLED } from "./cad/enabled.ts";
 import * as CadTurnNote from "./mcp/toolkits/cad/turnNote.ts";
+import * as CadUserWords from "./mcp/toolkits/cad/userWords.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -577,6 +578,7 @@ const layerMakeServer = Layer.unwrap(
 
     return layerServerApplication.pipe(
       Layer.provideMerge(CAD_ENABLED ? CadTurnNote.layer : Layer.empty),
+      Layer.provideMerge(CadUserWords.layer),
       Layer.provideMerge(CadRpc.layerServices),
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(McpSavedServers.layer.pipe(Layer.provide(layerServerSettings))),

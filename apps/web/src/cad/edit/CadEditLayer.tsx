@@ -49,6 +49,7 @@ import {
   type ReadVersion,
   changedElsewhere,
   saveProblem,
+  type RunEdit,
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
@@ -93,6 +94,7 @@ import {
 } from "./featureTools";
 import { CadStepName } from "./CadStepName";
 import { ModelAnchor } from "./ModelAnchor";
+import type { CadEditCard } from "../panel/slots";
 import type { SizeHint } from "./sizeHints";
 import { useAskInChat } from "./useAskInChat";
 import { type TypedSize, useSizeHint } from "./useSizeHint";
@@ -113,6 +115,8 @@ export interface CadEditLayerProps {
   readonly shows: "synced" | "batch" | CadLocalResult;
   /** False while there is no model to use it on. */
   readonly toolbar: boolean;
+  /** For the assembly, which has its own toolbar. Undo and redo are in the card then. */
+  readonly card?: CadEditCard;
   /** A part with nothing in it yet, not even a variable to list. */
   readonly isBlank: boolean;
   /** Where this says things, at the bottom of the model. Null until the panel is there. */
@@ -130,6 +134,8 @@ export interface CadEditLayerProps {
   /** A field has text that is not saved, until what this returns is called. */
   readonly onTyping: () => () => void;
   readonly updateDraft: UpdateDraft;
+  /** For whoever has to know of an edit from its beginning. Without it, edits save with `updateDraft`. */
+  readonly runEdit?: RunEdit;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
   /** What this computer last made of the draft, whichever shape is on screen. */
@@ -210,7 +216,9 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const root = useRef<HTMLDivElement>(null);
   const [writer] = useState(() => new DraftWriter({ draft, history }));
   const [versions] = useState(() => new VersionCache());
-  const [cardOpen, setCardOpen] = useState(false);
+  const [isOwnCardOpen, setOwnCardOpen] = useState(false);
+  const cardOpen = props.card?.isOpen ?? isOwnCardOpen;
+  const setCardOpen = props.card?.onOpen ?? setOwnCardOpen;
   const [lastSelection, setSelection] = useState<Selection | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -527,16 +535,20 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const edit = (
     build: Parameters<DraftWriter["run"]>[1],
     options?: { readonly historyProblem: string },
-  ) =>
-    writer.run(
-      {
-        threadId: props.threadRef.threadId,
-        updateDraft,
-        explain: (failure) => saveProblem(gt, failure),
-        ...options,
-      },
-      build,
-    );
+  ) => {
+    const run = (updateDraft: UpdateDraft) =>
+      writer.run(
+        {
+          threadId: props.threadRef.threadId,
+          updateDraft,
+          explain: (failure) => saveProblem(gt, failure),
+          ...options,
+        },
+        build,
+      );
+    // From the start on: an undo has to read the version before, and a Send right after it must not go without it.
+    return props.runEdit?.(run) ?? run(updateDraft);
+  };
   // A toast, because the field is gone and maybe this whole layer with it.
   const reportLost = (problem: string) =>
     void toastManager.add(stackedThreadToast({ type: "warning", title: problem }));
@@ -769,14 +781,17 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const undo = () => goTo(([latest]) => latest?.undoTo ?? null);
   const redo = () => goTo(([latest]) => latest?.redoTo ?? null);
 
+  /** With its card closed, the assembly has the keys. */
+  const hasKeys = props.card?.isOpen !== false;
   usePanelKeys({
     undo: () => {
-      if (!readOnly) undo();
+      if (hasKeys && !readOnly) undo();
     },
     redo: () => {
-      if (!readOnly) redo();
+      if (hasKeys && !readOnly) redo();
     },
     escape: () => {
+      if (!hasKeys) return false;
       if (tool !== null || circling !== null) {
         closeTool();
         setCircling(null);
@@ -908,8 +923,70 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     />
   );
 
+  const steps = (
+    <>
+      <StepButton
+        disabled={readOnly || undoTo === null}
+        kind="undo"
+        onClick={undo}
+        step={
+          current === undefined || undoTo === null
+            ? null
+            : versions.step(undoTo, current.revision, readVersion, draft.variableStudios)
+        }
+      />
+      <StepButton
+        disabled={readOnly || redoTo === null}
+        kind="redo"
+        onClick={redo}
+        step={
+          current === undefined || redoTo === null
+            ? null
+            : versions.step(current.revision, redoTo, readVersion, draft.variableStudios)
+        }
+      />
+    </>
+  );
   const selected = findIn(draft.workingFeatures, selection?.featureId ?? null);
   const featureCount = draft.workingFeatures.length;
+
+  const card = (
+    <CadFeatureCard
+      draft={draft}
+      expanded={selection?.from === "list"}
+      history={history}
+      modelFeatures={modelFeatures}
+      onClose={() => setCardOpen(false)}
+      onRestore={(revision) => goTo(() => revision)}
+      onSelect={(featureId: OnshapeFeatureId | null) =>
+        select(featureId === null ? null : { from: "list", featureId })
+      }
+      problemOf={problemOf}
+      readOnly={readOnly}
+      readVersion={readVersion}
+      renderDetails={(feature) => (
+        <>
+          {/* First, because a size saved by pressing one of these adds notes below. */}
+          <div className="flex gap-0.5">
+            {actions(feature)}
+            {askButton({
+              label: shownName(feature),
+              found: [],
+              featureIds: [feature.featureId],
+            })}
+          </div>
+          {renderSizes(feature)}
+        </>
+      )}
+      modelValues={modelValues}
+      renderShared={renderShared}
+      renderSize={renderSize}
+      selectedId={selected?.featureId ?? null}
+      steps={props.card === undefined ? null : steps}
+      isInColumn={props.card !== undefined}
+      versions={versions}
+    />
+  );
 
   const words =
     props.wordsPlace &&
@@ -1030,39 +1107,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ) : null}
 
       {cardOpen ? (
-        <CadFeatureCard
-          draft={draft}
-          expanded={selection?.from === "list"}
-          history={history}
-          modelFeatures={modelFeatures}
-          onClose={() => setCardOpen(false)}
-          onRestore={(revision) => goTo(() => revision)}
-          onSelect={(featureId: OnshapeFeatureId | null) =>
-            select(featureId === null ? null : { from: "list", featureId })
-          }
-          problemOf={problemOf}
-          readOnly={readOnly}
-          readVersion={readVersion}
-          renderDetails={(feature) => (
-            <>
-              {/* First, because a size saved by pressing one of these adds notes below. */}
-              <div className="flex gap-0.5">
-                {actions(feature)}
-                {askButton({
-                  label: shownName(feature),
-                  found: [],
-                  featureIds: [feature.featureId],
-                })}
-              </div>
-              {renderSizes(feature)}
-            </>
-          )}
-          modelValues={modelValues}
-          renderShared={renderShared}
-          renderSize={renderSize}
-          selectedId={selected?.featureId ?? null}
-          versions={versions}
-        />
+        props.card === undefined ? (
+          card
+        ) : props.card.host === null ? null : (
+          createPortal(card, props.card.host)
+        )
       ) : (
         <InModelHeader at="start">
           {props.isBlank ? null : (
@@ -1114,26 +1163,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             />
           ))}
           <ToolDivider />
-          <StepButton
-            disabled={readOnly || undoTo === null}
-            kind="undo"
-            onClick={undo}
-            step={
-              current === undefined || undoTo === null
-                ? null
-                : versions.step(undoTo, current.revision, readVersion, draft.variableStudios)
-            }
-          />
-          <StepButton
-            disabled={readOnly || redoTo === null}
-            kind="redo"
-            onClick={redo}
-            step={
-              current === undefined || redoTo === null
-                ? null
-                : versions.step(current.revision, redoTo, readVersion, draft.variableStudios)
-            }
-          />
+          {steps}
         </CadToolRail>
       ) : null}
 
