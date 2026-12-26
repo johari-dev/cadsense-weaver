@@ -279,7 +279,7 @@ const startWorld = Effect.fn("startWorld")(function* (
 
   const syncs = yield* Queue.unbounded<number | undefined>();
   /** The revisions that the mirror was told are in Onshape. */
-  const merges: Array<number> = [];
+  const merges = new Set<number>();
   /** The process dies right after this many more saves: later calls hang and later saves are lost. */
   let savesLeft = Number.POSITIVE_INFINITY;
   let saves = 0;
@@ -566,7 +566,7 @@ const startWorld = Effect.fn("startWorld")(function* (
         requests: () => Stream.empty,
         wentBackTo: () => Effect.succeed(null),
         readDraft: () => Effect.sync(() => draft),
-        noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.push(draftRevision)),
+        noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.add(draftRevision)),
         sync: ({ discardRevision, expectedMicroversionId }) =>
           Effect.gen(function* () {
             if (discardRevision === undefined) return yield* syncKeepingEdits;
@@ -5350,7 +5350,7 @@ scenario("R5 the merge landed but main could not be read afterwards", (world) =>
     const unread = yield* world.settled;
     assert.strictEqual(unread.state._tag, "merged-unverified");
     // Whoever opens another part now has to find the messages of this one again.
-    assert.deepEqual(world.merges, [unread.plan.draftRevision]);
+    assert.deepEqual([...world.merges], [unread.plan.draftRevision]);
     yield* world.merge;
     const { state, checkedAgainst } = yield* world.settled;
     assert.strictEqual(state._tag, "merged");
@@ -5823,9 +5823,9 @@ scenario(
       for (let read = 0; read < 2; read += 1)
         onshape.interfere({ on: isListRead, answer: { status: 404, body: { message: "No" } } });
       assert.deepEqual((yield* world.discard).state, { _tag: "discarded", mayBeInMain: true });
-      assert.deepEqual(world.merges, []);
+      assert.deepEqual([...world.merges], []);
       assert.strictEqual(yield* reasonOf(world.apply), "already-merged");
-      assert.deepEqual(world.merges, [plan.draftRevision]);
+      assert.deepEqual([...world.merges], [plan.draftRevision]);
     }),
 );
 
@@ -7897,7 +7897,7 @@ tableScenario("U1 V12 main shows a lost merge, and what else to look at cannot b
     onshape.interfere({ on: isMerge, lose: "answer" });
     yield* world.merge;
     yield* world.settled;
-    assert.deepEqual(world.merges, []);
+    assert.deepEqual([...world.merges], []);
     // The list of features came before, with one that Onshape made for this batch.
     const from = onshape.calls.length;
     onshape.interfere({
@@ -7906,7 +7906,7 @@ tableScenario("U1 V12 main shows a lost merge, and what else to look at cannot b
     });
     yield* Effect.exit(world.merge);
     assert.notStrictEqual((yield* world.settled).state._tag, "merged");
-    assert.deepEqual(world.merges, [plan.draftRevision]);
+    assert.deepEqual([...world.merges], [plan.draftRevision]);
   }),
 );
 
@@ -7927,8 +7927,34 @@ scenario("U1 what somebody puts into a temporary branch is not in main for it", 
     });
     yield* world.merge;
     yield* world.settled;
+    // Nor when the user has it checked.
+    yield* world.merge;
+    yield* world.settled;
     assert.isFalse(onshape.readMain().some(({ name }) => name === "Pocket"));
-    assert.deepEqual(world.merges, []);
+    assert.deepEqual([...world.merges], []);
+  }),
+);
+
+scenario("U1 a part that is back in main from before says nothing of the one after it", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(addLast(extrude("first-pocket", "Pocket", "Sketch", "2 mm")));
+    yield* world.apply;
+    const first = yield* world.settled;
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.deepEqual([...world.merges], [first.plan.draftRevision]);
+    const withFirst = onshape.readMain();
+    // Somebody takes it out, and the draft gets another feature of that name.
+    onshape.edit(onshape.mainId, "deletes the pocket", () => plate);
+    world.sync();
+    world.change(addLast(extrude("second-pocket", "Pocket", "Sketch", "3 mm")));
+    yield* world.apply;
+    yield* world.settled;
+    yield* world.discard;
+    onshape.edit(onshape.mainId, "brings the pocket back", () => withFirst);
+    assert.strictEqual(yield* reasonOf(world.apply), "edited-since-merge");
+    assert.deepEqual([...world.merges], [first.plan.draftRevision]);
   }),
 );
 

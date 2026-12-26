@@ -1100,7 +1100,10 @@ const make = Effect.gen(function* () {
     });
     const set = (next: SavedBatch) =>
       save(threadId, ref, next).pipe(Effect.tap(() => Effect.sync(() => (current = next))));
-    /** Whoever sees that main has work of this batch says so at once: nothing after that is sure to happen. */
+    /**
+     * For whoever has proof that main holds this batch: Onshape's own answer to the merge, or features in main
+     * that it made. Said at once, because nothing after that is sure to happen. A state is no proof.
+     */
     const noteInMain = Effect.suspend(() => {
       const { draftRevision, source } = current.batch.plan;
       return mirror.noteMerge({ threadId, draftRevision, source });
@@ -1115,10 +1118,7 @@ const make = Effect.gen(function* () {
       },
       set,
       noteInMain,
-      setState: (state: CadBatchState) =>
-        (hasLanded(state) ? noteInMain : Effect.void).pipe(
-          Effect.andThen(Effect.suspend(() => set(withState(current, state)))),
-        ),
+      setState: (state: CadBatchState) => set(withState(current, state)),
       progress: (appliedOperations: number) =>
         Effect.suspend(() => {
           current = withState(current, { _tag: "applying", appliedOperations });
@@ -1781,6 +1781,7 @@ const make = Effect.gen(function* () {
     if (microversionId !== job.saved.batch.checkedAgainst) return yield* stopped("branch-changed");
     if (presentIn(start, places.inserted).size > 0) {
       const merged = { mergedInto: null, microversionId, unchecked: true };
+      yield* job.noteInMain;
       yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
       return false;
     }
@@ -2175,16 +2176,15 @@ const make = Effect.gen(function* () {
     const now = yield* job.onshape.features(branchId).pipe(rejected("check"));
     // The batch was merged after all, late or by hand. Going on would add its features a second time.
     if (holdsCreatedFeature(job.saved, now.features)) {
-      const state = {
+      // The branch says so of main only as it was made. Someone can have put them into the branch alone.
+      if (now.microversionId === batch.checkedAgainst) yield* job.noteInMain;
+      yield* job.setState({
         _tag: "merged-unverified",
         mergedInto: null,
         microversionId: now.microversionId,
         unchecked: true,
         ...looksInDoubt(job.saved),
-      } as const;
-      // The branch says so of main only as it was made. Someone can have put them into the branch alone.
-      if (now.microversionId === batch.checkedAgainst) yield* job.setState(state);
-      else yield* job.set(withState(job.saved, state));
+      });
       return null;
     }
     // Nothing has been sent yet, so any other version of the branch is someone else's edit.
@@ -2594,6 +2594,7 @@ const make = Effect.gen(function* () {
       microversionId,
       unchecked: mergedInto !== batch.checkedAgainst || mergedFrom !== checked?.microversionId,
     };
+    yield* job.noteInMain;
     yield* job.setState({ _tag: "merged-unverified", ...result, ...looksInDoubt(job.saved) });
     const main = yield* job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked);
     return yield* finishMerge(job, main, result);
@@ -2614,6 +2615,7 @@ const make = Effect.gen(function* () {
     const { state } = batch;
     if (state._tag === "merged-unverified") {
       const main = yield* job.onshape.features(job.mainId);
+      if (holdsCreatedFeature(job.saved, main.features)) yield* job.noteInMain;
       return { mayRefresh: yield* finishMerge(job, main, state), isUnknown: false };
     }
     // An unchanged main holds no merge, and that costs no feature list to find out.
@@ -2976,7 +2978,8 @@ const make = Effect.gen(function* () {
             addedBefore({ ...earlier, baseFeatures }, operations, main).length > 0;
           // Which of several batches main has, and so whether it has all of the draft, nobody knows.
           if (mayAddAgain && !isAsked && (yield* holdsNew(job, source.microversionId, isIn))) {
-            yield* job.noteInMain;
+            // Else it can be an earlier batch's, made for another part in the same place.
+            if (isOnlyOne) yield* job.noteInMain;
             return yield* requestError(isOnlyOne ? landed : "edited-since-merge");
           }
         }
