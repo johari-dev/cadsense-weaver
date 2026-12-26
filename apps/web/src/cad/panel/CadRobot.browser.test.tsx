@@ -749,6 +749,7 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   onTestFinished,
 }) => {
   await using _app = await openRobot({ assembly: robot(), draft: partOf("4", 302) }, 360);
+  await list.getByRole("button", { name: "Close" }).click();
   await button("Back to Bracket").click();
   const touch = (enabled: boolean) =>
     cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
@@ -772,7 +773,7 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   await changes.click();
   await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
   await back.click();
-  await expect.element(list).toBeVisible();
+  await expect.element(button("Back to Bracket")).toBeVisible();
 });
 
 it("R6.1 R6.2 R6.6 asks before it drops changes, for the draft that was on screen", async () => {

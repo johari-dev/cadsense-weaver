@@ -1143,15 +1143,15 @@ it.each([360, 540])(
     await expect.poll(app.model, SLOW).toBe("milestone");
     await now.click();
     await expect.poll(app.model, SLOW).toBe("local");
-    const rect = () =>
-      [...app.panel.element().querySelectorAll("canvas:not([aria-hidden])")]
-        .filter((canvas) => getComputedStyle(canvas).visibility !== "hidden")
-        .at(-1)!
-        .getBoundingClientRect()
-        .toJSON();
+    // A still fills the same space as the live model but can have a different aspect ratio.
+    const rect = () => {
+      const canvas = app.panel.element().querySelector("canvas:not([aria-hidden])")!;
+      const { top, left, width, height } = canvas.parentElement!.getBoundingClientRect();
+      return { top, left, width, height };
+    };
     const draftRect = rect();
     for (const control of [
-      button("5 features"),
+      button("6 features"),
       label,
       button("3 changes"),
       button("Send to Onshape"),

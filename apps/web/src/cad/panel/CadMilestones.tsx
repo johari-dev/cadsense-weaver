@@ -231,7 +231,7 @@ export function CompareMilestone(props: {
       : gt`These changes came later. If you continue from ${{ name }}, they stay saved as a milestone.`;
   };
   /** Why the model does not show it, or what is missing from what it shows. */
-  const shapeText = (): string => {
+  const shapeText = (visible: boolean): string => {
     if (failure !== null) {
       return `${gt`The model does not show this milestone.`} ${cadFailureText(failure, messages)}`;
     }
@@ -240,7 +240,7 @@ export function CompareMilestone(props: {
         ? gt`Building its shape. Until then the model shows another one.`
         : gt`Building its shape.`;
     }
-    if (isShown || isOnScreen) {
+    if (visible) {
       // Not that the model shows it, which takes another moment. The label over the model says when.
       return [gt`Its shape is built.`, result.stop?.message]
         .filter((each) => each !== undefined)
@@ -269,8 +269,16 @@ export function CompareMilestone(props: {
       className="flex min-h-32 flex-col gap-1.5 px-1 *:shrink-0"
     >
       <h3 className="truncate font-medium">{gt`${{ name }} compared with now`}</h3>
-      <p role="status" className="text-muted-foreground">
-        {shapeText()}
+      {/* Allow for both messages so switching shapes never resizes the model under the pointer. */}
+      <p role="status" className="grid text-muted-foreground">
+        <span className="col-start-1 row-start-1">{shapeText(isShown || isOnScreen)}</span>
+        {hold === null ? null : (
+          <span
+            aria-hidden
+            className="invisible col-start-1 row-start-1 before:content-[attr(data-message)]"
+            data-message={shapeText(!(isShown || isOnScreen))}
+          />
+        )}
       </p>
       <p className="text-muted-foreground">
         {isFromChat
