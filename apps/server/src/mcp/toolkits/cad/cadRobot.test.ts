@@ -301,6 +301,7 @@ const connect = Effect.fn("connect")(function* (
             syncRobot: () => Effect.die("An agent syncs nothing."),
             openPart: () => Effect.die("An agent opens nothing."),
             syncPart: () => Effect.die("An agent syncs nothing."),
+            settled: () => Effect.void,
             followMerge: () => Effect.die("An agent merges nothing."),
             partLag: () =>
               Effect.sleep(world?.partLagTakes ?? 0).pipe(
@@ -333,6 +334,7 @@ const connect = Effect.fn("connect")(function* (
             drawWith: () => Effect.die("unused"),
             shapeOf: () => Effect.die("unused"),
             loadShape: () => Effect.die("An agent loads nothing."),
+            expectShape: () => Effect.die("An agent sends nothing."),
             status: robotStatus,
             read: ({ threadId }) =>
               threadId !== mine
@@ -527,7 +529,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
     });
     const notes = [
       "The picture is still of the assembly from before the last sync.",
-      "The picture is from before everything was loaded, so it can lack parts that are here by now.",
+      "The picture is from before everything was loaded, so it can lack parts that are here by now, or show some as they were.",
       "1 kind of parts is not loaded yet, and only the user can go on, in the CAD panel.",
       "1 kind of parts could not be loaded.",
       "Loading stopped: Onshape answered with an error. It is not the connection. Trying again in a few minutes can help.",
@@ -539,17 +541,30 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
     ];
     const list = (yield* read({ search: "o" })).structuredContent;
     expect(list.notes).toEqual(notes);
-    expect(list.parts.map((line) => /NOT ON SCREEN: ([^;]+)/.exec(line)?.[1] ?? null)).toEqual([
-      "not loaded yet",
-      "could not be loaded",
-      "its part is gone from the Part Studio",
-      "hidden in Onshape",
+    expect(list.parts.map((line) => /NOT [A-Z ]+: ([^;]+)/.exec(line)?.[0] ?? null)).toEqual([
+      "NOT CONFIRMED: Onshape has not given its shape yet, so the picture has an older one or none",
+      "NOT ON SCREEN: could not be loaded",
+      "NOT ON SCREEN: its part is gone from the Part Studio",
+      "NOT ON SCREEN: hidden in Onshape",
     ]);
     const { drawn, structuredContent } = yield* look();
     expect(structuredContent.notes).toEqual([...notes, "Only 1 of 403 parts are drawn."]);
     // Also in the picture itself, which can end up without its text.
     const caption = drawn!.request.caption;
     expect(caption.slice(1)).toEqual(notes.map((text) => ({ text, warning: true })));
+  }),
+);
+
+live("says no size of an assembly that Onshape has not confirmed, nor what follows from it", () =>
+  Effect.gen(function* () {
+    const { look } = yield* connect({
+      status: { ...status, robot: { ...status.robot!, isWhole: false, isUnconfirmed: true } },
+    });
+    const { structuredContent } = yield* look({ views: [{ azimuth: 0, elevation: 0 }] });
+    expect(structuredContent).not.toHaveProperty("cameras");
+    expect(structuredContent).toMatchObject({
+      size: "not known before Onshape has confirmed every shape",
+    });
   }),
 );
 
@@ -1112,7 +1127,9 @@ live("T4 T6 T7 says where pieces are, which have no shape, and keeps a long list
     expect(where).toEqual([
       '"Arm plate <1>"; id arm p1; origin at 138, 0, 0 mm; box X 100..200, Y 0..50, Z -12.3..0 mm',
     ]);
-    expect(notes).toContain('Not drawn at the moment, so nobody knows where: "gone".');
+    expect(notes).toContain(
+      'Not drawn at the moment, or still to be confirmed by Onshape, so nobody knows where or how large: "gone".',
+    );
 
     const many = Array.from({ length: 50 }, () => ({
       action: "place",

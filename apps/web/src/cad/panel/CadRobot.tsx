@@ -195,8 +195,12 @@ function OpenedRobot(props: {
   const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
-  const [measuring, setMeasuring] = useState(false);
-  const [cutting, setCutting] = useState(false);
+  /** Else parts on screen can turn out to have another size, so nothing may go by them. */
+  const isConfirmed = status.robot?.isUnconfirmed !== true;
+  const [wantsToMeasure, setMeasuring] = useState(false);
+  const measuring = wantsToMeasure && isConfirmed;
+  const [wantsToCut, setCutting] = useState(false);
+  const cutting = wantsToCut && isConfirmed;
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   /** A robot that nobody has seen yet is being read, and then loaded by the browser. */
@@ -245,7 +249,8 @@ function OpenedRobot(props: {
   });
   // Without one, there is nothing to place it over, or the next file is still on its way to the screen.
   const hasNoPicture = phase === "failed" || (status.robot === null && !status.isLoading);
-  const canPlaceBought = newParts.isKnown && !isPlacing && (viewer !== null || hasNoPicture);
+  const canPlaceBought =
+    newParts.isKnown && !isPlacing && isConfirmed && (viewer !== null || hasNoPicture);
   const placeBought = async (part: CadBoughtPart) => {
     const box = viewer?.model() ?? null;
     if (viewer !== null && box === null) return;
@@ -304,6 +309,11 @@ function OpenedRobot(props: {
   );
   const marked = changed.filter((id) => inSight.has(id));
   const mayBeSent = batch !== null && isOfRobot(batch, assembly) && mayHaveLanded(batch);
+  /** Weaver brings it up to a merge by itself, if what was merged can be on it. */
+  const isFollowing =
+    !!batch?.finishing &&
+    batch.plan.source.documentId === assembly.ref.documentId &&
+    batch.plan.source.workspaceId === assembly.ref.workspaceId;
   // Merged parts leave the list before the robot is read again, and that can fail.
   const isBeforeMerge =
     batch !== null &&
@@ -569,7 +579,7 @@ function OpenedRobot(props: {
           {gt`The new parts may already be in Onshape.`}
         </p>
       ) : null}
-      {status.isOlderThanPart && !status.isLoading ? (
+      {status.isOlderThanPart && !status.isLoading && !isFollowing ? (
         <div
           className={cn(
             CAD_SURFACE_CLASS,
@@ -603,6 +613,11 @@ function OpenedRobot(props: {
         ) : null
       ) : (
         <RobotLabel status={status} phase={phase} />
+      )}
+      {isConfirmed || phase !== "live" ? null : (
+        <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
+          <T>Not confirmed by Onshape yet</T>
+        </p>
       )}
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
@@ -666,7 +681,7 @@ function OpenedRobot(props: {
           />
         ) : null}
         <InModelHeader at="start">
-          <SyncRobot status={status} actions={actions} />
+          <SyncRobot status={status} actions={actions} isUpdating={isFollowing} />
           <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
             <PartsCount
               {...counts}
@@ -715,6 +730,7 @@ function OpenedRobot(props: {
             <CadViewTools
               viewer={viewer}
               measuring={measuring}
+              isConfirmed={isConfirmed}
               onMeasure={setMeasuring}
               cutting={cutting}
               onCut={setCutting}
@@ -769,7 +785,12 @@ function OpenedRobot(props: {
 }
 
 /** Reads the assembly from Onshape again. The new parts are kept apart, so there is nothing to lose. */
-function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
+function SyncRobot(props: {
+  readonly status: CadAssemblyStatus;
+  readonly actions: CadActions;
+  /** Weaver reads it again by itself after a merge. A click would only start that anew. */
+  readonly isUpdating: boolean;
+}) {
   const { status, actions } = props;
   const gt = useGT();
   const synced = useRelativeTimeState(status.syncedAt);
@@ -780,7 +801,7 @@ function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions
   return (
     <HeaderButton
       icon={RefreshCwIcon}
-      disabled={isBusy}
+      disabled={isBusy || props.isUpdating}
       label={label}
       tooltip={tooltip}
       onClick={() => void actions.syncAssembly()}

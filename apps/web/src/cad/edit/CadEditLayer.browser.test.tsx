@@ -378,6 +378,7 @@ function Panel(props: {
   const state = useSyncExternalStore(server.subscribe, () => server.state);
   const [chat, setChat] = useState("");
   const [isNow, setNow] = useState(false);
+  const [wordsPlace, setWordsPlace] = useState<HTMLElement | null>(null);
   const section = useRef<HTMLElement>(null);
   const { keys, noteFocus, notePress } = usePanelKeysIn(section);
   return (
@@ -393,6 +394,10 @@ function Panel(props: {
           <button type="button" className="absolute inset-0">
             Model
           </button>
+          <div
+            ref={setWordsPlace}
+            className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-20"
+          />
           <ComposerHandleContext
             value={composer === undefined ? null : { current: composer as ChatComposerHandle }}
           >
@@ -407,7 +412,6 @@ function Panel(props: {
               shows={isNow && props.now ? props.now : (props.shows ?? "synced")}
               onHoldModel={props.onHoldModel ?? (() => {})}
               onTyping={() => () => {}}
-              notes={null}
               onStopMeasuring={() => {}}
               readOnly={props.readOnly ?? false}
               readVersion={server.readVersion}
@@ -417,6 +421,7 @@ function Panel(props: {
               newestRevision={props.newestRevision ?? state.draft.revision}
               onShowNow={props.now === undefined || isNow ? null : () => setNow(true)}
               toolbar
+              wordsPlace={wordsPlace}
               updateDraft={server.updateDraft}
               viewer={isNow && props.isLoaded === false ? null : viewer}
               viewTools={null}
@@ -839,6 +844,33 @@ it("undoes your edit and the agent's by name, also after a reload", async () => 
   );
   await expect.poll(() => expressionIn(server.features, BASE, "depth")).toBe("14 mm");
   expect(expressionIn(server.features, BORE, "holeDiameterV3")).toBe("9 mm");
+});
+
+it("T8 undoes and redoes nothing by key while the draft is locked", async () => {
+  const server = new StandInServer();
+  const viewer = new StandInViewer();
+  await act(() => {
+    server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm"));
+    server.save("agent", change(server.features, BASE, "depth", "14 mm"));
+  });
+  await using screen = await render(<Panel server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Undo: Base Depth = 14 mm" }).click();
+  const undo = screen.getByRole("button", { name: "Undo: Bore Diameter = 9 mm" });
+  const redo = screen.getByRole("button", { name: "Redo: Base Depth = 14 mm" });
+  await expect.element(undo).toBeEnabled();
+  await expect.element(redo).toBeEnabled();
+  const { features } = server;
+
+  await screen.rerender(<Panel readOnly server={server} viewer={viewer} />);
+  await screen.getByRole("button", { name: "Model", exact: true }).click();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(server.features).toBe(features);
+  // Both were there to be used, and are again.
+  await screen.rerender(<Panel server={server} viewer={viewer} />);
+  await expect.element(undo).toBeEnabled();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await expect.poll(() => expressionIn(server.features, BASE, "depth")).toBe("14 mm");
 });
 
 it("stops undo where the kept history ends, and still offers the synced version", async () => {

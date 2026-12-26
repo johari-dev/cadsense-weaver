@@ -4728,6 +4728,7 @@
   "8fcbb1a2c62c025d": "The assembly is older than the open part.",
   "ab9177ef79d2b27a": "Sync the assembly",
   "12c321b8604ad2f6": "From before the last sync",
+  "f39ce9210dda286a": "Not confirmed by Onshape yet",
   "4fecf13bd3938bde": "Drop your earlier versions and sync?",
   "93907bfdcd618aba": "Replace your draft with what is in Onshape?",
   "97aa021f60c451e1": "Drop your newer changes and sync?",
@@ -4756,6 +4757,7 @@
   "8a578eea54700f6e": "Drop changes and sync",
   "42faa3833abdafcd": "Syncing",
   "24ff6e2760fd26d8": "Sync",
+  "8667ffdcbac9433d": "Not confirmed by Onshape yet",
   "21c06c0cf7db5f32": [
     "Synced ",
     {
@@ -8108,5 +8110,8 @@
   "f457d30d611832f2": "Show the assembly",
   "4cf98795323ee1a4": "This Part Studio is empty. Tell the agent what to make.",
   "a7dfb4038a3b8049": ["Weaver cannot build “", ["name"], "” on this computer yet."],
-  "b35fcc852e4093d2": "From before the last sync, to look at only"
+  "b35fcc852e4093d2": "From before the last sync, to look at only",
+  "ed9187c660c2eb41": "Checking your main workspace",
+  "ef44faa0cefa5a2c": "Updating the panel",
+  "abe6076992deafa5": "This shape is on a temporary branch, so nothing can be added to it. Choose another shape first."
 }

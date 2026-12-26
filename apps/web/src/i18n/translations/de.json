@@ -4797,6 +4797,7 @@
   "8fcbb1a2c62c025d": "Die Baugruppe ist älter als das geöffnete Teil.",
   "ab9177ef79d2b27a": "Baugruppe synchronisieren",
   "12c321b8604ad2f6": "Von vor der letzten Synchronisierung",
+  "f39ce9210dda286a": "Noch nicht von Onshape bestätigt",
   "4fecf13bd3938bde": "Frühere Versionen verwerfen und synchronisieren?",
   "93907bfdcd618aba": "Entwurf durch den Stand in Onshape ersetzen?",
   "97aa021f60c451e1": "Deine neueren Änderungen verwerfen und synchronisieren?",
@@ -4825,6 +4826,7 @@
   "8a578eea54700f6e": "Änderungen verwerfen und synchronisieren",
   "42faa3833abdafcd": "Synchronisierung läuft",
   "24ff6e2760fd26d8": "Synchronisieren",
+  "8667ffdcbac9433d": "Noch nicht von Onshape bestätigt",
   "21c06c0cf7db5f32": [
     "Synchronisiert ",
     {
@@ -8225,5 +8227,8 @@
   "f457d30d611832f2": "Baugruppe zeigen",
   "4cf98795323ee1a4": "Dieses Part Studio ist leer. Sag dem Agenten, was er bauen soll.",
   "a7dfb4038a3b8049": ["Weaver kann „", ["name"], "“ auf diesem Computer noch nicht aufbauen."],
-  "b35fcc852e4093d2": "Von vor der letzten Synchronisierung, nur zum Ansehen"
+  "b35fcc852e4093d2": "Von vor der letzten Synchronisierung, nur zum Ansehen",
+  "ed9187c660c2eb41": "Dein Hauptarbeitsbereich wird geprüft",
+  "ef44faa0cefa5a2c": "Das Panel wird aktualisiert",
+  "abe6076992deafa5": "Diese Form liegt auf einem temporären Branch, deshalb lässt sich ihr nichts hinzufügen. Wähle zuerst eine andere Form."
 }

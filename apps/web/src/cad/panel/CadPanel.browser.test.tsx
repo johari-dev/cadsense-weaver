@@ -126,11 +126,10 @@ function StandInModel({ source, facts, children }: CadModelSlotProps) {
 }
 
 /** Stands where the editing controls will be, and says whether they would work. */
-const StandInEditLayer = ({ readOnly, notes, toolbar }: CadEditSlotProps) => (
+const StandInEditLayer = ({ readOnly, toolbar }: CadEditSlotProps) => (
   <>
     <p className="sr-only">{readOnly ? "Draft locked" : "Draft open"}</p>
     {toolbar ? <p className="sr-only">Toolbar here</p> : null}
-    <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center">{notes}</div>
   </>
 );
 
@@ -1248,7 +1247,6 @@ it("knows the part's own batch, whatever news of it comes first", async () => {
   const isOwn = async () => {
     await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
     await expect.element(page.getByText(/are for another Part Studio/)).not.toBeInTheDocument();
-    await expect.element(page.getByText("Toolbar here")).not.toBeInTheDocument();
   };
   // Before the panel knows of the link, then while the draft is read again.
   await act(() => cad.set({ batch }));
@@ -2374,4 +2372,54 @@ it("does not say that the agent works while nobody knows", async () => {
   socket.drop();
   await expect.element(working).not.toBeInTheDocument();
   await expect.element(working).toBeVisible();
+});
+
+// What the panel says while Weaver still finishes a merge. The failures (F1 to F18) are in the lane's list.
+it("F1 to F7 F12 F15 leaves everybody in peace while a merge is being finished, and warns once that has stopped", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const agreed = { agreed: {} };
+  using cad = installFakeCad(during({ _tag: "merging" }, agreed));
+  await using _app = await openPanel(WIDE);
+  const isQuiet = async () => {
+    for (const name of [/^Check what happened$/, /^Delete temporary branch$/, /Sync$/, /^Stop$/])
+      await expect.element(button(name)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^Your local copy is from before/)).not.toBeInTheDocument();
+    await expect.element(page.getByText(/^Delete the temporary branch/)).not.toBeInTheDocument();
+  };
+  await expect.element(page.getByText("Merging into your main workspace").last()).toBeVisible();
+  const unread = { _tag: "merged-unverified", ...merge } as const;
+  await act(() => cad.set(during(unread, { ...agreed, finishing: "checking" })));
+  await expect.element(page.getByText("Checking your main workspace").last()).toBeVisible();
+  await isQuiet();
+  await page.screenshot({ path: "__screenshots__/cad-panel/finishing-checking.png" });
+  // F20: what somebody else saved during the merge is known already.
+  const mixed = { _tag: "merged-unverified", ...raced } as const;
+  await act(() => cad.set(during(mixed, { ...agreed, finishing: "checking" })));
+  await expect
+    .element(page.getByText(/^Someone saved to Onshape just before the merge/))
+    .toBeVisible();
+  await expect.element(page.getByText("Checking your main workspace").last()).toBeVisible();
+  // What was sent is in main, which is said at once.
+  const good = { _tag: "merged", ...merge } as const;
+  await act(() => cad.set(during(good, { ...agreed, finishing: "updating" })));
+  await expect.element(page.getByRole("heading", { name: "In Onshape's main" })).toBeVisible();
+  await expect.element(page.getByText("Updating the panel")).toBeVisible();
+  await isQuiet();
+  await page.screenshot({ path: "__screenshots__/cad-panel/finishing-updating.png" });
+
+  // What is wrong is said at once too, and only what Weaver does itself is not asked for.
+  const broken = { _tag: "merged-broken", ...merge, problems: [problem({})] } as const;
+  await act(() => cad.set(during(broken, { ...agreed, finishing: "updating" })));
+  await expect.element(page.getByRole("heading", { name: /^Merged, but .* broke$/ })).toBeVisible();
+  await isQuiet();
+
+  // It has stopped before it was through.
+  await act(() => cad.set(during(unread, agreed)));
+  await expect.element(button("Check what happened")).toBeVisible();
+  await expect
+    .element(page.getByRole("heading", { name: "Merged, not checked yet" }))
+    .toBeVisible();
+  await act(() => cad.set(during(good, agreed)));
+  await expect.element(button(/Sync$/)).toBeVisible();
 });

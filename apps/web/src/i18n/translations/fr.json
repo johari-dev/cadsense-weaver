@@ -4805,6 +4805,7 @@
   "8fcbb1a2c62c025d": "L'assemblage est plus ancien que la pièce ouverte.",
   "ab9177ef79d2b27a": "Synchroniser l'assemblage",
   "12c321b8604ad2f6": "D'avant la dernière synchronisation",
+  "f39ce9210dda286a": "Pas encore confirmé par Onshape",
   "4fecf13bd3938bde": "Abandonner vos versions antérieures et synchroniser ?",
   "93907bfdcd618aba": "Remplacer votre brouillon par ce qui est dans Onshape ?",
   "97aa021f60c451e1": "Abandonner vos modifications plus récentes et synchroniser ?",
@@ -4833,6 +4834,7 @@
   "8a578eea54700f6e": "Abandonner et synchroniser",
   "42faa3833abdafcd": "Synchronisation",
   "24ff6e2760fd26d8": "Synchroniser",
+  "8667ffdcbac9433d": "Pas encore confirmé par Onshape",
   "21c06c0cf7db5f32": [
     "Synchronisé ",
     {
@@ -8252,5 +8254,8 @@
     ["name"],
     " » sur cet ordinateur."
   ],
-  "b35fcc852e4093d2": "D'avant la dernière synchronisation, à regarder seulement"
+  "b35fcc852e4093d2": "D'avant la dernière synchronisation, à regarder seulement",
+  "ed9187c660c2eb41": "Vérification de votre espace de travail principal",
+  "ef44faa0cefa5a2c": "Mise à jour du panneau",
+  "abe6076992deafa5": "Cette forme se trouve sur une branche temporaire, on ne peut donc rien y ajouter. Choisissez d'abord une autre forme."
 }
