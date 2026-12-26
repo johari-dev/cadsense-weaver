@@ -62,8 +62,9 @@ const namesIn = ({ entities }: OnshapeFeature): ReadonlySet<string> | null => {
     )
       return null;
     const own = new Set([id, ...ends, `${id}.center`]);
+    // Onshape writes an empty one where there is none.
     for (const name of [startPointId, endPointId, centerId])
-      if (typeof name === "string") own.add(name);
+      if (typeof name === "string" && name !== "") own.add(name);
     for (const name of own) {
       if (names.has(name)) return null;
       names.add(name);

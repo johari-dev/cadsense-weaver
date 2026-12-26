@@ -113,6 +113,9 @@ describe("constraints a sketch shows by itself", () => {
       "VERTICAL left",
     ]);
     expect(areIndependent(feature)).toBe(true);
+    // Lines as Onshape writes them have no center, and say so.
+    const written = rectangle().map((one) => ({ ...one, centerId: "" }));
+    expect(shown(sketch(written))).toEqual(shown(feature));
   });
 
   it("joins an arc and a slanted line, and calls neither level", () => {
