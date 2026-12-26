@@ -4,6 +4,7 @@ import {
   CadAssemblyStatus,
   type CadError,
   type CadLocalError,
+  type CadPartStudioRef,
   type CadPlacedOn,
   CadRequestError,
   type CadShapeSource,
@@ -152,6 +153,14 @@ export class CadAssemblies extends Context.Service<
         readonly partId: string;
       },
     ) => Effect.Effect<boolean, CadError>;
+    /**
+     * What a tab most likely looks like in the version that a merge made, after a send that has seen it on its branch.
+     * A sync of that version shows it at once, not `isWhole`, and asks Onshape all the same. Does nothing when no
+     * assembly with this tab is on screen.
+     */
+    readonly expectShape: (
+      input: CadThreadInput & { readonly tab: CadPartStudioRef; readonly modelId: string },
+    ) => Effect.Effect<void, CadLocalError>;
     /** The file of `CadAssemblyStatus.robot`. Fails with `no-model` when that is null. */
     readonly readModel: (
       input: CadThreadInput,
@@ -181,7 +190,10 @@ const Saved = Schema.Struct({
   assembly: CadAssembly,
   /** Of each tab of its document, by id. Absent in what an older Weaver saved. */
   tabVersions: Schema.optionalKey(Schema.Record(Schema.String, OnshapeMicroversionId)),
-  /** By source. Only one that is `ready` has a file. */
+  /**
+   * By source. Only one that is `ready` has a file, or one that is still `waiting` for Onshape to say whether this is
+   * it. Then it most likely is, and is drawn until then.
+   */
   shapes: Schema.Array(
     Schema.Struct({ state: CadShapeState, modelId: Schema.NullOr(Schema.String) }),
   ),
@@ -237,6 +249,8 @@ interface Opened {
   readonly drawing: Semaphore.Semaphore;
   /** What the file on disk was put together from, null when that is not known. */
   drawn: unknown;
+  /** As in `expectShape`, the last one. */
+  expected: { readonly tab: CadPartStudioRef; readonly modelId: string } | null;
   isLoading: boolean;
   loading: Fiber.Fiber<void> | null;
 }
@@ -256,13 +270,17 @@ const orderOf = ({ sources, pieces }: CadAssembly) => {
   return sources.map((_, index) => index).toSorted((a, b) => parts[b]!.size - parts[a]!.size);
 };
 
+const hasSomethingForAll = ({ shapes }: Saved) =>
+  shapes.every(({ state, modelId }) => state !== "waiting" || modelId !== null);
 const isMissingShapes = ({ shapes }: Saved) => shapes.some(({ state }) => state === "waiting");
 /**
- * Nobody sees a robot that is still being read. One that lacks shapes, because the reading was stopped, is
+ * Nobody sees a robot with holes that is still being read. One that lacks shapes, because the reading was stopped, is
  * better than none, but could lack more than a whole one, or one from before that reading.
  */
 const staysAsItIs = (saved: Saved) =>
   isMissingShapes(saved) &&
+  // With something likely for all that is missing, it lacks nothing.
+  !hasSomethingForAll(saved) &&
   (saved.stoppedBy === null ||
     (saved.robot !== null && (saved.robot.isWhole || saved.robot.revision !== saved.revision)));
 
@@ -332,6 +350,7 @@ const make = Effect.gen(function* () {
         extra: NO_EXTRA,
         drawing: yield* Semaphore.make(1),
         drawn: null,
+        expected: null,
         isLoading: false,
         loading: null,
       };
@@ -415,6 +434,61 @@ const make = Effect.gen(function* () {
       ),
     ),
   );
+
+  /** The shape that this version of the tab had the last time, whatever has changed around it. */
+  const lastShapeOfTab = Effect.fnUntraced(
+    function* (threadId: ThreadId, source: CadShapeSource, version: OnshapeMicroversionId) {
+      const filePath = yield* tabFile(source, version);
+      if (!(yield* fs.exists(filePath))) return null;
+      const { modelId } = yield* fs.readFileString(filePath).pipe(Effect.flatMap(decodeKnownTab));
+      return (yield* models.keepShape({ threadId, modelId })) ? modelId : null;
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not look for the last shape of a tab.", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
+  const expectShape: CadAssemblies["Service"]["expectShape"] = Effect.fn(
+    "CadAssemblies.expectShape",
+  )(function* ({ threadId, tab, modelId }) {
+    const opened = yield* find(threadId);
+    const { ref, sources } = opened.saved?.assembly ?? { ref: null, sources: [] };
+    const isOnScreen =
+      opened.saved?.robot != null &&
+      ref?.documentId === tab.documentId &&
+      ref.workspaceId === tab.workspaceId &&
+      sources.some(({ elementId, versionId }) => elementId === tab.elementId && versionId === null);
+    // In use from now on, because whoever made it lets go of it.
+    if (isOnScreen && (yield* models.keepShape({ threadId, modelId })))
+      opened.expected = { tab, modelId };
+  });
+  /** What to show of a tab until Onshape has confirmed it, null when there is nothing. */
+  const likelyShape = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { expected }: Opened,
+    source: CadShapeSource,
+    version: OnshapeMicroversionId,
+  ) {
+    const isExpected =
+      expected !== null &&
+      expected.tab.documentId === source.documentId &&
+      expected.tab.elementId === source.elementId &&
+      expected.tab.microversionId === source.microversionId &&
+      source.configuration === "default";
+    return isExpected
+      ? yield* models.keepShape({ threadId, modelId: expected.modelId }).pipe(
+          Effect.map((isHere) => (isHere ? expected.modelId : null)),
+          // The real one is asked for in any case.
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not look for a shape seen on a branch.", { cause }).pipe(
+              Effect.as(null),
+            ),
+          ),
+        )
+      : yield* lastShapeOfTab(threadId, source, version);
+  });
 
   /** Onshape's answers for one source, shared by everybody who waits for them, for as long as somebody does. */
   const readings = yield* RcMap.make({
@@ -512,6 +586,9 @@ const make = Effect.gen(function* () {
     const { assembly, revision } = saved;
     const own = saved.shapes.map(({ modelId }) => modelId);
     const isWhole = !isMissingShapes(saved);
+    const isUnconfirmed = saved.shapes.some(
+      ({ state, modelId }) => state === "waiting" && modelId !== null,
+    );
     // Whether it is whole counts too: the store keeps more shapes as long as it is not.
     const wanted = [revision, isWhole, own, extra, pieces.map(({ path, shape }) => [path, shape])];
     if (sameJson(opened.drawn, wanted)) return;
@@ -526,13 +603,24 @@ const make = Effect.gen(function* () {
       ],
       shapes: [...own, ...extra],
       isWhole,
+      isUnconfirmed,
       movable: pieces.map(({ path }) => pieceId(path)),
       whenSaved: Effect.fnUntraced(function* ({ modelId, missing, own }) {
         // The first one appears once, so it waits for what was placed meanwhile. `draw` goes on with that.
         if (opened.saved?.robot === null && opened.extra !== drawnExtra) return;
         opened.drawn = wanted;
         const placed = Object.entries(own).map(([placedId, own]) => ({ placedId, own }));
-        const robot = modelId === null ? null : { modelId, revision, missing, isWhole, placed };
+        const robot =
+          modelId === null
+            ? null
+            : {
+                modelId,
+                revision,
+                missing,
+                isWhole,
+                placed,
+                ...(isUnconfirmed && { isUnconfirmed }),
+              };
         yield* changeSaved(threadId, opened, { robot, isDrawingBroken: false });
         // In the same step, or a restart would not know the file that is there now. `draw` tells of a failure.
         if (opened.saved !== null) yield* save(opened.saved).pipe(Effect.ignore({ log: true }));
@@ -570,7 +658,10 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** Finds every shape, and then puts the robot together, once. */
+  /**
+   * Finds every shape, and then puts the robot together, once. Before that, it is put together with the shapes
+   * that it most likely still has, where somebody looks at it already.
+   */
   const load = Effect.fn("CadAssemblies.load")(function* (
     threadId: ThreadId,
     accountId: OnshapeUserId,
@@ -637,6 +728,17 @@ const make = Effect.gen(function* () {
     for (const index of order) {
       const known = yield* knownShape(threadId, assembly.sources[index]!);
       if (known !== null) yield* setShape(index, known);
+    }
+    // Whoever has an assembly on screen sees the new one at once, if there is something to draw for all of it.
+    if (opened.saved.robot !== null && order.some(isWaiting)) {
+      for (const index of order.filter(isWaiting)) {
+        const source = assembly.sources[index]!;
+        const tab = tabOf(source);
+        if (tab === null) continue;
+        const modelId = yield* likelyShape(threadId, opened, source, tab.version);
+        yield* setShape(index, { state: "waiting", modelId });
+      }
+      if (hasSomethingForAll(opened.saved)) yield* draw(threadId, opened);
     }
     yield* Effect.forEach(
       order.filter(isWaiting),
@@ -739,7 +841,7 @@ const make = Effect.gen(function* () {
       // Another one can have been opened since the click, or the last shape have come.
       if (opened.saved?.revision !== revision || opened.saved.robot !== null) return;
       // First, so that nobody hears of an assembly that is no longer read and still there.
-      Object.assign(opened, { saved: null, extra: NO_EXTRA });
+      Object.assign(opened, { saved: null, extra: NO_EXTRA, expected: null });
       yield* announce(threadId);
       if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
       yield* models.dropAssembly({ threadId }).pipe(Effect.ignore({ log: true }));
@@ -929,6 +1031,7 @@ const make = Effect.gen(function* () {
     drawWith,
     shapeOf,
     loadShape,
+    expectShape,
     readModel,
     status,
   });

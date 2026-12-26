@@ -196,8 +196,12 @@ function OpenedRobot(props: {
   const [pointed, setPointed] = useState<ReadonlyArray<string>>([]);
   const [selected, setSelected] = useState<ReadonlyArray<string>>([]);
   const [clicked, setClicked] = useState<ClickedPart | null>(null);
-  const [measuring, setMeasuring] = useState(false);
-  const [cutting, setCutting] = useState(false);
+  /** Else parts on screen can turn out to have another size, so nothing may go by them. */
+  const isConfirmed = status.robot?.isUnconfirmed !== true;
+  const [wantsToMeasure, setMeasuring] = useState(false);
+  const measuring = wantsToMeasure && isConfirmed;
+  const [wantsToCut, setCutting] = useState(false);
+  const cutting = wantsToCut && isConfirmed;
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   /** A robot that nobody has seen yet is being read, and then loaded by the browser. */
@@ -246,7 +250,8 @@ function OpenedRobot(props: {
   });
   // Without one, there is nothing to place it over, or the next file is still on its way to the screen.
   const hasNoPicture = phase === "failed" || (status.robot === null && !status.isLoading);
-  const canPlaceBought = newParts.isKnown && !isPlacing && (viewer !== null || hasNoPicture);
+  const canPlaceBought =
+    newParts.isKnown && !isPlacing && isConfirmed && (viewer !== null || hasNoPicture);
   const placeBought = async (part: CadBoughtPart) => {
     const box = viewer?.model() ?? null;
     if (viewer !== null && box === null) return;
@@ -610,6 +615,11 @@ function OpenedRobot(props: {
       ) : (
         <RobotLabel status={status} phase={phase} />
       )}
+      {isConfirmed || phase !== "live" ? null : (
+        <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
+          <T>Not confirmed by Onshape yet</T>
+        </p>
+      )}
       {cutting ? (
         <div ref={setSectionBar} className="flex max-w-full flex-col items-center gap-1.5" />
       ) : null}
@@ -721,6 +731,7 @@ function OpenedRobot(props: {
             <CadViewTools
               viewer={viewer}
               measuring={measuring}
+              isConfirmed={isConfirmed}
               onMeasure={setMeasuring}
               cutting={cutting}
               onCut={setCutting}

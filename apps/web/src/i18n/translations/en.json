@@ -4729,6 +4729,7 @@
   "8fcbb1a2c62c025d": "The assembly is older than the open part.",
   "ab9177ef79d2b27a": "Sync the assembly",
   "12c321b8604ad2f6": "From before the last sync",
+  "f39ce9210dda286a": "Not confirmed by Onshape yet",
   "4fecf13bd3938bde": "Drop your earlier versions and sync?",
   "93907bfdcd618aba": "Replace your draft with what is in Onshape?",
   "97aa021f60c451e1": "Drop your newer changes and sync?",
@@ -4757,6 +4758,7 @@
   "8a578eea54700f6e": "Drop changes and sync",
   "42faa3833abdafcd": "Syncing",
   "24ff6e2760fd26d8": "Sync",
+  "8667ffdcbac9433d": "Not confirmed by Onshape yet",
   "21c06c0cf7db5f32": [
     "Synced ",
     {
