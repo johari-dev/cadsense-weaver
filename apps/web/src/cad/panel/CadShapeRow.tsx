@@ -585,10 +585,7 @@ function useLocalNews(
         : shown === "synced" && seen?.shape === "synced" && seen.isCurrent
           ? gt`So you see the part as it is in Onshape, without your changes.`
           : null;
-  const hint =
-    stop.reason === "failed"
-      ? null
-      : gt`Onshape may still build what is missing here. Send your changes to find out.`;
+  const hint = stop.reason === "failed" ? null : gt`Onshape may still build what is missing here.`;
   const count = missingFeatures(result).length;
   return {
     title: hasModel

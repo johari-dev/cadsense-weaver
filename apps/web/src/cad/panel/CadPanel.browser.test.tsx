@@ -1496,9 +1496,14 @@ it("says that a Part Studio is empty, and what to do", async () => {
   const isEmpty = page.getByText("This Part Studio is empty. Tell the agent what to make.");
   await expect.element(isEmpty).toBeVisible();
   await page.screenshot({ path: "__screenshots__/cad-panel/empty-part-studio.png" });
-  await act(() => cad.set({ draft: draftOf([], 2) }));
-  await expect.element(page.getByText("There is no model to show yet.")).toBeVisible();
-  await expect.element(isEmpty).not.toBeInTheDocument();
+  // One whose features make no solid, and one whose features are only deleted here.
+  for (const fields of [{}, { workingFeatures: [] }]) {
+    await act(() => cad.set({ draft: { ...draftOf([], 2), ...nothing } }));
+    await expect.element(isEmpty).toBeVisible();
+    await act(() => cad.set({ draft: { ...draftOf([], 3), ...fields } }));
+    await expect.element(page.getByText("There is no model to show yet.")).toBeVisible();
+    await expect.element(isEmpty).not.toBeInTheDocument();
+  }
 });
 
 it("asks before a sync drops what changed in the draft since the merge", async () => {

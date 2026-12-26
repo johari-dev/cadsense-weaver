@@ -930,7 +930,12 @@ function OpenedPartStudio(props: {
         failure={props.failure}
         source={source}
         partsWithoutShape={copy?.partsWithoutShape ?? 0}
-        isUnbuilt={props.milestone === null && draft?.workingFeatures.length === 0}
+        isUnbuilt={
+          props.milestone === null &&
+          draft?.workingFeatures.length === 0 &&
+          // Whoever has deleted all of it here still has it in Onshape.
+          draft.baseFeatures.length === 0
+        }
         isInOnshape={props.syncedAt !== null}
       />
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (

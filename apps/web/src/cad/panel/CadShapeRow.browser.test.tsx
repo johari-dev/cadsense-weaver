@@ -304,11 +304,11 @@ it.each([
 
     await act(() => app.cad.set(rebuilt(rebuiltHere(3, "bolts"))));
     await expect.element(label).toMatchTextContent(/3 features not shown/);
+    await expect.element(app.panel).toMatchTextContent(/Weaver cannot build “Bolt holes” on this/);
+    await expect.element(app.panel).not.toMatchTextContent(/ParameterReference/);
     await expect
-      .element(page.getByText(/^This computer cannot build a tapped hole yet\./))
-      .toMatchTextContent(
-        /not shown: Hole 4\. Onshape may still build what is missing here\. Send your changes to find out\.$/,
-      );
+      .element(page.getByText(/^Weaver cannot build “Bolt holes” on this computer yet\./))
+      .toMatchTextContent(/not shown: Hole 4\. Onshape may still build what is missing here\.$/);
     await shoot("stopped");
 
     await act(() => app.cad.set({ batch: ready }));
@@ -393,20 +393,6 @@ const NEWS: ReadonlyArray<{
     hasNow: false,
   },
   {
-    name: "no-way-to-build",
-    result: rebuiltHere(3, "bolts", {
-      stop: {
-        featureId: OnshapeFeatureId.make("bolts"),
-        reason: "not-supported",
-        message: "An input of type ParameterReferencePartStudio is not supported locally yet.",
-        unbuildable: "Bolt holes",
-      },
-    }),
-    says: "Weaver cannot build “Bolt holes” on this computer yet. Your changes that are not shown: Hole 4. Onshape may",
-    labelled: "Local only3 features not shown",
-    hasNow: true,
-  },
-  {
     name: "nothing-solid",
     result: rebuiltHere(3, null, { modelId: null }),
     says: "Your draft has no solid part, so there is no shape with your changes.",
@@ -416,7 +402,7 @@ const NEWS: ReadonlyArray<{
   {
     name: "not-trusted",
     result: untrusted(3),
-    says: "This part does not come out here as Onshape has it. So you see the part as it is in Onshape, without your changes. Onshape may still build what is missing here. Send your changes to find out.",
+    says: "This part does not come out here as Onshape has it. So you see the part as it is in Onshape, without your changes. Onshape may still build what is missing here.",
     labelled: "Onshape MainWithout your changes",
     hasNow: false,
   },
@@ -1025,7 +1011,9 @@ it.each([
     await expect.element(page.getByText(/^Loading the model/), SLOW).not.toBeInTheDocument();
     const shown = page.getByRole("status").filter({ hasText: /^Gears · Local only/ });
     await expect.element(shown).toHaveTextContent("Gears · Local only3 features not shown");
-    await expect.element(comparison).toMatchTextContent(/cannot build a tapped hole yet/);
+    await expect
+      .element(comparison)
+      .toMatchTextContent(/Weaver cannot build “Bolt holes” on this computer yet/);
     await expect.element(gears).toHaveAttribute("aria-pressed", "true");
     await expect.element(now).toHaveAttribute("aria-pressed", "false");
     // Looking is all there is to do on it: no editing, and no Send that seems to include it.

@@ -238,10 +238,12 @@ export const needsOnshapeOpened = (error: unknown): boolean =>
  * Why this computer stopped building a shape, for people. What the engine says about a feature that it
  * has no way to build is for programmers and agents, so here is its name instead.
  */
-export const stopText = ({ message, unbuildable: name }: CadLocalStop, resolve: MessageResolver) =>
-  name === undefined
-    ? message
-    : resolve(msg`Weaver cannot build “${{ name }}” on this computer yet.`);
+export function stopText(stop: CadLocalStop, resolve: MessageResolver): string {
+  const { message, unbuildable: name, noShapeWhy } = stop;
+  if (name === undefined) return message;
+  const plain = resolve(msg`Weaver cannot build “${{ name }}” on this computer yet.`);
+  return noShapeWhy === undefined ? plain : `${plain} ${noShapeWhy}`;
+}
 
 /** Any failure of a CAD call, in the user's language. */
 export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>

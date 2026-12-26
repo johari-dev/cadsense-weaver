@@ -195,7 +195,8 @@ export const rebuiltHere = (
         : {
             featureId: OnshapeFeatureId.make(stopsAt),
             reason: "not-supported",
-            message: "This computer cannot build a tapped hole yet.",
+            message: "An input of type ParameterReferencePartStudio is not supported locally yet.",
+            unbuildable: features.find(({ featureId }) => featureId === stopsAt)?.name ?? stopsAt,
           },
     leftOut: features.flatMap(({ featureId, name }, index) =>
       isMissing(index) && changed.has(featureId)

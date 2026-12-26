@@ -43,6 +43,8 @@ export const CadLocalStop = Schema.Struct({
    * the engine, which tell an agent more than a person.
    */
   unbuildable: Schema.optionalKey(Schema.String),
+  /** Why there is no shape at all, not even of what was built. `message` ends with the same. */
+  noShapeWhy: Schema.optionalKey(Schema.String),
 });
 export type CadLocalStop = typeof CadLocalStop.Type;
 

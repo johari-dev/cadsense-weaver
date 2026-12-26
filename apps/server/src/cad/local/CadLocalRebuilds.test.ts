@@ -447,6 +447,8 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const stopped = yield* world.rebuild();
       assert.deepInclude(stopped.stop, { featureId: stopAt.featureId, reason: "not-supported" });
       assert.match(stopped.stop!.message, /does not rebuild the original part as Onshape does/);
+      // People get this without what the engine said before it.
+      assert.match(stopped.stop!.noShapeWhy!, /^This computer does not rebuild the original part/);
       assert.isNull(stopped.modelId);
       assert.deepEqual(changesOf(stopped), ["added Someone's feature"]);
     }),
