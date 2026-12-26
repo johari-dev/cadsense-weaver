@@ -65,6 +65,7 @@ describe("OnshapeExplorer", () => {
       `POST ${STUDIO}/features/updates`,
       `POST ${STUDIO}/features/rollback`,
       `POST ${STUDIO.replace("partstudios", "assemblies")}/transformedinstances`,
+      `POST ${STUDIO.replace("partstudios", "assemblies")}/features`,
       `POST ${STUDIO.replace("partstudios", "metadata")}/p/J%2FH%2BD`,
       `POST ${STUDIO.replace("partstudios", "variables")}/variables`,
       `POST ${STUDIO}/features/featureid/Fa%2Fb%2Bc_0`,

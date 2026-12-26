@@ -2454,6 +2454,7 @@
   "da36ce2d114e6e91": "O Onshape recusou um valor novo",
   "c7d49a59ffcb6d97": "O Onshape recusou uma alteração",
   "15eddf3aa254349a": "O Onshape não colocou as peças novas no robô",
+  "648fb6e672ec5699": "O Onshape não prendeu uma peça nova",
   "f6bca566ecc52fb5": "O Onshape recusou o nome ou a cor de uma peça",
   "c03f53e1fd69f1af": "O Onshape não conseguiu verificar as alterações",
   "e7f3379a0027ad26": "O Onshape recusou a mesclagem",
@@ -2472,6 +2473,7 @@
   "38cd7ee87baf54ca": "Uma peça nova já está no robô",
   "c6ce41211c74dafa": "Uma peça nova talvez já esteja no robô",
   "c2a1166831515867": "Duas peças novas estão no mesmo lugar",
+  "05a1eb45e4f5387b": "A peça à qual uma peça nova é presa não está mais lá",
   "7683681c6a90a6d1": "As alterações não funcionam no Onshape",
   "1ff880aa9a0aabc3": [["name"], " não funciona no Onshape"],
   "5140c4d22efd080d": [["count"], " recursos não funcionam no Onshape"],
@@ -2490,6 +2492,8 @@
   "f61eb3c3e9e442a9": "O Part Studio não está mais vazio",
   "e94e9d42c51707e0": ["O Weaver não conseguiu verificar ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " deixaria de funcionar no Onshape"],
+  "06ee8390a8b31596": "O Weaver não conseguiu verificar o que prende as peças novas",
+  "ee5dec1ed819ad87": "Prender as peças novas mudaria mais coisas no robô",
   "b73c9de89e94e4b6": "Não foi possível enviar todas as alterações",
   "e611e51dc36f7a0d": "Não foi possível verificar as alterações",
   "e02a11db9a4f23d0": "Esta mesclagem não foi concluída",
@@ -4171,6 +4175,11 @@
     },
     " está duas vezes no mesmo ponto. Volte ao rascunho e retire uma."
   ],
+  "6a3b72a104fb5c1c": [
+    "A peça à qual ",
+    { "i": 1, "v": "v" },
+    " é presa foi substituída ou removida no Onshape. Volte ao rascunho, sincronize o robô e prenda-a a outra peça ou deixe-a solta."
+  ],
   "48690f9a3cc87e66": "Corrija estes primeiro. O que quebrou por causa deles talvez volte a funcionar.",
   "d31e8bf6d3330003": [
     "O Onshape não informou o motivo (código ",
@@ -4179,6 +4188,13 @@
       "v": "v"
     },
     ")."
+  ],
+  "5b4514c0ad12c9e2": ["Estas se moveriam: ", { "i": 1, "v": "v" }, "."],
+  "855b69fa8a14b9a5": ["Estas não ficariam como estão: ", { "i": 1, "v": "v" }, "."],
+  "a7e300aa4f9b6368": [
+    "Volte ao rascunho, deixe ",
+    { "i": 1, "v": "v" },
+    " sem prender e envie de novo."
   ],
   "69bbb907a93784ab": "Ele pode usar os valores que você alterou, e o Onshape não o mostrou ao Weaver.",
   "165dab9b44491be9": "Ele usa os valores que você alterou.",
@@ -4196,10 +4212,13 @@
   "caf354f2d053593b": "Há cópias desta peça em um robô de outro documento. Mesclar aqui as deixaria para trás.",
   "c6dfec830a803fac": "Você poderá mesclar quando o modelo reconstruído for carregado e verificado.",
   "11262850675e420b": "As peças novas mudaram depois desta verificação. A mesclagem as envia como estavam, e só enquanto ainda estiverem no lugar. Para enviá-las como estão agora, descarte e envie de novo.",
+  "f369f9f779c689d4": "A peça nova está unida à peça escolhida para ela, como grupo.",
+  "90db09d53b7a5bda": "Cada peça nova está unida à peça escolhida para ela, como grupo.",
   "2926ff17aaf8f56a": "Isso não causou erros novos lá, mas o Weaver não mostra.",
   "83ceb96c5f367aa8": "O Weaver não conseguiu verificar se todas as montagens mantêm suas peças.",
   "b7a81eacea8e3cb7": "Elas receberão a forma construída pelo Onshape, que difere da sua prévia.",
   "db2491c45e7d72ff": "Isto não pode ser cancelado.",
+  "6e8bf345b7d5fe69": "A mesclagem chegou ao seu espaço de trabalho principal, mas o Weaver ainda não confirmou que o robô de lá é o que foi verificado. Se continuar assim, veja no Onshape se cada peça nova está presa e se nada mais se moveu.",
   "baa0adac5266265a": "A mesclagem chegou ao seu espaço de trabalho principal, mas o Weaver ainda não viu lá todos os nomes e cores das suas peças. Seu rascunho ainda os tem, e a sincronização os descarta.",
   "a9a190b01e92c420": "A mesclagem chegou ao seu espaço de trabalho principal. O Weaver ainda não confirmou que todos os recursos continuam sendo reconstruídos lá.",
   "1646208e61508e73": "Após a mesclagem, não há novos erros neste Part Studio. As outras abas não foram verificadas.",
@@ -7970,6 +7989,7 @@
     ]
   ],
   "ae4a9586180359aa": ["Isto também altera ", ["names"], " no robô."],
+  "f674bcf8e34271a0": ["Isto também move ", ["names"], "."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " pode ficar diferente no Onshape do que aqui no robô. Veja a peça reconstruída antes de mesclar."
@@ -7978,6 +7998,12 @@
   "5cad7bc9fe3687c8": "O que mudou está em laranja agora.",
   "19cf59c3245af06f": ["Alguém tirou ", ["names"], " do robô desde a sua última sincronização."],
   "bdba148286ea9941": "Veja se as suas ainda encaixam.",
+  "de922374de5791a5": [
+    ["held"],
+    " das ",
+    ["count"],
+    " peças novas estão unidas à peça escolhida para elas, como grupo. As outras estão soltas."
+  ],
   "ac8a79370e791a81": "A peça nova está solta. Prenda-a com posicionamentos (mates) no Onshape.",
   "123d6c75ae9be0f1": "As peças novas estão soltas. Prenda-as com posicionamentos (mates) no Onshape.",
   "54f6907a4f79403e": [

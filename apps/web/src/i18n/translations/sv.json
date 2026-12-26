@@ -2431,6 +2431,7 @@
   "da36ce2d114e6e91": "Onshape avvisade ett nytt värde",
   "c7d49a59ffcb6d97": "Onshape avvisade en ändring",
   "15eddf3aa254349a": "Onshape satte inte de nya delarna på roboten",
+  "648fb6e672ec5699": "Onshape fäste inte en ny del",
   "f6bca566ecc52fb5": "Onshape avvisade en dels namn eller färg",
   "c03f53e1fd69f1af": "Onshape kunde inte kontrollera ändringarna",
   "e7f3379a0027ad26": "Onshape avvisade sammanslagningen",
@@ -2449,6 +2450,7 @@
   "38cd7ee87baf54ca": "En ny del finns redan på roboten",
   "c6ce41211c74dafa": "En ny del kan redan finnas på roboten",
   "c2a1166831515867": "Två nya delar är på samma plats",
+  "05a1eb45e4f5387b": "Delen som en ny del är fäst vid är borta",
   "7683681c6a90a6d1": "Ändringarna fungerar inte i Onshape",
   "1ff880aa9a0aabc3": [["name"], " fungerar inte i Onshape"],
   "5140c4d22efd080d": [["count"], " funktioner fungerar inte i Onshape"],
@@ -2467,6 +2469,8 @@
   "f61eb3c3e9e442a9": "Part Studion är inte längre tom",
   "e94e9d42c51707e0": ["Weaver kunde inte kontrollera ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " skulle sluta fungera i Onshape"],
+  "06ee8390a8b31596": "Weaver kunde inte kontrollera vad som håller de nya delarna",
+  "ee5dec1ed819ad87": "Att fästa de nya delarna skulle ändra mer på roboten",
   "b73c9de89e94e4b6": "Det gick inte att skicka alla ändringar",
   "e611e51dc36f7a0d": "Ändringarna kunde inte kontrolleras",
   "e02a11db9a4f23d0": "Den här sammanslagningen gick inte igenom",
@@ -4144,6 +4148,11 @@
     },
     " finns två gånger på samma ställe. Gå tillbaka till ditt utkast och ta tillbaka en."
   ],
+  "6a3b72a104fb5c1c": [
+    "Delen som ",
+    { "i": 1, "v": "v" },
+    " är fäst vid har ersatts eller tagits bort i Onshape. Gå tillbaka till ditt utkast, synkronisera roboten och fäst den vid en annan del eller lämna den lös."
+  ],
   "48690f9a3cc87e66": "Åtgärda de här först. Det som gick sönder på grund av dem kan då fungera igen.",
   "d31e8bf6d3330003": [
     "Onshape angav ingen orsak (kod ",
@@ -4152,6 +4161,13 @@
       "v": "v"
     },
     ")."
+  ],
+  "5b4514c0ad12c9e2": ["De här skulle flytta sig: ", { "i": 1, "v": "v" }, "."],
+  "855b69fa8a14b9a5": ["De här skulle inte förbli som de är: ", { "i": 1, "v": "v" }, "."],
+  "a7e300aa4f9b6368": [
+    "Gå tillbaka till ditt utkast, lämna ",
+    { "i": 1, "v": "v" },
+    " lös och skicka igen."
   ],
   "69bbb907a93784ab": "Den kan använda värdena du ändrade, och Onshape visade den inte för Weaver.",
   "165dab9b44491be9": "Den använder värdena du ändrade.",
@@ -4169,10 +4185,13 @@
   "caf354f2d053593b": "Kopior av den här delen finns på en robot i ett annat dokument. En sammanslagning här skulle lämna dem kvar.",
   "c6dfec830a803fac": "Du kan slå samman när den ombyggda modellen har lästs in och kontrollerats.",
   "11262850675e420b": "De nya delarna ändrades efter den här kontrollen. Sammanslagningen skickar dem som de var, och bara så länge de är kvar på sina platser. För att skicka dem som de är nu, kasta och skicka igen.",
+  "f369f9f779c689d4": "Den nya delen hålls ihop med den del som valts för den, som en grupp.",
+  "90db09d53b7a5bda": "Varje ny del hålls ihop med den del som valts för den, som en grupp.",
   "2926ff17aaf8f56a": "Det gav inga nya fel där, men Weaver visar det inte.",
   "83ceb96c5f367aa8": "Weaver kunde inte kontrollera om alla sammanställningar har kvar sina delar.",
   "b7a81eacea8e3cb7": "De får formen som Onshape byggde, och den skiljer sig från din förhandsvisning.",
   "db2491c45e7d72ff": "Det här går inte att avbryta.",
+  "6e8bf345b7d5fe69": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte bekräftat att roboten där är den som kontrollerades. Om det förblir så, se efter i Onshape att varje ny del är fäst och att inget annat har flyttat sig.",
   "baa0adac5266265a": "Sammanslagningen nådde din huvudarbetsyta, men Weaver har ännu inte sett alla namn och färger på dina delar där. Ditt utkast har dem kvar, och en synkning tar bort dem.",
   "a9a190b01e92c420": "Sammanslagningen nådde din huvudarbetsyta. Weaver har ännu inte bekräftat att alla funktioner fortfarande går att bygga om där.",
   "1646208e61508e73": "Efter sammanslagningen finns inga nya fel i den här Part Studion. Andra flikar kontrollerades inte.",
@@ -7915,6 +7934,7 @@
     ]
   ],
   "ae4a9586180359aa": ["Det här ändrar också ", ["names"], " på roboten."],
+  "f674bcf8e34271a0": ["Detta flyttar också ", ["names"], "."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " kan se annorlunda ut i Onshape än här på roboten. Titta på den ombyggda delen innan du slår samman."
@@ -7931,6 +7951,12 @@
     " från roboten sedan din senaste synkronisering."
   ],
   "bdba148286ea9941": "Titta om dina fortfarande passar.",
+  "de922374de5791a5": [
+    ["held"],
+    " av de ",
+    ["count"],
+    " nya delarna hålls ihop med den del som valts för dem, som en grupp. De andra är lösa."
+  ],
   "ac8a79370e791a81": "Den nya delen sitter löst. Fäst den med mates i Onshape.",
   "123d6c75ae9be0f1": "De nya delarna sitter löst. Fäst dem med mates i Onshape.",
   "54f6907a4f79403e": [

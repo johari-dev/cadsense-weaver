@@ -2438,6 +2438,7 @@
   "da36ce2d114e6e91": "Onshape a refusé une nouvelle valeur",
   "c7d49a59ffcb6d97": "Onshape a refusé une modification",
   "15eddf3aa254349a": "Onshape n'a pas mis les nouvelles pièces sur le robot",
+  "648fb6e672ec5699": "Onshape n'a pas fixé une nouvelle pièce",
   "f6bca566ecc52fb5": "Onshape a refusé le nom ou la couleur d'une pièce",
   "c03f53e1fd69f1af": "Onshape n'a pas pu vérifier les modifications",
   "e7f3379a0027ad26": "Onshape a refusé la fusion",
@@ -2456,6 +2457,7 @@
   "38cd7ee87baf54ca": "Une nouvelle pièce est déjà sur le robot",
   "c6ce41211c74dafa": "Une nouvelle pièce est peut-être déjà sur le robot",
   "c2a1166831515867": "Deux nouvelles pièces sont au même endroit",
+  "05a1eb45e4f5387b": "La pièce à laquelle une nouvelle pièce est fixée a disparu",
   "7683681c6a90a6d1": "Les modifications ne fonctionnent pas dans Onshape",
   "1ff880aa9a0aabc3": [["name"], " ne fonctionne pas dans Onshape"],
   "5140c4d22efd080d": [["count"], " fonctions ne fonctionnent pas dans Onshape"],
@@ -2474,6 +2476,8 @@
   "f61eb3c3e9e442a9": "Le Part Studio n'est plus vide",
   "e94e9d42c51707e0": ["Weaver n'a pas pu vérifier ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " ne fonctionnerait plus dans Onshape"],
+  "06ee8390a8b31596": "Weaver n'a pas pu vérifier ce qui tient les nouvelles pièces",
+  "ee5dec1ed819ad87": "Fixer les nouvelles pièces changerait autre chose sur le robot",
   "b73c9de89e94e4b6": "Impossible d’envoyer toutes les modifications",
   "e611e51dc36f7a0d": "Les modifications n'ont pas pu être vérifiées",
   "e02a11db9a4f23d0": "Cette fusion n'a pas abouti",
@@ -4172,6 +4176,11 @@
     },
     " est deux fois au même endroit. Revenez à votre brouillon et retirez-en une."
   ],
+  "6a3b72a104fb5c1c": [
+    "La pièce à laquelle ",
+    { "i": 1, "v": "v" },
+    " est fixée a été remplacée ou retirée dans Onshape. Revenez à votre brouillon, synchronisez le robot, puis fixez-la à une autre pièce ou laissez-la libre."
+  ],
   "48690f9a3cc87e66": "Corrigez d'abord ceux-ci. Ce qui est en erreur à cause d'eux refonctionnera peut-être ensuite.",
   "d31e8bf6d3330003": [
     "Onshape n'a pas donné de raison (code ",
@@ -4180,6 +4189,13 @@
       "v": "v"
     },
     ")."
+  ],
+  "5b4514c0ad12c9e2": ["Ces pièces bougeraient : ", { "i": 1, "v": "v" }, "."],
+  "855b69fa8a14b9a5": ["Ces éléments ne resteraient pas tels quels : ", { "i": 1, "v": "v" }, "."],
+  "a7e300aa4f9b6368": [
+    "Revenez à votre brouillon, laissez ",
+    { "i": 1, "v": "v" },
+    " libre, puis envoyez à nouveau."
   ],
   "69bbb907a93784ab": "Il utilise peut-être les valeurs que vous avez modifiées, et Onshape ne l'a pas montré à Weaver.",
   "165dab9b44491be9": "Il utilise les valeurs que vous avez modifiées.",
@@ -4197,10 +4213,13 @@
   "caf354f2d053593b": "Des copies de cette pièce sont sur un robot d'un autre document. Une fusion ici les laisserait de côté.",
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "11262850675e420b": "Les nouvelles pièces ont changé après cette vérification. La fusion les envoie telles qu'elles étaient, et seulement tant qu'elles sont encore à leur place. Pour les envoyer telles qu'elles sont maintenant, abandonnez et envoyez à nouveau.",
+  "f369f9f779c689d4": "La nouvelle pièce est liée à la pièce choisie pour elle, sous forme de groupe.",
+  "90db09d53b7a5bda": "Chaque nouvelle pièce est liée à la pièce choisie pour elle, sous forme de groupe.",
   "2926ff17aaf8f56a": "Cela n'y a causé aucune nouvelle erreur, mais Weaver ne l'affiche pas.",
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
   "b7a81eacea8e3cb7": "Ils obtiendront la forme construite par Onshape, qui diffère de votre aperçu.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
+  "6e8bf345b7d5fe69": "La fusion a atteint votre espace de travail principal, mais Weaver n'a pas encore confirmé que le robot y est celui qui a été vérifié. Si cela reste ainsi, regardez dans Onshape si chaque nouvelle pièce est fixée et si rien d'autre n'a bougé.",
   "baa0adac5266265a": "La fusion a atteint votre espace de travail principal, mais Weaver n'y a pas encore vu tous les noms et couleurs de vos pièces. Votre brouillon les a encore, et la synchronisation les supprime.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
   "1646208e61508e73": "Après la fusion, il n'y a aucune nouvelle erreur dans ce Part Studio. Les autres onglets n'ont pas été vérifiés.",
@@ -7993,6 +8012,7 @@
     ]
   ],
   "ae4a9586180359aa": ["Cela modifie aussi ", ["names"], " sur le robot."],
+  "f674bcf8e34271a0": ["Cela déplace aussi ", ["names"], "."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " peut avoir un autre aspect dans Onshape qu'ici sur le robot. Regardez la pièce reconstruite avant de fusionner."
@@ -8009,6 +8029,12 @@
     " du robot depuis votre dernière synchronisation."
   ],
   "bdba148286ea9941": "Vérifiez si les vôtres vont encore.",
+  "de922374de5791a5": [
+    ["held"],
+    " des ",
+    ["count"],
+    " nouvelles pièces sont liées à la pièce choisie pour elles, sous forme de groupe. Les autres sont libres."
+  ],
   "ac8a79370e791a81": "La nouvelle pièce est libre. Fixez-la avec des contraintes (mates) dans Onshape.",
   "123d6c75ae9be0f1": "Les nouvelles pièces sont libres. Fixez-les avec des contraintes (mates) dans Onshape.",
   "54f6907a4f79403e": [

@@ -42,6 +42,8 @@ const ALLOWED: ReadonlyArray<readonly [method: ApplyCall["method"], template: st
   ["POST", TABLE_WRITE],
   // Puts copies of parts on an assembly.
   ["POST", "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances"],
+  // Holds two parts of an assembly together.
+  ["POST", "/assemblies/d/{did}/{wvm}/{wvmid}/e/{eid}/features"],
   // Names and colors a part.
   ["POST", "/metadata/d/{did}/{wvm}/{wvmid}/e/{eid}/{iden}/{pid}"],
   // Computes without changing the document.

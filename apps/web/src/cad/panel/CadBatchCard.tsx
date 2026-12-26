@@ -5,6 +5,7 @@ import type {
   CadConflict,
   CadOtherTabs,
   CadLooksCheck,
+  CadPieceMove,
   CadPlacedCheck,
   CadPlacing,
   CadDraft,
@@ -83,6 +84,8 @@ function useFailureTitle() {
         return gt`Onshape refused a change`;
       case "place":
         return gt`Onshape did not put the new parts on the robot`;
+      case "hold":
+        return gt`Onshape did not hold a new part`;
       case "look":
         return gt`Onshape refused a part's name or color`;
       case "check":
@@ -123,6 +126,8 @@ function useFailureTitle() {
         return gt`A new part may be on the robot already`;
       case "placed-twice":
         return gt`Two new parts are in the same place`;
+      case "hold-target-gone":
+        return gt`What a new part is held to is gone`;
     }
   };
   return (failure: CadBatchFailure): string => {
@@ -155,6 +160,10 @@ function useFailureTitle() {
         return failure.problems.length === 0
           ? gt`Weaver could not check ${{ name: failure.name }}`
           : gt`${{ name: failure.name }} would break in Onshape`;
+      case "holds-change-others":
+        return failure.isUnreadable
+          ? gt`Weaver could not check what holds the new parts`
+          : gt`Holding the new parts would change more of the robot`;
       case "rejected":
         return rejectedTitle(failure.step);
       case "onshape":
@@ -793,11 +802,13 @@ function PlacedCheck({
   changedSinceSync,
   alsoChanged,
   maybeDifferent,
+  held,
   showsChanges,
 }: CadPlacedCheck & { readonly showsChanges: boolean }) {
   const gt = useGT();
   const listed = useListed();
   const namesOf = (changes: typeof alsoChanged) => listed(changes.map(({ name }) => name));
+  const moved = held?.moved ?? [];
   const gone = changedSinceSync.filter(({ change }) => change === "gone");
   const changed = changedSinceSync.filter(({ change }) => change !== "gone");
   return (
@@ -812,16 +823,23 @@ function PlacedCheck({
             },
           )}`}
         </span>{" "}
-        {alsoChanged.length === 0
-          ? gt`${plural(
-              { count: others },
-              {
-                one: part`The other part is as in main.`,
-                other: part`The other ${{ count: others }} parts are as in main.`,
-              },
-            )}`
-          : gt`This also changes ${{ names: namesOf(alsoChanged) }} on the robot.`}
+        {alsoChanged.length === 0 && moved.length > 0
+          ? null
+          : alsoChanged.length === 0
+            ? gt`${plural(
+                { count: others },
+                {
+                  one: part`The other part is as in main.`,
+                  other: part`The other ${{ count: others }} parts are as in main.`,
+                },
+              )}`
+            : gt`This also changes ${{ names: namesOf(alsoChanged) }} on the robot.`}
       </p>
+      {moved.length === 0 ? null : (
+        <p className="text-warning-foreground">
+          {gt`This also moves ${{ names: moved.map((one) => `${one.name} (${wordsOfMove(one)})`).join(", ") }}.`}
+        </p>
+      )}
       {maybeDifferent.length === 0 ? null : (
         <p className="text-warning-foreground">
           {gt`${{ names: listed(maybeDifferent) }} may look different in Onshape than on the robot here. Look at the rebuilt part before you merge.`}
@@ -844,9 +862,40 @@ function PlacedCheck({
         </p>
       )}
       <p>
-        <LooseParts count={count} />
+        <HowHeld count={count} held={held?.count} />
       </p>
     </>
+  );
+}
+
+/** The smallest that is written out. Less than that is still said to have moved, and far less is rounding. */
+const LEAST = 0.001;
+const ROUNDING = 0.0001;
+const wordsOfMove = ({ millimeters, degrees }: CadPieceMove) => {
+  const inWords = (value: number, unit: string) =>
+    value <= ROUNDING
+      ? []
+      : value < LEAST
+        ? `< ${LEAST}${unit}`
+        : `${Number(value.toFixed(3))}${unit}`;
+  return [inWords(millimeters, " mm"), inWords(degrees, "°")].flat().join(", ");
+};
+
+function HowHeld({
+  count,
+  held = 0,
+}: {
+  readonly count: number;
+  readonly held?: number | undefined;
+}) {
+  const gt = useGT();
+  if (held === 0) return <LooseParts count={count} />;
+  if (held < count)
+    return gt`${{ held }} of the ${{ count }} new parts are held together with the part chosen for them, as a group. The others are loose.`;
+  return count === 1 ? (
+    <T>The new part is held together with the part chosen for it, as a group.</T>
+  ) : (
+    <T>Each new part is held together with the part chosen for it, as a group.</T>
   );
 }
 
@@ -1185,6 +1234,13 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
           one back.
         </T>
       );
+    case "hold-target-gone":
+      return (
+        <T>
+          The part that <Var>{failure.part}</Var> is held to was replaced or removed in Onshape. Go
+          back to your draft, sync the robot, and hold it to another part or leave it loose.
+        </T>
+      );
   }
 }
 
@@ -1277,6 +1333,33 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
               looks={undefined}
             />
           )}
+          {props.notices}
+        </Card>
+      );
+    case "holds-change-others":
+      return (
+        <Card tone="error" batch={batch} buttons={back}>
+          {failure.moved.length === 0 ? null : (
+            <p>
+              <T>
+                These would move: <Var>{failure.moved.map(({ name }) => name).join(", ")}</Var>.
+              </T>
+            </p>
+          )}
+          {failure.changed.length === 0 ? null : (
+            <p>
+              <T>
+                These would not stay as they are: <Var>{failure.changed.join(", ")}</Var>.
+              </T>
+            </p>
+          )}
+          <p>
+            <T>
+              Go back to your draft and leave <Var>{failure.parts.join(", ")}</Var> loose, then send
+              again.
+            </T>{" "}
+            <MainUntouched />
+          </p>
           {props.notices}
         </Card>
       );
@@ -1540,12 +1623,19 @@ export function CadBatchCard(props: BatchCardProps) {
           }
         >
           <p>
+            {state.lacksHolds ? (
+              <T>
+                The merge reached your main workspace, but Weaver has not confirmed yet that the
+                robot there is the one that was checked. If it stays so, look in Onshape whether
+                each new part is held, and nothing else moved.
+              </T>
+            ) : null}{" "}
             {state.lacksLooks ? (
               <T>
                 The merge reached your main workspace, but Weaver has not seen every name and color
                 of your parts there yet. Your draft still has them, and syncing drops them.
               </T>
-            ) : (
+            ) : state.lacksHolds ? null : (
               <T>
                 The merge reached your main workspace. Weaver has not confirmed yet that every
                 feature still rebuilds there.
@@ -1579,7 +1669,7 @@ export function CadBatchCard(props: BatchCardProps) {
           </p>
           {batch.plan.placed === undefined ? null : (
             <p>
-              <LooseParts count={batch.plan.placed.count} />
+              <HowHeld {...batch.plan.placed} />
             </p>
           )}
           <MixedMerge batch={batch} />

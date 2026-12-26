@@ -69,6 +69,9 @@ const standInSpec = {
     "/assemblies/d/{did}/w/{wid}/e/{eid}/transformedinstances": {
       post: operation("insertTransformedInstances", true),
     },
+    "/assemblies/d/{did}/{wvm}/{wvmid}/e/{eid}/features": {
+      post: operation("addFeature", true),
+    },
     "/metadata/d/{did}/{wvm}/{wvmid}/e/{eid}/{iden}/{pid}": {
       post: operation("updateWVEPMetadata", true),
     },
@@ -340,6 +343,7 @@ const scenarios = {
       apply("POST", `/assemblies/d/${DID}/w/${WID}/e/${EID}/transformedinstances`, {
         transformGroups: [],
       }),
+      apply("POST", `/assemblies/d/${DID}/w/${WID}/e/${EID}/features`, { feature: {} }),
       apply("POST", `/metadata/d/${DID}/w/${WID}/e/${EID}/p/${encodeURIComponent("J/H+D")}`, {
         properties: [],
       }),
