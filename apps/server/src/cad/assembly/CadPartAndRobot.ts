@@ -296,18 +296,6 @@ const make = Effect.gen(function* () {
           )
         : open(input);
 
-  const importPart = (input: CadImportInput): Effect.Effect<void, CadError> =>
-    input.onlyIfEmpty === true
-      ? // Looks once more when it is saved, because a new part can be started while it is read.
-        mirror.importPartStudio(input, { revision: null, during: (replace) => replace }).pipe(
-          Effect.asVoid,
-          Effect.catchIf(
-            (error) => error._tag === "CadRequestError" && error.reason === "draft-changed",
-            () => Effect.fail(taken),
-          ),
-        )
-      : Effect.asVoid(mirror.importPartStudio(input));
-
   /** Until this very assembly has something to show. Fails when it will not. */
   const shown = (threadId: ThreadId, revision: number) =>
     assemblies.status({ threadId }).pipe(
@@ -427,7 +415,7 @@ const make = Effect.gen(function* () {
     settled,
     openRobot,
     syncRobot,
-    openPart: unlessTaken(andThenRefresh(importPart)),
+    openPart: unlessTaken(andThenRefresh((input) => Effect.asVoid(mirror.importPartStudio(input)))),
     syncPart: andThenRefresh(mirror.sync),
     followMerge,
     partLag,
