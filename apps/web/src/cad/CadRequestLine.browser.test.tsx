@@ -61,7 +61,7 @@ const selection = {
   features: [],
   leftOut: 2,
 } satisfies CadContextRecord;
-const thread = {
+const thread: typeof history = {
   ...history,
   items: history.items.map((item) =>
     item.type === "user_message" && item.ordinal === 2

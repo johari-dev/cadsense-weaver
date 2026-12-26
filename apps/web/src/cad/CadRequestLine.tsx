@@ -113,9 +113,9 @@ function RequestLine(props: {
         label={show}
         render={
           <Button
-            size="icon-xs"
-            variant={isShown ? "ghost" : "ghost-muted"}
-            className="aria-pressed:bg-accent pointer-coarse:h-11 pointer-coarse:w-auto pointer-coarse:px-2"
+            size="xs-multiline"
+            variant={isShown ? "secondary" : "ghost-muted"}
+            className="pointer-coarse:min-h-11"
             aria-label={show}
             aria-pressed={isShown}
             onClick={() => lookBack(threadRef, before.milestoneId, text)}
