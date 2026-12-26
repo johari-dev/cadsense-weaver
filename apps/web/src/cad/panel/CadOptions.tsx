@@ -76,9 +76,8 @@ export function CadOptions(props: {
                   type="button"
                   key={milestoneId}
                   aria-pressed={active?.milestoneId === milestoneId}
-                  title={name ?? undefined}
                   aria-label={gt`Preview ${{ letter: option.letter }} · ${{ name: name ?? "" }}`}
-                  className="flex min-w-0 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground"
+                  className="flex min-w-0 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground"
                   disabled={busy}
                   onClick={() => {
                     setError(null);
