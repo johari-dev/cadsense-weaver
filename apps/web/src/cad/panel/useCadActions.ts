@@ -9,6 +9,7 @@ import {
   type CadBatch,
   type CadBatchId,
   type CadPlacing,
+  type CadSyncInput,
   CadRequestError,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -46,6 +47,12 @@ const isRefusedFor = (
 /** The server refused, because this would drop changes, or versions that undo or redo leads to. */
 export const wouldDropWork = (result: AtomCommandResult<unknown, unknown>) =>
   isRefusedFor(result, "draft-has-edits");
+
+export const syncConflictOf = (result: AtomCommandResult<unknown, unknown>) => {
+  if (result._tag !== "Failure") return undefined;
+  const error = squashAtomCommandFailure(result);
+  return isRequestError(error) ? error.syncConflict : undefined;
+};
 
 type SeenPlacing = Pick<CadPlacing, "on" | "revision">;
 
@@ -197,14 +204,15 @@ export function useCadActions(
      * `discardRevision` is the draft whose changes the user agreed to lose. Without it, the answer can be
      * `wouldDropWork`, and the caller must ask.
      */
-    sync: (discardRevision?: number) =>
+    sync: (input: Omit<CadSyncInput, "threadId"> = {}) =>
       run(
         "sync",
         sync({
           environmentId,
-          input: { threadId, ...(discardRevision === undefined ? {} : { discardRevision }) },
+          input: { threadId, ...input },
         }),
-        (result) => discardRevision === undefined && wouldDropWork(result),
+        (result) =>
+          input.discardRevision === undefined && !input.keep?.resolution && wouldDropWork(result),
       ),
     /** With the new parts on the robot as they were on screen, if any. */
     apply: (way: SendWay, revision: number, placing?: SeenPlacing) =>

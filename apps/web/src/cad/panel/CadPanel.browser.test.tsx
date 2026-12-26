@@ -1595,19 +1595,54 @@ it("keeps the branch's shape after the merge until main's is here", async () => 
   }
 });
 
-it("asks before a sync drops changes, and names the draft it asked about", async () => {
+// A click with edits must not discard them or ask in advance. A conflict must show both
+// answers, leave Cancel safe, and never apply the choice to a later draft or main.
+it("syncs with edits in one click and asks only about conflicting values", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: draftOf(CHANGES.slice(0, 1), 2) });
   await using _app = await openPanel(WIDE);
   await button("1 change").click();
   await button(/Sync$/).click();
-  await expect.element(page.getByRole("alertdialog")).toMatchTextContent(/Drop 1 change and sync/);
-  // The agent edits the draft while the question is open.
+  const request = { threadId: thread.id, keep: { revision: 2 } };
+  await vi.waitFor(() => expect(cad.calls[0]?.input).toEqual(request));
+  const dialog = page.getByRole("alertdialog");
+  await expect.element(dialog).not.toBeInTheDocument();
+  cad.refuse(
+    new CadRequestError({
+      reason: "draft-has-edits",
+      syncConflict: {
+        microversionId: MOVED,
+        conflicts: [
+          {
+            _tag: "same-field",
+            featureId: OnshapeFeatureId.make("bore"),
+            name: "Bore",
+            field: "depth",
+            local: { expression: "#width / 2" },
+            main: { expression: "10 mm" },
+          },
+          { _tag: "variable-value", table: "Sizes", name: "width", local: "12 mm", main: "14 mm" },
+        ],
+      },
+    }),
+  );
+  await button(/Sync$/).click();
+  await expect
+    .element(dialog)
+    .toMatchTextContent(/Bore.*depth.*#width \/ 2.*10 mm.*#width.*12 mm.*14 mm/);
+  await cancelWithEnter();
+  expect(cad.calls).toHaveLength(2);
+  await button(/Sync$/).click();
+  await expect.element(dialog).toBeVisible();
   await act(() => cad.set({ draft }));
-  await button("Drop changes and sync").click();
+  cad.refuse(null);
+  await button("Keep mine").click();
   await vi.waitFor(() =>
-    expect(cad.calls).toMatchObject([{ method: "sync", input: { discardRevision: 2 } }]),
+    expect(cad.calls.at(-1)?.input).toEqual({
+      threadId: thread.id,
+      keep: { revision: 2, resolution: { microversionId: MOVED, use: "local" } },
+    }),
   );
 });
 
@@ -1657,8 +1692,8 @@ it("asks before a sync drops what was undone, once the server says that it would
   await button("Start over and sync").click();
   await vi.waitFor(() =>
     expect(cad.calls.map(({ input }) => input)).toEqual([
-      { threadId: thread.id },
-      { threadId: thread.id },
+      { threadId: thread.id, keep: { revision: 123 } },
+      { threadId: thread.id, keep: { revision: 123 } },
       { threadId: thread.id, discardRevision: 123 },
     ]),
   );

@@ -32,6 +32,7 @@ import { type ParseError, parse as parseJsonWithErrors } from "jsonc-parser";
 
 import * as ServerConfig from "../../config.ts";
 import { contentIdOf, regainIds, sameJson, workingListProblem } from "./featureList.ts";
+import type { Edits } from "./rebaseExternal.ts";
 
 const noneYet = Effect.succeed([]);
 
@@ -662,14 +663,17 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       author,
       history,
       ...about
-    }: About & { author: CadDraftAuthor; history: "continue" | "start over" },
+    }: About & {
+      author: CadDraftAuthor;
+      history: "continue" | "start over" | StoredCopy["history"];
+    },
   ) {
     const paths = pathsOf(threadId);
     const replacing =
       previous !== null || (yield* fs.exists(paths.stored).pipe(Effect.catch(storageFailed)));
     const revision =
       previous !== null
-        ? previous.revision + 1
+        ? previous.revision + 1 + (typeof history === "string" ? 0 : history.length)
         : replacing
           ? // Unreadable, so its revision is unknown. Seconds since 1970 are past any count of edits.
             Math.floor((yield* Clock.currentTimeMillis) / 1000)
@@ -680,7 +684,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     const known =
       previous === null
         ? []
-        : place !== null && history === "start over" && sameJson(place, placeOf(previous.manifest))
+        : place !== null && history !== "continue" && sameJson(place, placeOf(previous.manifest))
           ? landedAt(previous, place)
           : previous.requests;
     const copy: StoredCopy = {
@@ -693,7 +697,12 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       ...(next.partLooks && next.partLooks.length > 0 && { partLooks: next.partLooks }),
       tablesRead: next.tablesRead,
       faceMakersKnown: next.faceMakersKnown,
-      history: history === "continue" ? (previous?.history ?? []) : [],
+      history:
+        history === "continue"
+          ? (previous?.history ?? [])
+          : history === "start over"
+            ? []
+            : history,
       // Work that was in the draft when it started over was not taken out by going back, but merged or
       // dropped, also if it had been taken out and brought back before.
       requests: known.map(({ keptIn, ...one }) =>
@@ -765,6 +774,51 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       : { features: version.success, variableChanges: [] };
   });
 
+  /**
+   * Stage versions on the new base before saving the copy. Fresh revision numbers keep cached
+   * versions of the old base out of undo. Only save publishes the new history, in one step.
+   */
+  const rebaseHistory = Effect.fn("LocalCopies.rebaseHistory")(function* (
+    threadId: ThreadId,
+    previous: OpenCopy,
+    next: Edits & Pick<NextCopy, "baseFeatures">,
+    move: (edits: Edits) => Effect.Effect<Edits, CadRequestError>,
+  ) {
+    const history: Array<typeof StoredVersion.Type> = [];
+    const known = new Map<string, { contentId: string; changesVariables: boolean }>();
+    for (const version of previous.history.toReversed()) {
+      const { changesVariables: _before, ...summary } = version;
+      let moved = known.get(version.contentId);
+      if (!moved) {
+        const old = yield* readVersion(threadId, version.contentId);
+        const edits =
+          version.contentId === previous.history[0]?.contentId
+            ? next
+            : yield* move({
+                ...old,
+                workingFeatures: regainIds(previous.baseFeatures, old.features),
+              });
+        const { variableChanges, partLooks = [] } = edits;
+        const features = regainIds(next.baseFeatures, edits.workingFeatures);
+        const contentId = contentIdOf(next.baseFeatures, features, variableChanges, partLooks);
+        const file = path.join(pathsOf(threadId).versions, `${contentId}.json`);
+        yield* writeAtomically(file, versionText(features, variableChanges, partLooks)).pipe(
+          Effect.catch(storageFailed),
+        );
+        moved = { contentId, changesVariables: variableChanges.length > 0 };
+        known.set(version.contentId, moved);
+      }
+      history.unshift({
+        ...summary,
+        revision: previous.revision + history.length + 1,
+        contentId: moved.contentId,
+        ...(moved.changesVariables && { changesVariables: true as const }),
+        ...stepsFrom(history[0], moved.contentId, history),
+      });
+    }
+    return history;
+  });
+
   /** Named by all that decides what is in it: a microversion is of the document, with every tab. */
   const sketchTextFile = (threadId: ThreadId, { elementId, microversionId }: SketchTextOf) =>
     path.join(
@@ -805,6 +859,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       ),
     open,
     readVersion,
+    rebaseHistory,
     saveSketchText,
     sketchTextPath,
     save,

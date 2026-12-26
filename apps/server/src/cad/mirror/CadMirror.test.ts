@@ -1598,6 +1598,139 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     );
   });
 
+  // Sync can overwrite a different field on the same feature, ask about identical edits, lose
+  // adds/deletes or a table change, replay a stale answer, or let undo put the old main back.
+  describe("sync keeping unsent work", () => {
+    it.effect("fits draft operations on the new features, including after restart and undo", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const first = yield* world.update(1, update(renamed(extrude, "ours")));
+        const { revision } = yield* world.update(
+          first.revision,
+          { _tag: "add-feature", feature: added("extra"), afterFeatureId: extrude.featureId },
+          { _tag: "delete-feature", featureId: fillet.featureId },
+        );
+        const changed = { ...extrude, suppressed: true, futureField: { unknown: true } };
+        const main = [variable, sketch, changed, fillet, added("theirs")];
+        world.onshape.edit(main);
+        yield* world.mirror.sync({ threadId, keep: { revision } });
+        const draft = yield* (yield* world.restart).readDraft({ threadId });
+        expect(draft.baseFeatures).toEqual(main);
+        expect(draft.workingFeatures).toEqual([
+          variable,
+          sketch,
+          renamed(changed, "ours"),
+          added("theirs"),
+          added("extra"),
+        ]);
+        const history = yield* world.history;
+        const before = history.find((one) => one.revision === history[0]?.undoTo);
+        const start = history.at(-1);
+        expect(before?.undoTo).toBe(start?.revision);
+        expect(start!.revision).toBeGreaterThan(revision);
+        expect((yield* world.version(before!.revision)).workingFeatures).toEqual(
+          main.with(2, renamed(changed, "ours")),
+        );
+        expect((yield* world.version(start!.revision)).workingFeatures).toEqual(main);
+      }),
+    );
+
+    it.effect.each(["local", "main"] as const)(
+      "asks once, then takes only conflicting fields from %s",
+      (use) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          world.onshape.table = SIZES;
+          yield* world.import();
+          const ours = { ...renamed(extrude, "ours"), suppressed: true };
+          yield* world.update(1, update(ours));
+          const { revision } = yield* world.setValues(
+            2,
+            change("width", "50 mm"),
+            change("half", "#width / 3"),
+          );
+          const before = yield* world.draft;
+          world.onshape.table = [row("width", "42 mm"), ...SIZES.slice(1)];
+          world.onshape.edit(base.with(2, renamed(extrude, "theirs")));
+          const microversionId = world.onshape.microversion;
+          const error = yield* Effect.flip(world.mirror.sync({ threadId, keep: { revision } }));
+          expect(error).toMatchObject({
+            reason: "draft-has-edits",
+            syncConflict: {
+              microversionId,
+              conflicts: [
+                { _tag: "same-field", field: "name", local: "ours", main: "theirs" },
+                { _tag: "variable-value", local: "50 mm", main: "42 mm" },
+              ],
+            },
+          });
+          expect(yield* world.draft).toEqual(before);
+          expect(world.models.saves).toHaveLength(1);
+          yield* world.mirror.sync({
+            threadId,
+            keep: { revision, resolution: { microversionId, use } },
+          });
+          const draft = yield* world.draft;
+          expect(draft.workingFeatures[2]).toEqual(use === "main" ? renamed(ours, "theirs") : ours);
+          expect(draft.variableChanges).toEqual(
+            use === "main" ? [change("half", "#width / 3")] : before.variableChanges,
+          );
+        }),
+    );
+
+    it.effect("refuses an answer for another main or an edit made during the read", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const { revision } = yield* world.update(1, update(renamed(extrude, "ours")));
+        world.onshape.edit(base.with(2, renamed(extrude, "theirs")));
+        const resolution = { microversionId: world.onshape.microversion, use: "main" } as const;
+        world.onshape.edit(base.with(2, renamed(extrude, "newer")));
+        expect(
+          yield* Effect.flip(world.mirror.sync({ threadId, keep: { revision, resolution } })),
+        ).toEqual(requestError("main-keeps-changing"));
+        world.onshape.before = (path) =>
+          path.endsWith("/gltf")
+            ? world
+                .update(revision, update(renamed(sketch, "meanwhile")))
+                .pipe(Effect.orDie, Effect.asVoid)
+            : Effect.void;
+        expect(
+          yield* Effect.flip(
+            world.mirror.sync({
+              threadId,
+              keep: {
+                revision,
+                resolution: { ...resolution, microversionId: world.onshape.microversion },
+              },
+            }),
+          ),
+        ).toEqual(requestError("draft-changed"));
+        expect(names((yield* world.draft).workingFeatures)).toContain("meanwhile");
+        expect(world.models.saves).toHaveLength(1);
+      }),
+    );
+
+    it.effect("does not ask for a change both made or turn an undone edit into a live one", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* world.import();
+        const same = renamed(extrude, "both");
+        yield* world.update(1, update(same));
+        yield* world.update(2, update(renamed(sketch, "undone")));
+        const { revision } = yield* world.update(3, update(sketch));
+        world.onshape.edit(base.with(2, same));
+        yield* world.mirror.sync({ threadId, keep: { revision } });
+        expect((yield* world.draft).operations).toEqual([]);
+        const [now] = yield* world.history;
+        expect((yield* world.version(now!.redoTo!)).workingFeatures).toEqual(
+          base.with(2, same).with(1, renamed(sketch, "undone")),
+        );
+      }),
+    );
+  });
+
   // Titles name the failures in the lane's list for V2.
   describe("values of a Variable Studio", () => {
     const withTable = Effect.gen(function* () {

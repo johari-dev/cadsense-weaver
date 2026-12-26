@@ -13,6 +13,7 @@ import {
 import {
   CadBatch,
   CadBatchId,
+  CadConflict,
   CadDraft,
   CadDraftVersion,
   CadDraftVersionSummary,
@@ -91,6 +92,13 @@ export class CadNotAvailableError extends Schema.TaggedError<CadNotAvailableErro
 
 /** The request could not be carried out for this thread. Nothing was changed. */
 export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadRequestError", {
+  /** Only a user sync can ask which of two edits to keep. Neither copy has changed yet. */
+  syncConflict: Schema.optionalKey(
+    Schema.Struct({
+      microversionId: OnshapeMicroversionId,
+      conflicts: Schema.Array(CadConflict),
+    }),
+  ),
   reason: Schema.Literals([
     "not-a-document",
     "company-address",
@@ -373,6 +381,18 @@ export const CadSetTargetInput = Schema.Struct({
 export type CadSetTargetInput = typeof CadSetTargetInput.Type;
 
 export const CadSyncInput = Schema.Struct({
+  /** Fit unsent edits on main. A choice applies only to conflicts on these two versions. */
+  keep: Schema.optionalKey(
+    Schema.Struct({
+      revision: NonNegativeInt,
+      resolution: Schema.optionalKey(
+        Schema.Struct({
+          microversionId: OnshapeMicroversionId,
+          use: Schema.Literals(["main", "local"]),
+        }),
+      ),
+    }),
+  ),
   ...CadThreadInput.fields,
   ...discardFields,
 });

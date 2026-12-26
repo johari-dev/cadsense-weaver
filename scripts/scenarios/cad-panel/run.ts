@@ -1015,13 +1015,14 @@ chapter("A conflict", async () => {
     await confirm(/Go back|Delete branch/);
     await button(/^Send to Onshape/).waitFor();
   });
-  await step("Sync asks before it drops the change", async () => {
+  await step("Sync shows both widths", async () => {
     await button(/^1 change/).click();
     await running.page.getByRole("button", { name: /Sync/ }).last().click();
-    await dialog().waitFor();
+    await dialog().getByText("110 mm", { exact: true }).waitFor();
+    await dialog().getByText("120 mm", { exact: true }).waitFor();
   });
   await step("Synced, with their size", async () => {
-    await confirm("Drop changes and sync");
+    await confirm("Use Onshape");
     await button(/^Send to Onshape/).waitFor({ state: "detached" });
     await untilDraft("width", 120);
     return ["The draft's width: 120"];
@@ -3115,7 +3116,7 @@ chapter("One click into main", async () => {
     await confirm(/Go back|Delete branch/);
     await button(/^1 change/).click();
     await running.page.getByRole("button", { name: /Sync/ }).last().click();
-    await confirm("Drop changes and sync");
+    await confirm("Use Onshape");
     await untilDraft("width", 95);
     return [
       check("Main's width", onshape.mainSize("width"), 95),
