@@ -2591,9 +2591,7 @@ it("asks before it adds a hole that this computer has not built the part for yet
   expect(JSON.stringify(server.features.slice(-2))).toContain('"deterministicIds":["JXK"]');
 
   // With only a name or a color changed, the hole still gets the name of its face.
-  const looks: Looks = [
-    { madeBy: OnshapeFeatureId.make(BASE), nth: 0, name: "Plate", color: null },
-  ];
+  const looks: Looks = [{ madeBy: OnshapeFeatureId.make(BASE), nth: 0, name: "Plate" }];
   await act(() => server.save("agent", bracket, [], looks));
   const renamed: CadLocalResult = {
     ...built,
