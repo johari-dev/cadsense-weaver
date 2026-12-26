@@ -403,21 +403,21 @@ chapter("The ordinary way", async () => {
     const size = panel().getByLabel("Bore Diameter");
     await size.fill("10 mm");
     await size.press("Enter");
-    await sees("1 change");
+    await button("1 change").getByText("1", { exact: true }).waitFor();
     return [check("Main's bore", onshape.mainSize("bore"), 8)];
   });
   await step("The agent adds a change through its tools", async () => {
     await sendMessage("Set #width to 100 mm");
-    await sees("2 changes");
+    await button("2 changes").getByText("2", { exact: true }).waitFor();
     await running.page.getByText("I set #width to 100 mm in the draft").waitFor();
   });
   await step("Undo takes back the agent's change", async () => {
     await button(/^Undo/).click();
-    await sees("1 change");
+    await button("1 change").getByText("1", { exact: true }).waitFor();
   });
   await step("Redo brings it back", async () => {
     await button(/^Redo/).click();
-    await sees("2 changes");
+    await button("2 changes").getByText("2", { exact: true }).waitFor();
   });
   const landing = Promise.withResolvers<void>();
   await step("Send works on a temporary branch", async () => {
@@ -476,6 +476,46 @@ chapter("The ordinary way", async () => {
   });
 });
 
+chapter("A part before the first message", async () => {
+  const row = () => running.page.getByTestId("sidebar-draft-row");
+  const isDraft = (page: Page) => page.evaluate(() => location.hash.startsWith("#/draft/"));
+  await step("A new chat offers CAD, and opens a part", async (page) => {
+    onshape.fake.clearInterference();
+    onshape.sitDown("ada");
+    removeBranches(onshape.fake);
+    // Something to go to and come back from.
+    await openThread("Beside the empty chat");
+    await page.evaluate(() => void (location.hash = "#/"));
+    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    await openCadPanel();
+    check("Nothing is open, so the list says nothing", await row().count(), 0);
+    await panel().getByLabel("Onshape link").fill(Onshape.PART_STUDIO_LINK);
+    await button("Open").click();
+    await button("14 features").waitFor();
+    await seesLiveModel(page);
+    await row().getByText("Bracket").first().waitFor();
+    return [check("It is no thread yet", await isDraft(page), true)];
+  });
+  await step("Another chat, and back: the part is still there", async (page) => {
+    await showThread("Beside the empty chat");
+    await panel().waitFor({ state: "detached" });
+    await row().click();
+    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    await button("14 features").waitFor();
+    await seesLiveModel(page);
+  });
+  await step("The first message goes to the agent, who has the part", async (page) => {
+    await sendMessage("Set #width to 92 mm");
+    // From then on the address names the thread, which the questions below are about.
+    await until("the thread of the message", async () => !(await isDraft(page)));
+    await untilWidth(page, 92);
+    await agentSaid(page, "I set #width to 92 mm");
+    await lineUnder(page, "Set #width to 92 mm").getByText("1 change to the model").waitFor();
+    await row().waitFor({ state: "detached" });
+    return [check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1)];
+  });
+});
+
 chapter("Two threads", async () => {
   await step("The first thread has a picked face", async (page) => {
     await openBracket("First thread");
@@ -501,28 +541,33 @@ chapter("A window of its own", async () => {
     await seesLiveModel(running.page);
   });
   /** Through the palette, because the thread's own menu is the system's and cannot be driven. */
-  const choose = async (page: Page, what: string) => {
+  const choose = async (page: Page, what: RegExp) => {
     await page.keyboard.press("ControlOrMeta+k");
-    await page.keyboard.type("pop out");
-    await page.getByRole("option", { name: what }).first().click();
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("pop out");
+    await palette.getByRole("option", { name: what }).click();
   };
   await step("Windows for threads are turned on", async (page) => {
-    await choose(page, "Thread pop-out windows");
+    await choose(page, /^Thread pop-out windows/);
     await page
       .getByRole("switch", { name: /pop-out/i })
       .first()
       .click();
     await showThread("Popped out");
-    await panel().getByText("14 features").waitFor();
+    await button("14 features").getByText("14", { exact: true }).waitFor();
   });
   let own: Page | undefined;
   await step("The thread's own window shows the live model", async (page) => {
     [own] = await Promise.all([
       page.context().waitForEvent("page", { timeout: 10_000 }),
-      choose(page, "Pop out into window"),
+      // Not "Thread: Pop Out into Window", which is the setting of its shortcut.
+      choose(page, /^Pop out into window/),
     ]);
     const inside = own.locator('section[aria-label^="CAD"]');
-    await inside.getByText("14 features").waitFor({ timeout: 10_000 });
+    await inside
+      .getByRole("button", { name: "14 features" })
+      .getByText("14", { exact: true })
+      .waitFor({ timeout: 10_000 });
     await untilShows(own, "live");
     await own.screenshot({ path: NodePath.join(report.folder, "own-window.png") });
   });
@@ -536,7 +581,7 @@ chapter("A window of its own", async () => {
     await own!.close();
     await showThread("Popped out");
     // Nothing crashed, so the panel is there without another click.
-    await panel().getByText("14 features").waitFor();
+    await button("14 features").getByText("14", { exact: true }).waitFor();
     await pickBore(page);
     await untilShows(page, "live");
   });
@@ -1074,7 +1119,7 @@ chapter("A restart during a send", async () => {
     return rememberCutOffBranch();
   });
   await step("The local copy and its model are still there", async (page) => {
-    await sees("14 features");
+    await button("14 features").getByText("14", { exact: true }).waitFor();
     await seesLiveModel(page);
     return [check("The draft's width", await draftValue(page, "width"), 85)];
   });
@@ -1320,7 +1365,7 @@ const agentSaid = (page: Page, text: string | RegExp) => page.getByText(text).fi
 /** Its shape is on screen, and the label says whose it is. */
 const seesMilestone = async (page: Page, name: string) => {
   await button(`${name}, a milestone`).and(page.locator("[aria-pressed=true]")).waitFor();
-  await panel().getByText(`${name}, on this computer`).waitFor();
+  await panel().getByText(`${name} · Local only`).waitFor();
   return widthOnScreen(page);
 };
 const withoutUnits = (feature: OnshapeFeature | undefined) =>
@@ -1544,9 +1589,9 @@ chapter("Milestones", async () => {
   await step("Holding the button, or B, shows the other one of the two", async (page) => {
     const isWide = async () => (await widthOnScreen(page)) > wide - 2;
     const wide = await widthOnScreen(page);
-    const isThen = () => sees("Before “Set #width to 80 mm”, on this computer");
+    const isThen = () => sees("Before “Set #width to 80 mm” · Local only");
     // As a whole, because the other label ends with these words.
-    const isNow = () => sees(/^On this computer/);
+    const isNow = () => sees(/^Local only/);
     await button("Hold to see now").hover();
     await page.mouse.down();
     await isNow();
@@ -1810,8 +1855,8 @@ chapter("A size that parts share", async () => {
     narrow = await widthOnScreen(page);
     await width().fill("100");
     await width().press("Enter");
-    await sees("1 change");
-    await sees("On this computer");
+    await button("1 change").getByText("1", { exact: true }).waitFor();
+    await sees("Local only");
     await until("the wider shape", async () => (await widthOnScreen(page)) > narrow + 2);
     return [
       `The bracket's width on screen is ${await widthOnScreen(page)}% of the view's height, before ${narrow}%`,
@@ -1962,7 +2007,21 @@ chapter("The whole robot", async () => {
     await row("Bracket <1>").click();
     await button("Open part").click();
     await button("14 features").waitFor();
-    await sees("2 pieces in it");
+    await panel()
+      .getByRole("img", { name: "2 pieces in it" })
+      .getByText("2", { exact: true })
+      .waitFor();
+  });
+  await step("Its sizes from a table inside another one can be read, not changed", async () => {
+    await button("14 features").click();
+    await button("Variables").click();
+    const fixed = panel().getByRole("region", { name: "Variable Studio", exact: true });
+    await fixed.getByText("#corner").waitFor();
+    await fixed.getByText("5 mm").waitFor();
+    const fields = await fixed.getByRole("textbox").count();
+    await button("Close").click();
+    await button("14 features").waitFor();
+    return [check("Fields to type in", fields, 0)];
   });
   await step(
     "Somebody changes it in Onshape, and one sync of the robot updates it too",
@@ -2083,7 +2142,7 @@ chapter("New parts on the robot", async () => {
     await button("Open part").click();
     await button("14 features").waitFor();
     await draftSize("width", "90 mm");
-    await sees(/built on this computer|On this computer/);
+    await sees(/built on this computer|Local only/);
     await button("Back to Practice robot").click();
     const before = onshape.asked();
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");

@@ -46,7 +46,7 @@ const Revision = NonNegativeInt.annotate({
 const CadReadTool = Tool.make("cad_read", {
   ...shared,
   description:
-    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. Your context can be shortened at any time, and requirements get lost. So keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before you plan or change anything.",
+    "Read this thread's draft copy of an Onshape Part Studio. Without `featureId`: its features in build order with their main sizes, variables with the Variable Studios they come from, and features that failed in Onshape at the last sync. With `featureId`: that feature's JSON and which later features use it. Page with `cursor`. For CAD-only inspections do not read or write project files. For design work, when file access is allowed, preserve requirements across context changes. Keep what the user requires of the design (directions, speeds, sizes, space to keep free) in CAD-REQUIREMENTS.md in your working folder, under this Part Studio's name and in their words. Add to it as soon as they say it, tell them it is there to correct, and read it before planning or changing the design.",
   parameters: Schema.Struct({
     featureId: Schema.optional(Schema.String),
     search: Schema.optional(

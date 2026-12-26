@@ -150,6 +150,8 @@ const makeOnshape = () => {
     reference: {} as Record<string, unknown>,
     inserted: null as ReadonlyArray<string> | null,
     nested: false,
+    /** What the part lists of it, when that is not the same rows. */
+    listed: null as ReadonlyArray<unknown> | null,
     /** The part uses another one as well, with the same rows. */
     hasSecondTable: false,
     /** More tabs after the usual ones. `uses` is the table, or the place of another one in this list. */
@@ -206,9 +208,9 @@ const makeOnshape = () => {
                   variableNames: onshape.inserted ?? [],
                   ...onshape.reference,
                 },
-                variables: onshape.table.filter(
-                  ({ name }) => onshape.inserted?.includes(name) ?? true,
-                ),
+                variables:
+                  onshape.listed ??
+                  onshape.table.filter(({ name }) => onshape.inserted?.includes(name) ?? true),
               },
             ]),
         ...(onshape.hasSecondTable
@@ -1729,6 +1731,68 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(draft.baseFeatures).toHaveLength(base.length);
         expect(draft.variableTables[0]?.variables).toEqual(SIZES);
         expect(draft.variableStudios).toEqual([]);
+      }),
+    );
+
+    /** The part's own answer, with these rows in the table it uses. */
+    const withListed = (rows: ReadonlyArray<unknown>) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = SIZES;
+        world.onshape.nested = true;
+        world.onshape.listed = rows;
+        yield* world.import();
+        return world;
+      });
+    const nestedRow = (value: unknown) => ({ ...row("width", ""), expression: null, value });
+
+    it.effect("S5 open a part whose table has another one inside, as Onshape answers it", () =>
+      Effect.gen(function* () {
+        const own = row("wall", "3 mm", "0.003 meter");
+        const world = yield* withListed([nestedRow("0.04 meter"), own]);
+        const draft = yield* world.draft;
+        expect(draft.baseFeatures).toHaveLength(base.length);
+        expect(draft.variableTables[0]?.variables).toEqual([nestedRow("0.04 meter"), own]);
+        expect(draft.variableStudios).toEqual([]);
+        // It is read again from disk, and can be edited.
+        yield* world.update(1, update(renamed(extrude, "Mine")));
+        expect((yield* world.draft).variableTables).toEqual(draft.variableTables);
+      }),
+    );
+
+    it.effect("S5 open a part whatever is odd about a row, and keep its name", () =>
+      Effect.gen(function* () {
+        const { expression: _expression, value: _value, ...bare } = row("bare", "");
+        const world = yield* withListed([
+          bare,
+          { ...nestedRow(null), type: null, description: null },
+          { ...nestedRow(5), name: "number" },
+          { ...nestedRow("1 meter"), name: null },
+          null,
+          "wall",
+        ]);
+        const { variableTables } = yield* world.draft;
+        const none = { expression: null, value: null };
+        expect(variableTables[0]?.variables).toEqual([
+          { ...bare, ...none },
+          { ...nestedRow(null), type: "UNKNOWN", description: null },
+          { ...nestedRow(null), name: "number" },
+        ]);
+      }),
+    );
+
+    it.effect.each([
+      ["no expression", null],
+      ["an empty one", " "],
+    ])("S6 leave a table as it is when a row of its own has %s", ([, expression]) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        world.onshape.table = [...SIZES, { ...row("odd", ""), expression } as Row];
+        yield* world.import();
+        const draft = yield* world.draft;
+        // A write replaces every row, so this one would be lost.
+        expect(draft.variableStudios).toEqual([]);
+        expect(draft.variableTables[0]?.variables.at(-1)?.expression).toBeNull();
       }),
     );
 
