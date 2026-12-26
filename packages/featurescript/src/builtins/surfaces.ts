@@ -1,3 +1,4 @@
+import { turnedOut } from "./edges.ts";
 import { addBodies, type Entity } from "../geometry/Model.ts";
 import {
   curveKind,

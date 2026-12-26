@@ -1,3 +1,4 @@
+import { signedVolume } from "./edges.ts";
 import type { History } from "../geometry/Model.ts";
 import { chainHistory, imagesOf } from "../geometry/Model.ts";
 import { ShapeSet, subShapes, xyz, type Oc, type Shape } from "../geometry/occt.ts";
