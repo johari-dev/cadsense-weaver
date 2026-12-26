@@ -152,6 +152,7 @@ const startWorld = Effect.fn("startWorld")(function* (
   const milestoneSaves: Array<CadMilestoneId> = [];
   let beforeSave: Effect.Effect<void> = Effect.void;
   let afterSave: Effect.Effect<void> = Effect.void;
+  let afterKept: Effect.Effect<void> = Effect.void;
   let featureStatuses: CadManifest["featureStatuses"] = {};
   const asBuiltHere = yield* makeOnshapeShape(copies.mirror);
   /** Unless told otherwise, Onshape builds each part as this computer does. The puppet has no engine. */
@@ -209,7 +210,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               if (found?.madeOf !== madeOf) return null;
               savedMilestones.set(threadId, found.shape);
               return { modelId: found.shape.modelId, result: found.result };
-            }),
+            }).pipe(Effect.tap((found) => (found === null ? Effect.void : afterKept))),
           dropLocal: (threadId, of) =>
             Effect.sync(() => {
               if (of._tag === "local") saved.delete(threadId);
@@ -318,6 +319,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** Runs after each model is stored. */
     afterSave: (effect: Effect.Effect<void>) => {
       afterSave = effect;
+    },
+    /** Runs after a kept shape was found, and before anyone is told. */
+    afterKept: (effect: Effect.Effect<void>) => {
+      afterKept = effect;
     },
     /** Runs before each model is stored. */
     beforeSave: (effect: Effect.Effect<void>) => {
@@ -1135,6 +1140,21 @@ it.live("K1 K4 a milestone's shape is built once, whichever others were looked a
   ),
 );
 
+it.live("K2 a kept shape is not said to be there when a sync drops it meanwhile", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      const milestone = yield* world.keep("Start");
+      const first = yield* world.rebuildMilestone(milestone);
+      world.afterKept(Effect.sync(world.dropMilestones));
+      assert.deepEqual(yield* world.rebuildMilestone(milestone), first);
+      // Built again, because what was found is gone by the time it would be shown.
+      assert.lengthOf(world.milestoneSaves, 2);
+      assert.isTrue(world.savedMilestones.has(mine));
+    }),
+  ),
+);
+
 it.live("K5 another worker, library or kernel is another engine", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -1142,11 +1162,11 @@ it.live("K5 another worker, library or kernel is another engine", () =>
     const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cad-engine-" });
     const dist = path.join(folder, "app", "dist");
     const library = path.join(dist, "std");
-    const kernel = path.join(folder, "node_modules", "replicad-opencascadejs");
+    const kernel = path.join(folder, "node_modules", "replicad-opencascadejs", "dist");
     yield* fs.makeDirectory(library, { recursive: true });
     yield* fs.makeDirectory(kernel, { recursive: true });
     const worker = path.join(dist, "worker.mjs");
-    const files = [worker, path.join(library, "extrude.fs"), path.join(kernel, "package.json")];
+    const files = [worker, path.join(library, "extrude.fs"), path.join(kernel, "kernel.wasm")];
     for (const file of files) yield* fs.writeFileString(file, "1");
     const name = engineIdOf({ worker, library });
     const names = [yield* name];

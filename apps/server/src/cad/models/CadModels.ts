@@ -53,6 +53,8 @@ import type { ModelDetails } from "./writeModelFile.ts";
 const SIZE_LIMIT_BYTES = 2 * 1024 ** 3;
 /** A client may still be downloading the model that a sync just replaced. */
 const UNUSED_KEEP_MS = 24 * 60 * 60_000;
+/** The same for a milestone's shape, once another one took its place. */
+const SPARE_KEEP_MS = 10 * 60_000;
 
 /** Folders of builds in progress. */
 const BUILD_PREFIX = "build-";
@@ -284,14 +286,28 @@ type ThreadModels = typeof ThreadModels.Type;
 const MAX_KEPT = 20;
 const MAX_KEPT_BYTES = 100 * 1024 ** 2;
 type Kept = NonNullable<ThreadModels["milestones"]>;
-/** The newest that fit. The last one stays however large it is, because somebody looks at it. */
-const withinLimit = (all: Kept): Kept => {
-  let bytes = 0;
-  const from = all.findLastIndex((one, at) => {
+/**
+ * The shape of a milestone that somebody looks at from now on, and the newest others that fit beside it.
+ * It stays itself however large it is. Null for one that is not to stay after the next.
+ */
+const lookedAt = (
+  { milestones = [], ...models }: ThreadModels,
+  { modelId, milestoneId }: Pick<Kept[number], "modelId" | "milestoneId">,
+  keep: Kept[number] | null,
+): ThreadModels => {
+  const others = milestones.filter((one) => one.milestoneId !== milestoneId);
+  let bytes = keep?.byteLength ?? 0;
+  let count = keep === null ? 0 : 1;
+  const from = others.findLastIndex((one) => {
     bytes += one.byteLength;
-    return at < all.length - 1 && (all.length - at > MAX_KEPT || bytes > MAX_KEPT_BYTES);
+    count += 1;
+    return count > MAX_KEPT || bytes > MAX_KEPT_BYTES;
   });
-  return all.slice(from + 1);
+  return {
+    ...models,
+    milestone: { modelId, milestoneId },
+    milestones: [...others.slice(from + 1), ...(keep === null ? [] : [keep])],
+  };
 };
 
 /** Every model the thread needs. */
@@ -309,6 +325,8 @@ const modelsOf = ({
   ...(assembly?.shapes ?? []),
   ...(pinned ?? []),
 ];
+/** All but the shapes of milestones that nobody looks at now. */
+const usedBy = (models: ThreadModels) => modelsOf({ ...models, milestones: [] });
 /** Both were compared with the synced model, and go with it. */
 const NOTHING_LOCAL = { local: null, milestone: null, milestones: [] };
 const isOfBase = ({ syncedBase }: ThreadModels, base: CadModelBase | null) =>
@@ -404,7 +422,7 @@ const make = Effect.gen(function* () {
         filePath: recordPath,
         contents: yield* encodeThreadModels(after),
       });
-      const stillUsed = new Set(modelsOf(after));
+      const stillUsed = new Set(usedBy(after));
       yield* startUnusedAge(modelsOf(before).filter((modelId) => !stillUsed.has(modelId)));
     },
     Effect.provideService(FileSystem.FileSystem, fs),
@@ -440,7 +458,7 @@ const make = Effect.gen(function* () {
     );
     const used = new Set<string>();
     /** Shapes of milestones that nobody looks at now. They can be built again, so they make room. */
-    const spare = new Set<string>();
+    const spare = new Map<string, ReadonlyArray<ThreadId>>();
     const records = (yield* fs.exists(threadsDir)) ? yield* fs.readDirectory(threadsDir) : [];
     for (const name of records) {
       if (!name.endsWith(".json")) continue;
@@ -451,8 +469,11 @@ const make = Effect.gen(function* () {
         yield* fs.remove(filePath);
         yield* startUnusedAge(modelsOf(models));
       } else {
-        for (const modelId of modelsOf({ ...models, milestones: [] })) used.add(modelPath(modelId));
-        for (const { modelId } of models.milestones ?? []) spare.add(modelPath(modelId));
+        for (const modelId of usedBy(models)) used.add(modelPath(modelId));
+        for (const { modelId } of models.milestones ?? []) {
+          const filePath = modelPath(modelId);
+          spare.set(filePath, [...(spare.get(filePath) ?? []), models.threadId]);
+        }
       }
     }
 
@@ -460,7 +481,7 @@ const make = Effect.gen(function* () {
       filePath: string;
       bytes: number;
       since: number;
-      isSpare: boolean;
+      spareFor: ReadonlyArray<ThreadId>;
     }> = [];
     let total = 0;
     for (const { name, type } of yield* fs.readDirectoryEntries(modelsDir)) {
@@ -476,16 +497,30 @@ const make = Effect.gen(function* () {
       }
       total += Number(info.size);
       if (!used.has(filePath))
-        unused.push({ filePath, bytes: Number(info.size), since, isSpare: spare.has(filePath) });
+        unused.push({
+          filePath,
+          bytes: Number(info.size),
+          since,
+          spareFor: spare.get(filePath) ?? [],
+        });
     }
     const inOrder = unused.toSorted(
-      (a, b) => Number(a.isSpare) - Number(b.isSpare) || a.since - b.since,
+      (a, b) => Number(a.spareFor.length > 0) - Number(b.spareFor.length > 0) || a.since - b.since,
     );
-    for (const { filePath, bytes, since, isSpare } of inOrder) {
+    for (const { filePath, bytes, since, spareFor } of inOrder) {
+      const isSpare = spareFor.length > 0;
       if (total <= SIZE_LIMIT_BYTES && (isSpare || now - since < UNUSED_KEEP_MS)) break;
+      // Another window can still be downloading what it was shown a moment ago.
+      if (isSpare && now - since < SPARE_KEEP_MS) break;
       // Asked right before, because a build can begin at any time.
       if ([...building].some((shapes) => shapes.some((id) => id && modelPath(id) === filePath)))
         continue;
+      // Before the file, or a panel that asks for it would hear of a broken disk and not of a lost shape.
+      for (const threadId of spareFor)
+        yield* update(threadId, ({ milestones = [], ...models }) => ({
+          ...models,
+          milestones: milestones.filter(({ modelId }) => modelPath(modelId) !== filePath),
+        }));
       yield* fs.remove(filePath);
       total -= bytes;
     }
@@ -736,11 +771,11 @@ const make = Effect.gen(function* () {
         if (source._tag === "local")
           return { ...models, local: { modelId, draftRevision: source.draftRevision } };
         const { milestoneId } = source;
-        const others = (models.milestones ?? []).filter((one) => one.milestoneId !== milestoneId);
-        const milestones = keep
-          ? withinLimit([...others, { modelId, milestoneId, byteLength, ...keep }])
-          : others;
-        return { ...models, milestone: { modelId, milestoneId }, milestones };
+        return lookedAt(
+          models,
+          source,
+          keep ? { modelId, milestoneId, byteLength, ...keep } : null,
+        );
       });
       return true;
     }).pipe(files.withPermit);
@@ -757,13 +792,7 @@ const make = Effect.gen(function* () {
         const found = milestones.find((one) => one.milestoneId === milestoneId);
         if (found?.madeOf !== madeOf || !(yield* fs.exists(modelPath(found.modelId)))) return null;
         const { modelId, result } = found;
-        yield* update(threadId, (models) => ({
-          ...models,
-          milestone: { modelId, milestoneId },
-          milestones: [...milestones.filter((one) => one !== found), found],
-        }));
-        // Those used last go last when the disk needs room.
-        yield* startUnusedAge([modelId]);
+        yield* update(threadId, (models) => lookedAt(models, found, found));
         return { modelId, result };
       }).pipe(files.withPermit);
     },

@@ -402,12 +402,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
             Effect.provideService(FileSystem.FileSystem, fs),
             Effect.catch((cause) =>
               Effect.logWarning("Could not read the names of a part.", { cause }).pipe(
-                Effect.as([]),
+                Effect.as(null),
               ),
             ),
           )
         : [];
-    const looks = [...lastLooks, ...(draft.partLooks ?? [])];
+    const looks = [...(lastLooks ?? []), ...(draft.partLooks ?? [])];
     const built = yield* build({ ...toBuild(threadId, modelPath, base.request, draft), looks });
 
     if (isBuiltAsInBase(draft, built, base.endedAt)) {
@@ -444,8 +444,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         modelPath,
         base: draft.manifest?.source ?? null,
         comparedWith: onshape?.path ?? null,
-        // One that a crash or the clock cut short can get further the next time.
+        // One that a crash or the clock cut short can get further the next time, and one without its
+        // names and colors can have them.
         ...(madeOf !== undefined &&
+          lastLooks !== null &&
           !(built.stop && built.stop.reason in ENDED) && {
             keep: { madeOf, result: resultOf(true) },
           }),
@@ -619,10 +621,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       .digest("hex");
     const kept = yield* models.keptMilestone(threadId, milestoneId, madeOf);
     const known = kept && decodeResult(kept.result);
-    if (kept && known?._tag === "Some" && known.value.modelId === kept.modelId)
-      return { ...known.value, draftRevision: draft.revision };
     const modelPath = `${entry.modelPath}.milestone`;
-    const result = yield* rebuildAs(threadId, source, modelPath, base, draft, madeOf);
+    const result: CadLocalResult =
+      kept && known?._tag === "Some" && known.value.modelId === kept.modelId
+        ? { ...known.value, draftRevision: draft.revision }
+        : yield* rebuildAs(threadId, source, modelPath, base, draft, madeOf);
 
     // A sync or an import meanwhile can put it on another base or on none, and drops its shape.
     const now = yield* mirror.milestoneDraft(input);

@@ -911,7 +911,7 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  const saveKept = Effect.fn("test.saveKept")(function* (at: number, bytes = 5) {
+  const saveKept = Effect.fn("test.saveKept")(function* (at: number, bytes = 5, stays = true) {
     const models = yield* CadModels.CadModels;
     const fs = yield* FileSystem.FileSystem;
     const threadId = thread("looks back");
@@ -922,8 +922,8 @@ it.layer(layerTest)("CadModels", (it) => {
     const source = { _tag: "milestone", milestoneId, modelId } as const;
     const keep = { madeOf: `parts of ${at}`, result: { at } };
     const { onshapePath } = yield* models.shapesOf(threadId, base);
-    const input = { threadId, source, modelPath, base, comparedWith: onshapePath, keep };
-    expect(yield* models.saveLocal(input)).toBe(true);
+    const input = { threadId, source, modelPath, base, comparedWith: onshapePath };
+    expect(yield* models.saveLocal({ ...input, ...(stays && { keep }) })).toBe(true);
     return {
       source,
       again: (madeOf = keep.madeOf) => models.keptMilestone(threadId, milestoneId, madeOf),
@@ -982,16 +982,36 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("K6 counts them also when the one that is looked at does not stay", () =>
+    Effect.gen(function* () {
+      const large = yield* saveKept(1, 101 * 1024 ** 2);
+      const cutShort = yield* saveKept(2, 5, false);
+      expect((yield* read("looks back", cutShort.source)).byteLength).toBe(5);
+      expect(yield* large.again()).toBeNull();
+      expect(yield* cutShort.again()).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("K9 only shapes that nobody looks at make room when the disk needs it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const first = yield* saveKept(1);
       yield* fs.truncate(first.filePath, 2 * 1024 ** 3);
+      // The disk stamps files with the real time, so the test clock starts there.
+      const { mtime } = yield* fs.stat(first.filePath);
+      yield* TestClock.setTime(Option.getOrThrow(mtime).getTime());
       // Too much by now, but it is the one that is looked at.
+      yield* TestClock.adjust("1 hour");
       yield* saveShape("robot", "RAIL");
       expect(yield* fs.exists(first.filePath)).toBe(true);
+      // Another window can still be downloading it.
       const second = yield* saveKept(2);
+      expect(yield* fs.exists(first.filePath)).toBe(true);
+      yield* TestClock.adjust("11 minutes");
+      yield* saveShape("robot", "MOTOR");
       expect(yield* fs.exists(first.filePath)).toBe(false);
+      // Not a broken disk, so the panel has it built again.
+      expect(yield* reasonOf(read("looks back", first.source))).toBe("no-model");
       expect(yield* first.again()).toBeNull();
       expect(yield* second.again()).not.toBeNull();
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
