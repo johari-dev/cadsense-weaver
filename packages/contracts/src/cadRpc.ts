@@ -687,7 +687,7 @@ const CadDiscardRpc = Rpc.make(CAD_WS_METHODS.discard, {
   error,
 });
 
-/** Sends the thread's latest batch first, null when it has none, then every change. */
+/** Sends the thread's latest batch first, null when it has none, then each newer state. A slow reader skips to the newest. */
 const CadSubscribeBatchRpc = Rpc.make(CAD_WS_METHODS.subscribeBatch, {
   payload: CadThreadInput,
   success: Schema.NullOr(CadBatch),
