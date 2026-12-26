@@ -1158,8 +1158,9 @@ it("restores an earlier version as a step of its own", async () => {
   await expect.element(panel.screen.getByText("Synced from Onshape")).toBeVisible();
   const changes = panel.screen.getByRole("img", { name: "3 changes" });
   await expect.element(changes).toHaveTextContent("3");
-  changes.element().focus();
-  await expect.element(changes).toHaveAccessibleDescription("3 changes");
+  await userEvent.keyboard("{Tab}{Tab}");
+  await expect.element(changes).toHaveFocus();
+  await expect.element(page.getByRole("tooltip")).toHaveTextContent("3 changes");
   await panel.screen.getByRole("button", { name: "Restore" }).last().click();
   await expect.poll(() => panel.server.features).toEqual(bracket);
   await expect.element(panel.screen.getByRole("button", { name: "Undo: 4 changes" })).toBeEnabled();
