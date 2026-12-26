@@ -33,6 +33,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -160,6 +161,8 @@ const makeOnshape = () => {
       readonly type: string;
       readonly uses: "table" | number | null;
     }>,
+    /** The rollback bar stands after the first feature. */
+    isRolledBack: false,
     /** Which faces the FeatureScript call says each feature made. */
     faces: {} as Record<string, ReadonlyArray<string>>,
     edit(next: ReadonlyArray<OnshapeFeature>) {
@@ -177,7 +180,11 @@ const makeOnshape = () => {
     const features = onshape.history.get(pinned ?? onshape.microversion);
     if (path.endsWith("/currentmicroversion")) return { microversion: onshape.microversion };
     if (path.endsWith("/features")) {
-      const list = { ...recordedFeatures, features };
+      const list = {
+        ...recordedFeatures,
+        features,
+        ...(onshape.isRolledBack && { rollbackIndex: 1 }),
+      };
       return onshape.losesIds ? withoutIds(list) : list;
     }
     const ownRows = { variableStudioReference: null, variables: onshape.table };
@@ -293,17 +300,27 @@ const makeOnshape = () => {
   return Object.assign(onshape, { layer });
 };
 
-const makeModels = () => {
+const makeModels = Effect.gen(function* () {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
+  /** For each synced model: whether the shapes of milestones stay. */
+  const stays: Array<boolean> = [];
+  const keptChanges = yield* PubSub.unbounded<ThreadId>();
   /** What the synced model is of, as `CadModels` keeps it. */
-  const stored: { base: CadModelBase | null; partsWithoutShape: number | null } = {
+  const stored: {
+    base: CadModelBase | null;
+    partsWithoutShape: number | null;
+    /** The milestones and states whose shapes are there. */
+    milestones: ReadonlyArray<CadMilestoneId>;
+  } = {
     base: null,
     partsWithoutShape: 0,
+    milestones: [],
   };
   const hooks = {
     /** Runs once the synced model is gone, before its caller goes on. */
     afterDrop: Effect.void as Effect.Effect<void>,
+    noteDraftShape: ((_input) => Effect.void) as CadModels.CadModels["Service"]["noteDraftShape"],
   };
   const file = (microversionId: OnshapeMicroversionId) => ({
     modelId: "model",
@@ -315,6 +332,8 @@ const makeModels = () => {
   return {
     saves,
     drops,
+    stays,
+    keptChanges,
     stored,
     hooks,
     layer: Layer.succeed(CadModels.CadModels)({
@@ -322,17 +341,23 @@ const makeModels = () => {
       save: (input) =>
         Effect.sync(() => {
           saves.push(input);
-          if (input.source._tag === "synced")
+          if (input.source._tag === "synced") {
+            stays.push(input.isSamePart ?? false);
             Object.assign(stored, { base: input.source.base, partsWithoutShape: 0 });
+          }
           return file(input.microversionId);
         }),
-      dropSynced: ({ threadId, base, partsWithoutShape }) =>
+      dropSynced: ({ threadId, base, partsWithoutShape, isSamePart }) =>
         Effect.sync(() => {
           drops.push(threadId);
+          stays.push(isSamePart);
           Object.assign(stored, { base, partsWithoutShape });
         }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
       keptMilestone: () => Effect.succeed(null),
+      noteDraftShape: (input) => hooks.noteDraftShape(input),
+      keptMilestones: () => Effect.sync(() => new Set(stored.milestones)),
+      keptChanges: Stream.fromPubSub(keptChanges),
       dropLocal: () => Effect.void,
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
@@ -350,7 +375,7 @@ const makeModels = () => {
       dropBatch: () => Effect.void,
     }),
   };
-};
+});
 
 const ioError = (method: string, target: string, code: string) =>
   PlatformError.systemError({
@@ -441,7 +466,7 @@ const makeDisk = () => {
 /** A server on its own state directory. `restart` starts another one on the same files. */
 const makeWorld = Effect.gen(function* () {
   const onshape = makeOnshape();
-  const models = makeModels();
+  const models = yield* makeModels;
   const disk = makeDisk();
   /** The message that the thread's agent works on, null while it does not. */
   const request = {
@@ -1078,6 +1103,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
               ["JHD", true],
             ]),
             faceFeatureIds: new Map(),
+            isSamePart: false,
           },
         ]);
         expect(world.onshape.calls.every((call) => call.route === "read")).toBe(true);
@@ -1157,7 +1183,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     // Ways the shape can go wrong: a level that Onshape lacks is taken for an empty Part Studio; parts
     // without a shape are not told, or never asked for again; an empty one is told to lack parts; slow or
     // refused edges hold up the faces; edges of another level drift off them; a limit is passed over.
-    const drawn = (world: { readonly models: ReturnType<typeof makeModels> }) =>
+    const drawn = (world: { readonly models: Effect.Success<typeof makeModels> }) =>
       world.models.saves.map(({ facesGlb, edgesJson }) => [
         new TextDecoder().decode(facesGlb).split("/").at(-1),
         edgesJson && new TextDecoder().decode(edgesJson).split("/").at(-1),
@@ -3550,6 +3576,159 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       );
       const refused = mirror.restoreMilestone({ ...before("first"), revision });
       expect(yield* Effect.flip(refused)).toMatchObject({ reason: "milestone-of-older-base" });
+    }),
+  );
+
+  it.effect("says of a message from before a sync when nobody has kept the shape before it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, models } = world;
+      const shapeless = mirror.requests({ threadId }).pipe(
+        Stream.runHead,
+        Effect.map((all) => Option.getOrThrow(all).map(({ hasNoShape = false }) => hasNoShape)),
+      );
+      yield* world.import();
+      for (const name of ["first", "second"]) {
+        request.now = MessageId.make(name);
+        yield* addFeature(mirror, name);
+      }
+      // Whatever is not there can be built.
+      expect(yield* shapeless).toEqual([false, false]);
+      const discardRevision = (yield* mirror.readDraft({ threadId })).revision;
+      world.onshape.edit([...base, added("From Onshape")]);
+      yield* mirror.sync({ threadId, discardRevision });
+      expect(yield* shapeless).toEqual([true, true]);
+      models.stored.milestones = [before("second").milestoneId];
+      expect(yield* shapeless).toEqual([true, false]);
+
+      // A chat that stays open hears of one that goes.
+      const seen = yield* Queue.unbounded<ReadonlyArray<boolean>>();
+      yield* mirror.requests({ threadId }).pipe(
+        Stream.runForEach((all) =>
+          Queue.offer(
+            seen,
+            all.map(({ hasNoShape = false }) => hasNoShape),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(seen)).toEqual([true, false]);
+      models.stored.milestones = [];
+      yield* PubSub.publish(models.keptChanges, threadId);
+      expect(yield* Queue.take(seen).pipe(Effect.timeout("10 seconds"))).toEqual([true, true]);
+    }),
+  );
+
+  it.effect(
+    "saves what is made of a milestone before a sync takes its base away, or not at all",
+    () =>
+      Effect.gen(function* () {
+        const { mirror, models, onshape, ...world } = yield* makeWorld;
+        yield* world.import();
+        const { revision } = yield* world.draft;
+        const { milestoneId } = yield* mirror.saveMilestone(
+          { threadId, revision, name: "A" },
+          "user",
+        );
+        const about = { threadId, milestoneId };
+        const [inside, stored] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        models.hooks.afterDrop = Effect.asVoid(Deferred.succeed(stored, undefined));
+        const saving = yield* mirror
+          .whileRestorable(
+            about,
+            Deferred.succeed(inside, undefined).pipe(
+              // Long enough for a sync that does not wait.
+              Effect.andThen(Deferred.await(stored).pipe(Effect.timeoutOption("200 millis"))),
+            ),
+          )
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(inside);
+        onshape.edit([]);
+        yield* world.sync();
+        expect(yield* Fiber.join(saving)).toEqual(Option.none());
+        expect(models.stays).toEqual([false, true]);
+        expect(yield* mirror.whileRestorable(about, Effect.die("saved all the same"))).toBeNull();
+      }),
+  );
+
+  it.effect("S1 S2 keeps the shapes of milestones for the part that was open, and no other", () =>
+    Effect.gen(function* () {
+      const { mirror, models, onshape, ...world } = yield* makeWorld;
+      const { stays } = models;
+      const open = (url: string) => mirror.importPartStudio({ threadId, url });
+      yield* world.import();
+      onshape.edit([...base, added("From Onshape")]);
+      yield* world.sync();
+      onshape.edit(base);
+      yield* world.import();
+      expect(stays.splice(0)).toEqual([false, true, true]);
+      yield* open(URL.replace(ELEMENT, OTHER_TAB));
+      // A copy of the document has tabs with the same ids.
+      yield* open(URL.replace(ELEMENT, OTHER_TAB).replace(DOCUMENT, "f".repeat(24)));
+      expect(stays.splice(0)).toEqual([false, false]);
+
+      // One that was started here goes on wherever the user puts it, and makes way for another.
+      onshape.edit([]);
+      yield* world.startPart();
+      const { revision } = yield* world.setTarget((yield* world.draft).revision);
+      yield* world.setTarget(revision, URL.replace(ELEMENT, OTHER_TAB));
+      yield* world.sync();
+      expect(stays.splice(0)).toEqual([false, true]);
+      yield* world.startPart();
+      onshape.edit(base);
+      yield* world.import();
+      expect(stays.splice(0)).toEqual([false, false]);
+    }),
+  );
+
+  it.effect("N1 N4 has the shape before a message noted, and no edit waits for it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request, models } = world;
+      type Note = Parameters<CadModels.CadModels["Service"]["noteDraftShape"]>[0];
+      const notes = yield* Queue.unbounded<Note>();
+      models.hooks.noteDraftShape = (input) =>
+        Queue.offer(notes, input).pipe(Effect.andThen(Effect.never));
+      yield* world.import();
+      const { manifest, revision } = yield* mirror.readDraft({ threadId });
+      request.now = MessageId.make("first");
+      yield* addFeature(mirror, "One");
+      const first = yield* Queue.take(notes);
+      expect(first).toMatchObject({
+        threadId,
+        milestoneId: before("first").milestoneId,
+        draftRevision: revision,
+        unchanged: { base: manifest!.source },
+      });
+      expect(first.unchanged!.describe("a model")).toEqual({
+        draftRevision: revision,
+        features: base.map(({ featureId }) => ({
+          featureId,
+          status: "OK",
+          message: null,
+          parameterId: null,
+        })),
+        stop: null,
+        leftOut: [],
+        modelId: "a model",
+      });
+      // Its second edit is no start of anything.
+      yield* addFeature(mirror, "Two");
+      const { revision: second } = yield* mirror.readDraft({ threadId });
+      request.now = MessageId.make("second");
+      yield* addFeature(mirror, "Three");
+      expect(yield* Queue.take(notes)).toMatchObject({
+        milestoneId: before("second").milestoneId,
+        draftRevision: second,
+        unchanged: null,
+      });
+      // Onshape's shape of a part that is rolled back lacks features, and nothing says which.
+      world.onshape.isRolledBack = true;
+      world.onshape.edit(base);
+      yield* world.sync((yield* mirror.readDraft({ threadId })).revision);
+      request.now = MessageId.make("third");
+      yield* addFeature(mirror, "Four");
+      expect(yield* Queue.take(notes)).toMatchObject({ unchanged: null });
     }),
   );
 

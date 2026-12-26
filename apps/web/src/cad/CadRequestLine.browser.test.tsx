@@ -205,6 +205,13 @@ it("says only what is known of work that is not in the draft, and nothing of ano
   await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
   await expect.element(page.getByText("Not in the model now")).not.toBeInTheDocument();
 
+  // From before a sync, and nobody has kept the shape before it. Then there is nothing to offer.
+  await act(() =>
+    app.cad.set({ requests: [stateOf(0), stateOf(2, { isInDraft: false, hasNoShape: true })] }),
+  );
+  await expect.poll(() => show.elements().length).toBe(1);
+  await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
+
   const theirs = stateOf(2);
   const { source } = theirs.before;
   const elementId = OnshapeElementId.make("9".repeat(24));

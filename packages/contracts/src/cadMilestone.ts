@@ -50,6 +50,8 @@ export const CadRequestState = Schema.Struct({
   isInDraft: Schema.Boolean,
   /** The milestone that holds its work since the user went back. */
   keptIn: Schema.NullOr(CadMilestoneId),
+  /** `before` is from before a sync, and nobody has kept its shape. So there is nothing to show of it. */
+  hasNoShape: Schema.optionalKey(Schema.Literal(true)),
 });
 export type CadRequestState = typeof CadRequestState.Type;
 

@@ -1,5 +1,5 @@
 import type { Entity } from "../geometry/Model.ts";
-import { curveKind, subShapes, surfaceKind, xyz, type Oc } from "../geometry/occt.ts";
+import { curveKind, subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { SketchEntity, SketchPlane, Vec2, Vec3 } from "../geometry/Sketch.ts";
 import { coneOf } from "./edges.ts";
 
@@ -80,6 +80,116 @@ export function projected(oc: Oc, plane: SketchPlane, entity: Entity): Drawn | n
     );
   }
   return entity.type === "FACE" ? edgeOn(oc, plane, entity) : null;
+}
+
+/**
+ * An edge as a function of its parameter: pieces of one polynomial each, between its knots, or a circle
+ * or ellipse by the angle. Null for anything else.
+ */
+function runOf(oc: Oc, edge: Shape) {
+  const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(edge));
+  const kind = curveKind(curve);
+  const [first, last] = [curve.FirstParameter(), curve.LastParameter()];
+  const run = { edge, first, last, at: (t: number) => xyz(curve.Value(t)) };
+  if (kind === "Circle" || kind === "Ellipse") return { ...run, degree: null, knots: [] };
+  if (kind === "Line") return { ...run, degree: 1, knots: [] };
+  if (kind === "BezierCurve") {
+    const bezier = curve.Bezier();
+    return bezier.IsRational() ? null : { ...run, degree: bezier.Degree(), knots: [] };
+  }
+  if (kind !== "BSplineCurve") return null;
+  const spline = curve.BSpline();
+  if (spline.IsRational()) return null;
+  const knots = Array.from({ length: spline.NbKnots() }, (_, i) => spline.Knot(i + 1));
+  return {
+    ...run,
+    degree: spline.Degree(),
+    knots: knots.filter((knot) => knot > first && knot < last),
+  };
+}
+
+/**
+ * Whether a sketch's curve, given as its edge, is `entity` dropped straight onto the plane, or a part of
+ * it. Onshape takes an edge over with the way it runs, so there has to be one steady step in the edge's
+ * parameter for each in the curve's, either way round, that puts both in one place everywhere. Between
+ * knots both are polynomials, and two of degree d that agree at d + 1 places are the same; so are two
+ * ellipses by the angle that agree at three. False where that can't be told.
+ */
+export function follows(
+  oc: Oc,
+  plane: SketchPlane,
+  drawn: Shape,
+  entity: Entity,
+  within: number,
+): boolean {
+  const [own, other] = [runOf(oc, drawn), runOf(oc, entity.shape)];
+  if (!own || !other || (own.degree === null) !== (other.degree === null)) return false;
+  const seen = ({ at }: typeof own, t: number) => flat(plane, at(t));
+  const turn = other.last - other.first;
+  const [span, isLoop] = [
+    own.last - own.first,
+    Math.hypot(...minus(other.at(other.first), other.at(other.last))) <= within,
+  ];
+
+  /** Where on the edge an end of the curve may be: more than one place where the edge crosses itself. */
+  const placesOf = (t: number) => {
+    const p = own.at(t);
+    const ends = [other.first, other.last].filter(
+      (end) => apart(seen(other, end), seen(own, t)) <= within,
+    );
+    const reach = 10 * (1 + Math.max(...[p, other.at(other.first)].flat().map(Math.abs)));
+    const [from, to] = [-reach, reach].map((far) => new oc.gp_Pnt(...along(p, plane.normal, far)));
+    const nearest = new oc.BRepExtrema_DistShapeShape();
+    nearest.LoadS1(new oc.BRepBuilderAPI_MakeEdge(from!, to!).Edge());
+    nearest.LoadS2(other.edge);
+    nearest.Perform(new oc.Message_ProgressRange());
+    if (!nearest.IsDone() || nearest.Value() > within) return ends;
+    const inside = Array.from({ length: nearest.NbSolution() }, (_, i) => i + 1)
+      .filter((i) => String(nearest.SupportOnShape2(i).ShapeType()) === "TopAbs_EDGE")
+      .map((i) => nearest.ParOnEdgeS2(i).t);
+    return [...ends, ...inside];
+  };
+
+  /** Whether the two are one, the curve's start at `start` on the edge and `step` along it for each 1. */
+  const isSame = (start: number, step: number) => {
+    const end = start + step * span;
+    if (Math.abs(step) * span > turn * (1 + 1e-9)) return false;
+    const on = (t: number) => {
+      const s = start + step * (t - own.first);
+      if (!isLoop) return Math.min(Math.max(s, other.first), other.last);
+      return other.first + ((((s - other.first) % turn) + turn) % turn);
+    };
+    const [low, high] = [Math.min(start, end), Math.max(start, end)];
+    // Past the end of an open edge there's nothing, but for what rounding adds.
+    const rounding = 1e-7 * turn;
+    if (!isLoop && (low < other.first - rounding || high > other.last + rounding)) return false;
+    const knots = (isLoop ? [-1, 0, 1] : [0])
+      .flatMap((round) => [other.first, ...other.knots].map((knot) => knot + round * turn))
+      .filter((knot) => knot > low && knot < high)
+      .map((knot) => own.first + (knot - start) / step);
+    const cuts = [own.first, own.last, ...own.knots, ...knots].toSorted((a, b) => a - b);
+    const places = own.degree === null ? 9 : Math.max(own.degree, other.degree!) + 1;
+    return cuts.slice(1).every((to, i) => {
+      const from = cuts[i]!;
+      if (to <= from) return true;
+      // Closer together toward the ends of the piece, so that a polynomial can't swing between them.
+      return Array.from(
+        { length: places },
+        (_, k) => (from + to) / 2 - ((to - from) / 2) * Math.cos((k * Math.PI) / (places - 1)),
+      ).every((t) => apart(seen(own, t), seen(other, on(t))) <= within);
+    });
+  };
+
+  const starts = placesOf(own.first);
+  // By the angle a step is a step. A polynomial's own scale shows in where the curve ends.
+  const ends = own.degree === null ? [] : placesOf(own.last);
+  const steps = (start: number) =>
+    own.degree === null
+      ? [1, -1]
+      : (isLoop ? [-turn, 0, turn] : [0])
+          .flatMap((round) => ends.map((end) => (end + round - start) / span))
+          .filter((step) => Math.abs(step) * span > 1e-9 * turn);
+  return starts.some((start) => steps(start).some((step) => isSame(start, step)));
 }
 
 /** A plane or cylinder square to the sketch, which the sketch sees as a line or circle. */

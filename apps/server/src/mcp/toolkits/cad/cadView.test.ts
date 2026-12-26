@@ -193,6 +193,9 @@ const connect = Effect.fn("connect")(function* (
             dropSynced: () => Effect.die("unused"),
             saveLocal: () => Effect.die("unused"),
             keptMilestone: () => Effect.succeed(null),
+            noteDraftShape: () => Effect.void,
+            keptChanges: Stream.empty,
+            keptMilestones: () => Effect.succeed(new Set()),
             dropLocal: () => Effect.die("unused"),
             shapesOf: () =>
               Effect.succeed({
@@ -977,7 +980,7 @@ live("says beside the picture that the part is older than the robot", () =>
     world.lag = "has-work";
     const { notShown, notes } = (yield* call()).structuredContent;
     expect(notShown).toHaveLength(1);
-    expect(notes.join(" ")).toContain("OLDER THAN THE ROBOT");
+    expect(notes.join(" ")).toContain("OLDER THAN THE ASSEMBLY");
   }),
 );
 
@@ -1178,6 +1181,11 @@ live("says what is not in a milestone's shape, or why it has none", () =>
     expect(older.isError).toBe(true);
     expect(older.content[0]?.text).toContain('no shape to show of the milestone "Start"');
     expect(older.content[0]?.text).toContain("Of an older part.");
+    // The panel still has the shape from before the sync. For an agent it is no picture of the part.
+    world.rebuildMilestone = asKept;
+    const seen = yield* call({ milestone: "Start" });
+    expect(seen.isError).toBe(true);
+    expect(seen.content[0]?.text).toContain("changed in Onshape since this milestone");
   }),
 );
 

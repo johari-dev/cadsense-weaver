@@ -653,19 +653,25 @@ export function CadShapeLabel(props: {
           },
         )}`,
   ].filter((each) => each !== null);
+  // The shape of a message can be Onshape's own of that time, so an old one is said to be no more than old.
+  const isOld = milestone?.canRestore === false;
   const source =
     milestone !== null
-      ? gt`${{ name: milestoneName(milestone) }} · Local only`
+      ? isOld
+        ? milestoneName(milestone)
+        : gt`${{ name: milestoneName(milestone) }} · Local only`
       : isLocal
         ? gt`Local only`
         : shown._tag === "batch"
           ? gt`Onshape · Temporary branch`
           : gt`Onshape Main`;
-  const detail = isLocal
-    ? gt`Not checked by Onshape`
-    : shown._tag === "synced"
-      ? gt`As last synced`
-      : null;
+  const detail = isOld
+    ? gt`From before the last sync, to look at only`
+    : isLocal
+      ? gt`Not checked by Onshape`
+      : shown._tag === "synced"
+        ? gt`As last synced`
+        : null;
   const label = detail === null ? source : `${source}. ${detail}`;
   return (
     <p
@@ -687,7 +693,7 @@ export function CadShapeLabel(props: {
             ) : (
               <span className="flex min-w-0">
                 <span className="truncate">{milestoneName(milestone)}</span>
-                <span className="whitespace-pre"> · {gt`Local only`}</span>
+                {isOld ? null : <span className="whitespace-pre"> · {gt`Local only`}</span>}
               </span>
             )}
           </span>

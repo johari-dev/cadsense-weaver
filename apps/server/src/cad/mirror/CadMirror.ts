@@ -7,6 +7,7 @@ import {
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
+  type CadLocalResult,
   type CadManifest,
   type CadPartLook,
   type CadMilestone,
@@ -198,6 +199,15 @@ export class CadMirror extends Context.Service<
     readonly milestoneDraft: (
       input: CadReadMilestoneInput,
     ) => Effect.Effect<{ readonly draft: CadDraft; readonly canRestore: boolean }, CadLocalError>;
+    /**
+     * Runs `save` with something made of this milestone, and lets no sync or import in until it has ended.
+     * Null when the milestone is of an older base by now, and nothing is saved. `save` must not ask for the
+     * thread's draft, which waits for it.
+     */
+    readonly whileRestorable: <A, E, R>(
+      input: CadReadMilestoneInput,
+      save: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A | null, E | CadLocalError, R>;
     /** For the user alone. Keeps the present as a milestone first. */
     readonly restoreMilestone: (
       input: CadRestoreMilestoneInput,
@@ -376,6 +386,10 @@ const make = Effect.gen(function* () {
   const readingText = new Map<ThreadId, Fiber.Fiber<void>>();
 
   const announce = (threadId: ThreadId) => PubSub.publish(changes, threadId);
+  // A shape can also go to make room, for a milestone or for another thread's.
+  yield* Stream.runForEach(models.keptChanges, announce).pipe(
+    Effect.forkIn(scope, { startImmediately: true }),
+  );
 
   const open = (threadId: ThreadId) =>
     copies
@@ -643,6 +657,7 @@ const make = Effect.gen(function* () {
       const latest = yield* openToReplace(threadId, discardRevision);
       const { baseFeatures, workingFeatures, variableChanges, partLooks, unseen, history } =
         yield* nextDraft(latest);
+      const isSamePart = isOf(latest, studio);
       if (shape !== null) {
         yield* models.save({
           threadId,
@@ -650,9 +665,15 @@ const make = Effect.gen(function* () {
           microversionId,
           ...shape,
           faceFeatureIds: faceFeatureIds ?? new Map(),
+          isSamePart,
         });
       } else if (!keepsShape) {
-        yield* models.dropSynced({ threadId, base: manifest.source, partsWithoutShape });
+        yield* models.dropSynced({
+          threadId,
+          base: manifest.source,
+          partsWithoutShape,
+          isSamePart,
+        });
       }
       const revision = yield* copies.save(
         threadId,
@@ -714,7 +735,12 @@ const make = Effect.gen(function* () {
         if (author !== "user" || (agrees === undefined && holdsWork(copy)))
           return yield* refuse("draft-has-edits");
       }
-      yield* models.dropSynced({ threadId, base: null, partsWithoutShape: 0 });
+      yield* models.dropSynced({
+        threadId,
+        base: null,
+        partsWithoutShape: 0,
+        isSamePart: false,
+      });
       return yield* copies.save(
         threadId,
         copy,
@@ -1116,6 +1142,41 @@ const make = Effect.gen(function* () {
     return { ...described.milestone, canRestore: true } satisfies CadMilestone;
   });
 
+  /** Has the shape stay that the draft has now, for when a sync has made this state one to look at only. */
+  const noteShape = (threadId: ThreadId, copy: Kept, milestoneId: CadMilestoneId) => {
+    const { manifest, revision } = copy;
+    const count = operationsOf(copy).length + copy.variableChanges.length + looksOf(copy).length;
+    return models.noteDraftShape({
+      threadId,
+      milestoneId,
+      draftRevision: revision,
+      unchanged:
+        // Below a rollback bar nothing is built, and the shape does not say so.
+        !manifest?.isRolledToEnd || count > 0
+          ? null
+          : {
+              base: manifest.source,
+              describe: (modelId) =>
+                ({
+                  draftRevision: revision,
+                  features: copy.workingFeatures.map(({ featureId, suppressed }) => {
+                    const status = manifest.featureStatuses[featureId] ?? "UNKNOWN";
+                    return {
+                      featureId,
+                      // All was built, so nothing else can be behind an unknown one.
+                      status: suppressed ? "OK" : status === "UNKNOWN" ? "ERROR" : status,
+                      message: null,
+                      parameterId: null,
+                    };
+                  }),
+                  stop: null,
+                  leftOut: [],
+                  modelId,
+                }) satisfies CadLocalResult,
+            },
+    });
+  };
+
   /**
    * Keeps the draft as it was before the agent's first edit for a message, which the user can go back to,
    * and counts what it has changed since. The caller holds the thread's lock. An edit is worth more than
@@ -1132,6 +1193,8 @@ const make = Effect.gen(function* () {
         // One that is there already is from an edit that was never saved.
         yield* kept.remove(folder, id);
         yield* kept.add(folder, yield* describe(copy, id, null, "agent"), REQUEST_LIMIT);
+        // On its own, because the edit must not wait for it. The draft's next shape takes longer.
+        yield* Effect.suspend(() => noteShape(threadId, copy, id)).pipe(Effect.forkIn(scope));
       }
       const revision = known?.before ?? copy.revision;
       const before = yield* kept.read(folder, id);
@@ -1211,6 +1274,16 @@ const make = Effect.gen(function* () {
         canRestore: now !== null,
       };
     }).pipe((read) => copyLock.withLock(input.threadId, read));
+  });
+
+  const whileRestorable: CadMirror["Service"]["whileRestorable"] = Effect.fn(
+    "CadMirror.whileRestorable",
+  )(function* <A, E, R>(input: CadReadMilestoneInput, save: Effect.Effect<A, E, R>) {
+    return yield* Effect.gen(function* () {
+      const found = yield* findMilestone(input);
+      const copy = yield* open(input.threadId);
+      return copy !== null && Milestones.isOfBase(found, baseOf(copy)) ? yield* save : null;
+    }).pipe((run) => copyLock.withLock(input.threadId, run));
   });
 
   const readMilestone: CadMirror["Service"]["readMilestone"] = (input) =>
@@ -1345,6 +1418,10 @@ const make = Effect.gen(function* () {
       const states = yield* kept.list(copies.requestsDirectory(threadId), baseOf(copy));
       const byId = new Map(states.map(({ milestone }) => [milestone.milestoneId, milestone]));
       const inDraft = new Set(LocalCopies.requestsIn(copy));
+      // Any other can be built when somebody asks for it.
+      const shapes = states.every(({ milestone }) => milestone.canRestore)
+        ? null
+        : yield* models.keptMilestones(threadId).pipe(Effect.orElseSucceed(() => null));
       return copy.requests.flatMap((request): Array<CadRequestState> => {
         const { id, messageId, changes, keptIn } = request;
         const before = byId.get(Milestones.requestStateId(messageId));
@@ -1355,7 +1432,16 @@ const make = Effect.gen(function* () {
         if (before.source === null && !LocalCopies.isForPart(request, copy)) return [];
         const isInDraft = inDraft.has(id);
         return [
-          { messageId, before, changes, isInDraft, keptIn: isInDraft ? null : (keptIn ?? null) },
+          {
+            messageId,
+            before,
+            changes,
+            isInDraft,
+            keptIn: isInDraft ? null : (keptIn ?? null),
+            ...(shapes !== null &&
+              !before.canRestore &&
+              !shapes.has(before.milestoneId) && { hasNoShape: true }),
+          },
         ];
       });
     },
@@ -1436,6 +1522,7 @@ const make = Effect.gen(function* () {
     saveMilestone,
     readMilestone,
     milestoneDraft,
+    whileRestorable,
     restoreMilestone,
     milestones,
     requests,

@@ -387,7 +387,7 @@ const handlersWith = (
         const ready = yield* inTime(preparing, yield* left(PREPARED_BY_MS));
         if (ready === null)
           return yield* invalid(
-            "Reading the draft, its shape or the robot takes very long now. Nothing was saved. Try again.",
+            "Reading the draft, its shape or the assembly takes very long now. Nothing was saved. Try again.",
           );
         const { operations, variableChanges, meant, refused, late, looks, bodies } = ready;
         const drawn = yield* inTime(
