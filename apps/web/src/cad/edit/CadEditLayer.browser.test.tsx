@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
 import { drawAround as drawOnScreen } from "../../../test/drawAround";
@@ -1157,10 +1157,53 @@ it("restores an earlier version as a step of its own", async () => {
   await panel.screen.getByRole("button", { name: /\d+ features/ }).click();
   await panel.screen.getByRole("button", { name: "Versions" }).click();
   await expect.element(panel.screen.getByText("Synced from Onshape")).toBeVisible();
-  await expect.element(panel.screen.getByText("3 changes")).toBeVisible();
+  const changes = panel.screen.getByRole("img", { name: "3 changes" });
+  await expect.element(changes).toHaveTextContent("3");
+  await userEvent.keyboard("{Tab}{Tab}");
+  await expect.element(changes).toHaveFocus();
+  await expect.element(page.getByText("3 changes", { exact: true })).toBeVisible();
   await panel.screen.getByRole("button", { name: "Restore" }).last().click();
   await expect.poll(() => panel.server.features).toEqual(bracket);
   await expect.element(panel.screen.getByRole("button", { name: "Undo: 4 changes" })).toBeEnabled();
+});
+
+it("navigates the feature, variable and version controls from the keyboard", async () => {
+  await using panel = await openVariables();
+  const list = panel.screen.getByRole("region", { name: "Features and variables" });
+  const tab = (name: string) => list.getByRole("button", { name, exact: true });
+  await expect.element(tab("Variables")).toHaveAttribute("aria-pressed", "true");
+  await list.screenshot({ path: "__screenshots__/cad-panel/variables.png" });
+  await userEvent.keyboard("{ArrowLeft}{Enter}");
+  await expect.element(tab("Features")).toHaveAttribute("aria-pressed", "true");
+  await list.getByRole("button", { name: /^Boss\b(?! sketch)/ }).click();
+  await expect.element(tab("Delete Boss").getByText("Delete", { exact: true })).toBeVisible();
+  await list.screenshot({ path: "__screenshots__/cad-panel/features.png" });
+  await tab("Versions").click();
+  await expect.element(tab("Versions")).toHaveAttribute("aria-pressed", "true");
+  await tab("Close").click();
+  await expect.element(list).not.toBeInTheDocument();
+});
+
+it("keeps all three lists and Close in reach on touch screens", async ({ onTestFinished }) => {
+  await using panel = await openVariables();
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  const list = panel.screen.getByRole("region", { name: "Features and variables" });
+  for (const name of ["Versions", "Variables", "Features", "Close"]) {
+    const control = list.getByRole("button", { name, exact: true });
+    await expect.element(control).toBeInViewport({ ratio: 1 });
+    await vi.waitFor(() => {
+      const { width, height } = control.element().getBoundingClientRect();
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    });
+    await control.click();
+    if (name !== "Close") await expect.element(control).toHaveAttribute("aria-pressed", "true");
+  }
+  await expect.element(list).not.toBeInTheDocument();
 });
 
 it("warns before deleting a feature others use, and deletes a free one at once", async () => {
@@ -3336,7 +3379,9 @@ it("P2 restores a version with its values and its features", async () => {
   await act(() => server.save("agent", bored, [span("90 mm")]));
   await act(() => server.save("agent", bracket, []));
   await screen.getByRole("button", { name: "Versions" }).click();
-  await expect.element(screen.getByText("2 changes").first()).toBeVisible();
+  await expect
+    .element(screen.getByRole("img", { name: "2 changes" }).first())
+    .toHaveTextContent("2");
   await screen.getByRole("button", { name: "Restore" }).first().click();
   await expect.poll(() => server.values).toEqual([span("90 mm")]);
   expect(server.features).toEqual(bored);
