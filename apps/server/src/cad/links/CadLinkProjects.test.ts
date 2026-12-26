@@ -12,6 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -131,7 +132,15 @@ const scenario = <E>(
   title: string,
   run: (
     world: Effect.Success<typeof makeWorld>,
-  ) => Effect.Effect<void, E, Scope.Scope | FileSystem.FileSystem | Path.Path>,
+  ) => Effect.Effect<
+    void,
+    E,
+    | Scope.Scope
+    | FileSystem.FileSystem
+    | Path.Path
+    | SecureRandom.SecureRandom
+    | ServerConfig.ServerConfig
+  >,
 ) =>
   it.effect(title, () =>
     Effect.flatMap(makeWorld, run).pipe(
@@ -198,14 +207,13 @@ scenario("P2 makes nothing for a user who left meanwhile", ({ cad, links, left }
 scenario("P3 P9 has one project for a document, whatever links lead to it", (world) =>
   Effect.gen(function* () {
     const { cad, links, start, projects, project, left } = world;
-    const both = yield* Effect.all(
-      [ROBOT, PART, ROBOT].map((url, at) =>
-        links.open({ threadId: thread(`${at}`), url, name: at === 0 ? name : null }),
-      ),
+    const both = yield* Effect.forEach(
+      [ROBOT, PART, ROBOT],
+      (url, at) => links.open({ threadId: thread(`${at}`), url, name: at === 0 ? name : null }),
       { concurrency: "unbounded" },
     );
     const [{ projectId }] = both as [(typeof both)[number]];
-    assert.deepStrictEqual(new Set(both.map((one) => one.projectId)).size, 1);
+    assert.strictEqual(new Set(both.map((one) => one.projectId)).size, 1);
     assert.deepStrictEqual(cad.opened.toSorted(), ["part in 1", "robot in 0", "robot in 2"]);
     yield* projects.update({ commandId: CommandId.make("rename"), projectId, title: "Ours" });
     const later = yield* (yield* start).open({
