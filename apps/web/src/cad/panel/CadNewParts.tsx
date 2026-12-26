@@ -21,6 +21,7 @@ import { newPartContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import type { drawnParts, NewParts } from "./newParts";
 import { PartDetail } from "./CadRobotPart";
+import { AssemblyInOnshape } from "./OpenOnshapeButton";
 import { nameAmong, withoutNumber } from "./robotRows";
 import { CAD_SURFACE_CLASS, CAD_ADDED_CLASS } from "./surface";
 
@@ -151,7 +152,10 @@ export function NewPartCard(props: {
           </PartDetail>
           {ids.some((id) => drawn.has(id)) ? null : (
             <p className="text-warning-foreground">
-              <T>Not drawn now. It is still being built, or your part does not make it any more.</T>
+              <T>
+                Not drawn now. It is still being built, or your part does not make it any more. Then
+                take it back.
+              </T>
             </p>
           )}
         </div>
@@ -176,6 +180,7 @@ export function NewPartCard(props: {
 /** Parts that went into Onshape where they were when they were sent, although somebody has moved them here since. */
 export function MovedTooLate(props: {
   readonly parts: NewParts["movedTooLate"];
+  readonly on: CadAssembly["ref"];
   readonly onRead: () => void;
 }) {
   const { parts } = props;
@@ -195,7 +200,8 @@ export function MovedTooLate(props: {
           .filter((line) => line !== "")
           .join(" ")}
       </p>
-      <Button size="xs" variant="outline" className="shrink-0" onClick={props.onRead}>
+      <AssemblyInOnshape on={props.on} />
+      <Button size="xs" variant="ghost-muted" className="shrink-0" onClick={props.onRead}>
         <T>Got it</T>
       </Button>
     </div>

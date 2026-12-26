@@ -183,9 +183,10 @@ export function noteOf(
   return isLoading ? "loading" : "failed";
 }
 
-/** How many parts belong on screen, and are not there because Onshape gave no shape for them. */
-export const countShapeless = ({ pieces }: CadAssembly, status: CadAssemblyStatus) =>
-  pieces.filter(
-    (piece) =>
-      piece.kind === "part" && piece.state === "shown" && noteOf(piece, status) === "no-shape",
-  ).length;
+/** The ids of the parts that belong on screen, and are not there because Onshape gave no shape for them. */
+export const shapelessParts = ({ pieces }: CadAssembly, status: CadAssemblyStatus) =>
+  pieces.flatMap((piece) =>
+    piece.kind === "part" && piece.state === "shown" && noteOf(piece, status) === "no-shape"
+      ? pieceId(piece.path)
+      : [],
+  );

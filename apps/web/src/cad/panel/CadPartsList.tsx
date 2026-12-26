@@ -34,13 +34,17 @@ import { groupsAround, noteOf, type PieceNote, type RobotRow, robotRows } from "
 
 export const PIECE_NOTES = {
   loading: msg("Loading"),
-  failed: msg("Its shape could not be loaded. Sync to try again."),
+  failed: msg("Its shape could not be loaded."),
   "no-shape": msg("Onshape has no shape for it."),
-  lost: msg("Its part is gone from the Part Studio."),
+  lost: msg(
+    "Its part is gone from the Part Studio. Take it out of the assembly in Onshape, or bring the part back.",
+  ),
   unreadable: msg("Onshape does not say enough to show it."),
   hidden: msg("Hidden in Onshape"),
   suppressed: msg("Switched off in Onshape"),
-  unbuilt: msg("Not drawn now. It is still being built, or your part does not make it any more."),
+  unbuilt: msg(
+    "Not drawn now. It is still being built, or your part does not make it any more. Then take it back.",
+  ),
 } satisfies Record<PieceNote, unknown>;
 const WARNINGS: ReadonlySet<PieceNote> = new Set([
   "failed",
@@ -64,8 +68,8 @@ function useRows(assembly: CadAssembly, newPieces: ReadonlyArray<CadAssemblyPiec
   return { rows, newRows, setOpened, search, setSearch };
 }
 
-/** A click on the model, or on the new parts count in the header. */
-export type ClickedPart = { readonly id: string } | { readonly newParts: true };
+/** A click on the model, on a note about some parts, or on the new parts count in the header. */
+export type ClickedPart = { readonly ids: ReadonlyArray<string> } | { readonly newParts: true };
 
 /** What the assembly is made of, in Onshape's own groups. Beside the model, like the list of features. */
 export function CadPartsList(props: {
@@ -105,11 +109,14 @@ export function CadPartsList(props: {
     if ("newParts" in clicked) {
       setShown(clicked);
       setSearch("");
-    } else if (props.selected.includes(clicked.id)) {
-      const { id } = clicked;
+    } else if (clicked.ids.every((id) => props.selected.includes(id))) {
       setShown(clicked);
-      if (![...newRows, ...rows].some((row) => row.isOpen === null && row.partIds.includes(id))) {
-        setOpened((opened) => new Set([...opened, ...groupsAround(id)]));
+      const visible = new Set(
+        [...newRows, ...rows].flatMap(({ isOpen, partIds }) => (isOpen === null ? partIds : [])),
+      );
+      const unseen = clicked.ids.filter((id) => !visible.has(id));
+      if (unseen.length > 0) {
+        setOpened((opened) => new Set([...opened, ...unseen.flatMap(groupsAround)]));
         setSearch("");
       }
     }
@@ -141,6 +148,7 @@ export function CadPartsList(props: {
       : partIds.length <= lit.size && partIds.every((id) => lit.has(id)));
   return (
     <section
+      data-parts-list
       aria-label={gt`Parts`}
       data-cad-in-use={(search === "" ? undefined : "picked") satisfies InUse}
       className={cn(
