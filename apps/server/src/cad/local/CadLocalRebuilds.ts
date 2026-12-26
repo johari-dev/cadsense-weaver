@@ -680,8 +680,10 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       }),
     );
 
-  const measureOption: CadLocalRebuilds["Service"]["measureOption"] = (threadId, features) =>
-    Effect.gen(function* () {
+  const measureOption: CadLocalRebuilds["Service"]["measureOption"] = Effect.fn(
+    "CadLocalRebuilds.measureOption",
+  )(
+    function* (threadId, features) {
       const dir = yield* fs.makeTempDirectoryScoped();
       const modelPath = path.join(dir, "option.cadm");
       const built = yield* builder.build({
@@ -710,12 +712,12 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         .update(bytes.subarray(8 + length))
         .digest("hex");
       return { volumeMm3: built.volumeMm3, shape };
-    }).pipe(
-      Effect.scoped,
-      Effect.catchTag("PlatformError", () =>
-        Effect.fail(new CadRequestError({ reason: "storage-failed" })),
-      ),
-    );
+    },
+    Effect.scoped,
+    Effect.catchTags({
+      PlatformError: () => Effect.fail(new CadRequestError({ reason: "storage-failed" })),
+    }),
+  );
 
   const notCompared = (
     reason: Extract<CadShapeCheck, { readonly _tag: "not-compared" }>["reason"],

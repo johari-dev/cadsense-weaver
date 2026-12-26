@@ -263,7 +263,7 @@ export function CadShapeRow(props: {
             className="self-start"
             variant="outline"
             onClick={() => {
-              setIsSaving(false);
+              setSaving(false);
               onLookAt(null);
               setPicker({ id: offer, open: true });
             }}

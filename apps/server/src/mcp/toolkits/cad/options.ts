@@ -121,7 +121,7 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
       operations: diffFeatures(start.baseFeatures, workingFeatures),
     });
     if (issue) {
-      problems.push(`${name}: ${issue.feature} — ${issue.problem} ${issue.fix}`);
+      problems.push(`${name}: ${issue.feature}. ${issue.problem} ${issue.fix}`);
       continue;
     }
     const built = yield* measure(workingFeatures);

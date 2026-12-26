@@ -42,7 +42,7 @@ export function CadOptions(props: {
     !lookingAt.hold?.isHeld &&
     lookingAt.result?.modelId &&
     !lookingAt.result.stop;
-  const useChoice = async () => {
+  const applyChoice = async () => {
     if (!active || !ready || busy || !active.canRestore || selected?.isCurrent) return;
     setBusy(true);
     const result = await choose({
@@ -72,14 +72,13 @@ export function CadOptions(props: {
           {props.items.map(
             ({ name, option, milestoneId }) =>
               option && (
-                <Button
+                <button
+                  type="button"
                   key={milestoneId}
-                  variant="ghost-muted"
-                  size="sm"
                   aria-pressed={active?.milestoneId === milestoneId}
                   title={name ?? undefined}
                   aria-label={gt`Preview ${{ letter: option.letter }} · ${{ name: name ?? "" }}`}
-                  className="h-auto min-w-0 flex-col gap-0.5 py-1.5 aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                  className="flex min-w-0 cursor-pointer flex-col items-center gap-0.5 rounded-md px-2 py-1.5 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground"
                   disabled={busy}
                   onClick={() => {
                     setError(null);
@@ -92,7 +91,7 @@ export function CadOptions(props: {
                   <span className="text-xs tabular-nums opacity-80">
                     {Number((option.volumeMm3 / 1000).toPrecision(4))} cm³
                   </span>
-                </Button>
+                </button>
               ),
           )}
         </div>
@@ -126,7 +125,7 @@ export function CadOptions(props: {
               <Button
                 size="xs"
                 disabled={!ready || busy}
-                onClick={() => void useChoice()}
+                onClick={() => void applyChoice()}
               >{gt`Use ${{ letter: selected.letter }}`}</Button>
             )}
           </div>
