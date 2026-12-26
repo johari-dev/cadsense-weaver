@@ -3576,8 +3576,8 @@ it("shows a drive only on its drawing and previews parts without disturbing a pi
   await act(() => app.cad.set({ drive: { study: driveStudy, check: null } }));
   await toggle.click();
   const drive = page.getByRole("region", { name: "Drive" });
-  await expect.element(drive).toHaveTextContent("1.25× motor");
-  await expect.element(drive).toHaveTextContent("reversed");
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/1\.25× motor/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/reversed/));
   const frame = app.viewer.canvas.closest("[data-cad-frame]")!;
   expect(frame.getBoundingClientRect().bottom).toBeLessThanOrEqual(
     drive.element().getBoundingClientRect().top,
@@ -3612,9 +3612,9 @@ it("shows a drive only on its drawing and previews parts without disturbing a pi
   );
   await expect.element(toggle).toBeVisible();
   if (drive.elements().length === 0) await toggle.click();
-  await expect.element(drive).toHaveTextContent("CAD changed");
-  await expect.element(drive).toHaveTextContent("roller");
-  await expect.element(drive).not.toHaveTextContent("1.25");
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/CAD changed/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/roller/));
+  await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/1\.25/));
 });
 
 it("marks an unloaded speed ceiling and limits estimates to the named pair in this position", async () => {
@@ -3644,15 +3644,52 @@ it("marks an unloaded speed ceiling and limits estimates to the named pair in th
   });
   await button("Drive check").click();
   const drive = page.getByRole("region", { name: "Drive" });
-  await expect.element(drive).toHaveTextContent("7,500 rpm");
-  await expect.element(drive).toHaveTextContent("Out of reach");
-  await expect.element(drive).toHaveTextContent("28.2 mm");
-  await expect.element(drive).toHaveTextContent("Plate");
-  await expect.element(drive).toHaveTextContent("Bumper");
-  await expect.element(drive).toHaveTextContent("Other plate");
-  await expect.element(drive).toHaveTextContent("Usable stroke unknown");
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/7,500 rpm/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Out of reach/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/28\.2 mm/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Plate/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Bumper/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Other plate/));
+  await vi.waitFor(() => expect(drive.element().textContent).toMatch(/Usable stroke unknown/));
   await shot("drive-goal");
   await act(() => app.cad.set({ drive: { study: driveStudy, check: null } }));
-  await expect.element(drive).not.toHaveTextContent("7,500 rpm");
-  await expect.element(drive).not.toHaveTextContent("28.2 mm");
+  await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/7,500 rpm/));
+  await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/28\.2 mm/));
+});
+
+it("keeps the frame still during a drag and displays small reductions accurately", async () => {
+  const proposal = driveStudy.proposal!;
+  const study = {
+    ...driveStudy,
+    proposal: {
+      ...proposal,
+      groups: proposal.groups.map((group) =>
+        group.drive?.kind === "crossed_belt"
+          ? { ...group, drive: { ...group.drive, teeth: { driver: 1, driven: 64 } } }
+          : group,
+      ),
+    },
+  };
+  await using app = await openRobot({ ...withNew(BRACES), drive: { study, check: null } });
+  await button("Drive check").click();
+  const ratio = page.getByText(/0\.01563× motor/);
+  const frame = app.viewer.canvas.closest("[data-cad-frame]")!;
+  await app.click("placed-1");
+  const up = slider("Up");
+  await expect.element(up).toBeVisible();
+  const height = frame.clientHeight;
+  app.viewer.project = ([x, , z]) => ({ x: 380 + x * 1000, y: frame.clientHeight / 2 - z * 1000 });
+  await drag(
+    up.element(),
+    { x: 0, y: -60 },
+    () => {
+      expect(frame.clientHeight).toBe(height);
+      expect(
+        ratio.elements().every((element) => !element.checkVisibility({ visibilityProperty: true })),
+      ).toBe(true);
+    },
+    { steps: 5 },
+  );
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1100, 0, 60]));
+  await expect.element(ratio).toBeVisible();
 });
