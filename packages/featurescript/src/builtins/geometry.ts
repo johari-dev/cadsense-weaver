@@ -51,6 +51,7 @@ import { cutEach, type CutParts } from "./cuts.ts";
 import { tidied } from "./faceEdit.ts";
 import {
   idOf,
+  isOrdered,
   kernel,
   magnitude,
   normalized,
@@ -364,6 +365,22 @@ function extrudeCurves(
   const placed = given === undefined ? new oc.gp_Trsf() : toTrsf(call, oc, given);
   if (placed.IsNegative())
     return call.unsupported("Extruding mirrored curves into a surface is not supported locally.");
+  // Only a sketch's own curve is known to run the way it's drawn, not a region's or a part's edge.
+  if (picked.some(({ sketch }) => typeof sketch?.entityId !== "string"))
+    return call.unsupported(
+      "Extruding other edges than a sketch's own curves into a surface is not supported locally yet. Pick lines drawn in a sketch.",
+    );
+  for (const { shape } of picked) {
+    const [x, y, z] = model.sketchPlane(shape)?.normal ?? [0, 0, 0];
+    const normal = new oc.gp_Vec(x, y, z).Transformed(placed);
+    if (
+      normal.Crossed(new oc.gp_Vec(...direction)).Magnitude() > SQUARE ||
+      normal.Magnitude() < 0.5
+    )
+      return call.unsupported(
+        "Extruding curves into a surface at a slant to their sketch is not supported locally yet.",
+      );
+  }
   const curves = picked.map((entity) => ({
     ...entity,
     shape: new oc.BRepBuilderAPI_Transform(entity.shape, placed, true, false).Shape(),
@@ -374,16 +391,19 @@ function extrudeCurves(
   const [x, y, z] = direction.map((c, i) => from[i]! - c * back) as [number, number, number];
   const atStart = flatAt([x, y, z], direction);
   const entityOf = new Map(segments.map((segment, i) => [segment, picked[i]!]));
+  const ordered = isOrdered(call, model, oc, definition.getField("entities"));
   const surfaces = chainsOf(call, segments, "surface").map((chain) => {
     const { first, picked: sources, segments: drawn, closed } = chain;
     const isCircle = isWhole(first);
     // Around a loop, "to the right" is outward counterclockwise. Where the two rules disagree, only a
     // circle's answer is recorded.
-    const inward = first.arc?.turn === -1 || (closed && !isCounterclockwise(drawn));
-    const isDrawn = typeof entityOf.get(first)!.sketch?.entityId === "string";
-    if (!isDrawn || (inward && !isCircle))
+    // Where the picks don't say which curve is first, each of them could be.
+    const firsts = ordered ? [first] : sources;
+    const inward =
+      firsts.some(({ arc }) => arc?.turn === -1) || (closed && !isCounterclockwise(drawn));
+    if (!isCircle && (inward || firsts.some((one) => !drawn.includes(one))))
       return call.unsupported(
-        "Which way Onshape has this surface face isn't known. Start with a line drawn in the sketch, or extrude the other way.",
+        "Which way Onshape has this surface face isn't known. Pick its curves one by one, starting with a line drawn in the sketch, or extrude the other way.",
       );
     if (runsOver(drawn, closed))
       return call.unsupported(

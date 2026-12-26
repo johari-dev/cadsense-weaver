@@ -129,6 +129,20 @@ export const it = function(context is Context)
     );
   });
 
+  it("aren't rounded, but stay where that stops", () => {
+    const corner = path(line("a", [0, 0], [30, 0]), line("b", [30, 0], [30, 20]));
+    const side = surface(["a", "b"].map(edge));
+    const upright = 'qParallelEdges(qCreatedBy(makeId("Wall"), EntityType.EDGE), vector(0, 0, 1))';
+    const round = feature("Round", "fillet", [
+      written("entities", `qContainsPoint(${upright}, vector(30, 0, 5) * millimeter)`),
+      amount("radius", "2 mm"),
+      flag("tangentPropagation", true),
+    ]);
+    const made = boxes([corner, side, round], "SHEET");
+    expect(made.why).toMatch(/a surface is not supported/);
+    expect(made.boxes).toEqual([[0, 0, 0, 30, 20, 10]]);
+  });
+
   it("stop where Onshape's answer isn't known", () => {
     const stops = (features: readonly FeatureJson[], why: RegExp) => {
       const made = boxes(features, "SHEET");
@@ -150,7 +164,14 @@ export const it = function(context is Context)
     stops([bow, surface([edge("a")], true)], which);
     // An edge of a region, not a curve of the sketch.
     const region = `qFarthestAlong(qAdjacent(qSketchRegion(makeId("Path")), AdjacencyType.EDGE, EntityType.EDGE), vector(0, -1, 0))`;
-    stops([clockwise, surface([region])], which);
+    stops([clockwise, surface([region])], /a sketch's own curves/);
+    // Every curve at once, drawn both ways: which one is first isn't known.
+    const mixed = path(line("a", [0, 0], [10, 0]), line("b", [20, 0], [10, 0]));
+    const every = 'qBodyType(qCreatedBy(makeId("Path"), EntityType.EDGE), BodyType.WIRE)';
+    stops([mixed, surface([every])], which);
+    expect(boxes([mixed, surface(["a", "b"].map(edge))], "SHEET").why).toBe("");
+    const onward = path(line("a", [0, 0], [10, 0]), line("b", [10, 0], [20, 0]));
+    expect(boxes([onward, surface([every])], "SHEET").why).toBe("");
     const fork = path(
       line("a", [0, 0], [30, 0]),
       line("b", [30, 0], [50, 0]),

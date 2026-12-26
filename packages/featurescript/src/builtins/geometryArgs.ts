@@ -80,6 +80,14 @@ const queryEnv = (call: BuiltinCall, model: ModelContext, oc: Oc): QueryEnv => (
 export const resolve = (call: BuiltinCall, model: ModelContext, oc: Oc, query: FsValue): Entity[] =>
   evaluateQuery(queryEnv(call, model, oc), query);
 
+/** Whether a query finds things in an order that's known in Onshape: its picks name them one by one. */
+export const isOrdered = (call: BuiltinCall, model: ModelContext, oc: Oc, query: FsValue) => {
+  const env = queryEnv(call, model, oc);
+  return (
+    !model.exact || picksIn(query).every((pick) => inOrder(asPick(env, pick.label), pick.query))
+  );
+};
+
 /** How a builtin that takes one entity tells what will do. */
 interface Taking {
   /** Which entities it looks at; the rest are passed over. */

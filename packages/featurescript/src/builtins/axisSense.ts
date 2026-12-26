@@ -1,5 +1,5 @@
 import type { Entity, GeometryState, Origin } from "../geometry/Model.ts";
-import { curveKind, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
+import { curveKind, subShapes, surfaceKind, xyz, type Oc, type Shape } from "../geometry/occt.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import { stateAfter, stateBefore, type ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, untag } from "../runtime/Value.ts";
@@ -139,6 +139,10 @@ const isRound = (oc: Oc, face: Entity | undefined) =>
     surfaceKind(new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true)),
   );
 
+/**
+ * The way of a face's axis: of every wall that merged into it, or that goes on from it and would have
+ * merged in Onshape. Null where they don't agree.
+ */
 function faceSense(
   call: BuiltinCall,
   oc: Oc,
@@ -146,7 +150,62 @@ function faceSense(
   model: ModelContext,
   face: Entity,
 ): Vec3 | null {
-  const origin = state.origins.get(face.id)?.[0];
+  const sense = wallSense(call, oc, state, model, face, face.id);
+  const pieces = [face.id, ...carriedOn(oc, state, face)];
+  const others = pieces.flatMap((id) => [
+    ...(id === face.id ? [] : [id]),
+    ...[...ancestors(state, id)].filter(
+      (from) => state.origins.has(from) || !state.continued.get(from)?.length,
+    ),
+  ]);
+  const agrees = (id: string) => {
+    const other = wallSense(call, oc, state, model, face, id);
+    return sense && other && sense.reduce((sum, c, i) => sum + c * other[i]!, 0) > 0;
+  };
+  return others.every(agrees) ? sense : null;
+}
+/** Faces of the same body on the same cylinder that share an edge with `face`. */
+function carriedOn(oc: Oc, state: GeometryState, face: Entity): string[] {
+  const cylinder = (shape: Shape) => {
+    const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
+    return surfaceKind(surface) === "Cylinder" ? surface.Cylinder() : null;
+  };
+  const own = cylinder(face.shape);
+  if (!own) return [];
+  const edges = subShapes(oc, face.shape, "EDGE");
+  return [...state.entities.values()].flatMap(({ id, type, body, shape }) => {
+    if (type !== "FACE" || body !== face.body || id === face.id) return [];
+    const other = cylinder(shape);
+    return other &&
+      Math.abs(other.Radius() - own.Radius()) < ON_CYLINDER &&
+      [other.Axis(), other.Axis().Reversed()].some((axis) =>
+        own.Axis().IsCoaxial(axis, ON_CYLINDER, ON_CYLINDER),
+      ) &&
+      subShapes(oc, shape, "EDGE").some((edge) => edges.some((one) => one.IsSame(edge)))
+      ? [id]
+      : [];
+  });
+}
+/** How near two cylinders are to be one, in meters and radians. */
+const ON_CYLINDER = 1e-8;
+/** Every entity `id` came from as the same thing going on. */
+function ancestors(state: GeometryState, id: string): Set<string> {
+  const found = new Set(state.continued.get(id));
+  for (const one of found) for (const from of state.continued.get(one) ?? []) found.add(from);
+  found.delete(id);
+  return found;
+}
+
+/** The way of `face`'s axis, going by how `id` was made, a wall that it is or came from. */
+function wallSense(
+  call: BuiltinCall,
+  oc: Oc,
+  state: GeometryState,
+  model: ModelContext,
+  face: Entity,
+  id: string,
+): Vec3 | null {
+  const origin = state.origins.get(id)?.[0];
   if (!origin || (origin.kind !== "SWEPT" && origin.kind !== "BLEND")) return null;
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face.shape), true);
   const kind = surfaceKind(surface);
@@ -157,7 +216,7 @@ function faceSense(
       kind === "Cylinder" ? givenDirection(call, model, origin, "opExtrude", "direction") : null,
     );
   const made = stateAfter(state, origin.operation);
-  const whole = made && earlier(state, face.id, made);
+  const whole = made && earlier(state, id, made);
   if (!uncut || whole?.bodyType !== "SOLID") return null;
   const at = cone?.apex ?? xyz(surface.Cylinder().Location());
   /** Whether the face is seen from outside, as a post's is; null when that can't be told. */
