@@ -573,9 +573,7 @@ chapter("A new hole", async () => {
     await apply();
     await readyAndChecked(page);
     // This computer cannot build a hole that hangs on a click, so there is no preview to compare with.
-    await sees(
-      "Not compared, because Weaver could not hold Onshape's shape against a reliable one from this computer.",
-    );
+    await sees("Weaver could not compare Onshape's shape with one from this computer.");
     await sees(WARNING);
     const said = await panel().getByText(WARNING).first().innerText();
     return [said, check("It names the hole", said.includes("Hole 1"), true)];
@@ -597,8 +595,11 @@ chapter("Onshape builds something else", async () => {
   const orangeOnModel = async (page: Page) => {
     await seesLiveModel(page);
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
-    const [width, height] = [Math.round(canvas.width * 0.7), Math.round(canvas.height * 0.6)];
+    // Not the card over it, whose title is nearly orange too.
+    const below = (await panel().getByRole("region").first().boundingBox())!;
+    const width = Math.round(canvas.width * 0.7);
     const y = Math.round(canvas.y + canvas.height * 0.2);
+    const height = Math.round(below.y) - y;
     const data = await pixels(page, { x: Math.round(canvas.x), y, width, height });
     const marked = Array.from({ length: width * height }, (_, at) => at).filter((at) => {
       const [red = 0, green = 0, blue = 0] = data.slice(at * 4, at * 4 + 3);

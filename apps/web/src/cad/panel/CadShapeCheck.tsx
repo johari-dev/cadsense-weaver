@@ -87,37 +87,13 @@ export function ShapeAgrees({ shape }: { readonly shape: CadShapeCheck | undefin
     case "same":
       return <T>Onshape built the same shape as this computer did.</T>;
     case "not-compared":
-      switch (shape.reason) {
-        case "not-built-here":
-          return (
-            <T>
-              Not compared, because Weaver could not hold Onshape's shape against a reliable one
-              from this computer. Look at the model before you merge.
-            </T>
-          );
-        case "no-shape":
-          return (
-            <T>
-              Not compared, because Weaver does not have the whole model of the temporary branch.
-            </T>
-          );
-        case "out-of-time":
-          return <T>Not compared, because it took too long. Look at the model before you merge.</T>;
-        case "copy-changed":
-          return (
-            <T>
-              Not compared, because this computer's copy of the part has changed since. Look at the
-              model before you merge.
-            </T>
-          );
-        case "newer-main":
-          return (
-            <T>
-              Not compared, because Onshape had a newer version than the draft was made from. Look
-              at the model before you merge.
-            </T>
-          );
-      }
+      // The reason is only for looking into it: each has causes that no short text is true for.
+      return (
+        <T>
+          Weaver could not compare Onshape's shape with one from this computer. Look at the model
+          before you merge.
+        </T>
+      );
     default:
       return null;
   }

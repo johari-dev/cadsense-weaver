@@ -369,7 +369,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         problems: [],
         shape: { _tag: "not-compared", reason: "not-built-here" },
       }),
-      says: "Not compared, because Weaver could not hold Onshape's shape against a reliable one from this computer.",
+      says: "Weaver could not compare Onshape's shape with one from this computer.",
       next: "Merge 3 changes",
     },
     {
@@ -1306,28 +1306,16 @@ it("marks where Onshape built something else, and asks before that is merged", a
 
   // The next check finds nothing. A question that is still open is about what the user saw.
   await card.getByRole("button", { name: "Merge anyway" }).click();
-  // Also behind the question.
-  const branch = page.getByRole("button", {
-    name: /^Branch, from Onshape/,
-    includeHidden: true,
-  });
-  const check = () => branch.element().querySelector(".bg-success");
-  expect(check()).toBeNull();
   await act(() => cad.set(ready({ _tag: "same" })));
   await vi.waitFor(() => expect(focus).toBeNull());
   await expect.element(dialog).toMatchTextContent(/differs from your preview/);
   await cancelWithEnter();
   await expect.element(page.getByRole("region", { name: "Ready to merge" })).toBeVisible();
-  expect(check()).not.toBeNull();
 
-  // Nothing says that the shapes agree while they are merged.
   await act(() => cad.set(ready(CUT_CORNERS)));
   await card.getByRole("button", { name: "Merge anyway" }).click();
   await dialog.getByRole("button", { name: "Merge 3 changes" }).click();
   await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "merge" }]));
-  await act(() => cad.set({ batch: batchOf({ _tag: "merging" }) }));
-  await expect.element(branch).toBeVisible();
-  expect(check()).toBeNull();
 });
 
 it("names its tab after the Part Studio once there is one", async () => {

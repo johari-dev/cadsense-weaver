@@ -25,12 +25,12 @@ export type CadShapePlace = typeof CadShapePlace.Type;
 /** What Onshape built of a send, held against what this computer built of the very same draft. */
 export const CadShapeCheck = Schema.Union([
   Schema.TaggedStruct("same", {}),
-  /** Nobody knows whether they are the same. Never say that they are. */
+  /** Nobody knows whether they are the same. Never say that they are. The reason is for looking into it. */
   Schema.TaggedStruct("not-compared", {
     reason: Schema.Literals([
-      /** Not all of the draft was built here, the unedited part is not built as Onshape does, or a shape was unreadable. */
+      /** There is no shape from this computer to rely on, or it could not be read or drawn. */
       "not-built-here",
-      /** Onshape's shape did not arrive or could not be stored, or not all of its parts did. */
+      /** Nobody knows whether all of the branch's shape is here. */
       "no-shape",
       "out-of-time",
       /** The local copy was synced or replaced since, so the draft that was sent cannot be built any more. */
