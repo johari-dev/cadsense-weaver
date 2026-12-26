@@ -784,8 +784,15 @@ it.each([
   const spots = record?.kind === "cad" ? record.spots : undefined;
   expect(spots).toHaveLength(1);
   const { middle: spot, min, max } = spots![0]!;
+  const drawn = JSON.stringify({
+    spot,
+    min,
+    max,
+    middle,
+    now: app.shown.viewer!.project([0, 0, 0.015]),
+  });
   for (const [axis, value] of [0, 0, 15].entries())
-    expect(Math.abs(spot[axis]! - value)).toBeLessThan(1);
+    expect(Math.abs(spot[axis]! - value), drawn).toBeLessThan(1);
   const [wide, tall] = [max[0]! - min[0]!, max[1]! - min[1]!];
   expect(wide).toBeGreaterThan(1);
   expect(Math.abs(wide / tall - 1)).toBeLessThan(0.15);
