@@ -791,6 +791,7 @@ const published = ({ batch, checked, retiredBranches, agreed, asks }: SavedBatch
     plan: { ...plan, operations },
     checkedBranch: checked?.microversionId ?? null,
     ...(hasLanded(state) && checked?.modelId !== undefined && { hasBranchShape: true }),
+    ...(checked?.isUnseen && { isUnseen: true }),
     ...(agreed && { agreed: saidOf(checked) }),
     ...(asks && state._tag === "ready-to-merge" && { asks }),
     replacedBranchIds: retiredBranches.map(({ workspaceId }) => workspaceId),
@@ -1907,6 +1908,7 @@ const make = Effect.gen(function* () {
   const readParts = (
     { saved: { batch, accountId } }: Job,
     microversionId: OnshapeMicroversionId,
+    timeout: Duration.Input,
   ): Effect.Effect<PartsList | null> =>
     listParts({
       bridge,
@@ -1918,7 +1920,7 @@ const make = Effect.gen(function* () {
         configuration: "default",
       },
     }).pipe(
-      Effect.timeout("10 seconds"),
+      Effect.timeout(timeout),
       Effect.catch((error) =>
         Effect.logWarning("Onshape did not list the parts of a version.", { error }).pipe(
           Effect.as(null),
@@ -2715,7 +2717,11 @@ const make = Effect.gen(function* () {
         whyAskAfter(saved, saved.agreed, { _tag: "ready-to-merge", ...found }) === null;
       if (goesOn(job)) {
         const [onBranch, inMain] = yield* Effect.all(
-          [readParts(job, microversionId), readParts(job, checkedAgainst)],
+          [
+            // As long as with the shape, which gets this list if it is read after all.
+            readParts(job, microversionId, SHAPE_TIMEOUT),
+            readParts(job, checkedAgainst, "10 seconds"),
+          ],
           { concurrency: 2 },
         );
         lists = { onBranch, inMain };

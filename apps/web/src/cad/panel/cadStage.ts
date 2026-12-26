@@ -168,11 +168,8 @@ export const shapesOf = (
     const { draftRevision, modelId } = local;
     shapes.push({ _tag: "local", draftRevision, modelId });
   }
-  if (
-    batch?.state._tag === "ready-to-merge" ||
-    batch?.state._tag === "merging" ||
-    (batch !== null && isComingUp(batch, copy))
-  ) {
+  const isChecked = batch?.state._tag === "ready-to-merge" || batch?.state._tag === "merging";
+  if (batch !== null && ((isChecked && !batch.isUnseen) || isComingUp(batch, copy))) {
     shapes.push({ _tag: "batch", batchId: batch.batchId });
   }
   return shapes;

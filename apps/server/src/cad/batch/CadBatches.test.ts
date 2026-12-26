@@ -13121,12 +13121,18 @@ scenario(
       world.comparing.before = NOT_HERE;
       // Onshape never answers with the shape on the branch.
       world.onshape.interfere({ on: isFaces, before: Effect.never });
+      const { heard, through } = yield* follow(world);
       yield* world.sendAll;
       yield* world.landed;
       const { state, agreed } = yield* world.rested;
       assert.strictEqual(state._tag, "merged");
       assert.deepEqual(agreed, { isShapeUnsure: true });
       assert.isNull(world.shape());
+      yield* through("merged");
+      // The panel is told before it would look for one.
+      const isMerging = ({ state }: CadBatch) =>
+        state._tag === "ready-to-merge" || state._tag === "merging";
+      assert.isTrue(heard.filter(isMerging).every(({ isUnseen }) => isUnseen === true));
       assert.deepEqual(world.comparing.asked, []);
       const { onshape } = world;
       assert.isFalse(
@@ -13301,20 +13307,29 @@ scenario("one click: Q14 a merge that never arrived leaves the user with the sha
   }),
 );
 
-scenario("one click: Q15 a preview that can suddenly compare is not passed over", (world) =>
-  Effect.gen(function* () {
-    world.change(wider);
-    world.comparing.before = NOT_HERE;
-    world.comparing.check = differsAt();
-    // Another window brings what the preview lacked, while the lists of parts are on their way.
-    world.onshape.interfere({
-      on: listsParts,
-      before: Effect.sync(() => void (world.comparing.before = null)),
-    });
-    yield* world.sendAll;
-    yield* waits(world, "ready-to-merge", "shape-differs");
-    assert.isNotNull(world.shape());
-  }),
+scenario(
+  "one click: Q15 a preview that can suddenly compare is not passed over, however slow the parts are",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      const onBranch = isOnBranch(world);
+      world.comparing.check = differsAt();
+      // Another window brings what the preview lacked, while the lists of parts are on their way.
+      world.onshape.interfere({
+        on: (call) => listsParts(call) && onBranch(call),
+        before: Effect.sync(() => void (world.comparing.before = null)).pipe(
+          Effect.andThen(TestClock.adjust("11 seconds")),
+        ),
+      });
+      yield* world.sendAll;
+      yield* waits(world, "ready-to-merge", "shape-differs");
+      assert.isNotNull(world.shape());
+      assert.isNotEmpty(
+        world.comparing.asked.at(-1)!.onshape.partIds,
+        "the list came late, not never",
+      );
+    }),
 );
 
 scenario(
