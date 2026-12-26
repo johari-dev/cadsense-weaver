@@ -20,6 +20,7 @@ import {
   OnshapeFeatureId,
   type ProjectId,
   ThreadId,
+  type DesktopBridge,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
@@ -912,7 +913,9 @@ chapter("Another Onshape account", async () => {
   await step("Open the bracket", () => openBracket("Another account"));
   await step("Bob signs in, and may not send what Ada opened", async (page) => {
     await draftSize("width", "90 mm");
-    await page.evaluate(() => window.desktopBridge?.signOutOfOnshape());
+    await page.evaluate(() =>
+      (window as Window & { desktopBridge?: DesktopBridge }).desktopBridge?.signOutOfOnshape(),
+    );
     onshape.sitDown("bob");
     const asks = panel().getByRole("button", { name: "Sign in to Onshape" });
     await asks.first().click();
