@@ -8700,5 +8700,10 @@
   "392e065b22df15f5": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
   "6f8245f58e16d864": "Aby je wysłać, otwórz jedną ze swoich części tego robota.",
   "e255c55b01306c8d": "Twoja otwarta część nie jest w dokumencie robota, więc nie można ich z nią wysłać.",
-  "a4245f5eb5270bca": "Przekrój przez część"
+  "a4245f5eb5270bca": "Przekrój przez część",
+  "13637234b136936e": "Wersja robocza zmieniła się od tego czasu. Zamknij to i wybierz ścianę ponownie na nowym kształcie.",
+  "1c29588db7bc3623": "Wersja robocza zmieniła się od zbudowania tego kształtu. Spróbuj ponownie, gdy nowy będzie gotowy.",
+  "41e939bc5d50f7de": "Ten komputer nie zdołał zbudować całej wersji roboczej, więc do jej kształtu nie można nic dodać.",
+  "0ffaf0f03ad5f732": "Tej ściany nie można jeszcze użyć. Na kształcie z tego komputera wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część.",
+  "21ce29ba6958c96a": "Ten kształt nie ma jeszcze ściany, której to narzędzie może użyć. Działa tu tylko początek lub koniec wyciągnięcia, od którego zaczęła się część."
 }

@@ -1485,6 +1485,41 @@ chapter("A part from nothing", async () => {
       return [`Its middle: ${middle}`, check("Asked of Onshape", onshape.asked() - calls, 0)];
     },
   );
+  await step("A hole by hand goes on it too, and this computer builds it", async (page) => {
+    const calls = onshape.asked();
+    const canvas = (await panel().locator("canvas").first().boundingBox())!;
+    await button("Add hole").click();
+    // The plate, between the boss and its right corner.
+    await page.mouse.click(canvas.x + canvas.width * 0.7, canvas.y + canvas.height * 0.5);
+    await panel().getByLabel("Diameter").fill("5 mm");
+    await panel().getByLabel("Diameter").press("Enter");
+    // The list opens on the new feature, over the button that counts them.
+    await sees(/^Hole 1$/);
+    await button(`${NEW_FEATURES + 2} changes`).waitFor();
+    const threadId = await currentThread(page);
+    const built = await ask(page, (client) =>
+      client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+        Stream.filter(({ result }) => result?.features.length === NEW_FEATURES + 2),
+        Stream.runHead,
+        Effect.map((found) => Option.getOrThrow(found).result),
+      ),
+    );
+    await seesLocalShape(page);
+    const [sketch] = (
+      await ask(page, (client) => client["cad.readDraft"]({ threadId }))
+    ).workingFeatures.slice(-2);
+    const picked = /qCapEntity\(makeId\(\\"([\w-]+)/.exec(JSON.stringify(sketch))?.[1];
+    // The other steps know the part without it.
+    await button(/^Undo/).click();
+    await button("Close").click();
+    await button(`${NEW_FEATURES} features`).waitFor();
+    await seesLocalShape(page);
+    return [
+      check("Where the build stopped", built?.stop, null),
+      check("Whose face it starts from", picked, "own-base"),
+      check("Asked of Onshape", onshape.asked() - calls, 0),
+    ];
+  });
   await step("It is all there after a restart", async () => {
     await running.kill();
     running = await start();

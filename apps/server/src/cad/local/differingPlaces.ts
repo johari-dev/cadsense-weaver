@@ -25,7 +25,7 @@ const FACE_SHARE = 0.5;
 const MAX_PLACES = 50;
 /** For how far off a place is, so many spots of it are enough, */
 const MAX_SPOTS = 400;
-/** and so many tell whether there is less or more. */
+/** and so many that can tell are asked whether there is less or more. */
 const MAX_SIDES = 40;
 /** Without any surface, so many lines are tried across a place each way, and so many points on each of them. */
 const PROBES = 7;
@@ -306,9 +306,9 @@ const distanceTo = ({ pieces, tree }: Side, at: Vector) => {
   }
 };
 
-/** Where a line through a point goes through a side's surface, as distances along `RAY`, in no order. */
-const crossingsOf = ({ pieces }: Side, [x, y, z]: Vector) => {
-  const crossings: Array<number> = [];
+/** Where a line through a point goes through the surface of each part of a side, as distances along `RAY`. */
+const crossingsOf = ({ pieces, owners }: Side, [x, y, z]: Vector) => {
+  const crossings = new Map<Part, Array<number>>();
   const [rx, ry, rz] = RAY;
   for (let at = 0; at < pieces.length; at += 10) {
     const [ax, ay, az] = [pieces[at]! - x, pieces[at + 1]! - y, pieces[at + 2]! - z];
@@ -330,13 +330,16 @@ const crossingsOf = ({ pieces }: Side, [x, y, z]: Vector) => {
     const [qx, qy, qz] = [uy * az - uz * ay, uz * ax - ux * az, ux * ay - uy * ax];
     const t = (rx * qx + ry * qy + rz * qz) / size;
     if (t < 0 || s + t > 1) continue;
-    crossings.push((vx * qx + vy * qy + vz * qz) / size);
+    const { part } = owners[at / 10]!;
+    const ofPart = crossings.get(part) ?? [];
+    crossings.set(part, ofPart);
+    ofPart.push((vx * qx + vy * qy + vz * qz) / size);
   }
-  return crossings;
+  return [...crossings.values()];
 };
-/** Whether a point of that line is inside of the solids, by how often the rest of it leaves them. */
-const isInside = (crossings: ReadonlyArray<number>, along: number) =>
-  crossings.filter((crossing) => crossing > along).length % 2 === 1;
+/** Whether a point of that line is inside of any part, by how often the rest of the line leaves it. */
+const isInside = (crossings: ReturnType<typeof crossingsOf>, along: number) =>
+  crossings.some((ofPart) => ofPart.filter((crossing) => crossing > along).length % 2 === 1);
 
 /** Some of a list, spread evenly over it. */
 const some = <A>(list: ReadonlyArray<A>, most: number) => {
@@ -361,15 +364,28 @@ const farthestOf = (patches: ReadonlyArray<Patch>, across: number, ours: Side, t
 };
 
 /**
- * Whether Onshape has less or more at a place, by its pieces of surface. One that only Onshape has lies in our
- * material where it took some away, and outside of it where it has more. One that only we have tells the
- * same the other way round.
+ * Whether Onshape has less or more at a place: by what is close before and behind each of its pieces of surface.
+ * Where two parts touch or are in each other, there is material on both sides, here as there. Such a piece
+ * cannot tell, so others are asked, a few from everywhere at a time.
  */
 const materialAt = (patches: ReadonlyArray<Patch>, ours: Side, theirs: Side) => {
-  const less = patches.filter(({ middle, isOnshapes }) =>
-    isOnshapes ? isInside(crossingsOf(ours, middle), 0) : !isInside(crossingsOf(theirs, middle), 0),
-  ).length;
-  return materialOf(less, patches.length - less);
+  let [less, more] = [0, 0];
+  const spots = some(patches, MAX_SPOTS);
+  const rounds = Math.ceil(spots.length / MAX_SIDES);
+  const inTurn = Array.from({ length: rounds }, (_, round) =>
+    spots.filter((_spot, index) => index % rounds === round),
+  ).flat();
+  for (const { middle } of inTurn) {
+    if (less + more >= MAX_SIDES) break;
+    const [inOurs, inTheirs] = [crossingsOf(ours, middle), crossingsOf(theirs, middle)];
+    for (const along of [-BESIDE_METERS / 2, BESIDE_METERS / 2]) {
+      const isOurs = isInside(inOurs, along);
+      if (isOurs === isInside(inTheirs, along)) continue;
+      if (isOurs) less += 1;
+      else more += 1;
+    }
+  }
+  return materialOf(less, more);
 };
 const materialOf = (less: number, more: number): CadShapePlace["material"] => {
   const all = less + more;
@@ -558,19 +574,19 @@ export const differingPlaces = (
     const { material, deepest } = !areSolid
       ? { material: "other" as const, deepest: 0 }
       : onSurface.length > 0
-        ? { material: materialAt(some(onSurface, MAX_SIDES), ours, theirs), deepest: 0 }
+        ? { material: materialAt(onSurface, ours, theirs), deepest: 0 }
         : materialIn(min, max, ours, theirs);
     const farthest = Math.max(deepest, farthestOf(group, across, ours, theirs));
+    // The wall of a hole in a thin sheet is as near to the sheet as the meshes may be apart.
+    const beside = facesOf(({ part, isEdge }, face) => isEdge && isWithin(boxesOf(part)[face]!));
     return {
       min,
       max,
       // With no other part left, all of it is gone or new.
       off: Number.isFinite(farthest) ? farthest : across,
       material,
-      ...(whole.faceIds.length + whole.featureIds.length > 0
-        ? whole
-        : // The wall of a hole in a thin sheet is as near to the sheet as the meshes may be apart.
-          facesOf(({ part, isEdge }, face) => isEdge && isWithin(boxesOf(part)[face]!))),
+      faceIds: whole.faceIds.length > 0 ? whole.faceIds : beside.faceIds,
+      featureIds: whole.featureIds.length > 0 ? whole.featureIds : beside.featureIds,
     };
   });
   for (const { part, min, max } of ofOtherKind(difference.theirs, difference.ours))

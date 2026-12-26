@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vite-plus/test";
+import { CadBatch } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { isHoleAt } from "./batchFindings";
+import { isHoleAt, misplacedHoles, rememberHole } from "./batchFindings";
 
 type Vec3 = readonly [number, number, number];
 
@@ -71,7 +73,92 @@ const BUILT: ReadonlyArray<
   ],
 ];
 
+const decodeBatch = Schema.decodeUnknownSync(CadBatch);
+/** A batch with a plate this thick, a hole in it, what `after` adds, and a sketch deleted. */
+const sent = (
+  thickness: string,
+  {
+    after = [],
+    ...changed
+  }: { readonly after?: ReadonlyArray<string>; readonly checkedAgainst?: string } = {},
+) =>
+  decodeBatch({
+    batchId: "batch-1",
+    plan: {
+      source: Object.fromEntries(
+        ["documentId", "workspaceId", "elementId", "microversionId"].map((key) => [
+          key,
+          "0123456789abcdef01234567",
+        ]),
+      ),
+      draftRevision: 3,
+      operations: [
+        ...["Base", "Hole point", "Hole", ...after].map((name) => ({
+          _tag: "add-feature",
+          afterFeatureId: null,
+          feature: {
+            btType: "BTMFeature-134",
+            featureId: `New${name.replace(" ", "")}`,
+            featureType: name === "Hole" ? "hole" : name === "Hole point" ? "newSketch" : "extrude",
+            name,
+            parameters: name === "Base" ? [{ parameterId: "depth", expression: thickness }] : [],
+          },
+        })),
+        // Those come last, wherever they were.
+        { _tag: "delete-feature", featureId: "FOld" },
+      ],
+    },
+    state: { _tag: "ready-to-merge", problems: [] },
+    branchWorkspaceId: null,
+    checkedAgainst: "0123456789abcdef01234567",
+    checkedBranch: "0123456789abcdef01234567",
+    replacedBranchIds: [],
+    featureIds: { NewBase: "FBase", NewHolepoint: "FPoint", NewHole: "FHole" },
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...changed,
+  });
+
 describe("hole position check", () => {
+  it("finds a sealed pocket on a face with a name, unless the face can have moved", async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+    });
+    using _storage = { [Symbol.dispose]: () => void vi.unstubAllGlobals() };
+    const [base, , , deletion] = sent("12 mm").plan.operations;
+    rememberHole(
+      "NewHole",
+      {
+        kind: "face",
+        id: "T65",
+        partId: "B1",
+        point: [0.022, 0, 0.012],
+        normal: [0, 0, 1],
+        named: { face: "the top", part: "the plate" },
+      },
+      { operations: [base!, deletion!], variableChanges: [] },
+    );
+    /** What the check says of a hole that ends at this height. Onshape is asked about new holes only. */
+    const found = (batch: CadBatch, top: number, x = 0.022) =>
+      misplacedHoles(batch, {
+        boundsOf: async (id) =>
+          id === "FHole"
+            ? { min: [x - 0.002, -0.002, 0], max: [x + 0.002, 0.002, top], partIds: ["JHD"] }
+            : null,
+      });
+    expect(await found(sent("12 mm"), 0.012)).toEqual([]);
+    expect(await found(sent("12 mm"), 0.009)).toEqual(["Hole"]);
+    // The plate got thicker since, so only the place on its face counts.
+    expect(await found(sent("14 mm"), 0.014)).toEqual([]);
+    expect(await found(sent("14 mm"), 0.014, 0.03)).toEqual(["Hole"]);
+    // What came after can have cut into the face, and so can someone else in Onshape.
+    expect(await found(sent("12 mm", { after: ["Cut"] }), 0.009)).toEqual([]);
+    const elsewhere = sent("12 mm", { checkedAgainst: "f".repeat(24) });
+    expect(await found(elsewhere, 0.014)).toEqual([]);
+    expect(await found(elsewhere, 0.014, 0.03)).toEqual(["Hole"]);
+  });
+
   it("accepts every hole that Onshape built where it was clicked", () => {
     const refused = BUILT.filter(
       ([, point, normal, min, max]) => !isHoleAt({ min, max }, { point, normal }),
@@ -105,5 +192,25 @@ describe("hole position check", () => {
     expect(isHoleAt(box, spot)).toBe(false);
     expect(isHoleAt(box, spot, true)).toBe(true);
     expect(isHoleAt(box, { ...spot, point: [0.03, 0, 0.012] }, true)).toBe(false);
+  });
+
+  it("does so on a face that is turned too", () => {
+    // A plate turned by 45 degrees went from 12 to 6 mm, with a 4 mm hole through it.
+    const turned = Math.SQRT1_2;
+    const reach = 0.003 * turned + 0.002 * turned;
+    const at = 0.003 * turned;
+    const box = {
+      min: [at - reach, at - reach, 0.008],
+      max: [at + reach, at + reach, 0.012],
+    } as const;
+    const clicked = (aside: number, z = 0.01) =>
+      ({
+        point: [(0.012 - aside) * turned, (0.012 + aside) * turned, z],
+        normal: [turned, turned, 0],
+      }) as const;
+    expect(isHoleAt(box, clicked(0), true)).toBe(true);
+    expect(isHoleAt(box, clicked(0))).toBe(false);
+    expect(isHoleAt(box, clicked(0.002), true)).toBe(false);
+    expect(isHoleAt(box, clicked(0, 0.014), true)).toBe(false);
   });
 });

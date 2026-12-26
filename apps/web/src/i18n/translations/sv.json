@@ -8209,5 +8209,10 @@
   "392e065b22df15f5": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
   "6f8245f58e16d864": "Öppna en av dina delar i den här roboten för att skicka dem.",
   "e255c55b01306c8d": "Din öppna del finns inte i robotens dokument, så de kan inte skickas med den.",
-  "a4245f5eb5270bca": "Ett snitt genom delen"
+  "a4245f5eb5270bca": "Ett snitt genom delen",
+  "13637234b136936e": "Utkastet har ändrats sedan dess. Stäng det här och välj ytan igen på den nya formen.",
+  "1c29588db7bc3623": "Utkastet har ändrats sedan den här formen byggdes. Försök igen när den nya är klar.",
+  "41e939bc5d50f7de": "Den här datorn kunde inte bygga hela utkastet, så inget kan läggas till på dess form.",
+  "0ffaf0f03ad5f732": "Den här ytan går inte att använda än. På en form från den här datorn väljer du den plana start- eller slutytan på den extrudering som delen började med.",
+  "21ce29ba6958c96a": "Den här formen har ännu ingen yta som verktyget kan använda. Här fungerar bara början eller slutet av den extrudering som en del började med."
 }

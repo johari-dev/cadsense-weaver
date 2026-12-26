@@ -78,6 +78,8 @@ const extruded = (
   entities: ReadonlyArray<object>,
   depth: number,
   operation: "NEW" | "ADD" | "REMOVE" = "NEW",
+  /** The feature whose part it goes to, when not to every one. */
+  scope?: string,
 ) => [
   {
     btType: "BTMSketch-151",
@@ -99,7 +101,14 @@ const extruded = (
       query("entities", `qSketchRegion(id + "${name}Sketch", false)`),
       choice("endBound", "BoundingType", "BLIND"),
       size("depth", depth),
-      { btType: "BTMParameterBoolean-144", parameterId: "defaultScope", value: true },
+      {
+        btType: "BTMParameterBoolean-144",
+        parameterId: "defaultScope",
+        value: scope === undefined,
+      },
+      ...(scope === undefined
+        ? []
+        : [query("booleanScope", `qCreatedBy(makeId("${scope}"), EntityType.BODY)`)]),
     ],
   },
 ];
@@ -212,9 +221,68 @@ it("tells a wider bore for itself, also around something else that is new", asyn
     const [ring] = places;
     assert.strictEqual(ring!.material, "less");
     assert.isBelow(ring!.off, 0.0006);
+    assert.strictEqual(ring!.faceIds.length, 1);
+    assert.deepEqual(ring!.featureIds.map(String), ["bore"]);
     assert.deepEqual(inMillimeters(ring!).size.slice(0, 2), [21, 21]);
     if (count === 2) assert.strictEqual(places[1]!.material, "more");
   }
+});
+
+it("tells less from more where a part stayed in two, by what is there and not by the inner sides", async () => {
+  const left = extruded("left", box("l", [-60, -40], [0, 40]), 6);
+  const slot = extruded("slot", box("s", [-2, -2], [2, 2]), 6, "REMOVE", "left");
+  // They touch, or are in each other for 2 mm.
+  for (const from of [0, -2]) {
+    const right = (operation: "NEW" | "ADD") =>
+      extruded("right", box("r", [from, -40], [60, 40]), 6, operation);
+    const [one, two] = [
+      await shapeOf(...left, ...right("ADD")),
+      await shapeOf(...left, ...right("NEW")),
+    ];
+    for (const { places } of [placesOf(one, two), placesOf(two, one)])
+      assert.deepEqual(new Set(places.map(({ material }) => material)), new Set(["other"]));
+    // The slot goes through both, or only through the left one.
+    const [through, half] = [
+      await shapeOf(...left, ...right("ADD"), ...slot),
+      await shapeOf(...left, ...right("NEW"), ...slot),
+    ];
+    for (const [check, material] of [
+      [placesOf(through, half), "more"],
+      [placesOf(half, through), "less"],
+    ] as const) {
+      const materials = new Set(check.places.map((place) => place.material));
+      assert.isTrue(materials.has(material), [...materials].join());
+      assert.isFalse(materials.has(material === "more" ? "less" : "more"));
+    }
+  }
+});
+
+it("tells a small cut from the inner sides around it, however much larger those are", async () => {
+  const left = extruded("left", box("l", [-60, -40], [0, 40]), 6);
+  const right = (operation: "NEW" | "ADD") =>
+    extruded("right", box("r", [0, -40], [60, 40]), 6, operation);
+  const slot = (y: number, wide: number) =>
+    extruded(
+      "slot",
+      box("s", [-wide / 2, y - wide / 2], [wide / 2, y + wide / 2]),
+      6,
+      "REMOVE",
+      "left",
+    );
+  const materialsOf = (one: Uint8Array, other: Uint8Array) =>
+    placesOf(one, other).places.map(({ material }) => material);
+  const [through, half] = [
+    await shapeOf(...left, ...right("ADD"), ...slot(10, 3)),
+    await shapeOf(...left, ...right("NEW"), ...slot(10, 3)),
+  ];
+  assert.deepEqual(materialsOf(through, half), ["more"]);
+  assert.deepEqual(materialsOf(half, through), ["less"]);
+  const [whole, notched] = [
+    await shapeOf(...left, ...right("ADD")),
+    await shapeOf(...left, ...right("NEW"), ...slot(0, 1)),
+  ];
+  assert.deepEqual(materialsOf(whole, notched), ["less"]);
+  assert.deepEqual(materialsOf(notched, whole), ["more"]);
 });
 
 it("measures a notch in a corner, and leaves out the side that it only shortens", async () => {

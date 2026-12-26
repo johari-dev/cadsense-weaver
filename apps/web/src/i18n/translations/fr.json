@@ -8289,5 +8289,10 @@
   "392e065b22df15f5": "Les dernières modifications de votre pièce sont encore ouvertes. Terminez-les d'abord à côté de la pièce.",
   "6f8245f58e16d864": "Pour les envoyer, ouvrez une de vos pièces de ce robot.",
   "e255c55b01306c8d": "Votre pièce ouverte n'est pas dans le document du robot, elles ne peuvent donc pas être envoyées avec elle.",
-  "a4245f5eb5270bca": "Une coupe à travers la pièce"
+  "a4245f5eb5270bca": "Une coupe à travers la pièce",
+  "13637234b136936e": "Le brouillon a changé depuis. Fermez ceci et choisissez à nouveau la face sur la nouvelle forme.",
+  "1c29588db7bc3623": "Le brouillon a changé depuis la construction de cette forme. Réessayez quand la nouvelle sera là.",
+  "41e939bc5d50f7de": "Cet ordinateur n'a pas pu construire tout le brouillon, donc rien ne peut être ajouté à sa forme.",
+  "0ffaf0f03ad5f732": "Cette face n'est pas encore utilisable. Sur une forme de cet ordinateur, choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé.",
+  "21ce29ba6958c96a": "Cette forme n'a encore aucune face utilisable par cet outil. Seul le début ou la fin de l'extrusion par laquelle une pièce a commencé fonctionne ici."
 }
