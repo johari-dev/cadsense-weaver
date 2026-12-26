@@ -21,9 +21,13 @@ it.effect("starts a message with the part as it is then, and only in its own thr
   Effect.scoped(
     Effect.gen(function* () {
       const copies = yield* importParts(new Map([[mine, blocks("rail", "Rail", [0])]]));
-      let reads = 0;
+      let [looks, reads] = [0, 0];
       const mirror = CadMirror.CadMirror.of({
         ...copies.mirror,
+        hasPart: (input) => {
+          looks++;
+          return copies.mirror.hasPart(input);
+        },
         readDraft: (input) => {
           reads++;
           return copies.mirror.readDraft(input);
@@ -47,15 +51,15 @@ it.effect("starts a message with the part as it is then, and only in its own thr
       ]);
       expect((yield* notes.of(mine))[0]).toMatch(/revision 2, 1 feature\./);
 
-      // Two messages while the disk hangs: neither waits long, and only the first one reads.
-      const before = reads;
+      // Two messages while the disk hangs: neither waits long, and only the first one goes to the disk.
+      const before = looks;
       copies.beforeReads(Effect.sleep("1 hour"));
       for (const _ of [1, 2]) {
         const asked = yield* Effect.forkChild(notes.of(mine));
         yield* TestClock.adjust("3 seconds");
         expect(yield* Fiber.join(asked)).toEqual([]);
       }
-      expect(reads).toBeLessThanOrEqual(before + 1);
+      expect(looks).toBe(before + 1);
     }),
   ).pipe(Effect.provide(Layer.merge(TurnNotes.layer, NodeHttpServer.layerTest))),
 );

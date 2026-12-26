@@ -81,6 +81,50 @@ describe("the open part in a few lines", () => {
     expect(linesOf([decode({ ...sketch, entities, constraints: [] })])).toEqual(["s sketch"]);
   });
 
+  it.each([
+    ["another circle", "axisHole", "BTMSketchCurve-4"],
+    ["a line of that name that is no axis", "axisX", "BTMSketchCurveSegment-155"],
+  ])("does not tell a sketch with %s as if that were all", (_, entityId, btType) => {
+    const [sketch] = drawn("sketch s on Top\n  rect r 0,0 60 x 40\nrevolve p s around X");
+    const isOther = (one: unknown) => JSON.stringify(one).includes(`"entityId":"${entityId}"`);
+    const own = Array.isArray(sketch!.entities)
+      ? sketch!.entities.filter((one) => !isOther(one))
+      : [];
+    const entities = [...own, { btType, entityId, isConstruction: false }];
+    expect(linesOf([decode({ ...sketch, entities })])[0]).not.toContain("rect r");
+  });
+
+  it("does not leave out a constraint that somebody added", () => {
+    const [sketch] = drawn("sketch s on Top\n  rect r 0,0 60 x 40");
+    const level = { btType: "BTMSketchConstraint-2", entityId: "mine", constraintType: "FIX" };
+    const constraints = [...(Array.isArray(sketch!.constraints) ? sketch!.constraints : []), level];
+    expect(linesOf([decode({ ...sketch, constraints })])[0]).not.toContain("rect r");
+  });
+
+  it("tells evenly spaced circles with all their places", () => {
+    expect(linesOf(drawn("sketch s on Top\n  circle c 10,0 d 3 x4 around 0,0"))).toEqual([
+      "s sketch on Top: 4 circles c d 3, now at 10,0 0,10 -10,0 0,-10",
+    ]);
+    expect(linesOf(drawn("sketch s on Top\n  circle c 15,0 d 3 x4 around 5,0"))[0]).toContain(
+      "-5,0",
+    );
+  });
+
+  it("does not work on a sketch that is too large to tell", () => {
+    const many = Array.from({ length: 600 }, (_, at) => `  circle c${at} ${at * 5},0 d 3`).join(
+      "\n",
+    );
+    const features = drawn(`sketch s on Top\n${many}`);
+    expect(linesOf(features)).toEqual(["s sketch"]);
+  });
+
+  it("holds nothing that an agent's app could take for a command, a skill or a person", () => {
+    const [sketch] = drawn("sketch s on Top\n  circle c 0,0 d 5");
+    const names = ["/deploy now", "a /deploy", "$deploy", "@owner", "(/deploy)", "x/y"];
+    for (const name of names)
+      expect(draftBrief(draftOf([decode({ ...sketch, name })]))).not.toMatch(/[/$@][a-z]/);
+  });
+
   it("stays short, and says where the rest is", () => {
     const many = Array.from(
       { length: 200 },

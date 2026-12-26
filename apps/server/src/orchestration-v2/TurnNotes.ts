@@ -33,7 +33,7 @@ export const layer = Layer.sync(TurnNotes, () => {
         notes,
         (note) =>
           // On its own, because a disk that hangs would also hold up whoever stops waiting for it.
-          Effect.forkDetach(note(threadId)).pipe(
+          Effect.forkDetach(Effect.suspend(() => note(threadId))).pipe(
             Effect.flatMap((running) => Fiber.join(running)),
             Effect.timeoutOption(WAIT_MS),
             Effect.map(Option.getOrNull),

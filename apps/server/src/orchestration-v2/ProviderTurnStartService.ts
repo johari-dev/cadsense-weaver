@@ -1579,10 +1579,6 @@ export const layer: Layer.Layer<
         restartCancelledWork.length === 0
           ? ""
           : restartCancelledBackgroundWorkNote(restartCancelledWork),
-        // Only with words of the user's: a resume or a command has none that a note could go ahead of.
-        ...(userText === "" || slashCommand || Option.isNone(turnNotes)
-          ? []
-          : yield* turnNotes.value.of(run.threadId)),
       ]
         .filter((part) => part !== "")
         .join("\n\n");
@@ -2828,9 +2824,17 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
+          const needed = [delivery.context, sideChatContext, turnContext]
             .filter((part) => part !== "")
             .join("\n\n");
+          // Notes only save the agent some work. So they go with nothing but words of the user's, and change nothing
+          // about how the turn starts: no budget, handoff or resume counts on them.
+          const hasNotes =
+            needed === "" && userText !== "" && !turnInput.resume && !compact && !slashCommand;
+          const context =
+            hasNotes && Option.isSome(turnNotes)
+              ? (yield* turnNotes.value.of(run.threadId)).join("\n\n")
+              : needed;
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
           const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;

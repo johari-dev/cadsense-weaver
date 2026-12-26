@@ -687,11 +687,20 @@ export const sketchAsSteps = (sketch: JsonObject, lengths: ReadonlyMap<string, n
     typeof entityId === "string" && NAME.test(entityId) ? [entityId] : [],
   );
   const names = [...new Set([...outlinesIn(sketch), ...loose])].filter(
-    (id) => !id.startsWith("axis"),
+    (id) => !/^axis[XY]\d*$/.test(id),
   );
-  const outlines = names.map((id) => ({ id, drawn: readOutline(sketch, id, lengths) }));
-  const known = new Set(outlines.flatMap(({ id }) => partsOf(sketch, id).entities));
-  const isAll = entities.every((one) => known.has(one) || String(one.entityId).startsWith("axis"));
+  const outlines = names.map((id) => ({
+    id,
+    drawn: readOutline(sketch, id, lengths),
+    ...partsOf(sketch, id),
+  }));
+  // What a step draws to turn something around is in the feature that turns it.
+  const isAxis = ({ entityId }: JsonObject) => /^axis[XY]\d*(\.c[123])?$/.test(String(entityId));
+  const known = new Set(outlines.flatMap(({ entities: all, own }) => [...all, ...own]));
+  const isAll =
+    entities.every(
+      (one) => known.has(one) || (isAxis(one) && isLine(one) && one.isConstruction === true),
+    ) && objects(sketch.constraints).every((one) => known.has(one) || isAxis(one));
   const said = ({ text, isPlain, mm }: Formula) => (isPlain ? String(Number(mm.toFixed(4))) : text);
   const at = ({ x, y }: Spot) => `${said(x)},${said(y)}`;
   const lines = outlines.flatMap(({ id, drawn }) => {
@@ -706,7 +715,7 @@ export const sketchAsSteps = (sketch: JsonObject, lengths: ReadonlyMap<string, n
         return [
           others.length === 0
             ? `circle ${id} ${at(first)} d ${diameter}`
-            : `${drawn.spots.length} circles ${id} d ${diameter}, the first at ${at(first)}`,
+            : `${drawn.spots.length} circles ${id} d ${diameter}, now at ${drawn.spots.map(({ x, y }) => `${said(plain(x.mm))},${said(plain(y.mm))}`).join(" ")}`,
         ];
       }
       case "rect":

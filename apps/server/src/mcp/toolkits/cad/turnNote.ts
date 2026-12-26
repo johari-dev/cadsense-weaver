@@ -17,11 +17,13 @@ export const layer = Layer.effectDiscard(
     const reading = new Set<ThreadId>();
     yield* notes.signUp(
       Effect.fnUntraced(function* (threadId) {
-        // Most threads have none.
-        if (reading.has(threadId) || !(yield* mirror.hasPart({ threadId }))) return null;
+        if (reading.has(threadId)) return null;
         reading.add(threadId);
-        return yield* mirror.readDraft({ threadId }).pipe(
-          Effect.map(draftBrief),
+        return yield* mirror.hasPart({ threadId }).pipe(
+          // Most threads have none.
+          Effect.flatMap((hasPart) =>
+            hasPart ? Effect.map(mirror.readDraft({ threadId }), draftBrief) : Effect.succeed(null),
+          ),
           Effect.orElseSucceed(() => null),
           Effect.ensuring(Effect.sync(() => reading.delete(threadId))),
         );

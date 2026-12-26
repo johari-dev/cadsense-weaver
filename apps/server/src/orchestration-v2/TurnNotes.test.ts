@@ -13,6 +13,9 @@ it.effect("gives the notes that come in time, and never fails or waits for the o
     yield* notes.signUp((threadId) => Effect.succeed(`first for ${threadId}`));
     yield* notes.signUp(() => Effect.succeed(null));
     yield* notes.signUp(() => Effect.die("broken"));
+    yield* notes.signUp(() => {
+      throw new Error("broken before it began");
+    });
     // As a disk that hangs: nothing can interrupt it.
     yield* notes.signUp(() => Effect.uninterruptible(Effect.as(Effect.sleep("1 hour"), "late")));
     yield* notes.signUp(() => Effect.succeed("last"));
