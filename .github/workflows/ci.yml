@@ -139,6 +139,14 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/web/scripts/verify-eager-chunks.ts
 
+      # A release build runs the same check on the finished package.
+      - name: Rebuild a CAD part with the built server
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: |
+          electron=$(node -p "require('./apps/desktop/node_modules/electron')")
+          node scripts/verify-built-cad-rebuild.ts --executable "$electron"
+
       # The release launch check, run unpackaged against the same old-state fixture.
       # Packaging and signing stay release-only.
       - name: Open the seeded thread in the built desktop app
