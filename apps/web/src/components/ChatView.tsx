@@ -1538,7 +1538,7 @@ export default function ChatView(props: ChatViewProps) {
     startSlots.isOffered && environmentId === primaryEnvironmentId && !embedded && !poppedOut
       ? // Not any more while its first message is on the way, also in the background. In a narrow window the
         // panel would cover the chat, which only a click may do.
-        isDraftHeroState && !backgroundSubmissionPending && !prefersPlanSidebarSheet
+        isDraftHeroState && !backgroundSubmissionPending && !cadCoversChat
         ? "empty"
         : "started"
       : null;
