@@ -75,6 +75,7 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.merge]: (input) => batches.merge(input),
         [CAD_WS_METHODS.checkMerge]: (input) => batches.checkMerge(input),
         [CAD_WS_METHODS.discard]: (input) => batches.discard(input),
+        [CAD_WS_METHODS.stopSend]: (input) => batches.stopSend(input),
         [CAD_WS_METHODS.subscribeBatch]: (input) => batches.latest(input),
       }),
     ),

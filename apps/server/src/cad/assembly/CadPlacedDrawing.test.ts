@@ -585,6 +585,10 @@ live("B5 B7 B8 a send gets the parts, the bodies they are, and takes them off th
     const hold = { to: "Left", what: { documentId, elementId, versionId, configuration, partId } };
     const held = [{ ...parts[0]!, hold }];
     expect(yield* sends.areAsTaken({ threadId, on, parts: held })).toBe(false);
+    // Nor is anything done that rests on it, such as a merge.
+    const late = sends.whileAsTaken({ threadId, on, parts: held }, Effect.die("It is held."));
+    expect(yield* Effect.flip(late)).toMatchObject({ reason: "places-changed" });
+    expect(yield* sends.whileAsTaken({ threadId, on, parts }, Effect.succeed("done"))).toBe("done");
 
     onshape.now = id("2");
 

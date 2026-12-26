@@ -1,19 +1,26 @@
 import { T, useGT } from "gt-react";
-import { CloudUploadIcon } from "lucide-react";
+import { ChevronDownIcon, CloudUploadIcon, GitBranchIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
 import { Button } from "../../components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 
-export function CadSendButton(
-  props: Pick<
-    ComponentProps<typeof Button>,
-    "type" | "disabled" | "onClick" | "onPointerDown" | "aria-describedby"
-  >,
-) {
+/**
+ * The one button that brings changes to Onshape. With `onCheckFirst` a click is the user's yes to the merge as
+ * well, and an arrow beside it offers to stop before that. Nothing remembers the last choice, so the button never
+ * does something else than it says. Without, it only leads to where the user can send.
+ */
+export function CadSendButton({
+  onCheckFirst,
+  ...props
+}: Pick<
+  ComponentProps<typeof Button>,
+  "type" | "disabled" | "onClick" | "onPointerDown" | "aria-describedby"
+> & { readonly onCheckFirst?: () => void }) {
   const gt = useGT();
-  const label = gt`Send to Onshape`;
-  return (
+  const label = onCheckFirst ? gt`Send to Onshape and merge` : gt`Send to Onshape`;
+  const send = (
     <SharedTooltipTrigger
       label={label}
       render={
@@ -28,5 +35,34 @@ export function CadSendButton(
         </Button>
       }
     />
+  );
+  if (!onCheckFirst) return send;
+  return (
+    <div className="flex items-center gap-0.5">
+      {send}
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              size={props.type === "submit" ? "icon-sm" : "icon-xs"}
+              variant="ghost-muted"
+              // Narrower than the others, or a phone's header needs a second line.
+              className="pointer-coarse:min-h-11 pointer-coarse:min-w-9"
+              aria-label={gt`More ways to send`}
+              disabled={props.disabled}
+              onPointerDown={props.onPointerDown}
+            />
+          }
+        >
+          <ChevronDownIcon aria-hidden />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem onClick={onCheckFirst}>
+            <GitBranchIcon aria-hidden />
+            <T>Check on a branch first</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
+    </div>
   );
 }

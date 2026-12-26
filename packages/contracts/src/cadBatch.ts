@@ -469,6 +469,43 @@ export const CadBatchState = Schema.Union([
 ]);
 export type CadBatchState = typeof CadBatchState.Type;
 
+/** Why a send that was to merge by itself waits for the user. Only the most serious one, to say it first. */
+export const CadAskReason = Schema.Literals([
+  /** An assembly would lose a part, or could not be read. */
+  "assembly",
+  "shape-differs",
+  /** A new hole whose place nobody could compare. */
+  "hole",
+  /** A feature has a new warning, still fails after it was edited, or nobody knows how it is. */
+  "feature",
+  /** What others changed on the robot, or what this moves there. */
+  "robot",
+  /** A placed part can look different in Onshape than here. */
+  "placed-part",
+  /** A name or a color finds no part. */
+  "look",
+  /** Other tabs change too, which Weaver does not show. */
+  "other-tabs",
+  /**
+   * Others changed this Part Studio since the last sync, and nobody has seen both together. `names` are theirs.
+   * Only when there is no other reason.
+   */
+  "others-changed",
+  /** Others were in the document, and can have named the same part. */
+  "same-look",
+  /** Somebody else may have worked on the temporary branch. */
+  "branch",
+  /** An earlier merge got no answer. */
+  "earlier-merge",
+  /** Main changed again and again while Weaver checked. */
+  "main-keeps-moving",
+  /** A placed part was moved or taken back after the click. */
+  "places-changed",
+  /** The merge could not begin, or a later version has another reason. */
+  "unknown",
+]);
+export type CadAskReason = typeof CadAskReason.Type;
+
 export const CadBatchId = TrimmedNonEmptyString.pipe(Schema.brand("CadBatchId"));
 export type CadBatchId = typeof CadBatchId.Type;
 
@@ -489,6 +526,22 @@ export const CadBatch = Schema.Struct({
    * already. Absent once that is settled. A merge that is still open says so by its state.
    */
   mayBeInMain: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * The click that sent it was also the yes to its merge: once the check finds nothing to decide, it goes on by
+   * itself. Absent when the user has to look, for whatever reason. A merged batch keeps it.
+   */
+  agreed: Schema.optionalKey(
+    Schema.Struct({
+      /** What was no reason to ask, and is said beside the result: nobody compared the shape with the preview. */
+      isShapeUnsure: Schema.optionalKey(Schema.Literal(true)),
+      /** How many features the send did not touch have the same problem as before it. */
+      stillFailing: Schema.optionalKey(NonNegativeInt),
+    }),
+  ),
+  /** Only while it is ready, and only after a send with `agreed`. */
+  asks: Schema.optionalKey(
+    Schema.Struct({ reason: CadAskReason, names: Schema.Array(Schema.String) }),
+  ),
   /** Onshape's id for each added feature sent so far, by placeholder. */
   featureIds: Schema.Record(OnshapeFeatureId, OnshapeFeatureId),
   createdAt: IsoDateTime,

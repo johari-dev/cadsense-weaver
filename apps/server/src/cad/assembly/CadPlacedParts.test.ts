@@ -327,6 +327,28 @@ live("nobody changes them while something is done for them as they were seen", (
   }),
 );
 
+// S1 of the one-click send, which merges what the user placed.
+live("nobody moves them between the last look and the work that rests on it", (service) =>
+  Effect.gen(function* () {
+    const { on, revision, parts } = yield* edit(service, 0, [place(0, "One")]);
+    const seen = { threadId, on };
+    const isRight = (now: typeof parts) => now.length === 1;
+    const started = yield* Deferred.make<void>();
+    const done = yield* Deferred.make<void>();
+    const work = Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(done));
+    const working = yield* Effect.forkChild(service.whileRight({ ...seen, isRight }, work));
+    yield* Deferred.await(started);
+    const undoing = yield* Effect.forkChild(service.step({ ...seen, revision, step: "undo" }));
+    yield* Effect.yieldNow;
+    expect(undoing.pollUnsafe()).toBeUndefined();
+    yield* Deferred.succeed(done, undefined);
+    yield* Fiber.join(working);
+    yield* Fiber.join(undoing);
+    const late = service.whileRight({ ...seen, isRight }, Effect.die("It is gone."));
+    expect(yield* reasonOf(late)).toBe("places-changed");
+  }),
+);
+
 live(
   "K5 is all there after a restart, and does not start over from a damaged file",
   (service, world) =>

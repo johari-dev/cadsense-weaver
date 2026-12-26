@@ -9,6 +9,7 @@ import {
   type CadMilestone,
   type CadMilestoneId,
   type CadModelSource,
+  type CadPlacing,
   type CadRequestState,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -50,17 +51,18 @@ import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
 import {
-  type CadShape,
   dismissalOf,
   hasBranches,
   isCopyBehind,
   isOfOtherPart,
   isOfPart,
+  isOver,
   locksDraft,
   modelRevision,
   openingSource,
   shapesOf,
   shownBatch,
+  type CadShape,
 } from "./cadStage";
 import { CadFirstSend } from "./CadFirstSend";
 import { CadLinkField } from "./CadLinkField";
@@ -89,7 +91,8 @@ import {
   type CadShapeFacts,
 } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
-import { type CadActions, useCadActions } from "./useCadActions";
+import { type OpenEdits, OpenEditNote, useOpenEdits } from "./openEdits";
+import { type CadActions, type SendWay, useCadActions } from "./useCadActions";
 
 interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
@@ -155,6 +158,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     }
   });
   const threadKey = scopedThreadKey(threadRef);
+  const saveDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
+  const openEdits = useOpenEdits(threadKey, (input) => saveDraft({ environmentId, input }));
   const robotOrPart = useRobotOrPart(threadRef);
   const { robotOnScreen } = robotOrPart;
   const partNow = localCopy.data?.copy ?? null;
@@ -499,8 +504,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
             onMerging={setMerging}
-            newOnRobot={assembly !== null && canSendWith(copy, assembly) ? newOnRobot : 0}
+            newOnRobot={
+              assembly !== null && newOnRobot > 0 && canSendWith(copy, assembly) ? placing : null
+            }
             robot={pieces?.assembly ?? null}
+            robotNow={assembly}
             link={link}
             leavesCopies={leavesCopies}
             onGone={() => {
@@ -513,6 +521,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
               setLookingAt((now) => now && { ...now, choice: again });
             }}
             onHoldModel={(isOn) => setHeld(isOn ? { threadKey, branch, source, result } : null)}
+            openEdits={openEdits}
           />
         )}
       </cadPanelSlots.Model>
@@ -557,6 +566,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                 ? null
                 : { count: newOnRobot, asSeen: () => Promise.resolve(placing) }
             }
+            openEdits={openEdits}
           />
         )}
       </div>
@@ -799,11 +809,14 @@ function OpenedPartStudio(props: {
   /** Null while there is only one model to show, or the row of shapes to choose from. */
   readonly onCompare: ((next: CadShape) => void) | null;
   readonly onHoldModel: (isHeld: boolean) => void;
+  readonly openEdits: OpenEdits;
   readonly onMerging: (isMerging: boolean) => void;
-  /** New parts on the thread's robot, which are not sent from here. */
-  readonly newOnRobot: number;
+  /** The new parts on the robot, to send with this part. Null without any that can go together with it. */
+  readonly newOnRobot: CadPlacing | null;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
+  /** The same robot. Its list of pieces, and so `robot`, comes a moment later. */
+  readonly robotNow: Pick<CadAssembly, "ref"> | null;
   /** While the user is choosing a place, nothing may go to the one saved before. */
   readonly link: LinkQuestion;
   /** Copies of the part are on a robot in another document, so it must not be merged into this one. */
@@ -834,7 +847,7 @@ function OpenedPartStudio(props: {
   const readDraftVersion = useAtomCommand(cadEnvironment.readDraftVersion, {
     reportFailure: false,
   });
-  const updateDraft = useAtomCommand(cadEnvironment.updateDraft, { reportFailure: false });
+  const { openEdits } = props;
   const [dismissed, setDismissed] = useLocalStorage(
     `t3code:cad-dismissed-batch:${scopedThreadKey(threadRef)}`,
     null,
@@ -1044,6 +1057,11 @@ function OpenedPartStudio(props: {
         unreadableEdits={unreadableEdits}
         notices={notices}
         rebuiltModel={rebuiltModel}
+        isOnOtherRobot={
+          batch.plan.placed !== undefined &&
+          props.robotNow !== null &&
+          !isOn(batch.plan.placed.on, props.robotNow)
+        }
         onDismiss={() => setDismissed(dismissalOf(batch))}
         onAskBeforeSync={askBeforeSync}
       />
@@ -1117,7 +1135,8 @@ function OpenedPartStudio(props: {
           canBuild={props.canBuild}
           newestRevision={copy?.draftRevision ?? draft.revision}
           onShowNow={props.onShowNow}
-          updateDraft={(input) => updateDraft({ environmentId, input })}
+          updateDraft={openEdits.updateDraft}
+          onTyping={openEdits.startTyping}
         />
       )}
       {viewer !== null && draft !== null && toolbar && measuring ? (
@@ -1144,7 +1163,7 @@ function OpenedPartStudio(props: {
       )}
       <div className="absolute inset-x-2.5 top-2.5 ml-(--cad-rail) flex max-h-[calc(100%-5rem-var(--cad-row))] flex-col items-end gap-1.5 *:pointer-events-auto">
         {/* Sending before the last batch is known could start on top of unfinished work. */}
-        {batch !== null ||
+        {(batch !== null && !(isOver(batch, draft) && props.newOnRobot !== null)) ||
         draft === null ||
         batchQuery.error !== null ||
         props.isMilestoneChosen ? null : (
@@ -1162,16 +1181,17 @@ function OpenedPartStudio(props: {
               onAskForLink={() => props.link.ask()}
               unreadableEdits={unreadableEdits}
               actions={actions}
-              newOnRobot={props.newOnRobot}
+              placing={props.newOnRobot}
               ownParts={props.lastRebuild?.ownParts}
               onRename={async (part, name) => {
                 const partLooks = renamed(draft, part, name);
                 if (partLooks === null) return changedElsewhere(gt);
                 const input = { threadId, revision: draft.revision, operations: [], partLooks };
-                const saved = await updateDraft({ environmentId, input });
+                const saved = await openEdits.updateDraft(input);
                 return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
               }}
               onLostName={(problem) => setLostNames((others) => [...others, problem])}
+              openEdits={openEdits}
             />
           </div>
         )}
@@ -1227,15 +1247,19 @@ function DraftControls(props: {
   readonly onAskForLink: () => void;
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
-  readonly newOnRobot: number;
+  /** The new parts on the robot, which go together with the changes. Null without any that can. */
+  readonly placing: CadPlacing | null;
   readonly ownParts: OwnParts | undefined;
   readonly onRename: RenamePart;
   readonly onLostName: (problem: string) => void;
+  readonly openEdits: OpenEdits;
 }) {
-  const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
+  const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, placing } = props;
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const partsNote = useId();
+  const controlsRoot = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const focusList = useRef(false);
   const count = changeCount(draft);
@@ -1251,11 +1275,48 @@ function DraftControls(props: {
       onAsk={props.onAskBeforeSync}
     />
   );
+  const parts = placing?.parts.length ?? 0;
+  const [isWaiting, setWaiting] = useState(false);
+  const sendBy = async (way: SendWay) => {
+    const page = controlsRoot.current?.ownerDocument ?? document;
+    setWaiting(true);
+    const revision = await props.openEdits.settle(draft.revision, page);
+    setWaiting(false);
+    if (revision !== null) await actions.apply(way, revision, placing ?? undefined);
+  };
+  const send =
+    !canSend || !props.canApply || count + parts === 0 ? null : (
+      <CadSendButton
+        aria-describedby={parts === 0 ? undefined : partsNote}
+        disabled={syncing || unreadableEdits || isWaiting || actions.pending !== null}
+        onClick={() => void sendBy("merge")}
+        onCheckFirst={() => void sendBy("check")}
+      />
+    );
+  const openEdit = props.openEdits.isStopped ? <OpenEditNote className={CAD_NOTE_CLASS} /> : null;
+  const partsToo =
+    send === null || parts === 0 ? null : (
+      <p id={partsNote} className={CAD_NOTE_CLASS}>
+        {gt`${plural(
+          { count: parts },
+          {
+            one: part`Also sends ${{ count: parts }} new part on the robot.`,
+            other: part`Also sends ${{ count: parts }} new parts on the robot.`,
+          },
+        )}`}
+      </p>
+    );
   const controls = (
     <InModelHeader at="end">
-      <div className={cn("flex items-center gap-1", props.hidden && "invisible")}>
+      <div
+        ref={controlsRoot}
+        className={cn("flex items-center gap-1", props.hidden && "invisible")}
+      >
         {count === 0 ? (
-          sync
+          <>
+            {sync}
+            {send}
+          </>
         ) : (
           <>
             <HeaderButton
@@ -1275,29 +1336,25 @@ function DraftControls(props: {
               <span>{count}</span>
               <ChevronDownIcon aria-hidden className={open ? "rotate-180" : undefined} />
             </HeaderButton>
-            {!canSend || !props.canApply ? null : (
-              <CadSendButton
-                disabled={syncing || unreadableEdits || actions.pending !== null}
-                onClick={() => void actions.apply(draft.revision)}
-              />
-            )}
+            {send}
           </>
         )}
       </div>
     </InModelHeader>
   );
-  if (count === 0) return sync === null ? null : controls;
+  if (count === 0)
+    return sync === null ? null : (
+      <>
+        {controls}
+        {partsToo}
+        {openEdit}
+      </>
+    );
   return (
     <>
       {controls}
-      {newOnRobot === 0 ? null : (
-        <p className={CAD_NOTE_CLASS}>
-          <T>
-            This sends the part only. To include the new parts on the robot, send from the robot
-            view.
-          </T>
-        </p>
-      )}
+      {partsToo}
+      {openEdit}
       {open ? (
         <div
           id={listId}
@@ -1326,6 +1383,7 @@ function DraftControls(props: {
             looks={draft.partLooks}
             ownParts={props.ownParts}
             onRename={props.onRename}
+            onTyping={props.openEdits.startTyping}
             onLostName={props.onLostName}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">

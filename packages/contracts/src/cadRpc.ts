@@ -59,6 +59,7 @@ export const CAD_WS_METHODS = {
   merge: "cad.merge",
   checkMerge: "cad.checkMerge",
   discard: "cad.discard",
+  stopSend: "cad.stopSend",
   subscribeBatch: "cad.subscribeBatch",
   readModel: "cad.readModel",
   openAssembly: "cad.openAssembly",
@@ -452,6 +453,8 @@ export const CadApplyInput = Schema.Struct({
   revision: Schema.optionalKey(NonNegativeInt),
   /** The draft of an open part of another document, which the user agreed to close with all that is not merged. */
   closes: Schema.optionalKey(NonNegativeInt),
+  /** The user's click is also the yes to the merge of just this, if the check finds nothing to decide. */
+  mergesWhenClean: Schema.optionalKey(Schema.Boolean),
   /** The placed parts the user reviewed, to send them too. Any others fail with `places-changed`. */
   placing: Schema.optionalKey(
     Schema.Struct({ on: CadPlacing.fields.on, revision: CadPlacing.fields.revision }),
@@ -657,6 +660,16 @@ const CadMergeRpc = Rpc.make(CAD_WS_METHODS.merge, {
   error,
 });
 
+/**
+ * Takes back the yes of `mergesWhenClean`. The check still ends, and then the user has the choice as after any
+ * other. Fails with `batch-not-ready` once the merge has begun.
+ */
+const CadStopSendRpc = Rpc.make(CAD_WS_METHODS.stopSend, {
+  payload: CadBatchInput,
+  success: CadBatch,
+  error,
+});
+
 /** Finds out what became of a merge that was cut off or not read back. Never merges. */
 const CadCheckMergeRpc = Rpc.make(CAD_WS_METHODS.checkMerge, {
   payload: CadBatchInput,
@@ -686,6 +699,7 @@ export const CadBatchRpcGroup = RpcGroup.make(
   CadMergeRpc,
   CadCheckMergeRpc,
   CadDiscardRpc,
+  CadStopSendRpc,
   CadSubscribeBatchRpc,
 );
 

@@ -52,6 +52,7 @@ const FAILED_TITLES = {
   sync: msg("Could not sync."),
   apply: msg("Could not send."),
   merge: msg("Could not merge."),
+  stop: msg("Could not stop."),
   check: msg("Could not check the merge."),
   discard: msg("Could not delete the temporary branch."),
 } satisfies Record<CadAction, unknown>;
