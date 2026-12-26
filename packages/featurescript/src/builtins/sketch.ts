@@ -136,6 +136,15 @@ function ellipseOf(call: BuiltinCall, value: FsMap) {
   };
 }
 
+const UNPLACED_SPLINE = {
+  kind: "spline",
+  degree: 1,
+  poles: [],
+  knots: [],
+  from: 0,
+  to: 0,
+} as const;
+
 /** A fit spline's points, parameters and end derivatives, checked the way std's docs describe. */
 function fitSplineOf(call: BuiltinCall, value: FsMap) {
   const through = points(call, value, "points");
@@ -387,7 +396,16 @@ function constraintOf(
   const ref = (field: string) => {
     const name = untag(definition.getField(field));
     if (name === undefined) return null;
-    return sketch.ref(String(name)) ?? regenError(call, "SKETCH_MISSING_ENTITY");
+    const found = sketch.ref(String(name));
+    if (found) return found;
+    const curve = sketch.entities.find(
+      (entity) => isFree(entity) && String(name).startsWith(`${entity.id}.`),
+    );
+    if (curve)
+      return call.unsupported(
+        `A sketch constraint on ${String(name)}, which shapes ${curve.id} (${describe(curve)}), is not supported locally yet.`,
+      );
+    return regenError(call, "SKETCH_MISSING_ENTITY");
   };
   const anyOf = (fields: readonly string[]) =>
     fields.reduce<SketchRef | null>((found, field) => found ?? ref(field), null);
@@ -417,6 +435,15 @@ function constraintOf(
     direction: choice("direction", DIRECTIONS),
     alignment: choice("alignment", ALIGNMENTS),
   };
+  if (given === "BEZIER_DEGREE") {
+    const degree = value("bezierDegree");
+    const bezier = sketch.entities.find(({ id }) => id === localFirst?.entity);
+    if (bezier?.kind !== "bezier" || localFirst?.part || degree !== bezier.poles.length - 1)
+      return call.unsupported(
+        "A Bézier curve with another degree than it's drawn with is not supported locally yet.",
+      );
+    return { ...fields, type: "BEZIER_DEGREE" };
+  }
   if (LIES_ON.includes(given)) return { ...fields, type: "COINCIDENT" };
   // A diameter measured from a centerline: the point or line is half of it away.
   if (given === "CENTERLINE_DIMENSION") {
@@ -498,6 +525,10 @@ export const SKETCH_BUILTINS = {
   skPoint: sketchEntity((call, value) => ({
     kind: "point",
     position: position(call, value, "position"),
+    // A replayed spline's own points, which move with it.
+    ...(value.getField("replayedShapes") !== undefined && {
+      shapes: String(untag(value.getField("replayedShapes"))),
+    }),
   })),
   skEllipse: sketchEntity((call, value) => ({ kind: "ellipse", ...ellipseOf(call, value) })),
   skEllipticalArc: sketchEntity((call, value) => ({
@@ -526,6 +557,10 @@ export const SKETCH_BUILTINS = {
     };
   }),
   skFitSpline: sketchEntity(fitSplineOf),
+  // Placed by an initial guess alone: a spline by its control points, such as one that follows
+  // other geometry.
+  skSpline: sketchEntity(() => UNPLACED_SPLINE),
+  skSplineSegment: sketchEntity(() => UNPLACED_SPLINE),
   /** Onshape's own numbers for entities, by id; read when the sketch solves (see `withGuess`). */
   skSetInitialGuess: ([sketch, guess], call) => {
     const { sketch: target } = sketchOf(call, sketch);

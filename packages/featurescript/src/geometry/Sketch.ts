@@ -1,3 +1,4 @@
+import { fitSplineCurve } from "./FitSpline.ts";
 import { addBodies, historyOf, imagesOf, type EntityType, type GeometryState } from "./Model.ts";
 import { runOn, curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
 
@@ -18,6 +19,8 @@ interface EntityBase {
 export interface SketchPoint extends EntityBase {
   readonly kind: "point";
   readonly position: Vec2;
+  /** The free curve this is a point of, by its id: moving the point would bend the curve. */
+  readonly shapes?: string;
 }
 export interface SketchLine extends EntityBase {
   readonly kind: "line";
@@ -72,9 +75,9 @@ export interface SketchConic extends EntityBase {
   readonly rho: number;
 }
 /**
- * A spline through `points`, closed when the last point repeats the first. Without `parameters`
- * the points are spaced by chord length over [0, 1], as `opFitSpline` does; derivatives are per
- * unit parameter and only apply to open splines.
+ * A spline through `points`, closed when the last point repeats the first (see `FitSpline`). Without
+ * `parameters` the points are spaced over [0, 1] as Onshape does; derivatives are per unit
+ * parameter and only apply to open splines.
  */
 export interface SketchFitSpline extends EntityBase {
   readonly kind: "fitSpline";
@@ -82,6 +85,18 @@ export interface SketchFitSpline extends EntityBase {
   readonly parameters: readonly number[] | null;
   readonly startDerivative: Vec2 | null;
   readonly endDerivative: Vec2 | null;
+}
+/**
+ * A spline by its control points and knots, each knot as often as it counts, from parameter `from`
+ * to `to`. It starts at its first control point and ends at its last, before trimming.
+ */
+export interface SketchSpline extends EntityBase {
+  readonly kind: "spline";
+  readonly degree: number;
+  readonly poles: readonly Vec2[];
+  readonly knots: readonly number[];
+  readonly from: number;
+  readonly to: number;
 }
 /** Sketch geometry in plane coordinates, meters. */
 export type SketchEntity =
@@ -93,7 +108,8 @@ export type SketchEntity =
   | SketchEllipticalArc
   | SketchBezier
   | SketchConic
-  | SketchFitSpline;
+  | SketchFitSpline
+  | SketchSpline;
 type SketchCurve = Exclude<SketchEntity, SketchPoint>;
 
 /** The points of an entity that constraints name as `"<entity id>.<part>"`, e.g. `"line1.start"`. */
@@ -108,7 +124,48 @@ const PARTS: Readonly<Record<SketchEntity["kind"], readonly SketchPart[]>> = {
   bezier: ["start", "end"],
   conic: ["start", "end"],
   fitSpline: ["start", "end"],
+  spline: ["start", "end"],
 };
+
+/** Curves that go by points of their own, which nothing here works out anew: they stay as drawn. */
+export type FreeCurve = SketchBezier | SketchConic | SketchFitSpline | SketchSpline;
+export const isFree = (entity: SketchEntity): entity is FreeCurve =>
+  entity.kind === "bezier" ||
+  entity.kind === "conic" ||
+  entity.kind === "fitSpline" ||
+  entity.kind === "spline";
+
+/** An end of a free curve, and which way the curve runs there; null where that isn't given. */
+export interface FreeEnd {
+  readonly point: Vec2;
+  readonly along: Vec2 | null;
+}
+/** Both ends of a free curve; null for a closed one, or one not placed yet. */
+export function freeEnds(curve: FreeCurve): readonly [FreeEnd, FreeEnd] | null {
+  const ends = curveEnds(curve);
+  if (!ends) return null;
+  const between = ([ax, ay]: Vec2, [bx, by]: Vec2): Vec2 => [bx - ax, by - ay];
+  const along = (): readonly [Vec2 | null, Vec2 | null] => {
+    switch (curve.kind) {
+      case "bezier":
+        return [
+          between(curve.poles[0]!, curve.poles[1]!),
+          between(curve.poles.at(-2)!, curve.poles.at(-1)!),
+        ];
+      case "conic":
+        return [between(curve.start, curve.control), between(curve.control, curve.end)];
+      case "fitSpline":
+        return [curve.startDerivative, curve.endDerivative];
+      case "spline":
+        return [splineAt(curve, curve.from).along, splineAt(curve, curve.to).along];
+    }
+  };
+  const [first, last] = along();
+  return [
+    { point: ends[0], along: first },
+    { point: ends[1], along: last },
+  ];
+}
 
 /** Whether a fit spline closes on itself. */
 const isClosed = (spline: SketchFitSpline) =>
@@ -138,6 +195,24 @@ export function ellipsePoint(
   ];
 }
 
+/** The point of a spline at parameter `t`, and which way it runs there, by de Boor's algorithm. */
+export function splineAt({ degree, poles, knots }: SketchSpline, t: number) {
+  // The span `t` is in: the last one that starts before it, or the first.
+  let span = degree;
+  while (span < poles.length - 1 && knots[span + 1]! < t) span++;
+  let points = poles.slice(span - degree, span + 1);
+  let along: Vec2 = [0, 0];
+  for (let level = 1; level <= degree; level++) {
+    if (level === degree) along = [points[1]![0] - points[0]![0], points[1]![1] - points[0]![1]];
+    points = points.slice(1).map((point, i) => {
+      const [low, high] = [knots[span - degree + level + i]!, knots[span + 1 + i]!];
+      const share = (t - low) / (high - low);
+      return [0, 1].map((k) => points[i]![k]! * (1 - share) + point[k]! * share) as unknown as Vec2;
+    });
+  }
+  return { point: points[0], along };
+}
+
 /** An open curve's start and end; null for closed ones and points. */
 function curveEnds(entity: SketchEntity): readonly [Vec2, Vec2] | null {
   switch (entity.kind) {
@@ -150,10 +225,17 @@ function curveEnds(entity: SketchEntity): readonly [Vec2, Vec2] | null {
         ellipsePoint(entity, entity.startParameter),
         ellipsePoint(entity, entity.endParameter),
       ];
-    case "bezier":
-      return [entity.poles[0]!, entity.poles.at(-1)!];
+    case "bezier": {
+      const [start, end] = [entity.poles[0], entity.poles.at(-1)];
+      return start && end ? [start, end] : null;
+    }
     case "fitSpline":
       return isClosed(entity) ? null : [entity.points[0]!, entity.points.at(-1)!];
+    case "spline": {
+      if (entity.poles.length === 0) return null;
+      const [start, end] = [entity.from, entity.to].map((t) => splineAt(entity, t).point);
+      return !start || !end || same(start, end) ? null : [start, end];
+    }
     default:
       return null;
   }
@@ -181,6 +263,7 @@ export function degenerate(entity: SketchEntity): boolean {
     case "ellipticalArc":
       return tiny(entity.majorRadius) || tiny(entity.minorRadius);
     case "bezier":
+    case "spline":
       return entity.poles.every((pole) => same(pole, entity.poles[0]!));
     case "fitSpline":
       return entity.points.some((point, i) => i > 0 && same(entity.points[i - 1]!, point));
@@ -196,6 +279,7 @@ export function degenerate(entity: SketchEntity): boolean {
  * wrong length, return a message saying what can't be read.
  */
 export function withGuess(entity: SketchEntity, guess: readonly number[]): SketchEntity | string {
+  if (entity.kind === "spline") return splineGuess(entity, guess);
   const sizes: Partial<Record<SketchEntity["kind"], number>> = {
     point: 2,
     line: 6,
@@ -253,6 +337,43 @@ export function withGuess(entity: SketchEntity, guess: readonly number[]): Sketc
   }
 }
 
+/**
+ * A spline's numbers: whether it closes, whether it has weights, its degree, how many control points,
+ * those, its knots, and the parameters it runs between, which a closed one leaves out.
+ */
+function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpline | string {
+  const [closes, weighted, degree = 0, count = 0] = guess;
+  const knotsAt = 4 + 2 * count;
+  const rangeAt = knotsAt + count + degree + 1;
+  if (weighted !== 0)
+    return `${entity.id} is a spline with weights, which is not supported locally yet.`;
+  if (!(degree >= 1 && count > degree) || guess.length !== rangeAt + (closes === 1 ? 0 : 2))
+    return `The initial guess for ${entity.id} isn't written the way splines are known to be.`;
+  const knots = guess.slice(knotsAt, rangeAt);
+  const [first, last] = [knots[degree]!, knots[count]!];
+  const [from = first, to = last] = guess.slice(rangeAt);
+  // Knots a hair apart are neither one nor two to the kernel, and one as often as this parts the curve.
+  const apart = (last - first) * 1e-9;
+  const rises = knots.every((knot, i) => {
+    const step = i === 0 ? 0 : knot - knots[i - 1]!;
+    return step === 0 || step > apart;
+  });
+  const whole = !knots.some(
+    (knot, i) => i > 0 && knot > first && knot < last && knot === knots[i + degree],
+  );
+  // Else it starts or ends off its control points, which no recorded one does.
+  const clamped =
+    knots.slice(1, degree).every((knot) => knot === first) &&
+    knots.slice(count + 1, -1).every((knot) => knot === last);
+  if (!rises || !whole || !clamped || !(from >= first && from < to && to <= last))
+    return `The knots of ${entity.id} aren't written the way a spline's are known to be.`;
+  const poles = Array.from({ length: count }, (_, i): Vec2 => [
+    guess[4 + 2 * i]!,
+    guess[5 + 2 * i]!,
+  ]);
+  return { ...entity, degree, poles, knots, from, to };
+}
+
 /** How messages name an entity's kind, e.g. "a Bézier curve". */
 export function describe(entity: SketchEntity): string {
   const names: Record<SketchEntity["kind"], string> = {
@@ -265,6 +386,7 @@ export function describe(entity: SketchEntity): string {
     bezier: "a Bézier curve",
     conic: "a conic",
     fitSpline: "a fit spline",
+    spline: "a spline",
   };
   return names[entity.kind];
 }
@@ -293,6 +415,8 @@ export const GEOMETRIC_CONSTRAINT_TYPES = [
   "NORMAL",
   "QUADRANT",
   "OFFSET",
+  /** Holds as drawn; `skConstraint` stops at any other. */
+  "BEZIER_DEGREE",
 ] as const;
 /** Constraint types that hold a length. ANGLE, the one other, holds an angle. */
 export const DIMENSION_TYPES = [
@@ -411,6 +535,8 @@ function toWorldDirection(plane: SketchPlane, [u, v]: Vec2): Vec3 {
   return [0, 1, 2].map((i) => u * plane.x[i]! + v * y[i]!) as unknown as Vec3;
 }
 
+type Points = InstanceType<Oc["NCollection_Array1_gp_Pnt"]>;
+
 function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
   const point = (p: Vec2) => new oc.gp_Pnt(...toWorld(plane, p));
   const points = (list: readonly Vec2[]) => {
@@ -473,6 +599,8 @@ function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
     }
     case "fitSpline":
       return fitSplineEdge(oc, plane, entity);
+    case "spline":
+      return splineEdge(oc, points(entity.poles), entity);
   }
 }
 
@@ -480,44 +608,37 @@ function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
 function fitSplineEdge(oc: Oc, plane: SketchPlane, spline: SketchFitSpline): Shape {
   const closed = isClosed(spline);
   const through = closed ? spline.points.slice(0, -1) : spline.points;
-  const array = new oc.NCollection_Array1_gp_Pnt(1, through.length);
-  through.forEach((p, i) => array.SetValue(i + 1, new oc.gp_Pnt(...toWorld(plane, p))));
-  let parameters = spline.parameters;
-  if (!closed && !parameters) {
-    const chords = through.map((p, i) =>
-      i === 0 ? 0 : Math.hypot(p[0] - through[i - 1]![0], p[1] - through[i - 1]![1]),
-    );
-    const total = chords.reduce((sum, chord) => sum + chord, 0);
-    let walked = 0;
-    parameters = chords.map((chord) => (walked += chord) / total);
+  const derivatives = new Map<number, Vec3>();
+  if (!closed && spline.startDerivative)
+    derivatives.set(0, toWorldDirection(plane, spline.startDerivative));
+  if (!closed && spline.endDerivative)
+    derivatives.set(through.length - 1, toWorldDirection(plane, spline.endDerivative));
+  const curve = fitSplineCurve(oc, {
+    points: through.map((p) => toWorld(plane, p)),
+    closed,
+    parameters: spline.parameters ?? undefined,
+    derivatives,
+  });
+  if (!curve) throw new Error(`Couldn't fit the sketch spline ${spline.id}.`);
+  return new oc.BRepBuilderAPI_MakeEdge(curve).Edge();
+}
+
+/** The edge of a spline by its control points. */
+function splineEdge(oc: Oc, poles: Points, spline: SketchSpline): Shape {
+  // The outermost knots don't reach the curve; the kernel wants them on its ends.
+  const [first, last] = [spline.knots[spline.degree]!, spline.knots.at(-1 - spline.degree)!];
+  const distinct: { knot: number; times: number }[] = [];
+  for (const knot of [first, ...spline.knots.slice(1, -1), last])
+    if (knot === distinct.at(-1)?.knot) distinct.at(-1)!.times++;
+    else distinct.push({ knot, times: 1 });
+  const knots = new oc.NCollection_Array1_double(1, distinct.length);
+  const times = new oc.NCollection_Array1_int(1, distinct.length);
+  for (const [i, one] of distinct.entries()) {
+    knots.SetValue(i + 1, one.knot);
+    times.SetValue(i + 1, one.times);
   }
-  const interpolate = parameters
-    ? (() => {
-        const values = new oc.NCollection_Array1_double(1, parameters.length);
-        parameters.forEach((t, i) => values.SetValue(i + 1, t));
-        return new oc.GeomAPI_Interpolate(
-          new oc.NCollection_HArray1_gp_Pnt(array),
-          new oc.NCollection_HArray1_double(values),
-          closed,
-          1e-9,
-        );
-      })()
-    : new oc.GeomAPI_Interpolate(new oc.NCollection_HArray1_gp_Pnt(array), closed, 1e-9);
-  const ends = closed ? [] : [spline.startDerivative, spline.endDerivative];
-  if (ends.some((derivative) => derivative)) {
-    const tangents = new oc.NCollection_Array1_gp_Vec(1, through.length);
-    const flags = new oc.NCollection_Array1_bool(1, through.length);
-    for (let i = 0; i < through.length; i++) {
-      const derivative = i === 0 ? ends[0] : i === through.length - 1 ? ends[1] : null;
-      const direction: Vec3 = derivative ? toWorldDirection(plane, derivative) : [0, 0, 0];
-      tangents.SetValue(i + 1, new oc.gp_Vec(...direction));
-      flags.SetValue(i + 1, Boolean(derivative));
-    }
-    interpolate.Load(tangents, new oc.NCollection_HArray1_bool(flags), false);
-  }
-  interpolate.Perform();
-  if (!interpolate.IsDone()) throw new Error(`Couldn't fit the sketch spline ${spline.id}.`);
-  return new oc.BRepBuilderAPI_MakeEdge(interpolate.Curve()).Edge();
+  const curve = new oc.Geom_BSplineCurve(poles, knots, times, spline.degree, false);
+  return new oc.BRepBuilderAPI_MakeEdge(curve, spline.from, spline.to).Edge();
 }
 
 function compound(oc: Oc, shapes: readonly Shape[]): Shape {

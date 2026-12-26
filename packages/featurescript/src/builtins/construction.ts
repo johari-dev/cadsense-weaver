@@ -1,3 +1,4 @@
+import { fitSplineCurve } from "../geometry/FitSpline.ts";
 import { addBodies, type Frame } from "../geometry/Model.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import type { Oc, Shape } from "../geometry/occt.ts";
@@ -104,32 +105,14 @@ export const CONSTRUCTION_BUILTINS = {
       if (same(points[i - 1]!, points[i]!))
         return call.fail(`opFitSpline points ${i - 1} and ${i} are the same.`);
 
-    // Onshape spaces the points centripetally (std/fitSpline.fs: "the server uses centripetal
-    // knots"): by the square root of each gap, a closed spline's closing gap included.
     const given = field("parameters");
-    const gap = (a: Vec3, b: Vec3) => Math.sqrt(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
-    const steps = points.map((point, i) => (i === 0 ? 0 : gap(point, points[i - 1]!)));
-    const total =
-      steps.reduce((sum, step) => sum + step, 0) + (closed ? gap(points[0]!, points.at(-1)!) : 0);
-    let walked = 0;
     // A closed spline also takes the parameter where it returns to its start (the repeated point).
     const parameters =
       given === undefined
-        ? [...steps.map((step) => (walked += step) / total), ...(closed ? [1] : [])]
+        ? undefined
         : [...array(call, given, "parameters")].map((p, i) => number(call, p, `parameters[${i}]`));
-    if (parameters.length !== points.length + (closed ? 1 : 0))
+    if (parameters && parameters.length !== points.length + (closed ? 1 : 0))
       return call.fail("opFitSpline needs one parameter per point.");
-
-    const pointArray = new oc.NCollection_Array1_gp_Pnt(1, points.length);
-    points.forEach((point, i) => pointArray.SetValue(i + 1, new oc.gp_Pnt(...point)));
-    const parameterArray = new oc.NCollection_Array1_double(1, parameters.length);
-    parameters.forEach((p, i) => parameterArray.SetValue(i + 1, p));
-    const interpolate = new oc.GeomAPI_Interpolate(
-      new oc.NCollection_HArray1_gp_Pnt(pointArray),
-      new oc.NCollection_HArray1_double(parameterArray),
-      closed,
-      1e-9,
-    );
 
     // Derivatives by point index: the ends, and `derivatives` for points in between. OpenCascade
     // throws on a zero one. std's Fit spline raises these errors itself for zero ends (with
@@ -158,24 +141,14 @@ export const CONSTRUCTION_BUILTINS = {
         if (isZero(derivative)) return call.fail(`opFitSpline derivatives[${index}] is zero.`);
         derivatives.set(index, derivative);
       }
+    let curve: ReturnType<typeof fitSplineCurve> = null;
     try {
-      if (derivatives.size > 0) {
-        const tangents = new oc.NCollection_Array1_gp_Vec(1, points.length);
-        const flags = new oc.NCollection_Array1_bool(1, points.length);
-        for (let i = 0; i < points.length; i++) {
-          const derivative = derivatives.get(i);
-          tangents.SetValue(i + 1, new oc.gp_Vec(...(derivative ?? [0, 0, 0])));
-          flags.SetValue(i + 1, derivative !== undefined);
-        }
-        interpolate.Load(tangents, new oc.NCollection_HArray1_bool(flags), false);
-      }
-      interpolate.Perform();
+      curve = fitSplineCurve(oc, { points, closed, parameters, derivatives });
     } catch {
-      return call.fail("opFitSpline couldn't fit a spline through the points.");
+      // The kernel throws where it can't.
     }
-    if (!interpolate.IsDone())
-      return call.fail("opFitSpline couldn't fit a spline through the points.");
-    const edge = new oc.BRepBuilderAPI_MakeEdge(interpolate.Curve()).Edge();
+    if (!curve) return call.fail("opFitSpline couldn't fit a spline through the points.");
+    const edge = new oc.BRepBuilderAPI_MakeEdge(curve).Edge();
     const wire = new oc.BRepBuilderAPI_MakeWire(edge).Wire();
     model.geometry = addBodies(oc, model.geometry, [
       { shape: wire, bodyType: "WIRE", createdBy: idOf(id) },

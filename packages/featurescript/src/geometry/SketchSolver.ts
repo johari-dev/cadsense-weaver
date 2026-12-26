@@ -6,7 +6,7 @@ import type {
   SketchRef,
   Vec2,
 } from "./Sketch.ts";
-import { describe, ellipsePoint } from "./Sketch.ts";
+import { describe, ellipsePoint, freeEnds, isFree } from "./Sketch.ts";
 
 /**
  * A 2D constraint solver for FeatureScript sketches. Each entity's geometry becomes a few unknowns
@@ -53,9 +53,19 @@ type Geometry = { readonly owner: string; readonly part: SketchPart | null } & (
       /** An elliptical arc's endpoints, counterclockwise. */
       readonly ends: readonly [Point, Point] | null;
     }
-  /** A curve the solver can't move (Bézier, conic, fit spline), or one of its points. */
-  | { readonly kind: "curve"; readonly description: string }
+  /** A curve that stays as drawn (Bézier, conic, spline); its ends are null if it's closed. */
+  | {
+      readonly kind: "curve";
+      readonly description: string;
+      readonly ends: readonly [CurveEnd, CurveEnd] | null;
+    }
 );
+interface CurveEnd {
+  readonly point: Point;
+  /** Which way the curve runs there, or null where that isn't given. */
+  readonly along: Vec2 | null;
+}
+type CurveGeometry = Extract<Geometry, { kind: "curve" }>;
 type LineGeometry = Extract<Geometry, { kind: "line" }>;
 /** Two points a solution must keep apart: a line's or an arc's ends. */
 interface Span {
@@ -197,9 +207,11 @@ function sizeOf(entity: SketchEntity): number {
     case "ellipticalArc":
       return Math.max(entity.majorRadius, entity.minorRadius);
     case "bezier":
-      return norm(sub(entity.poles.at(-1)!, entity.poles[0]!));
-    case "fitSpline":
-      return norm(sub(entity.points.at(-1)!, entity.points[0]!));
+    case "spline":
+    case "fitSpline": {
+      const points = entity.kind === "fitSpline" ? entity.points : entity.poles;
+      return points.length ? norm(sub(points.at(-1)!, points[0]!)) : 0;
+    }
   }
 }
 
@@ -217,6 +229,8 @@ class Layout {
   readonly radii: number[] = [];
   /** An arc's endpoints stay on its circle: equations that come with the arc, by entity id. */
   readonly implicit = new Map<string, Residual[]>();
+  /** The curves that stay as drawn, by the unknowns of the points they go by. */
+  readonly shaped = new Map<number, string>();
   /** The size of the entity whose unknowns are being added. */
   private size = 1e-3;
   private readonly geometry = new Map<string, Geometry>();
@@ -238,6 +252,8 @@ class Layout {
       switch (entity.kind) {
         case "point": {
           const point = this.point(entity.position);
+          const curve = entities.find(({ id }) => id === entity.shapes);
+          if (curve) this.shape(point, curve);
           set(null, { kind: "point", point });
           this.readers.push((x) => ({ ...entity, position: point.at(x) }));
           break;
@@ -321,16 +337,24 @@ class Layout {
           break;
         }
         default: {
-          const curve = { kind: "curve", description: describe(entity) } as const;
-          set(null, curve);
-          set("start", curve);
-          set("end", curve);
+          const drawn = freeEnds(entity);
+          const end = ({ point: at, along }: NonNullable<typeof drawn>[number]): CurveEnd => {
+            const point = this.point(at);
+            this.shape(point, entity);
+            return { point, along };
+          };
+          const ends = drawn && ([end(drawn[0]), end(drawn[1])] as const);
+          set(null, { kind: "curve", description: describe(entity), ends });
+          if (ends) setEnds([ends[0].point, ends[1].point]);
           this.readers.push(() => entity);
         }
       }
     }
   }
 
+  private shape(point: Point, curve: SketchEntity) {
+    for (const index of point.deps) this.shaped.set(index, `${curve.id} (${describe(curve)})`);
+  }
   private number(value: number, angular = false): number {
     this.x0.push(value);
     this.scale.push(angular ? 1 : this.size);
@@ -416,12 +440,18 @@ function compile(
   const b = constraint.second ? layout.resolve(constraint.second) : undefined;
   const only = (...residuals: Residual[]): Compiled => ({ residuals, fixed: [] });
 
-  // Bézier curves, conics and fit splines keep their shape; nothing here can move them.
-  for (const g of [a, b])
-    if (g?.kind === "curve")
-      return {
-        unsupported: `Sketch constraints on ${g.owner} (${g.description}) are not supported locally yet.`,
-      };
+  if (type === "BEZIER_DEGREE") return only();
+  // Bézier curves, conics and splines keep their shape; nothing here can move them.
+  for (const [g, other] of [
+    [a, b],
+    [b, a],
+  ])
+    if (g?.kind === "curve" && type !== "FIX")
+      return (
+        (type === "TANGENT" && other && tangentAtEnd(g, other, x0)) || {
+          unsupported: `Sketch constraint ${type} on ${g.owner} (${g.description}) is not supported locally yet.`,
+        }
+      );
 
   // std's DimensionAlignment orients coincident and parallel axes, and directional distances. It
   // turns nothing on a distance between two lines, as recorded: see `distance`.
@@ -724,6 +754,64 @@ function compile(
   }
 }
 
+/**
+ * TANGENT for a curve that stays as drawn, where one of its ends lies on the other: there they run
+ * the same way. Null where neither end does, or which way the curve runs there isn't given.
+ */
+function tangentAtEnd(curve: CurveGeometry, other: Geometry, x0: Vars): Compiled | null {
+  const touches = (at: Vec2) => {
+    switch (other.kind) {
+      case "line":
+        return Math.abs(side(at, other.start.at(x0), other.end.at(x0))) <= ZERO_LENGTH;
+      case "circle":
+        return Math.abs(norm(sub(at, other.center.at(x0))) - x0[other.radius]!) <= ZERO_LENGTH;
+      case "curve":
+        return other.ends?.some(({ point }) => norm(sub(at, point.at(x0))) <= ZERO_LENGTH) === true;
+      default:
+        return false;
+    }
+  };
+  const meeting = curve.ends?.filter(({ point }) => touches(point.at(x0))) ?? [];
+  const [end] = meeting;
+  // Both ends on it: which of them is meant doesn't show.
+  if (!end?.along || meeting.length > 1) return null;
+  const { point } = end;
+  const length = norm(end.along);
+  if (length < ZERO_LENGTH) return null;
+  const along: Vec2 = [end.along[0] / length, end.along[1] / length];
+  switch (other.kind) {
+    case "line":
+      return {
+        fixed: [],
+        residuals: [
+          residual([point, ...lineParts(other)], (x) =>
+            cross(along, sub(other.end.at(x), other.start.at(x))),
+          ),
+        ],
+      };
+    case "circle":
+      return {
+        fixed: [],
+        residuals: [
+          residual([point, other.center], (x) => dot(along, sub(point.at(x), other.center.at(x)))),
+        ],
+      };
+    case "curve": {
+      const near = other.ends!.find(
+        (its) => norm(sub(its.point.at(x0), point.at(x0))) <= ZERO_LENGTH,
+      )!;
+      const size = near.along ? norm(near.along) : 0;
+      if (!near.along || size < ZERO_LENGTH) return null;
+      const off = (cross(along, near.along) / size) * MEETING;
+      return { fixed: [], residuals: [residual([point, near.point], () => off)] };
+    }
+    default:
+      return null;
+  }
+}
+/** The length, in meters, over which two curves that stay as drawn may part where they're tangent. */
+const MEETING = 0.01;
+
 /** An end of `curve` held coincident with an end of `arc`, if any: the point where they meet. */
 function sharedEnd(curve: LineGeometry | CircleGeometry, arc: CircleGeometry, joined: Joined) {
   if (!arc.ends) return null;
@@ -890,7 +978,7 @@ function fix(g: Geometry, x0: Vars): Compiled {
       return { residuals: center.residuals, fixed: [...center.fixed, g.axis, g.major, g.minor] };
     }
     case "curve":
-      return { residuals: [], fixed: [] };
+      return { residuals: [], fixed: (g.ends ?? []).flatMap(({ point }) => point.deps) };
   }
 }
 const coincideWith = (p: Point, where: Vec2): Residual[] =>
@@ -1339,7 +1427,20 @@ export function solveConstraints(
     slides([...base, ...ties], start);
     return false;
   };
-  for (const group of pieces) if (!solveGroup(group)) return null;
+  /** Whether a group solves. One with a free curve must as it's drawn: how that would bend isn't known. */
+  const solveAll = (group: Group) => {
+    const solved = solveGroup(group);
+    const curve = [...group.unknowns].map((index) => layout.shaped.get(index)).find(Boolean);
+    if (
+      curve &&
+      !(solved && [...group.unknowns].every((i) => Math.abs(x[i]! - x0[i]!) <= ZERO_LENGTH))
+    )
+      return unsupported(
+        `The sketch would have to move to hold its constraints, and how ${curve} follows isn't known here.`,
+      );
+    return solved;
+  };
+  for (const group of pieces) if (!solveAll(group)) return null;
   for (let round = 0; round < pieces.length; round++) {
     const collapsed = kept.filter((span) => gap(span, x) < ZERO_LENGTH);
     if (collapsed.length === 0) break;
@@ -1359,7 +1460,7 @@ export function solveConstraints(
         unknowns: new Set(parts.flatMap((part) => [...part.unknowns])),
       };
     });
-    for (const group of rejoined) if (!solveGroup(group)) return null;
+    for (const group of rejoined) if (!solveAll(group)) return null;
     const replaced = new Set(merging.flatMap((indices) => [...indices]));
     pieces = [...pieces.filter((_, i) => !replaced.has(i)), ...rejoined];
   }
