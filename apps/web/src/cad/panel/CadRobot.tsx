@@ -34,6 +34,7 @@ import {
   RobotVisibility,
 } from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
+import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import { hasBranches, isOfOtherPart, mayHaveLanded } from "./cadStage";
@@ -107,6 +108,7 @@ export function CadRobot(props: {
   const { assembly, revision } = pieces.data;
   return (
     <CadModelArea
+      another={<CadOpenAnother threadRef={threadRef} />}
       back={copy === null ? null : <ShowPartButton compact copy={copy} onClick={onShowPart} />}
     >
       <cadPanelSlots.Robot
