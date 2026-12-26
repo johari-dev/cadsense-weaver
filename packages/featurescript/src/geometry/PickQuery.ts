@@ -1,5 +1,5 @@
 import { creatorOf, stateAfter, stateBefore } from "../runtime/ModelContext.ts";
-import { FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
+import { FsMap, keyOf, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
 import { ordered, type Entity, type EntityType, type GeometryState, type Origin } from "./Model.ts";
 import { evaluateQuery, type QueryEnv } from "./Query.ts";
 import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "./occt.ts";
@@ -18,10 +18,16 @@ type Curve = InstanceType<Oc["BRepAdaptor_Curve"]>;
  * the wrong face.
  */
 export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
-  const inState = answers.get(env.state) ?? new Map<string, Answer>();
+  const operation = query.getField("operationId");
+  if (typeof operation !== "object") return resolvePick(env, query);
+  const inState = answers.get(env.state) ?? new WeakMap<object, Map<string, Answer>>();
   answers.set(env.state, inState);
-  const key = contentOf(query);
-  const known = inState.get(key);
+  const ofPick = inState.get(operation) ?? new Map<string, Answer>();
+  inState.set(operation, ofPick);
+  // Where nothing can be asked of the model, what depends on that isn't checked.
+  const asks = [env.named, env.picked, env.oriented, env.frameOf, env.narrowed].map(Boolean).join();
+  const key = `${asks}\n${contentOf(query)}`;
+  const known = ofPick.get(key);
   if (known?.located.every(([id, found]) => env.locate(id).join("\n") === found))
     return [...known.found];
   const located: [readonly string[], string][] = [];
@@ -48,20 +54,21 @@ export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
     },
     query,
   );
-  if (isOfState) inState.set(key, { found, located });
+  if (isOfState) ofPick.set(key, { found, located });
   return [...found];
 }
 
 /**
  * What picks came to, by the state they were asked in, which never changes. std asks for the same one many
  * times over. An id in it can mean another feature inside a pattern (see `QueryEnv.locate`), so an answer
- * holds only where each still means the same.
+ * holds only where each still means the same. Every unpacked pick has an id object of its own, and its
+ * answers go with it.
  */
 interface Answer {
   readonly found: readonly Entity[];
   readonly located: readonly (readonly [id: readonly string[], place: string])[];
 }
-const answers = new WeakMap<GeometryState, Map<string, Answer>>();
+const answers = new WeakMap<GeometryState, WeakMap<object, Map<string, Answer>>>();
 
 const identities = new WeakMap<object, number>();
 let lastIdentity = 0;
@@ -70,11 +77,10 @@ const contentOf = (query: FsMap) =>
   query
     .entries()
     .map(([key, value]) => {
-      if (typeof value !== "object" || value === null)
-        return `${String(key)}=${typeof value} ${value}`;
+      if (typeof value !== "object") return `${keyOf(key)}=${keyOf(value)}`;
       const identity = identities.get(value) ?? ++lastIdentity;
       identities.set(value, identity);
-      return `${String(key)}#${identity}`;
+      return `${keyOf(key)}#${identity}`;
     })
     .join("\n");
 
