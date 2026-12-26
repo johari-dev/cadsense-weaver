@@ -26,12 +26,13 @@ import { changeLines, featureLine, featurePage, firstFew, variableLines } from "
 import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
+import { withObviousConstraints, withoutOutdated } from "./obviousConstraints.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
 import { rebuildLines } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { settled } from "./settled.ts";
-import { looseSketches } from "./sketches.ts";
+import { heldSketches, looseSketches } from "./sketches.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
@@ -128,7 +129,7 @@ const decodeFeature = (json: unknown) =>
 
 /**
  * Turns the agent's edits into draft operations. Refuses a feature that lacks an input it needs: Onshape
- * would accept it, fail to build it and not say why.
+ * would accept it, fail to build it and not say why. `held` are the sketches that got constraints from Weaver.
  */
 const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   draft: CadDraft,
@@ -139,6 +140,8 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   );
   const order = draft.workingFeatures.map(({ featureId }) => featureId);
   const operations: Array<CadOperation> = [];
+  /** What this call adds. */
+  const fresh = new Set<string>();
   const existing = Effect.fnUntraced(function* (featureId: string) {
     return (
       current.get(featureId) ??
@@ -187,13 +190,14 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
             ? null
             : (yield* existing(after)).featureId;
       const feature = yield* complete(added);
+      fresh.add(featureId);
       operations.push({ _tag: "add-feature", feature, afterFeatureId });
       order.splice(afterFeatureId === null ? 0 : order.indexOf(afterFeatureId) + 1, 0, featureId);
     } else if (edit.action === "update") {
       const before = yield* existing(edit.featureId);
       const merged = mergeFeature(before, edit.changes);
       if (Result.isFailure(merged)) return yield* invalid(`${merged.failure} Nothing was saved.`);
-      const next = yield* decodeFeature(merged.success);
+      const next = withoutOutdated(before, yield* decodeFeature(merged.success));
       // Agents read the name as people do. Written back like that, it is no new one.
       const name = next.name === shownName(before) ? before.name : next.name;
       const feature = yield* complete({ ...next, name }, before);
@@ -201,11 +205,25 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     } else {
       const { featureId } = yield* existing(edit.featureId);
       current.delete(featureId);
+      fresh.delete(featureId);
       operations.push({ _tag: "delete-feature", featureId });
       order.splice(order.indexOf(featureId), 1);
     }
   }
-  return operations;
+  // Only now, because a later edit of the same call may change, finish or delete a sketch.
+  const held = new Set<string>();
+  for (const featureId of fresh) {
+    const at = operations.findLastIndex(
+      (one) => one._tag !== "delete-feature" && one.feature.featureId === featureId,
+    );
+    const last = operations[at];
+    if (last === undefined || last._tag === "delete-feature") continue;
+    const feature = withObviousConstraints(last.feature);
+    if (feature === last.feature) continue;
+    operations[at] = { ...last, feature };
+    held.add(featureId);
+  }
+  return { operations, held };
 });
 
 /** The draft's new values for Variable Studios with the agent's, or undefined when it sets none. */
@@ -360,7 +378,7 @@ const handlersWith = (
           // Before its edits are looked at, which may name features that are gone since.
           if (draft.revision !== revision)
             return yield* refusal(new CadRequestError({ reason: "draft-changed" }));
-          const operations = yield* operationsFor(draft, edits);
+          const { operations, held } = yield* operationsFor(draft, edits);
           const variableChanges = yield* valuesFor(draft, edits);
           const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
           const isOnlyNames = edits.every(({ action }) => action === "set_part");
@@ -386,14 +404,14 @@ const handlersWith = (
           const late = yield* partLag;
           if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
           const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
-          return { operations, variableChanges, meant, refused, late, looks, bodies };
+          return { operations, held, variableChanges, meant, refused, late, looks, bodies };
         });
         const ready = yield* inTime(preparing, yield* left(PREPARED_BY_MS));
         if (ready === null)
           return yield* invalid(
             "Reading the draft, its shape or the assembly takes very long now. Nothing was saved. Try again.",
           );
-        const { operations, variableChanges, meant, refused, late, looks, bodies } = ready;
+        const { operations, held, variableChanges, meant, refused, late, looks, bodies } = ready;
         const drawn = yield* inTime(
           mirror
             .updateDraft(
@@ -447,7 +465,10 @@ const handlersWith = (
           };
         const changes = bounded([...lookLines(after, named.bodies), ...changeLines(after)]);
         told.set(yield* session, { revision: named.revision, changes });
-        const loose = looseSketches(operations, after.workingFeatures);
+        const sketches = [
+          heldSketches(held, after.workingFeatures),
+          looseSketches(operations, after.workingFeatures),
+        ].flatMap((line) => (line === null ? [] : [clip(line)]));
         const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
         const [tellBy, lookFor] = [yield* left(TOLD_BY_MS), yield* left(ANSWERED_BY_MS)];
         // It is saved, so even a defect in here must not look like a failed edit.
@@ -490,7 +511,7 @@ const handlersWith = (
           problems: boundedProblems(checkDraft(after).problems),
           ...outcome,
           ...(notNamed.length > 0 && { notNamed }),
-          ...(loose !== null && { sketches: clip(loose) }),
+          ...(sketches.length > 0 && { sketches: sketches.join(" ") }),
           ...(late !== null && { warning: late.words }),
         };
       }),

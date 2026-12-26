@@ -359,6 +359,7 @@ export function RobotSend(props: {
               {needsLink && !isBusyWithSend ? (
                 // Asking before the last batch is known could start on top of unfinished work.
                 <CadSendButton
+                  threadRef={actions.threadRef}
                   key="link"
                   aria-describedby={
                     reason === null ? `${summaryId} ${linkHint}` : `${summaryId} ${reasonId}`
@@ -368,6 +369,7 @@ export function RobotSend(props: {
                 />
               ) : (
                 <CadSendButton
+                  threadRef={actions.threadRef}
                   aria-describedby={reason === null ? summaryId : `${reasonId} ${summaryId}`}
                   disabled={
                     isBusyWithSend ||

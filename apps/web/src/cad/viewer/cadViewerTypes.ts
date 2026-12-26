@@ -87,6 +87,8 @@ export interface CadCapture {
   /** The same in the parts' own colors, for pictures that outlive the setting. Null if `image` is that. */
   readonly inColor: ImageBitmap | null;
   readonly camera: CadCamera;
+  /** Whether all of the model is in it. */
+  readonly isWhole: boolean;
 }
 
 /** Lengths come from the file's triangles and polylines, so on curves they are approximate. */
@@ -205,8 +207,13 @@ export interface CadViewer {
    * Resolves once the model is on the canvas, which needs a size; the last picture stays until then. A
    * newer call rejects it. Null fits the model. A `CadKeptCamera`, for another version of the one on
    * screen, keeps the camera and its movement, the section, explode, the focus and the places.
+   * `wasInView` says that all of another version was in view from `camera`: fits this one if it is not.
    */
-  show(modelId: string, camera: CadCamera | CadKeptCamera | null): Promise<void>;
+  show(
+    modelId: string,
+    camera: CadCamera | CadKeptCamera | null,
+    wasInView?: boolean,
+  ): Promise<void>;
   /** Of the last picture drawn. Null before the first, and after the model on screen is released. */
   camera(): CadCamera | null;
   /** Null whenever `camera` is. */

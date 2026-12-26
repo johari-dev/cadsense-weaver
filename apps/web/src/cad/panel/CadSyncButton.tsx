@@ -4,9 +4,11 @@ import { RefreshCwIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { HeaderButton } from "../CadToolRail";
 import { changeCount } from "./cadChanges";
 import { CadConfirm } from "./CadConfirm";
+import { useTooltipWithAccount } from "./CadNotes";
 import { type CadActions, wouldDropWork } from "./useCadActions";
 
 /** Fixed when the question opens, so a change made meanwhile is refused instead of lost unseen. */
@@ -65,11 +67,13 @@ export function CadSyncButton(props: {
   };
 
   const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
+  const tooltip = useTooltipWithAccount(actions.threadRef, label);
   if (props.compact && !props.syncing) {
     return (
       <HeaderButton
         icon={RefreshCwIcon}
         label={label}
+        tooltip={tooltip}
         onClick={() => void onClick()}
         disabled={actions.pending !== null}
       >
@@ -84,33 +88,39 @@ export function CadSyncButton(props: {
     );
   }
   return (
-    <Button
-      size="xs"
-      variant="ghost-muted"
-      disabled={props.syncing || actions.pending !== null}
-      aria-label={label}
-      onClick={() => void onClick()}
-    >
-      <RefreshCwIcon aria-hidden />
-      {props.syncing ? (
-        <T>Syncing</T>
-      ) : (
-        <>
-          <span className="@xl:hidden">
-            <T>Sync</T>
-          </span>
-          <span className="hidden @xl:inline">
-            {time === null ? (
-              <T>Sync</T>
-            ) : (
-              <T>
-                Synced <Var>{time}</Var>
-              </T>
-            )}
-          </span>
-        </>
-      )}
-    </Button>
+    <SharedTooltipTrigger
+      label={tooltip}
+      className="whitespace-pre-line"
+      render={
+        <Button
+          size="xs"
+          variant="ghost-muted"
+          disabled={props.syncing || actions.pending !== null}
+          aria-label={label}
+          onClick={() => void onClick()}
+        >
+          <RefreshCwIcon aria-hidden />
+          {props.syncing ? (
+            <T>Syncing</T>
+          ) : (
+            <>
+              <span className="@xl:hidden">
+                <T>Sync</T>
+              </span>
+              <span className="hidden @xl:inline">
+                {time === null ? (
+                  <T>Sync</T>
+                ) : (
+                  <T>
+                    Synced <Var>{time}</Var>
+                  </T>
+                )}
+              </span>
+            </>
+          )}
+        </Button>
+      }
+    />
   );
 }
 

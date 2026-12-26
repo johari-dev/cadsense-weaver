@@ -1,21 +1,16 @@
-import { NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { CadDrive, NonNegativeInt, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
 import * as CadDrives from "../../../cad/mechanism/CadDrives.ts";
-import { CheckInput, DriveCheck, checkDrive } from "../../../cad/mechanism/check.ts";
-import {
-  Proposal,
-  Study,
-  STROKE_UNKNOWN,
-  GRIP_NOTE,
-  POSITION_NOTE,
-} from "../../../cad/mechanism/study.ts";
+import { DriveCheck } from "@t3tools/shared/cadDrive";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
+
+const { Proposal, Study, CheckInput, STROKE_UNKNOWN, GRIP_NOTE, POSITION_NOTE } = CadDrive;
 
 const shared = {
   success: Study,
@@ -69,7 +64,7 @@ export const CadDriveToolkit = Toolkit.make(ReadDrive, ProposeDrive, CheckDrive)
 const study = Effect.fn("cad.drive")(
   function* (
     input:
-      | { readonly revision: string; readonly proposal: Proposal }
+      | { readonly revision: string; readonly proposal: CadDrive.Proposal }
       | { readonly localCursor?: number },
   ) {
     const {
@@ -87,9 +82,15 @@ const study = Effect.fn("cad.drive")(
 
 export const layer = McpToolAccess.toLayer(CadDriveToolkit, {
   cad_check_drive: McpToolAccess.reads((input) =>
-    study({}).pipe(
-      Effect.flatMap((current) =>
-        checkDrive(current, input).pipe(Effect.mapError((error) => invalid(error.message))),
+    Effect.gen(function* () {
+      const {
+        thread: { threadId },
+      } = yield* McpInvocationContext.McpInvocationContext;
+      const drives = yield* CadDrives.CadDrives;
+      return yield* drives.check({ threadId }, input);
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "DriveError" ? invalid(error.message) : toFailure(error),
       ),
     ),
   ),

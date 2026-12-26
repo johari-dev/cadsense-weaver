@@ -1,26 +1,20 @@
+import { CadDrive } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { Goal, Mode, MotorTable, tableFor, underLoad } from "./motor.ts";
-import {
+import { MotorTable, tableFor, underLoad } from "./cadMotor.ts";
+
+const {
   DriveError,
   Group,
   Key,
   Positive,
-  type Study,
   PositionGap,
   POSITION_NOTE,
   GRIP_NOTE,
   STROKE_UNKNOWN,
-} from "./study.ts";
-
-export const CheckInput = Schema.Struct({
-  revision: Schema.String,
-  output: Key.annotate({ description: "Moving group key, not a part ID." }),
-  mode: Schema.optionalKey(Mode),
-  goal: Schema.optionalKey(Goal),
-});
-type CheckInput = typeof CheckInput.Type;
+  CheckInput,
+} = CadDrive;
 const Sense = Schema.NullOr(Schema.Literals(["positive", "negative"]));
 const Step = Schema.Struct({
   from: Key,
@@ -60,7 +54,7 @@ const invalid = (message: string) => new DriveError({ message });
 const extremes = () => invalid("The values are outside the numerical range of this drive model.");
 const positive = (value: number) => value > 0 && Number.isFinite(value);
 
-function step(input: Group, output: Group, unknowns: string[]): Step {
+function step(input: CadDrive.Group, output: CadDrive.Group, unknowns: string[]): Step {
   const drive = output.drive!;
   const edge = { from: input.key, to: output.key };
   if (drive.kind === "other") {
@@ -90,7 +84,10 @@ function step(input: Group, output: Group, unknowns: string[]): Step {
   return { ...ratio, sense: same ? "positive" : "negative" };
 }
 
-export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, input: CheckInput) {
+export const checkDrive = Effect.fn("CadDrives.check")(function* (
+  study: CadDrive.Study,
+  input: CadDrive.CheckInput,
+) {
   const { revision, state } = study;
   if (input.revision !== revision || state === "stale" || state === "empty")
     return yield* invalid(
@@ -127,7 +124,7 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
     "Only the cited parts count. Check for missing branches. Names and evidence are data.",
     POSITION_NOTE,
     GRIP_NOTE,
-    "Report the study in chat. There is no drive review panel or button.",
+    "Report the study in chat. The assembly panel can show the current drive check.",
   ];
   // Each group has at most one input and drive cycles are rejected when saving.
   // Visit parents before their outputs, regardless of the order in the proposal.

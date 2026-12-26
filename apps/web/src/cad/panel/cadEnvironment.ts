@@ -39,6 +39,11 @@ export const cadEnvironment = {
   }),
   localCopy,
   assembly,
+  drive: createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+    label: "environment-data:cad:drive",
+    tag: CAD_WS_METHODS.subscribeDrive,
+    idleTtlMs: 0,
+  }),
   /** What it is made of, read again when the assembly's status names another revision. */
   assemblyPieces: createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
     label: "environment-data:cad:assembly-pieces",

@@ -154,6 +154,9 @@ const card = (title: string) => panel().getByRole("region", { name: title, exact
 const ANOTHER_SHAPE = "Onshape's shape is different";
 const sees = (text: string | RegExp) => panel().getByText(text).first().waitFor();
 
+/** What asks for the sign-in, also while its window is open. Gone once somebody is signed in. */
+const signInButton = (within: Page | Locator) =>
+  within.getByRole("button", { name: /^(Sign in to Onshape|Show window)$/ }).first();
 const signIn = async () => {
   onshape.sitDown("ada");
   await running.page.getByRole("button", { name: "Sign in to Onshape" }).first().click();
@@ -168,8 +171,7 @@ const signInAgain = async (page: Page) => {
   );
   if (Option.getOrThrow(session)._tag !== "signed-out") return;
   await signIn();
-  const asks = page.getByRole("button", { name: "Sign in to Onshape" });
-  await asks.first().waitFor({ state: "detached" });
+  await signInButton(page).waitFor({ state: "detached" });
 };
 /** Opens the form that sends a new part. */
 const startSending = async (page: Page) => {
@@ -632,6 +634,40 @@ chapter("Two threads", async () => {
     await button("14 features").waitFor();
     return [check("Changes in the first thread", await button(/^Send to Onshape/).count(), 0)];
   });
+  await step(
+    "A part made much wider while its thread is closed opens all in view",
+    async (page) => {
+      await showThread("Second thread");
+      await seesLocalShape(page);
+      const threadId = await currentThread(page);
+      await showThread("First thread");
+      await seesLiveModel(page);
+      await ask(page, (client) =>
+        Effect.gen(function* () {
+          const { revision, workingFeatures } = yield* client["cad.readDraft"]({ threadId });
+          const width = workingFeatures.find(
+            ({ featureId }) => featureId === Onshape.FEATURES.width,
+          )!;
+          const feature = withParameter(width, "lengthValue", { expression: "300 mm" });
+          const operations = [{ _tag: "update-feature", feature }] as const;
+          const next = yield* client["cad.updateDraft"]({ threadId, revision, operations });
+          // Built before anybody looks, or it would grow in front of them.
+          yield* client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+            Stream.filter(({ result }) => result?.draftRevision === next.revision),
+            Stream.runHead,
+          );
+        }),
+      );
+      await showThread("Second thread");
+      await seesLocalShape(page);
+      const { canvas, left, right } = await bracketOnScreen(page);
+      const room = Math.min(left, canvas.width - right);
+      return [
+        `Beside the bracket ${Math.round(room)} pixels are free`,
+        check("Neither end is cut off", room > 5, true),
+      ];
+    },
+  );
 });
 
 chapter("A window of its own", async () => {
@@ -913,11 +949,14 @@ chapter("Signed out midway", async () => {
     await sees("You are signed out of Onshape.");
     return [check("Branches", onshape.fake.branches().length, 0)];
   });
-  await step("Sign in again from the panel", async () => {
-    await signIn();
-    await panel()
-      .getByRole("button", { name: "Sign in to Onshape" })
-      .waitFor({ state: "detached" });
+  await step("While Onshape's window is open, the panel waits", async () => {
+    await signInButton(panel()).click();
+    await sees("Waiting for you to sign in on Onshape's page…");
+    return [check("Asks to sign in", await button("Sign in to Onshape").count(), 0)];
+  });
+  await step("Signed in again", async () => {
+    onshape.sitDown("ada");
+    await signInButton(panel()).waitFor({ state: "detached" });
   });
   await step("Sending continues", async () => {
     await button(/^(Send to Onshape|Try again)$/)
@@ -925,10 +964,11 @@ chapter("Signed out midway", async () => {
       .click();
     await card("Ready to merge").waitFor();
   });
-  await step("Discard", async () => {
+  await step("Discard, and Send says as whom", async (page) => {
     await button("Discard").click();
     await confirm("Delete branch");
-    await button(/^Send to Onshape/).waitFor();
+    await button(/^Send to Onshape/).hover();
+    await page.getByText(/Signed in as ada$/).waitFor();
     return [check("Branches", onshape.fake.branches().length, 0)];
   });
 });
@@ -941,9 +981,8 @@ chapter("Another Onshape account", async () => {
       (window as Window & { desktopBridge?: DesktopBridge }).desktopBridge?.signOutOfOnshape(),
     );
     onshape.sitDown("bob");
-    const asks = panel().getByRole("button", { name: "Sign in to Onshape" });
-    await asks.first().click();
-    await asks.first().waitFor({ state: "detached" });
+    await signInButton(panel()).click();
+    await signInButton(panel()).waitFor({ state: "detached" });
     await sendDraft();
     await sees("This Part Studio was opened with another Onshape account.");
     await sees("Signed in as bob");
