@@ -2535,6 +2535,10 @@
       }
     ]
   ],
+  "45bb38e28898916b": [
+    "No se pudieron leer algunas ediciones de los archivos de trabajo de la pieza abierta. Corrígelas. ",
+    ["problem"]
+  ],
   "0d494bf97c2838c0": ["Otras operaciones que fallaron por su causa: ", ["count"], "."],
   "3fc5c982f4e884b2": "¿Eliminar la rama temporal?",
   "b7c7035b1f232b87": "¿Volver a tu borrador?",

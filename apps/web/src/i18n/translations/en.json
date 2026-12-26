@@ -2519,6 +2519,10 @@
       }
     ]
   ],
+  "45bb38e28898916b": [
+    "Some edits to the working files of the open part could not be read. Fix them. ",
+    ["problem"]
+  ],
   "0d494bf97c2838c0": ["Other features that broke because of them: ", ["count"], "."],
   "3fc5c982f4e884b2": "Delete the temporary branch?",
   "b7c7035b1f232b87": "Go back to your draft?",

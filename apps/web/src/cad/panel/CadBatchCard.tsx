@@ -558,6 +558,34 @@ export function AskAgent(props: { readonly isOfOtherPart: boolean; readonly text
   );
 }
 
+/** Nothing can be sent while they are there, and only the agent of this chat works in those files. */
+export function UnreadableEdits(props: {
+  /** In the words of the server, which say what to do in which file. */
+  readonly problem: string;
+  readonly children?: ReactNode;
+}) {
+  const { problem } = props;
+  const gt = useGT();
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p>
+        <T>
+          Some edits to the working files could not be read, so they are not in the draft. Fix them
+          before you send.
+        </T>
+      </p>
+      <p className="wrap-anywhere text-muted-foreground">{problem}</p>
+      <div className="flex flex-wrap gap-1.5">
+        <AskAgent
+          isOfOtherPart={false}
+          text={gt`Some edits to the working files of the open part could not be read. Fix them. ${{ problem }}`}
+        />
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
 /** For the agent, which starts with the causes and need not look at the rest one by one. */
 function useMoreBroke() {
   const gt = useGT();

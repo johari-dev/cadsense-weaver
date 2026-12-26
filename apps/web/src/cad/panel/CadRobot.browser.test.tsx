@@ -2650,6 +2650,22 @@ const mergedState = (more: object = {}) =>
     ...more,
   }) as CadBatchState;
 
+it("asks the agent to fix working files that keep the parts from being sent", async () => {
+  const world = sendable(BRACES);
+  const workingFilesProblem = "working/features.json is not valid JSON.";
+  await using _app = await openRobot({ ...world, draft: { ...world.draft, workingFilesProblem } });
+  await expect.element(page.getByText(workingFilesProblem)).toBeVisible();
+  await expect.element(button(/^Go to /)).toBeVisible();
+  await shot("robot-unreadable-files");
+  await button("Ask agent").click();
+  // The user still sends it.
+  await expect
+    .element(page.getByTestId("composer-editor"))
+    .toMatchTextContent(
+      /^Some edits to the working files .* Fix them\. working\/features\.json is not/,
+    );
+});
+
 it("P6 a send for another robot says so, hides nothing of this one, and is not one click away", async () => {
   const world = sendable(BRACES);
   const sentThere = sentBatch(world);
