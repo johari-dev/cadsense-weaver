@@ -85,7 +85,7 @@ const readWith = (definition: unknown, status = 200, nameStatus = status) =>
       elementId: OnshapeElementId.make(ROBOT),
     },
     accountId: OnshapeUserId.make(id("c")),
-  });
+  }).pipe(Effect.map(({ assembly }) => assembly));
 const summary = ({ pieces }: CadAssembly) =>
   pieces.map(({ path, state }) => `${path.join("/")} ${state}`);
 

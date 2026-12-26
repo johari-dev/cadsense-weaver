@@ -1729,6 +1729,21 @@
   "1559aff73eae2b24": "Sparade webbläsarinställningar kunde inte läsas in.",
   "34c59c18996e6305": "Den integrerade webbläsaren är inte tillgänglig i den här körmiljön.",
   "1045cbe6ba1ca0f2": "Det går inte att öppna länkar.",
+  "b90d44e32dabca12": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ändring i modellen"],
+        "other": [["count"], " ändringar i modellen"]
+      }
+    ]
+  ],
+  "3ed65f8364905f82": "Finns inte i modellen nu",
+  "badb843fbdb6feec": "Ändrade modellen",
+  "9e9e1b1069264af4": "Visar läget före detta",
+  "1c8799fe40eac97a": "Visa läget före detta",
+  "4abd05ee656548e0": "Visa vad som fanns",
   "34cb3a8a7b97f460": "CAD-panelen slutade fungera",
   "71c09eeb13367433": "Ditt utkast är i säkerhet, och chatten fortsätter som förut.",
   "2ca15ba9ec14d00b": "Kopiera spårnings-ID",
@@ -2092,6 +2107,8 @@
   "8ff51b08b0915a60": "Part Studio har ändrats i Onshape sedan den här milstolpen, så du kan se vad som har ändrats men inte gå tillbaka till den.",
   "461c9ff56144b839": "Dina ändringar har slagits samman i Onshape, och ditt utkast är från innan dess. Synkronisera det först.",
   "e9787fb7160934a0": "Du kan inte gå tillbaka medan dina ändringar är på väg till Onshape. När de har slagits samman kan du fortfarande se vad som har ändrats sedan dess.",
+  "b359fdc89c768a3a": "Värden från Variable Studios är de aktuella, utom där den här versionen ändrade dem.",
+  "91121830d4555a3f": "Fortsätt härifrån",
   "8455422b0528b5f2": [
     [
       "count",
@@ -4347,6 +4364,7 @@
   "ef346793fac22db1": "Före återgången",
   "11c5d341050badf9": "Milstolpens namn",
   "3accdf33d2f98e59": "Namnge milstolpen",
+  "7ee3c9eba57911f5": "De här ändringarna kom senare. Om du fortsätter härifrån finns de kvar sparade som en milstolpe.",
   "a1444d18c9f93311": [
     "De här ändringarna kom senare. Om du fortsätter från ",
     ["name"],
@@ -4356,9 +4374,11 @@
   "badfc84747ad3df7": "Formen byggs. Tills dess visar modellen en annan.",
   "598df1d12e8b8656": "Formen byggs.",
   "d7cff263d09de721": "Formen är byggd.",
+  "a7324580bf968a53": "Modellen visar en annan form. Tryck på knappen under ditt meddelande igen för att se rätt form.",
   "fcaa572b2c024434": "Modellen visar en annan form. Klicka på milstolpen för att se dess form.",
   "52cc401ec4a5cfac": "Den har ingen solid del.",
   "151a735cb85269b6": [["name"], " jämfört med nu"],
+  "08d5f539fb794db6": "Weaver sparade detta precis innan agenten ändrade något för det här meddelandet.",
   "9624b043bf798463": ["Sparad av en agent ", ["time"], "."],
   "e394b32e945b3c55": ["Sparad av dig ", ["time"], "."],
   "4c96167fec28c69e": ["Fortsätt från ", ["name"]],
@@ -4371,6 +4391,7 @@
   "1b943196d2ee29f8": "Det gick inte att ta bort den tillfälliga grenen.",
   "d78d65583d67ebf9": "Den här länken öppnar varken en Part Studio eller en sammanställning i Onshape.",
   "b2f7eb99ddad8e4d": "CAD-panelen kunde inte öppnas",
+  "5c4bd2589fc2c36b": ["Före ”", ["message"], "”"],
   "4dee5b05d907e4dd": ["CAD: ", ["name"]],
   "3cd5655c19b9e56a": "CAD",
   "b8b7e55e859d6fa6": "Weaver kan inte nå Onshape här",
