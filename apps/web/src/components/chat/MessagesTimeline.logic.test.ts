@@ -16,6 +16,7 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   workEntryDisplayIndicatesToolFailure,
   type TimelineEntry,
+  type WorkLogEntry,
 } from "../../session-logic";
 import {
   makeStreamingTimelineFixture,
@@ -2052,6 +2053,35 @@ it("keeps the latest stable rows when a text change is followed by a reorder", (
   expect(moved.result[1]).toBe(first);
   expect(computeStableMessagesTimelineRows([{ ...first }], moved).result[0]).toBe(first);
 });
+
+it.each(["work", "work-live"] as const)(
+  "skips shared %s tool data and detects new output",
+  (kind) => {
+    let reads = 0;
+    const entry: WorkLogEntry = {
+      id: "tool",
+      createdAt: "2026-01-01T00:00:00Z",
+      label: "Ran a command",
+      tone: "tool",
+      get toolData() {
+        reads += 1;
+        return { output: "done" };
+      },
+    };
+    const row = (work: WorkLogEntry): MessagesTimelineRow => {
+      const group = { id: "work", createdAt: entry.createdAt, groupedEntries: [work] };
+      return kind === "work"
+        ? { ...group, kind, isExpandedToolGroup: false }
+        : { ...group, kind, entry, groupId: "group", expanded: false, active: true };
+    };
+    const first = computeStableMessagesTimelineRows([row(entry)], { result: [], byId: new Map() });
+    expect(computeStableMessagesTimelineRows([row(entry)], first)).toBe(first);
+    expect(reads).toBe(0);
+    expect(computeStableMessagesTimelineRows([row({ ...entry })], first)).toBe(first);
+    const changed = row({ ...entry, toolData: { output: "updated" } });
+    expect(computeStableMessagesTimelineRows([changed], first).result[0]).toBe(changed);
+  },
+);
 
 describe("streaming v2 row projection", () => {
   function fixture(text = "") {
