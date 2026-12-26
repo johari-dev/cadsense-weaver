@@ -1250,7 +1250,7 @@ function distance(
     // An alignment says which way; without one the drawing does.
     return constraint.alignment === "UNSPECIFIED"
       ? nearest(branches)
-      : only(...branches[constraint.alignment === "ALIGNED" ? 0 : 1]!.residuals);
+      : only(...(branches[constraint.alignment === "ALIGNED" ? 0 : 1] ?? branches[0]!).residuals);
   }
   if (constraint.direction !== "MINIMUM")
     return {
