@@ -300,6 +300,8 @@ export const CadBatchFailure = Schema.Union([
       "branch-missing",
       /** Someone else edited the temporary branch. */
       "branch-changed",
+      /** Onshape took a write and still answers from before it. Applying the same draft again starts anew. */
+      "not-confirmed",
       /** Onshape accepted every step, but the branch does not match the draft. */
       "unexpected-result",
       /**

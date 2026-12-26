@@ -249,6 +249,7 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "rolled-back": "Move it to the end of the feature list in Onshape",
   "branch-missing": "It was deleted in Onshape.",
   "branch-changed": "It was changed in Onshape",
+  "not-confirmed": "Onshape took the changes but does not show them yet",
   "unexpected-result": "not what your draft asked for",
   "picks-unreadable": "This happens now and then.",
   "pick-missing": "pick it again",
@@ -262,7 +263,7 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "placed-twice": "twice at the same spot",
   "hold-target-gone": "hold it to another part or leave it loose",
 };
-const MAY_BE_OVER = ["picks-unreadable", "too-few-bar-moves"];
+const MAY_BE_OVER = ["picks-unreadable", "too-few-bar-moves", "not-confirmed"];
 
 /** Two new parts, one of them held to a part that is there. */
 const HELD: CadPlacedCheck = {
