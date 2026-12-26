@@ -166,7 +166,7 @@ const notBuilt = (featureId: OnshapeFeatureId): CadLocalFeature => ({
   parameterId: null,
 });
 
-const OLDER_BASE =
+export const OLDER_BASE =
   "The part has changed in Onshape since this milestone, or another part was opened. So this computer cannot check whether it builds the milestone right.";
 
 const ENDED: Record<LocalBuilder.BuildEnded["reason"], string> = {
@@ -451,10 +451,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ...(isTrusted && syncedFaces !== undefined && { syncedFaces }),
       } satisfies CadLocalResult;
     };
-    if (modelId === null) yield* models.dropLocal(threadId, of);
+    /** What a milestone has stays to look at once its base is gone, so nothing is changed after that. */
+    const inPlace = <A, E>(change: Effect.Effect<A, E>) =>
+      of._tag === "local" ? change : mirror.whileRestorable({ threadId, ...of }, change);
+    if (modelId === null) yield* inPlace(models.dropLocal(threadId, of));
     else {
       const source = { ...of, modelId };
-      isTrusted = yield* models.saveLocal({
+      const save = models.saveLocal({
         threadId,
         source,
         modelPath,
@@ -462,13 +465,13 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         comparedWith: onshape?.path ?? null,
         // One that a crash or the clock cut short can get further the next time, and one without its
         // names and colors can have them.
-        ...(madeOf !== undefined &&
-          lastLooks !== null &&
+        ...(lastLooks !== null &&
           ownParts !== null &&
           !(built.stop && built.stop.reason in ENDED) && {
-            keep: { madeOf, result: resultOf(true) },
+            keep: { madeOf: madeOf ?? "", result: resultOf(true) },
           }),
       });
+      isTrusted = (yield* inPlace(save)) ?? false;
       // Parts without a base are compared with the same nothing, so that cannot tell them apart.
       if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
         yield* models.dropLocal(threadId, of);
@@ -612,6 +615,16 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const { threadId, milestoneId } = input;
     const { draft, canRestore } = yield* mirror.milestoneDraft(input);
     if (!canRestore) {
+      const old = yield* models.keptMilestone(threadId, milestoneId, null);
+      const was = old && decodeResult(old.result);
+      // Of another revision, it is of what this message or milestone stood for before.
+      if (
+        old &&
+        was?._tag === "Some" &&
+        was.value.modelId === old.modelId &&
+        was.value.draftRevision === draft.revision
+      )
+        return was.value;
       yield* models.dropLocal(threadId, { _tag: "milestone", milestoneId });
       return {
         draftRevision: draft.revision,
@@ -644,7 +657,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         ? { ...known.value, draftRevision: draft.revision }
         : yield* rebuildAs(threadId, source, modelPath, base, draft, madeOf);
 
-    // A sync or an import meanwhile can put it on another base or on none, and drops its shape.
+    // A sync or an import meanwhile can put it on another base or on none.
     const now = yield* mirror.milestoneDraft(input);
     const { source: nowOf = null } = now.draft.manifest ?? {};
     const shapes = yield* models.shapesOf(threadId, nowOf);

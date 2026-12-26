@@ -1,6 +1,13 @@
 import { crossesItself, type BezierSpan } from "./Crossing.ts";
 import { fitSplineCurve, fitSplineRun } from "./FitSpline.ts";
-import { addBodies, historyOf, imagesOf, type EntityType, type GeometryState } from "./Model.ts";
+import {
+  addBodies,
+  historyOf,
+  imagesOf,
+  type Entity,
+  type EntityType,
+  type GeometryState,
+} from "./Model.ts";
 import { runOn, curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
 
 export type Vec3 = readonly [number, number, number];
@@ -378,7 +385,12 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
   // Else it starts or ends off its control points, which no recorded one does.
   const clamped =
     knots.slice(1, degree).every((knot) => knot === first) &&
-    knots.slice(count + 1, -1).every((knot) => knot === last);
+    knots.slice(count + 1, -1).every((knot) => knot === last) &&
+    // No more of them at an end than that takes.
+    knots[degree + 1]! > first &&
+    knots[count - 1]! < last;
+  if (degree > MOST_DEGREE)
+    return `${entity.id} is a spline of degree ${degree}, and only ones up to ${MOST_DEGREE} can be drawn here.`;
   if (closes === 1 && !(count > 2 && same(pole(0), pole(count - 1))))
     return `${entity.id} is a closed spline whose ends aren't in one place.`;
   if (!rises || !isTrimmed || !whole || !clamped || !(from >= first && from < to && to <= last))
@@ -389,6 +401,9 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
     return `${entity.id} is an open spline that ends where it starts, which is not supported locally yet.`;
   return spline;
 }
+
+/** The highest degree the kernel draws a curve of. */
+export const MOST_DEGREE = 25;
 
 /** How messages name an entity's kind, e.g. "a Bézier curve". */
 export function describe(entity: SketchEntity): string {
@@ -441,9 +456,26 @@ export const DIMENSION_TYPES = [
   "MAJOR_DIAMETER",
   "MINOR_DIAMETER",
 ] as const;
+/** Constraint types that hold copies of the same things to one another. */
+export const PATTERN_TYPES = ["CIRCULAR_PATTERN", "LINEAR_PATTERN"] as const;
 export type GeometricConstraintType = (typeof GEOMETRIC_CONSTRAINT_TYPES)[number];
 export type DimensionType = (typeof DIMENSION_TYPES)[number];
-export type ConstraintType = GeometricConstraintType | DimensionType | "ANGLE";
+export type ConstraintType =
+  | GeometricConstraintType
+  | DimensionType
+  | "ANGLE"
+  | "MIDDLE"
+  | "OFFSETS"
+  | (typeof PATTERN_TYPES)[number];
+
+/** A copy in a sketch pattern: what it's of, and how many steps from it, one way and the other. */
+export interface SketchCopy {
+  readonly of: SketchRef;
+  readonly is: SketchRef;
+  readonly steps: readonly [number, number];
+}
+
+type Half = 1 | -1;
 
 /** An `skConstraint`, with its references resolved against the sketch's entities. */
 export type SketchConstraint = {
@@ -459,9 +491,41 @@ export type SketchConstraint = {
 } & (
   | { readonly type: GeometricConstraintType }
   /** Meters, finite. */
-  | { readonly type: DimensionType; readonly length: number }
+  | {
+      readonly type: DimensionType;
+      readonly length: number;
+      /**
+       * std's HalfSpace for each of the two, where a DISTANCE has one: 1 is LEFT, -1 RIGHT. For a
+       * circle LEFT is its far side and RIGHT its near one, for a line the side the other is on.
+       */
+      readonly halves?: readonly [Half | null, Half | null];
+    }
   /** Radians, finite. */
   | { readonly type: "ANGLE"; readonly angle: number }
+  /** std's MIDPOINT of two points, as a rectangle drawn from its center has: `first` between them. */
+  | { readonly type: "MIDDLE"; readonly ends: readonly [SketchRef, SketchRef] }
+  /** std's OFFSET of two curves at once, each from its own original, by one distance. */
+  | {
+      readonly type: "OFFSETS";
+      readonly pairs: readonly (readonly [SketchRef, SketchRef])[];
+    }
+  /**
+   * Copies turned about `pivot`, a point or a circle's center: by a share of a whole turn for each of
+   * `count`, or when `open` by an angle of their own, one for all.
+   */
+  | {
+      readonly type: "CIRCULAR_PATTERN";
+      readonly pivot: SketchRef;
+      readonly count: number;
+      readonly open: boolean;
+      readonly copies: readonly SketchCopy[];
+    }
+  /** Copies moved along one or two lines, by the line's own length a step. */
+  | {
+      readonly type: "LINEAR_PATTERN";
+      readonly ways: readonly [SketchRef | null, SketchRef | null];
+      readonly copies: readonly SketchCopy[];
+    }
 );
 
 /** How near a vertex of a sketch's regions is to a cut of its outline to be it, in meters. */
@@ -488,6 +552,8 @@ export class Sketch {
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
+  /** The outside edges that whole curves are taken over from (Onshape's Use), by the curve's id. */
+  readonly used: { readonly id: string; readonly edge: Entity }[] = [];
   /** `skSetInitialGuess` entries by entity id, applied when the sketch is solved. */
   readonly guesses = new Map<string, readonly number[]>();
   solved = false;
@@ -561,7 +627,8 @@ function toWorldDirection(plane: SketchPlane, [u, v]: Vec2): Vec3 {
 
 type Points = InstanceType<Oc["NCollection_Array1_gp_Pnt"]>;
 
-function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
+/** A sketch curve as the edge it's drawn as. */
+export function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
   const point = (p: Vec2) => new oc.gp_Pnt(...toWorld(plane, p));
   const points = (list: readonly Vec2[]) => {
     const array = new oc.NCollection_Array1_gp_Pnt(1, list.length);

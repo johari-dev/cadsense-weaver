@@ -61,7 +61,7 @@ export const CadViewTool = Tool.make("cad_view", {
     mark: Schema.optional(
       CadMillimeters.annotate({
         description:
-          "Draw a ring around this X, Y, Z in mm in the Part Studio's coordinates, not the robot's, such as the middle of what the user circled.",
+          "Draw a ring around this X, Y, Z in mm in the Part Studio's coordinates, not the assembly's, such as the middle of what the user circled.",
       }),
     ),
     onshape: Schema.optional(

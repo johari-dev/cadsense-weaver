@@ -21,7 +21,12 @@ import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { CadModelArea, CadToolRail, HeaderButton, InModelHeader } from "../CadToolRail";
 import { usePanelKeys } from "../panelKeys";
-import { CAMERA_MOVED_BY_USER, type CadShownModel, type CadViewer } from "../viewer/cadViewerTypes";
+import {
+  CAMERA_MOVED_BY_USER,
+  type CadShownModel,
+  type CadViewer,
+  type Vec3,
+} from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
 import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
@@ -47,7 +52,7 @@ import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./newParts";
 import { noteRobotView, robotViewOf } from "./robotOrPart";
-import { countParts, countShapeless, noteOf, pickedPart } from "./robotRows";
+import { countParts, noteOf, pickedPart, shapelessParts } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
 import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
@@ -144,6 +149,7 @@ export function CadRobot(props: {
 // Keep both the list and its toggle out of the way of a full-width send card.
 // The header and canvas share the outer container, including the tool rail.
 const PARTS_VISIBILITY = "@max-[46rem]/model:group-has-[[data-robot-send]_section]/model:hidden";
+const IN_USE = "[data-cad-in-use]";
 
 /** Everything that floats over the robot. */
 function OpenedRobot(props: {
@@ -214,10 +220,20 @@ function OpenedRobot(props: {
     setSelected([]);
     setPickedBoughtId(id);
   });
-  const pickPlaced = useStableCallback((id: string, of: string) => {
+  const root = useRef<HTMLDivElement>(null);
+  const pickPlaced = useStableCallback((id: string, of: string, at: Vec3) => {
     if (hasPicked || pickedBoughtId !== of) return;
     setPickedBoughtId(null);
     setSelected([id]);
+    // The list can lie over the very part that the user has just placed. With a search or a link in it, it stays.
+    const box = root.current?.getBoundingClientRect();
+    const partsList = root.current?.querySelector("[data-parts-list]");
+    const spot = viewer?.project(at);
+    if (!box || !partsList || !spot) return;
+    if (partsList.matches(IN_USE) || partsList.querySelector(IN_USE) !== null) return;
+    const list = partsList.getBoundingClientRect();
+    const [x, y] = [box.left + spot.x, box.top + spot.y];
+    if (x >= list.left && x <= list.right && y >= list.top && y <= list.bottom) setListOpen(false);
   });
   // Without one, there is nothing to place it over, or the next file is still on its way to the screen.
   const hasNoPicture = phase === "failed" || (status.robot === null && !status.isLoading);
@@ -227,11 +243,11 @@ function OpenedRobot(props: {
     if (viewer !== null && box === null) return;
     // Over the middle of the robot, where the user can see it and take it from there.
     const { min, max } = box ?? { min: [0, 0, 0], max: [0, 0, 0] };
-    const at = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]];
+    const at: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]];
     setPlacing(true);
     const id = await newParts.place(part, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, ...at, 1]);
     setPlacing(false);
-    if (id !== null) pickPlaced(id, boughtId(part));
+    if (id !== null) pickPlaced(id, boughtId(part), at);
   };
   const drawn = drawnParts(status);
   const newPieces = asPieces(newParts.parts);
@@ -358,7 +374,7 @@ function OpenedRobot(props: {
     const stop = viewer.onSelect((pick) => {
       setPickedBoughtId(null);
       setSelected(pick === null ? [] : [pick.partId]);
-      setClicked(pick && { id: pick.partId });
+      setClicked(pick && { ids: [pick.partId] });
     });
     return () => {
       stop();
@@ -377,7 +393,6 @@ function OpenedRobot(props: {
 
   const { documentId, elementId } = assembly.ref;
   const viewed = `${scopedThreadKey(props.threadRef)} ${documentId} ${elementId}`;
-  const root = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the canvas is no React element, and can be turned while its next file loads, when there is no viewer to ask
   useEffect(() => {
     const panel = root.current?.closest("section");
@@ -446,7 +461,15 @@ function OpenedRobot(props: {
       {status.isLoading ? <LoadingTag status={status} /> : null}
       <Notices
         status={status}
-        withoutShape={isListCurrent ? countShapeless(assembly, status) : 0}
+        withoutShape={isListCurrent ? shapelessParts(assembly, status) : []}
+        onShowParts={(ids) => {
+          setPickedBoughtId(null);
+          // Nothing is lit up while measuring.
+          setMeasuring(false);
+          setSelected(ids);
+          setListOpen(true);
+          setClicked({ ids });
+        }}
         isDone={isDone}
         failure={props.failure}
         actions={actions}
@@ -488,6 +511,7 @@ function OpenedRobot(props: {
       )}
       {bought === null || pickedBought === null ? null : (
         <BoughtPartCard
+          threadRef={props.threadRef}
           part={pickedBought}
           canPlace={canPlaceBought}
           failure={bought.forgetFailureOf(pickedBought)}
@@ -498,6 +522,7 @@ function OpenedRobot(props: {
       )}
       <MovedTooLate
         parts={newParts.movedTooLate}
+        on={assembly.ref}
         onRead={() => void newParts.takeBack(newParts.movedTooLate)}
       />
       {newParts.broken === null ? null : (
@@ -508,7 +533,7 @@ function OpenedRobot(props: {
       )}
       {isBehind ? (
         <p role="status" className={CAD_NOTE_CLASS}>
-          <T>The last changes to the new parts are drawn once the robot has loaded.</T>
+          <T>The last changes to the new parts are drawn once the assembly has loaded.</T>
         </p>
       ) : null}
       {newParts.failure === null ? null : (
@@ -522,15 +547,30 @@ function OpenedRobot(props: {
         </p>
       ) : null}
       {status.isOlderThanPart && !status.isLoading ? (
-        <p role="alert" className={CAD_NOTE_CLASS}>
-          <T>The robot is older than the open part. Sync to bring it up to date.</T>
-        </p>
+        <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+          <p role="alert">
+            <T>The assembly is older than the open part.</T>
+          </p>
+          {session?._tag === "signed-out" ? (
+            <SignInButton />
+          ) : (
+            <Button
+              size="xs"
+              variant="outline"
+              className="shrink-0"
+              disabled={actions.pending !== null}
+              onClick={() => void actions.syncAssembly()}
+            >
+              <T>Sync the assembly</T>
+            </Button>
+          )}
+        </div>
       ) : null}
       {status.isLoading ? null : (hasNew || isGoneDrawn) && phase === "live" ? (
         // Not all on screen is from Onshape, and the new parts have their own badge.
         isOlder ? (
           <p role="status" className={cn(CAD_NOTE_CLASS, "text-warning-foreground")}>
-            <T>As before the last sync</T>
+            <T>From before the last sync</T>
           </p>
         ) : null
       ) : (
@@ -628,6 +668,7 @@ function OpenedRobot(props: {
             syncing={props.syncing}
             batchQuery={batchQuery}
             newParts={newParts}
+            robotNow={status}
             needsLink={needsLink}
             link={props.link}
             showsChanges={marked.length > 0 && marked.length === changed.length}
@@ -792,7 +833,7 @@ function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase:
         />
         {isBefore ? (
           <span className="text-warning-foreground">
-            <T>As before the last sync</T>
+            <T>From before the last sync</T>
           </span>
         ) : null}
       </p>
@@ -803,8 +844,9 @@ function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase:
 /** Whatever keeps the robot from being whole, and the way on. */
 function Notices(props: {
   readonly status: CadAssemblyStatus;
-  /** How many parts belong on screen, and Onshape gave no shape for. */
-  readonly withoutShape: number;
+  /** The parts that belong on screen, and Onshape gave no shape for. */
+  readonly withoutShape: ReadonlyArray<string>;
+  readonly onShowParts: (ids: ReadonlyArray<string>) => void;
   readonly isDone: boolean;
   readonly failure: CadModelFailure | null;
   readonly actions: CadActions;
@@ -840,19 +882,23 @@ function Notices(props: {
             other: part`${{ count: failed }} kinds of parts could not be loaded.`,
           },
         )}`,
-    status.isLoading || withoutShape === 0
+    status.isLoading || withoutShape.length === 0
       ? null
       : gt`${plural(
-          { count: withoutShape },
+          { count: withoutShape.length },
           {
-            one: part`${{ count: withoutShape }} part is not shown: Onshape gave no shape for it.`,
-            other: part`${{ count: withoutShape }} parts are not shown: Onshape gave no shape for them.`,
+            one: part`${{ count: withoutShape.length }} part is not shown: Onshape gave no shape for it.`,
+            other: part`${{ count: withoutShape.length }} parts are not shown: Onshape gave no shape for them.`,
           },
         )}`,
     status.isDrawingBroken ? gt`The parts could not be put together on this computer.` : null,
     failure === null ? null : gt`The model could not be shown.`,
     failure === null ? null : modelFailureText(failure.error, messages),
-    isDone && status.robot === null && !status.isDrawingBroken && failed === 0 && withoutShape === 0
+    isDone &&
+    status.robot === null &&
+    !status.isDrawingBroken &&
+    failed === 0 &&
+    withoutShape.length === 0
       ? gt`Nothing in this assembly has a shape to show.`
       : null,
   ].filter((line) => line !== null);
@@ -872,20 +918,32 @@ function Notices(props: {
       {actions.failed === null ? <OtherAccount actions={actions} error={status.stoppedBy} /> : null}
       <ActionFailure actions={actions} />
       {props.children}
-      {!canGoOn && failure === null ? null : (
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={canGoOn && actions.pending !== null}
-          onClick={() => {
-            // Without anything to read, showing it again asks Onshape for nothing.
-            failure?.retry();
-            if (canGoOn) void actions.syncAssembly();
-          }}
-        >
-          {isDone || !canGoOn ? <T>Try again</T> : <T>Load the rest</T>}
-        </Button>
-      )}
+      <div className="flex flex-wrap justify-center gap-1.5 empty:hidden">
+        {status.isLoading || withoutShape.length === 0 ? null : (
+          <Button
+            size="xs"
+            variant="outline"
+            className={PARTS_VISIBILITY}
+            onClick={() => props.onShowParts(withoutShape)}
+          >
+            <T>Show in the list</T>
+          </Button>
+        )}
+        {!canGoOn && failure === null ? null : (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={canGoOn && actions.pending !== null}
+            onClick={() => {
+              // Without anything to read, showing it again asks Onshape for nothing.
+              failure?.retry();
+              if (canGoOn) void actions.syncAssembly();
+            }}
+          >
+            {isDone || !canGoOn ? <T>Try again</T> : <T>Load the rest</T>}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

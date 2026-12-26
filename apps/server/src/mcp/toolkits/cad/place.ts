@@ -33,14 +33,15 @@ import { partLagOnRobot, robotWith } from "./partLag.ts";
 const Millimeters = Schema.Array(Schema.Finite).check(Schema.isMinLength(3), Schema.isMaxLength(3));
 const Where = {
   at: Millimeters.annotate({
-    description: "X, Y, Z on the robot in mm, where the origin of the part's own Part Studio goes.",
+    description:
+      "X, Y, Z in mm in the assembly's coordinates, where the origin of the part's own Part Studio goes.",
   }),
   turn: Schema.optional(
     Schema.Array(Schema.Struct({ axis: Schema.Literals(["X", "Y", "Z"]), degrees: Schema.Finite }))
       .check(Schema.isMaxLength(6))
       .annotate({
         description:
-          "Turns about the robot's own axes through that point, one after the other, counterclockwise when the axis points at you. Default: as it is drawn.",
+          "Turns about the assembly's own axes through that point, one after the other, counterclockwise when the axis points at you. Default: as it is drawn.",
       }),
   ),
 };
@@ -48,7 +49,7 @@ const Place = Schema.Struct({
   action: Schema.Literal("place"),
   part: Schema.String.annotate({
     description:
-      "A name from `canPlace` in cad_read_robot, or the id or name of a part on the robot for another copy of it.",
+      "A name from `canPlace` in cad_read_robot, or the id or name of a part in the assembly for another copy of it.",
   }),
   name: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
   ...Where,
@@ -62,7 +63,7 @@ const HoldTo = Schema.Union([
   Schema.Struct({ nothing: Schema.String.annotate({ description: "Why it is to stay loose." }) }),
 ]).annotate({
   description:
-    "The id of the one part on the robot that it stays with, right where it is placed. Look which part it touches or is bolted to, and say which one you took. If you are not sure, ask the user.",
+    "The id of the one part in the assembly, not one inside a group, that it stays with, right where it is placed. Look which part it touches or is bolted to, and say which one you took. If you are not sure, ask the user.",
 });
 const HoldingEdit = Schema.Union([
   Schema.Struct({ ...Place.fields, hold_to: HoldTo }),
@@ -79,7 +80,7 @@ const HELD =
   "Say of every new part what it is held to. Once it is sent, Onshape keeps the two together as a group: say that it will be held together with that part, and never that it is mated or fastened. You cannot make Fastened, Revolute or Slider mates. Neither fit nor collisions are checked, so never say that it fits.";
 const placeTool = (canHold: boolean) =>
   Tool.make("cad_place", {
-    description: `Place parts on the robot, move them, or take them back, all or none. Only new parts that are not in Onshape yet: what is there already is moved in Onshape, by the user. Work out places from numbers: cad_read_robot with \`ids\` says where parts are, and cad_read what the sizes of your own part are. Then look with cad_view_robot. The user works on the same list, so an old \`revision\` is refused: read again. Nothing is sent to Onshape: only the user can do that, in the CAD panel. ${canHold ? HELD : LOOSE}`,
+    description: `Place parts in the assembly, move them, or take them back, all or none. Only new parts that are not in Onshape yet: what is there already is moved in Onshape, by the user. Work out places from numbers: cad_read_robot with \`ids\` says where parts are, and cad_read what the sizes of your own part are. Then look with cad_view_robot. The user works on the same list, so an old \`revision\` is refused: read again. Nothing is sent to Onshape: only the user can do that, in the CAD panel. ${canHold ? HELD : LOOSE}`,
     parameters: Schema.Struct({
       revision: Schema.String.annotate({ description: "Of `placed` in your last cad_read_robot." }),
       edits: Schema.Array(canHold ? HoldingEdit : CadPlaceEdit).check(
@@ -101,7 +102,7 @@ const placeTool = (canHold: boolean) =>
       CadMirror.CadMirror,
     ],
   })
-    .annotate(Tool.Title, "Place parts on the robot")
+    .annotate(Tool.Title, "Place parts in the assembly")
     .annotate(Tool.Readonly, false)
     .annotate(Tool.Destructive, false)
     .annotate(Tool.Idempotent, false)
@@ -112,8 +113,8 @@ export const cadPlaceToolkit = (options: { readonly canHold: boolean }) =>
 
 const NOT_HOLDABLE: Record<NotHoldable, string> = {
   "mates-not-read":
-    "what holds the robot was not read yet. Only the user can sync it, in the CAD panel",
-  "no-such-piece": "no part of the robot in Onshape has this id",
+    "what holds the assembly was not read yet. Only the user can sync it, in the CAD panel",
+  "no-such-piece": "no part of the assembly in Onshape has this id",
   "a-group": "it is a group of parts, and only a single part can hold a new one",
   "inside-a-group":
     "it is inside a group. Only parts of the open assembly itself can hold a new one",
@@ -121,7 +122,7 @@ const NOT_HOLDABLE: Record<NotHoldable, string> = {
   "copy-of-a-pattern": "a pattern made it, and Onshape does not say what holds it",
   "in-a-mate-group":
     "it is in a group with other parts already, and what a second one does was not tried",
-  "mates-not-known": "Onshape did not say enough about the mates of the robot",
+  "mates-not-known": "Onshape did not say enough about the mates of the assembly",
 };
 
 type Matrix = readonly [x: Vector, y: Vector, z: Vector];
@@ -254,16 +255,16 @@ const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts
   const draft = yield* mirror.readDraft({ threadId }).pipe(Effect.orElseSucceed(() => null));
   if (draft === null)
     return [
-      "Only the user can send them, with Send to Onshape at the robot in the CAD panel. No part has to be open for that.",
+      "Only the user can send them, with Send at the assembly in the CAD panel, which also merges them into main if nothing has to be decided. No part has to be open for that.",
     ];
   const source = draft.manifest?.source;
   if (source?.documentId === on.documentId && source.workspaceId === on.workspaceId) return [];
   return [
     draft.baseFeatures.length === 0
-      ? `Your part has no place in the robot's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the robot's document in Onshape, then click Send to Onshape in the CAD panel and paste its link. That sends your part and what is placed together.`
+      ? `Your part has no place in the assembly's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the assembly's document in Onshape, then click Send in the CAD panel and paste its link. That sends your part and what is placed together, and merges both into main if nothing has to be decided.`
       : parts.some(({ part }) => part._tag === "draft")
-        ? `Your open part is in another ${source?.documentId === on.documentId ? "workspace of the robot's document" : "Onshape document than the robot"}, so its copies cannot be sent. Tell the user: take them back, then ${source?.documentId === on.documentId ? "open the part from the robot's own workspace" : 'paste the link of the part under "Add a bought part" in the CAD panel'}, and place it from there.`
-        : "Only the user can send them, with Send to Onshape at the robot in the CAD panel. It asks before it closes your open part, which is in another document.",
+        ? `Your open part is in another ${source?.documentId === on.documentId ? "workspace of the assembly's document" : "Onshape document than the assembly"}, so its copies cannot be sent. Tell the user: take them back, then ${source?.documentId === on.documentId ? "open the part from the assembly's own workspace" : 'paste the link of the part under "Add a bought part" in the CAD panel'}, and place it from there.`
+        : "Only the user can send them, with Send at the assembly in the CAD panel, which also merges them into main if nothing has to be decided. It asks before it closes your open part, which is in another document.",
   ];
 });
 
@@ -305,7 +306,7 @@ export const layerWith = (options: { readonly canHold: boolean }) =>
                 orElse: () =>
                   Effect.fail(
                     invalid(
-                      "Your part is still being rebuilt, so what it makes cannot be placed yet. Try again later, place a copy of a part on the robot by its id, or a bought part by its full name in `canPlace`. Nothing was changed.",
+                      "Your part is still being rebuilt, so what it makes cannot be placed yet. Try again later, place a copy of a part in the assembly by its id, or a bought part by its full name in `canPlace`. Nothing was changed.",
                     ),
                   ),
               }),
@@ -317,7 +318,7 @@ export const layerWith = (options: { readonly canHold: boolean }) =>
           return yield* invalid(
             isPiece.has(id)
               ? `${quotedName(id)} is in Onshape already, so only the user can move or remove it there. Nothing was changed.`
-              : `No placed part has the id ${quotedName(id)}. Read the robot again. Nothing was changed.`,
+              : `No placed part has the id ${quotedName(id)}. Read the assembly again. Nothing was changed.`,
           );
         });
         /** The id of what is to hold it, null for nothing. Undefined where nobody can say it yet. */
@@ -359,7 +360,7 @@ export const layerWith = (options: { readonly canHold: boolean }) =>
                   );
                 if (others.length > 0)
                   return yield* invalid(
-                    `${others.length + 1} different parts are called ${quotedName(edit.part)}. Give one of them another name, or use the id of a piece on the robot. Nothing was changed.`,
+                    `${others.length + 1} different parts are called ${quotedName(edit.part)}. Give one of them another name, or use the id of a piece in the assembly. Nothing was changed.`,
                   );
                 const name = edit.name?.trim() || one.name;
                 const holdTo = yield* holderOf(edit);
@@ -379,7 +380,9 @@ export const layerWith = (options: { readonly canHold: boolean }) =>
         );
         // What was asked about the part is about the robot from before.
         if (isFromPart && (yield* assemblies.read({ threadId })).revision !== robotRevision)
-          return yield* invalid("The robot was synced just now. Try again. Nothing was changed.");
+          return yield* invalid(
+            "The assembly was synced just now. Try again. Nothing was changed.",
+          );
         const seen = { threadId, on: before.on, revision: before.revision };
         const after = yield* placed.edit(
           { ...seen, robotAt: robot.assembly.ref.microversionId, edits: wanted },
@@ -400,7 +403,7 @@ export const layerWith = (options: { readonly canHold: boolean }) =>
             ),
           notes: [
             ...(isFromPart && lag !== null ? [lag.words] : []),
-            `${after.parts.length} new part${after.parts.length === 1 ? " is" : "s are"} on the robot now, not in Onshape. Look with cad_view_robot.`,
+            `${after.parts.length} new part${after.parts.length === 1 ? " is" : "s are"} in the assembly now, not in Onshape. Look with cad_view_robot.`,
             ...(yield* sendingNote(threadId, after)),
           ],
         };
@@ -410,11 +413,11 @@ export const layerWith = (options: { readonly canHold: boolean }) =>
             Effect.fail(
               error.reason === "no-assembly"
                 ? invalid(
-                    "This thread has no robot. Only the user can open one: by pasting the link of an Onshape assembly into the CAD panel of a new thread.",
+                    "This thread has no assembly. Only the user can open one: by pasting its Onshape link into the CAD panel of a new thread.",
                   )
                 : error.reason === "not-placeable"
                   ? invalid(
-                      "Nothing was changed. A part has to be from the robot's own document or at a fixed version, a place at most 100 m away, and there is room for 1000 new parts. A part with configurations cannot be placed yet.",
+                      "Nothing was changed. A part has to be from the assembly's own document or at a fixed version, a place at most 100 m away, and there is room for 1000 new parts. A part with configurations cannot be placed yet.",
                     )
                   : toFailure(error),
             ),

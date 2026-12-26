@@ -142,6 +142,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ThreadId,
     { readonly milestoneId: CadMilestoneId; readonly modelId: string; readonly bytes: string }
   >();
+  const saidOfDraft = new Map<ThreadId, unknown>();
   const kept = new Map<
     CadMilestoneId,
     {
@@ -152,6 +153,8 @@ const startWorld = Effect.fn("startWorld")(function* (
   >();
   const milestoneSaves: Array<CadMilestoneId> = [];
   let beforeSave: Effect.Effect<void> = Effect.void;
+  let beforeMilestone: Effect.Effect<void> = Effect.void;
+  let afterMilestone: Effect.Effect<void> = Effect.void;
   let afterSave: Effect.Effect<void> = Effect.void;
   let afterKept: Effect.Effect<void> = Effect.void;
   let featureStatuses: CadManifest["featureStatuses"] = {};
@@ -181,6 +184,11 @@ const startWorld = Effect.fn("startWorld")(function* (
               })),
             ),
           sketchText: () => Effect.sync(() => text && text.path),
+          whileRestorable: (input, save) =>
+            Effect.suspend(() => beforeMilestone).pipe(
+              Effect.andThen(copies.mirror.whileRestorable(input, save)),
+              Effect.tap(() => Effect.suspend(() => afterMilestone)),
+            ),
         }),
       ),
       Layer.provide(
@@ -208,10 +216,13 @@ const startWorld = Effect.fn("startWorld")(function* (
           keptMilestone: (threadId, milestoneId, madeOf) =>
             Effect.sync(() => {
               const found = kept.get(milestoneId);
-              if (found?.madeOf !== madeOf) return null;
+              if (!found || (madeOf !== null && found.madeOf !== madeOf)) return null;
               savedMilestones.set(threadId, found.shape);
               return { modelId: found.shape.modelId, result: found.result };
             }).pipe(Effect.tap((found) => (found === null ? Effect.void : afterKept))),
+          noteDraftShape: () => Effect.void,
+          keptChanges: Stream.empty,
+          keptMilestones: () => Effect.sync(() => new Set(kept.keys())),
           dropLocal: (threadId, of) =>
             Effect.sync(() => {
               if (of._tag === "local") saved.delete(threadId);
@@ -226,9 +237,10 @@ const startWorld = Effect.fn("startWorld")(function* (
               Effect.orDie,
               Effect.map((bytes) => {
                 const content = Buffer.from(bytes).toString("base64");
-                if (source._tag === "local")
+                if (source._tag === "local") {
+                  saidOfDraft.set(threadId, keep?.result);
                   saved.set(threadId, { revision: source.draftRevision, bytes: content });
-                else {
+                } else {
                   const { milestoneId, modelId } = source;
                   const shape = { milestoneId, modelId, bytes: content };
                   milestoneSaves.push(milestoneId);
@@ -254,6 +266,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     savedMilestones,
     /** Shapes that stay when another milestone is built. */
     kept,
+    /** What the draft's own shape was stored with. */
+    saidOfDraft,
     /** One for each time a milestone was built and its shape stored. */
     milestoneSaves,
     /** As a sync does. */
@@ -324,6 +338,10 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** Runs after a kept shape was found, and before anyone is told. */
     afterKept: (effect: Effect.Effect<void>) => {
       afterKept = effect;
+    },
+    /** Run right before and after a milestone's shape is stored, where a sync or an import can. */
+    aroundMilestone: (before: Effect.Effect<void>, after: Effect.Effect<void>) => {
+      [beforeMilestone, afterMilestone] = [before, after];
     },
     /** Runs before each model is stored. */
     beforeSave: (effect: Effect.Effect<void>) => {
@@ -420,6 +438,8 @@ it.live("S2 S3 a stop names its feature, and every change that is not in the sha
         "added Someone's feature",
         `deleted ${bracket.at(-1)!.name}`,
       ]);
+      // N3: whoever sees the shape later hears all of this too.
+      assert.deepEqual(world.saidOfDraft.get(mine), result);
     }),
   ),
 );
@@ -1114,23 +1134,75 @@ it.live("S2 S12 a milestone of an older base shows no shape, also when it gets o
         [other, plate],
       ]);
       const milestone = yield* world.keep("Start");
-      const saves: Array<string> = [];
       // Another part is opened just before the shape of this one is stored.
-      world.beforeSave(
-        Effect.suspend(() => {
-          saves.push("save");
-          world.beforeSave(Effect.void);
-          return world.importInto(mine, 1).pipe(Effect.orDie);
-        }),
-      );
+      let opened = 0;
+      const open = Effect.suspend(() => world.importInto(mine, ++opened)).pipe(Effect.orDie);
+      world.aroundMilestone(open, Effect.void);
       const result = yield* world.rebuildMilestone(milestone);
-      assert.deepEqual(saves, ["save"]);
+      assert.strictEqual(opened, 1);
+      assert.lengthOf(world.milestoneSaves, 0);
       assert.deepInclude(result.stop, { featureId: null, reason: "not-compared" });
       assert.isNull(result.modelId);
       assert.isFalse(world.savedMilestones.has(mine));
       assert.isTrue(result.features.every(({ status }) => status === "NOT_BUILT"));
       assert.lengthOf(result.features, bracket.length);
       assert.deepEqual(yield* world.rebuildMilestone(milestone), result);
+    }),
+  ),
+);
+
+it.live("shows a milestone from before a sync as it was, and builds nothing for it", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, bracket],
+        [other, plate],
+      ]);
+      const [seen, unseen] = [yield* world.keep("Seen"), yield* world.keep("Not seen")];
+      const built = yield* world.rebuildMilestone(seen);
+      assert.isNotNull(built.modelId);
+      // N3: the draft's own can stand for this state later too, with all that was said of it.
+      assert.deepEqual(yield* world.rebuild(), world.saidOfDraft.get(mine));
+      // Its draft is of another base from now on. The store keeps the shapes, as after a sync.
+      yield* world.importInto(mine, 1);
+      const saves = world.milestoneSaves.length;
+      assert.deepEqual(yield* world.rebuildMilestone(seen), built);
+      const { modelId, stop } = yield* world.rebuildMilestone(unseen);
+      assert.isNull(modelId);
+      assert.deepInclude(stop, { featureId: null, reason: "not-compared" });
+      assert.lengthOf(world.milestoneSaves, saves);
+      // One of another draft is of what the same message stood for earlier.
+      const { shape, ...keep } = world.kept.get(seen.milestoneId)!;
+      const earlier = { ...built, draftRevision: built.draftRevision + 1 };
+      world.kept.set(seen.milestoneId, { ...keep, shape, result: earlier });
+      assert.isNull((yield* world.rebuildMilestone(seen)).modelId);
+      // A sync right after a shape was stored leaves it to look at.
+      const late = yield* world.keep("Late");
+      world.aroundMilestone(Effect.void, world.importInto(mine, 0).pipe(Effect.orDie));
+      assert.isNotNull((yield* world.rebuildMilestone(late)).modelId);
+      assert.isTrue(world.kept.has(late.milestoneId));
+    }),
+  ),
+);
+
+it.live("leaves a milestone the shape it had when a rebuild fails after a sync", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld([
+        [mine, []],
+        [other, plate],
+      ]);
+      const milestone = yield* world.keep("Empty");
+      const { milestoneId, draftRevision } = milestone;
+      // An older engine got a shape from it, and this one does not.
+      const modelId = "a".repeat(64);
+      const feature = { status: "OK", message: null, parameterId: null } as const;
+      const features = [{ ...feature, featureId: plate[0]!.featureId }];
+      const old = { draftRevision, features, stop: null, leftOut: [], modelId };
+      const shape = { milestoneId, modelId, bytes: "" };
+      world.kept.set(milestoneId, { madeOf: "an older engine", result: old, shape });
+      world.aroundMilestone(world.importInto(mine, 1).pipe(Effect.orDie), Effect.void);
+      assert.deepEqual(yield* world.rebuildMilestone(milestone), old);
     }),
   ),
 );

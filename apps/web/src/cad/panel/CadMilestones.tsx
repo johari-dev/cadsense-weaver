@@ -288,6 +288,8 @@ export function CompareMilestone(props: {
             : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}
         {text()}
         {result?.modelId &&
+        // One from before a sync is shown as it was then.
+        milestone.canRestore &&
         // Also of those that cannot be changed here, such as one inside another.
         draft?.variableTables.some(({ variableStudioReference }) => variableStudioReference) ? (
           <>

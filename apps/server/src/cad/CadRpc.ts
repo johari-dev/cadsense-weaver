@@ -24,6 +24,7 @@ import { CAD_PLACING_ENABLED } from "./enabled.ts";
 import * as CadLinkProjects from "./links/CadLinkProjects.ts";
 import * as CadLinks from "./links/CadLinks.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
+import * as CadDrives from "./mechanism/CadDrives.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
 import * as CadRequests from "./mirror/CadRequests.ts";
 import * as CadModels from "./models/CadModels.ts";
@@ -75,6 +76,7 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.merge]: (input) => batches.merge(input),
         [CAD_WS_METHODS.checkMerge]: (input) => batches.checkMerge(input),
         [CAD_WS_METHODS.discard]: (input) => batches.discard(input),
+        [CAD_WS_METHODS.stopSend]: (input) => batches.stopSend(input),
         [CAD_WS_METHODS.subscribeBatch]: (input) => batches.latest(input),
       }),
     ),
@@ -97,6 +99,7 @@ export const layer = Layer.mergeAll(
   CadAssemblyRpcGroup.toLayer(
     Effect.gen(function* () {
       const assemblies = yield* CadAssemblies.CadAssemblies;
+      const drives = yield* CadDrives.CadDrives;
       const placed = yield* CadPlacedParts.CadPlacedParts;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       const bought = yield* CadBoughtParts.CadBoughtParts;
@@ -108,6 +111,13 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
         [CAD_WS_METHODS.readAssemblyModel]: (input) => assemblies.readModel(input),
         [CAD_WS_METHODS.subscribeAssembly]: (input) => together.robotStatus(input),
+        [CAD_WS_METHODS.subscribeDrive]: (input) => drives.watch(input),
+        [CAD_WS_METHODS.reviewDrive]: ({ threadId, revision, change }) =>
+          Effect.asVoid(
+            change.action === "accept"
+              ? drives.accept({ threadId, revision })
+              : drives.propose({ threadId, revision, proposal: change.proposal }),
+          ),
         [CAD_WS_METHODS.updatePlacing]: (input) => placed.edit(input, "user"),
         [CAD_WS_METHODS.stepPlacing]: (input) => placed.step(input),
         [CAD_WS_METHODS.subscribePlacing]: (input) =>
@@ -124,7 +134,7 @@ export const layer = Layer.mergeAll(
 );
 
 /** The CAD services behind the RPCs and the agent tools, one instance each for the whole server. */
-export const layerServices = CadBatches.layer.pipe(
+export const layerServices = Layer.merge(CadBatches.layer, CadDrives.layer).pipe(
   Layer.provideMerge(CadPlacedSends.layer),
   Layer.provideMerge(CadPlacedDrawing.layer),
   Layer.provideMerge(CadPlacedParts.layer),

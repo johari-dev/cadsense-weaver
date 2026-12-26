@@ -335,7 +335,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
   const rejectedProblem = (names: ReadonlyArray<string>) =>
     names.length === 0
       ? null
-      : `Edits kept in working/${names.join(", working/")} are not in the draft: they were invalid, or were saved over a newer draft. Make them again in working/${WORKING_FILE}, then delete the kept file.`;
+      : `Edits kept in working/${names.join(", working/")} are not in the draft: they were invalid, or were saved over a newer draft. They can also be for another part, which was open in this chat before. If they are for the part that is open now, make them again in working/${WORKING_FILE}, then delete the kept file. If not, or if nobody can tell, leave both files alone. The user decides whether the kept file may be deleted.`;
 
   type FilesState = Pick<OpenCopy, "problem" | "absorbed" | "hasRefusedEdits">;
   const inDraft = (absorbed: string, rejected: ReadonlyArray<string>): FilesState => ({

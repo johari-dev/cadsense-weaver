@@ -1,4 +1,4 @@
-import type { CadBoughtPart } from "@t3tools/contracts";
+import type { CadBoughtPart, ScopedThreadRef } from "@t3tools/contracts";
 
 import { T, useGT, useMessages } from "gt-react";
 import { MinusIcon, PlusIcon } from "lucide-react";
@@ -111,6 +111,7 @@ export function AddBoughtPart(props: {
 
 /** One that was picked in the list, and the two ways to put it on the robot. */
 export function BoughtPartCard(props: {
+  readonly threadRef: ScopedThreadRef;
   readonly part: CadBoughtPart;
   /** What agents call it. */
   readonly label: string;
@@ -139,8 +140,9 @@ export function BoughtPartCard(props: {
         )}
       </div>
       <AskAgent
+        threadRef={props.threadRef}
         isOfOtherPart={false}
-        text={`${gt`Place this bought part on the robot: ${{ name: props.label }}`} `}
+        text={`${gt`Place this bought part in the assembly: ${{ name: props.label }}`} `}
       />
       <Button size="xs" variant="outline" disabled={!props.canPlace} onClick={props.onPlace}>
         <T>Place it myself</T>

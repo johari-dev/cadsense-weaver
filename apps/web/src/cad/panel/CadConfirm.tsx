@@ -1,4 +1,5 @@
 import { T } from "gt-react";
+import type { LucideIcon } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 
 import {
@@ -21,10 +22,12 @@ export function CadConfirm(props: {
   /** What the user must know before answering. Read out with the description when this opens. */
   readonly warnings?: ReadonlyArray<ReactNode>;
   readonly confirmLabel: string;
+  readonly confirmIcon?: LucideIcon;
   readonly variant: "default" | "destructive";
   readonly onConfirm: () => void;
   readonly children?: ReactNode;
 }) {
+  const Icon = props.confirmIcon;
   const cancel = useRef<HTMLButtonElement>(null);
   return (
     <AlertDialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -53,6 +56,7 @@ export function CadConfirm(props: {
               props.onConfirm();
             }}
           >
+            {Icon ? <Icon aria-hidden /> : null}
             {props.confirmLabel}
           </Button>
         </AlertDialogFooter>

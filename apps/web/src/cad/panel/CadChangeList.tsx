@@ -9,6 +9,7 @@ import { cn } from "~/lib/utils";
 
 import { textDirection } from "../../textDirection";
 import { changedElsewhere, type EditProblem } from "../edit/cadEditing";
+import { featureIcon } from "../edit/featureIcon";
 import type { ValueChange } from "../edit/sharedSizes";
 import {
   type CadChange,
@@ -21,6 +22,8 @@ import {
   partRows,
 } from "./cadChanges";
 import { CAD_ADDED_CLASS } from "./surface";
+
+const NOT_ASKED = () => () => {};
 
 const KIND_ICONS = { added: PlusIcon, edited: PencilIcon, deleted: Trash2Icon };
 
@@ -95,6 +98,8 @@ function PartName(props: {
   readonly isSaved: boolean;
   readonly part: OwnPart;
   readonly onRename: RenamePart;
+  /** The field has a name that is not saved, until what this returns is called. */
+  readonly onTyping: () => () => void;
   /** The row is gone, and with it a name that was not saved. */
   readonly onLost: (problem: string) => void;
 }) {
@@ -123,6 +128,10 @@ function PartName(props: {
       leave();
     };
   }, []);
+  const isTyping = typed !== null;
+  const startTyping = useEffectEvent(() => props.onTyping());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Send waits for text that is not saved, also if the field goes away
+  useEffect(() => (isTyping ? startTyping() : undefined), [isTyping]);
   const close = (by: "key" | "blur") => {
     setIsLeftByKey(by === "key");
     setTyped(null);
@@ -209,7 +218,7 @@ function PartName(props: {
   );
 }
 
-/** Every change in the draft, in the order Apply sends them, whether a person or an agent made it. */
+/** Every change in the draft, in the order they are sent, whether a person or an agent made it. */
 export function CadChangeList(props: {
   readonly operations: ReadonlyArray<CadOperation>;
   readonly baseFeatures: ReadonlyArray<OnshapeFeature>;
@@ -219,11 +228,21 @@ export function CadChangeList(props: {
   /** With `onRename`, for the draft as it is now. Those without a name of their own are listed too. */
   readonly ownParts?: OwnParts | undefined;
   readonly onRename?: RenamePart;
+  readonly onTyping?: () => () => void;
   /** Gets which name was not saved, and why, when its field is gone. */
   readonly onLostName?: (problem: string) => void;
 }) {
   const gt = useGT();
-  const { onRename, onLostName } = props;
+  const { onRename, onLostName, onTyping = NOT_ASKED } = props;
+  // A new design can be hundreds of additions. Keep their common action in view as they scroll.
+  const additions =
+    props.operations.length > 1 &&
+    props.operations.every((op) => op._tag === "add-feature") &&
+    props.values.length === 0 &&
+    !props.looks?.length &&
+    !props.ownParts?.length
+      ? props.operations
+      : null;
   const makers = new Map(
     [
       ...props.baseFeatures,
@@ -237,6 +256,16 @@ export function CadChangeList(props: {
       tabIndex={0}
       className="max-h-56 min-h-0 overflow-y-auto overscroll-contain rounded-md text-start text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
+      {additions === null ? null : (
+        <li
+          role="presentation"
+          className="sticky top-0 z-10 flex items-center gap-2 border-y bg-popover px-3 py-1.5 tabular-nums"
+        >
+          <PlusIcon aria-hidden className={cn("size-3.5", CAD_ADDED_CLASS)} />
+          <T>Added</T>
+          <span>{additions.length}</span>
+        </li>
+      )}
       {props.values.map(({ elementId, table, name, from, to }) => (
         <li key={`${elementId} ${name}`} className={ROW_CLASS}>
           <VariableIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
@@ -253,8 +282,9 @@ export function CadChangeList(props: {
           </span>
         </li>
       ))}
-      {cadChanges(props.operations, props.baseFeatures).map((change) => {
-        const Icon = KIND_ICONS[change.kind];
+      {cadChanges(props.operations, props.baseFeatures).map((change, index) => {
+        const added = additions?.[index];
+        const Icon = added ? featureIcon(added.feature.featureType) : KIND_ICONS[change.kind];
         return (
           <li
             // A feature that changed place is deleted and added.
@@ -271,9 +301,11 @@ export function CadChangeList(props: {
             <span className="min-w-0 truncate" dir={textDirection(change.name)}>
               {change.name}
             </span>
-            <span className={DETAIL_CLASS}>
-              <ChangeDetail change={change} />
-            </span>
+            {added ? null : (
+              <span className={DETAIL_CLASS}>
+                <ChangeDetail change={change} />
+              </span>
+            )}
           </li>
         );
       })}
@@ -309,6 +341,7 @@ export function CadChangeList(props: {
                 part={part}
                 isSaved={look?.name !== undefined}
                 onRename={onRename}
+                onTyping={onTyping}
                 onLost={(problem) => onLostName?.(problem)}
               />
             )}

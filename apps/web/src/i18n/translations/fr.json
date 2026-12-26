@@ -620,7 +620,14 @@
   "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
   "72e8fc8d28dc80c7": [
-    ["count", "plural", { "one": [["count"], " terminé"], "other": [["count"], " terminés"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminé"],
+        "other": [["count"], " terminés"]
+      }
+    ]
   ],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
@@ -1688,6 +1695,8 @@
   "1559aff73eae2b24": "Impossible de charger les paramètres du navigateur enregistrés.",
   "34c59c18996e6305": "Le navigateur intégré n’est pas disponible dans cet environnement d’exécution.",
   "1045cbe6ba1ca0f2": "L’ouverture de liens n’est pas disponible.",
+  "3b5a674d249468b7": "État d'avant affiché",
+  "fa595ac672a91d24": "Afficher l'état d'avant",
   "b90d44e32dabca12": [
     [
       "count",
@@ -1700,8 +1709,6 @@
   ],
   "3ed65f8364905f82": "Plus dans le modèle",
   "badb843fbdb6feec": "A modifié le modèle",
-  "9e9e1b1069264af4": "État d'avant affiché",
-  "1c8799fe40eac97a": "Afficher l'état d'avant",
   "4abd05ee656548e0": "Afficher ce qu'il y avait",
   "34cb3a8a7b97f460": "Le panneau CAO a cessé de fonctionner",
   "71c09eeb13367433": "Votre brouillon est en sécurité et le chat continue comme avant.",
@@ -2438,7 +2445,7 @@
   "6e9011b6403c3131": "Onshape n'a pas créé la branche temporaire",
   "da36ce2d114e6e91": "Onshape a refusé une nouvelle valeur",
   "c7d49a59ffcb6d97": "Onshape a refusé une modification",
-  "15eddf3aa254349a": "Onshape n'a pas mis les nouvelles pièces sur le robot",
+  "1f153d4adaa3c7eb": "Onshape n'a pas mis les nouvelles pièces dans l'assemblage",
   "648fb6e672ec5699": "Onshape n'a pas fixé une nouvelle pièce",
   "f6bca566ecc52fb5": "Onshape a refusé le nom ou la couleur d'une pièce",
   "c03f53e1fd69f1af": "Onshape n'a pas pu vérifier les modifications",
@@ -2452,11 +2459,11 @@
   "e9a79dddb8b1c0b2": "Une sélection ne désigne plus rien",
   "a92649f460e029d7": "Une autre version de Weaver a commencé ceci",
   "515c1bbe319fb5f3": "Trop de nouvelles fonctions entre d'autres à la fois",
-  "4111e93f4e21b9f8": "Le robot n'est plus dans Onshape",
+  "8eaa589f387ad634": "L'assemblage n'est plus dans Onshape",
   "4287a95bbb84f2e9": "Une nouvelle pièce n'est plus dans Onshape",
   "137622ae8d785cb9": "Weaver ne peut pas savoir quelle pièce placer",
-  "38cd7ee87baf54ca": "Une nouvelle pièce est déjà sur le robot",
-  "c6ce41211c74dafa": "Une nouvelle pièce est peut-être déjà sur le robot",
+  "aa7f490016393170": "Une nouvelle pièce est déjà dans l'assemblage",
+  "2116343d889be1c7": "Une nouvelle pièce est peut-être déjà dans l'assemblage",
   "c2a1166831515867": "Deux nouvelles pièces sont au même endroit",
   "05a1eb45e4f5387b": "La pièce à laquelle une nouvelle pièce est fixée a disparu",
   "7683681c6a90a6d1": "Les modifications ne fonctionnent pas dans Onshape",
@@ -2478,7 +2485,7 @@
   "e94e9d42c51707e0": ["Weaver n'a pas pu vérifier ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " ne fonctionnerait plus dans Onshape"],
   "06ee8390a8b31596": "Weaver n'a pas pu vérifier ce qui tient les nouvelles pièces",
-  "ee5dec1ed819ad87": "Fixer les nouvelles pièces changerait autre chose sur le robot",
+  "8bcd1380ec2638c1": "Fixer les nouvelles pièces changerait autre chose dans l'assemblage",
   "b73c9de89e94e4b6": "Impossible d’envoyer toutes les modifications",
   "e611e51dc36f7a0d": "Les modifications n'ont pas pu être vérifiées",
   "e02a11db9a4f23d0": "Cette fusion n'a pas abouti",
@@ -2497,6 +2504,7 @@
   "cd5ecc149906cb2e": "Prêt à fusionner",
   "f76849bae0544ee1": "Fusion dans votre espace de travail principal",
   "dfad555b47820975": "Fusionné, pas encore vérifié",
+  "4fb84bbc758546a4": "Dans l'espace principal d'Onshape",
   "d60b6b409d88cae5": "Fusionné",
   "51a09c6115f261a1": ["Fusionné, mais ", ["name"], " est passé en erreur"],
   "e008b7edc93ed7e8": "Fusionné, mais certaines fonctions sont passées en erreur",
@@ -2508,6 +2516,17 @@
   "0234b76f8b489b51": "Modifications envoyées",
   "e5f63f225c4e0bb1": ["Envoyer les modifications, ", ["sent"], " sur ", ["total"]],
   "df93f8f56248b1f3": "Reconstruire toutes les fonctions",
+  "4cabd8d90875bd65": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mettre ", ["count"], " nouvelle pièce dans l'assemblage"],
+        "many": ["Mettre ", ["count"], " nouvelles pièces dans l'assemblage"],
+        "other": ["Mettre ", ["count"], " nouvelles pièces dans l'assemblage"]
+      }
+    ]
+  ],
   "d988300118aca95b": "Fonctions avec problèmes",
   "b2dd2461a0256116": [
     [
@@ -2518,6 +2537,10 @@
         "other": [["count"], " autres en erreur à cause d'elle"]
       }
     ]
+  ],
+  "e19cf3fa71c4e921": [
+    "Weaver n'a pas pu utiliser certaines modifications des fichiers de travail CAO. ",
+    ["problem"]
   ],
   "0d494bf97c2838c0": ["Autres fonctions en erreur à cause d'elles : ", ["count"], "."],
   "3fc5c982f4e884b2": "Supprimer la branche temporaire ?",
@@ -2531,6 +2554,25 @@
   "77e61803c4ce2d69": "Les modifications faites sur la branche temporaire dans Onshape sont supprimées avec elle.",
   "24894c6827082fb9": "Supprimer la branche",
   "2fbd421139ce3c29": "Revenir",
+  "e9b9d7bf4a30c577": "Quelqu'un a modifié ce document depuis votre dernière synchronisation et personne n'a pu comparer la forme. Vérifiez qu'elle est correcte, puis envoyez-la.",
+  "990c232559db2f25": [
+    "Quelqu'un a modifié ",
+    ["names"],
+    " dans ce Part Studio depuis votre dernière synchronisation. Vérifiez que les deux vont bien ensemble, puis envoyez."
+  ],
+  "998b12ef8f4ac4e3": "Ceci vous attend, car quelqu'un est passé dans ce document depuis votre dernière synchronisation et a pu nommer la même pièce.",
+  "93cd8756106eee02": "Ceci vous attend, car un assemblage peut perdre une pièce.",
+  "a110c19ecbe9f596": "Ceci vous attend parce que personne n'a pu comparer l'emplacement du nouveau trou.",
+  "9eb2967f4680b7f4": "Ceci vous attend, car une fonction a un problème.",
+  "c90b292e33268213": "Ceci vous attend, car autre chose a changé dans l'assemblage.",
+  "88b830a73c704a40": "Ceci vous attend, car une nouvelle pièce peut avoir un autre aspect dans Onshape.",
+  "f184884dca4a9698": "Ceci vous attend, car un nom ou une couleur n'a trouvé aucune pièce.",
+  "8a73d062c30c28bd": "Ceci vous attend, car cela modifie aussi d'autres onglets, que Weaver ne montre pas.",
+  "5741fa0c068c10ab": "Ceci vous attend, car quelqu'un d'autre a pu travailler sur la branche temporaire.",
+  "90ace12df0126b96": "Ceci vous attend, car personne ne sait ce qu'est devenue une fusion précédente.",
+  "a44f8200ea6f8dfd": "Ceci vous attend, car d'autres modifient sans cesse le document pendant que Weaver vérifie.",
+  "7c19e71f8069f8b2": "Ceci vous attend, car les nouvelles pièces ont été déplacées après votre clic.",
+  "c2df9503b9c24435": "Ceci vous attend, car Weaver n'a pas pu terminer seul.",
   "165278edef959fdd": "Onshape a construit une forme différente de l'aperçu.",
   "48d8e14612b787f8": "Examinez les différences avec cad_check, trouvez la cause et corrigez le brouillon.",
   "7f592dbf86d985e5": [
@@ -2576,6 +2618,7 @@
   ],
   "e1609479ef833e4e": "Conflits",
   "8da2cb2319c96a81": "Abandonner",
+  "873e411ba4bcf96c": ["Ceci concerne ", ["name"], ", pas l'assemblage que vous avez ouvert."],
   "c763aefecc91d3ab": [
     "Dans la reconstruction d'Onshape, aucune pièce ne correspond à ce nom ou à cette couleur, ou Weaver n'a pas pu savoir laquelle : ",
     ["names"],
@@ -2610,6 +2653,7 @@
       }
     ]
   ],
+  "3058fe0a55a8d1c4": "Envoyer et fusionner",
   "5bb2d5d1f7629d44": [
     "Après la fusion, ces fonctions sont passées en erreur dans l'espace de travail principal d'Onshape : ",
     ["names"],
@@ -2681,6 +2725,8 @@
   "a3aa4296b9b06940": "Onshape a changé depuis votre dernière synchronisation, et vos modifications ont été appliquées à une version plus récente.",
   "7bfd4f28bf44e3bc": "Onshape a changé depuis votre dernière synchronisation : vos modifications ont été appliquées à une version plus récente. Vérifiez le résultat avant de fusionner.",
   "a9505767ae7b5201": "Le brouillon a changé après cette vérification. La fusion n'inclut pas ces modifications plus récentes, et votre prochaine synchronisation les supprimera. Pour les garder, abandonnez puis envoyez à nouveau.",
+  "9f063fde7a099177": "Afficher la pièce",
+  "d8ff1e402733d544": "Le modèle reconstruit n'est pas ici. Regardez donc la branche temporaire dans Onshape.",
   "4980b06457cbc3b8": "Vérifier ce qui s'est passé",
   "5c2718d4f7ef8bb4": "Échec de l’authentification.",
   "4ece402ab42212cd": [["seconds"], " s"],
@@ -2930,6 +2976,19 @@
   "3e6dabf84db3ba18": "Envoyer les réponses",
   "2e34de0062311a6e": "Envoyer la réponse",
   "3f3fb47cac945d51": "Arrêt",
+  "9054f861ada4acbf": ["Envoi, ", ["sent"], " sur ", ["total"]],
+  "09a06c1aad2f09ef": "Envoi vers Onshape",
+  "2a10d75ff2e63d92": "Envoyer vers Onshape et fusionner",
+  "adbcb90b1ff997c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fonction a le même problème qu'avant."],
+        "other": [["count"], " fonctions ont les mêmes problèmes qu'avant."]
+      }
+    ]
+  ],
   "e7bc4bcbd3a22324": "Arrêter la génération",
   "5274e0fdc6fa45c5": "Arrêt…",
   "54ecd49e45235577": "Interrompre",
@@ -4138,7 +4197,7 @@
   "9151bed6f7e799cf": "Une fonction que vous avez modifiée utilise une face ou une arête introuvable dans Onshape. Revenez à votre brouillon et sélectionnez-la à nouveau.",
   "105b2f3813a8d667": "Cette version ne peut pas continuer. Revenez à votre brouillon et envoyez à nouveau les modifications.",
   "ef73e1929e61a47a": "Réessayez plus tard. Si cela ne suffit toujours pas, envoyez moins de nouvelles fonctions entre d'autres à la fois.",
-  "7cbb2f88e0b56f46": "Quelqu'un l'a supprimé. Revenez à votre brouillon et ouvrez un autre robot.",
+  "1889c56b3383a50f": "Quelqu'un l'a supprimé. Revenez à votre brouillon et ouvrez un autre assemblage.",
   "59e7f01a3a6f7682": [
     "Onshape n'a plus la pièce dont ",
     {
@@ -4147,28 +4206,28 @@
     },
     " est une copie. Revenez à votre brouillon et retirez-la."
   ],
-  "af0d208785a8229d": [
+  "14bb5125452b5992": [
     "Weaver ne peut pas être sûr de la pièce Onshape qui correspond à ",
     {
       "i": 1,
       "v": "v"
     },
-    " et ne devine pas. Revenez à votre brouillon et envoyez à nouveau. Si cela persiste, retirez les nouvelles pièces du robot et placez-les à nouveau après la fusion."
+    " et ne devine pas. Revenez à votre brouillon et envoyez à nouveau. Si cela persiste, retirez les nouvelles pièces de l'assemblage et placez-les à nouveau après la fusion."
   ],
-  "7fccbe6df34b57e4": [
+  "e21a77c05c71d324": [
     {
       "i": 1,
       "v": "v"
     },
-    " est déjà à cet endroit précis dans Onshape. Un envoi précédent l'y a peut-être mise. Revenez à votre brouillon et synchronisez le robot."
+    " est déjà à cet endroit précis dans Onshape. Un envoi précédent l'y a peut-être mise. Revenez à votre brouillon et synchronisez l'assemblage."
   ],
-  "338da69c727e6f09": [
+  "f43cfd8e7f72f110": [
     "Onshape n'a pas répondu quand Weaver a placé ",
     {
       "i": 1,
       "v": "v"
     },
-    ", et le robot en a une de plus depuis. Revenez à votre brouillon et synchronisez le robot. Si c'est la vôtre, retirez la nouvelle pièce. Sinon, envoyez à nouveau."
+    ", et l'assemblage en a une de plus depuis. Revenez à votre brouillon et synchronisez l'assemblage. Si c'est la vôtre, retirez la nouvelle pièce. Sinon, envoyez à nouveau."
   ],
   "02d05a0c7b1a4392": [
     {
@@ -4177,10 +4236,13 @@
     },
     " est deux fois au même endroit. Revenez à votre brouillon et retirez-en une."
   ],
-  "6a3b72a104fb5c1c": [
+  "e605fcbfcd06f30b": [
     "La pièce à laquelle ",
-    { "i": 1, "v": "v" },
-    " est fixée a été remplacée ou retirée dans Onshape. Revenez à votre brouillon, synchronisez le robot, puis fixez-la à une autre pièce ou laissez-la libre."
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " est fixée a été remplacée ou retirée dans Onshape. Revenez à votre brouillon, synchronisez l'assemblage, puis fixez-la à une autre pièce ou laissez-la libre."
   ],
   "48690f9a3cc87e66": "Corrigez d'abord ceux-ci. Ce qui est en erreur à cause d'eux refonctionnera peut-être ensuite.",
   "d31e8bf6d3330003": [
@@ -4191,11 +4253,29 @@
     },
     ")."
   ],
-  "5b4514c0ad12c9e2": ["Ces pièces bougeraient : ", { "i": 1, "v": "v" }, "."],
-  "855b69fa8a14b9a5": ["Ces éléments ne resteraient pas tels quels : ", { "i": 1, "v": "v" }, "."],
+  "6305184c613cf34c": "Vous pouvez peut-être seulement consulter le document auquel vos modifications sont destinées. Demandez à son propriétaire le droit de le modifier, puis envoyez à nouveau. Vos modifications restent sur cet ordinateur.",
+  "5b4514c0ad12c9e2": [
+    "Ces pièces bougeraient : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "855b69fa8a14b9a5": [
+    "Ces éléments ne resteraient pas tels quels : ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "a7e300aa4f9b6368": [
     "Revenez à votre brouillon, laissez ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " libre, puis envoyez à nouveau."
   ],
   "69bbb907a93784ab": "Il utilise peut-être les valeurs que vous avez modifiées, et Onshape ne l'a pas montré à Weaver.",
@@ -4204,6 +4284,9 @@
   "6be0ba08a9c11595": "Toutes les modifications sont sur la branche temporaire, et réessayer reprend à partir de là.",
   "b17654c8ef0d2da0": "Elles ne peuvent pas être fusionnées d'ici.",
   "319f3e14499b8c5b": "La branche temporaire dans Onshape les garde jusqu'à ce que vous l'abandonniez.",
+  "0be6b2546df12f66": "Arrêter",
+  "2006b2e85991d03b": "Ouvrir dans Onshape",
+  "82a976a5a4560d1e": "Onshape a tout reconstruit sans nouvelle erreur. Personne n'a pu comparer sa forme avec celle d'ici, regardez-la donc une fois.",
   "ebdad1f4c4b54fc9": "Vous pourrez abandonner ces modifications une fois l'opération terminée.",
   "9f22ff07f313d901": "Les mêmes éléments ont changé dans Onshape depuis votre dernière synchronisation.",
   "f6ec3e9a3cf1a591": "Revenez à votre brouillon, retirez ces modifications, puis envoyez à nouveau.",
@@ -4211,7 +4294,7 @@
   "f2e057a04a1ae042": "Certaines fonctions ont des avertissements. Examinez-les avant de fusionner.",
   "3fb9aa59d0f30584": "Vos modifications n'ont causé aucune nouvelle erreur dans ce Part Studio.",
   "d05a73d5f14ec1e9": "La fusion met à jour votre espace de travail principal.",
-  "caf354f2d053593b": "Des copies de cette pièce sont sur un robot d'un autre document. Une fusion ici les laisserait de côté.",
+  "59238d414677a4b9": "Des copies de cette pièce sont dans un assemblage d'un autre document. Une fusion ici les laisserait de côté.",
   "c6dfec830a803fac": "Vous pourrez fusionner une fois le modèle reconstruit chargé et vérifié.",
   "11262850675e420b": "Les nouvelles pièces ont changé après cette vérification. La fusion les envoie telles qu'elles étaient, et seulement tant qu'elles sont encore à leur place. Pour les envoyer telles qu'elles sont maintenant, abandonnez et envoyez à nouveau.",
   "f369f9f779c689d4": "La nouvelle pièce est liée à la pièce choisie pour elle, sous forme de groupe.",
@@ -4220,7 +4303,7 @@
   "83ceb96c5f367aa8": "Weaver n'a pas pu vérifier si des pièces manquent dans tous les assemblages.",
   "b7a81eacea8e3cb7": "Ils obtiendront la forme construite par Onshape, qui diffère de votre aperçu.",
   "db2491c45e7d72ff": "Cette opération ne peut pas être annulée.",
-  "6e8bf345b7d5fe69": "La fusion a atteint votre espace de travail principal, mais Weaver n'a pas encore confirmé que le robot y est celui qui a été vérifié. Si cela reste ainsi, regardez dans Onshape si chaque nouvelle pièce est fixée et si rien d'autre n'a bougé.",
+  "cfac722716a6ec1f": "La fusion a atteint votre espace de travail principal, mais Weaver n'a pas encore confirmé que l'assemblage y est celui qui a été vérifié. Si cela reste ainsi, regardez dans Onshape si chaque nouvelle pièce est fixée et si rien d'autre n'a bougé.",
   "baa0adac5266265a": "La fusion a atteint votre espace de travail principal, mais Weaver n'y a pas encore vu tous les noms et couleurs de vos pièces. Votre brouillon les a encore, et la synchronisation les supprime.",
   "a9a190b01e92c420": "La fusion est arrivée dans votre espace de travail principal. Weaver n'a pas encore confirmé que toutes les fonctions s'y reconstruisent toujours.",
   "1646208e61508e73": "Après la fusion, il n'y a aucune nouvelle erreur dans ce Part Studio. Les autres onglets n'ont pas été vérifiés.",
@@ -4235,7 +4318,6 @@
   "0da81292839ee215": "Votre copie locale date d'avant la fusion. Synchronisez pour la mettre à jour.",
   "1df41176a3a54517": "Votre brouillon contient des modifications plus récentes qui ne sont pas dans Onshape. La synchronisation les supprime.",
   "c1f1ae564e8548a7": "Lien d'une pièce achetée",
-  "d409a474cda8d949": ["Place cette pièce achetée sur le robot : ", ["name"]],
   "c8f12c5483499df6": "Ajouter une pièce achetée",
   "b4d66bc37d4ef86d": "Charger",
   "a8f362dc0ed4f168": "La placer moi-même",
@@ -4255,9 +4337,9 @@
   "3e1ecb1efc3eab30": "Où faut-il l'envoyer dans Onshape ?",
   "47b0de79ca805980": "Cette pièce est uniquement sur cet ordinateur.",
   "26911b31e7e63bce": "Où faut-il l'envoyer dans Onshape ?",
-  "1d541a773de75fa1": "Créez un nouveau document dans Onshape. Copiez le lien du Part Studio vide qu'il contient et collez-le ici. Votre espace de travail principal ne change pas avant la fusion.",
-  "c0ff62decee7c5a2": "Pour utiliser la pièce sur le robot, ajoutez un Part Studio vide au document du robot dans Onshape et collez son lien ici. Votre espace de travail principal ne change pas avant la fusion.",
-  "2b549e34842c0f6f": "Ajoutez un Part Studio vide au document du robot dans Onshape et collez son lien ici. Votre pièce et les nouvelles pièces du robot sont envoyées ensemble. Votre espace de travail principal ne change pas avant la fusion.",
+  "c27edf9262fcbdc1": "Créez un nouveau document dans Onshape. Copiez le lien du Part Studio vide qu'il contient et collez-le ici. Si Onshape ne trouve rien à redire, la pièce va dans son espace de travail principal.",
+  "df199750e1e8b6f8": "Pour utiliser la pièce dans l'assemblage, ajoutez un Part Studio vide au document de l'assemblage dans Onshape et collez son lien ici. Si Onshape ne trouve rien à redire, la pièce va dans son espace de travail principal.",
+  "650cf5e9a4bf4bdc": "Ajoutez un Part Studio vide au document de l'assemblage dans Onshape et collez son lien ici. Votre pièce et les nouvelles pièces de l'assemblage sont envoyées ensemble. Si Onshape ne trouve rien à redire, elles vont dans son espace de travail principal.",
   "ef346793fac22db1": "Avant le retour",
   "11c5d341050badf9": "Nom du jalon",
   "3accdf33d2f98e59": "Nommez ce jalon",
@@ -4283,6 +4365,7 @@
   "2028f15e75068ed8": "Envoi impossible.",
   "1649c97966fd5933": "Impossible de synchroniser.",
   "ce0f9fc4dc271bdf": "Impossible de fusionner.",
+  "df81d501e6bbaeb4": "Impossible d'arrêter.",
   "a5ead274d8d5e7cd": "Impossible de vérifier la fusion.",
   "1b943196d2ee29f8": "Impossible de supprimer la branche temporaire.",
   "d78d65583d67ebf9": "Ce lien n'ouvre ni un Part Studio ni un assemblage Onshape.",
@@ -4297,10 +4380,20 @@
   "389cde33ff35694b": "Vous vous connectez sur la page d'Onshape, dans un profil de navigateur séparé que les agents ne peuvent pas ouvrir.",
   "dfaaf0c3d11182bb": "Création d'une nouvelle pièce",
   "b82b5f0740ce9a55": "Ouverture du lien",
-  "959d5581d55a3666": "Ouvrir une pièce ou un robot entier",
+  "da52f178167e4e64": "Ouvrir une pièce ou un assemblage",
   "eac3fdbd54f6745c": "Weaver le lit depuis Onshape.",
   "1123f9a860b453e3": "Collez le lien d'un Part Studio ou d'un assemblage. Les modifications d'une pièce restent ici jusqu'à ce que vous les envoyiez.",
   "4c889dc7c72a6eb9": "Lien Onshape",
+  "a579015da019ddf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Envoie aussi ", ["count"], " nouvelle pièce de l'assemblage."],
+        "other": ["Envoie aussi ", ["count"], " nouvelles pièces de l'assemblage."]
+      }
+    ]
+  ],
   "cda3af470671b6cc": [
     [
       "count",
@@ -4326,6 +4419,7 @@
     ["version"],
     ". Elle ne change jamais toute seule."
   ],
+  "f80cee03cdd62be4": ["Place cette pièce achetée dans l'assemblage : ", ["name"]],
   "823ac4923057da19": "Lien du Part Studio Onshape",
   "96819f7d630127c1": "Collez un lien de Part Studio Onshape",
   "999f23e3d03f1bde": [
@@ -4353,15 +4447,15 @@
   "115c69de3202f664": "Ouvrir",
   "8d1896d6fbb7bedf": "Ces modifications concernent un autre Part Studio, pas la pièce que vous avez ouverte.",
   "460f7efebeba46e8": "Certaines modifications des fichiers de travail n'ont pas pu être lues et ne sont donc pas dans le brouillon. Corrigez-les avant d'envoyer.",
+  "8cd3abd4cd9845e6": "Cette pièce est plus ancienne que l'assemblage. Synchronisez pour la mettre à jour.",
+  "667293da0ceabbc1": "Cette pièce est plus ancienne que l'assemblage. Terminez cet envoi, puis synchronisez.",
   "f528505b2ec9ed59": "Vous êtes déconnecté d'Onshape.",
   "653405e4ed498d9f": "Envoyer",
+  "b3b14823e76c27c2": "Vérifier d'abord sur une branche",
   "8c1629ae36ada2af": "Le modèle affiche un jalon. Choisissez Actuel pour envoyer votre brouillon.",
   "6257e1619f2da931": "La connexion a été perdue, donc Weaver ne sait pas encore si l'envoi a eu lieu. S'il n'apparaît pas ici, envoyez-le à nouveau.",
-  "10d206989e48a115": "Cette pièce est plus ancienne que le robot. Synchronisez pour la mettre à jour.",
-  "85ba4f77abf56770": "Cette pièce est plus ancienne que le robot. Terminez cet envoi, puis synchronisez.",
   "a4e9d446f2be169e": "Cliquez sur une ou deux faces ou arêtes. Les courbes sont approximatives.",
   "5e4bd493da5d7ffe": "Le modèle n'affiche pas encore vos modifications.",
-  "d758ecc183cbac82": "Seule la pièce sera envoyée. Pour inclure les nouvelles pièces du robot, lancez l’envoi depuis la vue du robot.",
   "02bb8da31ef06a75": "Use another link",
   "edd1de301d7731b6": "Chargement du modèle",
   "59943ef3d2b22064": "Chargement du modèle. Voici votre dernière vue.",
@@ -4373,13 +4467,13 @@
   "92c2f146fb2ec4cc": "Rien n'est encore construit. Dites à l'agent quoi créer. Le modèle apparaît ici dès qu'il y a quelque chose à voir.",
   "670722dfb01d3282": "Avec modifications",
   "2641e96ead74fb75": "Synchronisé",
-  "6bdd62873b488333": "Sa forme n'a pas pu être chargée. Synchronisez pour réessayer.",
+  "2cc2342d2fb7dc39": "Sa forme n'a pas pu être chargée.",
   "48a9a5c1919b27d3": "Onshape n'a pas de forme pour cet élément.",
-  "5b222bdaab2b71a7": "Sa pièce n'est plus dans le Part Studio.",
+  "c529a7e9057ac3dd": "Sa pièce n'est plus dans le Part Studio. Retirez-la de l'assemblage dans Onshape ou rétablissez la pièce.",
   "b433f99c466e8844": "Onshape n'en dit pas assez pour l'afficher.",
   "5fbfec0c734c31cf": "Masqué dans Onshape",
   "2afe95e18ac58b48": "Désactivé dans Onshape",
-  "092c8763f3b0a1a4": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
+  "7349466ac5480706": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus. Dans ce cas, retirez-la.",
   "7babc2cceaf32bd5": "Pièces",
   "8e46e326dde961df": [
     [
@@ -4433,15 +4527,16 @@
       }
     ]
   ],
+  "b705a1e6ead13b86": "Sa position est définie dans Onshape.",
   "1f40c29145ca5402": "Ouverture",
   "5e40b66f7fcd5a6d": "Ouvrir la pièce",
   "0856e7e2cfcf77fc": ["Aller à ", ["name"]],
-  "b44688e6a17c9737": "Pour la garder sur le robot, ouvrez-la depuis l'espace de travail du robot et placez-la de nouveau.",
-  "d1935a6dc01cf516": "Pour la garder sur le robot, collez son lien dans « Ajouter une pièce achetée ».",
-  "f5249b8515931c8c": "Votre pièce a été envoyée dans un autre document que celui du robot. Abandonnez cet envoi à côté de la pièce, puis envoyez-la d'ici.",
-  "87b633905aebaa42": "Les dernières modifications de votre pièce sont encore ouvertes. Terminez-les d'abord à côté de la pièce.",
-  "d51bd7d003017ff4": "Terminez d'abord le dernier envoi, puis envoyez celles-ci.",
-  "3f316aebdcbb27c2": [
+  "efc2a6d700f1e004": ["Synchroniser ", ["name"]],
+  "f4757084a77b0221": "Pour la garder dans l'assemblage, ouvrez-la depuis l'espace de travail de l'assemblage et placez-la de nouveau.",
+  "1e31d91c4cb5ef16": "Pour la garder dans l'assemblage, collez son lien dans « Ajouter une pièce achetée ».",
+  "546fd5e2ecb98932": "Cela pourra partir après l'envoi ci-dessus.",
+  "31657036f3235480": "Terminez d'abord le dernier envoi, puis envoyez ceci.",
+  "8d0c55ae5eb7f202": [
     [
       "count",
       "plural",
@@ -4450,13 +4545,13 @@
           ["count"],
           " nouvelle pièce est une copie de ",
           ["name"],
-          ", qui ne se trouve pas dans l'espace de travail du robot dans Onshape. Retirez-la avant d'envoyer."
+          ", qui ne se trouve pas dans l'espace de travail de l'assemblage dans Onshape. Retirez-la avant d'envoyer."
         ],
         "other": [
           ["count"],
           " nouvelles pièces sont des copies de ",
           ["name"],
-          ", qui ne se trouve pas dans l'espace de travail du robot dans Onshape. Retirez-les avant d'envoyer."
+          ", qui ne se trouve pas dans l'espace de travail de l'assemblage dans Onshape. Retirez-les avant d'envoyer."
         ]
       }
     ]
@@ -4482,6 +4577,7 @@
   "b819d267c8cdffcc": "Fermer la coupe",
   "925dceca29b713ad": "Les pièces paraissent creuses jusqu’à la prochaine modification venant d’Onshape.",
   "aabd3c397265cc8b": "Envoyer vers Onshape",
+  "86729bc15c0095cc": "Autres façons d'envoyer",
   "869ab53d4a74c824": "Choisissez d’abord un Part Studio vide.",
   "03ac87dc8fd83f1c": [
     "Onshape a moins de matière autour de ",
@@ -4588,7 +4684,6 @@
   "2e1718311bb9aea9": "Non vérifié par Onshape",
   "0774304ed5b088ed": "Tel que synchronisé",
   "e217dbc4deaaabfe": "Formes",
-  "09ac823980548f5e": "Comme avant la dernière synchronisation",
   "00468ccfa8a2ee1b": "Charger le reste",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
   "87506aab9147c14c": "Placée par l'agent.",
@@ -4614,7 +4709,7 @@
   ],
   "7f65a96032220666": "Annuler le placement",
   "58166bcf8fb42af3": "Rétablir le placement",
-  "3f43171afdb752a5": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
+  "8ed8b04122b12b46": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus. Dans ce cas, retirez-la.",
   "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
@@ -4670,7 +4765,10 @@
   "da691bccb23846c9": "Les pièces n'ont pas pu être assemblées sur cet ordinateur.",
   "9b724fe5f9568900": "Impossible d'afficher le modèle.",
   "eabfd405fc468135": "Rien dans cet assemblage n'a de forme à afficher.",
-  "3cbbfd1c64127ac0": "Les dernières modifications des nouvelles pièces seront dessinées une fois le robot chargé.",
+  "c18875ba7b2fedc5": "Les dernières modifications des nouvelles pièces seront dessinées une fois l'assemblage chargé.",
+  "8fcbb1a2c62c025d": "L'assemblage est plus ancien que la pièce ouverte.",
+  "ab9177ef79d2b27a": "Synchroniser l'assemblage",
+  "12c321b8604ad2f6": "D'avant la dernière synchronisation",
   "4fecf13bd3938bde": "Abandonner vos versions antérieures et synchroniser ?",
   "93907bfdcd618aba": "Remplacer votre brouillon par ce qui est dans Onshape ?",
   "97aa021f60c451e1": "Abandonner vos modifications plus récentes et synchroniser ?",
@@ -4708,6 +4806,7 @@
   ],
   "6fda358c2ed072bc": "Chargement des pièces",
   "10e59031b1fc5944": "Chargement du dernier modèle",
+  "e5d922a6d591c0ca": "Afficher dans la liste",
   "a309d533bcc3f0ae": "Mesurer",
   "0ec382906f3a7bab": "Vue argile",
   "8a3b77f5ea3eb3f7": "Vues",
@@ -4731,21 +4830,21 @@
   "050e6e1391f4d88e": "Maintenir pour voir avant",
   "62fdf315821def87": "Ce lien n'ouvre pas un Part Studio Onshape.",
   "245673e9d8a871e6": "Ce lien n'ouvre pas un assemblage Onshape.",
-  "ceee2e05c4968b46": "Le document du robot n'a pas de Part Studio, et les pièces passent par l'un d'eux pour aller dans Onshape. Ajoutez-en un vide dans Onshape, puis cliquez à nouveau sur Envoyer.",
+  "74a50261293b5eda": "Le document de l'assemblage n'a pas de Part Studio, et les pièces passent par l'un d'eux pour aller dans Onshape. Ajoutez-en un vide dans Onshape, puis cliquez à nouveau sur Envoyer.",
   "ccd611791205bfdd": "Ouvrez d'abord un assemblage dans ce fil.",
   "733d77ccfaca7178": "Les nouvelles pièces viennent de changer. Regardez-les et réessayez.",
   "f64da5e66dac8533": "Cette nouvelle pièce n'est plus là. Elle a été retirée, ou elle est déjà dans Onshape.",
   "5a5fdf7496bc5575": "Cette pièce ne peut pas être placée à cet endroit.",
-  "c516b7fdeee0d777": "Votre pièce ne produit plus l'une des nouvelles pièces du robot. Retirez celle-ci ou annulez la modification.",
+  "28bed93f9cfe3b7f": "Votre pièce ne produit plus l'une des nouvelles pièces de l'assemblage. Retirez celle-ci ou annulez la modification.",
   "0f5fceb4e8ae99e8": "Ce document n'a pas encore de version, la pièce pourrait donc encore changer. Son propriétaire peut en créer une dans Onshape.",
   "5d973515df2ecdb4": "Ce document a des versions sur plusieurs branches. Dans Onshape, ouvrez la version voulue et copiez ce lien.",
   "f7ffe95087c30a03": "Cet onglet est plus récent que la dernière version du document. Son propriétaire peut en créer une nouvelle dans Onshape.",
   "dd48e6152babdaaa": "Weaver ne peut pas encore placer de pièce avec des configurations.",
-  "4b9d8dc58f13d8b9": "Cette pièce est dans le document du robot. Ouvrez-la dans Weaver, puis placez-la depuis là.",
+  "9a0491f93147a654": "Cette pièce est dans le document de l'assemblage. Ouvrez-la dans Weaver, puis placez-la depuis là.",
   "4a508aee7d0f917f": "Ce lien ne mène à aucune pièce solide.",
   "a72aa7bf25ceea93": "Onshape répertorie cette pièce, mais n'a fourni aucune forme pour elle. Réessayer plus tard peut aider.",
   "37dd9dea6e1d89c8": "Trop de pièces sont déjà chargées. Retirez-en d'abord.",
-  "7e5779564397cc1f": "Le robot est dans un autre document Onshape que votre pièce. Weaver ne peut envoyer les deux ensemble que s'ils sont dans le même.",
+  "8e9e96174d0cfd9d": "Votre pièce et l'assemblage doivent être dans le même document Onshape et le même espace de travail. Weaver peut alors les envoyer ensemble.",
   "26b505531753470b": "Ouvrez d'abord un Part Studio dans ce fil.",
   "7706c6c8066799f4": "Cette pièce n'existe que sur cet ordinateur. Elle n'est pas encore dans Onshape.",
   "71044d3530edb4e1": "Cette pièce appartient déjà à un Part Studio dans Onshape.",
@@ -4800,6 +4899,7 @@
   "14177e7eaeee7838": "Weaver n'a pas pu lire son fichier.",
   "9cc69ca98d524133": "La carte graphique n'a pas assez de mémoire libre pour lui.",
   "343cf84cd607cfe5": "Les graphismes 3D se sont arrêtés plus d'une fois.",
+  "5dba33a8ad82f740": "Une cote ou un nom n'a pas été enregistré à temps, donc rien n'a été envoyé. Terminez la saisie, puis envoyez.",
   "bc0912a081524a59": "Connectez-vous à Onshape pour l'ouvrir",
   "4f612bf1873cfdc6": "Nouvelle tentative…",
   "fe07417ad744e88c": "Accès des agents",
@@ -7957,17 +8057,6 @@
   "5125a8bd4d1401a7": "Arrière",
   "609f64f2670f5169": "Haut",
   "00b2a0f192deea6a": "Envoyer les modifications",
-  "108602aee2cce1ac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mettre ", ["count"], " nouvelle pièce sur le robot"],
-        "many": ["Mettre ", ["count"], " nouvelles pièces sur le robot"],
-        "other": ["Mettre ", ["count"], " nouvelles pièces sur le robot"]
-      }
-    ]
-  ],
   "28a483749675ade9": [
     [
       "count",
@@ -8014,22 +8103,22 @@
       }
     ]
   ],
-  "ae4a9586180359aa": ["Cela modifie aussi ", ["names"], " sur le robot."],
+  "324e6e591e070c59": ["Cela modifie aussi ", ["names"], " dans l'assemblage."],
   "f674bcf8e34271a0": ["Cela déplace aussi ", ["names"], "."],
-  "8c5c1cdfabf45b0f": [
+  "9027c9dff99a375c": [
     ["names"],
-    " peut avoir un autre aspect dans Onshape qu'ici sur le robot. Regardez la pièce reconstruite avant de fusionner."
+    " peut avoir un autre aspect dans Onshape qu'ici dans l'assemblage. Regardez la pièce reconstruite avant de fusionner."
   ],
-  "7ab0af5d83b276cb": [
+  "875b7709e92b7b8e": [
     "Quelqu'un a modifié ",
     ["names"],
-    " sur le robot depuis votre dernière synchronisation."
+    " dans l'assemblage depuis votre dernière synchronisation."
   ],
   "5cad7bc9fe3687c8": "Ce qui a changé est maintenant en orange.",
-  "19cf59c3245af06f": [
+  "e0de71f401ef746a": [
     "Quelqu'un a retiré ",
     ["names"],
-    " du robot depuis votre dernière synchronisation."
+    " de l'assemblage depuis votre dernière synchronisation."
   ],
   "bdba148286ea9941": "Vérifiez si les vôtres vont encore.",
   "de922374de5791a5": [
@@ -8052,16 +8141,16 @@
     ]
   ],
   "e1652986a0219f38": ["Fermer ", ["name"], " et envoyer ?"],
-  "2cc2e88369555bdf": [
-    "Les nouvelles pièces vont dans Onshape par un Part Studio de l'espace de travail du robot. ",
+  "faeb56cffe3d7887": [
+    "Les nouvelles pièces vont dans Onshape par un Part Studio de l'espace de travail de l'assemblage. ",
     ["name"],
     " est ailleurs et sera donc fermé."
   ],
   "e5f25997aa2f70c4": "Ce que vous ou un agent y avez modifié sans le fusionner sera perdu, ainsi que son historique. Pour le garder, annulez et envoyez-le d'abord à côté de la pièce.",
   "ad606abaa225a0f1": "Ses étapes d'annulation et de rétablissement sont perdues.",
   "1d1423f4354e1006": "Fermer et envoyer",
+  "c210878da8127b31": "Si Onshape ne trouve rien à redire, les nouvelles pièces vont dans votre espace de travail principal.",
   "2732556a7815630e": "Abandonner les modifications et envoyer",
-  "77f25281e8e28c98": "Le robot est plus ancien que la pièce ouverte. Synchronisez pour le mettre à jour.",
   "a4245f5eb5270bca": "Une coupe à travers la pièce",
   "13637234b136936e": "Le brouillon a changé depuis. Fermez ceci et choisissez à nouveau la face sur la nouvelle forme.",
   "4ffcc4ad9cf08371": "Cette variable est définie plus bas. Envoyez-la d'abord.",
@@ -8073,8 +8162,6 @@
   "c97f58c893793b82": "Cet ordinateur n'a pas encore construit le dernier brouillon, donc ceci ne sera pas dans l'aperçu. Patientez un instant ou appuyez sur Entrée pour l'ajouter quand même.",
   "750a20bc517cb9e4": "Cette face n'est pas encore utilisable sur une forme de cet ordinateur. Choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé. Si la face est aussi sur Principal, choisissez Principal, cliquez dessus et reprenez l'outil.",
   "0638c3d9493eae9b": "La configuration définit une partie de cette fonction. Modifiez cela dans Onshape.",
-  "618f41f8fe6b3c37": "Estomper le robot",
-  "67c233e8c51fc24b": "Afficher le robot",
   "f6670a564a193815": "D'Onshape",
   "d90c48ca35069c18": "Les contraintes ne sont pas vérifiées",
   "7a7e8c7de220ab35": [
@@ -8089,10 +8176,13 @@
     ]
   ],
   "d0fb3b94229eff5a": "L’ajustement n’est pas vérifié.",
+  "af31c237c40b0e66": "Estomper l'assemblage",
+  "f457d30d611832f2": "Afficher l'assemblage",
   "4cf98795323ee1a4": "Ce Part Studio est vide. Dites à l'agent quoi créer.",
   "a7dfb4038a3b8049": [
     "Weaver ne peut pas encore construire « ",
     ["name"],
     " » sur cet ordinateur."
-  ]
+  ],
+  "b35fcc852e4093d2": "D'avant la dernière synchronisation, à regarder seulement"
 }

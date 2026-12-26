@@ -1,5 +1,7 @@
-import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { CadPlacedOn } from "./cadPlacing.ts";
 
 export class DriveError extends Schema.TaggedError<DriveError>()("DriveError", {
   message: Schema.String,
@@ -43,7 +45,7 @@ export const STROKE_UNKNOWN = "Usable stroke is unknown. No motion was simulated
 export const POSITION_NOTE =
   "Report only the gap between the two named bounding boxes in this position. Boxes may be oversized. Treat closerBox as a warning among listed parts only. Neither overlap nor a missing warning establishes contact or clearance. Never infer travel, stops or gaps in other positions.";
 export const GRIP_NOTE =
-  "Describe tread directions. Any effect on the ball requires an explicit assumption about grip and slip.";
+  "Where surfaces grip and move something, describe their directions. Any effect on what they touch requires an explicit assumption about grip and slip.";
 
 const NamedPart = Schema.Struct({ id: Note, name: Schema.String });
 export const PositionGap = Schema.Struct({
@@ -56,7 +58,7 @@ export const PositionGap = Schema.Struct({
 
 // MCP normally discards extra fields. Keep them for validation on the group,
 // gap pair and goal so callers can see that the old inputs are rejected.
-export function driveInput<const Fields extends Schema.Struct.Fields>(fields: Fields) {
+function driveInput<const Fields extends Schema.Struct.Fields>(fields: Fields) {
   return Schema.StructWithRest(Schema.Struct(fields), [
     Schema.Record(Schema.String, Schema.Unknown),
   ]).check(
@@ -79,7 +81,7 @@ export const Group = driveInput({
   axis: Schema.optionalKey(
     Schema.Struct({
       direction: Vector.annotate({
-        description: "Positive direction in robot XYZ. Use the right hand for rotations.",
+        description: "Positive direction in the assembly's XYZ. Use the right hand for rotations.",
       }),
       atMm: Schema.optionalKey(Vector),
       source: Source,
@@ -218,3 +220,79 @@ export const Study = Schema.Struct({
   notes: Schema.Array(Schema.String),
 });
 export type Study = typeof Study.Type;
+
+export const Mode = Schema.Struct({
+  value: Schema.Literals(["standard", "FOC"]),
+  source: Source,
+}).annotate({
+  description:
+    "Operating mode for this scenario. CAD alone cannot tell. Mark a hypothetical choice as an assumption.",
+});
+
+export const Goal = driveInput({
+  speed: Positive.annotate({ description: "Target output speed magnitude." }),
+  unit: Schema.Literals(["rpm", "mm/s"]),
+  source: Source,
+  includesBranches: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Set true only if resistance and any inertia include all other groups driven from this path, reflected to the requested output.",
+    }),
+  ),
+  load: Schema.optionalKey(
+    Schema.Struct({
+      resistance: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+      unit: Schema.Literals(["N m", "N"]),
+      source: Source,
+    }).annotate({
+      description:
+        "Total constant opposing torque or force referred to this output. Include every driven branch. Omit if unknown.",
+    }),
+  ),
+  efficiency: Schema.optionalKey(
+    Schema.Struct({ value: Positive.check(Schema.isLessThanOrEqualTo(1)), source: Source }),
+  ),
+  statorLimit: Schema.optionalKey(
+    Schema.Struct({ amps: Positive, source: Source }).annotate({
+      description:
+        "Stator current cap on each motor. A battery or supply limit does not specify it.",
+    }),
+  ),
+  inertia: Schema.optionalKey(
+    Schema.Struct({
+      value: Positive,
+      unit: Schema.Literals(["kg m^2", "kg"]),
+      source: Source,
+    }).annotate({
+      description:
+        "Total effective inertia or mass at this output, including reflected loads, branches and rotors.",
+    }),
+  ),
+});
+export type Goal = typeof Goal.Type;
+
+export const CheckInput = Schema.Struct({
+  revision: Schema.String,
+  output: Key.annotate({ description: "Moving group key, not a part ID." }),
+  mode: Schema.optionalKey(Mode),
+  goal: Schema.optionalKey(Goal),
+});
+export type CheckInput = typeof CheckInput.Type;
+
+/** The drawing on screen. A different sync, placement or draft needs a fresh subscription. */
+export const Drawing = Schema.Struct({
+  on: CadPlacedOn,
+  assemblyRevision: NonNegativeInt,
+  modelId: Schema.String,
+  placingRevision: NonNegativeInt,
+  /** Null unless at least one part of this draft is placed on the assembly. */
+  draftRevision: Schema.NullOr(NonNegativeInt),
+});
+export type Drawing = typeof Drawing.Type;
+
+export const Panel = Schema.Struct({
+  study: Study,
+  /** Latest successful check in this session, only while its revision still matches. */
+  check: Schema.NullOr(CheckInput),
+});
+export type Panel = typeof Panel.Type;

@@ -406,6 +406,7 @@ function Panel(props: {
               measuring={props.measuring ?? false}
               shows={isNow && props.now ? props.now : (props.shows ?? "synced")}
               onHoldModel={props.onHoldModel ?? (() => {})}
+              onTyping={() => () => {}}
               notes={null}
               onStopMeasuring={() => {}}
               readOnly={props.readOnly ?? false}

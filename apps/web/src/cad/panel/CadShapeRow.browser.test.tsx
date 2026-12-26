@@ -51,6 +51,7 @@ import { drawAround } from "../../../test/drawAround";
 import { act, render } from "../../../test/render";
 import { applyOperations } from "../edit/cadFeatures";
 import blockUrl from "../store/fixtures/block.cadm?url";
+import { type CadModelSlotProps, cadPanelSlots } from "./slots";
 
 // Failures these guard against: this computer's shape passes for Onshape's, or an older one for the
 // draft as it is; something is missing from a shape and nothing says so; a picture is of another
@@ -294,7 +295,7 @@ it.each([
     const changes = button("3 changes");
     await expect.element(features).toHaveTextContent("5");
     await expect.element(changes).toHaveTextContent("3");
-    for (const control of [features, label, changes, button("Send to Onshape")]) {
+    for (const control of [features, label, changes, button(/^Send to Onshape/)]) {
       await expect.element(control).toBeInViewport({ ratio: 1 });
       expect(control.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
         app.panel.element().querySelector("canvas:not([aria-hidden])")!.getBoundingClientRect()
@@ -533,7 +534,7 @@ it("has no place for main while Onshape has never seen the part", async () => {
   await expect.element(now).toHaveAttribute("tabindex", "0");
   await expect.element(label, SLOW).toMatchTextContent(/^Local only/);
   await expect.element(row.getByText("Not sent", { exact: true })).toBeVisible();
-  await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/shapes-new-part.png" });
 });
 
@@ -1039,7 +1040,7 @@ it.each([
     // Looking is all there is to do on it: no editing, and no Send that seems to include it.
     await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
     await expect.element(button("Add hole")).not.toBeInTheDocument();
-    await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+    await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
     await expectPicture(gears, "milestone");
     await closePreview(gears);
     await app.panel.screenshot({
@@ -1057,7 +1058,7 @@ it.each([
     await now.click();
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(comparison).toMatchTextContent(/The model shows another shape/);
-    await expect.element(button("Send to Onshape")).toBeVisible();
+    await expect.element(button(/^Send to Onshape/)).toBeVisible();
     await gears.click();
     await expect.poll(app.model, SLOW).toBe("milestone");
     await comparison.getByRole("button", { name: "Close" }).click();
@@ -1123,7 +1124,7 @@ it.each([
     await expect.element(now).toHaveAttribute("aria-pressed", "false");
     // Only to look at, or the tools would come and go with the finger.
     await expect.element(button("Add hole")).not.toBeInTheDocument();
-    await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+    await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
     await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
     expect(at()).toBe(place);
     await shoot("now");
@@ -1174,6 +1175,8 @@ it.each([
       { width },
     );
     await expect.poll(app.model, SLOW).toBe(sending ? "batch" : "local");
+    // The branch is drawn before its checks finish. Let Merge become focusable before leaving it.
+    if (sending) await expect.element(button("Merge 3 changes"), SLOW).toBeEnabled();
     await button(/^Gears with the longer shafts/).click();
     await expect.poll(app.model, SLOW).toBe("milestone");
     await now.click();
@@ -1196,10 +1199,12 @@ it.each([
     }
     const controls = [button("6 features"), label];
     if (sending) {
-      await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+      await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
       await app.panel.screenshot({ path: "__screenshots__/cad-panel/hold-sent.png" });
+      button("Merge 3 changes").element().focus();
+      await expect.element(button("Merge 3 changes")).toHaveFocus();
     } else {
-      controls.push(button("3 changes"), button("Send to Onshape"));
+      controls.push(button("3 changes"), button(/^Send to Onshape/));
     }
     for (const control of controls) {
       await expect.element(control).toBeInViewport({ ratio: 1 });
@@ -1211,12 +1216,44 @@ it.each([
       .element(page.getByRole("status").filter({ hasText: name }))
       .toMatchTextContent(/ · Local only/);
     expect(await liveRect()).toEqual(draftRect);
+    if (sending) await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
     await app.panel.screenshot({
       path: `__screenshots__/cad-panel/hold-long-${width}-${state}.png`,
     });
     await letGo("b");
     await expect.poll(app.model, SLOW).toBe("local");
+    if (sending) {
+      await expect.element(button("Merge 3 changes")).toBeVisible();
+      await expect.element(button("Merge 3 changes")).toHaveFocus();
+    }
     expect(await liveRect()).toEqual(draftRect);
+  },
+);
+
+it.each(["running", "waiting"] as const)(
+  "keeps a %s send in reach while holding B",
+  async (state) => {
+    const batch =
+      state === "running"
+        ? { ...ready, agreed: {} }
+        : { ...ready, asks: { reason: "assembly", names: [] } as const };
+    await using app = await openPanel({ ...compared, batch }, { width: 360 });
+    const control =
+      state === "running"
+        ? button("Stop")
+        : page.getByText("This waits for you because an assembly may lose a part.");
+    await expect.element(control).toBeVisible();
+    await gears.click();
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await now.click();
+    await expect.poll(app.model, SLOW).toBe("local");
+    await press("b");
+    try {
+      await expect.poll(app.model, SLOW).toBe("milestone");
+      await expect.element(control).toBeVisible();
+    } finally {
+      await letGo("b");
+    }
   },
 );
 
@@ -1244,6 +1281,46 @@ it("H1 a real press is held wherever the mouse goes, and ends where it is let go
   await mouse("mouseReleased", 10, 10);
   await expect.poll(app.model, SLOW).toBe("milestone");
   await expect.element(hold).toHaveAttribute("aria-pressed", "false");
+});
+
+it("V14 tells the model that it is only held, so that the view stays, and no longer than that", async () => {
+  const { Model } = cadPanelSlots;
+  const isHeld = new Map<string, boolean | undefined>();
+  using _slot = {
+    [Symbol.dispose]: () => void Object.assign(cadPanelSlots, { Model }),
+  };
+  Object.assign(cadPanelSlots, {
+    Model: (props: CadModelSlotProps) => {
+      isHeld.set(props.source._tag, props.isHeld);
+      return <Model {...props} />;
+    },
+  });
+  await using app = await openPanel(compared);
+  await expect.poll(app.model, SLOW).toBe("local");
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  expect(isHeld.get("milestone")).toBe(false);
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  expect(isHeld.get("local")).toBe(true);
+  await letGo("b");
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  expect(isHeld.get("milestone")).toBe(false);
+});
+
+it("V23 shows a shape for good when it is chosen while it is held", async () => {
+  await using app = await openPanel(compared);
+  await expect.poll(app.model, SLOW).toBe("local");
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await now.click();
+  const { length } = app.asked;
+  await letGo("b");
+  // The same shape as before, but now it is the one that a later one is compared with.
+  await expect.poll(() => app.asked.slice(length).map(({ _tag }) => _tag)).toEqual(["local"]);
+  await expect.poll(app.model, SLOW).toBe("local");
 });
 
 it("H1 H2 B lets go with the window, and is a letter wherever somebody types", async () => {
@@ -1461,6 +1538,33 @@ it("asks for one milestone at a time, and gives up the one the user leaves", asy
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");
   await expect.poll(app.model, SLOW).toBe("milestone");
   expect(app.cad.milestonesBuilding).toHaveLength(3);
+});
+
+it("shows a milestone from before a sync to look at only, and says so", async () => {
+  const older = milestoneOf("Gears", 2, { canRestore: false });
+  await using app = await openPanel({
+    draft: later,
+    milestones: [older],
+    milestoneShapes: { "milestone-2": shapeOf(2) },
+    ...rebuilt(rebuiltHere(30)),
+  });
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  const shown = page.getByRole("img", {
+    name: "Gears. From before the last sync, to look at only",
+  });
+  await expect.element(shown).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
+  await expect.element(button("Add hole")).not.toBeInTheDocument();
+  await expect
+    .element(comparison.getByRole("button", { name: "Continue from Gears" }))
+    .not.toBeInTheDocument();
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-before-sync.png" });
+  // Held, it shows the draft as it is, and then the older one again.
+  await press("b");
+  await expect.poll(app.model, SLOW).toBe("local");
+  await letGo("b");
+  await expect.poll(app.model, SLOW).toBe("milestone");
 });
 
 it("says why there is no shape of a milestone, and still compares it", async () => {
@@ -1780,7 +1884,7 @@ it("says that the part is older than the robot, until a sync has brought it up t
   await act(() => app.cad.set({ isOlderThanRobot: true }));
   await expect
     .element(note)
-    .toMatchTextContent("This part is older than the robot. Sync to bring it up to date.");
+    .toMatchTextContent("This part is older than the assembly. Sync to bring it up to date.");
   await page.screenshot({ path: "__screenshots__/cad-panel/part-older-than-robot.png" });
   // While it is being read, the sync says so.
   await act(() => app.cad.set({ syncing: true }));
@@ -1793,7 +1897,7 @@ it("says that the part is older than the robot, until a sync has brought it up t
 
 it("says so beside a send too, but not while main is newer because of that send", async () => {
   // There is no Sync beside a send.
-  const note = page.getByText("This part is older than the robot. Finish this send, then sync.");
+  const note = page.getByText("This part is older than the assembly. Finish this send, then sync.");
   await using app = await openPanel({ draft, batch: ready, isOlderThanRobot: true });
   await expect.element(note).toBeVisible();
   await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }) }));
@@ -1827,13 +1931,13 @@ it("P6 offers to send nothing while a milestone is still on screen", async () =>
   expect(app.model()).toBe("milestone");
   await expect.element(shown).toBeVisible();
   await expect.element(comparison).toMatchTextContent(/Its shape is built/);
-  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+  await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
 
   answer();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(shown).not.toBeInTheDocument();
   await expect.element(comparison).toMatchTextContent(/The model shows another shape/);
-  await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).toBeVisible();
 });
 
 it("P8 P12 names a milestone for as long as it is on screen, whatever comes meanwhile", async () => {
@@ -1863,11 +1967,11 @@ it("P8 P12 names a milestone for as long as it is on screen, whatever comes mean
     );
   expect(app.model()).toBe("milestone");
   await expect.element(shown).toBeVisible();
-  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+  await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
   answer();
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(shown).not.toBeInTheDocument();
-  await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).toBeVisible();
 });
 
 it("P9 keeps an open tool when a milestone has to be built again first", async () => {
@@ -1965,7 +2069,7 @@ it("keeps the draft's news and the way back to the draft apart from a milestone"
   await expect.element(branch).toHaveAttribute("aria-pressed", "true");
   await act(() => app.cad.set({ batch: null }));
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
-  await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect.element(button(/^Send to Onshape/)).toBeVisible();
 });
 
 it("never seems to send the milestone on screen to Onshape", async () => {
@@ -1976,7 +2080,7 @@ it("never seems to send the milestone on screen to Onshape", async () => {
     milestoneShapes: { "milestone-2": shapeOf(2) },
     ...rebuilt(rebuiltHere(30)),
   });
-  const ask = button("Send to Onshape");
+  const ask = button(/^Send to Onshape/);
   await expect.element(ask).toBeVisible();
   await gears.click();
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");
@@ -1987,15 +2091,15 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await ask.click();
   const link = page.getByRole("textbox", { name: "Onshape Part Studio link" });
   await link.fill("https://cad.onshape.com/documents/d/w/w/e/e");
-  await expect.element(button("Send to Onshape")).toBeEnabled();
+  await expect.element(button(/^Send to Onshape/)).toBeEnabled();
   // Nor while it is only held.
   await press("b");
-  await expect.element(button("Send to Onshape")).toBeDisabled();
+  await expect.element(button(/^Send to Onshape/)).toBeDisabled();
   await letGo("b");
-  await expect.element(button("Send to Onshape")).toBeEnabled();
+  await expect.element(button(/^Send to Onshape/)).toBeEnabled();
   await gears.click();
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");
-  await expect.element(button("Send to Onshape")).toBeDisabled();
+  await expect.element(button(/^Send to Onshape/)).toBeDisabled();
   await expect.element(page.getByText(/Choose Now to send your draft/)).toBeVisible();
   // Escape in the field is not for the cut.
   const cut = page.getByRole("group", { name: "Section" });
@@ -2011,7 +2115,7 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-not-sent.png" });
   expect(app.cad.calls).toEqual([]);
   await now.click();
-  await expect.element(button("Send to Onshape")).toBeEnabled();
+  await expect.element(button(/^Send to Onshape/)).toBeEnabled();
   await expect.element(link).toHaveValue("https://cad.onshape.com/documents/d/w/w/e/e");
 });
 
@@ -2189,7 +2293,7 @@ it("H5 holding saves a name that is being typed, and leaves the list of changes 
     (hold.element() as HTMLElement).focus();
   });
   await expect.poll(app.model, SLOW).toBe("milestone");
-  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
+  await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
   await act(() => pointer("pointerup"));
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(button("Rename Mine")).toBeVisible();

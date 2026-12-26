@@ -22,6 +22,7 @@ import {
   CadSeenBatch,
 } from "./cadBatch.ts";
 import { CadManifest, OnshapeMicroversionId } from "./cadDocument.ts";
+import * as CadDrive from "./cadDrive.ts";
 import { CadLocalRebuild, CadLocalResult } from "./cadLocalRebuild.ts";
 import {
   CadMilestone,
@@ -59,6 +60,7 @@ export const CAD_WS_METHODS = {
   merge: "cad.merge",
   checkMerge: "cad.checkMerge",
   discard: "cad.discard",
+  stopSend: "cad.stopSend",
   subscribeBatch: "cad.subscribeBatch",
   readModel: "cad.readModel",
   openAssembly: "cad.openAssembly",
@@ -67,6 +69,8 @@ export const CAD_WS_METHODS = {
   readAssembly: "cad.readAssembly",
   readAssemblyModel: "cad.readAssemblyModel",
   subscribeAssembly: "cad.subscribeAssembly",
+  subscribeDrive: "cad.subscribeDrive",
+  reviewDrive: "cad.reviewDrive",
   updatePlacing: "cad.updatePlacing",
   stepPlacing: "cad.stepPlacing",
   subscribePlacing: "cad.subscribePlacing",
@@ -189,7 +193,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "Too many parts are loaded already. Remove some first.";
 
       case "assembly-elsewhere":
-        return "The open part and the assembly are not in the same Onshape document.";
+        return "The open part and the assembly are not in the same Onshape document and workspace.";
       case "no-local-copy":
         return "Import a Part Studio into this thread first.";
       case "not-in-onshape":
@@ -452,6 +456,8 @@ export const CadApplyInput = Schema.Struct({
   revision: Schema.optionalKey(NonNegativeInt),
   /** The draft of an open part of another document, which the user agreed to close with all that is not merged. */
   closes: Schema.optionalKey(NonNegativeInt),
+  /** The user's click is also the yes to the merge of just this, if the check finds nothing to decide. */
+  mergesWhenClean: Schema.optionalKey(Schema.Boolean),
   /** The placed parts the user reviewed, to send them too. Any others fail with `places-changed`. */
   placing: Schema.optionalKey(
     Schema.Struct({ on: CadPlacing.fields.on, revision: CadPlacing.fields.revision }),
@@ -657,6 +663,16 @@ const CadMergeRpc = Rpc.make(CAD_WS_METHODS.merge, {
   error,
 });
 
+/**
+ * Takes back the yes of `mergesWhenClean`. The check still ends, and then the user has the choice as after any
+ * other. Fails with `batch-not-ready` once the merge has begun.
+ */
+const CadStopSendRpc = Rpc.make(CAD_WS_METHODS.stopSend, {
+  payload: CadBatchInput,
+  success: CadBatch,
+  error,
+});
+
 /** Finds out what became of a merge that was cut off or not read back. Never merges. */
 const CadCheckMergeRpc = Rpc.make(CAD_WS_METHODS.checkMerge, {
   payload: CadBatchInput,
@@ -686,6 +702,7 @@ export const CadBatchRpcGroup = RpcGroup.make(
   CadMergeRpc,
   CadCheckMergeRpc,
   CadDiscardRpc,
+  CadStopSendRpc,
   CadSubscribeBatchRpc,
 );
 
@@ -751,6 +768,27 @@ const CadSubscribeAssemblyRpc = Rpc.make(CAD_WS_METHODS.subscribeAssembly, {
   success: Schema.NullOr(CadAssemblyStatus),
   error: localError,
   stream: true,
+});
+
+/** Current proposal and check on the drawing the panel shows. Null without a matching study. */
+const CadSubscribeDriveRpc = Rpc.make(CAD_WS_METHODS.subscribeDrive, {
+  payload: Schema.Struct({ ...CadThreadInput.fields, drawing: CadDrive.Drawing }),
+  success: Schema.NullOr(CadDrive.Panel),
+  error: localError,
+  stream: true,
+});
+
+/** Editing makes a new proposal. Acceptance always concerns the exact, complete proposal seen. */
+const CadReviewDriveRpc = Rpc.make(CAD_WS_METHODS.reviewDrive, {
+  payload: Schema.Struct({
+    ...CadThreadInput.fields,
+    revision: Schema.String,
+    change: Schema.Union([
+      Schema.Struct({ action: Schema.Literal("propose"), proposal: CadDrive.Proposal }),
+      Schema.Struct({ action: Schema.Literal("accept") }),
+    ]),
+  }),
+  error: Schema.Union([localError, CadDrive.DriveError]),
 });
 
 /** The list that the client saw. Fails with `places-changed` when it is another one by now. */
@@ -832,6 +870,8 @@ export const CadAssemblyRpcGroup = RpcGroup.make(
   CadReadAssemblyRpc,
   CadReadAssemblyModelRpc,
   CadSubscribeAssemblyRpc,
+  CadSubscribeDriveRpc,
+  CadReviewDriveRpc,
   CadUpdatePlacingRpc,
   CadStepPlacingRpc,
   CadSubscribePlacingRpc,

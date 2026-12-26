@@ -1,4 +1,11 @@
-import { type CadShapeSource, type CadThreadInput, CadRequestError } from "@t3tools/contracts";
+import {
+  CadDrive,
+  type CadPlacedOn,
+  type CadShapeSource,
+  type ThreadId,
+  type CadThreadInput,
+  CadRequestError,
+} from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -11,7 +18,6 @@ import * as CadPlacedParts from "../assembly/CadPlacedParts.ts";
 import { placeOf } from "../assembly/readAssembly.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import { sameJson } from "../mirror/featureList.ts";
-import { DriveError } from "./study.ts";
 
 const storageFailed = () => new CadRequestError({ reason: "storage-failed" });
 
@@ -26,6 +32,10 @@ export const makeDriveParts = Effect.gen(function* () {
     digest
       .digestHex(Digest.sha256, new TextEncoder().encode(JSON.stringify(value)))
       .pipe(Effect.mapError(storageFailed));
+
+  // Keep the existing file name regardless of the order in which a client sent the fields.
+  const keyOf = (threadId: ThreadId, { documentId, workspaceId, elementId }: CadPlacedOn) =>
+    hash([threadId, { documentId, workspaceId, elementId }]);
 
   const snapshot = Effect.fn("CadDrives.snapshot")(function* (
     input: CadThreadInput,
@@ -53,8 +63,9 @@ export const makeDriveParts = Effect.gen(function* () {
         ? !status.robot.isWhole || status.robot.revision !== revision
         : status.shapes.includes("ready"))
     )
-      return yield* new DriveError({
-        message: "The current robot is not ready. Read the robot again before checking its drive.",
+      return yield* new CadDrive.DriveError({
+        message:
+          "The current assembly is not ready. Read the assembly again before checking its drive.",
       });
 
     const parts = new Map<string, unknown>();
@@ -125,7 +136,7 @@ export const makeDriveParts = Effect.gen(function* () {
       }
     }
 
-    const key = yield* hash([input.threadId, placing.on]);
+    const key = yield* keyOf(input.threadId, placing.on);
     // Every edit invalidates writers, even if the user moved a part back. A fresh
     // read compares just the evidence for each group to decide what remains true.
     const cad = yield* hash([
@@ -142,7 +153,14 @@ export const makeDriveParts = Effect.gen(function* () {
       cad,
       parts,
       placements: placing.parts,
+      drawing: {
+        on: placing.on,
+        assemblyRevision: revision,
+        modelId: status.robot?.modelId,
+        placingRevision: placing.revision,
+        draftRevision: draft?.draftRevision ?? null,
+      },
     };
   });
-  return { hash, snapshot };
+  return { hash, keyOf, snapshot };
 });
