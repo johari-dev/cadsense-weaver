@@ -477,10 +477,12 @@ const make = Effect.gen(function* () {
         filePath: recordPath,
         contents: yield* encodeThreadModels(after),
       });
-      const [had, has] = [before, after].map(({ milestones = [] }) =>
-        milestones.map(({ milestoneId }) => milestoneId).toSorted(),
-      ) as [ReadonlyArray<string>, ReadonlyArray<string>];
-      if (had.join() !== has.join()) yield* PubSub.publish(keptChanges, threadId);
+      const idsOf = ({ milestones = [] }: ThreadModels) =>
+        milestones
+          .map(({ milestoneId }) => milestoneId)
+          .toSorted()
+          .join();
+      if (idsOf(before) !== idsOf(after)) yield* PubSub.publish(keptChanges, threadId);
       const [needed, used] = [new Set(modelsOf(after)), new Set(usedBy(after))];
       yield* startUnusedAge([
         ...modelsOf(before).filter((modelId) => !needed.has(modelId)),

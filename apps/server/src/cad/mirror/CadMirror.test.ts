@@ -294,12 +294,12 @@ const makeOnshape = () => {
   return Object.assign(onshape, { layer });
 };
 
-const makeModels = () => {
+const makeModels = Effect.gen(function* () {
   const saves: Array<Parameters<CadModels.CadModels["Service"]["save"]>[0]> = [];
   const drops: Array<ThreadId> = [];
   /** For each synced model: whether the shapes of milestones stay. */
   const stays: Array<boolean> = [];
-  const keptChanges = Effect.runSync(PubSub.unbounded<ThreadId>());
+  const keptChanges = yield* PubSub.unbounded<ThreadId>();
   /** What the synced model is of, as `CadModels` keeps it. */
   const stored: {
     base: CadModelBase | null;
@@ -369,7 +369,7 @@ const makeModels = () => {
       dropBatch: () => Effect.void,
     }),
   };
-};
+});
 
 const ioError = (method: string, target: string, code: string) =>
   PlatformError.systemError({
@@ -460,7 +460,7 @@ const makeDisk = () => {
 /** A server on its own state directory. `restart` starts another one on the same files. */
 const makeWorld = Effect.gen(function* () {
   const onshape = makeOnshape();
-  const models = makeModels();
+  const models = yield* makeModels;
   const disk = makeDisk();
   /** The message that the thread's agent works on, null while it does not. */
   const request = {
@@ -1097,6 +1097,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
               ["JHD", true],
             ]),
             faceFeatureIds: new Map(),
+            isSamePart: false,
           },
         ]);
         expect(world.onshape.calls.every((call) => call.route === "read")).toBe(true);
@@ -3608,8 +3609,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       expect(yield* Queue.take(seen)).toEqual([true, false]);
       models.stored.milestones = [];
       yield* PubSub.publish(models.keptChanges, threadId);
-      yield* TestClock.adjust("50 millis");
-      expect(yield* Queue.take(seen)).toEqual([true, true]);
+      expect(yield* Queue.take(seen).pipe(Effect.timeout("10 seconds"))).toEqual([true, true]);
     }),
   );
 
