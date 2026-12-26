@@ -1915,6 +1915,13 @@ robotTest(
       );
       assert.isNull(yield* assemblies.drawDraft({ ...draft, partIds: new Map() }));
       assert.isNull(
+        yield* assemblies.drawDraft({ ...draft, partIds: new Map([["PART", "gone"]]) }),
+      );
+      assert.strictEqual(
+        (yield* assemblies.readModel({ threadId, draftModelId })).modelId,
+        draftModelId,
+      );
+      assert.isNull(
         yield* assemblies.drawDraft({
           ...draft,
           tab: { ...tab, workspaceId: OnshapeWorkspaceId.make(OTHER) },
@@ -1930,6 +1937,37 @@ robotTest(
         yield* reasonOf(assemblies.readModel({ threadId, draftModelId })),
         "no-model",
       );
+    }),
+);
+
+robotTest(
+  "a restart during an unchanged sync never leaves a draft with only the edited part",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      const assemblies = yield* world.start;
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      const before = yield* settled(assemblies);
+      const { assembly } = yield* assemblies.read({ threadId });
+      yield* loseShape(world, keyOf(assembly.sources[2]!));
+      const held = yield* hold(onshape, `/m/${onshape.now}/e/${ARM}/gltf`);
+      yield* assemblies.sync({ threadId });
+      yield* held.reached;
+      const restarted = yield* world.start;
+      const restored = yield* settled(restarted);
+      assert.deepEqual(restored.robot, before.robot);
+      assert.include(restored.shapes, "waiting");
+      const changed = yield* extraOf(world, [], 0.55);
+      const drawn = yield* restarted.drawDraft({
+        threadId,
+        baseModelId: before.robot!.modelId,
+        tab: { ...assembly.ref, elementId: OnshapeElementId.make(PLATE) },
+        modelId: changed.shapes[0]!,
+        partIds: new Map([["PART", "NEW"]]),
+      });
+      yield* held.release;
+      yield* settled(assemblies);
+      assert.isNull(drawn);
     }),
 );
 

@@ -604,6 +604,7 @@ const make = Effect.gen(function* () {
         saved.robot.modelId !== baseModelId ||
         saved.robot.revision !== saved.revision ||
         saved.robot.isUnconfirmed ||
+        isMissingShapes(saved) ||
         saved.isDrawingBroken ||
         // After a restart the shape of a placed part can still be on its way.
         saved.robot.placed.some(
@@ -636,14 +637,13 @@ const make = Effect.gen(function* () {
       if (!changed) return null;
       const answer = yield* models.saveAssembly({
         threadId,
-        draftOf: baseModelId,
+        draftOf: saved.robot,
         pieces: withPlaced(shown, extra, sources.length),
         shapes: [...shapes, modelId],
         movable: [],
         isWhole: true,
         whenSaved: () => Effect.void,
       });
-      if (answer.missing.some((id) => !saved.robot!.missing.includes(id))) return null;
       return answer.modelId;
     },
     (effect, { threadId }) => threadLock.withLock(threadId, effect),

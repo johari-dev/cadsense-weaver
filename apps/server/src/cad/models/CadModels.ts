@@ -248,7 +248,7 @@ export class CadShapes extends Context.Service<
       /** With nothing to draw, the last one stays, and nothing is saved. */
       readonly isUnconfirmed?: boolean;
       /** With a draft tab substituted. Never replaces the assembly of the last sync. */
-      readonly draftOf?: string;
+      readonly draftOf?: { readonly modelId: string; readonly missing: ReadonlyArray<string> };
       /** Runs in the same step as the change, which nothing can cut in two. */
       readonly whenSaved: (answer: RobotAnswer) => Effect.Effect<void>;
     }) => Effect.Effect<RobotAnswer, CadLocalError>;
@@ -1086,6 +1086,9 @@ const make = Effect.gen(function* () {
       const printed = yield* runWorker(["robot", request!, output!]);
       if (printed === null) return yield* new CadRequestError({ reason: "no-model" });
       const answer = yield* decodeRobotAnswer(printed);
+      // A rejected replacement must not evict the previous drawing.
+      if (draftOf && answer.missing.some((id) => !draftOf.missing.includes(id)))
+        return { ...answer, modelId: null };
       const { modelId } = answer;
       if (modelId === null && isUnconfirmed) return answer;
       yield* Effect.gen(function* () {
@@ -1097,7 +1100,7 @@ const make = Effect.gen(function* () {
           if (modelId === null) return;
           let kept = false;
           yield* update(threadId, (models) => {
-            if (models.assembly?.modelId !== draftOf) return models;
+            if (models.assembly?.modelId !== draftOf.modelId) return models;
             kept = true;
             return { ...models, assembly: { ...models.assembly, draftModelId: modelId } };
           });
