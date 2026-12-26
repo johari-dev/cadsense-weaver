@@ -261,6 +261,11 @@ function quantity(expression: string): string {
     if (sign) return sign;
     const calls = !follows && tokens[index + 1]?.groups?.["sign"] === "(";
     if (word && calls && (FUNCTIONS.has(word) || PAIR_FUNCTIONS.has(word))) return word;
+    // A number of its own, so a unit may follow it, but it may not follow a value or a unit.
+    if (word === "PI" && !follows && tokens[index - 1]?.groups?.["word"] === undefined) {
+      afterValue = true;
+      return word;
+    }
     if (word) {
       const unit = UNITS[word] ?? (UNIT_NAMES.has(word) ? word : undefined);
       if (!unit) return unreplayable(`${word} in the expression ${literal(expression)}`);
