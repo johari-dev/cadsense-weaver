@@ -109,7 +109,7 @@ it("O2 leaves it closed for whoever had opened it before", async () => {
   expect(app.isOpen()).toBe(false);
 });
 
-it("O5 waits while the user types, until the text is gone or they leave it", async () => {
+it("O5 waits while the user types, until the text is gone", async () => {
   await using app = await openChat(threadWithHistory("thread-typing", 1));
   await composer.click();
   await userEvent.keyboard("Make it");
@@ -121,13 +121,15 @@ it("O5 waits while the user types, until the text is gone or they leave it", asy
   expect(app.isOpen()).toBe(false);
   await userEvent.keyboard("{Control>}a{/Control}{Backspace}");
   await expect.element(panel).toBeVisible();
+});
 
-  await using other = await openChat(threadWithHistory("thread-leaves", 1));
+it("O5 waits while the user types, until they leave the message box", async () => {
+  await using app = await openChat(threadWithHistory("thread-leaves", 1));
   await composer.click();
   await userEvent.keyboard("Make it");
-  await other.uses(EDIT);
-  await other.goesOn();
-  expect(other.isOpen()).toBe(false);
+  await app.uses(EDIT);
+  await app.goesOn();
+  expect(app.isOpen()).toBe(false);
   await page.getByText("thread-leaves: question 0").first().click();
   await expect.element(panel).toBeVisible();
 });
@@ -142,20 +144,22 @@ it("O10 O11 stays closed for tools that change no part, and for edits that faile
   expect(app.isOpen()).toBe(false);
 });
 
-it("O6 O7 comes in front of another tab, but behind the one the user is in", async () => {
+it("O7 comes in front of another tab", async () => {
   await using app = await openChat(threadWithHistory("thread-files", 1));
   await act(() => app.panels.open(app.ref, "files"));
   await app.uses(EDIT);
   await expect.element(panel).toBeVisible();
   expect(app.kinds()).toEqual(["files", "cad"]);
+});
 
-  await using other = await openChat(threadWithHistory("thread-in-files", 1));
-  await act(() => other.panels.open(other.ref, "files"));
+it("O6 O7 stays behind the tab that the user is in", async () => {
+  await using app = await openChat(threadWithHistory("thread-in-files", 1));
+  await act(() => app.panels.open(app.ref, "files"));
   const inFiles = page.getByRole("region", { name: "Workspace panel" }).getByRole("button").last();
   await act(() => (inFiles.element() as HTMLElement).focus());
-  await other.uses(EDIT);
-  await expect.poll(other.kinds).toEqual(["files", "cad"]);
-  expect(other.active()).toBe("files");
+  await app.uses(EDIT);
+  await expect.poll(app.kinds).toEqual(["files", "cad"]);
+  expect(app.active()).toBe("files");
 });
 
 it("O8 does not cover the chat of a narrow window", async () => {
@@ -165,18 +169,17 @@ it("O8 does not cover the chat of a narrow window", async () => {
   expect(app.isOpen()).toBe(false);
 });
 
-it("O3 O4 shows what the agent made while the user was away, but nothing from before their last message", async () => {
+it("O3 O4 shows what the agent made while the user was away, in that chat alone", async () => {
   const away = threadWithHistory("thread-away", 2);
-  {
-    const items = [...away.items, toolItem(away, EDIT)];
-    await using app = await openChat({ ...away, items });
-    await expect.element(panel).toBeVisible();
-    // Only there.
-    const other = scopeThreadRef(ENVIRONMENT_ID, threadWithHistory("thread-other", 1).id);
-    const { byThreadKey } = useRightPanelStore.getState();
-    expect(byThreadKey[scopedThreadKey(other)]).toBeUndefined();
-    expect(app.active()).toBe("cad");
-  }
+  await using app = await openChat({ ...away, items: [...away.items, toolItem(away, EDIT)] });
+  await expect.element(panel).toBeVisible();
+  const other = scopeThreadRef(ENVIRONMENT_ID, threadWithHistory("thread-other", 1).id);
+  const { byThreadKey } = useRightPanelStore.getState();
+  expect(byThreadKey[scopedThreadKey(other)]).toBeUndefined();
+  expect(app.active()).toBe("cad");
+});
+
+it("O3 shows nothing from before the user's last message", async () => {
   const old = threadWithHistory("thread-old", 2);
   const before = [...old.items.slice(0, 2), toolItem(old, EDIT, { run: 0 }), ...old.items.slice(2)];
   await using app = await openChat({ ...old, items: before });
