@@ -9071,9 +9071,9 @@ scenario("L2 a part that comes back in main meanwhile is not blamed on this send
   Effect.gen(function* () {
     const madeBy = OnshapeFeatureId.make("Late");
     world.onshape.addAssembly({ name: "Assembly 1", copies: [{ name: "Late <1>", madeBy }] });
-    const mainId = world.onshape.main().id;
+    const { id: mainId, microversion } = world.onshape.main();
     world.onshape.interfere({
-      on: (call) => isAssemblyRead(call) && call.path.includes(mainId),
+      on: (call) => isAssemblyRead(call) && call.path.includes(microversion),
       before: Effect.sync(() =>
         world.onshape.edit(
           mainId,
@@ -9086,8 +9086,8 @@ scenario("L2 a part that comes back in main meanwhile is not blamed on this send
     world.change(remove("Boss"));
     yield* world.apply;
     const { state } = yield* world.settled;
-    const assemblies = { lostParts: [], isComplete: false };
-    assert.deepEqual(state, { ...READY, assemblies });
+    // Main is looked at as it was, and there the copy had no part either.
+    assert.deepEqual(state, READY);
   }),
 );
 
@@ -13173,25 +13173,94 @@ scenario(
     }),
 );
 
+const isOnBranch =
+  (world: World) =>
+  ({ path }: OnshapeCall) =>
+    !path.includes(world.onshape.main().microversion);
 for (const [title, prepare] of [
   ["a part is gone that no assembly has", (world: World) => world.change(remove("Boss"))],
   [
-    "Onshape does not list the parts",
+    "Onshape does not list the branch's parts",
     (world: World) => {
       world.change(wider);
-      world.onshape.interfere({ on: listsParts, answer: { status: 500 } });
+      const onBranch = isOnBranch(world);
+      world.onshape.interfere({
+        on: (call) => listsParts(call) && onBranch(call),
+        answer: { status: 500 },
+      });
     },
   ],
 ] as const)
   scenario(`one click: Q8 the merge waits for the shape when ${title}`, (world) =>
     Effect.gen(function* () {
+      const { onshape } = world;
       prepare(world);
       world.comparing.before = NOT_HERE;
+      const released = yield* Deferred.make<void>();
+      onshape.interfere({ on: isFaces, before: Deferred.await(released) });
       yield* world.sendAll;
+      yield* turnsForWeaver(world);
+      assert.strictEqual((yield* world.read)!.state._tag, "checking");
+      assert.isFalse(onshape.calls.some(isMerge));
+      yield* Deferred.succeed(released, undefined);
       yield* world.landed;
       assert.lengthOf(world.shapesSaved, 1);
     }),
   );
+
+scenario(
+  "one click: Q9 after Stop the check goes on to its end, with the shape to look at",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(wider);
+      world.comparing.before = NOT_HERE;
+      // The user presses Stop while the lists of parts are on their way.
+      onshape.interfere({ on: listsParts, before: Effect.asVoid(Effect.orDie(world.stopSend)) });
+      yield* world.sendAll;
+      yield* waits(world, "ready-to-merge");
+      assert.isNotNull(world.shape());
+    }),
+);
+
+scenario(
+  "one click: Q10 each list of parts is asked for once, however the check goes on",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.comparing.before = NOT_HERE;
+      for (const change of [wider, remove("Boss")]) {
+        world.change(change);
+        const before = onshape.calls.length;
+        yield* world.sendAll;
+        yield* world.landed;
+        const asked = onshape.calls.slice(before).filter(listsParts);
+        assert.strictEqual(new Set(asked.map(({ path }) => path)).size, asked.length);
+        yield* world.refreshed;
+      }
+    }),
+);
+
+scenario(
+  "one click: Q11 an assembly is looked at as it is in the versions that are compared",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly(twoSpacers);
+      world.change(remove("Boss"));
+      const { microversion } = onshape.main();
+      yield* world.sendAll;
+      const { checkedBranch } = yield* waits(world, "ready-to-merge", "assembly");
+      const looks = onshape.calls.filter(isAssemblyRead).map(({ path }) => path);
+      assert.isNotEmpty(looks);
+      assert.isTrue(
+        looks.every(
+          (path) => path.includes(`/m/${checkedBranch}/`) || path.includes(`/m/${microversion}/`),
+        ),
+        looks.join(),
+      );
+    }),
+);
 
 scenario(
   "one click: Q5 a part that an assembly would lose still asks, with the shape there",
@@ -13208,14 +13277,14 @@ scenario(
 );
 
 scenario(
-  "Q6 the shape and the other tabs are asked for while Onshape still builds the features",
+  "Q6 the shape and who uses the table are asked for while Onshape still builds the features",
   (world) =>
     Effect.gen(function* () {
       const { onshape } = world;
       onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
       world.changeVariable();
       const asked = yield* Deferred.make<void>();
-      const waitsFor = new Set(["shape", "other tab"]);
+      const waitsFor = new Set(["shape", "uses"]);
       const seen = (what: string) =>
         Effect.suspend(() =>
           waitsFor.delete(what) && waitsFor.size === 0
@@ -13224,8 +13293,8 @@ scenario(
         );
       onshape.interfere({ on: isFaces, before: seen("shape") });
       onshape.interfere({
-        on: ({ path }) => path.includes(SIDE) && path.endsWith("/features"),
-        before: seen("other tab"),
+        on: ({ path }) => path.includes(SIDE) && path.endsWith("/variables"),
+        before: seen("uses"),
       });
       // The branch's own features come only once both were asked for.
       onshape.interfere({

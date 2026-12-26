@@ -3,7 +3,6 @@ import {
   type CadPartStudioRef,
   type OnshapeMicroversionId,
   type OnshapeUserId,
-  type OnshapeWorkspaceId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -60,7 +59,6 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
   readonly bridge: OnshapeBridge["Service"];
   readonly source: CadPartStudioRef;
   readonly accountId: OnshapeUserId;
-  readonly branchId: OnshapeWorkspaceId;
   readonly microversionId: OnshapeMicroversionId;
   readonly branchParts?: ReturnType<typeof partIdentities>;
   /** Main's parts in `checkedAgainst`, null when Onshape did not say. Asked for here when absent. */
@@ -68,16 +66,19 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
   /** What the branch was made from. Main at another version may have got parts back, or lost others. */
   readonly checkedAgainst: OnshapeMicroversionId | null;
 }) {
-  const { bridge, accountId, branchId, microversionId, checkedAgainst } = input;
+  const { bridge, accountId, microversionId, checkedAgainst } = input;
   const { documentId, elementId, workspaceId: mainId } = input.source;
   const get = Effect.fnUntraced(function* (path: string) {
     const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
     return status === 200 ? body : yield* unusableAnswer(status);
   });
-  /** This Part Studio's copies in one assembly, by their id. */
-  const copiesIn = Effect.fnUntraced(function* (workspaceId: OnshapeWorkspaceId, tab: string) {
+  /**
+   * This Part Studio's copies in one assembly, by their id. At a version, because a workspace can still answer from
+   * before the last write.
+   */
+  const copiesIn = Effect.fnUntraced(function* (at: string, tab: string) {
     const { rootAssembly } = yield* Effect.flatMap(
-      get(`/assemblies/d/${documentId}/w/${workspaceId}/e/${tab}`),
+      get(`/assemblies/d/${documentId}/${at}/e/${tab}`),
       decodeAssembly,
     );
     return new Map(
@@ -90,11 +91,14 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
     );
   });
   const lostIn = Effect.fnUntraced(function* (tab: { readonly id: string; readonly name: string }) {
-    const without = [...(yield* copiesIn(branchId, tab.id)).values()].filter(
+    const without = [...(yield* copiesIn(`m/${microversionId}`, tab.id)).values()].filter(
       ({ partId }) => !partId,
     );
     if (without.length === 0) return [];
-    const inMain = yield* copiesIn(mainId, tab.id);
+    const inMain = yield* copiesIn(
+      checkedAgainst === null ? `w/${mainId}` : `m/${checkedAgainst}`,
+      tab.id,
+    );
     // By id, because two parts can have the same name.
     const parts = Map.groupBy(
       without.filter(({ id }) => inMain.get(id)?.partId),

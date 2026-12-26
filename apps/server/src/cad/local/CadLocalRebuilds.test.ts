@@ -1831,7 +1831,7 @@ it.live("S3 a draft that was sent is not compared once another part took its pla
       yield* answer;
       assert.deepEqual(yield* compare(), { _tag: "same" });
       yield* world.importInto(mine, 1);
-      assert.deepEqual(yield* before(), { _tag: "not-compared", reason: "copy-changed" });
+      assert.isNull(yield* before(), "the other part can go again");
       assert.deepEqual(yield* compare(), { _tag: "not-compared", reason: "copy-changed" });
     }),
   ),

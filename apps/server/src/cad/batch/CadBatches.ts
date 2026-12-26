@@ -136,7 +136,7 @@ import {
   toSend,
 } from "./featureDiff.ts";
 import { whyAsk } from "./whyAsk.ts";
-import { partIdentities } from "../readGeometry.ts";
+import { listParts } from "../readGeometry.ts";
 
 /**
  * Sends a thread's draft to a temporary Onshape branch, checks it, then merges or discards it.
@@ -1829,13 +1829,15 @@ const make = Effect.gen(function* () {
     const { documentId, elementId } = batch.plan.source;
     return PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
   };
+  /** `parts` is its list of them, so that whoever needs it too does not ask a second time. */
   const readShape = (
     job: Job,
     workspaceId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
+    parts: ReturnType<typeof listParts>,
   ) =>
     readsOn(job, workspaceId)
-      .geometry(microversionId)
+      .geometry(microversionId, parts)
       .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
 
   /**
@@ -1898,30 +1900,18 @@ const make = Effect.gen(function* () {
   };
 
   /** Which parts the Part Studio has at a version, null when Onshape does not say. */
-  const readIdentities = (
-    { saved: { batch, accountId } }: Job,
-    microversionId: OnshapeMicroversionId,
-  ) => {
-    const { documentId, elementId } = batch.plan.source;
-    return bridge
-      .call({
-        route: "read",
-        method: "GET",
-        path: `/parts/d/${documentId}/m/${microversionId}/e/${elementId}`,
-        accountId,
-      })
-      .pipe(
-        Effect.map(({ status, body }) =>
-          status === 200 ? partIdentities(body, elementId, microversionId) : null,
+  const identitiesIn = <E extends { readonly _tag: string }>(
+    parts: Effect.Effect<Effect.Success<ReturnType<typeof listParts>>, E>,
+  ) =>
+    parts.pipe(
+      Effect.map(({ identities }) => identities),
+      Effect.timeout("10 seconds"),
+      Effect.catch((error) =>
+        Effect.logWarning("Onshape did not list the parts of a version.", { error }).pipe(
+          Effect.as(null),
         ),
-        Effect.timeout("10 seconds"),
-        Effect.catch((error) =>
-          Effect.logWarning("Onshape did not list the parts of a version.", { error }).pipe(
-            Effect.as(null),
-          ),
-        ),
-      );
-  };
+      ),
+    );
 
   /**
    * What `compareShape` says whatever Onshape has built, null when that depends on it. Null as well when parts are
@@ -2061,52 +2051,23 @@ const make = Effect.gen(function* () {
     return lostIn(job.saved, main.features, now);
   });
 
-  const failedElsewhere = (name: string, problems: ReadonlyArray<CadFeatureProblem>) =>
-    new BatchStopped({ failure: { _tag: "other-part-studio", name, problems } });
-  /**
-   * Every other Part Studio that has one of the changed tables, as it is on the branch, for `checkOthers`. Null
-   * when no table changes. Changes nothing about the job, so it can go on beside another read.
-   */
-  const readOthers = Effect.fn("CadBatches.readOthers")(function* (
-    job: Job,
+  /** The other Part Studios that have one of the changed tables on the branch. Null when no table changes. */
+  const findUsers = Effect.fn("CadBatches.findUsers")(function* (
+    { saved }: Job,
     branchId: OnshapeWorkspaceId,
     microversionId: OnshapeMicroversionId,
   ) {
-    const { accountId, batch, tables } = job.saved;
-    const changed = changedTables(job.saved).map(({ before }) => before.elementId);
+    const changed = changedTables(saved).map(({ before }) => before.elementId);
     if (changed.length === 0) return null;
-    const { source } = batch.plan;
     const { tabs, uses } = yield* readUses({
       bridge,
-      source,
-      accountId,
+      source: saved.batch.plan.source,
+      accountId: saved.accountId,
       workspaceId: branchId,
       microversionId,
       tables: changed,
     });
-    const { users, unread } = usersOf(uses, changed);
-    if (unread !== null) return yield* failedElsewhere(unread.name, []);
-    const isSeen = (id: string) => tables?.checked.some(({ tab }) => tab === id) === true;
-    const lists = yield* Effect.forEach(
-      users.filter(({ id }) => !isSeen(id)),
-      ({ id, name, names }) => {
-        const onshape = BatchOnshape.make({
-          bridge,
-          source: { ...source, elementId: id },
-          accountId,
-        });
-        return untilConfirmed(onshape.features(branchId), (list) =>
-          isBeforeOurs(job.saved, list.microversionId),
-        ).pipe(
-          Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failedElsewhere(name, []))),
-          // One that cannot be read must not lose what was found out about those before it.
-          Effect.result,
-          Effect.map((read) => ({ id, name, names, onshape, read })),
-        );
-      },
-      { concurrency: 4 },
-    );
-    return { tabs, users, lists };
+    return { tabs, ...usersOf(uses, changed) };
   });
 
   /**
@@ -2116,15 +2077,33 @@ const make = Effect.gen(function* () {
   const checkOthers = Effect.fn("CadBatches.checkOthers")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
-    reading: ReturnType<typeof readOthers>,
+    reading: ReturnType<typeof findUsers>,
   ) {
-    const others = yield* reading;
-    if (others === null || others.users.length === 0) return null;
-    const { tabs, users, lists } = others;
-    const { batch } = job.saved;
+    const found = yield* reading;
+    if (found === null) return null;
+    const { tabs, users, unread } = found;
+    const { accountId, batch } = job.saved;
+    const { source } = batch.plan;
+    const failed = (name: string, problems: ReadonlyArray<CadFeatureProblem>) =>
+      new BatchStopped({ failure: { _tag: "other-part-studio", name, problems } });
+    if (unread !== null) return yield* failed(unread.name, []);
+    if (users.length === 0) return null;
+
     const seen = () => job.saved.tables?.checked ?? [];
-    for (const { id, name, names, onshape, read } of lists) {
-      const now = yield* Effect.fromResult(read);
+    for (const { id, name, names } of users) {
+      if (seen().some(({ tab }) => tab === id)) continue;
+      const onshape = BatchOnshape.make({
+        bridge,
+        source: { ...source, elementId: id },
+        accountId,
+      });
+      const read = (workspaceId: OnshapeWorkspaceId) =>
+        onshape
+          .features(workspaceId)
+          .pipe(Effect.catchIf(BatchOnshape.isRejected, () => Effect.fail(failed(name, []))));
+      const now = yield* untilConfirmed(read(branchId), (list) =>
+        isBeforeOurs(job.saved, list.microversionId),
+      );
       // Features below the bar have no state. They are not built in main either.
       const broken = now.features.filter(({ featureId }) => {
         const status = now.statuses[featureId] ?? "UNKNOWN";
@@ -2140,7 +2119,7 @@ const make = Effect.gen(function* () {
                 error.status === 404 &&
                 (yield* job.onshape.microversion(job.mainId).pipe(rejected("check"))) !==
                   batch.checkedAgainst;
-              return isGone ? null : yield* failedElsewhere(name, []);
+              return isGone ? null : yield* failed(name, []);
             }),
           ),
         );
@@ -2163,7 +2142,7 @@ const make = Effect.gen(function* () {
             brokenBefore: false,
             ...Option.getOrUndefined(reasons)?.get(feature.featureId),
           }));
-          return yield* failedElsewhere(name, problems);
+          return yield* failed(name, problems);
         }
       }
       const { tables } = job.saved;
@@ -2665,10 +2644,27 @@ const make = Effect.gen(function* () {
   ) {
     yield* job.setState({ _tag: "checking" });
     const microversionId = alreadyRead?.microversionId ?? (yield* seeBranch(job, branchId));
+    const scope = yield* Effect.scope;
+    const partsAt = (version: OnshapeMicroversionId) =>
+      listParts({
+        bridge,
+        accountId: job.saved.accountId,
+        source: {
+          ...job.saved.batch.plan.source,
+          microversionId: version,
+          versionId: null,
+          configuration: "default",
+        },
+      });
+    /** Asked for once, by whoever needs it first, and not given up when that one is. */
+    const askingParts = yield* Effect.cached(Effect.forkIn(partsAt(microversionId), scope));
+    const branchList = Effect.flatMap(askingParts, Fiber.join);
     // Beside the features, because each of these can take as long. Nobody looks at them before the features are judged.
-    const askedShape = yield* Effect.forkChild(readShape(job, branchId, microversionId));
-    const askedOthers = yield* Effect.forkChild(readOthers(job, branchId, microversionId));
-    const askedComparable = yield* Effect.forkChild(whyIncomparable(job));
+    const askedShape = yield* Effect.forkScoped(
+      readShape(job, branchId, microversionId, branchList),
+    );
+    const askedUsers = yield* Effect.forkScoped(findUsers(job, branchId, microversionId));
+    const askedComparable = yield* Effect.forkScoped(whyIncomparable(job));
     const now = alreadyRead?.now ?? (yield* readBranchFeatures(job, branchId));
 
     const { saved } = job;
@@ -2701,7 +2697,7 @@ const make = Effect.gen(function* () {
       return { ...doubt, reason: `${doubt.reason} ${also}` };
     });
     const warnings = [...doubts, ...others.values()];
-    const alsoChanges = yield* checkOthers(job, branchId, Fiber.join(askedOthers));
+    const alsoChanges = yield* checkOthers(job, branchId, Fiber.join(askedUsers));
     const lookForLostParts = (
       version: OnshapeMicroversionId,
       lists: Pick<Parameters<typeof checkAssemblies>[0], "branchParts" | "mainParts">,
@@ -2711,35 +2707,44 @@ const make = Effect.gen(function* () {
         bridge,
         source: saved.batch.plan.source,
         accountId: saved.accountId,
-        branchId,
         microversionId: version,
         checkedAgainst: saved.batch.checkedAgainst,
       });
     // The shape is for the comparison and for the user's eyes. When neither is going to happen, the merge does not
     // wait for it: that takes as long as all the rest in a large part. With a part gone, there is something to see.
-    const incomparable = yield* Fiber.join(askedComparable);
+    // Once the shape is here there is nothing left to save, and an ordinary comparison says the same or more.
+    const incomparable = yield* Effect.raceFirst(
+      Fiber.join(askedComparable),
+      Fiber.await(askedShape).pipe(Effect.as(null)),
+    );
+    let mainParts: Effect.Success<ReturnType<typeof identitiesIn>> = null;
+    let alreadyLooked: CadAssemblyCheck | null = null;
     if (incomparable !== null) {
       const problems = warnings.map((problem) => withPlace(problem, incomparable));
       const found = { problems, shape: incomparable, ...(alsoChanges && { alsoChanges }) };
       const goesOn = ({ saved }: Job) =>
         saved.agreed !== undefined &&
+        !isTakenBack(saved) &&
         whyAskAfter(saved, saved.agreed, { _tag: "ready-to-merge", ...found }) === null;
       const { checkedAgainst } = saved.batch;
       if (goesOn(job) && checkedAgainst !== null) {
-        const [branchParts, mainParts] = yield* Effect.all(
-          [readIdentities(job, microversionId), readIdentities(job, checkedAgainst)],
+        const [onBranch, inMain] = yield* Effect.all(
+          [identitiesIn(branchList), identitiesIn(partsAt(checkedAgainst))],
           { concurrency: 2 },
         );
+        mainParts = inMain;
         const hasAllParts =
-          branchParts !== null &&
-          mainParts !== null &&
-          [...mainParts.values()].every(
-            ({ partId, bodyType }) => branchParts.get(partId)?.bodyType === bodyType,
+          onBranch !== null &&
+          inMain !== null &&
+          [...inMain.values()].every(
+            ({ partId, bodyType }) => onBranch.get(partId)?.bodyType === bodyType,
           );
-        const { lostParts, isComplete } = hasAllParts
-          ? yield* lookForLostParts(microversionId, { branchParts, mainParts })
-          : { lostParts: [], isComplete: false };
-        if (lostParts.length === 0 && isComplete && goesOn(job)) {
+        if (hasAllParts)
+          alreadyLooked = yield* lookForLostParts(microversionId, {
+            branchParts: onBranch,
+            mainParts: inMain,
+          });
+        if (alreadyLooked?.lostParts.length === 0 && alreadyLooked.isComplete && goesOn(job)) {
           yield* Fiber.interrupt(askedShape);
           // An earlier branch's can still be there.
           yield* dropModel(job);
@@ -2777,9 +2782,12 @@ const make = Effect.gen(function* () {
     const assemblies: CadAssemblyCheck =
       operations.length + variableChanges.length === 0 && hasSameParts
         ? { lostParts: [], isComplete: true }
-        : yield* lookForLostParts(checkedVersion, {
+        : (alreadyLooked ??
+          (yield* lookForLostParts(checkedVersion, {
             branchParts: hasSameParts ? (model?.identities ?? null) : null,
-          });
+            // Not asked for a second time.
+            ...(mainParts !== null && { mainParts }),
+          })));
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
     const shownModel = named?.modelId ?? drawn?.modelId ?? null;
@@ -2802,7 +2810,7 @@ const make = Effect.gen(function* () {
         ...(shownModel !== null && { modelId: shownModel }),
       },
     });
-  });
+  }, Effect.scoped);
 
   /** What the branch started from. A new batch on an unchanged main knows that from its draft. */
   const findStart = Effect.fn("CadBatches.findStart")(function* (

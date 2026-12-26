@@ -292,8 +292,12 @@ export const make = (
   });
 
   /** What `CadModels.save` draws. Also works for a branch: pass the branch's own microversion. */
-  const geometry = (microversionId: OnshapeMicroversionId) =>
+  const geometry = (
+    microversionId: OnshapeMicroversionId,
+    parts?: Parameters<typeof readGeometry>[0]["parts"],
+  ) =>
     readGeometry({
+      ...(parts && { parts }),
       bridge,
       accountId,
       source: { ...studio, microversionId, versionId: null, configuration: "default" },
