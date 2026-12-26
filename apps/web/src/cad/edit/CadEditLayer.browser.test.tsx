@@ -3179,7 +3179,12 @@ it("names a Variable Studio that can only be changed in Onshape, when it is in t
     OnshapeElementId.make("e".repeat(24)),
   ];
   const fixedTable = (tab: string, name: string) => ({
-    variableStudioReference: { referenceElementId: tab, referenceVersionId: "f".repeat(24) },
+    // Of a fixed version, and Onshape can name this document in it.
+    variableStudioReference: {
+      referenceElementId: tab,
+      referenceDocumentId: id,
+      referenceVersionId: "f".repeat(24),
+    },
     variables: [row(name, "1 mm")],
   });
   await using panel = await openVariables(
@@ -3190,6 +3195,7 @@ it("names a Variable Studio that can only be changed in Onshape, when it is in t
   const known = screen.getByRole("region", { name: "Clearances", exact: true });
   await expect.element(known.getByText("#gap")).toBeVisible();
   await expect.element(known.getByText("These can only be changed in Onshape.")).toBeVisible();
+  expect(known.getByText("Other document").query()).toBeNull();
   const other = screen.getByRole("region", { name: "Variable Studio", exact: true });
   await expect.element(other.getByText("#rim")).toBeVisible();
   await page.screenshot({ path: "__screenshots__/cad-panel/locked-variable-studios.png" });
