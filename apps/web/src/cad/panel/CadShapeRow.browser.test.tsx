@@ -1175,6 +1175,8 @@ it.each([
       { width },
     );
     await expect.poll(app.model, SLOW).toBe(sending ? "batch" : "local");
+    // The branch is drawn before its checks finish. Let Merge become focusable before leaving it.
+    if (sending) await expect.element(button("Merge 3 changes"), SLOW).toBeEnabled();
     await button(/^Gears with the longer shafts/).click();
     await expect.poll(app.model, SLOW).toBe("milestone");
     await now.click();
