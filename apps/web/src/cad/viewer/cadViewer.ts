@@ -211,7 +211,9 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     show: async (modelId, camera, wasInView = false) => {
       watchSize();
       const margin = fitMargin?.(canvas) ?? null;
-      await call("show", { modelId, camera, wasInView, animate: animates(), margin });
+      const ratio = canvas.ownerDocument.defaultView?.devicePixelRatio ?? 1;
+      const size = { width: canvas.clientWidth * ratio, height: canvas.clientHeight * ratio };
+      await call("show", { modelId, camera, wasInView, size, animate: animates(), margin });
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,

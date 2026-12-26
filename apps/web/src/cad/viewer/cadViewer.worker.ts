@@ -132,10 +132,12 @@ let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
 /** A version shown with "in-view" that still has to be compared with the one before, once it is drawn. */
 let arriving: { readonly animate: boolean; readonly margin: FitMargin } | null = null;
 /** The size that the view on screen was last judged at. Null until it is drawn. */
-let keptSize: typeof size | null = null;
+let keptSize: Pick<typeof size, "width" | "height"> | null = null;
+/** The size of the panel that a view was brought to, which can still be on its way as a `resize`. */
+let broughtTo: typeof keptSize = null;
 /** A new size that still has to be judged, with the one before. */
 let resized: {
-  readonly from: typeof size;
+  readonly from: NonNullable<typeof keptSize>;
   readonly animate: boolean;
   readonly margin: FitMargin;
 } | null = null;
@@ -225,7 +227,7 @@ function onFrame(now: number) {
       return;
     }
     if (showing) showing.drawn = true;
-    keptSize ??= size;
+    keptSize ??= broughtTo ?? size;
     replaced = null;
     reportPicture(shown);
   }
@@ -486,6 +488,8 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
     if (!kept) {
       keptSize = null;
       resized = null;
+      // One that is fitted is fitted to the size known here.
+      broughtTo = fitFrom === null && input.size.width * input.size.height > 0 ? input.size : null;
     }
   }
   const before = kept ?? shown;
