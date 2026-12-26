@@ -368,6 +368,7 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
   let refusesForget = false;
   let placingEdits = 0;
   let placingAnswers = Promise.resolve();
+  let draftAnswers = Promise.resolve();
   /** What the saves made here left, oldest first. Undo goes back one, and there is no redo. */
   const versions: CadDraftVersion[] = [];
   const pick = <A>(select: (state: CadWorld) => A) =>
@@ -592,7 +593,9 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
       ),
     ),
     answerRpc(CAD_WS_METHODS.readDraft, () =>
-      Effect.sync(() => SubscriptionRef.getUnsafe(world).draft),
+      Effect.promise(() => draftAnswers).pipe(
+        Effect.map(() => SubscriptionRef.getUnsafe(world).draft),
+      ),
     ),
     answerRpc(CAD_WS_METHODS.readHistory, () => Effect.sync(() => versions.toReversed())),
     answerRpc(CAD_WS_METHODS.readDraftVersion, ({ revision }: CadReadDraftVersionInput) =>
@@ -789,6 +792,10 @@ export function installFakeCad(initial: Partial<CadWorld> = {}) {
     /** Somebody else changes the placed parts just before the next edit of them. */
     placingEdits: () => placingEdits,
     /** Edits of the placed parts get their answers only once `until` is over. */
+    /** The draft is on its way for so long, while the rest is there. */
+    holdDrafts: (until: Promise<void>) => {
+      draftAnswers = until;
+    },
     answerPlacing: (until: Promise<void>) => {
       placingAnswers = until;
     },

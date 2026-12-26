@@ -51,6 +51,7 @@ const [DOCUMENT, OTHER, WORKSPACE, VERSION] = ["d", "e", "9", "3"].map(id) as [
   string,
   string,
 ];
+const SPARE = id("f");
 const [ROBOT, SECOND, PLATE, ARM, MOTOR] = ["a", "b", "4", "5", "6"].map(id) as [
   string,
   string,
@@ -95,6 +96,8 @@ const makeOnshape = () => {
     status: (_path: string): number => 200,
     /** The version of a tab alone, as the list of tabs says it. None unless a test sets one. */
     tabVersions: {} as Record<string, string>,
+    /** Its Part Studios as the list of tabs has them now, whether the robot uses them or not. */
+    studios: [] as ReadonlyArray<string>,
     /** What holds the pieces of every assembly. Onshape says nothing of it unless a test does. */
     mates: undefined as ReadonlyArray<object> | undefined,
     /** What a tab is made of. */
@@ -137,7 +140,12 @@ const makeOnshape = () => {
     if (path.endsWith("/elements"))
       return {
         body: [
-          ...[ROBOT, SECOND].map((one) => ({ id: one, name: `Robot ${one[0]}` })),
+          ...[ROBOT, SECOND].map((one) => ({
+            id: one,
+            name: `Robot ${one[0]}`,
+            elementType: "ASSEMBLY",
+          })),
+          ...onshape.studios.map((one) => ({ id: one, name: "Studio", elementType: "PARTSTUDIO" })),
           ...Object.entries(onshape.tabVersions).map(([one, microversionId]) => ({
             id: one,
             name: `Tab ${one[0]}`,
@@ -145,6 +153,7 @@ const makeOnshape = () => {
           })),
         ],
       };
+    if (path.endsWith("/currentmicroversion")) return { body: { microversion: onshape.now } };
     if (path.endsWith("/features"))
       return { body: { isComplete: true, features: onshape.features[tab] ?? [] } };
     if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shapeOf(tab).faces) };
@@ -1672,6 +1681,47 @@ robotTest("D17 lets go of a part's shape once the last source turned out to be e
     assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
     assert.notInclude(yield* inUse, extra.shapes[0]);
   }),
+);
+
+robotTest(
+  "W2 W3 W7 finds a Part Studio of its own document to send what is placed through",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      // The motor's document is another one. The arm's tab makes one kind of part, the plate's two.
+      onshape.assemblies[ROBOT] = [...robot, { name: "Rib", tab: PLATE, partId: "RIB" }];
+      onshape.assemblies[SECOND] = robot.filter(({ isLinked }) => isLinked);
+      onshape.studios = [];
+      const assemblies = yield* world.start;
+      const studioFor = (tab: string, ...tried: ReadonlyArray<string>) =>
+        assemblies.studioFor({
+          threadId,
+          on: onTab(tab),
+          tried: tried.map((one) => OnshapeElementId.make(one)),
+        });
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(assemblies);
+      const asked = onshape.calls.length;
+      assert.strictEqual(yield* studioFor(ROBOT), ARM);
+      assert.strictEqual(yield* studioFor(ROBOT, ARM), PLATE);
+      // That is known here, without asking Onshape.
+      assert.lengthOf(onshape.calls, asked);
+      assert.isNull(yield* studioFor(ROBOT, ARM, PLATE));
+      // One that the robot has no part of.
+      onshape.studios = [ARM, PLATE, SPARE];
+      onshape.now = id("7");
+      assert.strictEqual(yield* studioFor(ROBOT, ARM, PLATE), SPARE);
+      assert.strictEqual(yield* reasonOf(studioFor(SECOND)), "places-changed");
+
+      onshape.studios = [];
+      yield* assemblies.open({ threadId, url: linkTo(SECOND) });
+      yield* settled(assemblies);
+      assert.isNull(yield* studioFor(SECOND));
+      // Somebody adds one, and nobody has synced since.
+      onshape.studios = [PLATE];
+      onshape.now = id("8");
+      assert.strictEqual(yield* studioFor(SECOND), PLATE);
+    }),
 );
 
 robotTest("a mate that moved nothing is a change, and is still there after a restart", (world) =>

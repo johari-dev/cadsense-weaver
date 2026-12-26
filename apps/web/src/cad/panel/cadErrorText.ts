@@ -49,6 +49,12 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("This link does not open an Onshape Part Studio."));
     case "not-an-assembly":
       return resolve(msg("This link does not open an Onshape assembly."));
+    case "no-part-studio":
+      return resolve(
+        msg(
+          "The robot's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
+        ),
+      );
     case "no-assembly":
       return resolve(msg("Open an assembly in this thread first."));
     case "places-changed":
@@ -221,7 +227,22 @@ function cadErrorText(error: CadError, resolve: MessageResolver): string {
     case "OnshapeTooLargeError":
       return resolve(msg("This Part Studio is too large for Weaver to load."));
     case "OnshapeUnavailableError":
-      return resolve(msg("Weaver could not reach Onshape. Check your connection."));
+      if (error.answer === undefined)
+        return resolve(msg("Weaver could not reach Onshape. Check your connection."));
+      switch (error.answer) {
+        case "failed":
+          return resolve(
+            msg(
+              "Onshape answered with an error. This is not your connection, and your draft stays as it is. Try again in a few minutes.",
+            ),
+          );
+        case "unreadable":
+          return resolve(
+            msg(
+              "Onshape sent something that Weaver cannot read yet. This is not your connection, and your draft stays as it is.",
+            ),
+          );
+      }
   }
 }
 

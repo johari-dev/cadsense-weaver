@@ -10,6 +10,7 @@ import {
   CadShapeState,
   IsoDateTime,
   NonNegativeInt,
+  OnshapeElementId,
   OnshapeError,
   OnshapeFeature,
   OnshapeMicroversionId,
@@ -41,7 +42,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
 import { sameJson } from "../mirror/featureList.ts";
-import { parseTabUrl } from "../mirror/PartStudioReads.ts";
+import * as PartStudioReads from "../mirror/PartStudioReads.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { cadModelPath } from "../models/modelPath.ts";
@@ -104,6 +105,17 @@ export class CadAssemblies extends Context.Service<
       } | null,
       CadLocalError
     >;
+    /**
+     * The best Part Studio of its own document to send what is placed through, other than `tried`: of those it
+     * has parts of the one with the fewest, or else any tab that Onshape has now. Null when there is none.
+     * Fails with `places-changed` when another assembly is open than `on`.
+     */
+    readonly studioFor: (
+      input: CadThreadInput & {
+        readonly on: CadPlacedOn;
+        readonly tried: ReadonlyArray<OnshapeElementId>;
+      },
+    ) => Effect.Effect<OnshapeElementId | null, CadError>;
     /** Asks for the versions of the `tabs` of `readFrom` as of the last sync, for a robot saved without them. */
     readonly learnTabVersions: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     /**
@@ -612,7 +624,7 @@ const make = Effect.gen(function* () {
   });
 
   const start = Effect.fn("CadAssemblies.start")(function* (threadId: ThreadId, url: string) {
-    const tab = Option.getOrNull(parseTabUrl(url));
+    const tab = Option.getOrNull(PartStudioReads.parseTabUrl(url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
     const read = yield* readAssembly({ bridge, tab, accountId });
@@ -720,6 +732,33 @@ const make = Effect.gen(function* () {
         ),
       );
       return { ref: assembly.ref, askedAt, tabs };
+    },
+  );
+
+  const studioFor: CadAssemblies["Service"]["studioFor"] = Effect.fn("CadAssemblies.studioFor")(
+    function* ({ threadId, on, tried }) {
+      const { saved } = yield* find(threadId);
+      if (saved === null) return yield* refuse("no-assembly");
+      const { ref, sources, pieces } = saved.assembly;
+      if (!sameJson(placeOf(saved.assembly), on)) return yield* refuse("places-changed");
+      const kinds = new Map<OnshapeElementId, Set<string>>();
+      for (const { shape } of pieces) {
+        const source = shape && sources[shape.source];
+        if (!source || source.documentId !== ref.documentId || source.versionId !== null) continue;
+        const known = kinds.get(source.elementId) ?? new Set();
+        kinds.set(source.elementId, known.add(shape.partId));
+      }
+      for (const id of tried) kinds.delete(id);
+      const [own] = [...kinds].toSorted(([, a], [, b]) => a.size - b.size);
+      if (own !== undefined) return own[0];
+      // As they are now: the user may just have added one because none was there.
+      const accountId = yield* OnshapeBridge.signedInAccount(bridge);
+      const { microversion } = PartStudioReads.make(bridge, ref, accountId);
+      const { tabs } = yield* readTabs({ bridge, tab: ref, accountId }, yield* microversion);
+      const isLeft = ({ id, elementType }: (typeof tabs)[number]) =>
+        elementType === "PARTSTUDIO" && !tried.some((one) => one === id);
+      const other = tabs.find(isLeft);
+      return other === undefined ? null : OnshapeElementId.make(other.id);
     },
   );
 
@@ -843,6 +882,7 @@ const make = Effect.gen(function* () {
     read,
     readFrom,
     learnTabVersions,
+    studioFor,
     drawWith,
     shapeOf,
     loadShape,

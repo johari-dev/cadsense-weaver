@@ -4434,6 +4434,37 @@
   ],
   "1f40c29145ca5402": "Öppnar",
   "5e40b66f7fcd5a6d": "Öppna delen",
+  "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
+  "b44688e6a17c9737": "Öppna den från robotens arbetsyta och placera den igen för att behålla den på roboten.",
+  "d1935a6dc01cf516": "Klistra in dess länk under ”Lägg till en köpt del” för att behålla den på roboten.",
+  "f5249b8515931c8c": "Din del skickades till ett annat dokument än robotens. Kasta det bredvid delen och skicka den sedan härifrån.",
+  "87b633905aebaa42": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
+  "d51bd7d003017ff4": "Avsluta först den senaste sändningen och skicka sedan de här.",
+  "3f316aebdcbb27c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ny del är en kopia av ",
+          ["name"],
+          ", som inte finns i robotens arbetsyta i Onshape. Ta tillbaka den innan du skickar."
+        ],
+        "other": [
+          ["count"],
+          " nya delar är kopior av ",
+          ["name"],
+          ", som inte finns i robotens arbetsyta i Onshape. Ta tillbaka dem innan du skickar."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [
+    ["count", "plural", { "one": "Ta tillbaka den", "other": "Ta tillbaka dem" }]
+  ],
+  "83b73bd330491b6b": "Din del läses just nu från Onshape.",
+  "0092c8fbfa699f4e": "Förbereder. Det kan ta en stund.",
   "57c8f213ebfbd653": "Snittets riktning",
   "2026ae903a221b82": ["Snitta tvärs ", ["name"]],
   "8b680354c3f74429": "Snittets läge",
@@ -4681,6 +4712,7 @@
   "050e6e1391f4d88e": "Håll in för att se före",
   "62fdf315821def87": "Den här länken öppnar ingen Part Studio i Onshape.",
   "245673e9d8a871e6": "Den här länken öppnar ingen Onshape-sammanställning.",
+  "ceee2e05c4968b46": "Robotens dokument har ingen Part Studio, och delar skickas till Onshape genom en sådan. Lägg till en tom i Onshape och klicka sedan på Skicka igen.",
   "ccd611791205bfdd": "Öppna först en sammanställning i den här tråden.",
   "733d77ccfaca7178": "De nya delarna ändrades nyss. Titta på dem och försök igen.",
   "f64da5e66dac8533": "Den nya delen är borta. Den togs tillbaka eller finns redan i Onshape.",
@@ -4745,6 +4777,8 @@
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
+  "88803b0646be74d5": "Onshape svarade med ett fel. Det beror inte på din anslutning, och ditt utkast förblir som det är. Försök igen om några minuter.",
+  "74cd82dcdb33621f": "Onshape skickade något som Weaver inte kan läsa ännu. Det beror inte på din anslutning, och ditt utkast förblir som det är.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "94fcfe065fec8fe7": "Inläsningen avbröts flera gånger.",
   "77ef5f81e93b858b": "3D-grafik (WebGL 2) fungerade inte på den här enheten.",
@@ -7888,7 +7922,6 @@
   "18e91138b699f2ed": "Den följer också kanter som fortsätter mjukt.",
   "0d2faca1d2d0e558": "Weaver kunde inte kontrollera var de nya hålen hamnade. Titta innan du slår samman.",
   "80c51a82cc0c3cd2": ["Inte där du klickade: ", ["names"], ". Kontrollera innan du slår samman."],
-  "83ab6c409a223b17": "Den här funktionen byggdes inte om i Onshape.",
   "84acaf67487f85b1": "Lägg till hål",
   "5818dfe43f6f728b": "Extrudera en yta",
   "6f49840f35868465": "Lägg till avrundning",
@@ -7924,6 +7957,8 @@
   "6062abc8cfbbfce1": "Söker i området",
   "31b63608686316e5": "Det gick inte att läsa området. Rita det igen.",
   "238f1adf78fffe0b": "Inget här. Rita runt en del av modellen.",
+  "92f64116eb7db158": "Den här funktionen byggdes inte om i Onshape.",
+  "e1e810be13f8cd1a": "Vid den senaste synkningen misslyckades den här funktionen i Onshape och fanns inte med i formen.",
   "16b8ae2d3cbb107d": "Det här verktyget behöver en form från Onshape. Du kan använda det när den här delen har slagits samman där.",
   "a00fc679fdb5331f": "Det här verktyget behöver en form från Onshape. Välj Huvud i raden med former för att använda det.",
   "2119d95acf97a4ee": "Om chattrutan ställer en fråga, svara på den först. Försök annars igen.",
@@ -8034,10 +8069,16 @@
       }
     ]
   ],
-  "845bf824a0703849": "Din del skickades till ett annat dokument än robotens. Kasta det bredvid delen och skicka den sedan härifrån.",
-  "392e065b22df15f5": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
-  "6f8245f58e16d864": "Öppna en av dina delar i den här roboten för att skicka dem.",
-  "e255c55b01306c8d": "Din öppna del finns inte i robotens dokument, så de kan inte skickas med den.",
+  "e1652986a0219f38": ["Stänga ", ["name"], " och skicka?"],
+  "2cc2e88369555bdf": [
+    "Nya delar skickas till Onshape genom en Part Studio i robotens arbetsyta. ",
+    ["name"],
+    " finns någon annanstans och stängs därför."
+  ],
+  "e5f25997aa2f70c4": "Det som du eller en agent har ändrat i den och inte slagit samman går förlorat, tillsammans med historiken. Avbryt och skicka det först vid delen om du vill behålla det.",
+  "ad606abaa225a0f1": "Dess steg för att ångra och göra om går förlorade.",
+  "1d1423f4354e1006": "Stäng och skicka",
+  "2732556a7815630e": "Släng ändringarna och skicka",
   "77f25281e8e28c98": "Roboten är äldre än den öppna delen. Synkronisera för att uppdatera den.",
   "a4245f5eb5270bca": "Ett snitt genom delen",
   "13637234b136936e": "Utkastet har ändrats sedan dess. Stäng det här och välj ytan igen på den nya formen.",

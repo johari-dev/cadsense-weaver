@@ -5,6 +5,7 @@ import {
   type OnshapeCall,
   type OnshapeError,
   OnshapeSignedOutError,
+  type OnshapeUnavailableError,
   OnshapeWrongAccountError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -118,9 +119,25 @@ const make = Effect.gen(function* () {
     return profile.read(current.session, call);
   };
 
+  /** What was wrong with the answer that ended in this error, or undefined when there was none. */
+  const answerIn = (error: OnshapeError): OnshapeUnavailableError["answer"] => {
+    switch (error._tag) {
+      case "OnshapeUnavailableError":
+        return error.answer;
+      case "OnshapeVersionMismatchError":
+      case "OnshapeTooLargeError":
+        return "unreadable";
+      case "OnshapeBlockedError":
+      case "OnshapeSignedOutError":
+      case "OnshapeWrongAccountError":
+        return "failed";
+    }
+  };
+
   /** Asking who is signed in may have been sent. The call itself was not. */
   const couldNotAsk = {
-    OnshapeUnavailableError: () => unavailable(false, "Onshape did not say who is signed in."),
+    OnshapeUnavailableError: ({ answer }: OnshapeUnavailableError) =>
+      unavailable(false, "Onshape did not say who is signed in.", answer && { answer }),
   };
 
   const connect = Effect.gen(function* () {
@@ -160,7 +177,9 @@ const make = Effect.gen(function* () {
           OnshapeSignedOutError: Effect.fnUntraced(function* (error) {
             yield* profile.recheck(signIn);
             if (!(yield* profile.isCurrent(signIn))) return yield* error;
-            return yield* unavailable(true, "Onshape refused the call but not the sign-in.");
+            return yield* unavailable(true, "Onshape refused the call but not the sign-in.", {
+              answer: "failed",
+            });
           }),
         }),
       );
@@ -174,12 +193,20 @@ const make = Effect.gen(function* () {
             if (refused) return Effect.void;
             // Whatever its answer, a write is done.
             return call.route === "apply" && call.method !== "GET"
-              ? unavailable(true, "Onshape's answer to a write is too large.")
+              ? unavailable(true, "Onshape's answer to a write is too large.", {
+                  answer: "unreadable",
+                })
               : Effect.fail(error);
           },
         }),
       );
-      const stillSignedIn = yield* isStillSignedIn.pipe(Effect.orElseSucceed(() => false));
+      const stillSignedIn = yield* isStillSignedIn.pipe(
+        Effect.catch((error) => {
+          const answer = answerIn(error);
+          const reason = "Onshape did not say who is signed in after this call.";
+          return unavailable(true, reason, answer && { answer });
+        }),
+      );
       if (!stillSignedIn) {
         return yield* unavailable(true, "The Onshape sign-in changed during this call.");
       }
@@ -211,7 +238,7 @@ const make = Effect.gen(function* () {
         });
         return run.pipe(
           Effect.catchDefect((cause) =>
-            unavailable(maybeSent, "The call failed unexpectedly.", cause),
+            unavailable(maybeSent, "The call failed unexpectedly.", { cause }),
           ),
           Effect.catch((error) => Queue.offer(outbox, { type: "error", id: id.value.id, error })),
           Effect.forkIn(scope),
