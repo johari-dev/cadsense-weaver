@@ -447,6 +447,11 @@ const UNDRAWN: Readonly<Record<string, string>> = {
   SketchImageEntity: "an image",
 };
 const undrawn = (what: string) => unbuildable(`A sketch with ${what}`);
+/** A kind that isn't known at all may just be misspelled, so the stop isn't final. */
+const undrawnKind = (node: { readonly btType: string }) => {
+  const words = UNDRAWN[kindOf(node)];
+  return words ? undrawn(words) : unreplayable(`A sketch element of type ${literal(node.btType)}`);
+};
 
 type Geometry = NonNullable<SketchEntityJson["geometry"]>;
 const at = (x: unknown, y: unknown) =>
@@ -593,7 +598,7 @@ function sketchEntity(entity: SketchEntityJson): string {
   const geometry = entity.geometry;
   if (!geometry && /^SketchCurve(Segment)?$/.test(kindOf(entity)))
     return unreplayable("A sketch curve without geometry");
-  if (!geometry) return undrawn(UNDRAWN[kindOf(entity)] ?? `an element of type ${kindOf(entity)}`);
+  if (!geometry) return undrawnKind(entity);
   const n = (field: string): number => {
     const value = geometry[field];
     return typeof value === "number" ? value : unreplayable(`A sketch curve without ${field}`);
@@ -631,7 +636,7 @@ function sketchEntity(entity: SketchEntityJson): string {
     case "CurveGeometryControlPointSpline":
       return splineByControlPoints(entity, geometry);
     default:
-      return undrawn(UNDRAWN[kindOf(geometry)] ?? `a curve of type ${kindOf(geometry)}`);
+      return undrawnKind(geometry);
   }
 }
 
