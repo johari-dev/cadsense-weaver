@@ -457,7 +457,7 @@ function OpenedRobot(props: {
       viewer.setFocus(null);
       viewer.setPlaces(null);
     };
-  }, [viewer]);
+  }, [viewer, takeHold]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a setting of the viewer, which a Part Studio after this one needs back as it was
   useEffect(() => {
     // A face's id says nothing here, because every copy of a part has the same ones.
