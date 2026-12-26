@@ -87,7 +87,7 @@ export function CadShapeRow(props: {
 }) {
   const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
   const gt = useGT();
-  const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
+  const news = useLocalNews(copy, batch, rebuild, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
   const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
@@ -570,6 +570,7 @@ interface LocalNews {
 /** What the user must know about the draft on this computer that no picture says. */
 function useLocalNews(
   copy: LocalCopy,
+  batch: CadBatch | null,
   { result }: CadLocalRebuild,
   shapes: ReadonlyArray<CadModelSource>,
   shown: CadShape,
@@ -582,9 +583,11 @@ function useLocalNews(
   const originalStop = result?.originalStop;
   if (originalStop !== undefined && result?.partly === undefined) {
     const { stop } = result!;
-    // One at a feature that the draft added or changed. Its text ends with why the original has no shape.
+    // Its text ends with why the original has no shape. An older draft's can be gone by now.
     const isDraftsOwn =
-      stop !== null && stop.featureId !== null && stop.featureId !== originalStop.featureId;
+      stop !== null &&
+      result!.draftRevision === copy.draftRevision &&
+      (stop.featureId !== originalStop.featureId || stop.reason !== originalStop.reason);
     return {
       title: gt`No preview of changes for this part`,
       text: [
@@ -596,7 +599,8 @@ function useLocalNews(
         shown === "synced" && seen?.shape === "synced" && seen.isCurrent
           ? gt`So you see the part without your changes.`
           : null,
-        gt`Your changes are kept. Sending them checks them in Onshape.`,
+        // What becomes of them beside a batch is for its card to say.
+        batch === null ? gt`Your changes are kept. Sending them checks them in Onshape.` : null,
       ]
         .filter((each) => each !== null)
         .join(" "),
@@ -654,7 +658,12 @@ function useLocalNews(
                 other: part`${{ count: doubtful.length }} parts may be out of date`,
               },
             )}`,
-      text: [which, missing, why, gt`Sending your changes checks them in Onshape.`]
+      text: [
+        which,
+        missing,
+        why,
+        batch === null ? gt`Sending your changes checks them in Onshape.` : null,
+      ]
         .filter((each) => each !== null)
         .join(" "),
       isProblem: false,

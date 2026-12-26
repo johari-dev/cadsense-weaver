@@ -533,24 +533,25 @@ it("shows a part of which only some solids are built here, and names those that 
   await expect.element(app.panel).toMatchTextContent(/Your changes that are not shown: Bolt/);
 });
 
-it("names a feature of the draft that cannot be built, too, in a part without a preview", async () => {
+it("names what stops the draft, too, in a part without a preview, for as long as it is so", async () => {
   const why = "This computer does not rebuild the original part as Onshape does.";
   const originalStop = { featureId: null, reason: "differs-from-onshape", message: why } as const;
   const stop = { ...rebuiltHere(3, "bolts").stop!, unbuildable: "Bolt holes", noShapeWhy: why };
   const { features } = rebuiltHere(3, "bolts");
-  await using app = await openPanel({
-    draft,
-    ...rebuilt(withoutPreview(3, { features, stop, originalStop })),
-  });
-  await expect
-    .element(
-      app.panel.getByText(
-        /Weaver cannot build “Bolt holes” on this computer yet\. This computer does not/,
-      ),
-      SLOW,
-    )
-    .toBeVisible();
+  const unbuildable = rebuilt(withoutPreview(3, { features, stop, originalStop }));
+  await using app = await openPanel({ draft, ...unbuildable });
+  const said = app.panel.getByText(/Weaver cannot build “Bolt holes” on this computer yet\./);
+  await expect.element(said, SLOW).toBeVisible();
+  await expect.element(app.panel).toMatchTextContent(/yet\. This computer does not rebuild/);
   await expect.element(app.panel.getByText("No preview of changes for this part")).toBeVisible();
+  // The next change can have taken that feature out. The original stays what it is.
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...unbuildable }));
+  await expect.element(said).not.toBeInTheDocument();
+  await expect.element(app.panel.getByText(new RegExp(`^${why}`))).toBeVisible();
+  const late = "This took too long to build on this computer, so it was stopped.";
+  const ended = { featureId: null, reason: "out-of-time", message: `${late} ${why}` } as const;
+  await act(() => app.cad.set(rebuilt(withoutPreview(4, { features, stop: ended, originalStop }))));
+  await expect.element(app.panel.getByText(new RegExp(`^${late}`))).toBeVisible();
 });
 
 it("says nothing of a missing preview once Onshape has the changes", async () => {
