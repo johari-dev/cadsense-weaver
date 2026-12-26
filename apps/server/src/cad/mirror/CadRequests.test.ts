@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   MessageId,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   RunId,
@@ -52,6 +53,7 @@ const ask = <A>(
   runs: ReadonlyArray<OrchestrationV2Run>,
   steers: ReadonlyArray<ReturnType<typeof steer>> = [],
   onRuns: (filter: unknown) => void = () => {},
+  background: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [],
 ) =>
   Effect.flatMap(CadRequests.CadRequests, question).pipe(
     Effect.provide(
@@ -61,6 +63,7 @@ const ask = <A>(
             getThreadShell: () =>
               Effect.succeed({
                 activeRunId: activeRunId && RunId.make(activeRunId),
+                pendingBackgroundTasks: background,
               } as OrchestrationV2ThreadShell),
             getThreadRecords: (_threadId, [field], filter) => {
               if (field === "runs") onRuns(filter);
@@ -226,5 +229,50 @@ it.effect("follows work that only goes on back to the message it began with", ()
       expect(yield* currentOf(name, runs)).toBe("asked one");
     expect(yield* currentOf("lost", runs)).toBe("asked lost");
     expect(yield* currentOf("loop", runs)).toBe("asked loop");
+  }),
+);
+
+// Failures: an edit of a subagent that works on after its run counts for no message, or for one of
+// another subagent; it takes the place of the running work; any command in the background counts.
+it.effect("counts work of a subagent in the background for the message it was started for", () =>
+  Effect.gen(function* () {
+    const ran = (from: number, to: number | null) => ({
+      startedAt: DateTime.makeUnsafe(from),
+      completedAt: to === null ? null : DateTime.makeUnsafe(to),
+    });
+    const runs = [
+      run("one", 1, ran(1_000, 2_000)),
+      run("two", 2, { ...ran(3_000, 4_000), restartContinuationOfRunId: RunId.make("one") }),
+      run("three", 3, ran(5_000, 6_000)),
+    ];
+    const subagent = (runId: string | null) => ({
+      kind: "subagent" as const,
+      taskId: `task of ${runId}`,
+      ...(runId !== null && { runId: RunId.make(runId) }),
+    });
+    const command = { ...subagent("three"), kind: "command" as const };
+    const now = (
+      activeRunId: string | null,
+      ...background: ReadonlyArray<OrchestrationV2PendingBackgroundTask>
+    ) => ask(({ current }) => current(threadId), activeRunId, runs, [], undefined, background);
+    expect(yield* now(null, subagent("three"))).toBe("asked three");
+    expect(yield* now(null, subagent("three"), subagent("three"), command)).toBe("asked three");
+    // Its run only went on with what another message had begun.
+    expect(yield* now(null, subagent("two"))).toBe("asked one");
+    expect(yield* now("one", subagent("three"))).toBe("asked one");
+    expect(yield* now(null, command)).toBeNull();
+    // Nobody knows which of them asks, or what an older one was started for.
+    expect(yield* now(null, subagent("one"), subagent("three"))).toBeNull();
+    expect(yield* now(null, subagent("three"), subagent(null))).toBeNull();
+    expect(yield* now(null, subagent(null))).toBeNull();
+    expect(yield* now(null, subagent("gone"))).toBeNull();
+
+    const at = (time: number, ...background: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
+      ask((requests) => requests.at(threadId, time), null, runs, [], undefined, background);
+    expect(yield* at(7_000, subagent("three"))).toBe("asked three");
+    expect(yield* at(7_000, command)).toBeNull();
+    // Saved before the subagent's run began, and while another one ran.
+    expect(yield* at(4_500, subagent("three"))).toBeNull();
+    expect(yield* at(1_500, subagent("three"))).toBe("asked one");
   }),
 );

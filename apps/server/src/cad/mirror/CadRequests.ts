@@ -1,6 +1,7 @@
 import {
   type MessageId,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadShell,
   OrchestrationV2RunStatus,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -26,7 +27,8 @@ const BEGUN = OrchestrationV2RunStatus.literals.filter((status) => status !== "q
 interface Requests {
   /**
    * The message that the running work is for: the last one that its agent has read. Not the newest one,
-   * which can still be waiting for its turn. Null while nothing runs, or when it cannot be found out.
+   * which can still be waiting for its turn. A subagent in the background works for the message it was
+   * started for, also after that one's run. Null while nothing works, or when it cannot be found out.
    */
   readonly current: (threadId: ThreadId) => Effect.Effect<MessageId | null>;
   /**
@@ -99,9 +101,24 @@ export const layer = Layer.effect(
         run = before;
       }
     });
+    /** The run whose subagents still work after it. Undefined when those of several do, because nobody knows which one asks. */
+    const runBehind = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      shell: OrchestrationV2ThreadShell | null,
+    ) {
+      const runIds = new Set(
+        shell?.pendingBackgroundTasks?.flatMap((task) =>
+          task.kind === "subagent" ? [task.runId] : [],
+        ),
+      );
+      const [runId] = runIds;
+      return runIds.size === 1 && runId ? yield* store.getRun(threadId, runId) : undefined;
+    });
     const current = Effect.fn("CadRequests.current")(function* (threadId: ThreadId) {
       const shell = yield* store.getThreadShell(threadId);
-      const run = shell?.activeRunId ? yield* store.getRun(threadId, shell.activeRunId) : undefined;
+      const run = shell?.activeRunId
+        ? yield* store.getRun(threadId, shell.activeRunId)
+        : yield* runBehind(threadId, shell);
       return run === undefined ? null : yield* messageOf(threadId, run);
     }, orNobody);
     const at = Effect.fn("CadRequests.at")(function* (threadId: ThreadId, time: number) {
@@ -117,7 +134,7 @@ export const layer = Layer.effect(
         recent.runs.length < RECENT_RUNS || recent.runs.some(began)
           ? recent
           : yield* store.getThreadRecords(threadId, ["runs"], { runStatuses: BEGUN });
-      const running = runs
+      const ran = runs
         .filter(
           (run) =>
             began(run) &&
@@ -125,6 +142,11 @@ export const layer = Layer.effect(
         )
         .toSorted((a, b) => a.ordinal - b.ordinal)
         .at(-1);
+      const behind = ran
+        ? undefined
+        : yield* runBehind(threadId, yield* store.getThreadShell(threadId));
+      // One that began only after the file was saved has nothing to do with it.
+      const running = ran ?? (behind && began(behind) ? behind : undefined);
       return running === undefined ? null : yield* messageOf(threadId, running, time);
     }, orNobody);
     const textOf = (threadId: ThreadId, messageId: MessageId) =>
