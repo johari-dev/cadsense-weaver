@@ -2434,21 +2434,35 @@ const make = Effect.gen(function* () {
     });
     const warnings = [...doubts, ...others.values()];
     const alsoChanges = yield* checkOthers(job, branchId, microversionId);
-    const model = yield* saveShape(job, branchId, microversionId, now.features);
+    const readShape = saveShape(job, branchId, microversionId, now.features);
+    const { operations, variableChanges = [], partLooks = [] } = saved.batch.plan;
+    const isForPlacesOnly =
+      operations.length + variableChanges.length + partLooks.length === 0 &&
+      saved.places?.parts.every(({ part }) => part._tag === "known") === true;
+    // Nothing that is placed comes from that shape, and it stays at its version, so it is read meanwhile.
+    const early = isForPlacesOnly
+      ? yield* Effect.all(
+          [readShape, sendPlaces(job, branchId, { microversionId, now, modelId: null })],
+          { concurrency: 2 },
+        )
+      : null;
+    const model = early === null ? yield* readShape : early[0];
     const modelId = model?.modelId ?? null;
     // Before the names, which change nothing about it but give it another version.
     const shape = yield* compareShape(job, model);
     // First, because a copy on the assembly is called after its part.
     const named = yield* sendLooks(job, branchId, { microversionId, now, modelId });
     const namedVersion = named?.microversionId ?? microversionId;
-    const inserted = yield* sendPlaces(job, branchId, {
-      microversionId: namedVersion,
-      now,
-      modelId: named === null ? modelId : named.modelId,
-    });
+    const inserted =
+      early === null
+        ? yield* sendPlaces(job, branchId, {
+            microversionId: namedVersion,
+            now,
+            modelId: named === null ? modelId : named.modelId,
+          })
+        : early[1];
     const checkedVersion = inserted?.microversionId ?? namedVersion;
     const { accountId, batch } = job.saved;
-    const { operations, variableChanges = [] } = batch.plan;
     // Placing and naming parts give the branch another version, and take no part away. Somebody else could.
     const hasSameParts = checkedVersion === microversionId || isAllProven(job.saved);
     // After the shape, because a refusal can stop every later read, and the shape matters more.

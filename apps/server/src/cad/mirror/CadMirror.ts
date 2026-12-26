@@ -98,7 +98,10 @@ type Kept = Pick<
 /** A document can have many tabs, and a sync does not wait for all of them. */
 const TABLE_USERS_TIMEOUT = "8 seconds";
 
-/** For an import that nobody asked for by itself. Both hold when the copy is replaced. */
+/**
+ * For an import that nobody asked for by itself. Both hold when the copy is replaced. It ends once the features are
+ * here, because a send waits for it that only needs those. The shape follows, and who else uses a Variable Studio is not asked.
+ */
 interface OnlyInPlaceOf {
   /**
    * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
@@ -406,19 +409,56 @@ const make = Effect.gen(function* () {
     return manifest === null ? yield* refuse("not-in-onshape") : { ...copy, manifest };
   });
 
-  const whileSyncing = <A, E>(threadId: ThreadId, sync: Effect.Effect<A, E>) => {
-    const count = (change: number) =>
-      Effect.suspend(() => {
-        syncing.set(threadId, (syncing.get(threadId) ?? 0) + change);
-        if (syncing.get(threadId) === 0) syncing.delete(threadId);
-        return announce(threadId);
-      });
-    return Effect.acquireUseRelease(
-      count(1),
+  const countSync = (threadId: ThreadId, change: 1 | -1) =>
+    Effect.suspend(() => {
+      syncing.set(threadId, (syncing.get(threadId) ?? 0) + change);
+      if (syncing.get(threadId) === 0) syncing.delete(threadId);
+      return announce(threadId);
+    });
+  const whileSyncing = <A, E>(threadId: ThreadId, sync: Effect.Effect<A, E>) =>
+    Effect.acquireUseRelease(
+      countSync(threadId, 1),
       () => syncLock.withLock(threadId, sync),
-      () => count(-1),
+      () => countSync(threadId, -1),
     );
-  };
+
+  /** Reads the shape for a copy that was just saved without it, and drops it if another copy is here by then. */
+  const readShapeLater = Effect.fn("CadMirror.readShapeLater")(function* (
+    threadId: ThreadId,
+    reads: ReturnType<typeof PartStudioReads.make>,
+    source: CadManifest["source"],
+    features: LocalCopies.OpenCopy["baseFeatures"],
+  ) {
+    const { elementId, microversionId } = source;
+    const base = { elementId, microversionId };
+    yield* countSync(threadId, 1);
+    yield* Effect.gen(function* () {
+      const { shape, partsWithoutShape } = yield* reads.geometry(microversionId);
+      const faceFeatureIds =
+        shape === null ? null : yield* reads.faceMakers(microversionId, features);
+      yield* Effect.gen(function* () {
+        const copy = yield* open(threadId);
+        if (!sameJson(copy?.manifest?.source, source)) return;
+        if (shape === null)
+          return yield* models.dropSynced({ threadId, base, partsWithoutShape, isSamePart: true });
+        yield* models.save({
+          threadId,
+          source: { _tag: "synced", base },
+          microversionId,
+          ...shape,
+          faceFeatureIds: faceFeatureIds ?? new Map(),
+          isSamePart: true,
+        });
+        if (faceFeatureIds !== null) yield* copies.touch(threadId, { faceMakersKnown: true });
+      }).pipe((save) => copyLock.withLock(threadId, save));
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not read the shape of a CAD part opened for a send.", { cause }),
+      ),
+      Effect.ensuring(countSync(threadId, -1)),
+      Effect.forkIn(scope),
+    );
+  }, Effect.uninterruptible);
 
   /**
    * Reads the text for a copy that was just saved, if its sketches need it. Afterwards and apart from
@@ -498,9 +538,11 @@ const make = Effect.gen(function* () {
     {
       neededTables,
       expected,
+      asksForUsers = true,
     }: {
       readonly neededTables: Parameters<PartStudioReads.Reads["variables"]>[1];
       readonly expected?: OnshapeMicroversionId | undefined;
+      readonly asksForUsers?: boolean;
     },
   ) {
     const reads = PartStudioReads.make(bridge, studio, accountId);
@@ -528,7 +570,7 @@ const make = Effect.gen(function* () {
         findTableUsers(
           source,
           accountId,
-          studioTables.map(({ elementId }) => elementId),
+          asksForUsers ? studioTables.map(({ elementId }) => elementId) : [],
         ),
       ],
       { concurrency: 2 },
@@ -591,6 +633,7 @@ const make = Effect.gen(function* () {
             ? input.opened.variableStudios.map(({ elementId }) => elementId)
             : [],
         expected: input.expectedMicroversionId,
+        asksForUsers: input.only === undefined,
       },
     );
     const { microversionId } = manifest.source;
@@ -645,10 +688,11 @@ const make = Effect.gen(function* () {
     yield* nextDraft(input.opened);
 
     const keepsShape = input.shapeKnownAt === microversionId;
+    const isShapeLater = input.only !== undefined && features.length > 0;
     // A new Part Studio has nothing to draw yet. Without a model there are no faces to ask about.
     const { shape, partsWithoutShape } =
-      keepsShape || features.length === 0
-        ? { shape: null, partsWithoutShape: 0 }
+      keepsShape || features.length === 0 || isShapeLater
+        ? { shape: null, partsWithoutShape: isShapeLater ? null : 0 }
         : yield* reads.geometry(microversionId);
     const faceFeatureIds =
       shape === null ? new Map<string, never>() : yield* reads.faceMakers(microversionId, features);
@@ -689,11 +733,12 @@ const make = Effect.gen(function* () {
           tablesRead,
           faceMakersKnown: keepsShape
             ? (latest?.faceMakersKnown ?? false)
-            : faceFeatureIds !== null,
+            : faceFeatureIds !== null && !isShapeLater,
         },
         { author: "user", history },
       );
       yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
+      if (isShapeLater) yield* readShapeLater(threadId, reads, manifest.source, features);
       return revision;
     }).pipe(
       (replace) => input.only?.during(replace) ?? replace,
