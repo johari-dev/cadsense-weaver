@@ -729,7 +729,7 @@ function ImportForm(props: {
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
   return (
     <Centered
-      title={busy ? gt`Opening the link` : gt`Open a part or a whole robot`}
+      title={busy ? gt`Opening the link` : gt`Open a part or an assembly`}
       text={
         busy
           ? gt`Weaver is reading it from Onshape.`
@@ -1002,9 +1002,9 @@ function OpenedPartStudio(props: {
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
         <p role="alert" className={CAD_NOTE_CLASS}>
           {batch === null || isOther ? (
-            <T>This part is older than the robot. Sync to bring it up to date.</T>
+            <T>This part is older than the assembly. Sync to bring it up to date.</T>
           ) : (
-            <T>This part is older than the robot. Finish this send, then sync.</T>
+            <T>This part is older than the assembly. Finish this send, then sync.</T>
           )}
         </p>
       ) : null}
@@ -1330,8 +1330,8 @@ function DraftControls(props: {
         {gt`${plural(
           { count: parts },
           {
-            one: part`Also sends ${{ count: parts }} new part on the robot.`,
-            other: part`Also sends ${{ count: parts }} new parts on the robot.`,
+            one: part`Also sends ${{ count: parts }} new part in the assembly.`,
+            other: part`Also sends ${{ count: parts }} new parts in the assembly.`,
           },
         )}`}
       </p>

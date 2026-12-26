@@ -190,7 +190,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "Too many parts are loaded already. Remove some first.";
 
       case "assembly-elsewhere":
-        return "The open part and the assembly are not in the same Onshape document.";
+        return "The open part and the assembly are not in the same Onshape document and workspace.";
       case "no-local-copy":
         return "Import a Part Studio into this thread first.";
       case "not-in-onshape":

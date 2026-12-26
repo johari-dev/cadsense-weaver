@@ -153,15 +153,15 @@ export function CadFirstSend(props: {
             </T>
           ) : places.count === 0 ? (
             <T>
-              To use the part on the robot, add an empty Part Studio to the robot's document in
-              Onshape and paste its link here. If Onshape finds nothing wrong, the part goes into
+              To use the part in the assembly, add an empty Part Studio to the assembly's document
+              in Onshape and paste its link here. If Onshape finds nothing wrong, the part goes into
               its main workspace.
             </T>
           ) : (
             <T>
-              Add an empty Part Studio to the robot's document in Onshape and paste its link here.
-              Your part and the new parts on the robot go together. If Onshape finds nothing wrong,
-              they go into its main workspace.
+              Add an empty Part Studio to the assembly's document in Onshape and paste its link
+              here. Your part and the new parts in the assembly go together. If Onshape finds
+              nothing wrong, they go into its main workspace.
             </T>
           )}
         </p>

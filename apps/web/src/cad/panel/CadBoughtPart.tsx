@@ -140,7 +140,7 @@ export function BoughtPartCard(props: {
       </div>
       <AskAgent
         isOfOtherPart={false}
-        text={`${gt`Place this bought part on the robot: ${{ name: props.label }}`} `}
+        text={`${gt`Place this bought part in the assembly: ${{ name: props.label }}`} `}
       />
       <Button size="xs" variant="outline" disabled={!props.canPlace} onClick={props.onPlace}>
         <T>Place it myself</T>

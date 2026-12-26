@@ -2542,7 +2542,7 @@ chapter("New parts on the robot", async () => {
       await ready().getByText("The new part is loose. Hold it with mates in Onshape.").waitFor();
       await ready()
         .getByText(
-          /^Somebody changed Battery.* on the robot since your last sync\. What changed is orange now\./,
+          /^Somebody changed Battery.* in the assembly since your last sync\. What changed is orange now\./,
         )
         .waitFor();
       await seesLiveModel(page);
@@ -2640,10 +2640,10 @@ chapter("A new part for the robot", async () => {
   });
   await step("A link of another document is refused, and nothing is sent", async (page) => {
     await startSending(page);
-    await sees(/^Add an empty Part Studio to the robot's document in Onshape/);
+    await sees(/^Add an empty Part Studio to the assembly's document in Onshape/);
     const before = writesTo(onshape.empty.second);
     await sendTo(Onshape.EMPTY_LINKS.second);
-    await sees(/Weaver can only send both together/);
+    await sees(/in the same Onshape document and the same workspace/);
     return [
       check("Written there", writesTo(onshape.empty.second) - before, 0),
       check("Written to the robot's document", writesTo(newRobot.fake), 0),

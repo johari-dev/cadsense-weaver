@@ -240,11 +240,11 @@ const STOPPED: Record<Extract<CadBatchFailure, { _tag: "stopped" }>["reason"], s
   "pick-missing": "pick it again",
   "other-app": "This version cannot continue it.",
   "too-few-bar-moves": "send fewer new features between others at a time",
-  "assembly-missing": "open another robot",
+  "assembly-missing": "open another assembly",
   "placed-part-gone": "Onshape no longer has the part that",
   "placed-part-unclear": "and does not guess",
   "already-placed": "An earlier send may have put it there",
-  "maybe-placed": "the robot has one more of it since",
+  "maybe-placed": "the assembly has one more of it since",
   "placed-twice": "twice at the same spot",
   "hold-target-gone": "hold it to another part or leave it loose",
 };
@@ -447,7 +447,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "merged-unverified-holds",
       show: during({ _tag: "merged-unverified", ...merge, lacksHolds: true }),
-      says: "Weaver has not confirmed yet that the robot there is the one that was checked.",
+      says: "Weaver has not confirmed yet that the assembly there is the one that was checked.",
       next: "Check what happened",
     },
     {
@@ -648,7 +648,7 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
   {
     name: "empty",
     show: { session: signedIn },
-    says: "Open a part or a whole robot",
+    says: "Open a part or an assembly",
     next: "Open",
   },
   { name: "importing", show: { syncing: true }, says: "Opening the link" },

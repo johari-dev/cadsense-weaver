@@ -98,7 +98,7 @@ function useFailureTitle() {
       case "operation":
         return gt`Onshape refused a change`;
       case "place":
-        return gt`Onshape did not put the new parts on the robot`;
+        return gt`Onshape did not put the new parts in the assembly`;
       case "hold":
         return gt`Onshape did not hold a new part`;
       case "look":
@@ -130,15 +130,15 @@ function useFailureTitle() {
       case "too-few-bar-moves":
         return gt`Too many new features between others at once`;
       case "assembly-missing":
-        return gt`The robot is gone from Onshape`;
+        return gt`The assembly is gone from Onshape`;
       case "placed-part-gone":
         return gt`A new part is gone from Onshape`;
       case "placed-part-unclear":
         return gt`Weaver cannot tell which part to place`;
       case "already-placed":
-        return gt`A new part is on the robot already`;
+        return gt`A new part is in the assembly already`;
       case "maybe-placed":
-        return gt`A new part may be on the robot already`;
+        return gt`A new part may be in the assembly already`;
       case "placed-twice":
         return gt`Two new parts are in the same place`;
       case "hold-target-gone":
@@ -178,7 +178,7 @@ function useFailureTitle() {
       case "holds-change-others":
         return failure.isUnreadable
           ? gt`Weaver could not check what holds the new parts`
-          : gt`Holding the new parts would change more of the robot`;
+          : gt`Holding the new parts would change more of the assembly`;
       case "rejected":
         return rejectedTitle(failure.step);
       case "onshape":
@@ -400,8 +400,8 @@ function ApplySteps({ batch }: { readonly batch: CadBatch }) {
           {gt`${plural(
             { count: plan.placed.count },
             {
-              one: part`Put ${{ count: plan.placed.count }} new part on the robot`,
-              other: part`Put ${{ count: plan.placed.count }} new parts on the robot`,
+              one: part`Put ${{ count: plan.placed.count }} new part in the assembly`,
+              other: part`Put ${{ count: plan.placed.count }} new parts in the assembly`,
             },
           )}`}
         </Step>
@@ -727,7 +727,7 @@ function WhyItWaits({
       case "feature":
         return gt`This waits for you because a feature has a problem.`;
       case "robot":
-        return gt`This waits for you because something else on the robot changed.`;
+        return gt`This waits for you because something else in the assembly changed.`;
       case "placed-part":
         return gt`This waits for you because a new part may look different in Onshape.`;
       case "look":
@@ -841,7 +841,7 @@ function ReadyToMerge(
     >
       {props.isOnOtherRobot && batch.plan.placed ? (
         <p className="font-medium text-warning-foreground">
-          {gt`This is for ${{ name: batch.plan.placed.assembly }}, not for the robot you have open.`}
+          {gt`This is for ${{ name: batch.plan.placed.assembly }}, not for the assembly you have open.`}
         </p>
       ) : null}
       <WhyItWaits {...props} />
@@ -871,8 +871,8 @@ function ReadyToMerge(
       {props.leavesCopies ? (
         <p className="text-warning-foreground">
           <T>
-            Copies of this part are on a robot in another document. A merge here would leave them
-            behind.
+            Copies of this part are in an assembly of another document. A merge here would leave
+            them behind.
           </T>
         </p>
       ) : null}
@@ -952,7 +952,7 @@ function PlacedCheck({
                   other: part`The other ${{ count: others }} parts are as in main.`,
                 },
               )}`
-            : gt`This also changes ${{ names: namesOf(alsoChanged) }} on the robot.`}
+            : gt`This also changes ${{ names: namesOf(alsoChanged) }} in the assembly.`}
       </p>
       {moved.length === 0 ? null : (
         <p className="text-warning-foreground">
@@ -961,7 +961,7 @@ function PlacedCheck({
       )}
       {maybeDifferent.length === 0 ? null : (
         <p className="text-warning-foreground">
-          {gt`${{ names: listed(maybeDifferent) }} may look different in Onshape than on the robot here. Look at the rebuilt part before you merge.`}
+          {gt`${{ names: listed(maybeDifferent) }} may look different in Onshape than in the assembly here. Look at the rebuilt part before you merge.`}
         </p>
       )}
       {changedSinceSync.length === 0 ? null : (
@@ -969,11 +969,11 @@ function PlacedCheck({
           {[
             changed.length === 0
               ? null
-              : gt`Somebody changed ${{ names: namesOf(changed) }} on the robot since your last sync.`,
+              : gt`Somebody changed ${{ names: namesOf(changed) }} in the assembly since your last sync.`,
             changed.length === 0 || !showsChanges ? null : gt`What changed is orange now.`,
             gone.length === 0
               ? null
-              : gt`Somebody took ${{ names: namesOf(gone) }} off the robot since your last sync.`,
+              : gt`Somebody took ${{ names: namesOf(gone) }} out of the assembly since your last sync.`,
             gt`Look if yours still fit.`,
           ]
             .filter((line) => line !== null)
@@ -1326,7 +1326,7 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
         </>
       );
     case "assembly-missing":
-      return <T>Somebody deleted it. Go back to your draft and open another robot.</T>;
+      return <T>Somebody deleted it. Go back to your draft and open another assembly.</T>;
     case "placed-part-gone":
       return (
         <T>
@@ -1338,23 +1338,23 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
       return (
         <T>
           Weaver cannot be sure which part in Onshape <Var>{failure.part}</Var> is, and does not
-          guess. Go back to your draft and send again. If it stays so, take the new parts off the
-          robot and place them again after the merge.
+          guess. Go back to your draft and send again. If it stays so, take the new parts out of the
+          assembly and place them again after the merge.
         </T>
       );
     case "already-placed":
       return (
         <T>
           <Var>{failure.part}</Var> is at that very place in Onshape. An earlier send may have put
-          it there. Go back to your draft and sync the robot.
+          it there. Go back to your draft and sync the assembly.
         </T>
       );
     case "maybe-placed":
       return (
         <T>
-          Onshape did not answer when Weaver placed <Var>{failure.part}</Var>, and the robot has one
-          more of it since. Go back to your draft and sync the robot. If it is yours, take the new
-          part back. If not, send again.
+          Onshape did not answer when Weaver placed <Var>{failure.part}</Var>, and the assembly has
+          one more of it since. Go back to your draft and sync the assembly. If it is yours, take
+          the new part back. If not, send again.
         </T>
       );
     case "placed-twice":
@@ -1368,7 +1368,7 @@ function StoppedText({ failure }: { readonly failure: StoppedFailure }) {
       return (
         <T>
           The part that <Var>{failure.part}</Var> is held to was replaced or removed in Onshape. Go
-          back to your draft, sync the robot, and hold it to another part or leave it loose.
+          back to your draft, sync the assembly, and hold it to another part or leave it loose.
         </T>
       );
   }
@@ -1906,7 +1906,7 @@ export function CadBatchCard(props: BatchCardProps) {
             {state.lacksHolds ? (
               <T>
                 The merge reached your main workspace, but Weaver has not confirmed yet that the
-                robot there is the one that was checked. If it stays so, look in Onshape whether
+                assembly there is the one that was checked. If it stays so, look in Onshape whether
                 each new part is held, and nothing else moved.
               </T>
             ) : null}{" "}

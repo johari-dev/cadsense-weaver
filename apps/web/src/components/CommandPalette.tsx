@@ -1146,7 +1146,16 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:start-screen",
-      searchTerms: ["new project", "create project", "onshape", "link", "cad", "part", "robot"],
+      searchTerms: [
+        "new project",
+        "create project",
+        "onshape",
+        "link",
+        "cad",
+        "part",
+        "assembly",
+        "robot",
+      ],
       title: gt`New project`,
       icon: <BoxIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
