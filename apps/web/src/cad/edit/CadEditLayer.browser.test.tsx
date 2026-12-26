@@ -24,7 +24,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
-import { drawAround } from "../../../test/drawAround";
+import { drawAround as drawOnScreen } from "../../../test/drawAround";
 import { act, fakeTimers, render } from "../../../test/render";
 import type { ChatComposerHandle } from "~/components/chat/ChatComposer";
 import { toastManager } from "~/components/ui/toast";
@@ -41,6 +41,7 @@ import type {
   UpdateDraft,
 } from "./cadEditing";
 import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
+import { CadModelArea } from "../CadToolRail";
 import { CadChangeList } from "../panel/CadChangeList";
 import { draftOperations, setSize } from "./cadFeatures";
 import { valueChanges } from "./sharedSizes";
@@ -366,33 +367,35 @@ function Panel(props: {
   return (
     <>
       <section aria-label="CAD" className="relative h-125 w-190">
-        <button type="button" className="absolute inset-0">
-          Model
-        </button>
-        <ComposerHandleContext
-          value={composer === undefined ? null : { current: composer as ChatComposerHandle }}
-        >
-          <CadEditLayer
-            {...state}
-            threadRef={{
-              environmentId: EnvironmentId.make("environment-1"),
-              threadId: ThreadId.make(props.thread ?? "thread-1"),
-            }}
-            batch={props.batch ?? null}
-            measuring={props.measuring ?? false}
-            shows={props.shows ?? "synced"}
-            onHoldModel={props.onHoldModel ?? (() => {})}
-            notes={null}
-            onStopMeasuring={() => {}}
-            readOnly={props.readOnly ?? false}
-            readVersion={server.readVersion}
-            robot={props.robot ?? null}
-            toolbar
-            updateDraft={server.updateDraft}
-            viewer={viewer}
-            viewTools={null}
-          />
-        </ComposerHandleContext>
+        <CadModelArea>
+          <button type="button" className="absolute inset-0">
+            Model
+          </button>
+          <ComposerHandleContext
+            value={composer === undefined ? null : { current: composer as ChatComposerHandle }}
+          >
+            <CadEditLayer
+              {...state}
+              threadRef={{
+                environmentId: EnvironmentId.make("environment-1"),
+                threadId: ThreadId.make(props.thread ?? "thread-1"),
+              }}
+              batch={props.batch ?? null}
+              measuring={props.measuring ?? false}
+              shows={props.shows ?? "synced"}
+              onHoldModel={props.onHoldModel ?? (() => {})}
+              notes={null}
+              onStopMeasuring={() => {}}
+              readOnly={props.readOnly ?? false}
+              readVersion={server.readVersion}
+              robot={props.robot ?? null}
+              toolbar
+              updateDraft={server.updateDraft}
+              viewer={viewer}
+              viewTools={null}
+            />
+          </ComposerHandleContext>
+        </CadModelArea>
       </section>
       <textarea aria-label="Chat" onChange={(event) => setChat(event.target.value)} value={chat} />
     </>
@@ -1628,6 +1631,13 @@ const openWithChat = async () => {
     [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
   };
 };
+
+/** Points in these tests are relative to the viewer, which starts beside the tool rail. */
+function drawAround(from: ScreenPoint, to: ScreenPoint) {
+  const box = page.getByTestId("cad-circle").element().getBoundingClientRect();
+  const at = ({ x, y }: ScreenPoint) => ({ x: box.left + x, y: box.top + y });
+  return drawOnScreen(at(from), at(to));
+}
 
 const AREA = [
   { x: 200, y: 200 },

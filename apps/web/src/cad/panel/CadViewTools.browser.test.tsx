@@ -333,8 +333,8 @@ it("shows sizes in the unit the Part Studio uses", async () => {
     .toMatchTextContent(/4,800 mm²/);
 });
 
-it("measures an edge, then the distance to a second one", async () => {
-  await using app = await openBlock(760);
+it.each([380, 760])("measures an edge, then the distance to a second one, %i px", async (width) => {
+  await using app = await openBlock(width);
   await app.lookFromTop();
   await button("Measure").click();
   await app.clickAt([-0.04, 0, 0.015]);

@@ -23,7 +23,7 @@ export function CadToolRail({ children }: { readonly children: ReactNode }) {
         aria-label={gt`Model tools`}
         aria-orientation="vertical"
         onKeyDownCapture={moveAlong}
-        className="pointer-events-auto flex min-h-0 flex-col items-center gap-0.5 overflow-y-auto overscroll-contain rounded-xl border bg-card/92 p-1 shadow-xl [scrollbar-width:thin] pointer-coarse:[&_button]:min-h-11"
+        className="pointer-events-auto flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain rounded-xl border bg-card/92 p-1 shadow-xl [scrollbar-width:thin] pointer-coarse:[&_button]:min-h-11"
       >
         {children}
       </div>
@@ -32,5 +32,7 @@ export function CadToolRail({ children }: { readonly children: ReactNode }) {
 }
 
 export function ToolDivider() {
-  return <span aria-hidden className="my-0.75 h-px w-4 shrink-0 bg-border first:hidden" />;
+  return (
+    <span aria-hidden className="my-0.75 h-px w-4 shrink-0 self-center bg-border first:hidden" />
+  );
 }
