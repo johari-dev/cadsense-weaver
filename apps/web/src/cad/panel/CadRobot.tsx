@@ -569,7 +569,7 @@ function OpenedRobot(props: {
           {gt`The new parts may already be in Onshape.`}
         </p>
       ) : null}
-      {status.isOlderThanPart && !status.isLoading ? (
+      {status.isOlderThanPart && !status.isLoading && !batch?.finishing ? (
         <div
           className={cn(
             CAD_SURFACE_CLASS,
@@ -666,7 +666,7 @@ function OpenedRobot(props: {
           />
         ) : null}
         <InModelHeader at="start">
-          <SyncRobot status={status} actions={actions} />
+          <SyncRobot status={status} actions={actions} isUpdating={!!batch?.finishing} />
           <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
             <PartsCount
               {...counts}
@@ -753,7 +753,12 @@ function OpenedRobot(props: {
 }
 
 /** Reads the assembly from Onshape again. The new parts are kept apart, so there is nothing to lose. */
-function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions: CadActions }) {
+function SyncRobot(props: {
+  readonly status: CadAssemblyStatus;
+  readonly actions: CadActions;
+  /** Weaver reads it again by itself after a merge. A click would only start that anew. */
+  readonly isUpdating: boolean;
+}) {
   const { status, actions } = props;
   const gt = useGT();
   const synced = useRelativeTimeState(status.syncedAt);
@@ -764,7 +769,7 @@ function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions
   return (
     <HeaderButton
       icon={RefreshCwIcon}
-      disabled={isBusy}
+      disabled={isBusy || props.isUpdating}
       label={label}
       tooltip={tooltip}
       onClick={() => void actions.syncAssembly()}

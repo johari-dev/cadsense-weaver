@@ -224,7 +224,8 @@ function useBatchTitle() {
       case "merging":
         return gt`Merging into your main workspace`;
       case "merged-unverified":
-        return gt`Merged, not checked yet`;
+        // Until it stops, nobody has to do anything.
+        return batch.finishing ? gt`Checking your main workspace` : gt`Merged, not checked yet`;
       case "merged":
         return batch.agreed && isAllInMain(batch) ? gt`In Onshape's main` : gt`Merged`;
       case "merged-broken": {
@@ -1269,6 +1270,14 @@ function CheckMergeButton({ batch, actions }: Pick<BatchCardProps, "batch" | "ac
 function AfterMergeButtons(props: BatchCardProps) {
   const { batch, draft, syncing, actions, onDismiss } = props;
   const gt = useGT();
+  // It syncs and deletes by itself. Whoever did it too would only throw away what is being read.
+  if (batch.finishing)
+    return (
+      <p className="flex min-h-6 items-center gap-1.5 text-muted-foreground">
+        <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
+        {gt`Updating the panel`}
+      </p>
+    );
   if (draft !== null && isCopyBehind(batch, draft)) {
     return (
       <CadSyncButton
@@ -1747,7 +1756,7 @@ function usePlanSummary() {
   };
 }
 
-/** A send that merges by itself, in one line, and the way out for as long as main is untouched. */
+/** A send that goes on by itself, in one line, and the way out for as long as main is untouched. */
 function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
   const gt = useGT();
   const { state } = batch;
@@ -1757,11 +1766,13 @@ function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
     ? gt`Stopping`
     : state._tag === "merging"
       ? gt`Merging into your main workspace`
-      : state._tag === "applying" && batch.branchWorkspaceId !== null && total > 0
-        ? gt`Sending, ${{ sent: sentCount(batch) }} of ${{ total }}`
-        : state._tag === "draft" || state._tag === "applying"
-          ? gt`Sending to Onshape`
-          : gt`Checking in Onshape`;
+      : state._tag === "merged-unverified"
+        ? gt`Checking your main workspace`
+        : state._tag === "applying" && batch.branchWorkspaceId !== null && total > 0
+          ? gt`Sending, ${{ sent: sentCount(batch) }} of ${{ total }}`
+          : state._tag === "draft" || state._tag === "applying"
+            ? gt`Sending to Onshape`
+            : gt`Checking in Onshape`;
   return (
     <section
       aria-label={gt`Send to Onshape and merge`}
@@ -1770,7 +1781,7 @@ function GoingOn({ batch, draft, actions, notices }: BatchCardProps) {
       <div className="flex min-h-7 items-center gap-2">
         <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info" />
         <p className="min-w-0 flex-1 font-medium tabular-nums">{where}</p>
-        {state._tag === "merging" ? null : (
+        {["merging", "merged-unverified"].includes(state._tag) ? null : (
           <Button
             size="xs"
             variant="outline"
@@ -1859,6 +1870,7 @@ export function CadBatchCard(props: BatchCardProps) {
   const moreBroke = useMoreBroke();
   if (props.isOfOtherPart && leadsToDraft(batch)) return <OtherPartCard {...props} />;
   if (batch.agreed && isUnderWay(batch)) return <GoingOn {...props} />;
+  if (state._tag === "merged-unverified" && batch.finishing) return <GoingOn {...props} />;
   if (batch.agreed && state._tag === "merged" && isAllInMain(batch)) return <InMain {...props} />;
   switch (state._tag) {
     case "draft":
@@ -2175,13 +2187,17 @@ function MixedMerge({ batch }: Pick<BatchCardProps, "batch">) {
           before the first one.
         </T>
       </p>
-      <OpenTabInOnshape tab={plan.source} />
+      {/* Or it is as wide as the card. */}
+      <div className="flex">
+        <OpenTabInOnshape tab={plan.source} />
+      </div>
     </>
   );
 }
 
 /** What is left to do before the next changes can be applied. */
 function LeftToDo({ batch, draft }: Pick<BatchCardProps, "batch" | "draft">) {
+  if (batch.finishing) return null;
   if (!isCopyBehind(batch, draft)) {
     return !hasBranches(batch) ? null : (
       <p>
