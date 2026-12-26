@@ -219,7 +219,8 @@ const makeWorld = Effect.gen(function* () {
         { id: "OLD", size: [0.1, 0.1, 0.1], holes: 0, segments: 8, position: [0, 0, 0] },
       ]);
       const ofOld = faces.bodies.flatMap((body) => body.faces.map((face) => face.id));
-      yield* Context.get(services, CadModels.CadModels).save({
+      const models = Context.get(services, CadModels.CadModels);
+      yield* models.save({
         threadId,
         source: { _tag: "synced", base: source },
         microversionId: source.microversionId,
@@ -229,6 +230,7 @@ const makeWorld = Effect.gen(function* () {
         solidParts: new Map(),
         faceFeatureIds: new Map(ofOld.map((face) => [face, [madeBy]])),
       });
+      return (yield* models.read({ threadId, source: { _tag: "synced", base: source } })).modelId;
     }),
     /** With the draft as it is by then. */
     takeNow: (
@@ -380,6 +382,20 @@ live("S9 a draft without a body has none, whatever Onshape had at the last sync"
     world.gate.rebuilt = Effect.succeed(built);
     yield* drawing.draw({ threadId });
     expect((yield* world.robotWhen(() => true)).placed).toEqual([]);
+  }),
+);
+
+live("S12 the bodies of one rebuild are never said to be of a draft that has gone on", (world) =>
+  Effect.gen(function* () {
+    yield* world.drawAsUser(threadId, bracket);
+    const modelId = yield* world.saveSynced(BASE);
+    const drawing = yield* world.start;
+    const { revision: draftRevision } = yield* world.mirror.readDraft({ threadId });
+    const result = { draftRevision, features: [], stop: null, leftOut: [], modelId };
+    const bodies = drawing.bodiesIn({ threadId, result });
+    expect(yield* bodies).toHaveLength(1);
+    yield* world.editAsUser(threadId, [thickness("20 mm")]);
+    expect(yield* Effect.flip(bodies)).toMatchObject({ reason: "draft-changed" });
   }),
 );
 

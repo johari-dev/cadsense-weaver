@@ -71,7 +71,7 @@ export class CadPlacedDrawing extends Context.Service<
       },
       CadLocalError
     >;
-    /** The bodies of just this rebuild, which is of the draft as it is now. Empty when it made none. */
+    /** The bodies of just this rebuild, or `draft-changed` if the draft has gone on. Empty when it made none. */
     readonly bodiesIn: (
       input: CadThreadInput & { readonly result: CadLocalResult },
     ) => Effect.Effect<ReadonlyArray<DraftBody>, CadLocalError>;
@@ -280,7 +280,13 @@ const make = Effect.gen(function* () {
   const bodiesIn: CadPlacedDrawing["Service"]["bodiesIn"] = ({ threadId, result }) =>
     result.modelId === null
       ? Effect.succeed([])
-      : bodiesOf(threadId, result).pipe(Effect.map((draft) => draft?.bodies ?? []));
+      : bodiesOf(threadId, result).pipe(
+          Effect.filterOrFail(
+            (draft) => draft === null || draft.revision === result.draftRevision,
+            () => new CadRequestError({ reason: "draft-changed" }),
+          ),
+          Effect.map((draft) => draft?.bodies ?? []),
+        );
 
   const inDraft: CadPlacedDrawing["Service"]["inDraft"] = Effect.fn("CadPlacedDrawing.inDraft")(
     function* ({ threadId, parts, draftRevision }) {
