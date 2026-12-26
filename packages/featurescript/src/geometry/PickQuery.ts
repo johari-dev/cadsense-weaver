@@ -250,33 +250,73 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a.size === b.size && [...a].every((id) => b.has(id));
 
 /**
- * Whether `named` is how Onshape shortens a list of more than six curves: to its first three and its last
- * three, as the sketch has them. So it saved names of 7, 8, 9, 10 and 13 curves in a part of 2026; one
- * saved by an earlier version names all 16.
+ * Whether `named` is how Onshape shortens a list of more than six curves of one sketch: to its first three
+ * and its last three, as the sketch has them. So it saved names of 7, 8, 9, 10 and 13 curves in a part of
+ * 2026; one saved by an earlier version names all 16.
  */
 function isShortened(state: GeometryState, all: ReadonlySet<string>, named: ReadonlySet<string>) {
   if (named.size !== 6 || all.size <= 6) return false;
-  const placed = [...all].map((id) => ({ id, order: state.entities.get(id)?.order }));
-  if (placed.some(({ order }) => order === undefined)) return false;
+  const placed = [...all].map((id) => {
+    const curve = state.entities.get(id);
+    return { id, order: curve?.order, sketch: curve?.createdBy[0] };
+  });
+  if (placed.some(({ order, sketch }) => order === undefined || sketch !== placed[0]!.sketch))
+    return false;
   const inOrder = placed.toSorted((a, b) => a.order! - b.order!).map(({ id }) => id);
   return sameSet(new Set([...inOrder.slice(0, 3), ...inOrder.slice(-3)]), named);
 }
 
 /**
- * Whether the curves `named` bound one of their sketch's regions, all of them and no other. Then a name
- * that lists them is whole, and what it stands for is gone when nothing was made of just those.
+ * Whether a sketch has something else that `named` can stand for than what is bounded by the curves `all`:
+ * regions that together have just those six around them, for which the name is whole, or a region of other
+ * curves with the same first and last three. If it was that, it's gone, and `all` is not what was picked.
  */
-function isWhole({ oc, state }: QueryEnv, named: ReadonlySet<string>) {
-  const [sketch] = [...named].flatMap((id) => state.entities.get(id)?.createdBy[0] ?? []);
-  const drawn = [...state.entities.values()].filter(
-    ({ createdBy, sketch: origin }) => createdBy[0] === sketch && origin !== null,
-  );
-  const edges = new ShapeSet<string>(oc);
-  for (const { id, type, shape } of drawn) if (type === "EDGE") edges.set(shape, id);
-  return drawn.some(({ type, shape }) => {
-    if (type !== "FACE") return false;
-    const around = subShapes(oc, shape, "EDGE").flatMap((edge) => edges.get(edge) ?? []);
-    return sameSet(rootsOf(state, around), named);
+function mayBeOther(
+  { oc, state }: QueryEnv,
+  all: ReadonlySet<string>,
+  named: ReadonlySet<string>,
+): boolean {
+  const drawn = new Map<string, Entity[]>();
+  for (const entity of state.entities.values()) {
+    const [sketch] = entity.createdBy;
+    if (entity.sketch !== null && sketch !== undefined)
+      drawn.set(sketch, [...(drawn.get(sketch) ?? []), entity]);
+  }
+  return [...drawn.values()].some((entities) => {
+    const curves = new ShapeSet<ReadonlySet<string>>(oc);
+    for (const { id, type, shape } of entities)
+      if (type === "EDGE") curves.set(shape, rootsOf(state, [id]));
+    const regions = entities.flatMap(({ type, shape }) =>
+      type === "FACE" ? [subShapes(oc, shape, "EDGE")] : [],
+    );
+    const isNamed = (edge: Shape) => [...(curves.get(edge) ?? [])].some((id) => named.has(id));
+    const around = (edges: readonly Shape[]) =>
+      new Set(edges.flatMap((edge) => [...(curves.get(edge) ?? [])]));
+    if (
+      regions.some((edges) => {
+        const own = around(edges);
+        return isShortened(state, own, named) && !sameSet(own, all);
+      })
+    )
+      return true;
+    // Regions with another curve between them only go together, and one with such a curve on its outside
+    // is never bounded by those named.
+    const uses = new ShapeSet<number[]>(oc);
+    regions.forEach((edges, i) => {
+      for (const edge of edges) if (!isNamed(edge)) uses.set(edge, [...(uses.get(edge) ?? []), i]);
+    });
+    const open = new Set<number>();
+    const queue = regions.flatMap((edges, i) =>
+      edges.some((edge) => uses.get(edge)?.length === 1) ? [i] : [],
+    );
+    while (queue.length) {
+      const next = queue.pop()!;
+      if (open.has(next)) continue;
+      open.add(next);
+      for (const edge of regions[next]!) queue.push(...(uses.get(edge) ?? []));
+    }
+    const closed = around(regions.filter((_, i) => !open.has(i)).flat());
+    return [...named].every((id) => closed.has(id));
   });
 }
 
@@ -314,8 +354,13 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
           made.kind === origin && made.operation.join(".") === operation ? made.from : [],
         );
     const exact = made.filter((id) => sameSet(rootsOf(env.state, from(id)), wanted));
-    if (exact.length > 0 || isWhole(env, wanted)) return exact;
-    return made.filter((id) => isShortened(env.state, rootsOf(env.state, from(id)), wanted));
+    // A face at an end is bounded as the body is. An edge's curves are those that met at its corner.
+    if (exact.length > 0 || !(type === "BODY" || (type === "FACE" && origin !== "SWEPT")))
+      return exact;
+    return made.filter((id) => {
+      const all = rootsOf(env.state, from(id));
+      return isShortened(env.state, all, wanted) && !mayBeOther(env, all, wanted);
+    });
   }
   switch (kind) {
     case "DUMMY":

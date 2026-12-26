@@ -103,40 +103,120 @@ describe("parts named by their edges", () => {
     expect(volumes(...cut(bodyOf("c0", "c1", "c2", "c3", "c4", "c5")))).toEqual(cutC);
   });
 
+  // A disc with a chain of five circles across it. What's above and below has the same six curves, but for
+  // what's drawn between the others: then the name of the one is the shortened name of the other.
+  const chain = [-20, -10, 0, 10, 20].map((x, i) => circle(`s${i}`, [x, 0], 6));
+  const chainWith = (...between: NonNullable<FeatureJson["entities"]>) => [
+    ...chain.slice(0, 2),
+    ...between,
+    ...chain.slice(2),
+  ];
+  const holeAbove = circle("hole", [0, 14], 2);
+  const region = (x: number, y: number, of = "Stairs") =>
+    `qContainsPoint(qSketchRegion(makeId("${of}")), vector(${x}, ${y}, 0) * millimeter)`;
+  const raised = (...regions: string[]) =>
+    feature("Up", "extrude", [
+      choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+      choice("operationType", "NewBodyOperationType", "NEW"),
+      written("entities", ...regions),
+      choice("endBound", "BoundingType", "BLIND"),
+      amount("depth", "1 mm"),
+    ]);
+  const [below, above] = [region(-5, -12), region(5, 12)];
+  const lower = bodyOf("disc", "s0", "s1", "s2", "s3", "s4");
+  const drill = (scope: Saved) => [
+    sketch("Holes", circle("h", [-5, -14], 2), circle("i", [8, 14], 2)),
+    extrude("Cut", "Holes", "1 mm", picks("booleanScope", scope)),
+  ];
+  const gone = /fits nothing in the local model/;
+
   it("doesn't take a whole name of six for a shortened one once its part is gone", () => {
-    // A disc with a chain of five circles across it. What's above and below has the same six curves, but
-    // for a hole above, drawn between the others. So the lower one's name is the upper one's shortened.
-    const chain = [-20, -10, 0, 10, 20].map((x, i) => circle(`s${i}`, [x, 0], 6));
-    const drawn = sketch(
-      "Stairs",
-      circle("disc", [0, 0], 20),
-      ...chain.slice(0, 2),
-      circle("hole", [0, 14], 2),
-      ...chain.slice(2),
-    );
-    const region = (x: number, y: number) =>
-      `qContainsPoint(qSketchRegion(makeId("Stairs")), vector(${x}, ${y}, 0) * millimeter)`;
-    const raised = (...regions: string[]) =>
-      feature("Up", "extrude", [
-        choice("bodyType", "ExtendedToolBodyType", "SOLID"),
-        choice("operationType", "NewBodyOperationType", "NEW"),
-        written("entities", ...regions),
-        choice("endBound", "BoundingType", "BLIND"),
-        amount("depth", "1 mm"),
-      ]);
-    const lower = bodyOf("disc", "s0", "s1", "s2", "s3", "s4");
-    const drill = [
-      sketch("Holes", circle("h", [0, -14], 2), circle("i", [8, 14], 2)),
-      extrude("Cut", "Holes", "1 mm", picks("booleanScope", lower)),
-    ];
-    const [below, above] = [region(0, -10), region(5, 12)];
+    const drawn = sketch("Stairs", circle("disc", [0, 0], 20), ...chainWith(holeAbove));
     const [whole] = volumes(drawn, raised(below));
     const [withHole] = volumes(drawn, raised(above));
     expect(whole! - withHole!).toBeCloseTo(4 * Math.PI, 6);
-    expect(volumes(drawn, raised(below, above), ...drill)).toEqual(
+    expect(volumes(drawn, raised(below, above), ...drill(lower))).toEqual(
       near(whole! - 4 * Math.PI, withHole!),
     );
-    expect(rebuilt(drawn, raised(above), ...drill).why).toMatch(/fits nothing in the local model/);
+    expect(rebuilt(drawn, raised(above), ...drill(lower)).why).toMatch(gone);
+  });
+
+  it("nor where it was of two regions that went together", () => {
+    const divider = line("d", [0, -6], [0, -20]);
+    const drawn = sketch("Stairs", circle("disc", [0, 0], 20), ...chainWith(holeAbove, divider));
+    const both = [below, region(5, -12)];
+    expect(rebuilt(drawn, raised(...both), ...drill(lower)).why).toBe("");
+    expect(rebuilt(drawn, raised(above), ...drill(lower)).why).toMatch(gone);
+    const top = made("CAP_FACE", "FACE", "Up/opExtrude", {
+      isStart: false,
+      ...from(...["disc", "s0", "s1", "s2", "s3", "s4"].map(curve)),
+    });
+    const onTop = feature("Top", "newSketch", [picks("sketchPlane", top)], {
+      btType: "BTMSketch-151",
+      entities: [circle("t", [0, 0], 1)],
+      constraints: [],
+    });
+    expect(rebuilt(drawn, raised(...both), onTop).why).toBe("");
+    expect(rebuilt(drawn, raised(above), onTop).why).toMatch(gone);
+  });
+
+  it("nor one of two regions with the same shortened name for the other", () => {
+    const drawn = sketch(
+      "Stairs",
+      circle("disc", [0, 0], 20),
+      ...chainWith(holeAbove, circle("other", [-5, -14], 1)),
+    );
+    for (const one of [above, below])
+      expect(rebuilt(drawn, raised(one), ...drill(lower)).why).toMatch(gone);
+  });
+
+  it("nor with an outline that the sketch has from the face it's on", () => {
+    const base = [sketch("Base", circle("disc", [0, 0], 20)), extrude("Under", "Base", "1 mm")];
+    const drawn = feature(
+      "Stairs",
+      "newSketch",
+      [written("sketchPlane", 'qCapEntity(makeId("Under"), CapType.END, EntityType.FACE)')],
+      { btType: "BTMSketch-151", entities: chainWith(holeAbove), constraints: [] },
+    );
+    const disc = made("SKETCH_ENTITY", "EDGE", "Base/wireOp", { sketchEntityId: "disc" });
+    const at = (x: number, y: number) =>
+      `qContainsPoint(qCreatedBy(makeId("Stairs"), EntityType.FACE), vector(${x}, ${y}, 1) * millimeter)`;
+    const own = ["s0", "s1", "s2", "s3", "s4"].map(curve);
+    for (const curves of [
+      [disc, ...own],
+      [...own, disc],
+    ]) {
+      const pick = made("SWEPT_BODY", "BODY", "Up/opExtrude", from(...curves));
+      const cutIt = drill(pick);
+      expect(rebuilt(...base, drawn, raised(at(-5, -12)), ...cutIt).why).toBe("");
+      expect(rebuilt(...base, drawn, raised(at(5, 12)), ...cutIt).why).toMatch(gone);
+    }
+  });
+
+  it("doesn't take the corner of six curves for one where a seventh meets them", () => {
+    // Six circles through (-10, 0) and (10, 0), and one that touches the first of them at (10, 0) only.
+    const through = [0, 5, 10, -5, -10, 15].map((y, i) =>
+      circle(`t${i}`, [0, y], Math.hypot(10, y)),
+    );
+    const drawn = sketch(
+      "Stairs",
+      ...through.slice(0, 3),
+      circle("extra", [7, 0], 3),
+      ...through.slice(3),
+    );
+    const corner = made(
+      "SWEPT_EDGE",
+      "EDGE",
+      "Up/opExtrude",
+      from(...["t0", "t1", "t2", "t3", "t4", "t5"].map(curve)),
+    );
+    const round = feature("Round", "fillet", [
+      choice("filletType", "FilletType", "EDGE"),
+      picks("entities", corner),
+      amount("radius", "0.02 mm"),
+    ]);
+    expect(rebuilt(drawn, raised(region(-9.5, -1)), round).why).toBe("");
+    expect(rebuilt(drawn, raised(region(9.5, -1)), round).why).toMatch(gone);
   });
 
   it.each([

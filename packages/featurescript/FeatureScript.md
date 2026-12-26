@@ -52,8 +52,11 @@ pick must fit exactly one entity the operation made. If it fits none or several 
 of those is left), or says something not understood, the feature stops: the nearest face could be
 the wrong one. Several picks can be saved as one, a union of them. A name that lists the curves
 something came from has to list all of them, but Onshape shortens a list of more than six to its
-first and last three, in the sketch's order. A list of six is taken for one of those only when the
-sketch has no region of just those six. Resolved so far: default and construction planes, sketch regions, extrude and revolve
+first and last three, in the sketch's order. A list of six is only taken for one of those for a part
+or a face at its end, made from one sketch that has nothing else the list could stand for: neither
+regions that together have just those six around them, such as a round plate with its middle holes
+filled in, nor another region of more curves with the same first and last three.
+Resolved so far: default and construction planes, sketch regions, extrude and revolve
 sides, caps, edges and corners, boolean copies, merges, split pieces and new edges, the faces and
 edges fillets and chamfers leave, and pattern copies.
 
