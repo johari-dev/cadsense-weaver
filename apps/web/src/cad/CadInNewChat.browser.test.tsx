@@ -138,7 +138,7 @@ it("E9 discarding it can be undone", async () => {
   (page.getByRole("button", { name: "Discard draft" }).element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(row).not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: /undo$/i }).click();
   await expect.element(row).toHaveAccessibleName(/^Gearbox plate, Unsent draft/);
   expect(app.session()).toMatchObject({ threadId: app.threadId, cad: { name: "Gearbox plate" } });
 });

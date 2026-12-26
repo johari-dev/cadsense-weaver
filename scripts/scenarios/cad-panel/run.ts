@@ -476,6 +476,58 @@ chapter("The ordinary way", async () => {
   });
 });
 
+chapter("A part before the first message", async () => {
+  const row = () => running.page.getByTestId("sidebar-draft-row");
+  let threads = 0;
+  await step("A new chat offers CAD, and opens a part", async (page) => {
+    onshape.fake.clearInterference();
+    onshape.sitDown("ada");
+    removeBranches(onshape.fake);
+    // Something to go to and come back from.
+    await openThread("Beside the empty chat");
+    await page.evaluate(() => void (location.hash = "#/"));
+    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    threads = await page.locator('[data-sidebar-row^="thread:"]').count();
+    await openCadPanel();
+    check("Nothing is open, so the list says nothing", await row().count(), 0);
+    await panel().getByLabel("Onshape link").fill(Onshape.PART_STUDIO_LINK);
+    await button("Open").click();
+    await button("14 features").waitFor();
+    await seesLiveModel(page);
+    await row().getByText("Bracket").first().waitFor();
+    return [
+      check(
+        "Threads in the list",
+        await page.locator('[data-sidebar-row^="thread:"]').count(),
+        threads,
+      ),
+    ];
+  });
+  await step("Another chat, and back: the part is still there", async (page) => {
+    await showThread("Beside the empty chat");
+    await panel().waitFor({ state: "detached" });
+    await row().click();
+    await page.getByRole("heading", { name: /^What should we work on/ }).waitFor();
+    await button("14 features").waitFor();
+    await seesLiveModel(page);
+  });
+  await step("The first message goes to the agent, who has the part", async (page) => {
+    await sendMessage("Set #width to 92 mm");
+    await untilWidth(page, 92);
+    await agentSaid(page, "I set #width to 92 mm");
+    await lineUnder(page, "Set #width to 92 mm").getByText("1 change to the model").waitFor();
+    await row().waitFor({ state: "detached" });
+    return [
+      check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1),
+      check(
+        "Threads in the list",
+        await page.locator('[data-sidebar-row^="thread:"]').count(),
+        threads + 1,
+      ),
+    ];
+  });
+});
+
 chapter("Two threads", async () => {
   await step("The first thread has a picked face", async (page) => {
     await openBracket("First thread");
