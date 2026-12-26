@@ -1,5 +1,6 @@
 import {
   CadColor,
+  NonBlankString,
   type CadShapeSource,
   type OnshapeCall,
   type OnshapeTooLargeError,
@@ -26,6 +27,33 @@ const decodeParts = Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown));
 const decodePartColor = Schema.decodeUnknownOption(PartColor);
 const decodePartBody = Schema.decodeUnknownOption(PartBody);
 const isColor = Schema.is(CadColor);
+
+const ListedPart = Schema.Struct({
+  elementId: Schema.String,
+  microversionId: Schema.String,
+  configurationId: Schema.NullOr(Schema.Literal("")),
+  partId: NonBlankString,
+  partIdentity: Schema.NullOr(NonBlankString),
+  bodyType: Schema.Literals(["solid", "sheet", "wire"]),
+});
+const decodeIdentities = Schema.decodeUnknownOption(Schema.Array(ListedPart));
+
+/** Unlike the drawable bodies, this must account for every row, including hidden parts and curves. */
+export const partIdentities = (body: unknown, elementId: string, microversionId: string) => {
+  const parts = decodeIdentities(body);
+  if (Option.isNone(parts)) return null;
+  const byId = new Map<string, typeof ListedPart.Type>();
+  for (const part of parts.value) {
+    if (
+      part.elementId !== elementId ||
+      part.microversionId !== microversionId ||
+      byId.has(part.partId)
+    )
+      return null;
+    byId.set(part.partId, part);
+  }
+  return byId;
+};
 
 /**
  * Null when Onshape has nothing to draw: it refuses the request or its answer is empty. Other refusals,
@@ -138,15 +166,19 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
     })
     .pipe(
       // Refused, there is no list, and that reads as no parts list at all.
-      Effect.flatMap(({ body }) => decodeParts(body)),
-      Effect.map((parts) => ({
+      Effect.flatMap(({ body, status }) =>
+        decodeParts(body).pipe(Effect.map((parts) => ({ parts, status }))),
+      ),
+      Effect.map(({ parts, status }) => ({
+        identities: status === 200 ? partIdentities(parts, elementId, microversionId) : null,
         parts,
         // A curve has no faces, so nothing is missing without its shape.
         drawable: parts.filter(
           (part) => !Option.exists(decodePartBody(part), ({ bodyType }) => bodyType === "wire"),
         ),
       })),
-      Effect.map(({ parts, drawable }) => ({
+      Effect.map(({ parts, drawable, identities }) => ({
+        identities,
         partColors: new Map(
           parts.flatMap((part) => {
             const decoded = decodePartColor(part);
@@ -191,17 +223,18 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
       continue;
     }
     if ("facesGlb" in answer) {
-      const { partColors, solidParts } = yield* listParts.pipe(
+      const { partColors, solidParts, identities } = yield* listParts.pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Onshape did not list the parts.", { cause }).pipe(
             Effect.as({
+              identities: null,
               partColors: new Map<string, CadColor>(),
               solidParts: new Map<string, boolean>(),
             }),
           ),
         ),
       );
-      return { shape: { ...answer, partColors, solidParts }, partsWithoutShape: 0 };
+      return { shape: { ...answer, partColors, solidParts }, partsWithoutShape: 0, identities };
     }
     failure = answer;
   }
@@ -219,5 +252,5 @@ export const readGeometry = Effect.fn("readGeometry")(function* (input: {
       elementId,
       partsWithoutShape,
     });
-  return { shape: null, partsWithoutShape };
+  return { shape: null, partsWithoutShape, identities: null };
 });
