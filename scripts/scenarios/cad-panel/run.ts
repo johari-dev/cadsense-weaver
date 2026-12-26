@@ -583,9 +583,9 @@ chapter("A new hole", async () => {
   await step("The same hole, sealed inside the part, is named before the merge", async (page) => {
     onshape.sealHoles(true);
     await apply();
-    await readyAndChecked(page);
-    // This computer cannot build a hole that hangs on a click, so there is no preview to compare with.
-    await sees("Weaver could not compare Onshape's shape with one from this computer.");
+    // The preview has the hole open, so both checks find it.
+    await card(ANOTHER_SHAPE).waitFor();
+    await seesLiveModel(page);
     await sees(WARNING);
     const said = await panel().getByText(WARNING).first().innerText();
     return [said, check("It names the hole", said.includes("Hole 1"), true)];

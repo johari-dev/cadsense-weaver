@@ -424,8 +424,13 @@ it.live(
             query("booleanScope", part),
           ],
         });
-        // The push takes the end with it.
-        yield* world.edit(mine, [addLast(push, bracket.at(-1)!.featureId)]);
+        // The push takes the end with it. Beside rounded corners it would leave no face its name.
+        const [corners, root] = bracket.slice(-2);
+        yield* world.edit(mine, [
+          { _tag: "delete-feature", featureId: root!.featureId },
+          { _tag: "delete-feature", featureId: corners!.featureId },
+          addLast(push, bracket.at(-3)!.featureId),
+        ]);
         assert.deepEqual(yield* ends, { START: true, END: false });
         // Without the base nothing can be built to the end.
         yield* world.edit(mine, [
