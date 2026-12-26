@@ -89,6 +89,8 @@ export interface CadEditSlotProps {
   readonly readOnly: boolean;
   /** False while a batch is open for this part or the model is loading. */
   readonly toolbar: boolean;
+  /** For what it says at the bottom of the model, while a card is there. Null while that place is free. */
+  readonly wordsPlace: HTMLElement | null;
   /** Buttons for looking at the model, for the toolbar. */
   readonly viewTools: ReactNode;
   /** What the panel says about the model, for below the model. */

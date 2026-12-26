@@ -1234,7 +1234,6 @@ it("knows the part's own batch, whatever news of it comes first", async () => {
   const isOwn = async () => {
     await expect.element(page.getByText("Draft locked")).toBeInTheDocument();
     await expect.element(page.getByText(/are for another Part Studio/)).not.toBeInTheDocument();
-    await expect.element(page.getByText("Toolbar here")).not.toBeInTheDocument();
   };
   // Before the panel knows of the link, then while the draft is read again.
   await act(() => cad.set({ batch }));

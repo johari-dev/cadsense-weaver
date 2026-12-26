@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { type ReactNode, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import {
   AlertDialog,
@@ -110,8 +111,10 @@ export interface CadEditLayerProps {
   readonly batch: CadBatch | null;
   /** The model on screen: as last synced, or as that batch rebuilt it, or as this computer did. */
   readonly shows: "synced" | "batch" | CadLocalResult;
-  /** False while a card covers the bottom of the model. */
+  /** False while there is no model to use it on. */
   readonly toolbar: boolean;
+  /** For what this says at the bottom of the model, while a card is there. Null while that place is free. */
+  readonly wordsPlace: HTMLElement | null;
   /** Measure, section, explode and views, placed in the toolbar. */
   readonly viewTools: ReactNode;
   /** What the panel says about the model, placed below the model. */
@@ -903,6 +906,33 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   const selected = findIn(draft.workingFeatures, selection?.featureId ?? null);
   const featureCount = draft.workingFeatures.length;
 
+  const words = (
+    <>
+      {/* A size that is only selected says nothing, or every other change would. */}
+      {hint === null || ("none" in hint && tool === null && typed === null) ? null : (
+        <p className="rounded-md border bg-card px-2 py-1" role="status">
+          <HintText hint={hint} />
+        </p>
+      )}
+      {props.notes}
+      {circling === null ? null : <div ref={setCirclePrompt} className="empty:hidden" />}
+      {notice === null ? null : (
+        <div
+          className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
+          role="alert"
+        >
+          <TriangleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
+          <span>{notice}</span>
+          <IconButton icon={XIcon} label={gt`Dismiss`} onClick={() => setNotice(null)} />
+        </div>
+      )}
+      {tool === null || viewer === null || lastPick(tool) !== null ? null : (
+        <p className="rounded-md border bg-card px-2 py-1" role="status">
+          {open?.problem ?? m(TOOL_PROMPTS[tool.kind])}
+        </p>
+      )}
+    </>
+  );
   return (
     <div
       ref={root}
@@ -1044,31 +1074,13 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         </InModelHeader>
       )}
 
-      <div className="absolute inset-x-2.5 bottom-2.5 ml-(--cad-rail) mb-(--cad-row) flex flex-col items-center gap-1.5">
-        {/* A size that is only selected says nothing, or every other change would. */}
-        {hint === null || ("none" in hint && tool === null && typed === null) ? null : (
-          <p className="rounded-md border bg-card px-2 py-1" role="status">
-            <HintText hint={hint} />
-          </p>
-        )}
-        {props.notes}
-        {circling === null ? null : <div ref={setCirclePrompt} className="empty:hidden" />}
-        {notice === null ? null : (
-          <div
-            className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2"
-            role="alert"
-          >
-            <TriangleAlertIcon className="size-3.5 shrink-0 text-warning-foreground" />
-            <span>{notice}</span>
-            <IconButton icon={XIcon} label={gt`Dismiss`} onClick={() => setNotice(null)} />
-          </div>
-        )}
-        {tool === null || viewer === null || lastPick(tool) !== null ? null : (
-          <p className="rounded-md border bg-card px-2 py-1" role="status">
-            {open?.problem ?? m(TOOL_PROMPTS[tool.kind])}
-          </p>
-        )}
-      </div>
+      {props.wordsPlace === null ? (
+        <div className="absolute inset-x-2.5 bottom-2.5 ml-(--cad-rail) mb-(--cad-row) flex flex-col items-center gap-1.5">
+          {words}
+        </div>
+      ) : (
+        createPortal(words, props.wordsPlace)
+      )}
       {props.toolbar ? (
         <CadToolRail>
           <ToolButton

@@ -924,8 +924,9 @@ function OpenedPartStudio(props: {
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
   // A batch of another part stays out of the way of this one.
+  const isCardBelow = batch !== null && !isOther;
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = (batch === null || isOther) && !isLoading(phase);
+  const toolbar = !isLoading(phase);
   const { EditLayer } = cadPanelSlots;
   // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
   const needsSignIn = signedOut && (props.syncedAt !== null || batch !== null);
@@ -974,7 +975,8 @@ function OpenedPartStudio(props: {
   };
   // A milestone has no editing layer to ask it.
   usePanelKeys({ escape: () => !hasEditLayer && closeTool() });
-  const notesWithEdits = toolbar && hasEditLayer;
+  const notesWithEdits = toolbar && hasEditLayer && !isCardBelow;
+  const [wordsPlace, setWordsPlace] = useState<HTMLDivElement | null>(null);
   const notes = (
     <>
       <ModelNote
@@ -1146,6 +1148,7 @@ function OpenedPartStudio(props: {
           toolbar={toolbar}
           viewTools={viewTools}
           notes={notesWithEdits ? notes : null}
+          wordsPlace={notesWithEdits ? null : wordsPlace}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
           onEscape={closeTool}
@@ -1236,6 +1239,12 @@ function OpenedPartStudio(props: {
       <div className="absolute inset-x-2.5 bottom-2.5 mb-(--cad-row) ml-(--cad-rail) flex max-h-[calc(100%-4rem-var(--cad-row))] flex-col items-center gap-2 @2xl:contents">
         <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:mb-(--cad-row) @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
           {notesWithEdits ? null : notes}
+          {notesWithEdits ? null : (
+            <div
+              ref={setWordsPlace}
+              className="flex max-w-full flex-col items-center gap-1.5 empty:hidden"
+            />
+          )}
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}

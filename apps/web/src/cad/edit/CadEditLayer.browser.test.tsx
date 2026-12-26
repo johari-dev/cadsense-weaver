@@ -417,6 +417,7 @@ function Panel(props: {
               newestRevision={props.newestRevision ?? state.draft.revision}
               onShowNow={props.now === undefined || isNow ? null : () => setNow(true)}
               toolbar
+              wordsPlace={null}
               updateDraft={server.updateDraft}
               viewer={isNow && props.isLoaded === false ? null : viewer}
               viewTools={null}
