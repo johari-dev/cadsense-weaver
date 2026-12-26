@@ -79,7 +79,7 @@ export const Group = driveInput({
   axis: Schema.optionalKey(
     Schema.Struct({
       direction: Vector.annotate({
-        description: "Positive direction in robot XYZ. Use the right hand for rotations.",
+        description: "Positive direction in the assembly's XYZ. Use the right hand for rotations.",
       }),
       atMm: Schema.optionalKey(Vector),
       source: Source,

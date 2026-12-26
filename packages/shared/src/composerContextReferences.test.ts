@@ -366,7 +366,7 @@ describe("provider projection", () => {
       "on face JUC of part JHD: middle 12.5, 0, 6; reaches X 2.5..22.5, Y -10..10, Z 6..6",
     );
     expect(told).toContain(
-      'on the robot, in its own mm, as last synced: middle 112.5, 0, 306 for "arm p2"; middle -112.5, 0, 306 for "arm p3"; and 2 more copies',
+      'in the assembly, in its own mm, as last synced: middle 112.5, 0, 306 for "arm p2"; middle -112.5, 0, 306 for "arm p3"; and 2 more copies',
     );
     const [flat, holed, cut] = told.split("\n").filter((line) => line.startsWith("on "));
     expect(flat).not.toContain("not on");

@@ -976,7 +976,7 @@ live("says beside the picture that the part is older than the robot", () =>
     world.lag = "has-work";
     const { notShown, notes } = (yield* call()).structuredContent;
     expect(notShown).toHaveLength(1);
-    expect(notes.join(" ")).toContain("OLDER THAN THE ROBOT");
+    expect(notes.join(" ")).toContain("OLDER THAN THE ASSEMBLY");
   }),
 );
 

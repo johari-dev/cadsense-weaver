@@ -2251,7 +2251,7 @@ chapter("The whole robot", async () => {
     check("The face, by its id", /^on face \S+ of part \S+: /.test(told), true);
     check(
       "Where both copies are",
-      /on the robot.*: middle .+ for ".+"; middle .+ for ".+"/.test(told),
+      /in the assembly.*: middle .+ for ".+"; middle .+ for ".+"/.test(told),
       true,
     );
     NodeFS.copyFileSync(
@@ -2571,7 +2571,7 @@ chapter("A new part for the robot", async () => {
     await sendMessage("Place the part on the robot at 60, 60, 350 and -140, 60, 350");
     // The same way as the panel shows.
     await page
-      .getByText(/add an empty Part Studio to the robot's document in Onshape/)
+      .getByText(/add an empty Part Studio to the assembly's document in Onshape/)
       .first()
       .waitFor({ timeout: 60_000 });
     await panel()

@@ -54,7 +54,8 @@ export const makeDriveParts = Effect.gen(function* () {
         : status.shapes.includes("ready"))
     )
       return yield* new DriveError({
-        message: "The current robot is not ready. Read the robot again before checking its drive.",
+        message:
+          "The current assembly is not ready. Read the assembly again before checking its drive.",
       });
 
     const parts = new Map<string, unknown>();

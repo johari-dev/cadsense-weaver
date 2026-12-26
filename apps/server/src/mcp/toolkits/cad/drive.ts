@@ -28,7 +28,7 @@ const limits = `${STROKE_UNKNOWN} ${POSITION_NOTE} ${GRIP_NOTE}`;
 const ReadDrive = Tool.make("cad_read_drive", {
   ...shared,
   description:
-    "Read this robot's local drive study and revision. Read again after a context change. Reinspect review.reinspect groups on the current robot. For a CAD-only request use the open robot and CAD tools only, without reading or writing project files. Follow local.nextCursor with localCursor to see all local parts. Use cad_read_robot with their IDs for positions.",
+    "Read this assembly's local drive study and revision. Read again after a context change. Reinspect review.reinspect groups on the current assembly. For a CAD-only request use the open assembly and CAD tools only, without reading or writing project files. Follow local.nextCursor with localCursor to see all local parts. Use cad_read_robot with their IDs for positions.",
   parameters: Schema.Struct({ localCursor: Schema.optionalKey(NonNegativeInt) }),
 })
   .annotate(Tool.Title, "Read the drive study")
@@ -40,7 +40,7 @@ const ReadDrive = Tool.make("cad_read_drive", {
 const ProposeDrive = Tool.make("cad_propose_drive", {
   ...shared,
   dependencies: [...shared.dependencies, ThreadManagementService.ThreadManagementService],
-  description: `Save or correct a complete proposal for what drives the open robot, including locally placed parts. Inspect cad_read_robot and cad_view_robot first. Connect moving groups to their inputs. Ratios are output per input. Use absolute slide motion and shaft rotation with carriers held still. Include projecting hardware. For a relevant gap, give only the two IDs in gaps. List missing evidence in omissions. This saves a proposal only and never edits CAD. Report guesses as guesses. ${limits}`,
+  description: `Save or correct a complete proposal for what drives the open assembly, including locally placed parts. Inspect cad_read_robot and cad_view_robot first. Connect moving groups to their inputs. Ratios are output per input. Use absolute slide motion and shaft rotation with carriers held still. Include projecting hardware. For a relevant gap, give only the two IDs in gaps. List missing evidence in omissions. This saves a proposal only and never edits CAD. Report guesses as guesses. ${limits}`,
   parameters: Schema.Struct({
     revision: Schema.String.annotate({ description: "From cad_read_drive." }),
     proposal: Proposal,
@@ -54,7 +54,7 @@ const ProposeDrive = Tool.make("cad_propose_drive", {
 
 const CheckDrive = Tool.make("cad_check_drive", {
   ...shared,
-  description: `Trace one moving group from the latest study. Use the revision from cad_read_drive or cad_propose_drive. Check direction and ratios even with missing evidence. Give a sourced motor mode for a nominal speed ceiling and an optional speed goal for a load check. Leave unknowns out. Hypotheses are never measurements. An empty ruledOut list does not establish feasibility. No ball flight or contact simulation. ${limits}`,
+  description: `Trace one moving group from the latest study. Use the revision from cad_read_drive or cad_propose_drive. Check direction and ratios even with missing evidence. Give a sourced motor mode for a nominal speed ceiling and an optional speed goal for a load check. Leave unknowns out. Hypotheses are never measurements. An empty ruledOut list does not establish feasibility. No simulation of contact or of flying objects. ${limits}`,
   parameters: CheckInput,
   success: DriveCheck,
 })
