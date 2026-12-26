@@ -70,7 +70,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { CadRobot } from "./CadRobot";
 import { CadOpenAnother, useLinkFocus } from "./CadOpenAnother";
 import { CadRobotBar } from "./CadRobotPart";
-import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
+import { CadShapeLabel, CadShapeRow, useShapesFolded } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { useMarkedPlaces } from "./CadShapeCheck";
@@ -490,6 +490,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             failure={failure}
             viewer={viewer}
             source={source}
+            isComparing={canFlip}
             isFlipped={isFlipped}
             isMilestoneChosen={isMilestoneChosen}
             hasRow={row !== null}
@@ -825,6 +826,8 @@ function OpenedPartStudio(props: {
   readonly leavesCopies: boolean;
   /** The server has built one again since, as for someone in another window. */
   readonly onGone: () => void;
+  /** Another shape is a key away, whichever is on screen. */
+  readonly isComparing: boolean;
   /** It shows this model only while a button is held. */
   readonly isFlipped: boolean;
   /** The user has gone to a milestone, whatever a button shows meanwhile. */
@@ -925,8 +928,20 @@ function OpenedPartStudio(props: {
   const isOther = batch !== null && !!copy && isOfOtherPart(batch, copy);
   const broken = [localCopy, draftQuery, batchQuery].find(({ error }) => error !== null);
   const unreadableEdits = props.workingFilesProblem !== null;
+  const isUnbuilt =
+    props.milestone === null &&
+    draft?.workingFeatures.length === 0 &&
+    // Whoever has deleted all of it here still has it in Onshape.
+    draft.baseFeatures.length === 0;
+  /** Nothing to see, to use a tool on, to list or to undo. */
+  const isBlank =
+    phase === "empty" &&
+    isUnbuilt &&
+    draft.variableStudios.length + draft.variableTables.length === 0 &&
+    (history ?? []).length <= 1;
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = !isLoading(phase);
+  const toolbar = !isLoading(phase) && !isBlank;
+  const [isRowFolded] = useShapesFolded();
   const { EditLayer } = cadPanelSlots;
   // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
   const needsSignIn = signedOut && (props.syncedAt !== null || batch !== null);
@@ -984,12 +999,8 @@ function OpenedPartStudio(props: {
         failure={props.failure}
         source={source}
         partsWithoutShape={copy?.partsWithoutShape ?? 0}
-        isUnbuilt={
-          props.milestone === null &&
-          draft?.workingFeatures.length === 0 &&
-          // Whoever has deleted all of it here still has it in Onshape.
-          draft.baseFeatures.length === 0
-        }
+        isUnbuilt={isUnbuilt}
+        isBlank={isBlank}
         isInOnshape={props.syncedAt !== null}
       />
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
@@ -1122,6 +1133,16 @@ function OpenedPartStudio(props: {
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
+      {isBlank ? (
+        <p
+          role="status"
+          className="absolute inset-0 grid place-content-center p-6 text-center text-muted-foreground text-sm *:max-w-72"
+        >
+          <span>
+            <NothingBuilt threadRef={threadRef} isInOnshape={props.syncedAt !== null} />
+          </span>
+        </p>
+      ) : null}
       {/* Before the editing layer, whose controls lie over the arrow. */}
       {cutting ? (
         <CadSection
@@ -1146,6 +1167,7 @@ function OpenedPartStudio(props: {
           }}
           readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
+          isBlank={isBlank}
           viewTools={viewTools}
           wordsPlace={wordsPlace}
           measuring={toolbar && measuring}
@@ -1171,6 +1193,14 @@ function OpenedPartStudio(props: {
             copy={copy}
             result={labelled.localResult}
             milestone={labelled.milestone}
+            isSaidBelow={
+              props.hasRow &&
+              !isRowFolded &&
+              // Then it has to say which one is on screen, and to keep its place, or the model would jump.
+              !props.isComparing &&
+              labelled.milestone === null &&
+              labelled.source._tag === source._tag
+            }
           />
         ) : null}
       </InModelHeader>
@@ -1463,6 +1493,8 @@ function ModelNote(props: {
   readonly partsWithoutShape: number;
   /** A part without a single feature. */
   readonly isUnbuilt: boolean;
+  /** The panel says it in its middle then. */
+  readonly isBlank: boolean;
   readonly isInOnshape: boolean;
 }) {
   const gt = useGT();
@@ -1507,6 +1539,7 @@ function ModelNote(props: {
             )}`}
           </p>
         );
+      if (props.isBlank) return null;
       return (
         <p role="status" className={CAD_NOTE_CLASS}>
           {props.source._tag === "batch" ? (

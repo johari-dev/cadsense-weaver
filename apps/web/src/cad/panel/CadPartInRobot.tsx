@@ -152,6 +152,7 @@ export function PartSizes(props: {
       }}
       readOnly={own !== null && (props.isMerging || locksDraft(own, draft))}
       toolbar={false}
+      isBlank={false}
       card={props.card}
       viewTools={null}
       wordsPlace={props.wordsPlace}

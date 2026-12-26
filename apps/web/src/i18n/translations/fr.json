@@ -4764,6 +4764,7 @@
   "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
   "f2ae40a0adc330c1": ["Synchronisé ", ["time"], ". Synchroniser"],
+  "b2e58d249f1f2596": ["Synchronisé ", ["time"], ". Cliquez pour synchroniser à nouveau"],
   "6fa2967345a7e558": ["Ouverture de ", ["name"]],
   "2c8d0f5b208b8112": "Tout s'affiche d'un coup dès que chaque pièce est là.",
   "6c7a041009211754": "Chargement des pièces",
@@ -8248,7 +8249,6 @@
   "c97f58c893793b82": "Cet ordinateur n'a pas encore construit le dernier brouillon, donc ceci ne sera pas dans l'aperçu. Patientez un instant ou appuyez sur Entrée pour l'ajouter quand même.",
   "750a20bc517cb9e4": "Cette face n'est pas encore utilisable sur une forme de cet ordinateur. Choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé. Si la face est aussi sur Principal, choisissez Principal, cliquez dessus et reprenez l'outil.",
   "0638c3d9493eae9b": "La configuration définit une partie de cette fonction. Modifiez cela dans Onshape.",
-  "f6670a564a193815": "D'Onshape",
   "d90c48ca35069c18": "Les contraintes ne sont pas vérifiées",
   "7a7e8c7de220ab35": [
     [
@@ -8273,5 +8273,7 @@
   "b35fcc852e4093d2": "D'avant la dernière synchronisation, à regarder seulement",
   "ed9187c660c2eb41": "Vérification de votre espace de travail principal",
   "ef44faa0cefa5a2c": "Mise à jour du panneau",
-  "abe6076992deafa5": "Cette forme se trouve sur une branche temporaire, on ne peut donc rien y ajouter. Choisissez d'abord une autre forme."
+  "abe6076992deafa5": "Cette forme se trouve sur une branche temporaire, on ne peut donc rien y ajouter. Choisissez d'abord une autre forme.",
+  "a75ef400a26e60d9": "Il n'y a pas encore de forme sur laquelle l'utiliser.",
+  "52319068da5b6268": "Rien ne peut être ajouté avant la fin de cet envoi."
 }

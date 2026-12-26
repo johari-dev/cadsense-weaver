@@ -67,7 +67,10 @@ export function CadSyncButton(props: {
   };
 
   const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
-  const tooltip = useTooltipWithAccount(actions.threadRef, label);
+  const tooltip = useTooltipWithAccount(
+    actions.threadRef,
+    time === null ? label : gt`Synced ${{ time }}. Click to sync again`,
+  );
   if (props.compact && !props.syncing) {
     return (
       <HeaderButton

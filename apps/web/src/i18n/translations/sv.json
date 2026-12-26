@@ -4728,6 +4728,7 @@
   "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
   "f2ae40a0adc330c1": ["Synkroniserad ", ["time"], ". Synkronisera"],
+  "b2e58d249f1f2596": ["Synkroniserad ", ["time"], ". Klicka för att synkronisera igen"],
   "6fa2967345a7e558": ["Öppnar ", ["name"]],
   "2c8d0f5b208b8112": "Visas som helhet när alla delar är här.",
   "6c7a041009211754": "Läser in delar",
@@ -8169,7 +8170,6 @@
   "c97f58c893793b82": "Den här datorn har inte byggt det senaste utkastet än, så det här kommer inte med i förhandsvisningen. Vänta en stund eller tryck på Retur för att lägga till ändå.",
   "750a20bc517cb9e4": "Den här ytan går inte att använda än på en form från den här datorn. Välj den plana start- eller slutytan på den extrudering som delen började med. Finns ytan även på Huvud väljer du Huvud, klickar på den där och väljer verktyget igen.",
   "0638c3d9493eae9b": "Konfigurationen styr en del av den här funktionen. Ändra det i Onshape.",
-  "f6670a564a193815": "Från Onshape",
   "d90c48ca35069c18": "Kopplingar kontrolleras inte",
   "7a7e8c7de220ab35": [
     [
@@ -8189,5 +8189,7 @@
   "b35fcc852e4093d2": "Från före den senaste synkningen, bara att titta på",
   "ed9187c660c2eb41": "Kontrollerar din huvudarbetsyta",
   "ef44faa0cefa5a2c": "Uppdaterar panelen",
-  "abe6076992deafa5": "Den här formen ligger på en tillfällig gren, så inget kan läggas till. Välj en annan form först."
+  "abe6076992deafa5": "Den här formen ligger på en tillfällig gren, så inget kan läggas till. Välj en annan form först.",
+  "a75ef400a26e60d9": "Det finns ingen form att använda detta på än.",
+  "52319068da5b6268": "Inget kan läggas till förrän den här sändningen är klar."
 }
