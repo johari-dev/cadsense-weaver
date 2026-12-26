@@ -20,6 +20,8 @@ import {
 export interface CadModelRequest {
   readonly source: CadShownSource;
   readonly revision: string;
+  /** Only for as long as a button is held, to compare. */
+  readonly isHeld?: boolean;
 }
 
 export type CadModelState =
@@ -109,7 +111,7 @@ export interface OpenCadModel {
    * changed: the picture stays until the next is ready, then changes in one frame at the same view.
    * `revision` must be what the server last pushed, because a still it matches is shown at once.
    */
-  readonly show: (source: CadShownSource, revision: string) => void;
+  readonly show: (request: CadModelRequest) => void;
   readonly close: () => void;
 }
 
@@ -358,7 +360,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
       // The thread's other model hands over its view, even mid-motion. Otherwise the last still says
       // where the user was looking, also when it is of an older model.
       const canHandOver = live !== null && models.has(live.modelId);
-      const from = canHandOver ? "current" : (still?.camera ?? view ?? last?.camera ?? null);
+      // The panel frames a robot itself, which arrives in pieces.
+      const handOver = request.isHeld || source._tag === "assembly" ? "current" : "in-view";
+      const from = canHandOver ? handOver : (still?.camera ?? view ?? last?.camera ?? null);
       forgetDrawn();
       // A cut belongs to the panel or thread that was here before, and the same model would keep it.
       // Not when that left, or the model would show whole until the page has painted without it.
@@ -454,9 +458,9 @@ export function createCadModelStore(input: CadModelStoreInput) {
     panels.push(panel);
     const isCurrent = () => panels.at(-1) === panel;
     return {
-      show: (source, revision) => {
+      show: (request) => {
         if (!panels.includes(panel)) return;
-        asked = { source, revision };
+        asked = request;
         lostDownloads = 0;
         if (isCurrent()) run();
         else pause();

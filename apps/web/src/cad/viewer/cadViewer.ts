@@ -210,7 +210,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     load: (modelId, bytes) => call("load", { modelId, bytes }, [bytes]),
     show: async (modelId, camera) => {
       watchSize();
-      await call("show", { modelId, camera, margin: fitMargin?.(canvas) ?? null });
+      const margin = fitMargin?.(canvas) ?? null;
+      await call("show", { modelId, camera, animate: animates(), margin });
     },
     camera: () => drawn && drawn.camera,
     model: () => drawn && model,

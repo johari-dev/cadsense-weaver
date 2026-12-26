@@ -1,5 +1,6 @@
 import type {
   CadCamera,
+  CadKeptCamera,
   CadCapture,
   CadCrossing,
   CadFeatureBounds,
@@ -25,7 +26,12 @@ export type FitMargin = { x: number; y: number } | null;
 export interface CadViewerCalls {
   load: { input: { modelId: string; bytes: ArrayBuffer }; output: { gpuBytes: number } };
   show: {
-    input: { modelId: string; camera: CadCamera | "current" | null; margin: FitMargin };
+    input: {
+      modelId: string;
+      camera: CadCamera | CadKeptCamera | null;
+      animate: boolean;
+      margin: FitMargin;
+    };
     output: null;
   };
   pickInside: {

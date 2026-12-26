@@ -55,6 +55,8 @@ export interface CadShownSlotProps<Source extends CadShownSource, Facts> {
   readonly revision: string;
   /** Of `source`. */
   readonly facts: Facts;
+  /** It is there only while a button is held, so the view stays as it is. */
+  readonly isHeld?: boolean;
   /**
    * Everything that floats over the model. `viewer` is there while exactly this model is live.
    * `onScreen` is what can be seen, which is the model before this one while this one loads.
