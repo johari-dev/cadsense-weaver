@@ -22,6 +22,7 @@ import {
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -1103,6 +1104,88 @@ describe("incremental v2 timeline entries", () => {
     const restoredMessage = restored.entries.at(-1)!;
     if (restoredMessage.kind !== "message") throw new Error("Expected assistant entry");
     expect(restoredMessage.message.attachments?.[0]).not.toHaveProperty("previewUrl");
+  });
+
+  it.each(["new row", "new output"])("reuses only unchanged work at turn end with %s", (change) => {
+    const fixture = makeStreamingTimelineFixture("Partial");
+    const notification: OrchestrationV2ProjectedTurnItem = {
+      position: 2,
+      visibility: "local",
+      sourceThreadId: fixture.threadId,
+      sourceItemId: TurnItemId.make("notice"),
+      item: {
+        ...fixture.base("notice", fixture.historyRunId, 2),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("task-1")] },
+        outcome: "unknown",
+        summary: "Delegated task finished",
+      },
+    };
+    const visibleTurnItems = fixture.visibleTurnItems.toSpliced(2, 0, notification);
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems,
+      optimisticMessages: [],
+    });
+    const settled = visibleTurnItems.map((row) => {
+      const { item } = row;
+      if (item.type === "assistant_message" && item.streaming) {
+        return { ...row, item: { ...item, streaming: false, status: "completed" as const } };
+      }
+      if (item.type !== "dynamic_tool") return row;
+      return change === "new row" ? { ...row } : { ...row, item: { ...item, output: "Updated" } };
+    });
+    const input = { visibleTurnItems: settled, optimisticMessages: [] };
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(input, previous);
+    const work = (projection: TimelineEntriesProjection, id: string) => {
+      const entry = projection.entries.find((candidate) => candidate.id === id);
+      if (entry?.kind !== "work") throw new Error(`Expected work entry ${id}`);
+      return entry.entry;
+    };
+    expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(input));
+    expect(work(next, "history-work")).toBe(work(previous, "history-work"));
+    expect(work(next, "notice")).toBe(work(previous, "notice"));
+    expect(work(next, "live-work")).not.toBe(work(previous, "live-work"));
+    expect(work(next, "live-work").projectedItem).toBe(
+      settled.find((row) => row.item.id === "live-work"),
+    );
+  });
+
+  it("refreshes work when only the locale or message resolver changes", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const retry: OrchestrationV2ProjectedTurnItem = {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: fixture.threadId,
+      sourceItemId: TurnItemId.make("retry"),
+      item: {
+        ...fixture.base("retry", fixture.runId, 1),
+        type: "error",
+        status: "running",
+        failure: { class: "provider_error", message: "Busy", code: "busy", retryable: true },
+        retry: { attempt: 1, maxAttempts: 3, retryDelayMs: 1_500 },
+      },
+    };
+    const input = { visibleTurnItems: [retry], optimisticMessages: [], locale: "en-US" };
+    const initial = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    expect(initial.entries[0]).toMatchObject({ entry: { detail: "Busy Retrying in 1.5s." } });
+    const localized = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...input, locale: "fr" },
+      initial,
+    );
+    expect(localized.entries[0]).toMatchObject({ entry: { detail: "Busy Retrying in 1,5s." } });
+    let resolutions = 0;
+    const resolved = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      {
+        ...localized.input,
+        resolve: (message, values) => {
+          resolutions += 1;
+          return mSource(message, values);
+        },
+      },
+      localized,
+    );
+    expect(resolutions).toBeGreaterThan(0);
+    expect(resolved.entries).toEqual(localized.entries);
   });
 
   it("appends committed items in canonical order even when their timestamps go backwards", () => {

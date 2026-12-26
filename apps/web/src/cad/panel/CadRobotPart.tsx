@@ -9,6 +9,8 @@ import { ArrowLeftIcon, BoxIcon, MessageSquareIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "../../components/ui/button";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { HeaderButton } from "../CadToolRail";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { IconButton } from "../edit/CadFeatureCard";
@@ -193,26 +195,30 @@ export function CadRobotBar(props: {
         studio.elementId === open.elementId
       );
     }).length ?? 0;
+  const pieces = gt`${plural(
+    { count },
+    { one: part`${{ count }} piece in it`, other: part`${{ count }} pieces in it` },
+  )}`;
   return (
-    <div className="flex items-center gap-2 border-b px-2 py-1">
-      <Button
-        size="xs"
-        variant="ghost-muted"
-        className="min-w-0"
-        aria-label={gt`Back to ${{ name }}`}
-        onClick={props.onBack}
-      >
-        <ArrowLeftIcon aria-hidden />
-        <span className="truncate">{name}</span>
-      </Button>
+    <>
+      <HeaderButton icon={ArrowLeftIcon} label={gt`Back to ${{ name }}`} onClick={props.onBack}>
+        <span className="hidden max-w-28 truncate @2xl:block">{name}</span>
+      </HeaderButton>
       {count === 0 ? null : (
-        <span className="shrink-0 text-muted-foreground tabular-nums">
-          {gt`${plural(
-            { count },
-            { one: part`${{ count }} piece in it`, other: part`${{ count }} pieces in it` },
-          )}`}
-        </span>
+        <SharedTooltipTrigger
+          label={pieces}
+          render={
+            <span
+              role="img"
+              aria-label={pieces}
+              className="flex items-center gap-1 px-1 tabular-nums"
+            >
+              <BoxIcon aria-hidden className="size-3.5" />
+              <span>{count}</span>
+            </span>
+          }
+        />
       )}
-    </div>
+    </>
   );
 }

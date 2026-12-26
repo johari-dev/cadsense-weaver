@@ -1,6 +1,6 @@
 import type { CadDraft, CadVariableStudio, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
-import { changeableStudioOf } from "@t3tools/shared/cadVariables";
+import { changeableStudioOf, expressionOf, uncertainNames } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
 import { allInputs, inputsOf, inputText, isObject, NOT_SHOWN, withoutNoise } from "./feature.ts";
@@ -120,6 +120,23 @@ interface VariableRows {
   readonly rows: ReadonlyArray<{ readonly name: string; readonly text: string }>;
 }
 
+/** Rows that can only be read. */
+const listedRows = (draft: CadDraft, table: CadDraft["variableTables"][number], from: string) => {
+  const uncertain = uncertainNames(draft, table);
+  return table.variables.map((row) => {
+    const notes = [
+      `from ${from}`,
+      "not editable here",
+      ...(row.expression === null ? ["Onshape does not say how it is worked out"] : []),
+      ...(uncertain.has(row.name) ? ["may change with the draft's new values"] : []),
+    ];
+    return {
+      name: row.name,
+      text: `#${row.name}: ${expressionOf(row) ?? "no value"} (${notes.join(", ")})`,
+    };
+  });
+};
+
 /** Every variable there is, from the draft and not from the last sync, by where it comes from. */
 const variableRows = (draft: CadDraft): ReadonlyArray<VariableRows> => {
   const own = draft.workingFeatures.flatMap((feature) => {
@@ -127,6 +144,13 @@ const variableRows = (draft: CadDraft): ReadonlyArray<VariableRows> => {
     const name = inputsOf(feature.parameters).get("name")?.value;
     return typeof name === "string" ? [{ name, feature }] : [];
   });
+  const fromFeatures = new Set(
+    [...draft.baseFeatures, ...draft.workingFeatures].flatMap((feature) => {
+      const name =
+        feature.featureType === "assignVariable" && inputsOf(feature.parameters).get("name")?.value;
+      return typeof name === "string" ? [name] : [];
+    }),
+  );
   const isOwn = (name: string) =>
     own.some((one) => one.name === name && one.feature.suppressed !== true);
   const shared = draft.variableStudios.map((studio): VariableRows => {
@@ -173,11 +197,16 @@ const variableRows = (draft: CadDraft): ReadonlyArray<VariableRows> => {
     ...fixed.map((table) => ({
       header: null,
       place: "a Variable Studio that is not editable here",
-      rows: table.variables.map(({ name, expression }) => ({
-        name,
-        text: `#${name}: ${expression} (from a Variable Studio, not editable here)`,
-      })),
+      rows: listedRows(draft, table, "a Variable Studio"),
     })),
+    ...draft.variableTables
+      .filter((table) => !table.variableStudioReference)
+      .map((table) => ({
+        header: null,
+        place: "this part, from no variable feature",
+        // The table is as old as the last sync, so it still has the ones that the draft has deleted.
+        rows: listedRows(draft, table, "Onshape").filter(({ name }) => !fromFeatures.has(name)),
+      })),
   ];
 };
 

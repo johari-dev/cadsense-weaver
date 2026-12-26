@@ -3347,7 +3347,12 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          onAddCad={isServerThread && CAD_ENABLED && isElectron ? addCadSurfaceStable : undefined}
+          // Also before the first message, which makes the thread under the id the draft already has.
+          onAddCad={
+            (isServerThread || isLocalDraftThread) && CAD_ENABLED && isElectron
+              ? addCadSurfaceStable
+              : undefined
+          }
           browserAvailable={canOperatePreview && browserAvailable}
           filesAvailable={activeProject !== null}
           subagentsAvailable={subagentsSurfaceAvailable}

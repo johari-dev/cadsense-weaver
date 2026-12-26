@@ -834,6 +834,50 @@ live("G1 G6 refuses a shared size that is not there, and saves nothing of the ca
   }),
 );
 
+live("G13 lists sizes that Onshape gives only the value of, and lets features use them", () =>
+  Effect.gen(function* () {
+    const nested = (name: string, value: string | null) => ({
+      ...size(name, ""),
+      expression: null,
+      value,
+    });
+    const agent = yield* connect(bracket.features, [
+      sizes,
+      {
+        variableStudioReference: { referenceElementId: "b".repeat(24) },
+        variables: [nested("corner", "0.07 meter"), nested("tilt", null), size("wall", "3 mm")],
+      },
+      // The part's own table, with one that no feature here makes.
+      {
+        variableStudioReference: null,
+        variables: [size("thk", "12 mm"), nested("length", "0.2 meter")],
+      },
+    ]);
+    const { variables } = yield* agent.call("cad_read");
+    const fixed = "from a Variable Studio, not editable here";
+    const unsaid = "Onshape does not say how it is worked out";
+    expect(variables?.slice(-4)).toEqual([
+      `#corner: 70 mm (${fixed}, ${unsaid})`,
+      `#tilt: no value (${fixed}, ${unsaid})`,
+      `#wall: 3 mm (${fixed})`,
+      `#length: 200 mm (from Onshape, not editable here, ${unsaid})`,
+    ]);
+    const thicker = update(ids.thickness, {
+      parameterId: "lengthValue",
+      expression: "#corner / 5",
+    });
+    const { problems, revision } = yield* agent.call("cad_edit", { revision: 1, edits: [thicker] });
+    expect(problems).toEqual([]);
+
+    // Which of them have the new size inside, nobody can tell.
+    yield* agent.call("cad_edit", { revision, edits: [setSpan("90 mm")] });
+    const now = (yield* agent.call("cad_read")).variables;
+    const maybe = "may change with the draft's new values";
+    expect(now).toContain(`#corner: 70 mm (${fixed}, ${unsaid}, ${maybe})`);
+    expect(now).toContain(`#wall: 3 mm (${fixed})`);
+  }),
+);
+
 live("G5 says what is wrong with a shared size", () =>
   Effect.gen(function* () {
     const agent = yield* connect(bracket.features, [sizes]);
