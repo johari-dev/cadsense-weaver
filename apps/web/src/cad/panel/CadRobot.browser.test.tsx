@@ -3771,3 +3771,115 @@ it("follows a fresh check on another output and shows what rules out the goal", 
   await drive.getByText("Out of reach").click();
   await vi.waitFor(() => expect(drive.element().textContent).toContain("nominal stall effort"));
 });
+
+it("edits a belt without accepting the path, then asks about the whole current study", async () => {
+  const other: CadDrive.Group = {
+    key: "other output",
+    kind: "shaft",
+    pieces: ["arm p1"],
+    source: sourceOfDrive,
+  };
+  const original = driveStudy.proposal!;
+  const proposal = { ...original, groups: [other, ...original.groups] };
+  const study = {
+    ...driveStudy,
+    proposal,
+    review: { ...driveStudy.review, removed: ["old shaft"] },
+  };
+  await using app = await openRobot({ ...withNew([]), drive: { study, check: null } }, 420);
+  await button("Drive check").click();
+  const drive = page.getByRole("region", { name: "Drive" });
+  await drive.getByRole("button", { name: "Open", exact: true }).click();
+  await vi.waitFor(() => expect(app.cad.reviews).toHaveLength(1));
+  const first = app.cad.reviews[0]!;
+  expect(first.revision).toBe("before");
+  if (first.change.action !== "propose") throw new Error("A correction must propose, never accept");
+  const corrected = first.change.proposal;
+  expect(corrected.groups.slice(0, 2)).toEqual(proposal.groups.slice(0, 2));
+  expect(corrected.groups.at(-1)?.drive).toMatchObject({
+    kind: "open_belt",
+    teeth: { driver: 30, driven: 24 },
+    source: { kind: "assumption" },
+  });
+  expect(corrected.omissions).toEqual(proposal.omissions);
+  const next = { ...study, revision: "corrected", proposal: corrected };
+  await act(() => app.cad.set({ drive: { study: next, check: null } }));
+  await vi.waitFor(() => expect(drive.element().textContent).not.toMatch(/reversed/));
+  await button("Looks right").click();
+  const dialog = page.getByRole("alertdialog");
+  await vi.waitFor(() => expect(dialog.element().textContent).toMatch(/other output/));
+  await vi.waitFor(() => expect(dialog.element().textContent).toMatch(/old shaft/));
+  await vi.waitFor(() => expect(dialog.element().textContent).toMatch(/No load included/));
+  await shot("drive-review");
+  await act(() => app.cad.set({ drive: { study: { ...next, revision: "newer" }, check: null } }));
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(app.cad.reviews).toHaveLength(1);
+  await button("Looks right").click();
+  await button("Accept drive").click();
+  await vi.waitFor(() =>
+    expect(app.cad.reviews[1]).toMatchObject({ revision: "newer", change: { action: "accept" } }),
+  );
+  await expect.element(drive.getByRole("img", { name: "Accepted" })).not.toBeInTheDocument();
+  await act(() =>
+    app.cad.set({
+      drive: {
+        study: {
+          ...next,
+          revision: "accepted",
+          state: "confirmed",
+          proposal: null,
+          confirmed: corrected,
+        },
+        check: null,
+      },
+    }),
+  );
+  await expect.element(drive.getByRole("img", { name: "Accepted" })).toBeVisible();
+  await button("Edit path").click();
+  await expect.element(drive.getByRole("button", { name: "Crossed", exact: true })).toBeVisible();
+  expect(app.cad.reviews).toHaveLength(2);
+});
+
+it("can link a picked motor without guessing a ratio or a direction", async () => {
+  const { drive: _drive, ...roller } = driveStudy.proposal!.groups[1]!;
+  const study = { ...driveStudy, proposal: { groups: [roller], omissions: [] } };
+  await using app = await openRobot({ ...withNew([]), drive: { study, check: null } });
+  await button("Drive check").click();
+  await button("Pick motor").click();
+  await app.click("arm gear motor");
+  await button("Link motor").click();
+  await vi.waitFor(() => expect(app.cad.reviews).toHaveLength(1));
+  const { change } = app.cad.reviews[0]!;
+  if (change.action !== "propose") throw new Error("Expected a motor proposal");
+  const input = change.proposal.groups.find((group) => group.kind === "motor")!;
+  expect(input.pieces).toEqual(["arm gear motor"]);
+  const link = change.proposal.groups.find((group) => group.key === "roller")!.drive!;
+  expect(link).toMatchObject({ kind: "other", from: input.key, unit: "rev/rev" });
+  expect(link).not.toHaveProperty("magnitude");
+  expect(link).not.toHaveProperty("sense");
+});
+
+it("tries a different speed without saving or changing the agent's target", async () => {
+  const check: CadDrive.CheckInput = {
+    revision: driveStudy.revision,
+    output: "roller",
+    goal: { speed: 8000, unit: "rpm", source: sourceOfDrive },
+    mode: { value: "standard", source: sourceOfDrive },
+  };
+  await using app = await openRobot({ ...withNew([]), drive: { study: driveStudy, check } });
+  await button("Drive check").click();
+  const drive = page.getByRole("region", { name: "Drive" });
+  await button("Edit goal").click();
+  const field = drive.getByRole("textbox", { name: "Goal" });
+  await field.fill("0");
+  await expect.element(button("Try speed")).toBeDisabled();
+  await field.fill("6000");
+  await button("Try speed").click();
+  await vi.waitFor(() => expect(drive.element().textContent).toContain("6,000 rpm"));
+  expect(drive.element().textContent).not.toContain("Out of reach");
+  expect(app.cad.reviews).toHaveLength(0);
+  expect(app.cad.now().drive?.check).toEqual(check);
+  await button("Close drive check").click();
+  await button("Drive check").click();
+  await vi.waitFor(() => expect(drive.element().textContent).toContain("8,000 rpm"));
+});

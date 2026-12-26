@@ -725,6 +725,22 @@ function OpenedRobot(props: {
               key={viewed}
               panel={drive}
               paused={paused}
+              selected={lit.length === 1 ? lit[0]! : null}
+              names={
+                new Map([
+                  ...assembly.pieces
+                    .filter(
+                      (piece) =>
+                        piece.kind === "part" &&
+                        piece.state === "shown" &&
+                        noteOf(piece, status) === null,
+                    )
+                    .map((piece) => [pieceId(piece.path), piece.name] as const),
+                  ...newParts.parts
+                    .filter((piece) => drawn.has(piece.placedId))
+                    .map((piece) => [piece.placedId, piece.name] as const),
+                ])
+              }
               chosen={
                 choice?.assembly === viewed &&
                 (!drive.check || choice.check === JSON.stringify(drive.check))
