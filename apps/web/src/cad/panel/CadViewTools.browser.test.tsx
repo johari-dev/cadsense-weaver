@@ -11,7 +11,7 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
-import { type Locator, page, userEvent } from "vite-plus/test/browser";
+import { cdp, type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { AppRoot } from "~/AppRoot";
@@ -264,6 +264,56 @@ it("keeps every tool within reach in a small window", async () => {
     }
   }, SLOW);
   await page.screenshot({ path: "__screenshots__/cad-panel/tools-small-window.png" });
+
+  // Short enough that the last tools start outside the rail. Focus must scroll them into view.
+  await page.viewport(400, 340);
+  const select = tools.getByRole("button", { name: "Select" });
+  const redo = tools.getByRole("button", { name: /^Redo/ });
+  await expect.element(tools).toHaveAttribute("aria-orientation", "vertical");
+  await vi.waitFor(() =>
+    expect(tools.element().scrollHeight).toBeGreaterThan(tools.element().clientHeight),
+  );
+  await select.click();
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(redo).toHaveFocus();
+  await vi.waitFor(() => expect(isOnTop(redo)).toBe(true));
+  await sheet.getByRole("button", { name: "5 features" }).click();
+  const list = sheet.getByRole("region", { name: "Features and variables" });
+  expect(list.element().getBoundingClientRect().left).toBeGreaterThan(
+    tools.element().getBoundingClientRect().right,
+  );
+  await page.screenshot({ path: "__screenshots__/cad-panel/tools-short-window.png" });
+  await redo.element().focus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(select).toHaveFocus();
+  await vi.waitFor(() => expect(isOnTop(select)).toBe(true));
+
+  const views = tools.getByRole("button", { name: "Views" });
+  await views.element().focus();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(tools.getByRole("button", { name: "Add hole" })).toHaveFocus();
+  await userEvent.keyboard("{ArrowUp}{Enter}");
+  await expect.element(page.getByRole("menuitem", { name: "Top" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+
+  const touch = (enabled: boolean) =>
+    cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
+  await touch(true);
+  onTestFinished(async () => {
+    await touch(false);
+  });
+  await vi.waitFor(() => {
+    const bar = tools.element();
+    const box = select.element().getBoundingClientRect();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(bar.scrollWidth).toBe(bar.clientWidth);
+    expect(bar.getBoundingClientRect().right).toBeLessThanOrEqual(
+      sheet.element().querySelector("canvas")!.getBoundingClientRect().left,
+    );
+    expect(isOnTop(list.getByRole("button", { name: "Close" }))).toBe(true);
+  });
+  await page.screenshot({ path: "__screenshots__/cad-panel/tools-touch.png" });
 });
 
 // A thread's revisions only go up, so the second run starts above where the first one ended.
@@ -302,8 +352,8 @@ it("shows sizes in the unit the Part Studio uses", async () => {
     .toMatchTextContent(/4,800 mm²/);
 });
 
-it("measures an edge, then the distance to a second one", async () => {
-  await using app = await openBlock(760);
+it.each([380, 760])("measures an edge, then the distance to a second one, %i px", async (width) => {
+  await using app = await openBlock(width);
   await app.lookFromTop();
   await button("Measure").click();
   await app.clickAt([-0.04, 0, 0.015]);
@@ -375,7 +425,7 @@ it.each([380, 580, 760])(
     await button("Merge 3 changes").click(REACH);
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(REACH);
 
-    // The draft can still be edited here, but the toolbar's place is taken.
+    // The draft can still be edited here, but the editing tools are hidden.
     app.cad.refuseSaves(true);
     await button("5 features").click(REACH);
     await card.getByRole("button", { name: /^Bolt holes/ }).click(REACH);
@@ -728,7 +778,7 @@ it("leaves the toolbar, zooming, circling and Escape alone while the model is cu
   expect(scroll.defaultPrevented).toBe(true);
   await vi.waitFor(() => expect(viewer.camera()!.distance).toBeGreaterThan(0.42), SLOW);
 
-  // The middle of the model is far below the panel, and the arrow waits above the toolbar.
+  // The middle of the model is far below the panel, and the arrow waits above the section controls.
   await lookFrom({ ...front, target: [0, 0, 0.3] });
   for (const name of ["Section", "Views", "Add hole", "Extrude a face", "Turn around"])
     expect(isOnTop(button(name)), name).toBe(true);

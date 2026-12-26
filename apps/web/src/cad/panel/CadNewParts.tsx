@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
+import { ToolDivider } from "../CadToolRail";
 import { IconButton } from "../edit/CadFeatureCard";
 import { newPartContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
@@ -146,19 +147,21 @@ export function NewPartsHistory({ newParts }: { readonly newParts: NewParts }) {
   if (!canUndo && !canRedo) return null;
   return (
     <>
+      <ToolDivider />
       <IconButton
+        side="right"
         icon={Undo2Icon}
         label={gt`Undo placing`}
         disabled={!canUndo}
         onClick={() => void newParts.step("undo")}
       />
       <IconButton
+        side="right"
         icon={Redo2Icon}
         label={gt`Redo placing`}
         disabled={!canRedo}
         onClick={() => void newParts.step("redo")}
       />
-      <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
     </>
   );
 }

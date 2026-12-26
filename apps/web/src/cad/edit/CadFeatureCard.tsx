@@ -64,6 +64,7 @@ const FEATURE_ICONS: Readonly<Record<string, LucideIcon>> = {
 export function IconButton(props: {
   readonly label: string;
   readonly icon: LucideIcon;
+  readonly side?: "right";
   readonly disabled?: boolean;
   readonly onClick: () => void;
 }) {
@@ -83,7 +84,7 @@ export function IconButton(props: {
       >
         <Icon />
       </TooltipTrigger>
-      <TooltipPopup>{props.label}</TooltipPopup>
+      <TooltipPopup side={props.side}>{props.label}</TooltipPopup>
     </Tooltip>
   );
 }

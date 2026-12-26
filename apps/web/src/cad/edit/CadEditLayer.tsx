@@ -53,7 +53,7 @@ import {
   type UpdateDraft,
   VersionCache,
 } from "./cadEditing";
-import { moveAlong } from "../moveAlong";
+import { CadToolRail, ToolDivider } from "../CadToolRail";
 import { CadCircle } from "./CadCircle";
 import { CadFeatureCard, FeatureActions, IconButton } from "./CadFeatureCard";
 import {
@@ -106,7 +106,7 @@ export interface CadEditLayerProps {
   readonly toolbar: boolean;
   /** Measure, section, explode and views, placed in the toolbar. */
   readonly viewTools: ReactNode;
-  /** What the panel says about the model, placed above the toolbar. */
+  /** What the panel says about the model, placed below the model. */
   readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */
   readonly measuring: boolean;
@@ -461,7 +461,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
   useEffect(() => {
     hasToolbar.current = props.toolbar;
   }, [props.toolbar]);
-  /** Above the toolbar. Without one, the panel has something else in that place, or is gone itself. */
+  /** At the bottom of the model. Without the toolbar, the panel has something else in that place, or is gone itself. */
   const notify = (problem: string) =>
     hasToolbar.current && root.current !== null ? setNotice(problem) : reportLost(problem);
   const editOrNotify = async (...input: Parameters<typeof edit>) => {
@@ -810,7 +810,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ref={root}
       // Then the panel does not go along with the agent to the robot. See `followAgent.ts`.
       data-cad-in-use={isHeld ? "tool" : selection ? "picked" : undefined}
-      className="pointer-events-none absolute inset-0 overflow-hidden text-foreground text-xs"
+      className="pointer-events-none absolute inset-0 text-foreground text-xs"
     >
       {viewer !== null && circling !== null ? (
         <CadCircle
@@ -930,7 +930,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         />
       ) : (
         <Button
-          className="pointer-events-auto absolute top-2.5 left-2.5"
+          className="pointer-events-auto absolute top-2.5 left-2.5 -ml-(--cad-rail)"
           onClick={() => setCardOpen(true)}
           size="compact"
           variant="ghost-muted"
@@ -970,65 +970,60 @@ function ThreadEditLayer(props: CadEditLayerProps) {
             {open?.problem ?? m(TOOL_PROMPTS[tool.kind])}
           </p>
         )}
-        {props.toolbar ? (
-          <div
-            aria-label={gt`Model tools`}
-            className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
-            onKeyDown={moveAlong}
-            role="toolbar"
-          >
-            <ToolButton
-              active={tool === null && circling === null && !props.measuring}
-              icon={MousePointer2Icon}
-              label={gt`Select`}
-              onClick={() => chooseTool(null)}
-            />
-            {ask === null ? null : (
-              <ToolButton
-                active={circling !== null}
-                disabled={viewer === null || shows === "batch"}
-                icon={LassoIcon}
-                label={gt`Circle an area to ask about`}
-                onClick={toggleCircle}
-              />
-            )}
-            {props.viewTools}
-            <Divider />
-            {TOOL_ICONS.map(([kind, icon]) => (
-              <ToolButton
-                key={kind}
-                active={tool?.kind === kind}
-                disabled={readOnly || viewer === null}
-                isOff={refusalOnLocal(kind) !== null}
-                icon={icon}
-                label={m(TOOL_NAMES[kind])}
-                onClick={() => chooseTool(kind)}
-              />
-            ))}
-            <Divider />
-            <StepButton
-              disabled={readOnly || undoTo === null}
-              kind="undo"
-              onClick={undo}
-              step={
-                current === undefined || undoTo === null
-                  ? null
-                  : versions.step(undoTo, current.revision, readVersion, draft.variableStudios)
-              }
-            />
-            <StepButton
-              disabled={readOnly || redoTo === null}
-              kind="redo"
-              onClick={redo}
-              step={
-                current === undefined || redoTo === null
-                  ? null
-                  : versions.step(current.revision, redoTo, readVersion, draft.variableStudios)
-              }
-            />
-          </div>
-        ) : null}
       </div>
+      {props.toolbar ? (
+        <CadToolRail>
+          <ToolButton
+            active={tool === null && circling === null && !props.measuring}
+            icon={MousePointer2Icon}
+            label={gt`Select`}
+            onClick={() => chooseTool(null)}
+          />
+          {ask === null ? null : (
+            <ToolButton
+              active={circling !== null}
+              disabled={viewer === null || shows === "batch"}
+              icon={LassoIcon}
+              label={gt`Circle an area to ask about`}
+              onClick={toggleCircle}
+            />
+          )}
+          {props.viewTools}
+          <ToolDivider />
+          {TOOL_ICONS.map(([kind, icon]) => (
+            <ToolButton
+              key={kind}
+              active={tool?.kind === kind}
+              disabled={readOnly || viewer === null}
+              isOff={refusalOnLocal(kind) !== null}
+              icon={icon}
+              label={m(TOOL_NAMES[kind])}
+              onClick={() => chooseTool(kind)}
+            />
+          ))}
+          <ToolDivider />
+          <StepButton
+            disabled={readOnly || undoTo === null}
+            kind="undo"
+            onClick={undo}
+            step={
+              current === undefined || undoTo === null
+                ? null
+                : versions.step(undoTo, current.revision, readVersion, draft.variableStudios)
+            }
+          />
+          <StepButton
+            disabled={readOnly || redoTo === null}
+            kind="redo"
+            onClick={redo}
+            step={
+              current === undefined || redoTo === null
+                ? null
+                : versions.step(current.revision, redoTo, readVersion, draft.variableStudios)
+            }
+          />
+        </CadToolRail>
+      ) : null}
 
       <DeleteDialog
         deleting={deleting}
@@ -1054,8 +1049,6 @@ function HintText({ hint }: { readonly hint: SizeHint }) {
       return <T>No hint for this change. You see it once it is rebuilt.</T>;
   }
 }
-
-const Divider = () => <span className="mx-0.75 h-4 w-px bg-border" />;
 
 function ToolButton(props: {
   readonly active: boolean;
@@ -1085,7 +1078,7 @@ function ToolButton(props: {
       >
         <Icon />
       </TooltipTrigger>
-      <TooltipPopup>{props.label}</TooltipPopup>
+      <TooltipPopup side="right">{props.label}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -1172,7 +1165,9 @@ function PickedFace(props: {
           </Button>
         </>
       ) : makers.length === 1 ? (
-        <span className={cn("px-1.5", feature?.suppressed === true && "line-through")}>
+        <span
+          className={cn("px-1.5 wrap-anywhere", feature?.suppressed === true && "line-through")}
+        >
           {feature === undefined
             ? gt`Made by ${{ name: nameOf(makers[0]!) }}, which the draft deletes`
             : shownName(feature)}
@@ -1244,7 +1239,7 @@ function StepButton(props: {
         <Icon />
         <span className="sr-only">{label}</span>
       </TooltipTrigger>
-      <TooltipPopup>
+      <TooltipPopup side="right">
         <span className="flex items-center gap-1.5">
           {label}
           <Kbd>{kind === "undo" ? (mac ? "⌘Z" : "Ctrl Z") : mac ? "⇧⌘Z" : "Ctrl Shift Z"}</Kbd>
