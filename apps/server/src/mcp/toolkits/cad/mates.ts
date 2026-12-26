@@ -133,7 +133,9 @@ const summaryOf = ({ mates }: WithMates, holds: Holds) => {
   return [
     `${count(many("mate"), "mate")}, ${count(many("group"), "group")} and ${count(many("relation"), "relation")}, as Onshape lists them${
       others > 0 ? `, and ${others} that Weaver cannot read` : ""
-    }. Limits were not read.`,
+    }. Limits were not read.${
+      notKnown.owners.length > 0 ? " Onshape did not list all of them, so there can be more." : ""
+    }`,
     `${rigid === 1 ? "1 body" : `${rigid} bodies`} of several parts that are fastened or grouped.${
       joints.length === 0
         ? ""
@@ -197,6 +199,7 @@ const linesOf = (
   const byId = new Map(pieces.map((piece) => [pieceId(piece.path), piece]));
   const mateById = new Map(mates.features.map((feature) => [mateId(feature), feature]));
   const isActive = new Set(holds.active);
+  const isFixed = new Set(mates.fixed.map(pieceId));
   const nameOf = (path: ReadonlyArray<string>) => {
     const id = pieceId(path);
     const piece = byId.get(id);
@@ -255,22 +258,25 @@ const linesOf = (
         ];
     }
   };
+  const statesOf = ({ isOff, state }: Pick<CadMateFeature, "isOff" | "state">) => [
+    ...(isOff ? ["SWITCHED OFF"] : []),
+    ...(state === "broken" ? ["BROKEN in Onshape"] : []),
+    ...(state === "warning" ? ["Onshape warns about it"] : []),
+    ...(state === "unknown" ? ["Onshape did not say whether it works"] : []),
+  ];
   const lineOf = (feature: CadMateFeature) => {
     const { owner, name, isOff, state } = feature;
     const isResting = !isOff && state !== "broken" && !isActive.has(feature);
     return [
       `${quotedName(name)} ${wordsOf(feature).join("; ")}`,
-      ...(isOff ? ["SWITCHED OFF, so it holds nothing"] : []),
-      ...(state === "broken" ? ["BROKEN in Onshape"] : []),
+      ...statesOf(feature),
       ...(isResting ? ["at rest, because one of its pieces is switched off"] : []),
-      ...(state === "warning" ? ["Onshape warns about it"] : []),
-      ...(state === "unknown" ? ["Onshape did not say whether it works"] : []),
       ...(owner.length > 0 ? [`in ${nameOf(owner)}`] : []),
       `id ${mateId(feature)}`,
     ].join("; ");
   };
 
-  const isBad = ({ state, isOff }: CadMateFeature) =>
+  const isBad = ({ state, isOff }: Pick<CadMateFeature, "isOff" | "state">) =>
     isOff || state === "broken" || state === "warning";
   const isJoint = (feature: CadMateFeature) =>
     feature._tag === "relation" || (feature._tag === "mate" && feature.kind !== "fastened");
@@ -302,7 +308,7 @@ const linesOf = (
     .map(
       (feature): Line =>
         () =>
-          `Holds a group around what you asked about: ${lineOf(feature)}`,
+          `Names a group around what you asked about: ${lineOf(feature)}`,
     );
 
   const looseOf = (some: ReadonlyArray<CadAssemblyPiece>, words: string) =>
@@ -340,6 +346,9 @@ const linesOf = (
         "none-found": "no mate was found that leads to anything fixed",
       }[holds.groundingOf(path)];
       const id = pieceId(path);
+      const isInFixed = around(path)
+        .slice(0, -1)
+        .some((one) => isFixed.has(one));
       // One more than is shown, because it can be among them itself.
       const some = (body?.parts ?? [])
         .slice(0, MAX_NAMED + 1)
@@ -347,7 +356,7 @@ const linesOf = (
         .slice(0, MAX_NAMED);
       const more = (body?.parts.length ?? 1) - 1 - some.length;
       return [
-        `${nameOf(path)}: ${ground}`,
+        `${nameOf(path)}: ${isInFixed ? "a group around it is fixed in place, and of the part itself " : ""}${ground}`,
         ...(some.length === 0
           ? []
           : [
@@ -362,22 +371,31 @@ const linesOf = (
             ]),
       ].join("; ");
     });
-  const ofPatterns = mates.patterns.flatMap(({ name, isOff, from }) =>
-    from
-      .filter(({ seed, copies }) => [seed, ...copies].some(isAsked))
-      .map(
-        ({ seed, copies }): Line =>
-          () =>
-            `The pattern ${quotedName(name)}${isOff ? ", SWITCHED OFF," : ""} copies ${nameOf(seed)} to ${listOf(copies)}; what holds the copies is not known`,
-      ),
-  );
+  const ofPatterns = mates.patterns
+    .filter((pattern) => only === undefined || isBad(pattern))
+    .flatMap((pattern) =>
+      pattern.from
+        .filter(({ seed, copies }) =>
+          [seed, ...copies].some((one) => isAsked(one) || isAround(one)),
+        )
+        .map(
+          ({ seed, copies }): Line =>
+            () =>
+              [
+                `The pattern ${quotedName(pattern.name)} copies ${nameOf(seed)} to ${listOf(copies)}`,
+                ...statesOf(pattern),
+                "what holds the copies is not known",
+              ].join("; "),
+        ),
+    );
   const ofFixed = mates.fixed.map(
     (path): Line =>
       () =>
         `${nameOf(path)}: fixed in place`,
   );
   if (only === "unnamed") return ofLoose;
-  if (only !== undefined) return [...ofFeatures, ...ofAround];
+  if (only === "joints") return [...ofFeatures, ...ofAround];
+  if (only === "broken") return [...ofFeatures, ...ofAround, ...ofPatterns];
   return asked === null
     ? [...ofFeatures, ...ofPatterns, ...ofFixed]
     : [...ofAsked, ...ofLoose, ...ofFeatures, ...ofAround, ...ofPatterns];

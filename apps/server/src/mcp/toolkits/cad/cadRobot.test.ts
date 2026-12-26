@@ -1301,7 +1301,7 @@ live("A3 A4 says what each mate allows, where, and what is broken, and never tha
       ],
       lines: [
         '"Stop" lets slide "Arm plate <2>" (arm p2), 2 parts together and "Frame <1>" (frame); axis (-1, 0, 0) through 0, 310, 455 mm; BROKEN in Onshape; id id-Stop',
-        '"Old" fastens "Nut <1>" (nut) and "Frame <1>" (frame); SWITCHED OFF, so it holds nothing; id id-Old',
+        '"Old" fastens "Nut <1>" (nut) and "Frame <1>" (frame); SWITCHED OFF; id id-Old',
         '"Pivot" lets turn "Arm plate <1>" (arm p1), 2 parts together and "Frame <1>" (frame); axis (-1, 0, 0) through 0, 310, 455 mm; id id-Pivot',
         '"Plates" fastens "Arm plate <1>" (arm p1), 2 parts together and "Arm plate <2>" (arm p2), 2 parts together; in "Arm <1>" (arm); id arm id-Plates',
         '"Frame <1>" (frame): fixed in place',
@@ -1375,6 +1375,7 @@ live("H1 says what it does not know instead of that there is none", () =>
     expect(summary.join(" ")).not.toContain("No mate or group names");
     expect(notes.join(" ")).toContain("there can be more");
     expect(summary[0]).toContain("2 that Weaver cannot read");
+    expect(summary[0]).toContain("Onshape did not list all of them");
     const { lines } = (yield* mates({ only: "unnamed" })).structuredContent;
     expect(lines).toContain('"Nut <1>" (nut): Weaver could not determine what holds it');
     expect(lines.join(" ")).not.toContain("no mate");
@@ -1472,7 +1473,7 @@ live("tells apart mates of one name, and says when a joint cannot do what it all
     // What holds the module says something about the shaft in it, and is not said to hold that.
     const shaft = (yield* mates({ of: ["left shaft"] })).structuredContent.lines;
     expect(shaft.find((line) => line.includes('"Hold"'))).toMatch(
-      /^Holds a group around what you asked about: /,
+      /^Names a group around what you asked about: /,
     );
   }),
 );
@@ -1491,5 +1492,34 @@ live("reading the mates never asks Onshape", () =>
     const { notes } = (yield* mates()).structuredContent;
     expect(asked).toBe(0);
     expect(notes.join(" ")).toContain("OLDER THAN THE OPEN PART");
+  }),
+);
+
+live("says of a part in a fixed or patterned module what is said of the module", () =>
+  Effect.gen(function* () {
+    const pieces = ["left", "right"].flatMap((one) => [
+      { ...piece(one, `Module <${one}>`, null), transform: UNMOVED },
+      { ...piece(`${one} shaft`, "Shaft <1>", PLATE), transform: UNMOVED },
+    ]);
+    const pattern = { owner: [], id: "pattern", name: "Linear 1", isOff: false } as const;
+    const { mates } = yield* connect({
+      status,
+      pieces,
+      mates: matesWith([mateOf("Old", "fastened", ["left", ""], { isOff: true })], {
+        fixed: [["left"]],
+        patterns: [
+          { ...pattern, state: "broken", from: [{ seed: ["left"], copies: [["right"]] }] },
+        ],
+      }),
+    });
+    const copied =
+      'The pattern "Linear 1" copies "Module <left>" (left) to "Module <right>" (right); BROKEN in Onshape; what holds the copies is not known';
+    expect((yield* mates({ of: ["left shaft"] })).structuredContent.lines).toEqual([
+      '"Shaft <1>" (left shaft): a group around it is fixed in place, and of the part itself no mate was found that leads to anything fixed',
+      'Names a group around what you asked about: "Old" fastens "Module <left>" (left) and the assembly\'s origin; SWITCHED OFF; id id-Old',
+      copied,
+    ]);
+    expect((yield* mates({ only: "broken" })).structuredContent.lines).toContain(copied);
+    expect((yield* mates({ only: "joints" })).structuredContent.lines).toEqual([]);
   }),
 );
