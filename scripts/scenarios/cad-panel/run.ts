@@ -1486,7 +1486,7 @@ const writtenBracket = () => {
   );
 };
 const seesRobotSource = () =>
-  panel().getByRole("img", { name: "From Onshape. Mates are not checked", exact: true }).waitFor();
+  panel().getByRole("img", { name: "Onshape Main. Mates are not checked", exact: true }).waitFor();
 const newPartsBadge = (count: number) =>
   button(
     `${count} new ${count === 1 ? "part" : "parts"}, only on this computer. Fit isn't checked.`,

@@ -877,6 +877,14 @@ it("starts a part signed in or not", async () => {
   await act(() => cad.set({ draft: newPart(11, []) }));
   usePhase.setState({ phase: "empty" });
   await expect.element(page.getByText(/Nothing built yet/)).toBeVisible();
+  // S5: in the middle, and beside no tools that have nothing to work on.
+  const panel = page.getByRole("region", { name: /^CAD/ }).element().getBoundingClientRect();
+  const said = page
+    .getByText(/Nothing built yet/)
+    .element()
+    .getBoundingClientRect();
+  expect(Math.abs(said.y + said.height / 2 - (panel.y + panel.height / 2))).toBeLessThan(60);
+  await expect.element(page.getByText("Toolbar here")).not.toBeInTheDocument();
   await expect.element(page.getByText("This part is only on this computer.")).toBeVisible();
   await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
   await expect.element(button("Sign in to Onshape")).not.toBeInTheDocument();

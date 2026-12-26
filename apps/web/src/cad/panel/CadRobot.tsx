@@ -665,8 +665,13 @@ function OpenedRobot(props: {
             onClose={closeList}
           />
         ) : null}
+        <InModelHeader at="end">
+          {/* Before the changes and Send, whichever of them comes first. */}
+          <div className="order-first">
+            <SyncRobot status={status} actions={actions} />
+          </div>
+        </InModelHeader>
         <InModelHeader at="start">
-          <SyncRobot status={status} actions={actions} />
           <div aria-live="polite" className={cn("flex items-center", PARTS_VISIBILITY)}>
             <PartsCount
               {...counts}
@@ -864,7 +869,7 @@ function RobotLabel(props: { readonly status: CadAssemblyStatus; readonly phase:
     );
   }
   if (phase !== "live") return null;
-  const source = gt`From Onshape`;
+  const source = gt`Onshape Main`;
   const label = `${source}. ${gt`Mates are not checked`}`;
   const isBefore = status.robot !== null && status.robot.revision !== status.revision;
   return (

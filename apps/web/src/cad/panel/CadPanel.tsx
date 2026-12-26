@@ -70,7 +70,7 @@ import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNo
 import { CadRobot } from "./CadRobot";
 import { CadOpenAnother, useLinkFocus } from "./CadOpenAnother";
 import { CadRobotBar } from "./CadRobotPart";
-import { CadShapeLabel, CadShapeRow } from "./CadShapeRow";
+import { CadShapeLabel, CadShapeRow, useShapesFolded } from "./CadShapeRow";
 import { canSendWith, needsLinkFor } from "./CadRobotSend";
 import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { useMarkedPlaces } from "./CadShapeCheck";
@@ -925,7 +925,15 @@ function OpenedPartStudio(props: {
   const unreadableEdits = props.workingFilesProblem !== null;
   // A batch of another part stays out of the way of this one.
   // Without the toolbar there is no way to turn measuring off, so it rests until that is back.
-  const toolbar = (batch === null || isOther) && !isLoading(phase);
+  const isUnbuilt =
+    props.milestone === null &&
+    draft?.workingFeatures.length === 0 &&
+    // Whoever has deleted all of it here still has it in Onshape.
+    draft.baseFeatures.length === 0;
+  /** Nothing to see, to use a tool on, or to undo. */
+  const isBlank = phase === "empty" && isUnbuilt && (history ?? []).length <= 1;
+  const toolbar = (batch === null || isOther) && !isLoading(phase) && !isBlank;
+  const [isRowFolded] = useShapesFolded();
   const { EditLayer } = cadPanelSlots;
   // A part that Onshape has never seen needs no sign-in before it is sent, and the form for that asks.
   const needsSignIn = signedOut && (props.syncedAt !== null || batch !== null);
@@ -983,12 +991,8 @@ function OpenedPartStudio(props: {
         failure={props.failure}
         source={source}
         partsWithoutShape={copy?.partsWithoutShape ?? 0}
-        isUnbuilt={
-          props.milestone === null &&
-          draft?.workingFeatures.length === 0 &&
-          // Whoever has deleted all of it here still has it in Onshape.
-          draft.baseFeatures.length === 0
-        }
+        isUnbuilt={isUnbuilt}
+        isBlank={isBlank}
         isInOnshape={props.syncedAt !== null}
       />
       {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
@@ -1120,6 +1124,16 @@ function OpenedPartStudio(props: {
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
+      {isBlank ? (
+        <p
+          role="status"
+          className="absolute inset-0 grid place-content-center p-6 text-center text-muted-foreground text-sm *:max-w-72"
+        >
+          <span>
+            <NothingBuilt threadRef={threadRef} isInOnshape={props.syncedAt !== null} />
+          </span>
+        </p>
+      ) : null}
       {/* Before the editing layer, whose controls lie over the arrow. */}
       {cutting ? (
         <CadSection
@@ -1169,6 +1183,13 @@ function OpenedPartStudio(props: {
             copy={copy}
             result={labelled.localResult}
             milestone={labelled.milestone}
+            isSaidBelow={
+              props.hasRow &&
+              !isRowFolded &&
+              !props.isFlipped &&
+              labelled.milestone === null &&
+              labelled.source._tag === source._tag
+            }
           />
         ) : null}
       </InModelHeader>
@@ -1455,6 +1476,8 @@ function ModelNote(props: {
   readonly partsWithoutShape: number;
   /** A part without a single feature. */
   readonly isUnbuilt: boolean;
+  /** The panel says it in its middle then. */
+  readonly isBlank: boolean;
   readonly isInOnshape: boolean;
 }) {
   const gt = useGT();
@@ -1499,6 +1522,7 @@ function ModelNote(props: {
             )}`}
           </p>
         );
+      if (props.isBlank) return null;
       return (
         <p role="status" className={CAD_NOTE_CLASS}>
           {props.source._tag === "batch" ? (

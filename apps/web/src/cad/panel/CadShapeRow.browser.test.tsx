@@ -781,6 +781,26 @@ it.each([
   },
 );
 
+// Whether anybody sees it. For a screen reader it is there in any case.
+const isSeen = (locator: typeof label) => locator.element().getBoundingClientRect().width > 1;
+it("S1 to S4 names the shape above the model only where the row does not, and warns in any case", async () => {
+  await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
+  await expect.poll(app.model, SLOW).toBe("local");
+  const source = page.getByRole("img", { name: "Local only. Not checked by Onshape" });
+  await expect.element(source).toBeInTheDocument();
+  expect(isSeen(source)).toBe(false);
+  await app.panel.screenshot({ path: "__screenshots__/cad-panel/said-once.png" });
+  await button("Hide shapes").click();
+  await vi.waitFor(() => expect(isSeen(source)).toBe(true));
+  await button("Show shapes").click();
+  await vi.waitFor(() => expect(isSeen(source)).toBe(false));
+  // The shape is of the draft before the last edit.
+  await act(() => app.cad.set({ draft: { ...later, revision: 31 } }));
+  const warning = page.getByText("Without your latest changes");
+  await expect.element(warning).toBeVisible();
+  expect(isSeen(warning)).toBe(true);
+});
+
 it("saves the draft on screen as a milestone, once", async () => {
   await using app = await openPanel({ draft: later, ...rebuilt(rebuiltHere(30)) });
   const save = button("Save milestone");

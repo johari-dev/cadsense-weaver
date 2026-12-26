@@ -1028,19 +1028,21 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         />
       ) : (
         <InModelHeader at="start">
-          <HeaderButton
-            icon={ListTreeIcon}
-            label={gt`${plural(
-              { count: featureCount },
-              {
-                one: part`${{ count: featureCount }} feature`,
-                other: part`${{ count: featureCount }} features`,
-              },
-            )}`}
-            onClick={() => setCardOpen(true)}
-          >
-            <span>{featureCount}</span>
-          </HeaderButton>
+          {featureCount === 0 && !props.toolbar ? null : (
+            <HeaderButton
+              icon={ListTreeIcon}
+              label={gt`${plural(
+                { count: featureCount },
+                {
+                  one: part`${{ count: featureCount }} feature`,
+                  other: part`${{ count: featureCount }} features`,
+                },
+              )}`}
+              onClick={() => setCardOpen(true)}
+            >
+              <span>{featureCount}</span>
+            </HeaderButton>
+          )}
         </InModelHeader>
       )}
 
@@ -1093,7 +1095,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
               key={kind}
               active={tool?.kind === kind}
               disabled={readOnly || viewer === null}
-              isOff={refusalOnLocal(kind) !== null}
+              whyOff={refusalOnLocal(kind)}
               icon={icon}
               label={m(TOOL_NAMES[kind])}
               onClick={() => chooseTool(kind)}
@@ -1152,7 +1154,7 @@ function ToolButton(props: {
   readonly active: boolean;
   readonly disabled?: boolean;
   /** Does not work now, but can be pressed to learn why. */
-  readonly isOff?: boolean;
+  readonly whyOff?: string | null;
   readonly icon: LucideIcon;
   readonly label: string;
   readonly onClick: () => void;
@@ -1163,7 +1165,7 @@ function ToolButton(props: {
       <TooltipTrigger
         render={
           <Button
-            aria-disabled={props.isOff || undefined}
+            aria-disabled={props.whyOff ? true : undefined}
             aria-label={props.label}
             aria-pressed={props.active}
             data-pressed={props.active ? "" : undefined}
@@ -1176,7 +1178,12 @@ function ToolButton(props: {
       >
         <Icon />
       </TooltipTrigger>
-      <TooltipPopup side="right">{props.label}</TooltipPopup>
+      <TooltipPopup side="right">
+        {props.label}
+        {props.whyOff ? (
+          <span className="block max-w-56 text-pretty text-muted-foreground">{props.whyOff}</span>
+        ) : null}
+      </TooltipPopup>
     </Tooltip>
   );
 }

@@ -57,7 +57,9 @@ type LocalCopy = NonNullable<CadLocalCopyStatus["copy"]>;
 /** What is on screen, and whether that is what was chosen last, or still loads. Null for nothing. */
 type Seen = { readonly shape: CadShape; readonly isCurrent: boolean } | null;
 
-const FOLDED_KEY = "t3code:cad-shapes-folded";
+/** Whether the user has folded the row of shapes away, in every chat. */
+export const useShapesFolded = () =>
+  useLocalStorage("t3code:cad-shapes-folded", false, Schema.Boolean);
 const NAMES_SHOWN = 3;
 const MilestoneIds = Schema.Array(Schema.String);
 const NO_IDS: ReadonlyArray<string> = [];
@@ -85,7 +87,7 @@ export function CadShapeRow(props: {
   const gt = useGT();
   const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
-  const [folded, setFolded] = useLocalStorage(FOLDED_KEY, false, Schema.Boolean);
+  const [folded, setFolded] = useShapesFolded();
   /** Milestones whose saved previews leave features out. */
   const [incompleteIds, setIncompleteIds] = useLocalStorage(
     `t3code:cad-incomplete-milestones:${scopedThreadKey(props.threadRef)}`,
@@ -624,8 +626,10 @@ export function CadShapeLabel(props: {
   /** The rebuild that made this computer's shape on screen. */
   readonly result: CadLocalResult | null;
   readonly milestone: CadMilestone | null;
+  /** The row below has this shape marked. Then only what it leaves out is seen here. */
+  readonly isSaidBelow: boolean;
 }) {
-  const { copy, result, shown, milestone } = props;
+  const { copy, result, shown, milestone, isSaidBelow } = props;
   const milestoneName = useMilestoneName();
   const gt = useGT();
   const isDraft = shown._tag === "local";
@@ -676,16 +680,22 @@ export function CadShapeLabel(props: {
   return (
     <p
       role="status"
+      data-silent={isSaidBelow && leavesOut.length === 0 ? "" : undefined}
       className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4"
     >
       <SharedTooltipTrigger
         label={label}
+        disabled={isSaidBelow}
         render={
           <span
             role="img"
-            tabIndex={0}
+            tabIndex={isSaidBelow ? undefined : 0}
             aria-label={label}
-            className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
+            className={
+              isSaidBelow
+                ? "sr-only"
+                : "flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
+            }
           >
             <Icon aria-hidden className="size-3.5 shrink-0" />
             {milestone === null ? (
