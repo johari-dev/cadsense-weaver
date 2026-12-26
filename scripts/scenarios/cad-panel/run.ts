@@ -1950,7 +1950,7 @@ chapter("The whole robot", async () => {
       return assembly.ref.microversionId === manifest?.source.microversionId;
     };
     await draftSize("width", `${width + 7} mm`);
-    await apply();
+    await sendDraft();
     await mergeOpened();
     await confirm("Merge 1 change");
     await card("Merged").waitFor();
