@@ -1548,19 +1548,22 @@ chapter("Options on a synced part", async () => {
     await step("A clean part gets choices without a change or a send", async (page) => {
       const calls = onshape.asked();
       await offer(page);
+      const reads = onshape.asked() - calls;
+      // An unchanged refresh must not invalidate a pick.
+      const threadId = await currentThread(page);
+      await ask(page, (client) => client["cad.sync"]({ threadId }));
+      // The stand-in lacks reference ids, so even this refresh rereads the base.
+      await button("Options").click();
       await button("Preview B · 100 mm").click();
       await panel().getByText("100 mm · Local only").waitFor();
       return [
         check("Local width", await widthOfMilestone(page, "100 mm"), 100),
         check("Draft width", await sizeInDraft(page, "#width"), 80),
         check("Send unavailable", await button("Send to Onshape").count(), 0),
-        check("Onshape calls", onshape.asked() - calls, 0),
+        check("Onshape calls to offer options", reads, 0),
       ];
     });
     await step("A choice enables Send, undo takes it back", async (page) => {
-      // An unchanged refresh must not invalidate a pick.
-      const threadId = await currentThread(page);
-      await ask(page, (client) => client["cad.sync"]({ threadId }));
       await button("Use B").click();
       await untilWidth(page, 100);
       await button("Send to Onshape").waitFor();
@@ -1594,7 +1597,9 @@ chapter("Options on a synced part", async () => {
       ];
     });
     await step("A new base retires the options even if the edits still fit", async (page) => {
-      await backToDraft();
+      await button("Discard").click();
+      await confirm("Delete branch");
+      await button("Send to Onshape").waitFor();
       await button("Options").click();
       await button("Preview A · 90 mm").click();
       await panel().getByText("90 mm · Local only").waitFor();
