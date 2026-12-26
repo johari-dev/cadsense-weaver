@@ -2838,6 +2838,8 @@ chapter("A bought part on the robot", async () => {
     const before = onshape.asked();
     await button("Place it myself").click();
     await newPartsBadge(1).waitFor();
+    // It would lie over the part.
+    await parts().waitFor({ state: "detached" });
     const field = panel().getByRole("textbox", { name: "Moved Up, in millimeters" });
     await field.fill("40");
     await field.press("Enter");
@@ -2862,6 +2864,7 @@ chapter("A bought part on the robot", async () => {
     await confirm("Merge 2 new parts");
     await card("Merged").waitFor();
     await button("Done").click();
+    await button(/^\d+ parts$/).click();
     await parts().waitFor();
     // The robot has been read again, with both of them on it.
     const pieces = parts().getByRole("button", { name: /^PART/ });
