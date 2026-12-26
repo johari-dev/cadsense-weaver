@@ -124,10 +124,30 @@ export class CadModels extends Context.Service<
       readonly modelPath: string;
       readonly base: CadModelBase | null;
       readonly comparedWith: string | null;
+      /**
+       * For a milestone: what to say of the shape when it is needed again, and a name for all that it was
+       * made of. It then stays for `keptMilestone` beside those of other milestones, up to a limit.
+       */
+      readonly keep?: { readonly madeOf: string; readonly result: unknown };
     }) => Effect.Effect<boolean, CadLocalError>;
+    /**
+     * The shape of a milestone made of just this, if it is still here, as the thread's model of a
+     * milestone from now on. `result` is as it was given, maybe by another version of Weaver.
+     */
+    readonly keptMilestone: (
+      threadId: ThreadId,
+      milestoneId: CadMilestoneId,
+      madeOf: string,
+    ) => Effect.Effect<
+      { readonly modelId: string; readonly result: unknown } | null,
+      CadLocalError
+    >;
+    /** Only the draft's shape, or only that of this milestone. */
     readonly dropLocal: (
       threadId: ThreadId,
-      kind: LocalSource["_tag"],
+      of:
+        | { readonly _tag: "local" }
+        | { readonly _tag: "milestone"; readonly milestoneId: CadMilestoneId },
     ) => Effect.Effect<void, CadLocalError>;
     /**
      * The file of Onshape's own shape of `base`, null when Onshape has nothing to draw, and the
@@ -232,6 +252,21 @@ const ThreadModels = Schema.Struct({
   milestone: Schema.optionalKey(
     Schema.NullOr(Schema.Struct({ modelId: savedModel.modelId, milestoneId: CadMilestoneId })),
   ),
+  /**
+   * Shapes of milestones that need no rebuild, the one used last at the end. Beside `milestone`, which an
+   * older Weaver on the same data still has to read. It must read the whole record, or no cleanup runs.
+   */
+  milestones: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        modelId: savedModel.modelId,
+        milestoneId: CadMilestoneId,
+        madeOf: Schema.String,
+        byteLength: NonNegativeInt,
+        result: Schema.Unknown,
+      }),
+    ),
+  ),
   /** `modelId` is of the last one put together, and `shapes` are all it needs or will need. */
   assembly: Schema.optionalKey(
     Schema.NullOr(
@@ -245,15 +280,37 @@ const ThreadModels = Schema.Struct({
   pinned: Schema.optionalKey(Schema.Array(savedModel.modelId)),
 });
 type ThreadModels = typeof ThreadModels.Type;
+/** Of the milestones' shapes that one thread keeps. */
+const MAX_KEPT = 20;
+const MAX_KEPT_BYTES = 100 * 1024 ** 2;
+type Kept = NonNullable<ThreadModels["milestones"]>;
+/** The newest that fit. The last one stays however large it is, because somebody looks at it. */
+const withinLimit = (all: Kept): Kept => {
+  let bytes = 0;
+  const from = all.findLastIndex((one, at) => {
+    bytes += one.byteLength;
+    return at < all.length - 1 && (all.length - at > MAX_KEPT || bytes > MAX_KEPT_BYTES);
+  });
+  return all.slice(from + 1);
+};
+
 /** Every model the thread needs. */
-const modelsOf = ({ synced, batch, local, milestone, assembly, pinned }: ThreadModels) => [
-  ...[synced, batch, local, milestone].flatMap((model) => model?.modelId ?? []),
+const modelsOf = ({
+  synced,
+  batch,
+  local,
+  milestone,
+  milestones = [],
+  assembly,
+  pinned,
+}: ThreadModels) => [
+  ...[synced, batch, local, milestone, ...milestones].flatMap((model) => model?.modelId ?? []),
   ...(assembly?.modelId ? [assembly.modelId] : []),
   ...(assembly?.shapes ?? []),
   ...(pinned ?? []),
 ];
 /** Both were compared with the synced model, and go with it. */
-const NOTHING_LOCAL = { local: null, milestone: null };
+const NOTHING_LOCAL = { local: null, milestone: null, milestones: [] };
 const isOfBase = ({ syncedBase }: ThreadModels, base: CadModelBase | null) =>
   syncedBase?.elementId === base?.elementId && syncedBase?.microversionId === base?.microversionId;
 const matchOf = (models: ThreadModels, base: CadModelBase | null): SyncedMatch => {
@@ -586,6 +643,7 @@ const make = Effect.gen(function* () {
         models.synced === null &&
         !models.local &&
         !models.milestone &&
+        !models.milestones?.length &&
         matchOf(models, base) === "same"
           ? models
           : {
@@ -651,6 +709,7 @@ const make = Effect.gen(function* () {
     modelPath: output,
     base,
     comparedWith,
+    keep,
   }) {
     const isSaved = yield* Effect.gen(function* () {
       if ((yield* readShapes(threadId, base)).onshapePath !== comparedWith) return false;
@@ -658,24 +717,63 @@ const make = Effect.gen(function* () {
       yield* fs.makeDirectory(modelsDir, { recursive: true });
       const { modelId } = source;
       yield* publish(output, modelPath(modelId));
-      yield* update(threadId, (models) =>
-        source._tag === "local"
-          ? { ...models, local: { modelId, draftRevision: source.draftRevision } }
-          : { ...models, milestone: { modelId, milestoneId: source.milestoneId } },
-      );
+      const byteLength = Number((yield* fs.stat(modelPath(modelId))).size);
+      yield* update(threadId, (models) => {
+        if (source._tag === "local")
+          return { ...models, local: { modelId, draftRevision: source.draftRevision } };
+        const { milestoneId } = source;
+        const others = (models.milestones ?? []).filter((one) => one.milestoneId !== milestoneId);
+        const milestones = keep
+          ? withinLimit([...others, { modelId, milestoneId, byteLength, ...keep }])
+          : others;
+        return { ...models, milestone: { modelId, milestoneId }, milestones };
+      });
       return true;
     }).pipe(files.withPermit);
     yield* cleanUp;
     return isSaved;
   }, Effect.catch(localFailed));
 
-  const dropLocal = Effect.fn("CadModels.dropLocal")(function* (
-    threadId: ThreadId,
-    kind: LocalSource["_tag"],
+  const keptMilestone: CadModels["Service"]["keptMilestone"] = Effect.fn("CadModels.keptMilestone")(
+    function* (threadId, milestoneId, madeOf) {
+      return yield* Effect.gen(function* () {
+        const recordPath = yield* threadPath(threadId);
+        if (!(yield* fs.exists(recordPath))) return null;
+        const { milestones = [] } = yield* readThreadModels(recordPath);
+        const found = milestones.find((one) => one.milestoneId === milestoneId);
+        if (found?.madeOf !== madeOf || !(yield* fs.exists(modelPath(found.modelId)))) return null;
+        const { modelId, result } = found;
+        yield* update(threadId, (models) => ({
+          ...models,
+          milestone: { modelId, milestoneId },
+          milestones: [...(models.milestones ?? []).filter((one) => one !== found), found].filter(
+            (one, at, all) =>
+              all.findLastIndex((each) => each.milestoneId === one.milestoneId) === at,
+          ),
+        }));
+        return { modelId, result };
+      }).pipe(files.withPermit);
+    },
+    Effect.catch(localFailed),
+  );
+
+  const dropLocal: CadModels["Service"]["dropLocal"] = Effect.fn("CadModels.dropLocal")(function* (
+    threadId,
+    of,
   ) {
-    yield* update(threadId, (models) => (models[kind] ? { ...models, [kind]: null } : models)).pipe(
-      files.withPermit,
-    );
+    yield* update(threadId, (models) => {
+      if (of._tag === "local") return models.local ? { ...models, local: null } : models;
+      const isIt = (one: { readonly milestoneId: CadMilestoneId } | null | undefined) =>
+        one?.milestoneId === of.milestoneId;
+      const { milestone, milestones = [] } = models;
+      return isIt(milestone) || milestones.some(isIt)
+        ? {
+            ...models,
+            milestone: isIt(milestone) ? null : (milestone ?? null),
+            milestones: milestones.filter((one) => !isIt(one)),
+          }
+        : models;
+    }).pipe(files.withPermit);
   }, Effect.catch(localFailed));
 
   const read: CadModels["Service"]["read"] = Effect.fn("CadModels.read")(
@@ -689,7 +787,12 @@ const make = Effect.gen(function* () {
         return yield* new CadRequestError({ reason: "no-model" });
       if (source._tag === "local" || source._tag === "milestone") {
         const { modelId } = source;
-        const kept = source._tag === "local" ? local : milestone;
+        const kept =
+          source._tag === "local"
+            ? local
+            : [milestone, ...(models.milestones ?? [])].find(
+                (one) => one?.milestoneId === source.milestoneId && one.modelId === modelId,
+              );
         // Built again since, it can hold more or less than whoever asks was told.
         if (kept?.modelId !== modelId) return yield* new CadRequestError({ reason: "no-model" });
         return yield* describe({ modelId, source });
@@ -840,7 +943,17 @@ const make = Effect.gen(function* () {
 
   return Context.make(
     CadModels,
-    CadModels.of({ read, save, lookBatch, saveLocal, dropLocal, shapesOf, dropSynced, dropBatch }),
+    CadModels.of({
+      read,
+      save,
+      lookBatch,
+      saveLocal,
+      dropLocal,
+      keptMilestone,
+      shapesOf,
+      dropSynced,
+      dropBatch,
+    }),
   ).pipe(
     Context.add(
       CadShapes,

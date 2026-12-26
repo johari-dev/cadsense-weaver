@@ -885,7 +885,7 @@ it.layer(layerTest)("CadModels", (it) => {
       expect((yield* read("started here", again)).modelId).toBe(otherId);
       expect(yield* reasonOf(read("started here", milestone))).toBe("no-model");
       expect(yield* saveLocal(null, milestone)).toBe(true);
-      yield* models.dropLocal(threadId, "local");
+      yield* models.dropLocal(threadId, { _tag: "local" });
       expect(yield* reasonOf(read("started here", source))).toBe("no-model");
       expect((yield* read("started here", milestone)).byteLength).toBe(5);
       expect(yield* saveLocal(null)).toBe(true);

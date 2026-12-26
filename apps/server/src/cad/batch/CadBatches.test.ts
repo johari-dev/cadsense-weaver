@@ -605,6 +605,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         dropSynced: () => Effect.void,
         saveLocal: () => Effect.succeed(true),
+        keptMilestone: () => Effect.succeed(null),
         dropLocal: () => Effect.void,
         shapesOf: () =>
           Effect.succeed({

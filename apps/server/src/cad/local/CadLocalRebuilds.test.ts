@@ -192,6 +192,7 @@ const startWorld = Effect.fn("startWorld")(function* (
                 milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),
             ),
+          keptMilestone: () => Effect.succeed(null),
           dropLocal: (threadId, kind) =>
             Effect.sync(() => void (kind === "local" ? saved : savedMilestones).delete(threadId)),
           saveLocal: ({ threadId, source, modelPath }) =>

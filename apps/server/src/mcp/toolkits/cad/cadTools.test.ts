@@ -158,6 +158,7 @@ const connect = Effect.fn("connect")(function* (
                   );
                   return true;
                 }),
+              keptMilestone: () => Effect.succeed(null),
               dropLocal: () => Effect.void,
               shapesOf: (threadId) =>
                 Effect.map(onshapeShape(threadId), (onshapePath) => ({

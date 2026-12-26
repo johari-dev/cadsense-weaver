@@ -1,9 +1,12 @@
+// oxlint-disable effecttsgo/node-builtin-import -- sha256 of what a shape is made of, as elsewhere in the server
+import * as NodeCrypto from "node:crypto";
+
 import {
   type CadDraft,
   type CadLocalError,
   type CadLocalFeature,
   type CadLocalRebuild,
-  type CadLocalResult,
+  CadLocalResult,
   type CadLocalStop,
   CadRequestError,
   type CadMilestoneId,
@@ -27,6 +30,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -39,6 +43,7 @@ import * as CadModels from "../models/CadModels.ts";
 import { cadModelPath } from "../models/modelPath.ts";
 import { looksIn } from "../models/partLooks.ts";
 import { readModelHeader } from "../models/readModelHeader.ts";
+import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import type { BuildRequest, Comparison } from "./workerMessages.ts";
 
@@ -208,6 +213,8 @@ const withoutShape = ({ comparison }: Base, draftStop: CadLocalStop | null): Cad
   return { ...draftStop, message: `${own} ${why}` };
 };
 
+const decodeResult = Schema.decodeUnknownOption(CadLocalResult);
+
 const make = Effect.fn("CadLocalRebuilds.make")(function* (
   options: LocalBuilder.LocalBuilderOptions,
 ) {
@@ -222,6 +229,23 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
   const folder = path.join(stateDir, "cad", "local-builds");
   // What a server that was killed left behind. Without it, nothing is lost but some space.
   yield* fs.remove(folder, { recursive: true, force: true }).pipe(Effect.ignore({ log: true }));
+
+  const built = yield* LocalBuilder.builtEngine();
+  /** From source any edit can change the engine, so no shape from before this start counts. */
+  const thisStart = NodeCrypto.randomUUID();
+  const engineId = yield* Effect.cached(
+    built === null || options.worker !== undefined
+      ? Effect.succeed(thisStart)
+      : engineIdOf(built).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not tell which engine builds CAD shapes.", { cause }).pipe(
+              Effect.as(thisStart),
+            ),
+          ),
+        ),
+  );
 
   /** Two that ask at once, such as the panel and an agent, start one rebuild. */
   const starting = yield* KeyedLock.make<ThreadId>();
@@ -359,6 +383,8 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     modelPath: string,
     base: Base,
     draft: CadDraft,
+    /** Names all that the shape is made of, for one that is to stay after another was built. */
+    madeOf?: string,
   ) {
     const { onshape, features: baseFeatures } = base.request;
     yield* judgeBase(threadId, modelPath, base);
@@ -391,7 +417,24 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     // Only a part that is known to be built here as in Onshape has a shape to show.
     let isTrusted = base.comparison?.result === "same";
     const modelId = isTrusted ? built.modelId : null;
-    if (modelId === null) yield* models.dropLocal(threadId, of._tag);
+    const resultOf = (isTrusted: boolean) => {
+      const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
+      const inShape = new Set(
+        built.features.flatMap(({ featureId, status }) =>
+          status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
+        ),
+      );
+      return {
+        draftRevision: draft.revision,
+        features: built.features,
+        stop,
+        // Without a feature to blame, nothing that was built can be relied on.
+        leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
+        modelId: isTrusted ? modelId : null,
+        ...(isTrusted && modelId !== null && { namedFaces: built.namedFaces }),
+      } satisfies CadLocalResult;
+    };
+    if (modelId === null) yield* models.dropLocal(threadId, of);
     else {
       const source = { ...of, modelId };
       isTrusted = yield* models.saveLocal({
@@ -400,28 +443,15 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         modelPath,
         base: draft.manifest?.source ?? null,
         comparedWith: onshape?.path ?? null,
+        ...(madeOf !== undefined && { keep: { madeOf, result: resultOf(true) } }),
       });
       // Parts without a base are compared with the same nothing, so that cannot tell them apart.
       if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
-        yield* models.dropLocal(threadId, "local");
+        yield* models.dropLocal(threadId, of);
         isTrusted = false;
       }
     }
-    const stop = isTrusted ? built.stop : withoutShape(base, built.stop);
-    const inShape = new Set(
-      built.features.flatMap(({ featureId, status }) =>
-        status === "NOT_BUILT" || featureId === stop?.featureId ? [] : [featureId],
-      ),
-    );
-    return {
-      draftRevision: draft.revision,
-      features: built.features,
-      stop,
-      // Without a feature to blame, nothing that was built can be relied on.
-      leftOut: built.stop ? leftOutOf(draft, inShape, built.stop.featureId !== null) : [],
-      modelId: isTrusted ? modelId : null,
-      ...(isTrusted && modelId !== null && { namedFaces: built.namedFaces }),
-    } satisfies CadLocalResult;
+    return resultOf(isTrusted);
   });
 
   const baseRequest = Effect.fnUntraced(function* (
@@ -558,7 +588,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const { threadId, milestoneId } = input;
     const { draft, canRestore } = yield* mirror.milestoneDraft(input);
     if (!canRestore) {
-      yield* models.dropLocal(threadId, "milestone");
+      yield* models.dropLocal(threadId, { _tag: "milestone", milestoneId });
       return {
         draftRevision: draft.revision,
         features: draft.workingFeatures.map(({ featureId }) => notBuilt(featureId)),
@@ -571,8 +601,23 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const shape = yield* models.shapesOf(threadId, draft.manifest?.source ?? null);
     const base = yield* baseOf(threadId, entry, draft, shape);
     const source = { _tag: "milestone", milestoneId } as const;
+    const madeOf = NodeCrypto.createHash("sha256")
+      .update(
+        JSON.stringify([
+          yield* engineId,
+          base.request,
+          draft.workingFeatures,
+          insertedVariables(draft),
+          draft.partLooks ?? [],
+        ]),
+      )
+      .digest("hex");
+    const kept = yield* models.keptMilestone(threadId, milestoneId, madeOf);
+    const known = kept && decodeResult(kept.result);
+    if (kept && known?._tag === "Some" && known.value.modelId === kept.modelId)
+      return { ...known.value, draftRevision: draft.revision };
     const modelPath = `${entry.modelPath}.milestone`;
-    const result = yield* rebuildAs(threadId, source, modelPath, base, draft);
+    const result = yield* rebuildAs(threadId, source, modelPath, base, draft, madeOf);
 
     // A sync or an import meanwhile can put it on another base or on none, and drops its shape.
     const now = yield* mirror.milestoneDraft(input);
