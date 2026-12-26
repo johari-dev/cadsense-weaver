@@ -677,7 +677,9 @@ it.each([
       });
       // The announcement for screen readers repeats the card's title, so look in the card itself.
       const place = card && phase === "live" ? panel.getByRole("region") : panel;
-      if (says !== null) {
+      if (says === "3 changes") {
+        await expect.element(panel.getByRole("button", { name: says })).toHaveTextContent("3");
+      } else if (says !== null) {
         await expect.element(place.getByText(says, { exact: false }).first()).toBeVisible();
       }
       if (next !== undefined) {
@@ -694,6 +696,23 @@ it.each([
     expect(cad.calls).toEqual([]);
   },
 );
+
+it("opens the change list from the keyboard and returns to its button", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using _cad = installFakeCad({ draft });
+  await using _app = await openPanel(WIDE);
+  const trigger = button("3 changes");
+  await expect.element(trigger).toBeVisible();
+  trigger.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const changes = page.getByRole("list", { name: "Changes" });
+  await expect.element(changes).toBeVisible();
+  expect(document.activeElement?.id).toBe(trigger.element().getAttribute("aria-controls"));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(changes).not.toBeInTheDocument();
+  await expect.element(trigger).toHaveFocus();
+});
 
 it("sends the draft on screen, with an agent's edits next to the user's", async () => {
   using _environment = installFakeEnvironment([thread]);
@@ -1363,10 +1382,10 @@ it("shows which version of the model it is, and compares them", async () => {
 
   await act(() => cad.set(during({ _tag: "ready-to-merge", problems: [] })));
   await expect.element(page.getByRole("img", { name: "Plate from the branch" })).toBeVisible();
-  await expect.element(page.getByText("On the temporary branch")).toBeVisible();
+  await expect.element(page.getByText("Onshape · Temporary branch")).toBeVisible();
   await button("Synced").click();
   await expect.element(page.getByRole("img", { name: "Synced plate" })).toBeVisible();
-  await expect.element(page.getByText("On the temporary branch")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Onshape · Temporary branch")).not.toBeInTheDocument();
 });
 
 it("asks before a sync drops changes, and names the draft it asked about", async () => {
