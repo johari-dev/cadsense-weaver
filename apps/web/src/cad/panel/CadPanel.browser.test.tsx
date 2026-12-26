@@ -531,6 +531,18 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       next: "Ask agent",
     },
     {
+      name: "failed-without-rights",
+      show: failed({
+        _tag: "rejected",
+        step: "create-branch",
+        operationIndex: null,
+        status: 403,
+        message: null,
+      }),
+      says: "Ask its owner to let you edit it, then send again.",
+      next: "Back to draft",
+    },
+    {
       name: "failed-refused",
       show: failed({
         _tag: "rejected",
@@ -1191,6 +1203,23 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
     .element(button(/^Send to Onshape/))
     .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   expect(cad.calls).toEqual([]);
+});
+
+it("speaks of missing rights only where they are the likely reason", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const refused = (step: "create-branch" | "merge", status: number) =>
+    failed({ _tag: "rejected", step, operationIndex: null, status, message: null });
+  using cad = installFakeCad(refused("create-branch", 400));
+  await using _app = await openPanel(WIDE);
+  const rights = page.getByText(/Maybe you can only view this document/);
+  await expect.element(page.getByText(/\(code 400\)/)).toBeVisible();
+  await expect.element(rights).not.toBeInTheDocument();
+  await act(() => cad.set(refused("merge", 403)));
+  await expect.element(page.getByText(/\(code 403\)/)).toBeVisible();
+  await expect.element(rights).not.toBeInTheDocument();
+  await act(() => cad.set(refused("create-branch", 403)));
+  await expect.element(rights).toBeVisible();
 });
 
 it("knows the part's own batch, whatever news of it comes first", async () => {
