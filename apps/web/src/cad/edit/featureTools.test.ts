@@ -12,6 +12,7 @@ import {
   positionText,
   startTool,
   unitOf,
+  withSyncedName,
 } from "./featureTools";
 import recordedBracket from "./fixtures/bracket-features.json";
 
@@ -228,6 +229,7 @@ describe("feature tools", () => {
       named: {
         face: 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)',
         part: 'qCreatedBy(makeId("Base"), EntityType.BODY)',
+        isCertain: true,
       },
     };
     // With an extrude in the draft that Onshape does not have, an id would go before it.
@@ -262,5 +264,50 @@ describe("feature tools", () => {
     });
     // No id of this computer's shape is in any of them.
     expect(JSON.stringify([sketch, hole, push])).not.toMatch(/JXK|JHD/);
+  });
+
+  it("uses the name of a face from Onshape only when this very draft still has it", () => {
+    const top = face([0.02, 0.01, 0.012], [0, 0, 1]);
+    const name = {
+      faceId: top.id,
+      face: 'qCapEntity(makeId("Base"), CapType.END, EntityType.FACE)',
+      part: 'qCreatedBy(makeId("Base"), EntityType.BODY)',
+    };
+    const built = (
+      change: { isInDraft?: boolean; draftRevision?: number; faceId?: string } = {},
+    ) => {
+      const { draftRevision = 4, ...rest } = change;
+      return { draftRevision, syncedFaces: [{ ...name, isInDraft: true, ...rest }] };
+    };
+    const hole = { ...pick(startTool("hole", bracket), top), size: "5 mm" } as FeatureTool;
+    const saved = (from: Parameters<typeof withSyncedName>[2], tool = hole) =>
+      JSON.stringify(added(withSyncedName(tool, { revision: 4 }, from)).map((one) => one.feature));
+    expect(saved(built())).toContain(JSON.stringify(`query=${name.face};`));
+    expect(saved(built())).not.toMatch(/JXK|JHD/);
+    const byId = saved(null);
+    expect(byId).toContain('"deterministicIds":["JXK"]');
+    const withoutNames = (text: string) => text.replaceAll(/New\w+/g, "New");
+    for (const from of [
+      // Deleted, suppressed, pushed or cut in pieces since, or not built to its end.
+      built({ isInDraft: false }),
+      // The draft has changed, and nobody has built it yet.
+      built({ draftRevision: 3 }),
+      // No twin was found for this face, or an older server gives none.
+      built({ faceId: "JXO" }),
+      { draftRevision: 4 },
+    ])
+      expect(withoutNames(saved(from))).toBe(withoutNames(byId));
+    // Edges have no names.
+    const fillet = { ...pick(startTool("fillet", bracket), edge("a")), size: "1 mm" };
+    expect(saved(built({ faceId: "a" }), fillet)).toContain('"deterministicIds":["a"]');
+
+    // An extrude that took the face by its name is noticed by a hole that has only the id.
+    const push = { ...pick(startTool("extrude", bracket), top), size: "3 mm" };
+    const pushed = [
+      ...bracket,
+      ...added(withSyncedName(push, { revision: 4 }, built())).map(({ feature }) => feature),
+    ];
+    const next = withSyncedName(hole, { revision: 5 }, built({ isInDraft: false }));
+    expect(finishTool(next, draft(pushed))).toEqual({ problem: "face-in-use" });
   });
 });

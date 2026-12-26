@@ -1,4 +1,10 @@
-import { type CadOperation, type OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
+import {
+  type CadDraft,
+  type CadLocalResult,
+  type CadOperation,
+  type OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 
 import { randomUUID } from "~/lib/utils";
 
@@ -152,20 +158,43 @@ export const moveHole = (
 
 /** The face and part a tool works on, as its feature names them. */
 const pickedOn = ({ id, partId, named }: CadEditPick) =>
-  named === undefined
+  named?.isCertain !== true
     ? { face: { id }, part: { id: partId } }
     : { face: { query: named.face }, part: { query: named.part } };
+
+/**
+ * The tool with what is known of the name of its face on Onshape's shape. The name is certain only if this
+ * computer has built this very draft to its end, and found the face under it.
+ */
+export const withSyncedName = (
+  tool: FeatureTool,
+  draft: Pick<CadDraft, "revision">,
+  built: Pick<CadLocalResult, "draftRevision" | "syncedFaces"> | null,
+): FeatureTool => {
+  if (tool.kind !== "extrude" && tool.kind !== "hole") return tool;
+  const { pick } = tool;
+  const known = built?.syncedFaces?.find(({ faceId }) => faceId === pick?.id);
+  if (pick === null || known === undefined) return tool;
+  const { face, part, isInDraft } = known;
+  const isCertain = isInDraft && built?.draftRevision === draft.revision;
+  return { ...tool, pick: { ...pick, named: { face, part, isCertain } } };
+};
 
 /** Whether a new feature that is not in Onshape yet would share this face with the tool's own. */
 const isFaceInUse = (tool: FeatureTool, unsynced: Features): boolean => {
   if (tool.kind !== "extrude" && tool.kind !== "hole") return false;
-  const id = JSON.stringify(tool.pick?.id);
+  const { id, named } = tool.pick ?? {};
+  // The other one can hold the same face by its name.
+  const forms = [id, ...(named === undefined ? [] : [`query=${named.face};`])].map((form) =>
+    JSON.stringify(form),
+  );
   return unsynced.some(({ featureType, parameters }) => {
     // Holes share a face well. An extrude replaces it, and takes away what others start from.
     const conflicts =
       featureType === "extrude" ||
       (tool.kind === "extrude" && ["newSketch", "fillet", "chamfer"].includes(featureType));
-    return conflicts && JSON.stringify(parameters ?? null).includes(id);
+    const text = JSON.stringify(parameters ?? null);
+    return conflicts && forms.some((form) => text.includes(form));
   });
 };
 
@@ -205,7 +234,7 @@ export const finishTool = (
     ({ featureType }) => featureType !== "newSketch" && featureType !== "assignVariable",
   );
   // A face with a name keeps it, and the features that made it have to come first.
-  const isNamed = "pick" in tool && tool.pick?.named !== undefined;
+  const isNamed = "pick" in tool && tool.pick?.named?.isCertain === true;
   const pickPlace = next === -1 || isNamed ? features.length : lastSynced + 1 + next;
   const beforePick = features[pickPlace - 1]?.featureId ?? null;
 

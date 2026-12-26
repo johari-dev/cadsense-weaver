@@ -374,6 +374,68 @@ it.live("D1 D5 S4 rebuilds an edited draft without touching the draft or Onshape
   ),
 );
 
+it.live(
+  "W3 S2 names Onshape's faces as long as the draft has them, and only for the same part",
+  () =>
+    run(
+      Effect.gen(function* () {
+        const world = yield* startWorld();
+        const base = named("Base").featureId;
+        const cap = (end: string) =>
+          `qCapEntity(makeId("${base}"), CapType.${end}, EntityType.FACE)`;
+        const part = `qCreatedBy(makeId("${base}"), EntityType.BODY)`;
+        /** Which ends of the base have a name, and whether the draft still has them under it. */
+        const ends = Effect.map(world.rebuild(), ({ syncedFaces = [] }) =>
+          Object.fromEntries(
+            syncedFaces.map((one) => {
+              assert.strictEqual(one.part, part);
+              return [one.face === cap("END") ? "END" : "START", one.isInDraft];
+            }),
+          ),
+        );
+        assert.deepEqual(yield* ends, { START: true, END: true });
+        yield* world.edit(mine, [thickness("20 mm")]);
+        assert.deepEqual(yield* ends, { START: true, END: true });
+
+        const query = (parameterId: string, text: string) => ({
+          btType: "BTMParameterQueryList-148",
+          parameterId,
+          queries: [{ btType: "BTMIndividualQuery-138", queryString: `query=${text};` }],
+        });
+        const push = decodeFeature({
+          ...named("Base"),
+          featureId: OnshapeFeatureId.make("Push"),
+          name: "Push",
+          parameters: [
+            ...(named("Base").parameters as ReadonlyArray<{ parameterId: string }>).filter(
+              ({ parameterId }) =>
+                !["entities", "operationType", "defaultScope", "booleanScope"].includes(
+                  parameterId,
+                ),
+            ),
+            {
+              btType: "BTMParameterEnum-145",
+              parameterId: "operationType",
+              enumName: "NewBodyOperationType",
+              value: "ADD",
+            },
+            query("entities", cap("END")),
+            { btType: "BTMParameterBoolean-144", parameterId: "defaultScope", value: false },
+            query("booleanScope", part),
+          ],
+        });
+        // The push takes the end with it.
+        yield* world.edit(mine, [addLast(push, bracket.at(-1)!.featureId)]);
+        assert.deepEqual(yield* ends, { START: true, END: false });
+        // Without the base nothing can be built to the end.
+        yield* world.edit(mine, [
+          { _tag: "update-feature", feature: { ...named("Base"), suppressed: true } },
+        ]);
+        assert.deepEqual(yield* ends, { START: false, END: false });
+      }),
+    ),
+);
+
 it.live("S2 S3 a stop names its feature, and every change that is not in the shape", () =>
   run(
     Effect.gen(function* () {
@@ -409,6 +471,7 @@ it.live("W3 shows no shape when the unedited part is not built as Onshape has it
       const result = yield* world.rebuild();
       assert.deepInclude(result.stop, { featureId: null, reason: "differs-from-onshape" });
       assert.isNull(result.modelId);
+      assert.notProperty(result, "syncedFaces");
       assert.isFalse(world.saved.has(mine));
       // The change was built, and that is no less true.
       assert.deepEqual(result.leftOut, []);

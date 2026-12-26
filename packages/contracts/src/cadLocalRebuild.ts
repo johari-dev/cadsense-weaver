@@ -99,6 +99,19 @@ export const CadLocalResult = Schema.Struct({
   ),
   /** The faces of that shape a new feature can start from. The rest cannot be named for certain. */
   namedFaces: Schema.optionalKey(Schema.Array(CadNamedFace)),
+  /**
+   * The same for the faces of Onshape's own shape at the last sync, by Onshape's ids. Only for a part that
+   * this computer builds as Onshape does, without the draft's changes.
+   */
+  syncedFaces: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...CadNamedFace.fields,
+        /** Whether this draft still has that face under that name, and all of the draft was built. */
+        isInDraft: Schema.Boolean,
+      }),
+    ),
+  ),
 }).check(
   Schema.makeFilter(({ features, stop, leftOut, modelId }) => {
     // What is built is the start of the list, so the first feature that is not ends it.

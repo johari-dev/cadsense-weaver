@@ -81,6 +81,7 @@ import {
   finishTool,
   pickWithTool,
   startTool,
+  withSyncedName,
 } from "./featureTools";
 import { CadStepName } from "./CadStepName";
 import { ModelAnchor } from "./ModelAnchor";
@@ -119,6 +120,8 @@ export interface CadEditLayerProps {
   readonly updateDraft: UpdateDraft;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
+  /** What this computer last made of the draft, whichever shape is on screen. */
+  readonly built: CadLocalResult | null;
 }
 
 type Selection =
@@ -289,7 +292,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
     const named = local.namedFaces?.find(({ faceId }) => faceId === pick.id);
     return named === undefined
       ? { problem: "unnamed-face" }
-      : pickWithTool(picking, { ...pick, named });
+      : pickWithTool(picking, { ...pick, named: { ...named, isCertain: true } });
   };
   const pickFor = (picking: FeatureTool, pick: CadEditPick) => {
     const used = pickOnShape(picking, pick);
@@ -566,13 +569,17 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       // What it was picked on is no longer all there is, and its name can mean another face by now.
       if (local !== null && latest.revision !== local.draftRevision)
         return { problem: m(TOOL_PROBLEMS["draft-moved"]) };
-      const finished = finishTool(adding.tool, latest);
+      const using = local === null ? withSyncedName(adding.tool, latest, props.built) : adding.tool;
+      const finished = finishTool(using, latest);
       if ("problem" in finished) return { problem: m(TOOL_PROBLEMS[finished.problem]) };
       const last = finished.operations.at(-1);
       if (last?._tag === "add-feature") {
         added = last.feature.featureId;
-        if (adding.tool.kind === "hole" && adding.tool.pick !== null) {
-          rememberHole(added, adding.tool.pick, latest);
+        if (using.kind === "hole" && using.pick !== null) {
+          const isShown =
+            local !== null ||
+            (latest.operations.length === 0 && latest.variableChanges.length === 0);
+          rememberHole(added, using.pick, isShown ? latest : null);
         }
       }
       return { operations: finished.operations };

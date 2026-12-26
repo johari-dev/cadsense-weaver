@@ -357,6 +357,7 @@ function Panel(props: {
   shows?: CadEditLayerProps["shows"];
   thread?: string;
   robot?: CadAssembly;
+  built?: CadLocalResult;
   /** The chat box. Without one there is nowhere to ask. */
   composer?: Pick<ChatComposerHandle, "addContextAtEnd">;
 }) {
@@ -387,6 +388,7 @@ function Panel(props: {
             readOnly={props.readOnly ?? false}
             readVersion={server.readVersion}
             robot={props.robot ?? null}
+            built={props.built ?? null}
             toolbar
             updateDraft={server.updateDraft}
             viewer={viewer}
@@ -2339,6 +2341,33 @@ it("adds a hole on this computer's shape by the face's name, and only where that
   const saved = JSON.stringify(server.features.slice(-2));
   expect(saved).toContain(JSON.stringify(`query=${whole.namedFaces![0]!.face};`).slice(1, -1));
   expect(saved).not.toMatch(/T65|JHD/);
+});
+
+it("adds a hole on Onshape's shape by the face's name once this computer knows it", async () => {
+  await using panel = await openWithChat();
+  const { screen, server, viewer } = panel;
+  const face = `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`;
+  const part = `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`;
+  const builtOf = (draftRevision: number): CadLocalResult => ({
+    ...rebuiltHere(server),
+    draftRevision,
+    syncedFaces: [{ faceId: "JXK", face, part, isInDraft: true }],
+  });
+  const addHole = async () => {
+    const before = server.features.length;
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await viewer.click({ id: "JXK", normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
+    await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBe(before + 2);
+    return JSON.stringify(server.features.slice(-2));
+  };
+  await screen.rerender(panel.panel({ built: builtOf(server.state.draft.revision) }));
+  const named = await addHole();
+  expect(named).toContain(JSON.stringify(`query=${face};`));
+  expect(named).not.toMatch(/JXK|JHD/);
+  // What was built is of the draft before that hole, so nobody knows whether the name still holds.
+  expect(await addHole()).toContain('"deterministicIds":["JXK"]');
 });
 
 it("keeps a listed feature's buttons under the pointer while a typed size is saved", async () => {

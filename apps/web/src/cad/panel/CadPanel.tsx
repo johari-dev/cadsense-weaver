@@ -448,6 +448,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onMerging={setMerging}
             newOnRobot={assembly !== null && canSendWith(copy, assembly) ? newOnRobot : 0}
             robot={pieces?.assembly ?? null}
+            built={rebuild?.result ?? null}
             link={link}
             leavesCopies={leavesCopies}
             onMilestoneGone={() => {
@@ -674,6 +675,8 @@ function OpenedPartStudio(props: {
   readonly newOnRobot: number;
   /** The robot the part is open beside, null without one or while it is not known. */
   readonly robot: CadAssembly | null;
+  /** What this computer last made of the draft, whichever shape is on screen. */
+  readonly built: CadLocalResult | null;
   /** While the user is choosing a place, nothing may go to the one saved before. */
   readonly link: LinkQuestion;
   /** Copies of the part are on a robot in another document, so it must not be merged into this one. */
@@ -980,6 +983,7 @@ function OpenedPartStudio(props: {
           }}
           onHoldModel={props.onHoldModel}
           robot={props.robot}
+          built={props.built}
           updateDraft={(input) => updateDraft({ environmentId, input })}
         />
       )}
