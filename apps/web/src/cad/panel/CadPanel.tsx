@@ -76,6 +76,7 @@ import { CadMeasure, CadViewTools } from "./CadViewTools";
 import { changeCount, lengthUnit, type OwnParts, renamed } from "./cadChanges";
 import { changedElsewhere, saveProblem } from "../edit/cadEditing";
 import { type InUse, useFollowAgent } from "./followAgent";
+import { useKeepInView } from "./keepInView";
 import { tellShown, tookOver, useLookBack } from "./lookBack";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { isOn } from "./newParts";
@@ -847,6 +848,7 @@ function OpenedPartStudio(props: {
   // A copied document keeps its elements' ids.
   const openPart = from ? `${from.documentId}:${from.elementId}` : "local";
   const cutting = cutPart === openPart;
+  useKeepInView(viewer, `${scopedThreadKey(threadRef)} ${openPart}`, props.isFlipped);
   // Without the result there is no editing on this computer's shape, which must never pass for Onshape's.
   // A milestone is not the draft, so there is nothing on it to edit. What is only there while a button is
   // held is not for editing either.
