@@ -1065,6 +1065,12 @@ const make = Effect.gen(function* () {
       const copy = yield* openExisting(threadId);
       yield* requireRevision(copy, revision);
       const found = yield* findMilestone({ threadId, milestoneId });
+      const request = copy.requests.find(
+        (one) => Milestones.requestStateId(one.messageId) === milestoneId,
+      );
+      // Left from an edit that was never saved.
+      if (request !== undefined && request.before !== found.milestone.draftRevision)
+        return yield* refuse("unknown-milestone");
       if (!Milestones.isOfBase(found, baseOf(copy)))
         return yield* refuse("milestone-of-older-base");
       const all = yield* kept
@@ -1089,8 +1095,6 @@ const make = Effect.gen(function* () {
         isSameVersion ? {} : unknownThen,
         joinReferences([unknownNow], unknownThen),
       ]);
-      const same = all.find((one) => one.contentId === present)?.milestone;
-      // Read again: the list can be older than some damage to the file.
       const contentOf = (stored: Milestones.StoredMilestone) => {
         const { workingFeatures, variableChanges, partLooks } = Milestones.draftOn(
           stored,
@@ -1098,16 +1102,24 @@ const make = Effect.gen(function* () {
         );
         return contentIdOf(copy.baseFeatures, workingFeatures, variableChanges, partLooks);
       };
-      // Read again: the list can be older than some damage to the file.
-      const reread =
-        same &&
-        (yield* kept
-          .read(copies.milestonesDirectory(threadId), same.milestoneId)
-          .pipe(Effect.orElseSucceed(() => null)));
-      const { milestoneId: keptIn } =
-        same && reread && Milestones.isOfBase(reread, baseOf(copy)) && contentOf(reread) === present
-          ? same
-          : yield* keep(threadId, copy, null, "user");
+      const inDraft = LocalCopies.requestsIn(copy);
+      let keptIn: CadMilestoneId | null = null;
+      for (const { milestone, contentId } of all) {
+        if (keptIn !== null || contentId !== present) continue;
+        // Read again: the list can be older than some damage to the file.
+        const stored = yield* kept
+          .read(copies.milestonesDirectory(threadId), milestone.milestoneId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (
+          stored !== null &&
+          Milestones.isOfBase(stored, baseOf(copy)) &&
+          contentOf(stored) === present &&
+          // The same shape can be another message's work, and coming back to it has to say whose it is.
+          sameJson((stored.requests ?? inDraft).toSorted(), inDraft.toSorted())
+        )
+          keptIn = milestone.milestoneId;
+      }
+      keptIn ??= (yield* keep(threadId, copy, null, "user")).milestoneId;
       const target = Milestones.draftOn(found, baseOf(copy));
       const wanted = contentOf(found);
       /** A milestone from before Weaver noted it says nothing, but the version may still be known. */

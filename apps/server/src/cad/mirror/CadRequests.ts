@@ -12,6 +12,9 @@ const continuedRun = (run: OrchestrationV2Run) =>
   run.usageLimitContinuationOfRunId ??
   run.manualContinuationOfRunId;
 
+/** A file is looked at soon after it was saved. More only wait for their turn. */
+const RECENT_RUNS = 50;
+
 interface Requests {
   /**
    * The message that the running work is for: the last one that its agent has read. Not the newest one,
@@ -55,12 +58,14 @@ export const layer = Layer.effect(
         messageRunIds: [run.id],
         messageRoles: ["user"],
       });
-      const sent = messages
-        .filter(({ id }) => id !== run.userMessageId)
+      const newestFirst = messages
+        .filter(({ createdAt }) => DateTime.toEpochMillis(createdAt) <= time)
         .toSorted(
           (a, b) => DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt),
         );
-      for (const { id } of sent) {
+      for (const [index, { id }] of newestFirst.entries()) {
+        // A message that has the provider start over becomes the run's own, beside the one it began with.
+        if (id === run.userMessageId) return index < newestFirst.length - 1 ? id : null;
         const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"], {
           firstUserMessageItemForMessageId: id,
         });
@@ -92,7 +97,9 @@ export const layer = Layer.effect(
       return run === undefined ? null : yield* messageOf(threadId, run);
     }, orNobody);
     const at = Effect.fn("CadRequests.at")(function* (threadId: ThreadId, time: number) {
-      const { runs } = yield* store.getThreadRecords(threadId, ["runs"]);
+      const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+        latestRunLimit: RECENT_RUNS,
+      });
       const running = runs
         .filter(
           ({ startedAt, completedAt }) =>

@@ -3646,6 +3646,31 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  it.effect("Q15 the same shape made for two messages comes back as the right one's work", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, request } = world;
+      yield* world.import();
+      request.now = MessageId.make("first");
+      yield* addFeature(mirror, "One");
+      yield* goBackTo(mirror, before("first").milestoneId);
+      request.now = MessageId.make("second");
+      yield* addFeature(mirror, "One");
+      yield* goBackTo(mirror, before("second").milestoneId);
+      const all = Option.getOrThrow(yield* mirror.requests({ threadId }).pipe(Stream.runHead));
+      expect(all).toMatchObject([
+        { messageId: "first", isInDraft: false },
+        { messageId: "second", isInDraft: false },
+      ]);
+      expect(all[0]!.keptIn).not.toBe(all[1]!.keptIn);
+      yield* goBackTo(mirror, all[1]!.keptIn!);
+      expect(yield* requestsIn(mirror)).toEqual([
+        ["first", 1, false],
+        ["second", 1, true],
+      ]);
+    }),
+  );
+
   it.effect("Q10 keeps the present again when the milestone that had it is damaged", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

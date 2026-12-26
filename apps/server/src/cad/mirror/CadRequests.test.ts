@@ -120,6 +120,27 @@ it.effect("counts work for a message sent meanwhile once the agent has read it",
   }),
 );
 
+it.effect("counts work for a message that had the provider start over", () =>
+  Effect.gen(function* () {
+    // It is the run's own from then on, and the one that the run began with is only one of its messages.
+    const runs = [
+      run("one", 1),
+      run("two", 2, {
+        userMessageId: MessageId.make("over"),
+        restartContinuationOfRunId: RunId.make("one"),
+      }),
+    ];
+    const now = (...sent: ReadonlyArray<ReturnType<typeof steer>>) =>
+      ask(({ current }) => current(threadId), "two", runs, sent);
+    const [began, over] = [steer("began", "two", 1_000, 1_000), steer("over", "two", 2_000, null)];
+    expect(yield* now(began, over)).toBe("over");
+    expect(yield* now(began, over, steer("later", "two", 3_000, null))).toBe("over");
+    expect(yield* now(began, over, steer("later", "two", 3_000, 3_100))).toBe("later");
+    // Alone, it only goes on with what came before.
+    expect(yield* now(over)).toBe("asked one");
+  }),
+);
+
 it.effect("finds the message of the running work, not the newest one", () =>
   Effect.gen(function* () {
     const runs = [run("one", 1), run("two", 2, { status: "queued" })];

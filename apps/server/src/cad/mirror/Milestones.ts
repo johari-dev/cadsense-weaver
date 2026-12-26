@@ -223,7 +223,10 @@ export const make = Effect.gen(function* () {
     milestoneId: CadMilestoneId,
   ) {
     const name = yield* nameOf(folder, milestoneId);
-    if (name !== undefined) yield* fs.remove(path.join(folder, name));
+    if (name === undefined) return;
+    // The next one can get its name.
+    known.delete(folder);
+    yield* fs.remove(path.join(folder, name));
   });
 
   return { list, read, add, remove };
