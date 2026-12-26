@@ -8420,10 +8420,10 @@ for (const count of [1, 35]) {
       assert.deepEqual(state, READY);
       assert.isFalse(onshape.calls.some(isAssemblyRead));
       assert.isFalse(onshape.calls.some(isTabsRead));
-      assert.deepEqual(onshape.calls.filter(listsParts).map(({ path }) => path.split("/")[5]), [
-        checkedBranch,
-        checkedAgainst,
-      ]);
+      assert.deepEqual(
+        onshape.calls.filter(listsParts).map(({ path }) => path.split("/")[5]),
+        [checkedBranch, checkedAgainst],
+      );
     }),
   );
 }
@@ -8438,7 +8438,11 @@ scenario("W2 W4 a replacement on newer main still costs the assembly both copies
     const { state } = yield* world.settled;
     const shape = { _tag: "not-compared", reason: "newer-main" };
     assert.deepEqual(state, { ...READY, shape, assemblies: spacersLost });
-    assert.isTrue(onshape.calls.filter(listsParts).some(({ path }) => path.includes(onshape.main().microversion)));
+    assert.isTrue(
+      onshape.calls
+        .filter(listsParts)
+        .some(({ path }) => path.includes(onshape.main().microversion)),
+    );
   }),
 );
 

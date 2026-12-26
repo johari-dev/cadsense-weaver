@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { OnshapeBridge } from "../OnshapeBridge.ts";
+import { partIdentities } from "../readGeometry.ts";
 
 const decodeTabs = Schema.decodeUnknownEffect(
   Schema.Array(
@@ -54,6 +55,7 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
   readonly accountId: OnshapeUserId;
   readonly branchId: OnshapeWorkspaceId;
   readonly microversionId: OnshapeMicroversionId;
+  readonly branchParts?: ReturnType<typeof partIdentities>;
   /** What the branch was made from. Main at another version may have got parts back, or lost others. */
   readonly checkedAgainst: OnshapeMicroversionId | null;
 }) {
@@ -114,6 +116,25 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
       now < end ? orNull(effect, end - now) : Effect.succeed(null),
     );
+
+  // A split or join can keep a part id. Require the same underlying part and kind too.
+  // Leave most of the reading time for the assemblies if main cannot answer quickly.
+  const { branchParts } = input;
+  if (branchParts && checkedAgainst !== null) {
+    const body = yield* orNull(
+      get(`/parts/d/${documentId}/m/${checkedAgainst}/e/${elementId}`),
+      1500,
+    );
+    const main = partIdentities(body, elementId, checkedAgainst);
+    if (
+      main &&
+      [...main.values()].every(({ partId, partIdentity, bodyType }) => {
+        const part = branchParts.get(partId);
+        return part?.partIdentity === partIdentity && part.bodyType === bodyType;
+      })
+    )
+      return { lostParts: [], isComplete: true };
+  }
 
   const nothingSure: CadAssemblyCheck = { lostParts: [], isComplete: false };
   const tabs = yield* inTime(
