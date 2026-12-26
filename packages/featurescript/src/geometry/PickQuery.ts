@@ -250,12 +250,12 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a.size === b.size && [...a].every((id) => b.has(id));
 
 /**
- * How Onshape shortens a list of more than six curves of one sketch: to its first three and its last three,
- * as the sketch has them. So it saved names of 7, 8, 9, 10 and 13 curves in a part of 2026; one saved by
- * an earlier version names all 16. Null for a list it doesn't shorten, or not in a way that's known.
+ * The six curves that Onshape names a list of six or more curves of one sketch by: its first three and its
+ * last three, as the sketch has them. So it shortened names of 7, 8, 9, 10 and 13 curves in a part of 2026;
+ * one saved by an earlier version names all 16. Null for a shorter list, or one of several sketches.
  */
 function shortened(state: GeometryState, all: ReadonlySet<string>) {
-  if (all.size <= 6) return null;
+  if (all.size < 6) return null;
   const placed = [...all].map((id) => {
     const curve = state.entities.get(id);
     return { id, order: curve?.order ?? Number.NaN, sketch: curve?.createdBy[0] };
@@ -376,7 +376,6 @@ function mayBeAnother(
       );
       return [...named].every((id) => around.has(id));
     };
-    if (others.length === 0) return false;
     return own.length === 0
       ? canHaveName(others)
       : own.some((left) => canHaveName([...others, ...own.filter((one) => one !== left)]));
@@ -420,14 +419,20 @@ function madeAs(env: QueryEnv, query: FsMap): string[] {
     const exact = made.filter((id) => sameSet(rootsOf(env.state, from(id)), wanted));
     // A face at an end is bounded as the body is. Others, and edges, aren't named by an outline.
     const isOutlined = type === "BODY" || (type === "FACE" && ["START", "END"].includes(origin));
-    if (exact.length > 0 || !isOutlined) return exact;
-    return made.filter((id) => {
-      const name = shortened(env.state, rootsOf(env.state, from(id)));
-      return (
-        name &&
-        sameSet(name.named, wanted) &&
-        !mayBeAnother(around(env, query).before, from(id), name)
-      );
+    if (!isOutlined || wanted.size !== 6) return exact;
+    const names = new Map(
+      made.flatMap((id) => {
+        const name = shortened(env.state, rootsOf(env.state, from(id)));
+        return name && sameSet(name.named, wanted) ? [[id, name] as const] : [];
+      }),
+    );
+    const fitting = [...new Set([...exact, ...names.keys()])];
+    // Several are for the caller to stop at. A single one is only taken when the name can't be another's.
+    if (fitting.length > 1) return fitting;
+    const { before } = around(env, query);
+    return fitting.filter((id) => {
+      const name = names.get(id);
+      return name === undefined || !mayBeAnother(before, from(id), name);
     });
   }
   switch (kind) {

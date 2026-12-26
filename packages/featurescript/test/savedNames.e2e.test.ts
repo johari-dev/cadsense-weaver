@@ -135,17 +135,17 @@ describe("parts named by their edges", () => {
     const [whole] = volumes(drawn, raised(below));
     const [withHole] = volumes(drawn, raised(above));
     expect(whole! - withHole!).toBeCloseTo(4 * Math.PI, 6);
-    expect(volumes(drawn, raised(below, above), ...drill(lower))).toEqual(
-      near(whole! - 4 * Math.PI, withHole!),
-    );
     expect(rebuilt(drawn, raised(above), ...drill(lower)).why).toMatch(gone);
+    // Nor the other way round: it can also be the name of the one above, as long as the sketch has that.
+    expect(rebuilt(drawn, raised(below), ...drill(lower)).why).toMatch(gone);
+    expect(rebuilt(drawn, raised(below, above), ...drill(lower)).why).toMatch(/fits 2 entities/);
   });
 
   it("nor where it was of two regions that went together", () => {
     const divider = line("d", [0, -6], [0, -20]);
     const drawn = sketch("Stairs", circle("disc", [0, 0], 20), ...chainWith(holeAbove, divider));
     const both = [below, region(5, -12)];
-    expect(rebuilt(drawn, raised(...both), ...drill(lower)).why).toBe("");
+    expect(volumes(drawn, raised(...both))).toHaveLength(1);
     expect(rebuilt(drawn, raised(above), ...drill(lower)).why).toMatch(gone);
     const top = made("CAP_FACE", "FACE", "Up/opExtrude", {
       isStart: false,
@@ -156,7 +156,6 @@ describe("parts named by their edges", () => {
       entities: [circle("t", [0, 0], 1)],
       constraints: [],
     });
-    expect(rebuilt(drawn, raised(...both), onTop).why).toBe("");
     expect(rebuilt(drawn, raised(above), onTop).why).toMatch(gone);
   });
 
@@ -255,6 +254,25 @@ describe("parts named by their edges", () => {
     ).toEqual(near((400 - 32 - 1) * Math.PI));
   });
 
+  it("nor a piece of a part for all of it", () => {
+    // The stair with its upper corner cut off, by a line between the third and fourth curve.
+    const steps = stair("a", 0, 3);
+    const drawn = sketch(
+      "Stairs",
+      ...steps.slice(0, 3),
+      line("clip", [25, 30], [30, 25]),
+      ...steps.slice(3),
+    );
+    const name = bodyOf("a0", "a1", "a2", "a5", "a6", "a7");
+    const holes = [
+      sketch("Holes", circle("h", [15, 5], 2)),
+      extrude("Cut", "Holes", "1 mm", picks("booleanScope", name)),
+    ];
+    const both = [drawn, raised(region(15, 5), region(29, 29))];
+    expect(volumes(...both)).toEqual(near(LONG));
+    expect(rebuilt(...both, ...holes).why).toMatch(gone);
+  });
+
   it("nor with an outline that the sketch has from the face it's on", () => {
     const base = [sketch("Base", circle("disc", [0, 0], 20)), extrude("Under", "Base", "1 mm")];
     const drawn = feature(
@@ -273,7 +291,6 @@ describe("parts named by their edges", () => {
     ]) {
       const pick = made("SWEPT_BODY", "BODY", "Up/opExtrude", from(...curves));
       const cutIt = drill(pick);
-      expect(rebuilt(...base, drawn, raised(at(-5, -12)), ...cutIt).why).toBe("");
       expect(rebuilt(...base, drawn, raised(at(5, 12)), ...cutIt).why).toMatch(gone);
     }
   });
