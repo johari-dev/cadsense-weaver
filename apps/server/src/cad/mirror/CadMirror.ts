@@ -100,7 +100,7 @@ const TABLE_USERS_TIMEOUT = "8 seconds";
 interface OnlyInPlaceOf {
   /**
    * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
-   * edits to its files that could not be read, which have no revision.
+   * edits to its files that are not in the draft, which have no revision.
    */
   readonly revision: number | null;
   /** Runs the replacement, and keeps what it is for as it is until then. Or fails, and nothing is replaced. */
@@ -551,7 +551,8 @@ const make = Effect.gen(function* () {
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
       if (input.only !== undefined) {
         const isAsKnown = input.only.revision === (copy?.revision ?? null);
-        if (!isAsKnown || copy?.hasRefusedEdits === true) return yield* refuse("draft-changed");
+        if (!isAsKnown || (copy !== null && copy.problem !== null))
+          return yield* refuse("draft-changed");
       }
       if (input.leavesWork && copy !== null && holdsWork(copy))
         return yield* refuse("draft-has-edits");

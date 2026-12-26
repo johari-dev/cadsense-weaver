@@ -12504,12 +12504,14 @@ placing("W7 goes past a Part Studio that somebody has deleted", (world) =>
     yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
     world.importElsewhere();
     const { revision } = world.draft();
-    const [gone, here] = ["c".repeat(24), "e".repeat(24)];
-    world.placing.deleted = [gone];
-    world.placing.studios = [gone];
+    // More than it would open.
+    const gone = ["a", "b", "c", "d"].map((digit) => digit.repeat(24));
+    const here = "e".repeat(24);
+    world.placing.deleted = gone;
+    world.placing.studios = gone;
     assert.strictEqual(yield* reasonOf(world.sendPlaces(revision)), "no-part-studio");
     assert.strictEqual(world.draft().revision, revision);
-    world.placing.studios = [gone, here];
+    world.placing.studios = [...gone, here];
     yield* world.sendPlaces(revision);
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
     assert.deepEqual(world.openedTabs, [here]);

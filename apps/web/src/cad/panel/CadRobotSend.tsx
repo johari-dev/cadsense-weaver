@@ -22,7 +22,7 @@ import { changeCount } from "./cadChanges";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { ActionFailure, RetryButton, useOnshapeSession } from "./CadNotes";
-import { dismissalOf, hasBranches, isOfOtherPart, shownBatch } from "./cadStage";
+import { dismissalOf, hasBranches, isMixedMerge, isOfOtherPart, shownBatch } from "./cadStage";
 import { isOn, type NewParts } from "./newParts";
 import { CadFirstSend } from "./CadFirstSend";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
@@ -161,8 +161,11 @@ export function RobotSend(props: {
         actions={actions}
       />
     );
-  /** The last send has nothing more to ask, so the next one can go. */
-  const isOver = batch !== null && shownBatch(latest, draft, dismissalOf(batch)) === null;
+  /** The last send is in main and has nothing more to say, so the next one can go. */
+  const isOver =
+    batch?.state._tag === "merged" &&
+    !isMixedMerge(batch) &&
+    shownBatch(latest, draft, dismissalOf(batch)) === null;
   // One without parts for this robot is of the open part alone, and shown beside that.
   const isOfPart = batch !== null && !isOfRobot(batch, assembly);
   const isBusyWithPart = isOfPart && !isOver;

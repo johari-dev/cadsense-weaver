@@ -999,6 +999,17 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         );
         expect(yield* world.fs.readFileString(world.workingPath)).toBe("{ half an edit");
         yield* world.fs.writeFileString(world.workingPath, file);
+        // Nor those that somebody made from an older draft, which are kept in a file of their own.
+        const older = JSON.stringify({ ...JSON.parse(file), revision: 0 });
+        meanwhile(world.fs.writeFileString(world.workingPath, older).pipe(Effect.orDie));
+        expect(yield* Effect.flip(mirror.importPartStudio(now, { ...only, during }))).toEqual(
+          requestError("draft-changed"),
+        );
+        expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
+        expect(yield* world.keptAside).toEqual([older]);
+        const working = world.path.join(world.directory, "working");
+        for (const name of yield* world.fs.readDirectory(working))
+          if (name !== "features.json") yield* world.fs.remove(world.path.join(working, name));
 
         onshape.before = () => Effect.void;
         within.length = 0;

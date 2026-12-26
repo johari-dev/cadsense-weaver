@@ -2975,7 +2975,8 @@ const make = Effect.gen(function* () {
     }
     let opened: CadDraft | null = open;
     const tried: Array<OnshapeElementId> = [];
-    while (tried.length < MOST_TO_OPEN) {
+    let openedCount = 0;
+    while (openedCount < MOST_TO_OPEN) {
       const next = yield* placedSends.studioFor({ threadId, on, tried });
       if (next === null) break;
       tried.push(next);
@@ -2997,6 +2998,7 @@ const make = Effect.gen(function* () {
           ),
         );
       if (revision === null) continue;
+      openedCount += 1;
       opened = yield* mirror.readDraft({ threadId });
       // Somebody worked on it already, which the user has not seen.
       if (opened.revision !== revision) return yield* requestError("draft-changed");

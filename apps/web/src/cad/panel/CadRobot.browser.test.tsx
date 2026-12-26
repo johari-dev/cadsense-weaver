@@ -1624,6 +1624,7 @@ const sentBatch = (
   { draft, placing }: ReturnType<typeof sendable>,
   placed: Partial<Placed> | null = {},
   state?: CadBatchState,
+  draftRevision = 3,
 ) => {
   const { on, revision, parts } = placing;
   const check: Placed = {
@@ -1638,7 +1639,7 @@ const sentBatch = (
     checkedAgainst: OnshapeMicroversionId.make(id("1")),
     plan: {
       source: draft.manifest.source,
-      draftRevision: 3,
+      draftRevision,
       operations: draft.operations,
       placed: { on, revision, assembly: "Practice robot", count: parts.length },
     },
@@ -2011,7 +2012,7 @@ it("W10 keeps the button beside the last send when new parts came after it", asy
   // The draft of a revision is kept, so this one needs another than the tests before it.
   const one = sendable(SPARES, []);
   const world = { ...one, draft: { ...one.draft, revision: 13 } };
-  const ready = sentBatch(world);
+  const ready = sentBatch(world, {}, undefined, 13);
   await using app = await openRobot({ ...world, batch: ready });
   await expect.element(page.getByRole("region", { name: "Ready to merge" })).toBeVisible();
   // They are on the card, just as they are.
@@ -2026,7 +2027,7 @@ it("W10 keeps the button beside the last send when new parts came after it", asy
   // The first two are in Onshape now, and the open part has caught up.
   const merged = { mergedInto: null, microversionId: id("7"), unchecked: false } as never;
   const state = { _tag: "merged", ...(merged as object) } as CadBatchState;
-  const batch = { ...sentBatch(world, null, state), branchWorkspaceId: null };
+  const batch = { ...sentBatch(world, null, state, 13), branchWorkspaceId: null };
   const { manifest } = world.draft;
   const microversionId = OnshapeMicroversionId.make(id("7"));
   const source = { ...manifest.source, microversionId };
@@ -2044,6 +2045,18 @@ it("W10 keeps the button beside the last send when new parts came after it", asy
       { input: { revision: 14, placing: { revision: 9 } } },
     ]),
   );
+});
+
+it("W10 holds new parts back while nobody knows if a merge of the open part alone arrived", async () => {
+  const one = sendable(SPARES, []);
+  const draft = { ...one.draft, revision: 17 };
+  const plan = { source: draft.manifest.source, draftRevision: 17, operations: [] };
+  const state = { _tag: "discarded", mayBeInMain: true } as CadBatchState;
+  const batch = { ...batchOf(state, { plan }), branchWorkspaceId: null };
+  await using _app = await openRobot({ ...one, draft, batch });
+  await expect.element(send).toBeDisabled();
+  await expect.element(send).toHaveAccessibleDescription(/Finish them beside the part first/);
+  await expect.element(button("Go to Gearbox plate")).toBeVisible();
 });
 
 it("W10 does not hold new parts back for a merge of the open part alone that is over", async () => {
