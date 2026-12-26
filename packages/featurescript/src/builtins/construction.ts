@@ -206,13 +206,9 @@ export const CONSTRUCTION_BUILTINS = {
     const connector = resolveFirst(call, model, oc, definition.getField("mateConnector"), {
       fits: (entity) => entity.frame !== undefined,
     });
-    if (!connector?.frame) return call.fail("mateConnector resolves to no mate connector.");
-    return stdCoordSystem(
-      call,
-      connector.frame.origin,
-      connector.frame.xAxis,
-      connector.frame.zAxis,
-    );
+    const frame = connector && model.frameOf(connector);
+    if (!frame) return call.fail("mateConnector resolves to no mate connector.");
+    return stdCoordSystem(call, frame.origin, frame.xAxis, frame.zAxis);
   },
 
   opSphere: ([ctx, id, value], call) => {

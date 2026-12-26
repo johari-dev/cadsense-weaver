@@ -583,7 +583,7 @@ export const BSPLINE_BUILTINS = {
       (e) => e.type === "EDGE",
     );
     if (!edge) return regenError(call, "CANNOT_RESOLVE_ENTITIES");
-    let curve = edgeSpline(oc, edge.shape);
+    let curve = edgeSpline(oc, model.oriented(edge));
     const forceCubic = untag(definition.getField("forceCubic")) === true;
     const forceNonRational = untag(definition.getField("forceNonRational")) === true;
     const tolerance =

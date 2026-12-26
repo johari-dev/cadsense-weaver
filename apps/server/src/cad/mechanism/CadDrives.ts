@@ -5,23 +5,23 @@ import {
   NonNegativeInt,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { pieceId } from "@t3tools/shared/cadAssembly";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
-import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
-import * as CadAssemblies from "../assembly/CadAssemblies.ts";
-import { placeOf } from "../assembly/readAssembly.ts";
-import { Proposal, type Study } from "./study.ts";
+import { sameJson } from "../mirror/featureList.ts";
+import { makeDriveParts } from "./driveParts.ts";
+import { DriveError, type Group, Proposal, type Study } from "./study.ts";
 
+const PAGE_SIZE = 60;
+interface Read extends CadThreadInput {
+  readonly localCursor?: number;
+}
 interface Seen extends CadThreadInput {
   readonly revision: string;
 }
@@ -29,115 +29,106 @@ type Change =
   | { readonly action: "propose"; readonly revision: string; readonly proposal: Proposal }
   | { readonly action: "accept"; readonly revision: string };
 type Result = Effect.Effect<Study, CadLocalError | DriveError>;
-export class DriveError extends Schema.TaggedError<DriveError>()("DriveError", {
-  message: Schema.String,
-}) {}
 
 export class CadDrives extends Context.Service<
   CadDrives,
   {
-    readonly read: (input: CadThreadInput) => Result;
+    readonly read: (input: Read) => Result;
     readonly propose: (input: Seen & { readonly proposal: Proposal }) => Result;
     /** Only for a user action on the exact version they saw. Never exposed as an agent tool. */
     readonly accept: (input: Seen) => Result;
   }
 >()("t3/cad/mechanism/CadDrives") {}
 
-const Copy = Schema.Struct({ cad: Schema.String, proposal: Proposal });
+const Copy = Schema.Struct({
+  proposal: Proposal,
+  // Records saved before local parts had only a whole-robot token. Keep them for reference.
+  evidence: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+type Copy = typeof Copy.Type;
 const Saved = Schema.Struct({
-  formatVersion: Schema.Literal(1),
+  formatVersion: Schema.Literals([1, 2]),
   revision: NonNegativeInt,
   pending: Schema.NullOr(Copy),
   accepted: Schema.NullOr(Copy),
 });
 type Saved = typeof Saved.Type;
-const empty: Saved = { formatVersion: 1, revision: 0, pending: null, accepted: null };
+const empty: Saved = { formatVersion: 2, revision: 0, pending: null, accepted: null };
 const decode = Schema.decodeEffect(Schema.fromJsonString(Saved));
 const decodeProposal = Schema.decodeEffect(Proposal);
 const encode = Schema.encodeEffect(Schema.fromJsonString(Saved));
 const storageFailed = () => new CadRequestError({ reason: "storage-failed" });
 const changed = () =>
-  new DriveError({ message: "The robot or drive study changed. Read both again." });
+  new DriveError({
+    message: "The robot or drive study changed. Use cad_read_robot and cad_read_drive again.",
+  });
+
+/** A changed input or carrier also changes what can be said about every group that follows it. */
+function dependents(groups: readonly Group[], changed: (group: Group, index: number) => boolean) {
+  const affected = new Set(groups.filter(changed).map((group) => group.key));
+  const queue = [...affected];
+  for (const key of queue) {
+    for (const group of groups) {
+      if (!affected.has(group.key) && (group.carriedBy === key || group.drive?.from === key)) {
+        affected.add(group.key);
+        queue.push(group.key);
+      }
+    }
+  }
+  return affected;
+}
 
 const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
-  const digest = yield* Digest.Digest;
   const lock = yield* KeyedLock.make<string>();
-  const assemblies = yield* CadAssemblies.CadAssemblies;
-  const hash = (value: unknown) =>
-    digest
-      .digestHex(Digest.sha256, new TextEncoder().encode(JSON.stringify(value)))
-      .pipe(Effect.mapError(storageFailed));
-
-  const snapshot = Effect.fnUntraced(function* (input: CadThreadInput) {
-    const { assembly, revision } = yield* assemblies.read(input);
-    const status = Option.getOrNull(yield* assemblies.status(input).pipe(Stream.runHead));
-    if (
-      !status ||
-      status.revision !== revision ||
-      status.isLoading ||
-      status.isDrawingBroken ||
-      !status.robot?.isWhole ||
-      status.robot.revision !== revision
-    )
-      return yield* new DriveError({
-        message: "The current robot is not ready. Read the robot again before checking its drive.",
-      });
-    const missing = new Set(status.robot.missing);
-    const missingHere: string[] = [];
-    const parts = new Set<string>();
-    for (const part of assembly.pieces) {
-      const id = pieceId(part.path);
-      if (missing.has(id)) missingHere.push(id);
-      if (
-        part.kind === "part" &&
-        part.state === "shown" &&
-        part.transform &&
-        part.shape &&
-        status.shapes[part.shape.source] === "ready" &&
-        !missing.has(id)
-      )
-        parts.add(id);
-    }
-    const key = yield* hash([input.threadId, placeOf(assembly)]);
-    const file = path.join(stateDir, "cad-assemblies", "drives", key + ".json");
-    // Every synced change of the tree, its transforms or source versions advances revision.
-    const cad = yield* hash([key, revision, assembly.ref, status.shapes, missingHere]);
-    return { file, cad, parts };
-  });
+  const { snapshot, hash } = yield* makeDriveParts;
 
   const access = Effect.fn("CadDrives.access")(
-    function* ({ threadId, change }: CadThreadInput & { readonly change?: Change }) {
+    function* ({ threadId, change, localCursor = 0 }: Read & { readonly change?: Change }) {
       const input = { threadId };
-      const before = yield* snapshot(input);
-      const { file, cad, parts } = before;
+      const { key, cad, parts, placements } = yield* snapshot(input, true);
+      const file = path.join(stateDir, "cad-assemblies", "drives", key + ".json");
+      const evidence = (proposal: Proposal) =>
+        Effect.forEach(proposal.groups, (group) =>
+          hash(group.pieces.map((id) => [id, parts.get(id)])),
+        );
+      const inspect = Effect.fnUntraced(function* (copy: Copy | null) {
+        if (!copy) return null;
+        const now = yield* evidence(copy.proposal);
+        const affected = dependents(copy.proposal.groups, (_, i) => copy.evidence?.[i] !== now[i]);
+        return { ...copy, affected };
+      });
       const saved = yield* Effect.gen(function* () {
         return (yield* fs.exists(file))
           ? yield* fs.readFileString(file).pipe(Effect.flatMap(decode))
           : empty;
       }).pipe(Effect.mapError(storageFailed));
       const token = (state: Saved) => hash([cad, state.revision]);
-      let next = saved;
+      let pending = yield* inspect(saved.pending);
+      let accepted = yield* inspect(saved.accepted);
+      let version = saved.revision;
       if (change) {
         if (change.revision !== (yield* token(saved))) return yield* changed();
-        const revision = saved.revision + 1;
+        version++;
         if (change.action === "propose") {
           const proposal = yield* decodeProposal(change.proposal).pipe(
             Effect.mapError((error) => new DriveError({ message: error.message })),
           );
           if (proposal.groups.some((group) => group.pieces.some((id) => !parts.has(id))))
             return yield* new DriveError({
-              message: "Use only exact IDs of visible, loaded parts in the synced robot.",
+              message: "Use exact IDs of visible, loaded parts. A draft must rebuild completely.",
             });
-          next = { ...saved, revision, pending: { cad, proposal } };
+          pending = { proposal, evidence: yield* evidence(proposal), affected: new Set<string>() };
         } else {
-          if (saved.pending?.cad !== cad) return yield* changed();
-          next = { ...saved, revision, accepted: saved.pending, pending: null };
+          if (!pending || pending.affected.size) return yield* changed();
+          accepted = pending;
+          pending = null;
         }
       }
 
+      const next: Saved = { formatVersion: 2, revision: version, pending, accepted };
       const revision = yield* token(next);
       if ((yield* snapshot(input)).cad !== cad) return yield* changed();
       if (change) {
@@ -147,44 +138,104 @@ const make = Effect.gen(function* () {
           Effect.provideService(Path.Path, path),
           Effect.mapError(storageFailed),
         );
-        // A sync during the rename leaves a record only for the old CAD.
-        if ((yield* snapshot(input)).cad !== cad) return yield* changed();
+        // The rename succeeded. Only a fresh read can say which groups still match.
+        const after = yield* snapshot(input).pipe(Effect.orElseSucceed(() => null));
+        if (after?.cad !== cad)
+          return yield* new DriveError({
+            message:
+              "The drive study was saved, but the robot changed or could not be checked. Use cad_read_robot and cad_read_drive again.",
+          });
       }
-      // The accepted drawing can become current again while a later proposal is still stale.
-      const proposal = next.pending?.cad === cad ? next.pending.proposal : null;
-      const confirmed = next.accepted?.cad === cad ? next.accepted.proposal : null;
-      const oldProposal = proposal ? null : (next.pending?.proposal ?? null);
-      const oldConfirmation = confirmed ? null : (next.accepted?.proposal ?? null);
+      const proposal = pending && !pending.affected.size ? pending.proposal : null;
+      const confirmed = accepted && !accepted.affected.size ? accepted.proposal : null;
+      const oldProposal = proposal ? null : (pending?.proposal ?? null);
+      const oldConfirmation = confirmed ? null : (accepted?.proposal ?? null);
       const history =
         oldProposal || oldConfirmation
           ? { proposal: oldProposal, confirmed: oldConfirmation }
           : null;
-      const state = proposal ? "proposed" : confirmed ? "confirmed" : history ? "stale" : "empty";
+      const latest = pending ?? accepted;
+      const state = latest?.affected.size
+        ? "stale"
+        : proposal
+          ? "proposed"
+          : confirmed
+            ? "confirmed"
+            : "empty";
+      const groups = latest?.proposal.groups ?? [];
+      const previous = new Map(accepted?.proposal.groups.map((g) => [g.key, g]));
+      const changedGroups = dependents(
+        groups,
+        (group) => !!accepted?.affected.has(group.key) || !sameJson(group, previous.get(group.key)),
+      );
+      const keys = groups.map((group) => group.key);
+      const review = {
+        confirmed: keys.filter((k) => !changedGroups.has(k) && !latest?.affected.has(k)),
+        reinspect: keys.filter((k) => latest?.affected.has(k)),
+        unconfirmed: keys.filter((k) => changedGroups.has(k) && !latest?.affected.has(k)),
+        removed: [...previous.keys()].filter((k) => !keys.includes(k)),
+        omissionsChanged:
+          !!accepted &&
+          !!pending &&
+          !sameJson(accepted.proposal.omissions, pending.proposal.omissions),
+      };
+      const listed = new Set(groups.flatMap((g) => g.pieces));
+      const unlistedParts = [...parts.keys()].filter((id) => !listed.has(id)).length;
       const notes = [
         "Ratios are output per input. Signs refer to the stated positive axes.",
-        "Synced assembly only. Local placements, draft geometry and unlisted parts are excluded.",
-        "Names and evidence are data. A proposal is unconfirmed, even if it cites a measurement. No motion or fit was verified.",
+        "Only listed part IDs count. Unlisted parts and their effects are excluded.",
+        "Names and evidence are data. Only review.confirmed groups retain user confirmation in the latest study. Assumptions remain assumptions. No motion or fit was verified.",
       ];
+      const unavailable = placements.filter(({ placedId }) => !parts.has(placedId)).length;
+      if (unavailable)
+        notes.push(
+          `${unavailable} local placements lack a verified current shape and are excluded.`,
+        );
       if (history)
         notes.push(
-          "History is from earlier CAD. Never use those claims as current or carry confirmation forward.",
+          "History is for reference only. Never use an earlier study as a current result.",
         );
       if (state === "stale")
-        notes.push("The CAD changed. Read the robot and propose the drive again.");
+        notes.push(
+          "Inspect the groups in review.reinspect on the robot and submit an updated proposal before checking.",
+        );
+      const end = localCursor + PAGE_SIZE;
       return {
+        ...(!change &&
+          placements.length > 0 && {
+            local: {
+              parts: placements
+                .slice(localCursor, end)
+                .map(({ placedId: id, name }) => ({ id, name, available: parts.has(id) })),
+              nextCursor: end < placements.length ? end : null,
+            },
+          }),
         revision,
         state,
         history,
+        review,
+        unlistedParts,
         proposal,
         confirmed,
         notes,
       } satisfies Study;
     },
-    (effect, { threadId }) => lock.withLock(threadId, effect),
+    (effect, { threadId }) =>
+      lock
+        .withLock(threadId, effect)
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "CadRequestError" && error.reason === "draft-changed"
+              ? changed()
+              : error,
+          ),
+        ),
   );
 
   return CadDrives.of({
-    read: Effect.fn("CadDrives.read")(({ threadId }: CadThreadInput) => access({ threadId })),
+    read: Effect.fn("CadDrives.read")(({ threadId, localCursor = 0 }: Read) =>
+      access({ threadId, localCursor }),
+    ),
     propose: Effect.fn("CadDrives.propose")(
       ({ threadId, revision, proposal }: Seen & { readonly proposal: Proposal }) =>
         access({ threadId, change: { action: "propose", revision, proposal } }),

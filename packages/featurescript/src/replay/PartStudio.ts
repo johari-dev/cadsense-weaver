@@ -78,7 +78,7 @@ interface Kept {
   readonly context: FsValue;
 }
 
-const forked = (context: FsValue): FsValue => {
+export const forked = (context: FsValue): FsValue => {
   const fork = new FsBuiltin((untag(context) as FsBuiltin<ModelContext>).native.fork());
   return context instanceof FsTagged ? new FsTagged(context.tag, fork) : fork;
 };
@@ -117,7 +117,7 @@ export class PartStudio {
       const { featureId } = features[index]!;
       onFeature?.(index, featureId);
       const context = forked(kept.at(-1)?.context ?? this.engine.start);
-      const step = { module, feature: functionName(featureId), id: featureId };
+      const step = { module, feature: functionName(featureId), id: featureId, isStd: true };
       kept.push({ key: keys[index]!, run: this.engine.run(context, step, index), context });
       ended = ends(kept.at(-1)!, index);
     }

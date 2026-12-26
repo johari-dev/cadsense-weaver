@@ -743,7 +743,7 @@ export const SURFACE_BUILTINS = {
       subShapes(
         oc,
         new oc.BRepPrimAPI_MakePrism(
-          edge.shape,
+          model.oriented(edge),
           new oc.gp_Vec(along[0]!, along[1]!, along[2]!),
           true,
           true,

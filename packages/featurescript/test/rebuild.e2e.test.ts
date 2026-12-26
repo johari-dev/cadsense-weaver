@@ -506,7 +506,7 @@ export const sum = function() { return (({ "x" : 1 } as Pair) + ({ "x" : 2 } as 
     for (const key of Object.keys(model)) {
       const mine = inside(model)[key];
       // What's open while a feature runs, and its picks: nothing between features.
-      if (key === "transactions" || key === "found") continue;
+      if (["transactions", "found", "waysAsked", "turned"].includes(key)) continue;
       if (mine instanceof Map || mine instanceof Set) expect(mine.size, key).toBeGreaterThan(0);
       if (Array.isArray(mine)) expect(mine.length, key).toBeGreaterThan(0);
       expect(inside(fork)[key], key).toEqual(mine);

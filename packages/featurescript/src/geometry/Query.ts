@@ -8,6 +8,7 @@ import {
   properties,
 } from "../builtins/edges.ts";
 import { creatorOf, hasRun, lineageOf, type Lineage } from "../runtime/ModelContext.ts";
+import { UNKNOWN_WAY } from "../runtime/Errors.ts";
 import {
   equals,
   formatValue,
@@ -24,6 +25,7 @@ import {
   topologyNamesOf,
   type Entity,
   type EntityType,
+  type Frame,
   type GeometryState,
 } from "./Model.ts";
 import {
@@ -61,6 +63,10 @@ export interface QueryEnv {
    * from others the message would name alike.
    */
   readonly picked?: ((pick: string, found: boolean, key?: string) => void) | undefined;
+  /** An edge's shape, running the way to take it (see `ModelContext.oriented`). */
+  readonly oriented?: (edge: Entity, inPick: boolean) => Shape;
+  /** A mate connector's axes, the way to take them (see `ModelContext.frameOf`). */
+  readonly frameOf?: (connector: Entity) => Frame | undefined;
   /**
    * The replayed pick being evaluated. Every member of a union in it, and everything it names by a
    * feature's id, must find something too.
@@ -1010,16 +1016,17 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
       const pattern = map.getField("attributePattern");
       const candidates = map.getField("subquery") === undefined ? all(() => true) : sub();
       return candidates.filter((entity) =>
-        entity.attributes.some((attribute) =>
-          name !== null
-            ? attribute.name === name &&
-              (!map.has("valueToMatchExactly") || equals(attribute.value, exact)) &&
-              (pattern === undefined || matchesPattern(attribute.value, pattern))
-            : attribute.name === null &&
-              pattern !== undefined &&
-              sameKind(attribute.value, pattern) &&
-              matchesPattern(attribute.value, pattern),
-        ),
+        entity.attributes.some((attribute) => {
+          if (attribute.name !== name) return false;
+          const byValue = pattern !== undefined || map.has("valueToMatchExactly");
+          if (attribute.unsure && byValue) return env.unsupported(UNKNOWN_WAY);
+          return name !== null
+            ? (!map.has("valueToMatchExactly") || equals(attribute.value, exact)) &&
+                (pattern === undefined || matchesPattern(attribute.value, pattern))
+            : pattern !== undefined &&
+                sameKind(attribute.value, pattern) &&
+                matchesPattern(attribute.value, pattern);
+        }),
       );
     }
     case "LARGEST":
@@ -1237,7 +1244,8 @@ function matches(env: QueryEnv, map: FsMap): Entity[] {
         evaluateQuery(env, map.getField("query")).flatMap((edge) => {
           if (edge.type !== "EDGE") return [];
           const curve = new env.oc.BRepAdaptor_Curve(env.oc.TopoDS.Edge(edge.shape));
-          const first = atStart !== isReversed(edge.shape);
+          const first =
+            atStart !== isReversed(env.oriented?.(edge, env.pick !== undefined) ?? edge.shape);
           const end = xyz(curve.EvalD0(first ? curve.FirstParameter() : curve.LastParameter()));
           return all(
             (vertex) =>
@@ -2522,7 +2530,10 @@ function axisOf(
   entity: Entity,
 ): { origin: readonly number[]; direction: readonly number[] } | null {
   const { oc } = env;
-  if (entity.frame) return { origin: entity.frame.origin, direction: entity.frame.zAxis };
+  if (entity.frame) {
+    const frame = env.frameOf?.(entity) ?? entity.frame;
+    return { origin: frame.origin, direction: frame.zAxis };
+  }
   if (entity.type === "EDGE") {
     const curve = new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(entity.shape));
     const kind = curveKind(curve);

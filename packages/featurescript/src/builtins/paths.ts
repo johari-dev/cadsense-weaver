@@ -107,7 +107,7 @@ function sideFaces(
     const body = model.geometry.entities.get(piece.edge.body)!;
     if (runs.length === 0 || (perBody && body.id !== lastBody)) runs.push({ left: [], right: [] });
     lastBody = body.id;
-    const walkReversed = isReversed(piece.edge.shape) !== chain.flipped[i];
+    const walkReversed = isReversed(model.oriented(piece.edge)) !== chain.flipped[i];
     const faceEntities = [...model.geometry.entities.values()].filter(
       (entity) => entity.type === "FACE" && entity.body === body.id,
     );
@@ -141,7 +141,8 @@ export const PATH_BUILTINS = {
     const pieces = resolve(call, model, oc, definition.getField("edges"))
       .filter((entity) => entity.type === "EDGE")
       .map((edge): Piece => {
-        const walk = new EdgeWalk(oc, edge.shape, isReversed(edge.shape));
+        const shape = model.oriented(edge);
+        const walk = new EdgeWalk(oc, shape, isReversed(shape));
         return {
           edge,
           ends: [walk.at(walk.parameter(0, false)).point, walk.at(walk.parameter(1, false)).point],
