@@ -281,7 +281,8 @@ export function useCadActions(
       const { batchId, checkedBranch } = batch;
       if (checkedBranch === null) return;
       const input = { threadId, batchId, checkedBranch };
-      return run("merge", whileMerging(batch, merge({ environmentId, input })));
+      // A copy, so that a second click on the same send has a lock of its own.
+      return run("merge", whileMerging({ ...batch }, merge({ environmentId, input })));
     },
     /** Only finds out what became of a merge. */
     checkMerge: (batchId: CadBatchId) =>
