@@ -84,6 +84,32 @@ const mcpClient = ({ url, http_headers }) => {
   };
 };
 
+const answerOf = (result) => {
+  if (result.isError) throw new Error(JSON.stringify(result.content));
+  return result.structuredContent ?? JSON.parse(result.content[0].text);
+};
+
+/** Changes a size of the part, by its feature or in the table that it is from. */
+const setSize = async (use, [, name, value]) => {
+  const { revision, features, variables = [] } = await use("cad_read", { search: `#${name}` });
+  const featureId = /F\w+_\d|own-[\w-]+/.exec(features.join("\n"))?.[0];
+  const table = /\(in "([^"]+)"/.exec(variables.join("\n"))?.[1];
+  if (!featureId && !table) throw new Error(`No feature for #${name} in: ${features.join(" | ")}`);
+  const { changes } = await use("cad_edit", {
+    revision,
+    edits: [
+      featureId
+        ? {
+            action: "update",
+            featureId,
+            changes: { parameters: [{ parameterId: "lengthValue", expression: value }] },
+          }
+        : { action: "set_variable", table, name, expression: value },
+    ],
+  });
+  return { changes, table };
+};
+
 const runTurn = async (threadId, turnId, prompt) => {
   const turn = { id: turnId, items: [], itemsView: "notLoaded", error: null, startedAt: 1 };
   const notify = (method, params) => write({ jsonrpc: "2.0", method, params });
@@ -120,14 +146,17 @@ const runTurn = async (threadId, turnId, prompt) => {
       error: null,
       durationMs: 1,
     });
-    if (result.isError) throw new Error(JSON.stringify(result.content));
-    picture = result.content.find(({ type }) => type === "image") ?? picture;
-    return result.structuredContent ?? JSON.parse(result.content[0].text);
+    picture = result.content?.find(({ type }) => type === "image") ?? picture;
+    return answerOf(result);
   };
 
+  /** What the subagent does once this turn is over. */
+  let afterwards;
   try {
     // "Set #width to 100 mm": what a model does with the CAD tools for such a request.
     const size = /set #(\w+) to ([\d.]+ mm)/i.exec(prompt);
+    // "Let a helper set #width to 94 mm": a subagent does it, after this agent is done.
+    const isForHelper = size && /let a helper/i.test(prompt);
     // "Build bracket.json as a new part": features that are in the project's folder, all in one edit.
     const part = /build (\S+\.json)( as a new part)?/i.exec(prompt);
     // "Name the part Tower gusset, color #6b7075".
@@ -149,7 +178,28 @@ const runTurn = async (threadId, turnId, prompt) => {
       ? /^on (?:a )?(?:face|cut) .*: middle ([-\d., ]+); reaches .*$/m.exec(prompt)
       : null;
     const long = /write for (\d+) seconds/i.exec(prompt);
-    if (/offer three widths|refine b/i.test(prompt)) {
+    if (isForHelper) {
+      const helper = NodeCrypto.randomUUID();
+      const tell = (tool, status) =>
+        item("completed", {
+          type: "collabAgentToolCall",
+          id: `${tool} ${helper}`,
+          tool,
+          status: "completed",
+          senderThreadId: threadId,
+          receiverThreadIds: [helper],
+          agentsStates: { [helper]: { status, message: null } },
+        });
+      tell("spawnAgent", "running");
+      afterwards = async () => {
+        await sleep(3_000);
+        // Nothing of what it uses is in this thread's messages.
+        await setSize(async (tool, input) => answerOf(await call(tool, input)), size);
+        await sleep(2_000);
+        tell("listAgents", "completed");
+      };
+      await say("A helper does that.");
+    } else if (/offer three widths|refine b/i.test(prompt)) {
       const { revision } = await use("cad_read", {});
       const options = [90, 100, 110, -1].map((width) => ({
         name: width < 0 ? "Broken" : `${width} mm`,
@@ -193,23 +243,7 @@ const runTurn = async (threadId, turnId, prompt) => {
       await say(result.status);
     } else if (size) {
       const [, name, value] = size;
-      const { revision, features, variables = [] } = await use("cad_read", { search: `#${name}` });
-      const featureId = /F\w+_\d|own-[\w-]+/.exec(features.join("\n"))?.[0];
-      const table = /\(in "([^"]+)"/.exec(variables.join("\n"))?.[1];
-      if (!featureId && !table)
-        throw new Error(`No feature for #${name} in: ${features.join(" | ")}`);
-      const { changes } = await use("cad_edit", {
-        revision,
-        edits: [
-          featureId
-            ? {
-                action: "update",
-                featureId,
-                changes: { parameters: [{ parameterId: "lengthValue", expression: value }] },
-              }
-            : { action: "set_variable", table, name, expression: value },
-        ],
-      });
+      const { changes, table } = await setSize(use, size);
       const { problems } = await use("cad_check", {});
       await say(
         problems.length === 0
@@ -317,6 +351,7 @@ const runTurn = async (threadId, turnId, prompt) => {
     threadId,
     turn: { ...turn, status: "completed", completedAt: 2, durationMs: 1000 },
   });
+  await afterwards?.();
 };
 
 const answers = {
