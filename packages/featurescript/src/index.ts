@@ -39,6 +39,7 @@ export {
   type SourceLocation,
 } from "./preview/Preview.ts";
 export { dialogInputs, type DialogInput } from "./preview/Inputs.ts";
+export { measureSolid } from "./builtins/edges.ts";
 export { toGlb } from "./geometry/Glb.ts";
 export { entitiesByBody, type Entity, type GeometryState } from "./geometry/Model.ts";
 export type { PickOptions, WrittenPick } from "./geometry/WritePick.ts";

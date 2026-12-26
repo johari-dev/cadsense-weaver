@@ -411,7 +411,7 @@ export function edgeJoint(
 }
 
 /** Areas, volumes and their moments are integrated to this relative accuracy where needed. */
-export const PROPERTY_ACCURACY = 1e-12;
+const PROPERTY_ACCURACY = 1e-12;
 /** Surfaces, and boundary curves in their parameter plane, that fixed-order integration gets exact. */
 const FIXED_ORDER_SURFACES = new Set<SurfaceKind>(["Plane", "Cylinder", "Cone", "Sphere", "Torus"]);
 const FIXED_ORDER_BOUNDARIES = new Set<CurveKind>(["Line", "Circle", "Ellipse"]);
@@ -428,6 +428,89 @@ function fixedOrderExact(oc: Oc, shape: Shape): boolean {
   return subShapes(oc, shape, "EDGE").every((edge) =>
     FIXED_ORDER_BOUNDARIES.has(curveKind(new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), face))),
   );
+}
+
+/**
+ * Whether a face is a wall extruded from a curve of several spans, such as a spline sketch's. Only
+ * there does OpenCascade's integration skip over the curve's knots, adaptive or not: by 0.01% to 1%
+ * for ordinary outlines, 44% for a wavy one of 40 control points, threefold for one of 1,000.
+ */
+function isKnottedWall(oc: Oc, face: Shape): boolean {
+  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true);
+  return (
+    surfaceKind(surface) === "SurfaceOfExtrusion" &&
+    surface.NbUIntervals(oc.GeomAbs_Shape.GeomAbs_CN) > 1
+  );
+}
+
+/**
+ * A solid with knotted walls, by OpenCascade's Gauss-Kronrod rule, which does stop at the knots. It
+ * takes 10 to 100 times as long, more where a wall is cut askew. Met every solid of known size to
+ * `KNOTTED_ACCURACY`; the error it reports itself is larger than the true one.
+ */
+function knottedVolume(oc: Oc, solid: Shape, stop: (message: string) => never) {
+  const props = new oc.GProp_GProps();
+  const off = oc.BRepGProp.VolumePropertiesGK(
+    solid,
+    props,
+    KNOTTED_ACCURACY,
+    false,
+    true,
+    true,
+    true,
+    false,
+  );
+  return off >= 0 && off <= KNOTTED_LIMIT
+    ? props
+    : stop(
+        "The volume of a solid with this spline outline can't be found accurately enough locally.",
+      );
+}
+const KNOTTED_ACCURACY = 1e-7;
+/**
+ * A solid whose reported error is above this is not measured at all. Where one of 1,000 spans reported
+ * twice this, it was off by 4e-5.
+ */
+const KNOTTED_LIMIT = 1e-3;
+
+/** A knotted wall cut square to its curve, measured span by span; one cut any other way isn't. */
+function knottedArea(oc: Oc, face: Shape, stop: (message: string) => never) {
+  const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(face), true);
+  const [v0, v1] = [surface.FirstVParameter(), surface.LastVParameter()];
+  const square = subShapes(oc, face, "EDGE").every((edge) => {
+    const line = new oc.BRepAdaptor_Curve2d(oc.TopoDS.Edge(edge), oc.TopoDS.Face(face));
+    if (curveKind(line) !== "Line") return false;
+    const [p, q] = [line.Value(line.FirstParameter()), line.Value(line.LastParameter())];
+    const isFlat = Math.abs(p.Y() - q.Y()) < 1e-9 * (v1 - v0);
+    // Along the curve only at the wall's two rims.
+    return isFlat
+      ? [v0, v1].some((v) => Math.abs(p.Y() - v) < 1e-9 * (v1 - v0))
+      : Math.abs(p.X() - q.X()) < 1e-12 * Math.max(1, Math.abs(p.X()));
+  });
+  if (!square)
+    return stop(
+      "The area of a wall with this spline outline can't be found accurately enough locally.",
+    );
+  const smooth = oc.GeomAbs_Shape.GeomAbs_CN;
+  const count = surface.NbUIntervals(smooth);
+  const breaks = new oc.NCollection_Array1_double(1, count + 1);
+  surface.UIntervals(breaks, smooth);
+  const whole = oc.BRep_Tool.Surface(oc.TopoDS.Face(face));
+  const props = new oc.GProp_GProps();
+  for (let i = 1; i <= count; i++) {
+    const span = new oc.BRepBuilderAPI_MakeFace(
+      whole,
+      breaks.Value(i),
+      breaks.Value(i + 1),
+      v0,
+      v1,
+      1e-9,
+    ).Face();
+    const one = new oc.GProp_GProps();
+    oc.BRepGProp.SurfaceProperties(span, one, PROPERTY_ACCURACY, false);
+    props.Add(one, 1);
+  }
+  return props;
 }
 
 /**
@@ -511,8 +594,9 @@ export function exactlyMeasured(oc: Oc, shape: Shape, dimension: number): boolea
  * Mass properties at unit density for a dimension (3 volume, 2 area, 1 length). Faces where fixed
  * order is exact use it; the rest are integrated adaptively to `PROPERTY_ACCURACY`, which costs 5x
  * to 26x more. Areas add up face by face; a volume is adaptive when any of its faces needs it.
- * Lengths add up edge by edge (`edgeProperties`). `stop` ends the run when an edge's length
- * won't settle.
+ * Walls extruded from a spline of several spans need more still (`isKnottedWall`).
+ * Lengths add up edge by edge (`edgeProperties`). `stop` ends the run when something can't be
+ * measured well.
  */
 export function properties(
   oc: Oc,
@@ -524,15 +608,41 @@ export function properties(
   if (dimension === 1)
     for (const edge of subShapes(oc, shape, "EDGE")) props.Add(edgeProperties(oc, edge, stop), 1);
   else if (dimension === 3) {
-    if (subShapes(oc, shape, "FACE").every((face) => fixedOrderExact(oc, face)))
+    const faces = subShapes(oc, shape, "FACE");
+    if (faces.some((face) => isKnottedWall(oc, face))) return knottedVolume(oc, shape, stop);
+    if (faces.every((face) => fixedOrderExact(oc, face)))
       oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
     else oc.BRepGProp.VolumeProperties(shape, props, PROPERTY_ACCURACY, false, false);
   } else
     for (const face of subShapes(oc, shape, "FACE")) {
+      if (isKnottedWall(oc, face)) {
+        props.Add(knottedArea(oc, face, stop), 1);
+        continue;
+      }
       const one = new oc.GProp_GProps();
       if (fixedOrderExact(oc, face)) oc.BRepGProp.SurfaceProperties(face, one, false, false);
       else oc.BRepGProp.SurfaceProperties(face, one, PROPERTY_ACCURACY, false);
       props.Add(one, 1);
     }
   return props;
+}
+
+/**
+ * A solid's volume (cubic meters) and center of mass (meters) at even density, as `evVolume` and
+ * `evApproximateMassProperties` give them; null if they can't be found accurately enough.
+ */
+export function measureSolid(
+  oc: Oc,
+  solid: Shape,
+): { readonly volume: number; readonly center: Vec3 } | null {
+  const refused = new Error("not accurate enough");
+  try {
+    const props = properties(oc, solid, 3, () => {
+      throw refused;
+    });
+    return { volume: props.Mass(), center: xyz(props.CentreOfMass()) };
+  } catch (error) {
+    if (error === refused) return null;
+    throw error;
+  }
 }

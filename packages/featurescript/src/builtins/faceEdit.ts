@@ -24,7 +24,7 @@ import {
   type SurfaceKind,
 } from "../geometry/occt.ts";
 import { distance } from "../geometry/Query.ts";
-import { PROPERTY_ACCURACY } from "./edges.ts";
+import { measureSolid } from "./edges.ts";
 
 /**
  * Shape-level direct editing on OpenCascade: deleting, offsetting, moving and replacing faces of a
@@ -583,13 +583,11 @@ export function sweptRegions(
     // A cell that touches only one of a moved face's old and new surfaces (a hole moved clear of
     // itself) is judged against the other surface by its centre.
     let centre: Vec3 | undefined;
+    let lost = false;
     const judged = (face: Shape) => {
-      if (!centre) {
-        const props = new oc.GProp_GProps();
-        oc.BRepGProp.VolumeProperties(cell, props, false, false, false);
-        centre = xyz(props.CentreOfMass());
-      }
-      return inFrontOf(oc, face, centre);
+      centre ??= measureSolid(oc, cell)?.center;
+      if (!centre) lost = true;
+      return centre !== undefined && inFrontOf(oc, face, centre);
     };
     const decisions = [...sides].flatMap(([index, side]) => {
       const change = changes[index]!;
@@ -598,6 +596,7 @@ export function sweptRegions(
       const isEmpty = side.new ?? judged(change.moved);
       return wasEmpty === isEmpty ? [] : [{ index, add: wasEmpty }];
     });
+    if (lost) return { ok: false, unextended };
     if (decisions.length === 0) continue;
     if (decisions.some((decision) => decision.add !== decisions[0]!.add))
       return { ok: false, unextended };
@@ -1229,12 +1228,8 @@ function moveSeam(
 function sameVolume(oc: Oc, a: Shape, b: Shape): boolean {
   const close = (p: number, q: number, within: number) => Math.abs(p - q) <= within * Math.abs(q);
   if (close(volumeOf(oc, a), volumeOf(oc, b), 1e-9)) return true;
-  const [p, q] = [a, b].map((solid) => {
-    const props = new oc.GProp_GProps();
-    oc.BRepGProp.VolumeProperties(solid, props, PROPERTY_ACCURACY, false, false);
-    return props.Mass();
-  }) as [number, number];
-  return close(p, q, 2e-6);
+  const [p, q] = [a, b].map((solid) => measureSolid(oc, solid)?.volume);
+  return p !== undefined && q !== undefined && close(p, q, 2e-6);
 }
 
 /**

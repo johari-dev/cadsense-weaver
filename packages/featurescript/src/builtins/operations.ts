@@ -57,7 +57,7 @@ import {
   tidied,
   touchesSeam,
 } from "./faceEdit.ts";
-import { edgeConvexity } from "./edges.ts";
+import { edgeConvexity, properties } from "./edges.ts";
 import { patternFaces, tangentEdges } from "./faces.ts";
 import { narrowWall, roundEdges } from "./fillets.ts";
 import { offsetChamfers } from "./offsetChamfer.ts";
@@ -2006,13 +2006,8 @@ export const OPERATION_BUILTINS = {
       if (splitter.HasErrors()) return regenError(call, "SPLIT_FAILED");
       /** Whether `shape`'s centroid is in front of the planar tool. */
       const ahead = (shape: Shape, plane: { origin: Vec3; normal: Vec3 }) => {
-        const props = new oc.GProp_GProps();
-        if (target.bodyType === "SOLID")
-          oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
-        else if (target.bodyType === "SHEET")
-          oc.BRepGProp.SurfaceProperties(shape, props, false, false);
-        else oc.BRepGProp.LinearProperties(shape, props, false, false);
-        const c = xyz(props.CentreOfMass());
+        const dimension = { SOLID: 3, SHEET: 2 }[String(target.bodyType)] ?? 1;
+        const c = xyz(properties(oc, shape, dimension, call.unsupported).CentreOfMass());
         return (
           (c[0] - plane.origin[0]) * plane.normal[0] +
             (c[1] - plane.origin[1]) * plane.normal[1] +

@@ -1,3 +1,4 @@
+import { measureSolid } from "../builtins/edges.ts";
 import { FsFault } from "../runtime/Errors.ts";
 import { FsTagged, type FsValue } from "../runtime/Value.ts";
 import {
@@ -337,7 +338,10 @@ function invalidity(oc: Oc, shape: Shape, bodyType: BodyType): string | null {
     return "isn't closed";
   const props = new oc.GProp_GProps();
   oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
-  return props.Mass() > 0 ? null : "has no positive volume";
+  if (props.Mass() > 0) return null;
+  // The quick measure can come out below zero for a solid with a long spline's walls.
+  const measured = measureSolid(oc, shape);
+  return !measured || measured.volume > 0 ? null : "has no positive volume";
 }
 
 /**
