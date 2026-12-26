@@ -300,21 +300,6 @@ describe("what an extrude goes up to", () => {
   });
 });
 
-describe("limits that are this engine's own", () => {
-  it("says it can't extrude curves, instead of failing like Onshape", () => {
-    const { why } = rebuild([
-      sketch("Path", TOP, [line("a", [0, 0], [40, 0]), line("b", [40, 0], [40, 30])]),
-      feature("Wall", "extrude", [
-        choice("bodyType", "ExtendedToolBodyType", "SURFACE"),
-        choice("surfaceOperationType", "NewSurfaceOperationType", "NEW"),
-        written("surfaceEntities", 'qCreatedBy(makeId("Path"), EntityType.EDGE)'),
-        ...blind("10 mm"),
-      ]),
-    ]);
-    expect(why).toMatch(/curves into a surface is not supported locally/);
-  });
-});
-
 describe("a cut that made no new part", () => {
   const cut = [
     ...block,

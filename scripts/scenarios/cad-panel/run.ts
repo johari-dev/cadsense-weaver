@@ -240,7 +240,12 @@ const mergeOpened = async () => {
 
 const boreOnScreen = async () => {
   const canvas = (await panel().locator("canvas").first().boundingBox())!;
-  return { x: canvas.x + canvas.width * 0.488, y: canvas.y + canvas.height * 0.39 };
+  // Both bracket sizes fit by width in this tall view. The bore is about 16.2% of that
+  // width above the center. A fraction of the height hits the rim when the rail takes space.
+  return {
+    x: canvas.x + canvas.width * 0.488,
+    y: canvas.y + canvas.height / 2 - canvas.width * 0.162,
+  };
 };
 const pickBore = async (page: Page) => {
   // Until the model is live a click finds nothing, so it is repeated like a person would.
@@ -1920,6 +1925,22 @@ chapter("The whole robot", async () => {
     await button("14 features").waitFor();
     await sees("2 pieces in it");
   });
+  await step(
+    "Somebody changes it in Onshape, and one sync of the robot updates it too",
+    async () => {
+      const width = robot.width();
+      for (const next of [width + 7, width]) {
+        await button("Back to Practice robot").click();
+        robot.setWidth(`${next} mm`);
+        await button(/Sync/).click();
+        // Without a sync of its own.
+        await untilDraft("width", next);
+        await button("Back to Bracket").click();
+        await button("14 features").waitFor();
+      }
+      return [check("Changes in the draft", await button("1 change").count(), 0)];
+    },
+  );
   await step("The agent hears where an area was circled, also on the robot", async (page) => {
     await seesLiveModel(page);
     const before = onshape.asked();

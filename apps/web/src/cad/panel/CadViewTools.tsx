@@ -44,6 +44,7 @@ export function CadViewTools(props: {
   return (
     <>
       <SharedTooltipTrigger
+        side="right"
         label={gt`Measure`}
         render={
           <Button
@@ -60,6 +61,7 @@ export function CadViewTools(props: {
         }
       />
       <SharedTooltipTrigger
+        side="right"
         label={gt`Section`}
         render={
           <Button
@@ -76,6 +78,7 @@ export function CadViewTools(props: {
         }
       />
       <SharedTooltipTrigger
+        side="right"
         label={gt`Clay view`}
         render={
           <Button
@@ -93,6 +96,7 @@ export function CadViewTools(props: {
       />
       <Menu>
         <SharedTooltipTrigger
+          side="right"
           label={gt`Views`}
           render={
             <MenuTrigger
@@ -103,7 +107,7 @@ export function CadViewTools(props: {
             </MenuTrigger>
           }
         />
-        <MenuPopup side="top" align="center">
+        <MenuPopup side="right" align="center">
           <MenuItem onClick={() => viewer?.setView("fit")}>
             <MaximizeIcon aria-hidden />
             <T>Fit to panel</T>

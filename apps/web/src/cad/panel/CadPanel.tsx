@@ -3,6 +3,7 @@ import {
   type CadAssembly,
   type CadBatch,
   type CadBatchId,
+  type CadDraft,
   type CadLocalCopyStatus,
   type CadLocalResult,
   type CadMilestone,
@@ -39,7 +40,7 @@ import { cn } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { valueChanges } from "../edit/sharedSizes";
 import { NO_MODEL } from "../edit/useBatchChecks";
-import { moveAlong } from "../moveAlong";
+import { CadModelArea, CadToolRail } from "../CadToolRail";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
 import { CadChangeList, type RenamePart } from "./CadChangeList";
@@ -50,6 +51,7 @@ import {
   type CadShape,
   dismissalOf,
   hasBranches,
+  isCopyBehind,
   isOfOtherPart,
   isOfPart,
   locksDraft,
@@ -518,7 +520,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             onBack={() => choose("robot")}
           />
         )}
-        <div className="relative min-h-0 flex-1">{model}</div>
+        <CadModelArea>{model}</CadModelArea>
         {row}
         {copy.onshape !== null && !link.isAsking && !(leavesCopies && !isSent) ? null : (
           <CadFirstSend
@@ -893,7 +895,7 @@ function OpenedPartStudio(props: {
     page.addEventListener("keydown", close);
     return () => page.removeEventListener("keydown", close);
   }, [ownsEscape]);
-  const notesAboveToolbar = toolbar && hasEditLayer;
+  const notesWithEdits = toolbar && hasEditLayer;
   const notes = (
     <>
       <ModelNote
@@ -906,6 +908,15 @@ function OpenedPartStudio(props: {
           props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
         }
       />
+      {copy?.isOlderThanRobot && !syncing && !isSending(batch, draft) ? (
+        <p role="alert" className={CAD_NOTE_CLASS}>
+          {batch === null || isOther ? (
+            <T>This part is older than the robot. Sync to bring it up to date.</T>
+          ) : (
+            <T>This part is older than the robot. Finish this send, then sync.</T>
+          )}
+        </p>
+      ) : null}
       {toolbar && measuring && viewer !== null ? (
         <p role="status" className={CAD_NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>
@@ -1026,7 +1037,7 @@ function OpenedPartStudio(props: {
           readOnly={batch !== null && !isOther && (isMerging || locksDraft(batch, draft))}
           toolbar={toolbar}
           viewTools={viewTools}
-          notes={notesAboveToolbar ? notes : null}
+          notes={notesWithEdits ? notes : null}
           measuring={toolbar && measuring}
           onStopMeasuring={() => setMeasuring(false)}
           onEscape={() => {
@@ -1097,24 +1108,17 @@ function OpenedPartStudio(props: {
             {notices}
           </div>
         ) : null}
-        {/* Clear of this part's toolbar at the bottom, and of its feature list. */}
+        {/* Beside this part's tools and below its feature list button. */}
         {isOther ? (
           <div className="flex min-h-0 w-full @max-2xl:mt-10 @2xl:w-auto">{card}</div>
         ) : null}
       </div>
+      {toolbar && (props.milestone !== null || props.isFlipped) ? (
+        <CadToolRail>{viewTools}</CadToolRail>
+      ) : null}
       <div className="absolute inset-x-2.5 bottom-2.5 flex max-h-[calc(100%-4rem)] flex-col items-center gap-2 @2xl:contents">
         <div className="z-20 flex max-w-full flex-col items-center gap-2 *:pointer-events-auto @2xl:absolute @2xl:bottom-2.5 @2xl:left-1/2 @2xl:w-max @2xl:-translate-x-1/2">
-          {notesAboveToolbar ? null : notes}
-          {toolbar && (props.milestone !== null || props.isFlipped) ? (
-            <div
-              role="toolbar"
-              aria-label={gt`Model tools`}
-              onKeyDown={moveAlong}
-              className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
-            >
-              {viewTools}
-            </div>
-          ) : null}
+          {notesWithEdits ? null : notes}
           {props.onCompare === null ? null : (
             <VersionSwitch source={source} onChange={props.onCompare} />
           )}
@@ -1238,6 +1242,15 @@ function isLoading(phase: CadModelPhase): boolean {
       return false;
   }
 }
+
+/** A send is under way, or was merged and not read into the part yet. Until then main is newer because of it. */
+const isSending = (batch: CadBatch | null, draft: CadDraft | null) => {
+  if (batch === null) return false;
+  const { _tag } = batch.state;
+  return _tag.startsWith("merged")
+    ? isCopyBehind(batch, draft)
+    : ["applying", "checking", "merging"].includes(_tag);
+};
 
 /** Says so whenever the model on screen is not live. */
 function ModelNote(props: {

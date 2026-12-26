@@ -166,7 +166,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
   }, [request, attempt]);
 
   return (
-    <div className="relative size-full overflow-hidden">
+    <div className="relative size-full">
       <div ref={host} className="absolute inset-0 overflow-hidden" />
       {props.children(
         state.phase,

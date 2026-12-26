@@ -1,6 +1,6 @@
 import { addBodies } from "../geometry/Model.ts";
 import type { Shape } from "../geometry/occt.ts";
-import { distance } from "../geometry/Query.ts";
+import { isApart } from "../geometry/Query.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { untag } from "../runtime/Value.ts";
 import { map } from "./args.ts";
@@ -173,14 +173,10 @@ export const OFFSET_WIRE_BUILTINS = {
     const filled = shapes.map((shape) =>
       new oc.BRepBuilderAPI_MakeFace(plane, wireOf(around(shape)), true).Face(),
     );
-    const isApart = (one: Shape, other: Shape) => {
-      const between = distance(oc, one, other);
-      return Number.isFinite(between) && between >= APART;
-    };
     // The shape is then not one simple outline each, and what Onshape makes of that isn't known.
     if (
       shapes.some(isTangled) ||
-      filled.some((one, i) => filled.slice(i + 1).some((other) => !isApart(one, other)))
+      filled.some((one, i) => filled.slice(i + 1).some((other) => !isApart(oc, one, other)))
     )
       return call.unsupported(
         "This thin wall runs over or into itself or another one. What Onshape makes of that isn't known.",
