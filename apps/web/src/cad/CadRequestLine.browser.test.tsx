@@ -210,7 +210,7 @@ it("says only what is known of work that is not in the draft, and nothing of ano
     app.cad.set({ requests: [stateOf(0), stateOf(2, { isInDraft: false, hasNoShape: true })] }),
   );
   await expect.poll(() => show.elements().length).toBe(1);
-  await expect.element(page.getByText("3 changes to the model")).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "3 changes to the model" })).toBeVisible();
 
   const theirs = stateOf(2);
   const { source } = theirs.before;
