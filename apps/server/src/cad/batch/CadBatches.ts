@@ -1230,9 +1230,12 @@ const make = Effect.gen(function* () {
         if (known !== undefined) return known;
         const loaded = yield* load(threadId);
         if (loaded !== null) yield* noteNewIds(threadId, loaded);
-        // The server can have ended before what follows a checked merge, and nobody goes on with that. An unchecked
-        // one can still be checked, and its shape is looked at until then.
-        if (loaded?.batch.state._tag === "merged" || loaded?.batch.state._tag === "merged-broken")
+        // The server can have ended before what follows a checked merge or a discard, and nobody goes on with that.
+        // An unchecked merge can still be checked, and its shape is looked at until then.
+        const isDone = ["merged", "merged-broken", "discarded"].includes(
+          loaded?.batch.state._tag ?? "",
+        );
+        if (loaded !== null && isDone)
           yield* models
             .dropBatch({ threadId, batchId: loaded.batch.batchId })
             .pipe(logOnly("Could not drop the shape of a CAD batch"));
@@ -4049,14 +4052,15 @@ const make = Effect.gen(function* () {
       yield* removeBranches(job, { onlyUnchanged: false });
       const isLost = job.saved.mergeSentAt !== null;
       yield* job.setState({ _tag: "discarded", mayBeInMain: mayBeInMain || isLost });
-      yield* dropShape(job);
-      if (!isLost) return;
+      if (!isLost) return yield* dropShape(job);
       // A lost merge may have landed until its branch was gone. Now it cannot any more. Without an answer
       // the user is told that main may hold it.
       const { isUnknown } = yield* settleIfThere(job, input).pipe(
         Effect.orElseSucceed(() => ({ isUnknown: true })),
       );
+      // Then its shape is looked at until main's is here.
       if (hasLanded(job.saved.batch.state)) return;
+      yield* dropShape(job);
       yield* job.setState({ _tag: "discarded", mayBeInMain: isUnknown });
     }).pipe(
       rejected("discard"),

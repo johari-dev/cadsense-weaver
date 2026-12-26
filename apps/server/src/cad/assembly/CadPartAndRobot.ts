@@ -155,14 +155,21 @@ const make = Effect.gen(function* () {
 
   /** The last `followMerge` of each thread. */
   const following = new Map<ThreadId, Fiber.Fiber<void>>();
+  /** Until the robot has followed every merge so far, also one that comes meanwhile. */
+  const followed = Effect.fnUntraced(function* (threadId: ThreadId) {
+    let seen: Fiber.Fiber<void> | undefined;
+    for (let last = following.get(threadId); last !== seen; last = following.get(threadId)) {
+      seen = last;
+      if (last !== undefined) yield* Fiber.await(last);
+    }
+  });
   /** Reads whichever is older again, until both are the same. The other can be read anew meanwhile. */
   const refresh = Effect.fn("CadPartAndRobot.refresh")(
     function* (threadId: ThreadId): Effect.fn.Return<Lags, CadLocalError> {
       let hasLearned = false;
       for (let round = 0; round < MAX_ROUNDS; round += 1) {
         // The robot may be on its way already, and would be read twice.
-        const follows = following.get(threadId);
-        if (follows !== undefined) yield* Fiber.await(follows);
+        yield* followed(threadId);
         const found = yield* compare(threadId);
         if (found === null) return NOTHING;
         // Without it, a change to any other tab would look like one to this one.
@@ -277,7 +284,10 @@ const make = Effect.gen(function* () {
   const followMerge: CadPartAndRobot["Service"]["followMerge"] = Effect.fn(
     "CadPartAndRobot.followMerge",
   )(function* ({ threadId, source, isPartNext = false }) {
-    const fiber = yield* assemblies.readFrom({ threadId }).pipe(
+    const before = following.get(threadId);
+    // One after the other, because the one before can bring what this one is after.
+    const fiber = yield* (before === undefined ? Effect.void : Fiber.await(before)).pipe(
+      Effect.andThen(assemblies.readFrom({ threadId })),
       Effect.flatMap((robot) =>
         robot !== null && isOn(robot, source) && robot.ref.microversionId !== source.microversionId
           ? (isPartNext ? assemblies.sync : syncRobot)({ threadId })
@@ -342,8 +352,7 @@ const make = Effect.gen(function* () {
   const settled: CadPartAndRobot["Service"]["settled"] = Effect.fn("CadPartAndRobot.settled")(
     function* ({ threadId }) {
       // Only the first of them can set off the second.
-      const follows = following.get(threadId);
-      if (follows !== undefined) yield* Fiber.await(follows);
+      yield* followed(threadId);
       const refreshes = running.get(threadId);
       if (refreshes !== undefined) yield* Fiber.await(refreshes);
     },

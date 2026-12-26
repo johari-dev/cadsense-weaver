@@ -9188,6 +9188,29 @@ scenario(
     }),
 );
 
+scenario("shape: a lost merge that lands during Discard keeps it until main's is here", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    const { batchId } = yield* world.settled;
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* world.merge;
+    yield* world.settled;
+    const request = onshape.calls.find(isMerge)!;
+    onshape.interfere({
+      on: isDeleteBranch,
+      before: Effect.sync(() => onshape.arriveLate(request)),
+    });
+    let during: unknown = "not looked";
+    world.beforeSync(() => void (during = world.shape()));
+    assert.strictEqual((yield* world.discard).state._tag, "merged");
+    yield* world.refreshed;
+    assert.deepInclude(during, { batchId });
+    assert.isNull(world.shape());
+  }),
+);
+
 scenario("the assembly is brought up to a merge before the part is read again", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
