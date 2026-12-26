@@ -23,13 +23,14 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { lookLines, looksWith, nameAfter, notNamedLines, partLines, partsMeant } from "./looks.ts";
 import { type CadProblem, checkDraft, usersOf } from "./check.ts";
 import { changeLines, featureLine, featurePage, firstFew, variableLines } from "./describe.ts";
-import { invalid, STILL_EDITING, toFailure } from "./failures.ts";
+import { invalid, toFailure } from "./failures.ts";
 import { inTime } from "./inTime.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
 import { partLag } from "./partLag.ts";
 import { rebuildLines } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
+import { settled } from "./settled.ts";
 import { looseSketches } from "./sketches.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
 
@@ -51,8 +52,6 @@ const BODIES_BY_MS = { withFeatures: 26_000, alone: 29_500 };
 const PREPARED_BY_MS = 45_000;
 /** By then it has an answer, also when the disk has none. */
 const ANSWERED_BY_MS = 50_000;
-/** After this, a tool goes on with the draft as it is. It can still have to wait for the robot after it. */
-const SETTLED_BY = "35 seconds";
 
 /** The caller's own thread is the only one these tools can name. */
 const threadId = Effect.map(
@@ -69,20 +68,6 @@ const session = Effect.map(
 const readDraft = Effect.gen(function* () {
   const mirror = yield* CadMirror.CadMirror;
   return yield* mirror.readDraft({ threadId: yield* threadId }).pipe(Effect.mapError(toFailure));
-});
-
-/**
- * Agents often ask for the result in the same moment as they edit, and mean the draft after it. Gives what to
- * say when that takes too long, or null.
- */
-const settled = Effect.gen(function* () {
-  const mirror = yield* CadMirror.CadMirror;
-  return yield* mirror
-    .settled({ threadId: yield* threadId })
-    .pipe(
-      Effect.as(null),
-      Effect.timeoutOrElse({ duration: SETTLED_BY, orElse: () => Effect.succeed(STILL_EDITING) }),
-    );
 });
 
 /** Names in a refusal, which are only there to help. */
@@ -291,8 +276,7 @@ const handlersWith = (
   ),
   cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>
     Effect.gen(function* () {
-      const early = yield* settled;
-      const lag = yield* partLag;
+      const { early, lag } = yield* settled;
       const draft = yield* readDraft;
       const { revision, workingFeatures, manifest, workingFilesProblem } = draft;
       if (featureId !== undefined) {
@@ -483,8 +467,7 @@ const handlersWith = (
   cad_check: McpToolAccess.reads(() =>
     Effect.gen(function* () {
       const startedAt = yield* Clock.currentTimeMillis;
-      const early = yield* settled;
-      const lag = yield* partLag;
+      const { early, lag } = yield* settled;
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
       const sent = yield* sentLines(yield* threadId, draft);

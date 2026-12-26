@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
@@ -147,6 +148,8 @@ const connect = Effect.fn("connect")(function* (
   /** There is one more body, and nobody knows which feature made it. */
   let hasStray = false;
   let beforeBodies: Effect.Effect<void> = Effect.void;
+  /** Has one for each time that a call looks for edits that still run. */
+  const looksForEdits = yield* Queue.unbounded<void>();
   const bodiesNow = ({ threadId }: { readonly threadId: ThreadId }) =>
     Effect.suspend(() => beforeBodies).pipe(
       Effect.andThen(mirror.readDraft({ threadId })),
@@ -219,7 +222,13 @@ const connect = Effect.fn("connect")(function* (
           follow: () => Stream.die("unused"),
         }),
       ),
-      Layer.provide(Layer.succeed(CadMirror.CadMirror)(mirror)),
+      Layer.provide(
+        Layer.succeed(CadMirror.CadMirror)({
+          ...mirror,
+          settled: (input) =>
+            Effect.andThen(Queue.offer(looksForEdits, undefined), mirror.settled(input)),
+        }),
+      ),
       Layer.provide(
         Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
           openRobot: () => Effect.die("An agent opens nothing."),
@@ -288,6 +297,7 @@ const connect = Effect.fn("connect")(function* (
       authorization = yield* newAgent;
       session = yield* open;
     }),
+    looksForEdits,
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
     addStray: () => void (hasStray = true),
@@ -853,11 +863,22 @@ live("V18 saves nothing when getting ready takes too long, and a read says that 
     });
     yield* call("cad_check");
     copies.beforeReads(Effect.sleep("20 seconds"));
-    stands(Effect.as(Effect.sleep("14 seconds"), null));
+    // The edit asks twice. The read asks after it, and answers while the edit still runs.
+    const isAsked = yield* Deferred.make<void>();
+    let asked = 0;
+    stands(
+      Deferred.succeed(isAsked, undefined).pipe(
+        Effect.andThen(
+          Effect.suspend(() => ((asked += 1) > 2 ? Effect.void : Effect.sleep("14 seconds"))),
+        ),
+        Effect.as(null),
+      ),
+    );
     const edits = [...adding(...blocks("lid", "Lid", [0.1])), naming("rail", "Side rail")];
     const editing = yield* Effect.forkChild(
       refusal("cad_edit", { revision: first.revision, edits }),
     );
+    yield* Deferred.await(isAsked);
     const reading = yield* Effect.forkChild(call("cad_read"));
     const [why, took] = yield* timed(Fiber.join(editing));
     // The test kit looks at both drafts once more after a call.
@@ -1086,8 +1107,18 @@ live(
       expect(together).toBeLessThan(30_000);
       holdRebuild();
       const edits = [...adding(...blocks("rail", "Rail", [0])), naming("rail", "Side rail")];
+      // The clock stands still until the edit has begun, so that the others know of it.
+      const isAsked = yield* Deferred.make<void>();
+      stands(
+        Deferred.succeed(isAsked, undefined).pipe(
+          Effect.andThen(Effect.sleep("14 seconds")),
+          Effect.as(null),
+        ),
+      );
+      const editing = yield* Effect.forkChild(call("cad_edit", { revision, edits }));
+      yield* Deferred.await(isAsked);
       const [[saved, read, checked], all] = yield* timed(
-        Effect.all([call("cad_edit", { revision, edits }), call("cad_read"), call("cad_check")], {
+        Effect.all([Fiber.join(editing), call("cad_read"), call("cad_check")], {
           concurrency: "unbounded",
         }),
       );
@@ -1109,6 +1140,71 @@ live("V7 a check and a read in the same moment as the edit are of the draft afte
     expect(checked.revision).toBe(saved.revision);
     expect(checked.parts).toEqual(['"Side rail"; part 1 of feature rail']);
     expect(read.revision).toBe(saved.revision);
+  }),
+);
+
+/** The next one who asks how the part stands to the robot has to wait for `answer`. */
+const holdNext = Effect.fn("holdNext")(function* (stands: (next: Effect.Effect<null>) => void) {
+  const [isAsked, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+  stands(
+    Deferred.succeed(isAsked, undefined).pipe(
+      Effect.andThen(Deferred.await(answer)),
+      Effect.as(null),
+    ),
+  );
+  return { isAsked: Deferred.await(isAsked), answer: Deferred.succeed(answer, undefined) };
+});
+
+live("a read and a check that began a moment before the edit are of the draft after it", () =>
+  Effect.gen(function* () {
+    const { call, stands, looksForEdits, revision } = yield* emptyPart();
+    const edits = [
+      adding(...blocks("rail", "Rail", [0])),
+      [update("rail", quantity("depth", "8 mm"))],
+    ];
+    for (const [at, name] of ["cad_read", "cad_check"].entries()) {
+      const look = yield* holdNext(stands);
+      const looking = yield* Effect.forkChild(call(name));
+      yield* look.isAsked;
+      const edit = yield* holdNext(stands);
+      const editing = yield* Effect.forkChild(
+        call("cad_edit", { revision: revision + at, edits: edits[at] }),
+      );
+      yield* edit.isAsked;
+      yield* Queue.clear(looksForEdits);
+      yield* look.answer;
+      // It either ends now, too early, or looks for edits once more.
+      yield* Effect.raceFirst(Fiber.await(looking), Queue.take(looksForEdits));
+      yield* edit.answer;
+      const saved = yield* Fiber.join(editing);
+      expect((yield* Fiber.join(looking)).revision).toBe(saved.revision);
+    }
+  }),
+);
+
+live("a read waits also for an edit that begins while it waits for another", () =>
+  Effect.gen(function* () {
+    const { call, refusal, stands, looksForEdits, revision } = yield* emptyPart();
+    const edits = adding(...blocks("rail", "Rail", [0]));
+    const look = yield* holdNext(stands);
+    const reading = yield* Effect.forkChild(call("cad_read"));
+    yield* look.isAsked;
+    const first = yield* holdNext(stands);
+    const failing = yield* Effect.forkChild(refusal("cad_edit", { revision: revision + 7, edits }));
+    yield* first.isAsked;
+    yield* Queue.clear(looksForEdits);
+    yield* look.answer;
+    yield* Queue.take(looksForEdits);
+    const second = yield* holdNext(stands);
+    const editing = yield* Effect.forkChild(call("cad_edit", { revision, edits }));
+    yield* second.isAsked;
+    yield* first.answer;
+    yield* Fiber.join(failing);
+    yield* second.answer;
+    const saved = yield* Fiber.join(editing);
+    const read = yield* Fiber.join(reading);
+    expect(read.revision).toBe(saved.revision);
+    expect(read.warning).toBeUndefined();
   }),
 );
 

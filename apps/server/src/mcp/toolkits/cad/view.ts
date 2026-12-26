@@ -30,8 +30,8 @@ import { milestoneName, milestoneShape } from "../../../cad/pictures/milestoneSh
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { changeLines } from "./describe.ts";
-import { invalid, STILL_EDITING, toFailure } from "./failures.ts";
-import { partLag } from "./partLag.ts";
+import { invalid, toFailure } from "./failures.ts";
+import { settled } from "./settled.ts";
 
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
 const Lines = Schema.Array(Schema.String);
@@ -148,7 +148,6 @@ const linesFor = (
  * a sync to save its model, the shape for a rebuild, and the first picture for the browser's install.
  */
 const CALL_TIMEOUT_MS = 55_000;
-const SETTLED_BY = "35 seconds";
 
 const TITLES = {
   synced: ({ manifest }) =>
@@ -278,16 +277,8 @@ export const layer = McpToolAccess.toLayer(CadViewToolkit, {
         const pictures = yield* CadPictures.CadPictures;
         const deadline = (yield* Clock.currentTimeMillis) + CALL_TIMEOUT_MS;
         const { threadId } = thread;
-        const mirror = yield* CadMirror.CadMirror;
         // Asked for in the same moment as an edit, the picture is meant to show what came of it.
-        const early = yield* mirror.settled({ threadId }).pipe(
-          Effect.as(null),
-          Effect.timeoutOrElse({
-            duration: SETTLED_BY,
-            orElse: () => Effect.succeed(STILL_EDITING),
-          }),
-        );
-        const lag = yield* partLag;
+        const { early, lag } = yield* settled;
         const { draft, shape, reasons, milestone }: Shown =
           wanted === undefined
             ? yield* shapeToShow(threadId, onshape).pipe(Effect.mapError(toFailure))

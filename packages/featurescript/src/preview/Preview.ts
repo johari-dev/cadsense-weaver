@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodePerfHooks from "node:perf_hooks";
+import { measureSolid } from "../builtins/edges.ts";
 import { toGlb } from "../geometry/Glb.ts";
 import {
   emptyGeometry,
@@ -450,13 +451,14 @@ function previewManipulator(
 const solidBodies = (geometry: GeometryState) =>
   ordered(geometry, (entity) => entity.type === "BODY" && entity.bodyType === "SOLID");
 
-/** A shape's volume, computed once per shape and kept in `known`. */
+/**
+ * A shape's volume, computed once per shape and kept in `known`. Not a number where it can't be
+ * found accurately enough.
+ */
 const volumeMm3 = (oc: Oc, shape: Shape, known: Map<Shape, number>) => {
   const measured = known.get(shape);
   if (measured !== undefined) return measured;
-  const props = new oc.GProp_GProps();
-  oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
-  const volume = props.Mass() * 1e9;
+  const volume = (measureSolid(oc, shape)?.volume ?? Number.NaN) * 1e9;
   known.set(shape, volume);
   return volume;
 };
