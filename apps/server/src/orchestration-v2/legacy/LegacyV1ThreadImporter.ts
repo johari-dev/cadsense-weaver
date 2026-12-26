@@ -190,6 +190,8 @@ function lastWake(until: string, now: DateTime.Utc) {
 function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): OrchestrationV2AppThread {
   const createdAt = dateTimeOr(row.created_at, dateTimeOr(row.updated_at, importedAt));
   const updatedAt = dateTimeOr(row.updated_at, createdAt);
+  const stillParked =
+    row.snoozed_until != null && Date.parse(row.snoozed_until) > DateTime.toEpochMillis(importedAt);
   const threadId = ThreadId.make(row.thread_id);
   const modelSelection = modelSelectionFor(row);
   const branch = row.branch?.trim() || null;
@@ -218,8 +220,11 @@ function importedThread(row: LegacyThreadRow, importedAt: DateTime.Utc): Orchest
     createdAt,
     updatedAt,
     archivedAt: nullableDateTime(row.archived_at, updatedAt),
-    settledOverride: settledOverrideFor(row.settled_override),
-    settledAt: nullableDateTime(row.settled_at, updatedAt),
+    settledOverride:
+      stillParked && row.settled_override === "settled"
+        ? null
+        : settledOverrideFor(row.settled_override),
+    settledAt: stillParked ? null : nullableDateTime(row.settled_at, updatedAt),
     unsettledAt: nullableDateTime(row.unsettled_at, updatedAt),
     ...(row.snoozed_until == null
       ? {}
