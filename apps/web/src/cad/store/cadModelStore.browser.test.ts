@@ -599,9 +599,6 @@ it("W1 W3 W8 tells the viewer once that the panel has kept its size, and saves w
 it("W11 W15 tells it once the next version is there, if the panel kept its size just before", async () => {
   await using app = await setUp();
   app.models.set("a", "red").set("a:batch", "green");
-  app.open("a");
-  await app.until("live");
-  await app.saved();
   using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const resizeTo = async (width: string) => {
     app.host.style.width = width;
@@ -610,6 +607,11 @@ it("W11 W15 tells it once the next version is there, if the panel kept its size 
     await frame();
   };
   const keepSize = () => vi.advanceTimersByTime(400);
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  // The size it opened at.
+  keepSize();
   const { sizesKept } = app.fake;
   // Drawn, but the viewer has not said so yet.
   const answerBatch = app.fake.holdAnswers();
