@@ -155,9 +155,9 @@ it("O7 comes in front of another tab", async () => {
 it("O6 O7 stays behind the tab that the user is in", async () => {
   await using app = await openChat(threadWithHistory("thread-in-files", 1));
   await act(() => app.panels.open(app.ref, "files"));
-  const inFiles = page.getByRole("region", { name: "Workspace panel" }).getByRole("button").last();
-  await expect.element(inFiles).toBeVisible();
-  await act(() => (inFiles.element() as HTMLElement).focus());
+  const inFiles = () => document.querySelector<HTMLElement>("[data-preview-panel-mode] button");
+  await expect.poll(inFiles).not.toBeNull();
+  await act(() => inFiles()!.focus());
   await app.uses(EDIT);
   await expect.poll(app.kinds).toEqual(["files", "cad"]);
   expect(app.active()).toBe("files");
