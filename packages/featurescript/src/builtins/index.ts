@@ -20,6 +20,7 @@ import { PLANE_BUILTINS } from "./planes.ts";
 import { PROBE_BUILTINS } from "./probes.ts";
 import { TOPOLOGY_BUILTINS } from "./topology.ts";
 import { HOLE_BUILTINS } from "./hole.ts";
+import { OFFSET_WIRE_BUILTINS } from "./offsetWire.ts";
 import { SURFACE_BUILTINS } from "./surfaces.ts";
 import { SAVED_PICK_BUILTINS } from "./savedPicks.ts";
 import { SKETCH_BUILTINS } from "./sketch.ts";
@@ -134,6 +135,7 @@ export const createBuiltins = (oc: Oc | null): BuiltinTable =>
     ...CURVATURE_BUILTINS,
     ...PROBE_BUILTINS,
     ...HOLE_BUILTINS,
+    ...OFFSET_WIRE_BUILTINS,
     ...CURVE_BUILTINS,
     ...BSPLINE_BUILTINS,
     ...SURFACE_BUILTINS,
@@ -159,6 +161,7 @@ export const IMPLEMENTED: readonly string[] = [
   ...Object.keys(CURVATURE_BUILTINS),
   ...Object.keys(PROBE_BUILTINS),
   ...Object.keys(HOLE_BUILTINS),
+  ...Object.keys(OFFSET_WIRE_BUILTINS),
   ...Object.keys(CURVE_BUILTINS),
   ...Object.keys(BSPLINE_BUILTINS),
   ...Object.keys(SURFACE_BUILTINS),

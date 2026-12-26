@@ -36,8 +36,8 @@ const { features, failed, ...onshape } = recording as unknown as Studio & {
   readonly failed: readonly string[];
 };
 /** What the engine can't build yet, and where along X it stands. */
-const OPEN = /^(T|L) (forward|backward|all|closed|by)|^H (up|down|thick)/;
-const isOpen = ({ box: [x = 0] }: Part) => x < 135 || (x > 250 && x < 300);
+const OPEN = /^H (up|down|thick)/;
+const isOpen = ({ box: [x = 0] }: Part) => x > 250 && x < 300;
 
 const run = runtime
   .partStudio()
