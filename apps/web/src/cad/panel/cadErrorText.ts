@@ -88,7 +88,7 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "reordered":
       return resolve(
         msg(
-          "The draft moves a feature, which Weaver cannot apply. Move it back, or delete it and add a new one.",
+          "The draft moves a feature, which Weaver cannot send. Move it back, or delete it and add a new one.",
         ),
       );
     case "unknown-version":
@@ -108,9 +108,9 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "no-model":
       return resolve(msg("This model is not ready to view."));
     case "nothing-to-apply":
-      return resolve(msg("The draft has no changes to apply."));
+      return resolve(msg("The draft has no changes to send."));
     case "batch-in-progress":
-      return resolve(msg("Merge or discard the changes you already applied first."));
+      return resolve(msg("Merge or discard the changes you already sent first."));
     case "batch-not-ready":
       return resolve(msg("These changes have moved on, so this can no longer be done."));
     case "batch-changed":
@@ -126,11 +126,11 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "batch-of-other-app":
       return resolve(
         msg(
-          "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then apply again.",
+          "Another version of Weaver sent these changes, and Onshape has changed since. Discard them, then send again.",
         ),
       );
     case "already-merged":
-      return resolve(msg("These changes were already merged. Sync before you apply again."));
+      return resolve(msg("These changes were already merged. Sync before you send again."));
     case "edited-since-merge":
       return resolve(
         msg(

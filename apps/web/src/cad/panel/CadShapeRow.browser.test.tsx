@@ -883,7 +883,7 @@ const toolbar = page.getByRole("toolbar", { name: "Model tools" });
 
 // With a milestone's own shape, these guard against: it passes for the draft's or Onshape's, or for
 // another milestone; nothing says that it takes minutes or never comes; it cannot be left, or goes on
-// being built for nobody; an edit takes it away; Apply seems to send it.
+// being built for nobody; an edit takes it away; Send seems to include it.
 it.each([
   ["narrow", 380, "dark"],
   ["wide", 760, "light"],
@@ -910,10 +910,10 @@ it.each([
     await expect.element(comparison).toMatchTextContent(/cannot build a tapped hole yet/);
     await expect.element(gears).toHaveAttribute("aria-pressed", "true");
     await expect.element(now).toHaveAttribute("aria-pressed", "false");
-    // Looking is all there is to do on it: no editing, and no Apply that seems to send it.
+    // Looking is all there is to do on it: no editing, and no Send that seems to include it.
     await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
     await expect.element(button("Add hole")).not.toBeInTheDocument();
-    await expect.element(button("Apply")).not.toBeInTheDocument();
+    await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
     await expect.poll(() => pictureOf(gears), SLOW).toBe("milestone");
     await app.panel.screenshot({
       path: `__screenshots__/cad-panel/milestone-shape-${size}-${theme}.png`,
@@ -930,7 +930,7 @@ it.each([
     await now.click();
     await expect.poll(app.model, SLOW).toBe("local");
     await expect.element(comparison).toMatchTextContent(/The model shows another shape/);
-    await expect.element(button("Apply")).toBeVisible();
+    await expect.element(button("Send to Onshape")).toBeVisible();
     await gears.click();
     await expect.poll(app.model, SLOW).toBe("milestone");
     await comparison.getByRole("button", { name: "Close" }).click();
@@ -996,7 +996,7 @@ it.each([
     await expect.element(now).toHaveAttribute("aria-pressed", "false");
     // Only to look at, or the tools would come and go with the finger.
     await expect.element(button("Add hole")).not.toBeInTheDocument();
-    await expect.element(button("Apply")).not.toBeInTheDocument();
+    await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
     await expect.element(toolbar.getByRole("button", { name: "Measure" })).toBeEnabled();
     expect(at()).toBe(place);
     await shoot("now");
@@ -1189,6 +1189,19 @@ it("H4 H6 a shape that is gone comes back or takes the button along, each time",
   await press("b");
   await expect.element(hold).not.toBeInTheDocument();
   await expect.poll(app.model, SLOW).toBe("milestone");
+});
+
+it("says which values an older version is drawn with, also when they cannot be changed here", async () => {
+  await using app = await openPanel(compared);
+  await gears.click();
+  await expect.element(comparison).toMatchTextContent(/Its shape is built/);
+  const sentence = comparison.getByText(/Values from Variable Studios are the current ones/);
+  await expect.element(sentence).not.toBeInTheDocument();
+  // One inside another. Weaver reads what it holds and does not offer it for a change.
+  const table = { variableStudioReference: { entityType: "nested" }, variables: [] };
+  const synced = { ...later, revision: 31, variableTables: [table], variableStudios: [] };
+  await act(() => app.cad.set({ draft: synced, ...rebuilt(rebuiltHere(31)) }));
+  await expect.element(sentence).toBeVisible();
 });
 
 it.each([380, 760])("keeps a cut from the draft to a milestone, %i px", async (width) => {
@@ -1587,7 +1600,7 @@ it("says so beside a send too, but not while main is newer because of that send"
   await expect.element(note).toBeVisible();
 });
 
-it("P6 offers to apply nothing while a milestone is still on screen", async () => {
+it("P6 offers to send nothing while a milestone is still on screen", async () => {
   await using app = await openPanel({
     draft: later,
     milestones: [milestoneOf("Gears", 2)],
@@ -1608,13 +1621,13 @@ it("P6 offers to apply nothing while a milestone is still on screen", async () =
   expect(app.model()).toBe("milestone");
   await expect.element(shown).toBeVisible();
   await expect.element(comparison).toMatchTextContent(/Its shape is built/);
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
 
   answer();
   await expect.poll(app.model, SLOW).toBe("synced");
   await expect.element(shown).not.toBeInTheDocument();
   await expect.element(comparison).toMatchTextContent(/The model shows another shape/);
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
 });
 
 it("P8 P12 names a milestone for as long as it is on screen, whatever comes meanwhile", async () => {
@@ -1644,11 +1657,11 @@ it("P8 P12 names a milestone for as long as it is on screen, whatever comes mean
     );
   expect(app.model()).toBe("milestone");
   await expect.element(shown).toBeVisible();
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
   answer();
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(shown).not.toBeInTheDocument();
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
 });
 
 it("P9 keeps an open tool when a milestone has to be built again first", async () => {
@@ -1742,7 +1755,7 @@ it("keeps the draft's news and the way back to the draft apart from a milestone"
   await expect.element(branch).toHaveAttribute("aria-pressed", "true");
   await act(() => app.cad.set({ batch: null }));
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
 });
 
 it("never seems to send the milestone on screen to Onshape", async () => {
@@ -1764,15 +1777,15 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await ask.click();
   const link = page.getByRole("textbox", { name: "Onshape Part Studio link" });
   await link.fill("https://cad.onshape.com/documents/d/w/w/e/e");
-  await expect.element(button("Send")).toBeEnabled();
+  await expect.element(button("Send to Onshape")).toBeEnabled();
   // Nor while it is only held.
   await press("b");
-  await expect.element(button("Send")).toBeDisabled();
+  await expect.element(button("Send to Onshape")).toBeDisabled();
   await letGo("b");
-  await expect.element(button("Send")).toBeEnabled();
+  await expect.element(button("Send to Onshape")).toBeEnabled();
   await gears.click();
   await expect.element(gears).toHaveAttribute("aria-pressed", "true");
-  await expect.element(button("Send")).toBeDisabled();
+  await expect.element(button("Send to Onshape")).toBeDisabled();
   await expect.element(page.getByText(/Choose Now to send your draft/)).toBeVisible();
   // Escape in the field is not for the cut.
   const cut = page.getByRole("group", { name: "Section" });
@@ -1788,7 +1801,7 @@ it("never seems to send the milestone on screen to Onshape", async () => {
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-not-sent.png" });
   expect(app.cad.calls).toEqual([]);
   await now.click();
-  await expect.element(button("Send")).toBeEnabled();
+  await expect.element(button("Send to Onshape")).toBeEnabled();
   await expect.element(link).toHaveValue("https://cad.onshape.com/documents/d/w/w/e/e");
 });
 
@@ -1955,7 +1968,7 @@ it("H5 holding saves a name that is being typed, and leaves the list of changes 
     (hold.element() as HTMLElement).focus();
   });
   await expect.poll(app.model, SLOW).toBe("milestone");
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
   await act(() => pointer("pointerup"));
   await expect.poll(app.model, SLOW).toBe("local");
   await expect.element(button("Rename Mine")).toBeVisible();

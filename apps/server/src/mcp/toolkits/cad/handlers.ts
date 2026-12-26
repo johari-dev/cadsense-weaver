@@ -392,9 +392,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
         notChecked: [
           ...(lag === null ? [] : [lag.words]),
-          draft.manifest === null
-            ? "Whether Onshape rebuilds the part the same way. That is only known after the user sends it, with Send to Onshape in the CAD panel."
-            : "Whether Onshape rebuilds the part the same way. That is only known after the user applies.",
+          "Whether Onshape rebuilds the part the same way. That is only known after the user sends it, with Send to Onshape in the CAD panel.",
           ...(problems.length > MAX_LINES
             ? [`${problems.length - MAX_LINES} more problems are not shown. Fix these first.`]
             : []),

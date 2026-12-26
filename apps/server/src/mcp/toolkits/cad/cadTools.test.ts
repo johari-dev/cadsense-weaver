@@ -567,9 +567,9 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       "cad_read",
       "cad_start",
     ]);
-    const appliesNothing = ["cad_read", "cad_milestone", "cad_start"];
-    for (const tool of listed.result.tools.filter(({ name }) => !appliesNothing.includes(name)))
-      expect(tool.description).toMatch(/only the user can apply/i);
+    const sendsNothing = ["cad_read", "cad_milestone", "cad_start"];
+    for (const tool of listed.result.tools.filter(({ name }) => !sendsNothing.includes(name)))
+      expect(tool.description).toMatch(/only the user can send/i);
     const asked = agent.copies.calls.length;
     yield* agent.call("cad_edit", {
       revision: 1,

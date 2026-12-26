@@ -279,7 +279,9 @@ export function CompareMilestone(props: {
             ? gt`Saved by an agent ${{ time: time ?? "" }}.`
             : gt`Saved by you ${{ time: time ?? "" }}.`}{" "}
         {text()}
-        {result?.modelId && draft !== null && draft.variableStudios.length > 0 ? (
+        {result?.modelId &&
+        // Also of those that cannot be changed here, such as one inside another.
+        draft?.variableTables.some(({ variableStudioReference }) => variableStudioReference) ? (
           <>
             {" "}
             <T>

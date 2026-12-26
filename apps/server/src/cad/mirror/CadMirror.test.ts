@@ -3737,6 +3737,82 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
     }),
   );
 
+  it.effect("Q17 a merge that could not be read back leaves the messages with their part", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const { mirror, onshape, request } = world;
+      onshape.edit([]);
+      yield* world.startPart();
+      request.now = MessageId.make("first");
+      const { revision } = yield* addFeature(mirror, "One");
+      const linked = yield* world.setTarget(revision);
+      const messages = Effect.map(requestsIn(mirror), (all) => all.map(([message]) => message));
+      // More versions since than the history keeps, so the one that was sent is not in it any more.
+      request.now = null;
+      for (let nth = 0; nth < 50; nth++) yield* addFeature(mirror, `More ${nth}`);
+      expect((yield* world.history).some((one) => one.revision === linked.revision)).toBe(false);
+      onshape.edit([added("One")]);
+      // Onshape has merged it, and nobody could read it back.
+      const draftRevision = linked.revision;
+      const { source } = (yield* world.draft).manifest!;
+      const elsewhere = { ...source, elementId: OnshapeElementId.make(otherTab(0)) };
+      yield* mirror.noteMerge({ threadId, draftRevision, source: elsewhere });
+      const stored = world.path.join(world.path.dirname(world.directory), "local-copy.json");
+      expect(yield* world.fs.readFileString(stored)).not.toContain("landedIn");
+      yield* mirror.noteMerge({ threadId, draftRevision, source });
+      expect(yield* messages).toEqual(["first"]);
+
+      // Another part comes first, and then the one that was merged.
+      yield* world.startPart((yield* world.draft).revision);
+      expect(yield* messages).toEqual([]);
+      yield* world.import((yield* world.draft).revision);
+      expect(yield* messages).toEqual(["first"]);
+    }),
+  );
+
+  it.effect(
+    "Q18 a milestone that does not say whose work it holds is not taken for the present",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { mirror, request, fs, path } = world;
+        yield* world.import();
+        // From before Weaver noted it, and the same shape as both messages will make.
+        const { revision } = yield* addFeature(mirror, "One");
+        yield* mirror.saveMilestone({ threadId, revision, name: "Old" }, "user");
+        const folder = path.join(path.dirname(world.directory), "milestones");
+        const [name] = yield* fs.readDirectory(folder);
+        const { requests: _whose, ...old } = JSON.parse(
+          yield* fs.readFileString(path.join(folder, name!)),
+        );
+        yield* fs.writeFileString(path.join(folder, name!), JSON.stringify(old));
+        const again = yield* world.restart;
+        yield* again.updateDraft(
+          {
+            threadId,
+            revision,
+            operations: [{ _tag: "delete-feature", featureId: id("One") }],
+          },
+          "user",
+        );
+
+        const keptFor = Effect.fnUntraced(function* (message: string) {
+          request.now = MessageId.make(message);
+          yield* addFeature(again, "One");
+          yield* goBackTo(again, before(message).milestoneId);
+          const all = Option.getOrThrow(yield* again.requests({ threadId }).pipe(Stream.runHead));
+          return all.find(({ messageId }) => messageId === message)!.keptIn!;
+        });
+        const [first, second] = [yield* keptFor("first"), yield* keptFor("second")];
+        expect(first).not.toBe(second);
+        yield* goBackTo(again, first);
+        expect(yield* requestsIn(again)).toEqual([
+          ["first", 1, true],
+          ["second", 1, false],
+        ]);
+      }),
+  );
+
   it.effect("Q10 keeps the present again when the milestone that had it is damaged", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

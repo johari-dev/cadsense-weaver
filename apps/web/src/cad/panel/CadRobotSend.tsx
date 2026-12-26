@@ -7,9 +7,9 @@ import type {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
-import { Button } from "../../components/ui/button";
+import { CadSendButton } from "./CadSendButton";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { type EnvironmentQueryView, useEnvironmentQuery } from "../../state/query";
@@ -65,6 +65,7 @@ export function RobotSend(props: {
   const hasNew = placing !== null && placing.parts.length > 0;
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
+  const linkHint = useId();
   const messages = useMessages();
   const session = useOnshapeSession(threadRef).data;
   const user = session?._tag === "signed-in" ? session.accountId : session?._tag;
@@ -83,7 +84,7 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
-  /** What was on screen when the user pressed Apply or Send, which can save a number that was still being typed. */
+  /** What was on screen when the user pressed Send, which can save a number that was still being typed. */
   const pressed = useRef<number | null>(null);
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
   const draft = draftQuery.data;
@@ -117,7 +118,7 @@ export function RobotSend(props: {
         <p>
           <T>
             Some edits to the working files could not be read, so they are not in the draft. Fix
-            them before you apply.
+            them before you send.
           </T>
         </p>
       )}
@@ -210,32 +211,42 @@ export function RobotSend(props: {
         />
       ) : (
         <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-2 py-0.5 pr-0.5 pl-2.5")}>
-          <span className="font-medium">
-            {changes === 0
-              ? null
-              : `${gt`${plural(
-                  { count: changes },
-                  {
-                    one: part`${{ count: changes }} change`,
-                    other: part`${{ count: changes }} changes`,
-                  },
-                )}`}, `}
-            {gt`${plural(
-              { count },
-              { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
-            )}`}
-          </span>
+          <div>
+            <span className="font-medium">
+              {changes === 0
+                ? null
+                : `${gt`${plural(
+                    { count: changes },
+                    {
+                      one: part`${{ count: changes }} change`,
+                      other: part`${{ count: changes }} changes`,
+                    },
+                  )}`}, `}
+              {gt`${plural(
+                { count },
+                { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
+              )}`}
+            </span>
+            {needsLink ? (
+              <p
+                id={linkHint}
+                className="text-muted-foreground"
+              >{gt`Choose an empty Part Studio first.`}</p>
+            ) : null}
+          </div>
           {needsLink ? (
             // Asking before the last batch is known could start on top of unfinished work.
-            <Button size="xs" disabled={!batchQuery.isSuccess} onClick={() => link.ask()}>
-              <T>Send to Onshape</T>
-            </Button>
+            <CadSendButton
+              key="link"
+              aria-describedby={linkHint}
+              disabled={!batchQuery.isSuccess}
+              onClick={() => link.ask()}
+            />
           ) : (
-            <Button
-              size="xs"
+            <CadSendButton
               disabled={
                 draft === null ||
-                // Applying before the last batch is known could start on top of unfinished work.
+                // Sending before the last batch is known could start on top of unfinished work.
                 !batchQuery.isSuccess ||
                 isSaving ||
                 props.syncing ||
@@ -246,9 +257,7 @@ export function RobotSend(props: {
               }
               onPointerDown={onPress}
               onClick={() => void send()}
-            >
-              <T>Apply</T>
-            </Button>
+            />
           )}
         </div>
       )}

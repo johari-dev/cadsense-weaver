@@ -61,7 +61,7 @@ import {
 } from "./slots";
 
 // Failures these guard against: a state shows nothing or no way on; Onshape is asked for something
-// nobody clicked, or by one stray press; Apply or Sync acts on a draft the user did not see; merged
+// nobody clicked, or by one stray press; Send or Sync acts on a draft the user did not see; merged
 // changes look pending; the wrong model passes for the changed one; a refusal goes unexplained; a
 // vanished button drops the keyboard's place; a streaming reply renders the panel.
 
@@ -344,7 +344,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     {
       name: "ready-with-newer-changes",
       show: { ...during({ _tag: "ready-to-merge", problems: [] }), draft: draftOf(CHANGES, 5) },
-      says: "To keep them, discard and apply again.",
+      says: "To keep them, discard and send again.",
       next: "Merge 3 changes",
     },
     {
@@ -448,7 +448,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         ),
         draft: synced,
       },
-      says: "Delete the temporary branch before you apply again.",
+      says: "Delete the temporary branch before you send again.",
       next: "Delete temporary branch",
     },
   ],
@@ -505,7 +505,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
         error: new OnshapeUnavailableError({ maybeSent: false }),
         during: "applying",
       }),
-      says: "The changes were not applied",
+      says: "Could not send all changes",
       next: "Try again",
     },
     {
@@ -557,7 +557,7 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
   interrupted: [
     {
       show: during({ _tag: "interrupted", during: "applying" }),
-      says: "Lost contact while applying",
+      says: "Lost contact while sending",
       next: "Check and continue",
     },
     {
@@ -568,7 +568,11 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
     },
   ],
   discarded: [
-    { show: during({ _tag: "discarded", mayBeInMain: false }), says: "3 changes", next: "Apply" },
+    {
+      show: during({ _tag: "discarded", mayBeInMain: false }),
+      says: "3 changes",
+      next: "Send to Onshape",
+    },
     {
       name: "discarded-maybe-merged",
       show: during({ _tag: "discarded", mayBeInMain: true }, cleared),
@@ -630,14 +634,14 @@ const SCENES: ReadonlyArray<Scene & { readonly name: string; readonly card?: boo
       session: signedIn,
       draft: { ...draft, workingFilesProblem: "features[2] has no name." },
     },
-    says: "Fix them before you apply.",
+    says: "Fix them before you send.",
     next: "3 changes",
   },
   {
     name: "draft-with-changes",
     show: { draft },
     says: "The model does not show your changes yet.",
-    next: "Apply",
+    next: "Send to Onshape",
   },
   ...Object.entries(BATCH_SCENES).flatMap(([state, scenes]) =>
     scenes.map((scene) => ({ name: state, card: state !== "discarded", ...scene })),
@@ -691,7 +695,7 @@ it.each([
   },
 );
 
-it("applies the draft on screen, with an agent's edits next to the user's", async () => {
+it("sends the draft on screen, with an agent's edits next to the user's", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: draftOf(CHANGES.slice(0, 1), 2) });
@@ -705,21 +709,27 @@ it("applies the draft on screen, with an agent's edits next to the user's", asyn
   await expect.element(button("3 changes")).toBeVisible();
 
   cad.refuse(new CadRequestError({ reason: "draft-changed" }));
-  await button("Apply").click();
+  await button("Send to Onshape").click();
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(/The draft changed a moment ago/);
   expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 3 } }]);
 });
 
-it("offers neither Sync nor Apply for a part Onshape has never seen", async () => {
+it("asks for a link and offers no Sync for a part Onshape has never seen", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
   using cad = installFakeCad({ draft });
   await using _app = await openPanel(WIDE);
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toHaveTextContent("Send");
+  await expect
+    .element(button("Send to Onshape"))
+    .not.toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await act(() => cad.set({ draft: { ...draft, manifest: null } }));
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect
+    .element(button("Send to Onshape"))
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await button("3 changes").click();
   await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
   await expect.element(button(/^Sync/)).not.toBeInTheDocument();
@@ -739,6 +749,12 @@ const newPart = (revision: number, operations = CHANGES) => {
 };
 const LINK = "https://cad.onshape.com/documents/1/w/2/e/3";
 const linkField = page.getByRole("textbox", { name: "Onshape Part Studio link" });
+const openLinkForm = async () => {
+  // A linked draft can still be on screen while the panel opens. Its Send acts immediately.
+  const send = button("Send to Onshape");
+  await expect.element(send).toHaveAccessibleDescription(/Choose an empty Part Studio first/);
+  await send.click();
+};
 
 it("starts a part signed in or not", async () => {
   const sideChat = { ...threadWithHistory("thread-aside", 1), sideChatOf: thread.id };
@@ -832,16 +848,16 @@ it("sends a new part to the link the user gives, as it is on screen then", async
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(13) });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
-  await expect.element(button("Send")).toBeDisabled();
+  await openLinkForm();
+  await expect.element(button("Send to Onshape")).toBeDisabled();
   await linkField.fill(LINK);
   await button("Cancel").click();
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
   expect(cad.calls).toEqual([]);
 
   cad.refuse(new CadTargetNotEmptyError({ featureCount: 14 }));
-  await button("Send").click();
+  await button("Send to Onshape").click();
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(/It already has 14 features\. Nothing was sent/);
@@ -869,7 +885,7 @@ it("offers to sign in when a new part is sent while signed out", async () => {
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(23), session: { _tag: "signed-out" } });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   const form = page.getByRole("region", { name: "Where should it go in Onshape?" });
   await expect.element(form.getByRole("button", { name: "Sign in to Onshape" })).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
@@ -909,12 +925,12 @@ it("takes a part to another link only after its old branch is gone", async () =>
     using _refused = answerRpc(CAD_WS_METHODS.apply, () =>
       Effect.fail(new OnshapeUnavailableError({ maybeSent: false })),
     );
-    await button("Send").click();
+    await button("Send to Onshape").click();
     await expect.element(page.getByRole("alert")).toMatchTextContent(/could not reach Onshape/);
     await expect.element(linkField).toHaveValue(`${LINK}9`);
-    await expect.element(button("Apply")).not.toBeInTheDocument();
+    await expect.element(button("Send to Onshape")).toHaveAttribute("type", "submit");
   }
-  await button("Send").click();
+  await button("Send to Onshape").click();
   await expect.element(linkField).not.toBeInTheDocument();
   expect(cad.calls.map(({ method }) => method)).toEqual([
     "discard",
@@ -930,18 +946,18 @@ it("sends nothing that the panel does not show yet", async () => {
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(33) });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
-  await expect.element(button("Send")).toBeEnabled();
+  await expect.element(button("Send to Onshape")).toBeEnabled();
   {
     using _slow = answerRpc(CAD_WS_METHODS.readDraft, () => Effect.never);
     await act(() => cad.set({ draft: newPart(34) }));
-    await expect.element(button("Send")).toBeDisabled();
+    await expect.element(button("Send to Onshape")).toBeDisabled();
     await linkField.click();
     await userEvent.keyboard("{Enter}");
   }
   await act(() => cad.set({ draft: newPart(35) }));
-  await expect.element(button("Send")).toBeEnabled();
+  await expect.element(button("Send to Onshape")).toBeEnabled();
   expect(cad.calls).toEqual([]);
 });
 
@@ -978,7 +994,7 @@ it("asks for the link when the discard is known, however its answer goes", async
   // By now the user only wants the branch gone.
   await button("Try again").click();
   await button("Delete branch").click();
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
 
   // A wish whose answer got lost ends when the user goes back to the draft instead.
@@ -993,7 +1009,7 @@ it("asks for the link when the discard is known, however its answer goes", async
   }
   await button("Back to draft").click();
   await button("Delete branch").click();
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
 
   await act(() => cad.set(show));
@@ -1001,7 +1017,7 @@ it("asks for the link when the discard is known, however its answer goes", async
   await button("Use another link").click();
   await button("Delete branch").click();
   await expect.element(linkField).toBeVisible();
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).toHaveAttribute("type", "submit");
   await act(() => socket.drop());
   await expect.element(linkField).toBeVisible();
 });
@@ -1011,30 +1027,30 @@ it("sends to the link in the field and to no other", async () => {
   using _slots = fillSlots();
   using cad = installFakeCad({ draft: newPart(53) });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
   {
     using _refused = answerRpc(CAD_WS_METHODS.apply, () =>
       Effect.fail(new OnshapeUnavailableError({ maybeSent: false })),
     );
-    await button("Send").click();
+    await button("Send to Onshape").click();
     await expect.element(page.getByRole("alert")).toMatchTextContent(/could not reach Onshape/);
   }
-  // The link is saved by now, so the part could be applied like any other.
+  // The link is saved by now, so the part could be sent like any other.
   const linked = { ...draftOf(CHANGES, 54), baseFeatures: [] };
   await act(() => cad.set({ draft: linked }));
-  await expect.element(button("Send")).toBeEnabled();
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).toBeEnabled();
+  await expect.element(button("Send to Onshape")).toHaveAttribute("type", "submit");
   // Cancelling keeps the saved link, and the way to another one stays.
   await button("Cancel").click();
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
   await button("3 changes").click();
   await button("Use another link").click();
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).toHaveAttribute("type", "submit");
   await linkField.fill(`${LINK}5`);
 
   cad.loseAnswers(true);
-  await button("Send").click();
+  await button("Send to Onshape").click();
   await vi.waitFor(() => expect(cad.calls).toHaveLength(2));
   await act(() => socket.drop());
   await expect.element(page.getByRole("alert")).toMatchTextContent(/The connection was lost/);
@@ -1050,7 +1066,7 @@ it("sends to the link in the field and to no other", async () => {
   await expect.element(page.getByRole("region", { name: "Checking in Onshape" })).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
   await act(() => cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: false }, cleared) }));
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
   await expect.element(linkField).not.toBeInTheDocument();
 });
 
@@ -1060,6 +1076,9 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
   using cad = installFakeCad({ draft: newPart(63) });
   await using _app = await openPanel(WIDE);
   await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect
+    .element(button("Send to Onshape"))
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await expect.element(button("Send to Onshape")).not.toHaveFocus();
   button("Send to Onshape").element().focus();
   await userEvent.keyboard("{Enter}");
@@ -1067,6 +1086,10 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
   button("Cancel").element().focus();
   await userEvent.keyboard("{Enter}");
   await expect.element(button("Send to Onshape")).toHaveFocus();
+  await expect.element(page.getByText("Send to Onshape")).toBeVisible();
+  await expect
+    .element(button("Send to Onshape"))
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   expect(cad.calls).toEqual([]);
 });
 
@@ -1095,7 +1118,7 @@ it("knows the part's own batch, whatever news of it comes first", async () => {
 it("says that a new part is merged when its copy moved on under the send", async () => {
   using _environment = installFakeEnvironment([thread]);
   using _slots = fillSlots();
-  // Another tab was synced after Apply. The draft knows nothing of the merge, and must not look unsent.
+  // Another tab was synced after the send. The draft knows nothing of the merge, and must not look unsent.
   using cad = installFakeCad({
     draft: { ...draftOf(CHANGES, 103, MOVED), baseFeatures: [] },
     // An id of its own, because the panel remembers which batch the user has put away.
@@ -1106,14 +1129,14 @@ it("says that a new part is merged when its copy moved on under the send", async
   });
   await using _app = await openPanel(WIDE);
   await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
   await button("Done").click();
   // Put away, it can still be asked for another place, and the server says why there is none.
   await button("3 changes").click();
   await button("Use another link").click();
   await linkField.fill(LINK);
   cad.refuse(new CadRequestError({ reason: "already-in-onshape" }));
-  await button("Send").click();
+  await button("Send to Onshape").click();
   await expect
     .element(page.getByRole("alert"))
     .toMatchTextContent(/already belongs to a Part Studio/);
@@ -1147,7 +1170,7 @@ it("keeps the typed link while a batch of another part is discarded", async () =
     batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
   });
   await using _app = await openPanel(WIDE);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(LINK);
   await button("Discard").click();
   await button("Delete branch").click();
@@ -1166,7 +1189,7 @@ it("lets the user put away a merge into another workspace of the same document",
     batch: batchOf({ _tag: "merged", ...merge }, cleared),
   });
   await using _app = await openPanel(WIDE);
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
   await expect.element(button("Done")).not.toBeInTheDocument();
 });
 
@@ -1368,7 +1391,7 @@ it("does not offer merged changes again before the local copy has caught up", as
   using cad = installFakeCad(during({ _tag: "merged", ...merge }));
   await using _app = await openPanel(WIDE);
   await expect.element(page.getByText(/Your local copy is from before the merge/)).toBeVisible();
-  await expect.element(button("Apply")).not.toBeInTheDocument();
+  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
   // Someone may have restored Onshape since, and then the draft is the last copy of these changes.
   await button("Sync").click();
   await expect
@@ -1486,7 +1509,7 @@ it("locks the draft while edits to it would be lost", async () => {
   await act(() => cad.set({ draft: synced }));
   await expect.element(page.getByText("Draft open")).toBeInTheDocument();
   await expect
-    .element(page.getByText("Delete the temporary branch before you apply again."))
+    .element(page.getByText("Delete the temporary branch before you send again."))
     .toBeVisible();
 });
 
@@ -1788,7 +1811,7 @@ it("claims nothing about main that nobody knows, after a merge whose answer was 
   await button("Sync").click();
   await expect
     .element(dialog)
-    .toMatchTextContent(/Changes made to the draft since you applied are lost too/);
+    .toMatchTextContent(/Changes made to the draft since you sent it are lost too/);
   await cancelWithEnter();
   // The local copy now shows what main holds, so there is nothing left to warn about.
   await act(() => cad.set({ draft: synced }));
@@ -1831,7 +1854,7 @@ it("warns that edits on the temporary branch go with it, and puts a possible mer
     cad.set({ batch: batchOf({ _tag: "discarded", mayBeInMain: true }, cleared), draft }),
   );
   await button("Done").click();
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
 });
 
 it("offers to open Onshape only when that is what ends the wait", async () => {
@@ -1844,7 +1867,7 @@ it("offers to open Onshape only when that is what ends the wait", async () => {
   const alert = page.getByRole("alert");
 
   cad.refuse(new OnshapeBlockedError({ reason: "limited", retryAfterSeconds: 120 }));
-  await button("Apply").click();
+  await button("Send to Onshape").click();
   await expect.element(alert).toMatchTextContent(/Try again in 2 min\./);
   await expect.element(button("Open Onshape")).not.toBeInTheDocument();
 
@@ -1854,7 +1877,7 @@ it("offers to open Onshape only when that is what ends the wait", async () => {
     new OnshapeBlockedError({ reason: "blocked", retryAfterSeconds: 60 }),
   ]) {
     cad.refuse(refusal);
-    await button("Apply").click();
+    await button("Send to Onshape").click();
     await expect.element(alert).toMatchTextContent(/Open Onshape, then try again\./);
     openOnshape.mockClear();
     await button("Open Onshape").click();
@@ -1874,7 +1897,7 @@ it("offers to open Onshape only when that is what ends the wait", async () => {
 
   // Only the desktop app can end the wait, so a browser says so and offers no button.
   Object.assign(cadPanelSlots, { signIn: null });
-  await button("Apply").click();
+  await button("Send to Onshape").click();
   await expect.element(alert).toMatchTextContent(/Open Onshape from Weaver's desktop app/);
   await expect.element(button("Open Onshape")).not.toBeInTheDocument();
 });
@@ -1990,7 +2013,7 @@ it("P6 counts, lists and sends a new value for a shared size like any other chan
   await expect
     .element(list.getByRole("listitem"))
     .toMatchTextContent(/#width\s*Sizes.*80 mm 100 mm/);
-  await button("Apply").click();
+  await button("Send to Onshape").click();
   expect(cad.calls).toMatchObject([{ method: "apply", input: { revision: 21 } }]);
 
   // Together with a change of a feature, in the question before the merge too.
@@ -2035,7 +2058,7 @@ it("does not render while a reply streams", async () => {
   using _slots = fillSlots();
   using _cad = installFakeCad({ draft });
   await using _app = await openPanel(WIDE);
-  await expect.element(button("Apply")).toBeVisible();
+  await expect.element(button("Send to Onshape")).toBeVisible();
   await act(() => streamReply(thread.id, "Starting"));
   await expect.element(page.getByText("Starting")).toBeVisible();
 
@@ -2087,7 +2110,7 @@ it("lists, counts and sends names and colors of parts, and says which one goes t
   await expect.element(changes.getByText("Bearing bore")).toBeVisible();
   await expect.element(changes.getByText("New color")).toBeVisible();
   await page.screenshot({ path: "__screenshots__/cad-panel/names-and-colors.png" });
-  await button("Apply").click();
+  await button("Send to Onshape").click();
   await vi.waitFor(() => expect(cad.calls).toMatchObject([{ method: "apply" }]));
 
   const { plan } = batchOf({ _tag: "checking" });
