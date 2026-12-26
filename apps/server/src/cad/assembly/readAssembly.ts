@@ -321,11 +321,22 @@ const SHAPES_NOTHING = new Set(["ASSEMBLY", "BILLOFMATERIALS"]);
 /**
  * One text for all that a Part Studio of this document can have something from: every other tab, each at its version. What
  * is from another document is at a fixed version, which is in the tab itself. So while this and the version of a tab
- * stay the same, its shape does too, whatever the tab uses. Null when a version is not known.
+ * stay the same, its shape does too, whatever the tab uses. Null when a version is not known, or when the list
+ * lacks a tab that the assembly has parts from, and so can lack others.
  */
-const surroundingsOf = ({ tabs, versions }: Effect.Success<ReturnType<typeof readTabs>>) => {
+const surroundingsOf = (
+  { tabs, versions }: Effect.Success<ReturnType<typeof readTabs>>,
+  documentId: OnshapeDocumentId,
+  sources: CadAssembly["sources"],
+) => {
+  const isComplete = sources.every(
+    (source) =>
+      source.documentId !== documentId ||
+      source.versionId !== null ||
+      versions.has(source.elementId),
+  );
   const others = tabs.filter(({ elementType }) => !SHAPES_NOTHING.has(elementType ?? ""));
-  return others.length > 0 && others.every(({ id }) => versions.has(id))
+  return isComplete && others.length > 0 && others.every(({ id }) => versions.has(id))
     ? others
         .map(({ id }) => `${id} ${versions.get(id)}`)
         .toSorted()
@@ -378,7 +389,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       ...(known && { mates: known }),
     },
     tabVersions: versions,
-    surroundings: surroundingsOf({ tabs, versions }),
+    surroundings: surroundingsOf({ tabs, versions }, tab.documentId, found.sources),
     askedAt,
   };
 });

@@ -607,6 +607,7 @@ for (const [what, features, status] of [
     Effect.gen(function* () {
       const { onshape, shapeReads } = world;
       const assemblies = yield* world.start;
+      // The plate is not in the list, so nobody can tell whether the arm has something from it.
       onshape.tabVersions = { [ARM]: "b1".repeat(12) };
       onshape.features = { [ARM]: features };
       onshape.status = (path) => (path.endsWith("/features") ? status : 200);
@@ -615,9 +616,7 @@ for (const [what, features, status] of [
       let asked = 0;
       for (const now of ["7", "8"]) {
         onshape.now = id(now);
-        // What it has from another tab changed there, and its own version stays.
         onshape.lengths[ARM] = Number(now) / 10;
-        onshape.tabVersions[MORE] = `c${now}`.repeat(12);
         onshape.calls.length = 0;
         yield* assemblies.sync({ threadId });
         const after = yield* settled(assemblies);
@@ -631,53 +630,55 @@ for (const [what, features, status] of [
   );
 
 // More ways: it counts as the same though another tab, which it can have something from, changed, came or went; though
-// Onshape does not say the version of one; or by the shape that it had among others since.
-robotTest(
-  "R2.16 reads no tab again while nothing it can have something from has changed",
-  (world) =>
-    Effect.gen(function* () {
-      const { onshape, shapeReads } = world;
-      const assemblies = yield* world.start;
-      onshape.tabVersions = { [ARM]: "b1".repeat(12), [MORE]: "c1".repeat(12) };
-      onshape.features = { [ARM]: [{ ...extrude, featureType: "importDerived" }] };
-      const readsAfter = Effect.fnUntraced(function* (now: string, service = assemblies) {
-        onshape.now = id(now);
-        onshape.calls.length = 0;
-        yield* service.sync({ threadId });
-        const { shapes, robot } = yield* settled(service);
-        assert.deepEqual(shapes, ["ready", "ready", "ready"]);
-        const reads = shapeReads().filter(({ path }) => path.includes(ARM)).length;
-        return { reads, modelId: robot?.modelId, calls: onshape.calls.length };
-      });
-      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
-      const first = (yield* settled(assemblies)).robot?.modelId;
-      // Only the assembly itself is another one now, as after a send that places a part.
-      onshape.tabVersions[PLATE] = "a1".repeat(12);
-      yield* readsAfter("7");
-      onshape.assemblies[ROBOT] = [...robot, { name: "Left 2", tab: ARM }];
-      const second = yield* readsAfter("8");
-      assert.notStrictEqual(second.modelId, first);
-      // The assembly and the list of tabs, and no word about any shape.
-      assert.deepInclude(second, { reads: 0, calls: 2 });
-      assert.strictEqual((yield* readsAfter("9", yield* world.start)).reads, 0);
+// Onshape does not say the version of one, or leaves one out; or by the shape that it had among others since.
+robotTest("R2.16 reads no tab again while nothing it can be made from has changed", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    onshape.tabVersions = {
+      [PLATE]: "a1".repeat(12),
+      [ARM]: "b1".repeat(12),
+      [MORE]: "c1".repeat(12),
+    };
+    onshape.features = { [ARM]: [{ ...extrude, featureType: "importDerived" }] };
+    const readsAfter = Effect.fnUntraced(function* (now: string, service: typeof assemblies) {
+      onshape.now = id(now);
+      onshape.calls.length = 0;
+      yield* service.sync({ threadId });
+      const { shapes, robot } = yield* settled(service);
+      assert.deepEqual(shapes, ["ready", "ready", "ready"]);
+      const reads = shapeReads().filter(({ path }) => path.includes(ARM)).length;
+      return { reads, modelId: robot?.modelId, calls: onshape.calls.length };
+    });
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const first = (yield* settled(assemblies)).robot?.modelId;
+    // Only the assembly itself is another one now, as after a send that places a part.
+    onshape.assemblies[ROBOT] = [...robot, { name: "Left 2", tab: ARM }];
+    const second = yield* readsAfter("8", assemblies);
+    assert.notStrictEqual(second.modelId, first);
+    // The assembly and the list of tabs, and no word about any shape.
+    assert.deepInclude(second, { reads: 0, calls: 2 });
+    const later = yield* world.start;
+    assert.strictEqual((yield* readsAfter("9", later)).reads, 0);
 
-      const others: ReadonlyArray<readonly [string, () => void]> = [
-        ["changed", () => (onshape.tabVersions[MORE] = "c2".repeat(12))],
-        ["changed back", () => (onshape.tabVersions[MORE] = "c1".repeat(12))],
-        ["came", () => (onshape.tabVersions[NEW] = "d1".repeat(12))],
-        ["went", () => delete onshape.tabVersions[MORE]],
-        ["has no version", () => (onshape.tabVersions[NEW] = " ")],
-      ];
-      let last = second.modelId;
-      for (const [index, [what, happen]] of others.entries()) {
-        happen();
-        onshape.lengths[ARM] = 0.5 + index / 10;
-        const { reads, modelId } = yield* readsAfter("bcdef"[index]!);
-        assert.strictEqual(reads, 1, what);
-        assert.notStrictEqual(modelId, last, what);
-        last = modelId;
-      }
-    }),
+    const others: ReadonlyArray<readonly [what: string, now: string, happen: () => void]> = [
+      ["changed", "2", () => (onshape.tabVersions[MORE] = "c2".repeat(12))],
+      ["changed back", "3", () => (onshape.tabVersions[MORE] = "c1".repeat(12))],
+      ["came", "4", () => (onshape.tabVersions[NEW] = "d1".repeat(12))],
+      ["went", "5", () => delete onshape.tabVersions[NEW]],
+      ["has no version", "6", () => (onshape.tabVersions[NEW] = " ")],
+      ["still has none", "7", () => {}],
+    ];
+    let last = second.modelId;
+    for (const [index, [what, now, happen]] of others.entries()) {
+      happen();
+      onshape.lengths[ARM] = 0.5 + index / 10;
+      const { reads, modelId } = yield* readsAfter(now, assemblies);
+      assert.strictEqual(reads, 1, what);
+      assert.notStrictEqual(modelId, last, what);
+      last = modelId;
+    }
+  }),
 );
 
 robotTest("R2.15 takes no version that Onshape could not have given", (world) =>
@@ -1057,10 +1058,18 @@ robotTest("P1.9 reads a shape again when nobody says whether its tab still has i
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
     yield* settled(assemblies);
     onshape.now = id("7");
+    onshape.tabVersions[MORE] = "c1".repeat(12);
     onshape.before = (path) => (path.endsWith("/features") ? Effect.never : Effect.void);
+    onshape.calls.length = 0;
     yield* assemblies.sync({ threadId });
     const { shapes, stoppedBy } = yield* passTime(settled(assemblies));
     assert.deepEqual({ shapes, stoppedBy }, { shapes: Array(3).fill("ready"), stoppedBy: null });
+    // Of the plate and of the arm.
+    assert.lengthOf(
+      onshape.calls.filter(({ path }) => path.endsWith("/features")),
+      2,
+    );
+    assert.lengthOf(world.shapeReads(), 2);
   }),
 );
 
