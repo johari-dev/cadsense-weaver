@@ -632,6 +632,40 @@ chapter("Two threads", async () => {
     await button("14 features").waitFor();
     return [check("Changes in the first thread", await button(/^Send to Onshape/).count(), 0)];
   });
+  await step(
+    "A part made much wider while its thread is closed opens all in view",
+    async (page) => {
+      await showThread("Second thread");
+      await seesLocalShape(page);
+      const threadId = await currentThread(page);
+      await showThread("First thread");
+      await seesLiveModel(page);
+      await ask(page, (client) =>
+        Effect.gen(function* () {
+          const { revision, workingFeatures } = yield* client["cad.readDraft"]({ threadId });
+          const width = workingFeatures.find(
+            ({ featureId }) => featureId === Onshape.FEATURES.width,
+          )!;
+          const feature = withParameter(width, "lengthValue", { expression: "300 mm" });
+          const operations = [{ _tag: "update-feature", feature }] as const;
+          const next = yield* client["cad.updateDraft"]({ threadId, revision, operations });
+          // Built before anybody looks, or it would grow in front of them.
+          yield* client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+            Stream.filter(({ result }) => result?.draftRevision === next.revision),
+            Stream.runHead,
+          );
+        }),
+      );
+      await showThread("Second thread");
+      await seesLocalShape(page);
+      const { canvas, left, right } = await bracketOnScreen(page);
+      const room = Math.min(left, canvas.width - right);
+      return [
+        `Beside the bracket ${Math.round(room)} pixels are free`,
+        check("Neither end is cut off", room > 5, true),
+      ];
+    },
+  );
 });
 
 chapter("A window of its own", async () => {
