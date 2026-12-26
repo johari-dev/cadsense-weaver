@@ -39,6 +39,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
+import { CadOptions } from "./CadOptions";
 import { useLookBack } from "./lookBack";
 import { differs } from "./CadShapeCheck";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
@@ -80,7 +81,14 @@ export function CadShapeRow(props: {
   readonly seen: Seen;
   readonly onShow: (shape: CadShape) => void;
 }) {
-  const { copy, batch, rebuild, milestones, lookingAt, onLookAt, shapes, shown } = props;
+  const { copy, batch, rebuild, lookingAt, onLookAt, shapes, shown } = props;
+  const milestones = props.milestones.filter((one) => !one.option);
+  const options = props.milestones.filter((one) => one.option);
+  // A refinement appends a choice to the same set. Show it even after an earlier choice.
+  const latest = options.at(-1);
+  const offer = latest && `${latest.milestoneId} ${copy.draftRevision}`;
+  const [picker, setPicker] = useState<{ id: string; open: boolean }>();
+  const preview = lookingAt?.milestone.option ? lookingAt : null;
   const gt = useGT();
   const news = useLocalNews(copy, rebuild, shapes, shown, props.seen);
   const milestoneName = useMilestoneName();
@@ -96,6 +104,12 @@ export function CadShapeRow(props: {
   const isAsked = lookingAt !== null && lookingAt.milestone.milestoneId === latestId;
   /** The form that saves one is open under the timeline. */
   const [isSaving, setSaving] = useState(false);
+  const showOptions =
+    offer !== undefined &&
+    !isSaving &&
+    (preview !== null ||
+      (lookingAt === null &&
+        (picker?.id === offer ? picker.open : latest?.draftRevision === copy.draftRevision)));
   const canSave =
     copy.operationCount > 0 &&
     !milestones.some((one) => one.name !== null && one.draftRevision === copy.draftRevision);
@@ -219,7 +233,7 @@ export function CadShapeRow(props: {
   const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
-  const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
+  const shownNews = showOptions || !isDraftShown || (isOpen && !folded) ? null : news;
 
   return (
     <div
@@ -231,7 +245,35 @@ export function CadShapeRow(props: {
       onBlur={() => (holdsFocus.current = false)}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
-        {folded ? null : (
+        {showOptions ? (
+          <CadOptions
+            key={offer}
+            threadRef={props.threadRef}
+            items={options}
+            lookingAt={preview}
+            revision={copy.draftRevision}
+            onLookAt={onLookAt}
+            onClose={() => {
+              setPicker({ id: offer, open: false });
+              onLookAt(null);
+            }}
+          />
+        ) : null}
+        {offer && !showOptions ? (
+          <Button
+            size="xs"
+            className="self-start"
+            variant="outline"
+            onClick={() => {
+              setSaving(false);
+              onLookAt(null);
+              setPicker({ id: offer, open: true });
+            }}
+          >
+            <T>Options</T>
+          </Button>
+        ) : null}
+        {folded || preview ? null : (
           <TooltipScrollDismissArea
             ref={strip}
             role="group"
@@ -344,7 +386,7 @@ export function CadShapeRow(props: {
           )}
         </div>
         {folded ? null : props.milestonesProblem}
-        {folded && !isAsked ? null : isSaving && canSave ? (
+        {preview || (folded && !isAsked) ? null : isSaving && canSave ? (
           <SaveMilestone
             threadRef={props.threadRef}
             revision={copy.draftRevision}
@@ -365,7 +407,7 @@ export function CadShapeRow(props: {
           />
         )}
       </div>
-      {folded || !canSave ? null : (
+      {preview || folded || !canSave ? null : (
         <SharedTooltipTrigger
           label={gt`Save milestone`}
           render={
@@ -386,22 +428,24 @@ export function CadShapeRow(props: {
         />
       )}
       {/* One button for both, so it keeps the focus. */}
-      <SharedTooltipTrigger
-        label={folded ? gt`Show shapes` : gt`Hide shapes`}
-        render={
-          <Button
-            size={folded ? "xs" : "icon-xs"}
-            className="mt-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-            variant="ghost-muted"
-            aria-label={folded ? gt`Show shapes` : gt`Hide shapes`}
-            aria-expanded={!folded}
-            onClick={() => setFolded(!folded)}
-          >
-            {folded ? <T>Shapes</T> : null}
-            <ChevronDownIcon aria-hidden className={folded ? "rotate-180" : undefined} />
-          </Button>
-        }
-      />
+      {preview ? null : (
+        <SharedTooltipTrigger
+          label={folded ? gt`Show shapes` : gt`Hide shapes`}
+          render={
+            <Button
+              size={folded ? "xs" : "icon-xs"}
+              className="mt-0.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+              variant="ghost-muted"
+              aria-label={folded ? gt`Show shapes` : gt`Hide shapes`}
+              aria-expanded={!folded}
+              onClick={() => setFolded(!folded)}
+            >
+              {folded ? <T>Shapes</T> : null}
+              <ChevronDownIcon aria-hidden className={folded ? "rotate-180" : undefined} />
+            </Button>
+          }
+        />
+      )}
     </div>
   );
 }

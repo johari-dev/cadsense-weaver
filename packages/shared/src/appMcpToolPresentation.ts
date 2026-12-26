@@ -152,6 +152,7 @@ const APP_MCP_TOOL_DEFINITIONS = {
   cad_propose_drive: tool(["Propose", "Proposing", "Proposed", "a drive study"], "cad"),
   cad_place: tool(["Place", "Placing", "Placed", "parts on the robot"], "cad"),
   cad_check: tool(["Check", "Checking", "Checked", "the CAD draft"], "cad"),
+  cad_options: tool(["Compare", "Comparing", "Compared", "CAD options"], "cad"),
   cad_milestone: tool(["Save", "Saving", "Saved", "a CAD milestone"], "cad"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   tool_search: tool(["Search", "Searching", "Searched", "app tools"], "tool-search"),

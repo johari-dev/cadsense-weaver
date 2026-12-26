@@ -9,9 +9,17 @@ export type CadMilestoneId = typeof CadMilestoneId.Type;
 
 export const CadMilestoneName = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 
+export const CadOption = Schema.Struct({
+  letter: Schema.Literals(["A", "B", "C", "D"]),
+  tradeoff: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  volumeMm3: Schema.Finite.check(Schema.isGreaterThan(0)),
+  isCurrent: Schema.Boolean,
+});
+
 /**
  * A draft someone chose to keep. Unlike the versions in the history, it is never dropped: not by later
- * edits, a restart, a sync, or an import of another part.
+ * edits, a restart, a sync, or an import of another part. Options use this summary for previews
+ * but are kept separately, only until the next offer or an Onshape destination.
  */
 export const CadMilestone = Schema.Struct({
   milestoneId: CadMilestoneId,
@@ -25,6 +33,7 @@ export const CadMilestone = Schema.Struct({
   source: Schema.NullOr(CadPartStudioRef),
   partStudio: Schema.NullOr(CadManifest.fields.name),
   featureCount: NonNegativeInt,
+  option: Schema.optionalKey(CadOption),
   /**
    * Whether the draft can go back to it. False once a sync or an import brought another Part Studio or
    * feature list: going back would undo what changed in Onshape. It can still be read and compared.

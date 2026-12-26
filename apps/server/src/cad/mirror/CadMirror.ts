@@ -71,6 +71,7 @@ import {
 import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
+import * as Options from "./Options.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
@@ -167,6 +168,19 @@ export class CadMirror extends Context.Service<
     readonly milestoneDraft: (
       input: CadReadMilestoneInput,
     ) => Effect.Effect<{ readonly draft: CadDraft; readonly canRestore: boolean }, CadLocalError>;
+    /** Publish complete alternatives for the local part. The draft stays untouched. */
+    readonly offerOptions: (
+      input: CadThreadInput & {
+        readonly revision: number;
+        readonly proposals: ReadonlyArray<Options.Proposal>;
+        readonly startShape: string;
+        readonly extend?: CadMilestoneId;
+      },
+    ) => Effect.Effect<ReadonlyArray<CadMilestone>, CadLocalError>;
+    readonly chooseOption: (
+      input: CadRestoreMilestoneInput,
+      author: CadDraftAuthor,
+    ) => Effect.Effect<CadUpdateDraftResult, CadLocalError>;
     /** For the user alone. Keeps the present as a milestone first. */
     readonly restoreMilestone: (
       input: CadRestoreMilestoneInput,
@@ -326,6 +340,7 @@ const make = Effect.gen(function* () {
       ),
     afterFilesEdit: (threadId) => announce(threadId),
   });
+  const options = yield* Options.make;
   const kept = yield* Milestones.make;
   const random = yield* SecureRandom.SecureRandom;
   /** Held while a copy is opened and saved, never while Onshape is read. */
@@ -1043,10 +1058,126 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  /** Only the latest offer belongs to this part. Sending it or starting over ends the offer. */
+  const optionsOf = Effect.fnUntraced(function* (threadId: ThreadId, copy: LocalCopies.OpenCopy) {
+    if (copy.manifest !== null) return null;
+    const group = yield* options
+      .read(copies.optionsFile(threadId))
+      .pipe(Effect.catch(milestonesFailed));
+    return group?.historySince === historySinceOf(copy) ? group : null;
+  });
+
+  const offerOptions: CadMirror["Service"]["offerOptions"] = Effect.fn("CadMirror.offerOptions")(
+    function* ({ threadId, revision, proposals, extend, startShape }) {
+      const result = yield* copyLock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const copy = yield* openExisting(threadId);
+          yield* requireRevision(copy, revision);
+          if (copy.manifest || copy.problem) return yield* refuse("invalid-edit");
+          const present = contentOf(copy);
+          const previous = extend ? yield* optionsOf(threadId, copy) : null;
+          if (
+            extend &&
+            (!previous ||
+              !Options.summaries(previous, present).some(
+                (one) => one.milestoneId === extend && one.canRestore,
+              ))
+          )
+            return yield* refuse("draft-changed");
+          const items = [...(previous?.items ?? [])];
+          const letters = ["A", "B", "C", "D"] as const;
+          if (
+            items.length + proposals.length < 2 ||
+            items.length + proposals.length > letters.length
+          )
+            return yield* refuse("invalid-edit");
+          for (const { name, tradeoff, workingFeatures, volumeMm3, shape } of proposals) {
+            if (
+              shape === (previous?.startShape ?? startShape) ||
+              items.some((one) => one.shape === shape) ||
+              workingListProblem(copy.baseFeatures, workingFeatures) !== null
+            )
+              return yield* refuse("invalid-edit");
+            const id = CadMilestoneId.make("option-" + (yield* random.uuidV4().pipe(Effect.orDie)));
+            const letter = letters[items.length]!;
+            const described = yield* describe(
+              { ...copy, workingFeatures, partLooks: looksOn(workingFeatures, looksOf(copy)) },
+              id,
+              name,
+              "agent",
+            );
+            items.push({
+              shape,
+              stored: {
+                ...described,
+                formatVersion: 1,
+                milestone: {
+                  ...described.milestone,
+                  option: { letter, tradeoff, volumeMm3, isCurrent: false },
+                },
+              },
+            });
+          }
+          const group = {
+            items,
+            start: previous?.start ?? present,
+            startShape: previous?.startShape ?? startShape,
+            historySince: historySinceOf(copy),
+            messageId: yield* asked.current(threadId),
+          };
+          yield* options
+            .save(copies.optionsFile(threadId), group)
+            .pipe(Effect.catch(milestonesFailed));
+          return Options.summaries(group, present);
+        }),
+      );
+      yield* announce(threadId);
+      return result;
+    },
+  );
+
+  /** A choice is one edit, with the same history and message tracking as an ordinary edit. */
+  const chooseOption: CadMirror["Service"]["chooseOption"] = Effect.fn("CadMirror.chooseOption")(
+    function* ({ threadId, revision, milestoneId }, author) {
+      const saved = yield* copyLock.withLock(
+        threadId,
+        Effect.gen(function* () {
+          const copy = yield* openExisting(threadId);
+          yield* requireRevision(copy, revision);
+          const group = yield* optionsOf(threadId, copy);
+          const item = group?.items.find(
+            ({ stored }) => stored.milestone.milestoneId === milestoneId,
+          );
+          if (!group || !item) return yield* refuse("unknown-milestone");
+          const chosen = Options.summaries(group, contentOf(copy)).find(
+            (one) => one.milestoneId === milestoneId,
+          );
+          if (!chosen?.canRestore || copy.problem) return yield* refuse("draft-changed");
+          if (chosen.option?.isCurrent) return revision;
+          const message = author === "agent" ? yield* asked.current(threadId) : null;
+          if (author === "agent" && (!message || !group.messageId || group.messageId === message))
+            return yield* refuse("invalid-edit");
+          const { workingFeatures, partLooks = [] } = item.stored.draft;
+          const next = { ...copy, workingFeatures, partLooks };
+          const request = message && (yield* noteRequest(threadId, copy, next, message));
+          return yield* copies.save(threadId, copy, next, { author, history: "continue", request });
+        }),
+      );
+      yield* announce(threadId);
+      return { revision: saved };
+    },
+  );
+
   const findMilestone = Effect.fn("CadMirror.findMilestone")(function* ({
     threadId,
     milestoneId,
   }: CadReadMilestoneInput) {
+    if (milestoneId.startsWith("option-")) {
+      const group = yield* optionsOf(threadId, yield* openExisting(threadId));
+      const found = group?.items.find(({ stored }) => stored.milestone.milestoneId === milestoneId);
+      return found?.stored ?? (yield* refuse("unknown-milestone"));
+    }
     for (const folder of [
       copies.milestonesDirectory(threadId),
       copies.requestsDirectory(threadId),
@@ -1117,6 +1248,8 @@ const make = Effect.gen(function* () {
   const restoreMilestone: CadMirror["Service"]["restoreMilestone"] = Effect.fn(
     "CadMirror.restoreMilestone",
   )(function* ({ threadId, milestoneId, revision }) {
+    if (milestoneId.startsWith("option-"))
+      return yield* chooseOption({ threadId, milestoneId, revision }, "user");
     const saved = yield* Effect.gen(function* () {
       const copy = yield* openExisting(threadId);
       yield* requireRevision(copy, revision);
@@ -1213,11 +1346,17 @@ const make = Effect.gen(function* () {
     const all = yield* Effect.gen(function* () {
       // Milestones outlive a damaged copy.
       const copy = yield* open(threadId).pipe(Effect.orElseSucceed(() => null));
-      return yield* kept
+      const saved = yield* kept
         .list(copies.milestonesDirectory(threadId), copy && baseOf(copy))
         .pipe(Effect.catch(milestonesFailed));
+      const group =
+        copy && (yield* optionsOf(threadId, copy).pipe(Effect.orElseSucceed(() => null)));
+      return [
+        ...saved.map(({ milestone }) => milestone),
+        ...(group && copy ? Options.summaries(group, contentOf(copy)) : []),
+      ];
     }).pipe((read) => copyLock.withLock(threadId, read));
-    return all.map(({ milestone }) => milestone);
+    return all;
   });
 
   const readRequests = Effect.fn("CadMirror.readRequests")(
@@ -1315,6 +1454,8 @@ const make = Effect.gen(function* () {
 
   return CadMirror.of({
     noteMerge,
+    offerOptions,
+    chooseOption,
     saveMilestone,
     readMilestone,
     milestoneDraft,

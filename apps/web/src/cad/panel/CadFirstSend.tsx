@@ -34,6 +34,7 @@ export function CadFirstSend(props: {
   readonly syncing: boolean;
   /** This sends the draft, and must not seem to send the milestone on screen. */
   readonly showsMilestone: boolean;
+  readonly showsOption?: boolean;
   /** Another shape is on screen, but only for as long as the user holds a button. */
   readonly isHeld: boolean;
   /** Whether the user asked to send, and so is asked for the link. */
@@ -68,7 +69,11 @@ export function CadFirstSend(props: {
   const isBusy = actions.pending !== null;
   // Someone else's edit is known before the panel shows it, and nothing goes that the user cannot see.
   const isShown = draft !== null && draft.revision === copy.draftRevision;
+  const optionHint = props.showsOption
+    ? gt`Use an option or close the preview to send your draft.`
+    : null;
   const canSend =
+    !props.showsOption &&
     isShown &&
     !showsMilestone &&
     !isHeld &&
@@ -95,7 +100,7 @@ export function CadFirstSend(props: {
   });
 
   if (!isAsking) {
-    const canAsk = copy.operationCount > 0 && !showsMilestone;
+    const canAsk = copy.operationCount > 0 && !showsMilestone && !props.showsOption;
     return (
       <div
         ref={root}
@@ -103,9 +108,15 @@ export function CadFirstSend(props: {
       >
         <p className="min-w-0 flex-1 text-muted-foreground">
           <T>This part is only on this computer.</T>{" "}
-          {canAsk ? <span id={linkHint}>{gt`Choose an empty Part Studio first.`}</span> : null}
+          {optionHint ? (
+            <span id={linkHint}>{optionHint}</span>
+          ) : canAsk ? (
+            <span id={linkHint}>{gt`Choose an empty Part Studio first.`}</span>
+          ) : null}
         </p>
-        {canAsk ? <CadSendButton aria-describedby={linkHint} onClick={onAsk} /> : null}
+        {canAsk || props.showsOption ? (
+          <CadSendButton disabled={!canAsk} aria-describedby={linkHint} onClick={onAsk} />
+        ) : null}
       </div>
     );
   }
@@ -176,10 +187,19 @@ export function CadFirstSend(props: {
             label={gt`Onshape Part Studio link`}
             placeholder={gt`Paste an Onshape Part Studio link`}
           />
-          <CadSendButton type="submit" disabled={!canSend} onPointerDown={places?.onPress} />
+          <CadSendButton
+            type="submit"
+            aria-describedby={optionHint ? linkHint : undefined}
+            disabled={!canSend}
+            onPointerDown={places?.onPress}
+          />
         </form>
       )}
-      {showsMilestone ? (
+      {optionHint ? (
+        <p id={linkHint} role="status" className="text-muted-foreground">
+          {optionHint}
+        </p>
+      ) : showsMilestone ? (
         // Not true while the draft is held. Its place stays, or the button would move away from under it.
         <p role="status" className={cn("text-muted-foreground", isHeld && "invisible")}>
           <T>The model shows a milestone. Choose Now to send your draft.</T>

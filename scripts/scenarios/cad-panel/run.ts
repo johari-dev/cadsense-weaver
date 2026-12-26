@@ -1428,6 +1428,92 @@ const milestones = () =>
     .getByRole("button", { name: /, a milestone$/ })
     .evaluateAll((tiles) => tiles.map((tile) => tile.getAttribute("aria-label")));
 
+chapter("Design options", async () => {
+  let calls = 0;
+  let width = 0;
+  await step("Three local choices, one refused, and the draft untouched", async (page) => {
+    NodeFS.writeFileSync(NodePath.join(home.project, "written-bracket.json"), writtenBracket());
+    await openThread("Design options");
+    await openCadPanel();
+    calls = onshape.asked();
+    await button("New part").click();
+    await sendMessage("Build written-bracket.json");
+    await agentSaid(page, "The bracket is built on this computer");
+    await seesLocalShape(page);
+    width = await widthOnScreen(page);
+    await sendMessage("Offer three widths");
+    await page
+      .getByText("Three widths are ready. Broken was refused.")
+      .first()
+      .waitFor({ timeout: 60000 });
+    return [
+      check("Choices", await button(/^Preview [A-D] ·/).count(), 3),
+      check("Versions", await milestones(), []),
+      check("Draft width", await sizeInDraft(page, "#width"), 80),
+    ];
+  });
+  await step("Compare two widths with the arrows, then hold B for the draft", async (page) => {
+    const first = button("Preview A · 90 mm");
+    await first.click();
+    await panel().getByText("90 mm · Local only").waitFor();
+    const a = await widthOnScreen(page);
+    await first.press("ArrowRight");
+    await panel().getByText("100 mm · Local only").waitFor();
+    const b = await widthOnScreen(page);
+    await page.keyboard.down("b");
+    await until(
+      "the original width",
+      async () => Math.abs((await widthOnScreen(page)) - width) < 1,
+    );
+    await page.keyboard.up("b");
+    await panel().getByText("100 mm · Local only").waitFor();
+    return [
+      check("Same camera, increasing width", width < a && a < b, true),
+      check("Still the original", await sizeInDraft(page, "#width"), 80),
+    ];
+  });
+  await step("Use B with a click", async (page) => {
+    await button("Use B").click();
+    await untilWidth(page, 100);
+    await seesLocalShape(page);
+    await button("Options").waitFor();
+    return [check("No saved tiles", await milestones(), [])];
+  });
+  await step("Refining B opens the new option without changing the draft", async (page) => {
+    await sendMessage("Refine B");
+    await agentSaid(page, "D is ready");
+    await button("Preview D · 105 mm").click();
+    await panel().getByText("105 mm · Local only").waitFor();
+    return [check("B is still the draft", await sizeInDraft(page, "#width"), 100)];
+  });
+  await step("Use C in the chat while looking at D", async (page) => {
+    await sendMessage("Use the widest option");
+    await untilWidth(page, 110);
+    await agentSaid(page, "110 mm is in the local draft");
+    await button("Options").waitFor();
+    await seesLocalShape(page);
+  });
+  await step("One undo per choice", async (page) => {
+    await button(/^Undo/).click();
+    await untilWidth(page, 100);
+    await button(/^Undo/).click();
+    await untilWidth(page, 80);
+    await seesLocalShape(page);
+    return [check("Onshape calls", onshape.asked() - calls, 0)];
+  });
+  await step("Later edits cannot be replaced by a stale option", async (page) => {
+    await sendMessage("Set #width to 95 mm");
+    await untilWidth(page, 95);
+    await button("Options").click();
+    await button("Preview A · 90 mm").click();
+    await panel().getByText("Your draft changed. Undo the edits or ask for new options.").waitFor();
+    return [
+      check("Use unavailable", await button("Use A").count(), 0),
+      check("New edit intact", await sizeInDraft(page, "#width"), 95),
+    ];
+  });
+});
+
 chapter("Milestones", async () => {
   const { first } = onshape.empty;
   const widths = { plate: 0, wider: 0 };

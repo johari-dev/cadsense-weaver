@@ -329,6 +329,14 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
     const found = known.find((one) => one.milestoneId === choice?.milestoneId);
     const milestone = found !== undefined && isOfPart(found, copy) ? found : null;
+    // A chat choice is a draft edit too. Return to the edited model when it lands.
+    if (
+      milestone?.option &&
+      milestones.some((one) => one.option?.isCurrent) &&
+      lookingAt?.isWanted &&
+      lookingAt.choice.revision !== copy.draftRevision
+    )
+      setLookingAt(null);
     // It gives way for good, or it would be back on screen once the branch is gone.
     if (choice !== null && lookingAt?.isWanted && branch !== null && lookingAt.branch !== branch) {
       setLookingAt({ ...lookingAt, isWanted: false });
@@ -357,12 +365,27 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     if (isFlipped && !canFlip) setFlippedTo(null);
     const isMilestoneShown = isFlipped && canFlip ? flippedTo === "version" : isMilestoneChosen;
     const draftSource = isFlipped && canFlip ? now : wanted;
-    const source = isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource;
-    const result = isHeld
-      ? held.result
-      : isMilestoneShown
-        ? milestoneShape.result
-        : (rebuild?.result ?? null);
+    // While switching alternatives, keep the last labelled shape until the next is ready.
+    const waiting =
+      milestone?.option &&
+      lookingAt?.isWanted &&
+      !isInUse &&
+      !isFlipped &&
+      !milestoneShape.result &&
+      !milestoneShape.failure &&
+      onScreen?.facts.milestone?.option
+        ? onScreen.facts
+        : null;
+    const displayed = waiting?.milestone ?? (isMilestoneShown ? milestone : null);
+    const source =
+      waiting?.source ?? (isHeld ? held.source : isMilestoneShown ? milestoneSource! : draftSource);
+    const result = waiting
+      ? waiting.localResult
+      : isHeld
+        ? held.result
+        : isMilestoneShown
+          ? milestoneShape.result
+          : (rebuild?.result ?? null);
     const lookAt = (next: CadMilestoneId | null) => {
       if (next === null) return setLookingAt(null);
       const isSame = choice?.milestoneId === next;
@@ -372,7 +395,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         milestoneShape.failure !== null ||
         (milestoneShape.result !== null && milestoneModelId === null);
       const id = isSame && !isInVain ? choice.id : Symbol();
-      const wantedChoice = { id, milestoneId: next, isRepeat: false };
+      const wantedChoice = { id, milestoneId: next, isRepeat: false, revision: copy.draftRevision };
       setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
       if (isSame && milestoneModelId !== null && milestoneShape.isLatest) setHeld(null);
@@ -464,7 +487,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         visible={visible}
         source={source}
         revision={modelRevision(source, copy, batch)}
-        facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
+        facts={{ source, localResult: result, milestone: displayed }}
       >
         {(phase, viewer, visibleShape, failure) => (
           <OpenedPartStudio
@@ -490,7 +513,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
                 ? () => showShape("local")
                 : null
             }
-            milestone={isMilestoneShown ? milestone : null}
+            milestone={displayed}
             onScreen={visibleShape}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
             onCompare={hasBranch && row === null ? showShape : null}
@@ -543,6 +566,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             syncing={syncing}
             // Not for as long as the other one is held, or the form would come and go with it.
             isHeld={isFlipped}
+            showsOption={!!milestone?.option || !!onScreen?.facts.milestone?.option}
             showsMilestone={isMilestoneChosen || (!isFlipped && onScreen?.facts.milestone != null)}
             isAsking={link.isAsking}
             onAsk={() => link.ask()}

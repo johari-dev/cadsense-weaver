@@ -568,6 +568,7 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
       "cad_check",
       "cad_edit",
       "cad_milestone",
+      "cad_options",
       "cad_read",
       "cad_start",
     ]);
