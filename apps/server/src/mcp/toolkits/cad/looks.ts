@@ -217,8 +217,8 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
   const none = (why: string) => ({
     revision,
     refused: meant.map(({ wanted }): Refused => ({ wanted, why })),
-    /** Null when the shape is not known. */
-    bodies: null,
+    /** None when the shape is not known. */
+    bodies: [] as Bodies,
     looks: null,
     isUnsure: false,
   });
@@ -274,19 +274,27 @@ export const nameAfter = Effect.fn("CadToolkit.nameAfter")(function* (
 });
 
 /**
- * One line for each name and color that is new in the draft, without those that reach none of these bodies. Null
- * when nobody knows the shape.
+ * One line for each name and color in the draft that one of these bodies has, and one for all others: without a
+ * shape, or on another one, nobody can say that they are on a part.
  */
 export const lookLines = (
   { workingFeatures, partLooks = [] }: CadDraft,
-  bodies: Bodies | null,
+  bodies: Bodies,
 ): ReadonlyArray<string> => {
   const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
-  const reached = partLooks.filter((one) => bodies === null || bodyFor(one, bodies) !== null);
-  return reached.map(
-    ({ madeBy, nth, ...one }) =>
-      `Part ${nth + 1} of ${quotedName(names.get(madeBy) ?? madeBy)} (${madeBy}): ${look(one)}`,
-  );
+  const shown = partLooks.filter((one) => bodyFor(one, bodies) !== null);
+  const others = partLooks.length - shown.length;
+  return [
+    ...shown.map(
+      ({ madeBy, nth, ...one }) =>
+        `Part ${nth + 1} of ${quotedName(names.get(madeBy) ?? madeBy)} (${madeBy}): ${look(one)}`,
+    ),
+    ...(others === 0
+      ? []
+      : [
+          `The draft ${shown.length === 0 ? "" : "also "}holds names or colors for ${others} ${others === 1 ? "part" : "parts"} that ${others === 1 ? "is" : "are"} not in a shape known here. cad_check lists the parts there are.`,
+        ]),
+  ];
 };
 
 /** What the draft makes, and which of its names reach no part. `bodies` are those of the last rebuild. */

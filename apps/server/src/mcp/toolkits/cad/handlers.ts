@@ -43,9 +43,9 @@ const NAMED_BY_MS = 30_000;
  * Until then a name waits for the parts that were there before the edit. After it, the robot is looked at once
  * more, which can take 15 seconds.
  */
-const BODIES_BY_MS = 26_000;
+const BODIES_BY_MS = 29_500;
 /** An edit that is not ready to be saved by then is not saved. */
-const PREPARED_BY_MS = 44_000;
+const PREPARED_BY_MS = 45_000;
 /** By then it has an answer, also when the disk has none. */
 const ANSWERED_BY_MS = 50_000;
 /** After this, a tool goes on with the draft as it is. It can still have to wait for the robot after it. */
@@ -380,14 +380,14 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           const late = yield* partLag;
           if (late?.canEdit === false) return yield* invalid(`${late.words} Nothing was changed.`);
           const looks = isOnlyNames ? looksWith(draft, meant, bodies).looks : null;
-          return { operations, variableChanges, meant, refused, late, looks };
+          return { operations, variableChanges, meant, refused, late, looks, bodies };
         });
         const ready = yield* inTime(preparing, yield* left(PREPARED_BY_MS));
         if (ready === null)
           return yield* invalid(
             "Reading the draft, its shape or the robot takes very long now. Nothing was saved. Try again.",
           );
-        const { operations, variableChanges, meant, refused, late, looks } = ready;
+        const { operations, variableChanges, meant, refused, late, looks, bodies } = ready;
         const drawn = yield* inTime(
           mirror
             .updateDraft(
@@ -410,7 +410,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         // The edit is saved, so nothing after this may look like a failed edit.
         const named =
           looks !== null || meant.length === 0
-            ? { ...drawn, refused: [], bodies: null, isUnsure: false }
+            ? { ...drawn, refused: [], bodies: looks === null ? [] : bodies, isUnsure: false }
             : yield* nameAfter(thread, drawn.revision, operations, meant, {
                 forShape: yield* left(NAMED_BY_MS),
                 forAll: yield* left(ANSWERED_BY_MS),
@@ -446,7 +446,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
           ...(notNamed.length > 0 && {
             notNamed,
             // Those of the shape after the edit, if it is known.
-            parts: bounded(partLines(after, named.bodies ?? []).parts),
+            parts: bounded(partLines(after, named.bodies).parts),
           }),
           ...(late !== null && { warning: late.words }),
         };
@@ -484,10 +484,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       return {
         ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,
-        changes: bounded([
-          ...lookLines(draft, bodies.length === 0 ? null : bodies),
-          ...changeLines(draft),
-        ]),
+        changes: bounded([...lookLines(draft, bodies), ...changeLines(draft)]),
         problems: boundedProblems(problems),
         rebuilt: bounded(rebuilt),
         // Without any, nobody knows where the names go.

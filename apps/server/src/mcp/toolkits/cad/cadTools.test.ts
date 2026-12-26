@@ -175,7 +175,8 @@ const connect = Effect.fn("connect")(function* (
                   return true;
                 }),
               keptMilestone: () => Effect.succeed(null),
-              dropLocal: () => Effect.void,
+              // Without a solid there is no shape any more, as in the real one.
+              dropLocal: () => Effect.sync(() => void (shape = null)),
               shapesOf: (threadId) =>
                 Effect.map(onshapeShape(threadId), (onshapePath) => ({
                   onshapePath,
@@ -855,6 +856,24 @@ live("V18 saves nothing when getting ready takes too long, and a read says that 
   }),
 );
 
+live("V21 gives a call with names alone the time it needs", () =>
+  Effect.gen(function* () {
+    const { call, beforeBodies, stands, revision, now } = yield* emptyPart();
+    const first = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    yield* call("cad_check");
+    beforeBodies(Effect.sleep("15 seconds"));
+    stands(Effect.as(Effect.sleep("14 seconds"), null));
+    const edits = [naming("rail", "Side rail")];
+    const [saved, took] = yield* timed(call("cad_edit", { revision: first.revision, edits }));
+    expect(took).toBeLessThan(50_000);
+    expect(saved.changes[0]).toContain('"Side rail"');
+    expect((yield* now).partLooks).toMatchObject([{ name: "Side rail" }]);
+  }),
+);
+
 live("V20 saves the features also when looking for a named part takes too long", () =>
   Effect.gen(function* () {
     const { call, beforeBodies, stands, revision, now } = yield* emptyPart();
@@ -894,9 +913,16 @@ live("V19 never says of one name that it is set and that it is not", () =>
     const checked = yield* call("cad_check");
     expect(checked.changes.join("\n")).not.toContain('"Old"');
     expect(checked.parts[0]).toContain('"Old", #ff0000 goes to none');
+    // A call with names alone tells the same.
+    const right = yield* call("cad_edit", {
+      revision: two.revision,
+      edits: [naming("rail", "Right", { number: 2 })],
+    });
+    expect(right.changes.join("\n")).toContain('"Right"');
+    expect(right.changes.join("\n")).not.toContain('"Old"');
     // A shape without any part is known as well.
     const none = yield* call("cad_edit", {
-      revision: two.revision,
+      revision: right.revision,
       edits: [
         { action: "update", featureId: "rail", changes: { suppressed: true } },
         { ...name, number: 1 },
@@ -904,6 +930,12 @@ live("V19 never says of one name that it is set and that it is not", () =>
     });
     expect(none.notNamed).toEqual([expect.stringContaining('"Old", #ff0000')]);
     expect(none.changes.join("\n")).not.toContain('"Old"');
+    const empty = yield* call("cad_check");
+    expect(empty.parts).toEqual([]);
+    expect(empty.changes[0]).toContain(
+      "names or colors for 2 parts that are not in a shape known here",
+    );
+    expect(empty.changes.join("\n")).not.toContain('"Old"');
   }),
 );
 
