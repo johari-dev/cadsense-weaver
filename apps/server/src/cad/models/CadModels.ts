@@ -796,13 +796,15 @@ const make = Effect.gen(function* () {
     threadId,
     batchId,
   }: CadBatchInput) {
+    let isGone = false;
     yield* Effect.gen(function* () {
       drops.set(batchId, (drops.get(batchId) ?? 0) + 1);
-      yield* update(threadId, (models) =>
-        models.batch?.batchId === batchId ? { ...models, batch: null } : models,
-      );
+      yield* update(threadId, (models) => {
+        isGone = models.batch?.batchId === batchId;
+        return isGone ? { ...models, batch: null } : models;
+      });
     }).pipe(files.withPermit);
-    yield* cleanUp;
+    if (isGone) yield* cleanUp;
   }, Effect.catch(dropFailed));
 
   const localFailed = (cause: unknown) =>

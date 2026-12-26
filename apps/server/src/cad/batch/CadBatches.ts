@@ -1230,6 +1230,11 @@ const make = Effect.gen(function* () {
         if (known !== undefined) return known;
         const loaded = yield* load(threadId);
         if (loaded !== null) yield* noteNewIds(threadId, loaded);
+        // The server can have ended before what follows a merge, and nobody goes on with that.
+        if (loaded !== null && hasLanded(loaded.batch.state))
+          yield* models
+            .dropBatch({ threadId, batchId: loaded.batch.batchId })
+            .pipe(logOnly("Could not drop the shape of a CAD batch"));
         const ref: Ref = yield* SubscriptionRef.make(loaded);
         refs.set(threadId, ref);
         return ref;
@@ -2971,11 +2976,13 @@ const make = Effect.gen(function* () {
         ? { _tag: "merged-broken", ...merged, problems }
         : { _tag: "merged", ...merged },
     );
-    yield* dropShape(job);
     // After an answered merge main has them, whether its list shows it or not. Otherwise someone may have
     // changed them back since.
     const hasReferences = !merged.unchecked || isShownIn(job.saved, main.features) === true;
-    return !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
+    const mayRefresh = !isBlocked && hasReferences && isAllInMain(job.saved, main.features);
+    // Else it can be looked at until `afterMerge` has brought main's.
+    if (!mayRefresh) yield* dropShape(job);
+    return mayRefresh;
   });
 
   /** With `onlyUnchanged`, leaves branches that no longer have the version kept for them. */
@@ -3033,7 +3040,7 @@ const make = Effect.gen(function* () {
       if (!isMerged(state)) return;
       const { threadId } = input;
       const { microversionId } = state;
-      yield* together
+      const sync = together
         .syncPart({
           threadId,
           discardRevision: plan.draftRevision,
@@ -3052,6 +3059,7 @@ const make = Effect.gen(function* () {
             (error) => Effect.logWarning("Did not refresh the CAD draft after a merge", { error }),
           ),
         );
+      yield* sync.pipe(Effect.ensuring(dropShape(job)));
       if (state._tag === "merged" && !state.unchecked) {
         yield* removeBranches(job, { onlyUnchanged: true });
       }

@@ -9145,6 +9145,56 @@ scenario("shape: the user sees the checked branch before merging, and main after
   }),
 );
 
+scenario(
+  "shape: the checked branch's stays until the refresh after the merge is through",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.apply;
+      const { batchId, checkedBranch } = yield* world.settled;
+      let during: unknown = "not looked";
+      world.beforeSyncReads(() => void (during = world.shape()));
+      yield* world.merge;
+      yield* world.refreshed;
+      assert.deepEqual(during, { batchId, microversionId: checkedBranch! });
+      assert.isNull(world.shape());
+    }),
+);
+
+scenario("shape: a merge that main cannot be refreshed from leaves none", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    onshape.interfere({
+      on: isMerge,
+      after: Effect.sync(() =>
+        onshape.edit(onshape.mainId, "Fillet to 6 mm", setValue("Fillet", "radius", "6 mm")),
+      ),
+    });
+    yield* world.merge;
+    yield* world.landed;
+    assert.isNull(world.shape());
+  }),
+);
+
+scenario("shape: one left behind by a server that ended goes with the next start", (world) =>
+  Effect.gen(function* () {
+    world.change(setValue("Fillet", "radius", "4 mm"));
+    yield* world.apply;
+    yield* world.settled;
+    world.breakModels("die");
+    yield* world.merge;
+    yield* world.refreshed;
+    assert.isNotNull(world.shape(), "it had to stay for this to mean anything");
+    world.breakModels(false);
+    yield* world.restart;
+    assert.strictEqual((yield* world.read)!.state._tag, "merged");
+    assert.isNull(world.shape());
+  }),
+);
+
 const hole = (id: string, name: string) =>
   feature(id, "hole", name, [pick("Boss"), quantity("holeDiameterV3", "4 mm")]);
 
