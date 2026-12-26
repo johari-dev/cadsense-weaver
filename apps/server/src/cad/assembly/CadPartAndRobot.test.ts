@@ -1041,6 +1041,9 @@ scenario("H the robot follows a merge that newer work kept out of the part", (wo
     yield* together.followMerge({ threadId, source: elsewhere });
     yield* TestClock.adjust("1 minute");
     yield* together.followMerge({ threadId, source: merged });
+    // F21: whoever waits for it to settle finds the robot read.
+    yield* together.settled({ threadId }).pipe(passTime);
+    assert.lengthOf(robots(), 1);
     yield* together.robotStatus({ threadId }).pipe(
       Stream.filter((now) => (now?.ref.microversionId as string) === onshape.now),
       Stream.runHead,
