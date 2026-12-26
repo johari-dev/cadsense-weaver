@@ -20,7 +20,7 @@ import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { useState, useSyncExternalStore } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
@@ -44,6 +44,7 @@ import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
 import { CadModelArea } from "../CadToolRail";
 import { CadChangeList } from "../panel/CadChangeList";
 import { draftOperations, setSize } from "./cadFeatures";
+import { newExtrude } from "./newFeatures";
 import { valueChanges } from "./sharedSizes";
 import recordedBracket from "./fixtures/bracket-features.json";
 import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
@@ -359,12 +360,18 @@ function Panel(props: {
   thread?: string;
   robot?: CadAssembly;
   built?: CadLocalResult | null;
+  canBuild?: boolean;
+  newestRevision?: number;
+  /** This computer's shape, for when the user or a tool goes to it. Its model takes until `isLoaded`. */
+  now?: CadLocalResult;
+  isLoaded?: boolean;
   /** The chat box. Without one there is nowhere to ask. */
   composer?: Pick<ChatComposerHandle, "addContextAtEnd">;
 }) {
   const { server, viewer, composer } = props;
   const state = useSyncExternalStore(server.subscribe, () => server.state);
   const [chat, setChat] = useState("");
+  const [isNow, setNow] = useState(false);
   return (
     <>
       <section aria-label="CAD" className="relative h-125 w-190">
@@ -383,7 +390,7 @@ function Panel(props: {
               }}
               batch={props.batch ?? null}
               measuring={props.measuring ?? false}
-              shows={props.shows ?? "synced"}
+              shows={isNow && props.now ? props.now : (props.shows ?? "synced")}
               onHoldModel={props.onHoldModel ?? (() => {})}
               notes={null}
               onStopMeasuring={() => {}}
@@ -391,14 +398,22 @@ function Panel(props: {
               readVersion={server.readVersion}
               robot={props.robot ?? null}
               built={props.built ?? null}
+              canBuild={props.canBuild ?? false}
+              newestRevision={props.newestRevision ?? state.draft.revision}
+              onShowNow={props.now === undefined || isNow ? null : () => setNow(true)}
               toolbar
               updateDraft={server.updateDraft}
-              viewer={viewer}
+              viewer={isNow && props.isLoaded === false ? null : viewer}
               viewTools={null}
             />
           </ComposerHandleContext>
         </CadModelArea>
       </section>
+      {props.now ? (
+        <button type="button" aria-pressed={!isNow} onClick={() => setNow(false)}>
+          Main
+        </button>
+      ) : null}
       <textarea aria-label="Chat" onChange={(event) => setChat(event.target.value)} value={chat} />
     </>
   );
@@ -2378,6 +2393,395 @@ it("adds a hole on this computer's shape by the face's name, and only where that
   const saved = JSON.stringify(server.features.slice(-2));
   expect(saved).toContain(JSON.stringify(`query=${whole.namedFaces![0]!.face};`).slice(1, -1));
   expect(saved).not.toMatch(/T65|JHD/);
+});
+
+describe("a tool on Main while the draft has changes", () => {
+  const face = `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`;
+  const part = `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`;
+  const top = { normal: [0, 0, 1], point: [0.02, 0.01, 0.012] } as const;
+  const side = { id: "JSide", normal: [0, -1, 0], point: [0.01, -0.025, 0.006] } as const;
+  /** Main on screen, and all of the draft built here. */
+  const openOnMain = async (made: Partial<CadLocalResult> = {}) => {
+    const panel = await openWithChat();
+    const { screen, server } = panel;
+    await act(() => server.save("user", change(bracket, BORE, "holeDiameterV3", "9 mm")));
+    const now: CadLocalResult = {
+      ...rebuiltHere(server),
+      stop: null,
+      namedFaces: [{ faceId: "T65", face, part }],
+      syncedFaces: [{ faceId: "JXK", face, part }],
+      ...made,
+    };
+    const show = (props?: Partial<Parameters<typeof Panel>[0]>) =>
+      screen.rerender(panel.panel({ built: now, now, ...props }));
+    await show();
+    const main = screen.getByRole("button", { name: "Main", exact: true });
+    const isOnMain = (isIt: boolean) =>
+      expect.element(main).toHaveAttribute("aria-pressed", `${isIt}`);
+    // The form for it can have a button of that name too, before the one among the tools.
+    const isOn = (name: string, isIt: boolean) =>
+      expect
+        .element(screen.getByRole("button", { name, exact: true }).last())
+        .toHaveAttribute("aria-pressed", `${isIt}`);
+    return { ...panel, main, now, show, isOn, isOnMain };
+  };
+
+  it.each(["Add hole", "Extrude a face"])("goes to Now for '%s' and starts there", async (name) => {
+    await using panel = await openOnMain();
+    const { isOn, isOnMain, main, screen, server, show, viewer } = panel;
+    await show({ isLoaded: false });
+    // Already picked, with a name that Now has as well.
+    await viewer.click(top);
+    await screen.getByRole("button", { name }).click();
+    await isOnMain(false);
+    await show();
+    await isOn(name, true);
+    await viewer.click({ ...top, id: "T65" });
+    const size = name === "Add hole" ? "Diameter" : "Depth";
+    await screen.getByRole("textbox", { name: size }).fill("5 mm");
+    const before = server.features;
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBeGreaterThan(before.length);
+    const added = JSON.stringify(server.features.filter((feature) => !before.includes(feature)));
+    expect(added).toContain(JSON.stringify(`query=${face};`));
+    expect(added).not.toContain("deterministicIds");
+    await isOn(name, false);
+    await main.click();
+    await isOnMain(true);
+    await isOn(name, false);
+  });
+
+  it.each([
+    ["Add hole", "Diameter"],
+    ["Extrude a face", "Depth"],
+  ])("asks for '%s' also right after a change that is not here yet", async (name, size) => {
+    await using panel = await openOnMain();
+    const { now, screen, server, show, viewer } = panel;
+    // Undo leaves the draft with one change of two.
+    await act(() => server.save("user", change(server.features, BORE, "holeDiameterV3", "7 mm")));
+    const built = { ...now, draftRevision: 3 };
+    await show({ built, now: built });
+    await viewer.click(side);
+    await screen.getByRole("button", { name }).click();
+    await viewer.click(top);
+    await screen.getByRole("textbox", { name: size }).fill("5 mm");
+    server.late = true;
+    await screen.getByRole("button", { name: /^Undo/ }).click();
+    await expect.poll(() => server.revision).toBe(4);
+    const count = server.features.length;
+    await show({ built, now: built, canBuild: true, newestRevision: 4 });
+    await screen.getByRole("textbox", { name: size }).click();
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByText(/^This computer has not built the newest draft/))
+      .toBeVisible();
+    expect(server.features).toHaveLength(count);
+  });
+
+  it("asks although the draft on screen still has a push that was just undone", async () => {
+    await using panel = await openWithChat();
+    const { screen, server, viewer } = panel;
+    const built = {
+      ...rebuiltHere(server),
+      stop: null,
+      syncedFaces: [{ faceId: "JXK", face, part }],
+    };
+    await screen.rerender(panel.panel({ built, canBuild: true }));
+    const start = async (name: string, size: string) => {
+      await screen.getByRole("button", { name }).click();
+      await viewer.click(top);
+      await screen.getByRole("textbox", { name: size }).fill("5 mm");
+      await userEvent.keyboard("{Enter}");
+    };
+    await start("Extrude a face", "Depth");
+    await expect.poll(() => server.revision).toBe(2);
+    await start("Add hole", "Diameter");
+    await expect.element(screen.getByText(/^Another new feature already uses/)).toBeVisible();
+    server.late = true;
+    await screen.getByRole("button", { name: /^Undo/ }).click();
+    await expect.poll(() => server.revision).toBe(3);
+    // The list of features is open since the push, and in front of the form.
+    (screen.getByRole("textbox", { name: "Diameter" }).element() as HTMLInputElement).focus();
+    await userEvent.keyboard("{Enter}");
+    const question = screen.getByText(/^This computer has not built the newest draft/);
+    await expect.element(question).toBeVisible();
+    expect(server.features).toEqual(bracket);
+    // It stays when the draft is here, until the part is built.
+    await act(() => server.deliver("draft", "history"));
+    await expect.element(question).toBeVisible();
+    await screen.rerender(panel.panel({ built: { ...built, draftRevision: 3 }, canBuild: true }));
+    await expect.element(question).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBe(bracket.length + 2);
+    expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
+  });
+
+  it("asks about a size and then about the preview, while an earlier save is on its way", async () => {
+    await using panel = await openOnMain();
+    const { isOnMain, screen, server, show, viewer } = panel;
+    const { length } = server.features;
+    const start = async (name: string, size: string, text: string) => {
+      await screen.getByRole("button", { name }).click();
+      await viewer.click(top);
+      await screen.getByRole("textbox", { name: size }).fill(text);
+    };
+    await show({ canBuild: true });
+    const letThrough = holdSaves(server);
+    await start("Add fillet", "Radius", "1 mm");
+    await userEvent.keyboard("{Enter}");
+    // Closed with the question still open, so it is never saved.
+    await start("Add chamfer", "Distance", "4 mm mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText(/^Onshape may not understand 4 mm mm/)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await viewer.click(side);
+    await start("Add hole", "Diameter", "5 mm mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText(/^Onshape may not understand 5 mm mm/)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    letThrough();
+    const question = screen.getByText(/^This computer has not built the newest draft/);
+    await expect.element(question).toBeVisible();
+    expect(server.features).toHaveLength(length + 1);
+    expect(JSON.stringify(server.features)).not.toContain("mm mm");
+    await isOnMain(true);
+    // One Enter is enough for the last question.
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBe(length + 3);
+  });
+
+  it("keeps the focus for the answer, and the question only while that would add it", async () => {
+    await using panel = await openWithChat();
+    const { screen, server, viewer } = panel;
+    // Nothing is built yet, also not after the changes below.
+    await screen.rerender(panel.panel({ canBuild: true }));
+    const letThrough = holdSaves(server);
+    await viewer.clickFace([BORE]);
+    await screen.getByRole("button", { name: "Suppress Bore" }).click();
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await viewer.click(top);
+    await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+    // The one in the form, which comes before the tool. It waits for the save before it.
+    const add = screen.getByRole("button", { name: "Add hole" }).first();
+    await add.click();
+    await expect.element(add).toHaveAttribute("aria-disabled", "true");
+    letThrough();
+    const question = screen.getByText(/^This computer has not built the newest draft/);
+    await expect.element(question).toBeVisible();
+    await expect.element(add).toHaveFocus();
+    // Another window pushes that face.
+    const push = newExtrude(
+      { featureId: OnshapeFeatureId.make("NewPush"), name: "Push" },
+      { face: { id: "JXK" }, part: { id: "JHD" }, depth: "3 mm", operation: "ADD" },
+    );
+    await act(() => server.save("agent", [...server.features, push]));
+    await expect.element(question).not.toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText(/^Another new feature already uses/)).toBeVisible();
+  });
+
+  it("holds the shape it went to only once that is there", async () => {
+    await using panel = await openOnMain();
+    const { isOn, now, screen, server, show } = panel;
+    const onHoldModel = vi.fn();
+    await show({ isLoaded: false, onHoldModel });
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await isOn("Add hole", true);
+    expect(onHoldModel).not.toHaveBeenCalled();
+    // Another edit makes it older before it could be loaded, and the new one is not built yet.
+    await act(() => server.save("agent", change(server.features, BORE, "holeDiameterV3", "8 mm")));
+    await isOn("Add hole", false);
+    await show({ onHoldModel });
+    await isOn("Add hole", false);
+    expect(onHoldModel).not.toHaveBeenCalled();
+    await panel.main.click();
+    const newer = { ...now, draftRevision: server.state.draft.revision };
+    await show({ onHoldModel, now: newer, built: newer });
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await expect.poll(() => onHoldModel.mock.lastCall).toEqual([true]);
+  });
+
+  it("does not start on a shape that is known to be older than the draft", async () => {
+    await using panel = await openOnMain();
+    const { isOn, isOnMain, now, screen, show } = panel;
+    await show({ isLoaded: false });
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await isOnMain(false);
+    // The draft itself comes a moment later.
+    const newestRevision = now.draftRevision + 1;
+    await show({ isLoaded: false, newestRevision });
+    await isOn("Add hole", false);
+    await show({ newestRevision });
+    await isOn("Add hole", false);
+  });
+
+  it.each(["Select", "Escape"])(
+    "goes to a shape that never comes only once, after %s",
+    async (by) => {
+      await using panel = await openOnMain();
+      const { isOn, isOnMain, main, screen, show } = panel;
+      await show({ isLoaded: false });
+      await screen.getByRole("button", { name: "Add hole" }).click();
+      await isOnMain(false);
+      if (by === "Escape") await userEvent.keyboard("{Escape}");
+      else await screen.getByRole("button", { name: by, exact: true }).click();
+      await isOn("Add hole", false);
+      await main.click();
+      await screen.getByRole("button", { name: "Add hole" }).click();
+      await isOn("Add hole", true);
+      await isOnMain(true);
+    },
+  );
+
+  it("closes a tool without a pick when its model goes away", async () => {
+    await using panel = await openWithChat();
+    const { screen } = panel;
+    const fillet = screen.getByRole("button", { name: "Add fillet" });
+    await fillet.click();
+    await expect.element(fillet).toHaveAttribute("aria-pressed", "true");
+    // The branch has another model of the same version.
+    await screen.rerender(panel.panel({ viewer: null }));
+    await screen.rerender(panel.panel({ shows: "batch" }));
+    await expect.element(fillet).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("starts nothing when the user goes back before the shape is there", async () => {
+    await using panel = await openOnMain();
+    const { isOn, isOnMain, main, screen, show, viewer } = panel;
+    await show({ isLoaded: false });
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await isOnMain(false);
+    await main.click();
+    await isOn("Add hole", false);
+    // That shape may never come, so the next one starts right here, and asks before it is added.
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await isOn("Add hole", true);
+    await isOnMain(true);
+    await viewer.click(top);
+    await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByText(/^On Main, this will not be in the preview/))
+      .toBeVisible();
+  });
+
+  it("stays on Main for what Now cannot take", async () => {
+    await using panel = await openOnMain();
+    const { isOn, isOnMain, now, screen, show, viewer } = panel;
+    const staysFor = async (name: string) => {
+      await screen.getByRole("button", { name }).click();
+      await isOn(name, true);
+      await isOnMain(true);
+      await screen.getByRole("button", { name: "Select", exact: true }).click();
+    };
+    // A side of the plate has no name.
+    await viewer.click(side);
+    await staysFor("Add hole");
+    await staysFor("Add fillet");
+    // Its build stopped, it is older than the draft, or it has no face to start from.
+    const stop = { featureId: null, reason: "not-supported", message: "Not supported." } as const;
+    for (const built of [
+      { ...now, stop },
+      { ...now, draftRevision: 1 },
+      { ...now, namedFaces: [] },
+    ]) {
+      await show({ built });
+      await staysFor("Add hole");
+    }
+    // The draft has pushed the face that was picked, so only the other end is still there.
+    const start = face.replace("CapType.END", "CapType.START");
+    await show({ built: { ...now, namedFaces: [{ faceId: "T60", face: start, part }] } });
+    await viewer.click(top);
+    await staysFor("Add hole");
+  });
+
+  it("asks first when a hole on Main would not be in the preview", async () => {
+    await using panel = await openOnMain();
+    const { isOnMain, screen, server, viewer } = panel;
+    const count = server.features.length;
+    await viewer.click(side);
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    // Then another face after all, which Now does have.
+    await viewer.click(top);
+    // A missing size comes first.
+    const size = screen.getByRole("textbox", { name: "Diameter" });
+    await size.fill("");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Type a size.")).toBeVisible();
+    await size.fill("5 mm");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByText(/^On Main, this will not be in the preview/))
+      .toBeVisible();
+    expect(server.features).toHaveLength(count);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBe(count + 2);
+    await isOnMain(true);
+  });
+});
+
+it("asks before it adds a hole that this computer has not built the part for yet", async () => {
+  await using panel = await openWithChat();
+  const { screen, server, viewer } = panel;
+  const face = `qCapEntity(makeId("${BASE}"), CapType.END, EntityType.FACE)`;
+  const part = `qCreatedBy(makeId("${BASE}"), EntityType.BODY)`;
+  const question = screen.getByText(/^This computer has not built the newest draft/);
+  const start = async (tool: string, size: string) => {
+    await screen.getByRole("button", { name: tool }).click();
+    await viewer.click({ normal: [0, 0, 1], point: [0.02, 0.01, 0.012] });
+    await screen.getByRole("textbox", { name: size }).fill("5 mm");
+    await userEvent.keyboard("{Enter}");
+  };
+  const count = server.features.length;
+  await screen.rerender(panel.panel({ canBuild: true }));
+  await start("Add hole", "Diameter");
+  await expect.element(question).toBeVisible();
+  expect(server.features).toHaveLength(count);
+  // It is done, so there is nothing left to ask.
+  const built = { ...rebuiltHere(server), syncedFaces: [{ faceId: "JXK", face, part }] };
+  await screen.rerender(panel.panel({ built }));
+  await expect.element(question).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Add hole" }).first().click();
+  await expect.poll(() => server.features.length).toBe(count + 2);
+  expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
+
+  // Whoever does not want to wait can go on.
+  await act(() => server.save("user", bracket));
+  await screen.rerender(panel.panel({ built, canBuild: true }));
+  await start("Add hole", "Diameter");
+  await expect.element(question).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => server.features.length).toBe(count + 2);
+  expect(JSON.stringify(server.features.slice(-2))).toContain('"deterministicIds":["JXK"]');
+
+  // With only a name or a color changed, the hole still gets the name of its face.
+  const looks: Looks = [
+    {
+      madeBy: OnshapeFeatureId.make(BASE),
+      nth: 0,
+      name: "Plate",
+      given: { count: 1, min: [-0.04, -0.025, 0], max: [0.04, 0.025, 0.027] },
+    },
+  ];
+  await act(() => server.save("agent", bracket, [], looks));
+  const renamed: CadLocalResult = {
+    ...built,
+    draftRevision: server.state.draft.revision,
+    stop: null,
+    namedFaces: [{ faceId: "T65", face, part }],
+  };
+  await screen.rerender(panel.panel({ built: renamed, now: renamed, canBuild: true }));
+  // Picked first, a side keeps the tool on Main.
+  await viewer.click({ id: "JSide", normal: [0, -1, 0], point: [0.01, -0.025, 0.006] });
+  await start("Add hole", "Diameter");
+  await expect.poll(() => server.features.length).toBe(count + 2);
+  expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
+
+  // A push of Onshape's own shape has no preview either way.
+  await screen.rerender(panel.panel({ built, canBuild: true }));
+  await act(() => server.save("user", bracket, [], []));
+  await start("Extrude a face", "Depth");
+  await expect.poll(() => server.features.length).toBe(count + 1);
 });
 
 it("adds a hole on Onshape's shape by the face's name once this computer knows it", async () => {

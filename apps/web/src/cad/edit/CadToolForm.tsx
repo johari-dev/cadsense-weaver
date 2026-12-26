@@ -46,6 +46,9 @@ export const TOOL_PROBLEMS = {
   "unnamed-face": msg(
     "This face cannot be used yet. On a shape from this computer, pick the flat start or end of the extrude that the part began with.",
   ),
+  "unnamed-face-but-main": msg(
+    "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with. If the face is on Main too, choose Main, click it there, and pick the tool again.",
+  ),
   "draft-moved": msg(
     "The draft has changed since. Close this and pick the face again on the new shape.",
   ),
@@ -53,6 +56,16 @@ export const TOOL_PROBLEMS = {
   depth: msg("Type a depth, or drill through."),
   "depth-unit": msg("Add a unit to the depth, such as 6 mm or 0.25 in."),
 } satisfies Record<ToolProblem, unknown>;
+
+/** What to ask before saving a feature that this computer cannot build then, though it could have. */
+export const PREVIEW_DOUBTS = {
+  "not-built": msg(
+    "This computer has not built the newest draft yet, so this will not be in the preview. Wait a moment, or press Enter to add it anyway.",
+  ),
+  "on-main": msg(
+    "On Main, this will not be in the preview. Choose Now to add it there, or press Enter to add it here anyway.",
+  ),
+};
 
 function ToolField(props: {
   readonly label: string;
@@ -199,8 +212,9 @@ export function CadToolForm(props: {
           </ToggleGroup>
         ) : null}
         <Button
+          // Not `disabled`, or it would lose the focus, and Enter could not answer a question.
+          aria-disabled={props.saving}
           aria-label={m(TOOL_NAMES[tool.kind])}
-          disabled={props.saving}
           size="icon-xs"
           type="submit"
         >

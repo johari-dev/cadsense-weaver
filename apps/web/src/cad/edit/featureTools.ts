@@ -71,6 +71,7 @@ export type ToolProblem =
   | "position"
   | "face-in-use"
   | "unnamed-face"
+  | "unnamed-face-but-main"
   | "draft-moved"
   | "variable-below"
   | "depth"

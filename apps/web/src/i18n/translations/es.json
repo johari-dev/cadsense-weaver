@@ -8276,5 +8276,8 @@
   "1c29588db7bc3623": "El borrador ha cambiado desde que se generó esta forma. Inténtalo de nuevo cuando esté la nueva.",
   "41e939bc5d50f7de": "Este ordenador no pudo generar todo el borrador, así que no se puede añadir nada a su forma.",
   "0ffaf0f03ad5f732": "Esta cara todavía no se puede usar. En una forma de este ordenador, elige la cara plana inicial o final de la extrusión con la que empezó la pieza.",
-  "21ce29ba6958c96a": "Esta forma aún no tiene ninguna cara que esta herramienta pueda usar. Aquí solo sirve el inicio o el final de la extrusión con la que empezó una pieza."
+  "21ce29ba6958c96a": "Esta forma aún no tiene ninguna cara que esta herramienta pueda usar. Aquí solo sirve el inicio o el final de la extrusión con la que empezó una pieza.",
+  "0f50ca50581eb3ce": "En Principal, esto no saldrá en la vista previa. Elige Ahora para añadirlo allí o pulsa Intro para añadirlo aquí de todos modos.",
+  "c97f58c893793b82": "Este ordenador todavía no ha generado el borrador más reciente, así que esto no saldrá en la vista previa. Espera un momento o pulsa Intro para añadirlo de todos modos.",
+  "750a20bc517cb9e4": "Esta cara todavía no se puede usar en una forma de este ordenador. Elige la cara plana inicial o final de la extrusión con la que empezó la pieza. Si la cara también está en Principal, elige Principal, haz clic en ella allí y vuelve a elegir la herramienta."
 }
