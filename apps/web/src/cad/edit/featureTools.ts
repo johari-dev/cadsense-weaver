@@ -1,7 +1,14 @@
-import { type CadOperation, type OnshapeFeature, OnshapeFeatureId } from "@t3tools/contracts";
+import {
+  type CadDraft,
+  type CadLocalResult,
+  type CadOperation,
+  type OnshapeFeature,
+  OnshapeFeatureId,
+} from "@t3tools/contracts";
 
 import { randomUUID } from "~/lib/utils";
 
+import { savedNamesOf } from "./batchFindings";
 import type { CadEditPick } from "./cadEditing";
 import {
   isReadable,
@@ -156,16 +163,40 @@ const pickedOn = ({ id, partId, named }: CadEditPick) =>
     ? { face: { id }, part: { id: partId } }
     : { face: { query: named.face }, part: { query: named.part } };
 
+/**
+ * A hole on Onshape's shape by the name of its face, which this computer can build as well. Only while the
+ * draft has no changes, because its faces can look otherwise after them, and with the names of this very draft.
+ */
+export const withSyncedName = (
+  tool: FeatureTool,
+  draft: Pick<CadDraft, "revision" | "operations" | "variableChanges">,
+  built: Pick<CadLocalResult, "draftRevision" | "syncedFaces"> | null,
+): FeatureTool => {
+  if (tool.kind !== "hole" || tool.pick === null || built?.draftRevision !== draft.revision)
+    return tool;
+  if (draft.operations.length > 0 || draft.variableChanges.length > 0) return tool;
+  const { pick } = tool;
+  const known = built.syncedFaces?.find(({ faceId }) => faceId === pick.id);
+  if (known === undefined) return tool;
+  return { ...tool, pick: { ...pick, named: { face: known.face, part: known.part } } };
+};
+
 /** Whether a new feature that is not in Onshape yet would share this face with the tool's own. */
 const isFaceInUse = (tool: FeatureTool, unsynced: Features): boolean => {
-  if (tool.kind !== "extrude" && tool.kind !== "hole") return false;
-  const id = JSON.stringify(tool.pick?.id);
+  if ((tool.kind !== "extrude" && tool.kind !== "hole") || tool.pick === null) return false;
+  const { id } = tool.pick;
+  const names = savedNamesOf(
+    id,
+    unsynced.map(({ featureId }) => featureId),
+  );
+  const forms = [id, ...names.map((name) => `query=${name};`)].map((form) => JSON.stringify(form));
   return unsynced.some(({ featureType, parameters }) => {
     // Holes share a face well. An extrude replaces it, and takes away what others start from.
     const conflicts =
       featureType === "extrude" ||
       (tool.kind === "extrude" && ["newSketch", "fillet", "chamfer"].includes(featureType));
-    return conflicts && JSON.stringify(parameters ?? null).includes(id);
+    const text = JSON.stringify(parameters ?? null);
+    return conflicts && forms.some((form) => text.includes(form));
   });
 };
 

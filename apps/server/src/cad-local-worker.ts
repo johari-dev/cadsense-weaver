@@ -12,6 +12,7 @@ import { FeatureScriptRuntime, sketchReferences } from "@t3tools/featurescript";
 import { type BuiltDraft, makeBuilder } from "./cad/local/buildDraft.ts";
 import { differingPlaces } from "./cad/local/differingPlaces.ts";
 import { endWithParent } from "./cad/local/endWithParent.ts";
+import { namesInOnshape } from "./cad/local/namesInOnshape.ts";
 import { shapeDifference } from "./cad/local/shapeDifference.ts";
 import type { BuildAnswer, BuildRequest, Comparison } from "./cad/local/workerMessages.ts";
 
@@ -56,7 +57,7 @@ const build = makeBuilder(runtime, {
 
 const compare = (
   { onshape }: BuildRequest,
-  { stop, model }: Pick<BuiltDraft, "stop" | "model">,
+  { stop, model, namedFaces }: Pick<BuiltDraft, "stop" | "model" | "namedFaces">,
 ): Comparison => {
   if (onshape === null || stop !== null) return { result: "not-compared" };
   const theirs = onshape.path === null ? null : NodeFS.readFileSync(onshape.path);
@@ -65,7 +66,10 @@ const compare = (
     return difference === null ? { result: "same" } : { result: "differs", ...difference };
   }
   const how = shapeDifference(model, theirs);
-  return how === null ? { result: "same" } : { result: "differs", how, places: null };
+  if (how !== null) return { result: "differs", how, places: null };
+  return model === null || theirs === null
+    ? { result: "same" }
+    : { result: "same", names: namesInOnshape(model, theirs, namedFaces) };
 };
 send({ type: "ready" });
 
@@ -84,7 +88,7 @@ for await (const line of NodeReadline.createInterface({ input: process.stdin }))
     id,
     ...built,
     modelId,
-    comparison: compare(request, { stop: built.stop, model }),
+    comparison: compare(request, { ...built, model }),
     memoryBytes: runtime.memoryBytes(),
   });
 }

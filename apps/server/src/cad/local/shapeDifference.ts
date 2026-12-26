@@ -445,7 +445,7 @@ const makePairing = <A>(items: ReadonlyArray<A>, fits: (item: A, one: A) => bool
 };
 
 /** Whether two faces are as large and in the same place, as far as their meshes can tell. */
-const isSameFace = (ours: Face, theirs: Face) => {
+export const isSameFace = (ours: Face, theirs: Face) => {
   // One mesh can have a triangle for a sliver where the other has none.
   const [tiny, sliver] = [AREA_SQUARE_METERS, 10 * AREA_SQUARE_METERS];
   if (theirs.area <= tiny) return ours.area <= sliver;
