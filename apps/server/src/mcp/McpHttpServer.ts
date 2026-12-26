@@ -22,6 +22,7 @@ import * as CadBatches from "../cad/batch/CadBatches.ts";
 import { CAD_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
 import * as CadPartAndRobot from "../cad/assembly/CadPartAndRobot.ts";
 import * as CadLocalRebuilds from "../cad/local/CadLocalRebuilds.ts";
+import * as CadDrives from "../cad/mechanism/CadDrives.ts";
 import * as CadMirror from "../cad/mirror/CadMirror.ts";
 import * as CadModels from "../cad/models/CadModels.ts";
 import * as CadAssemblies from "../cad/assembly/CadAssemblies.ts";
@@ -49,6 +50,7 @@ import { CadToolkit } from "./toolkits/cad/tools.ts";
 import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
 import * as CadPlace from "./toolkits/cad/place.ts";
+import * as CadDrive from "./toolkits/cad/drive.ts";
 import * as CadRobot from "./toolkits/cad/robot.ts";
 import { McpServersToolkit } from "./toolkits/mcpServers/tools.ts";
 import * as McpServersHandlers from "./toolkits/mcpServers/handlers.ts";
@@ -1064,6 +1066,11 @@ export const cadRobotToolkitWith = (options: Parameters<typeof CadRobot.layerWit
   );
 const layerCadRobotToolkit = cadRobotToolkitWith({ canPlace: CAD_PLACING_ENABLED });
 
+export const layerCadDriveToolkit = servedToolkitRegistration(
+  CadDrive.CadDriveToolkit,
+  CadDrive.layer,
+);
+
 export const layerCadPlaceToolkit = servedToolkitRegistration(
   CadPlace.CadPlaceToolkit,
   CadPlace.layer,
@@ -1089,6 +1096,7 @@ export const layerTools = Layer.mergeAll(
   CAD_ENABLED
     ? Layer.mergeAll(
         layerCadToolkit,
+        layerCadDriveToolkit.pipe(Layer.provide(CadDrives.layer)),
         // One of them draws at a time, so both must share the service.
         Layer.merge(layerCadViewToolkit, layerCadRobotToolkit).pipe(
           Layer.provide(CadPictures.layer),
