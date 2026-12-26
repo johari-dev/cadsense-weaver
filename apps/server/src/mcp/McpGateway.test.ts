@@ -8,6 +8,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  McpServerName,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -29,7 +30,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
-import * as McpSignInNotices from "./McpSignInNotices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -349,7 +349,6 @@ const handlerFor = (
         McpGatewayHttp.layer.pipe(
           Layer.provide(layerServices),
           Layer.provide(registry),
-          Layer.provide(McpSignInNotices.layer.pipe(Layer.provide(layerServices))),
           Layer.provide(
             ServerSettings.ServerSettingsService.layerTest({
               mcpGatewayEnabled: options.enabled,
@@ -765,46 +764,36 @@ it.live("ends routes and dispatches already waiting when the thread's route goes
   }).pipe(Effect.scoped),
 );
 
-it.live("asks for a sign-in when a routed grant is lost, and recovers without a restart", () =>
+it.live("tells a sign-in that can't be used just now from one that has ended", () =>
   Effect.gen(function* () {
-    const { route, services, upstream, servers, logs, gateway } = yield* setup;
+    const { route, services, upstream, servers, gateway } = yield* setup;
     const projections = Context.get(services, ProjectionStore.ProjectionStoreV2);
-    const notices = projections
-      .getThreadRecords(threadA, ["turnItems"])
-      .pipe(
-        Effect.map((records) => records.turnItems.filter((item) => item.type === "system_notice")),
-      );
     yield* route();
     const { handler } = yield* handlerFor(services, { enabled: true, servers });
     yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    upstream.refused.add("first");
-    upstream.refused.add("second");
-
-    // A failed handshake is the provider's startup failure: no notice from the relay, but the
-    // gateway tells the adapter, which shows the card.
-    const startup = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    assert.strictEqual(startup.status, 401);
-    assert.deepStrictEqual(yield* notices, []);
-    assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
-
-    // A call mid-turn has no adapter to report it, so the relay posts the card itself.
-    const lost = yield* call(handler, "/mcp/up/logs", {
+    const use = call(handler, "/mcp/up/logs", {
       bearer: "session-a",
       body: rpc("tools/call", 5),
       headers: { "mcp-session-id": "upstream-session" },
     });
-    assert.strictEqual(lost.status, 401);
-    const [notice] = yield* notices;
-    assert.deepInclude(notice ?? {}, {
-      type: "system_notice",
-      mcpSignIn: { server: "logs" },
-    });
 
-    // Signing in again through T3 serves the same routed session on its next request.
-    upstream.refused.clear();
-    yield* signIn(logs).pipe(Effect.provide(services));
-    const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
-    assert.strictEqual(recovered.status, 200);
+    // Refused twice, but the sign-in is still held: nobody is told to remove the server.
+    upstream.refused.add("first");
+    upstream.refused.add("second");
+    const refused = yield* use;
+    assert.strictEqual(refused.status, 503);
+    assert.include(yield* Effect.promise(() => refused.text()), "Try again later");
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+
+    yield* McpClientOAuth.McpClientOAuth.pipe(
+      Effect.flatMap((oauth) => oauth.signOutOf(McpServerName.make("logs"))),
+      Effect.provide(services),
+    );
+    const ended = yield* use;
+    assert.strictEqual(ended.status, 401);
+    assert.include(yield* Effect.promise(() => ended.text()), "add it in the agent's own settings");
+    assert.isTrue(yield* gateway.signInRequired(threadA, "logs"));
+    const { turnItems } = yield* projections.getThreadRecords(threadA, ["turnItems"]);
+    assert.deepStrictEqual(turnItems, []);
   }).pipe(Effect.scoped),
 );

@@ -731,7 +731,18 @@ live("shows Onshape's shape, and says why, when the rebuild has nothing more to 
     const now = yield* draft;
     const failed = { featureId: null, message: "Not as Onshape has it." };
     for (const [rebuild, reason] of [
-      [Effect.succeed(rebuilt(now, plateIds.edges)), 'ended at "Slot edges"'],
+      [
+        Effect.succeed(rebuilt(now, plateIds.edges)),
+        'ended at "Slot edges" (Onshape may still build it):',
+      ],
+      [
+        Effect.succeed(
+          rebuilt(now, plateIds.edges, {
+            stop: { ...failed, reason: "not-supported", isFinal: true },
+          }),
+        ),
+        "writing it another way does not help here",
+      ],
       [
         Effect.succeed(
           rebuilt(now, plateIds.outline, {

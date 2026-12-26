@@ -51,6 +51,7 @@ const [DOCUMENT, OTHER, WORKSPACE, VERSION] = ["d", "e", "9", "3"].map(id) as [
   string,
   string,
 ];
+const SPARE = id("f");
 const [ROBOT, SECOND, PLATE, ARM, MOTOR] = ["a", "b", "4", "5", "6"].map(id) as [
   string,
   string,
@@ -95,6 +96,8 @@ const makeOnshape = () => {
     status: (_path: string): number => 200,
     /** The version of a tab alone, as the list of tabs says it. None unless a test sets one. */
     tabVersions: {} as Record<string, string>,
+    /** Its Part Studios as the list of tabs has them now, whether the robot uses them or not. */
+    studios: [] as ReadonlyArray<string>,
     /** What holds the pieces of every assembly. Onshape says nothing of it unless a test does. */
     mates: undefined as ReadonlyArray<object> | undefined,
     /** What a tab is made of. */
@@ -137,7 +140,12 @@ const makeOnshape = () => {
     if (path.endsWith("/elements"))
       return {
         body: [
-          ...[ROBOT, SECOND].map((one) => ({ id: one, name: `Robot ${one[0]}` })),
+          ...[ROBOT, SECOND].map((one) => ({
+            id: one,
+            name: `Robot ${one[0]}`,
+            elementType: "ASSEMBLY",
+          })),
+          ...onshape.studios.map((one) => ({ id: one, name: "Studio", elementType: "PARTSTUDIO" })),
           ...Object.entries(onshape.tabVersions).map(([one, microversionId]) => ({
             id: one,
             name: `Tab ${one[0]}`,
@@ -145,6 +153,7 @@ const makeOnshape = () => {
           })),
         ],
       };
+    if (path.endsWith("/currentmicroversion")) return { body: { microversion: onshape.now } };
     if (path.endsWith("/features"))
       return { body: { isComplete: true, features: onshape.features[tab] ?? [] } };
     if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shapeOf(tab).faces) };
@@ -292,52 +301,47 @@ const hold = Effect.fnUntraced(function* (onshape: World["onshape"], ending: str
   return { reached: Deferred.await(reached), release: Deferred.succeed(released, undefined) };
 });
 
-robotTest(
-  "R2.1 R2.4 reads every shape once, the user's own first, and a bought one as it is",
-  (world) =>
-    Effect.gen(function* () {
-      const { onshape, shapeReads } = world;
-      const assemblies = yield* world.start;
-      assert.isNull(yield* statusOf(assemblies));
-      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
-      const { revision, assembly } = yield* assemblies.read({ threadId });
-      assert.lengthOf(assembly.pieces, 4);
-      const status = yield* settled(assemblies);
-      assert.deepInclude(status, {
-        name: "Robot a",
-        url: linkTo(ROBOT),
-        revision,
-        shapes: ["ready", "ready", "ready"],
-        stoppedBy: null,
-        isDrawingBroken: false,
-      });
-      assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
-      assert.strictEqual(
-        status.robot?.modelId,
-        (yield* assemblies.readModel({ threadId })).modelId,
-      );
-      const { now } = onshape;
-      assert.deepEqual(
-        shapeReads().map(({ path }) => path),
-        [
-          `/partstudios/d/${DOCUMENT}/m/${now}/e/${ARM}/gltf`,
-          `/partstudios/d/${DOCUMENT}/m/${now}/e/${PLATE}/gltf`,
-          `/partstudios/d/${OTHER}/v/${VERSION}/e/${MOTOR}/gltf`,
-        ],
-      );
-      const ofMotor = onshape.calls.filter(({ path }) => path.includes(`/e/${MOTOR}`));
-      assert.lengthOf(ofMotor, 3);
-      for (const { query } of ofMotor) assert.strictEqual(query?.configuration, "Teeth=12");
+robotTest("R2.1 R2.4 reads every shape once, and a bought one as it is", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    assert.isNull(yield* statusOf(assemblies));
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const { revision, assembly } = yield* assemblies.read({ threadId });
+    assert.lengthOf(assembly.pieces, 4);
+    const status = yield* settled(assemblies);
+    assert.deepInclude(status, {
+      name: "Robot a",
+      url: linkTo(ROBOT),
+      revision,
+      shapes: ["ready", "ready", "ready"],
+      stoppedBy: null,
+      isDrawingBroken: false,
+    });
+    assert.deepEqual(yield* world.drawn, ["Motor", "Left", "Right", "Arm"]);
+    assert.strictEqual(status.robot?.modelId, (yield* assemblies.readModel({ threadId })).modelId);
+    const { now } = onshape;
+    assert.sameMembers(
+      shapeReads().map(({ path }) => path),
+      [
+        `/partstudios/d/${OTHER}/v/${VERSION}/e/${MOTOR}/gltf`,
+        `/partstudios/d/${DOCUMENT}/m/${now}/e/${PLATE}/gltf`,
+        `/partstudios/d/${DOCUMENT}/m/${now}/e/${ARM}/gltf`,
+      ],
+    );
+    const ofMotor = onshape.calls.filter(({ path }) => path.includes(`/e/${MOTOR}`));
+    assert.lengthOf(ofMotor, 3);
+    for (const { query } of ofMotor) assert.strictEqual(query?.configuration, "Teeth=12");
 
-      // Another thread, and the same one after a restart.
-      const other = ThreadId.make("other");
-      yield* assemblies.open({ threadId: other, url: linkTo(ROBOT) });
-      assert.deepEqual((yield* settled(assemblies, other)).robot, status.robot);
-      const restarted = yield* world.start;
-      yield* restarted.sync({ threadId });
-      assert.strictEqual((yield* settled(restarted)).revision, revision);
-      assert.lengthOf(shapeReads(), 3);
-    }),
+    // Another thread, and the same one after a restart.
+    const other = ThreadId.make("other");
+    yield* assemblies.open({ threadId: other, url: linkTo(ROBOT) });
+    assert.deepEqual((yield* settled(assemblies, other)).robot, status.robot);
+    const restarted = yield* world.start;
+    yield* restarted.sync({ threadId });
+    assert.strictEqual((yield* settled(restarted)).revision, revision);
+    assert.lengthOf(shapeReads(), 3);
+  }),
 );
 
 robotTest("R2.1 two threads that ask at once wait for one read", (world) =>
@@ -1228,6 +1232,12 @@ robotTest(
     }),
 );
 
+const untilReads = (shapeReads: World["shapeReads"], count: number) =>
+  Effect.sync(() => shapeReads().length >= count).pipe(
+    Effect.repeat({ until: (areThere) => areThere, schedule: Schedule.spaced("5 millis") }),
+    TestClock.withLive,
+  );
+
 robotTest("R4.16 a shape that somebody else got meanwhile is not read again", (world) =>
   Effect.gen(function* () {
     const { onshape, shapeReads } = world;
@@ -1238,15 +1248,50 @@ robotTest("R4.16 a shape that somebody else got meanwhile is not read again", (w
     const released = yield* Deferred.make<void>();
     const isHeld = (path: string) => path.endsWith("/gltf") && !path.includes(last);
     onshape.before = (path) => (isHeld(path) ? Deferred.await(released) : Effect.void);
-    // Three at a time, so its turn comes only after the others.
-    onshape.assemblies[ROBOT] = [PLATE, ARM, MOTOR, last].map((tab) => ({ name: tab, tab }));
+    // Four at a time, so its turn comes only after the others.
+    onshape.assemblies[ROBOT] = [PLATE, ARM, MOTOR, id("9"), last].map((tab) => ({
+      name: tab,
+      tab,
+    }));
     yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* untilReads(shapeReads, 4);
     yield* assemblies.open({ threadId: other, url: linkTo(SECOND) });
     yield* settled(assemblies, other);
     yield* Deferred.succeed(released, undefined);
-    assert.deepEqual((yield* settled(assemblies)).shapes, ["ready", "ready", "ready", "ready"]);
-    assert.lengthOf(shapeReads(), 4);
+    assert.deepEqual((yield* settled(assemblies)).shapes, Array(5).fill("ready"));
+    assert.lengthOf(shapeReads(), 5);
   }),
+);
+
+// Ways this can go wrong: the tab that takes longest begins when the others are done, or many copies of one
+// part are taken for many parts; more are read at once than intended; or something is asked for twice.
+robotTest(
+  "P1.8 begins with the tabs that the assembly uses the most parts of, four at once",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, shapeReads } = world;
+      const assemblies = yield* world.start;
+      const kinds = Array.from({ length: 6 }, (_, at) => `f${at}`.padEnd(24, "0"));
+      onshape.assemblies[ROBOT] = [
+        ...kinds.map((tab) => ({ name: tab, tab })),
+        ...Array.from({ length: 20 }, (_, at) => ({ name: `Copy ${at}`, tab: kinds[3]! })),
+        ...["A", "B"].map((partId) => ({ name: partId, tab: kinds[4]!, partId })),
+        ...["A", "B", "C"].map((partId) => ({ name: `Last ${partId}`, tab: kinds[5]!, partId })),
+      ];
+      const released = yield* Deferred.make<void>();
+      onshape.before = (path) => (path.endsWith("/gltf") ? Deferred.await(released) : Effect.void);
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* untilReads(shapeReads, 4);
+      // And a while for one too many.
+      yield* TestClock.withLive(Effect.sleep("100 millis"));
+      const begun = shapeReads().map(({ path }) => /\/e\/(\w+)/.exec(path)![1]);
+      // Which of the four asks first depends on the disk.
+      assert.sameMembers(begun, [kinds[5]!, kinds[4]!, kinds[0]!, kinds[1]!]);
+      yield* Deferred.succeed(released, undefined);
+      assert.deepEqual((yield* settled(assemblies)).shapes, Array(6).fill("ready"));
+      const asked = onshape.calls.map(({ path, query }) => `${path} ${JSON.stringify(query)}`);
+      assert.lengthOf(new Set(asked), asked.length);
+    }),
 );
 
 robotTest("R4.17 a whole robot stays when a lost shape cannot be read again", (world) =>
@@ -1636,6 +1681,47 @@ robotTest("D17 lets go of a part's shape once the last source turned out to be e
     assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
     assert.notInclude(yield* inUse, extra.shapes[0]);
   }),
+);
+
+robotTest(
+  "W2 W3 W7 finds a Part Studio of its own document to send what is placed through",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      // The motor's document is another one. The arm's tab makes one kind of part, the plate's two.
+      onshape.assemblies[ROBOT] = [...robot, { name: "Rib", tab: PLATE, partId: "RIB" }];
+      onshape.assemblies[SECOND] = robot.filter(({ isLinked }) => isLinked);
+      onshape.studios = [];
+      const assemblies = yield* world.start;
+      const studioFor = (tab: string, ...tried: ReadonlyArray<string>) =>
+        assemblies.studioFor({
+          threadId,
+          on: onTab(tab),
+          tried: tried.map((one) => OnshapeElementId.make(one)),
+        });
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(assemblies);
+      const asked = onshape.calls.length;
+      assert.strictEqual(yield* studioFor(ROBOT), ARM);
+      assert.strictEqual(yield* studioFor(ROBOT, ARM), PLATE);
+      // That is known here, without asking Onshape.
+      assert.lengthOf(onshape.calls, asked);
+      assert.isNull(yield* studioFor(ROBOT, ARM, PLATE));
+      // One that the robot has no part of.
+      onshape.studios = [ARM, PLATE, SPARE];
+      onshape.now = id("7");
+      assert.strictEqual(yield* studioFor(ROBOT, ARM, PLATE), SPARE);
+      assert.strictEqual(yield* reasonOf(studioFor(SECOND)), "places-changed");
+
+      onshape.studios = [];
+      yield* assemblies.open({ threadId, url: linkTo(SECOND) });
+      yield* settled(assemblies);
+      assert.isNull(yield* studioFor(SECOND));
+      // Somebody adds one, and nobody has synced since.
+      onshape.studios = [PLATE];
+      onshape.now = id("8");
+      assert.strictEqual(yield* studioFor(SECOND), PLATE);
+    }),
 );
 
 robotTest("a mate that moved nothing is a change, and is still there after a restart", (world) =>

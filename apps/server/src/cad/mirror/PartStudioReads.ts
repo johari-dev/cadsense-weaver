@@ -287,7 +287,7 @@ export const make = (
       /** Null when Onshape does not say. */
       tabVersion: Option.getOrNull(decodeTabVersion(element.microversionId)),
       nameOf: (id: OnshapeElementId) =>
-        textOf(elements.find((candidate) => candidate.id === id)?.name) ?? "Variable Studio",
+        textOf(elements.find((candidate) => candidate.id === id)?.name),
     };
   });
 

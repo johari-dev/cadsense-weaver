@@ -1915,7 +1915,6 @@
   "f82a455291991916": "No se puede abrir el archivo",
   "77b5f98f1f9a4ca7": "Siguiente",
   "a9c009ddc444e832": "Descartar",
-  "83be7aade7ff6360": "Sesión iniciada",
   "ec21b232e0eacd4a": "Iniciar sesión",
   "ba27e7c4e7a7e907": "No se puede abrir el archivo de atajos de teclado",
   "36c667ef3056f8c7": "Error desconocido al abrir el archivo.",
@@ -2047,17 +2046,6 @@
   "e9787fb7160934a0": "No puedes volver mientras tus cambios van de camino a Onshape. Una vez fusionados, podrás seguir viendo qué ha cambiado desde entonces.",
   "b359fdc89c768a3a": "Los valores de Variable Studios son los actuales, salvo donde esta versión los cambió.",
   "91121830d4555a3f": "Continuar desde aquí",
-  "8455422b0528b5f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " pieza nueva, no está en Onshape."],
-        "many": [["count"], " piezas nuevas, no están en Onshape."],
-        "other": [["count"], " piezas nuevas, no están en Onshape."]
-      }
-    ]
-  ],
   "ed51fdcbb49c93c1": "No se pudo abrir el enlace.",
   "fca27cf2f3dfaccd": "No se pudo cancelar.",
   "8d870b2068d01d62": "No se pudo abrir la pieza.",
@@ -3174,23 +3162,10 @@
       "v": "v"
     }
   ],
-  "0d162264fb191026": ["Turn off ", ["server"], " for agents in Cadsense Weaver"],
-  "247271111f0b1553": ["Iniciar sesión en ", ["server"]],
-  "44217ed844aab32e": ["No volver a pedir iniciar sesión en ", ["server"]],
-  "7833bb766b06f6d4": "No volver a preguntar",
-  "34866ffe6c166212": "Desactivar",
-  "f43fa890850a3e27": "Desactivado",
   "6e033e6754f40bdd": "Activar",
-  "93a12550394c62bc": "Servers from your agents' own configs. Adding one copies it to Cadsense Weaver without changing their files.",
-  "03266c0790a8be16": ["Sesión iniciada en ", ["server"]],
-  "174e208ada06962d": [["server"], " needs a sign-in in Cadsense Weaver"],
-  "40444c5493b45927": "El agente necesita este inicio de sesión para usar el servidor. Lo terminarás en tu navegador.",
-  "8aecbd38f1facf71": "Aprueba el acceso en tu navegador. Después abrirá una página que puede no cargar: copia la dirección de esa página y pégala aquí.",
-  "2281dc87b05d4a4c": "Iniciando sesión…",
-  "f91296e641fed934": "Abrir la página de inicio de sesión",
+  "6b3e7f5da55c96f6": "Se eliminan sus secretos guardados. También se elimina su inicio de sesión, salvo que otro servidor guardado tenga el mismo nombre.",
+  "3d81d4bc4b0ce810": "Se eliminan sus secretos guardados.",
   "2d951e0612bc14d6": "Copiar enlace",
-  "880d3e6e7ff86899": "Dirección de la página que abrió tu navegador",
-  "e52585cdfcf317cf": "Terminar de iniciar sesión",
   "64e950d19d0040cd": "No se pudo renderizar el diagrama.",
   "d10c9348f818220f": "No se pudo cargar el renderizador de diagramas.",
   "a257fdaf5b8d5def": "Expandir diagrama",
@@ -4375,12 +4350,12 @@
   "da160fc1ca06fab5": ["Cerrar ", ["name"]],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "a30bab612a9993f9": "Piezas",
-  "4dacce77e010579a": "Nuevas, quizá en Onshape",
-  "5f161ebdf6ca68a5": "Nuevas, no están en Onshape",
   "252afd47fd479350": "Piezas compradas",
   "b2b5ab84bf342e8b": "sin colocar",
   "5b9a5d5bab8d0285": "Este ensamblaje está vacío.",
   "207fdb9952893c4f": "Ninguna pieza tiene este nombre.",
+  "896f557e8904de2c": "Nuevas, no están en Onshape.",
+  "8eb9a8b86ee1bb28": "Nueva, quizá en Onshape.",
   "71e76e863097aec0": "De otro documento",
   "7d04b60f57cfa3bf": [
     [
@@ -4392,31 +4367,8 @@
       }
     ]
   ],
-  "a80d76ce3c990560": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " pieza nueva, quizá en Onshape"],
-        "many": [["count"], " piezas nuevas, quizá en Onshape"],
-        "other": [["count"], " piezas nuevas, quizá en Onshape"]
-      }
-    ]
-  ],
-  "5f9ce1ef87b09f67": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " pieza nueva, no está en Onshape"],
-        "many": [["count"], " piezas nuevas, no están en Onshape"],
-        "other": [["count"], " piezas nuevas, no están en Onshape"]
-      }
-    ]
-  ],
   "be60331bb28ef2a7": "Pieza nueva",
   "484c26a6d6198f32": ["En ", ["group"], "."],
-  "f4b71fb27c7353cb": "Tuyo.",
   "8a87998706dbd7fd": "De otro documento, en una versión fija. Solo se puede cambiar allí.",
   "2507cf0af260dd99": ["¿Abrir ", ["name"], " y descartar tus cambios?"],
   "0c87aaf6fa40ce5a": "Tu pieza nueva solo está en este ordenador. Se perderá con todo lo que contiene.",
@@ -4439,6 +4391,44 @@
   ],
   "1f40c29145ca5402": "Abriendo",
   "5e40b66f7fcd5a6d": "Abrir pieza",
+  "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
+  "b44688e6a17c9737": "Para mantenerla en el robot, ábrela desde el espacio de trabajo del robot y vuelve a colocarla.",
+  "d1935a6dc01cf516": "Para mantenerla en el robot, pega su enlace en «Añadir una pieza comprada».",
+  "f5249b8515931c8c": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
+  "87b633905aebaa42": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
+  "d51bd7d003017ff4": "Termina primero el último envío y luego envía estas.",
+  "3f316aebdcbb27c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " pieza nueva es una copia de ",
+          ["name"],
+          ", que no está en el espacio de trabajo del robot en Onshape. Retírala antes de enviar."
+        ],
+        "other": [
+          ["count"],
+          " piezas nuevas son copias de ",
+          ["name"],
+          ", que no está en el espacio de trabajo del robot en Onshape. Retíralas antes de enviar."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Retirarla",
+        "other": "Retirarlas"
+      }
+    ]
+  ],
+  "83b73bd330491b6b": "Se está leyendo tu pieza de Onshape.",
+  "0092c8fbfa699f4e": "Preparando. Puede tardar un momento.",
   "57c8f213ebfbd653": "Dirección del corte",
   "2026ae903a221b82": ["Cortar perpendicular a ", ["name"]],
   "8b680354c3f74429": "Posición del corte",
@@ -4548,11 +4538,10 @@
   "2e1718311bb9aea9": "Sin comprobar por Onshape",
   "0774304ed5b088ed": "Según la última sincronización",
   "e217dbc4deaaabfe": "Formas",
-  "6b44e6302dbc5271": "De Onshape",
   "09ac823980548f5e": "Como antes de la última sincronización",
-  "ade87c0b94288d1a": "Las relaciones de posición no se comprueban",
   "00468ccfa8a2ee1b": "Cargar el resto",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Colocada por el agente.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4570,12 +4559,6 @@
   ],
   "7f65a96032220666": "Deshacer colocación",
   "58166bcf8fb42af3": "Rehacer colocación",
-  "d7447ac64dd53b0f": "Nada comprueba si encajan.",
-  "6209e8087d5fbe12": "Atenuar el robot",
-  "14698c3ab01e81c9": "Mostrar el robot",
-  "852b649af9d06325": "Nueva, quizá en Onshape.",
-  "7101e928fb8b879a": "Nuevas, no están en Onshape.",
-  "5493ac1df23dbf78": "Colocada por el agente.",
   "3f43171afdb752a5": "Ahora no se dibuja. Aún se está construyendo, o tu pieza ya no la genera.",
   "a28dff6e4d10f8e1": "Entendido",
   "368eb73a01ecd1b4": "Sincronizar",
@@ -4687,6 +4670,7 @@
   "050e6e1391f4d88e": "Mantén pulsado para ver antes",
   "62fdf315821def87": "Este enlace no abre un Part Studio de Onshape.",
   "245673e9d8a871e6": "Este enlace no abre un ensamblaje de Onshape.",
+  "ceee2e05c4968b46": "El documento del robot no tiene ningún Part Studio, y las piezas llegan a Onshape a través de uno. Añade uno vacío en Onshape y haz clic en Enviar otra vez.",
   "ccd611791205bfdd": "Abre primero un ensamblaje en este hilo.",
   "733d77ccfaca7178": "Las piezas nuevas acaban de cambiar. Míralas e inténtalo de nuevo.",
   "f64da5e66dac8533": "Esta pieza nueva ya no está. Se retiró o ya está en Onshape.",
@@ -6076,62 +6060,8 @@
   "bb45f1f3e73b1a88": "Mixto",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "bfe8496c33b2169d": "Compactación en segundo plano",
-  "889c35cc22f62748": "Pasarela MCP",
-  "46d479d1b152442f": [["server"], " guardado"],
-  "d4a54e392cc7b9aa": [["server"], " añadido"],
-  "f59c4eab59b5c8dd": "Añadir un servidor MCP",
-  "d3262164682ff1f5": ["Editar ", ["server"]],
-  "ca95ac299bb7a18e": ["Add ", ["server"], " to Cadsense Weaver"],
-  "cb6f5f1a2e8ee3be": "How Cadsense Weaver reaches it",
-  "b9c4c7d3dfe7987e": "Registro del cliente",
-  "e97d4e7821636f8b": "Guardado. Escribe para reemplazarlo.",
-  "29dd981bf838aad1": "Solo si el cliente tiene uno",
-  "34e16e472e713f75": ["Cadsense Weaver doesn't keep these settings: ", ["settings"], "."],
-  "be21b2f58d2e4c60": "Nombre del encabezado",
-  "1894118c5ac15892": "Nombre de la variable",
   "3bcdb4aa83c99ebf": "Valor",
-  "427ae6ae4b00ea39": ["Valor del encabezado ", ["name"]],
-  "9d81377ebcc1ad8c": ["Valor de ", ["name"]],
-  "305dbd9eab931373": "Quitar encabezado",
-  "a8f1086a51ee475d": "Quitar variable",
-  "2226d7644ef2d889": "Every agent gets it from Cadsense Weaver. The agent's own config stays as it is.",
-  "36e2a0868d28e243": "Every agent gets it.",
-  "dc634d8a4725cea7": "URL",
-  "4b38d6d240fa28ea": "Argumentos, uno por línea",
-  "6447d18e36447191": "Encabezados",
-  "9cdd790f59a62a8e": "Variables de entorno",
-  "c9ecf66bcd100d79": "Añadir encabezado",
   "68a76cecbc1e0b6d": "Añadir variable",
-  "2e116dcb2cc9efed": [
-    "Write ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "${NAME}"
-    },
-    " to read a value from environment variables instead of saving it here."
-  ],
-  "8bc4b2121710b2ea": "Registro del cliente",
-  "5f35cdb6701a255d": "Automático",
-  "503855211a14e0ae": "Manual",
-  "c944bf7222363c74": "Use a client you registered with the server, for servers such as Google's that don't let Cadsense Weaver register one.",
-  "116c3a9f4e107384": "Cadsense Weaver registers a client itself when the server signs in with OAuth and allows it.",
-  "43c1f0f9ff920a00": "ID de cliente",
-  "c684ff9c409fc8c0": "Secreto de cliente",
-  "2645be659a9140fb": "Emisor, si no es el del servidor",
-  "7cdd2d273988c65d": "Endpoint de token, si no está en la dirección del emisor",
-  "ef9d2fa913e924e7": "Este servidor MCP ya no existe.",
-  "27b44316eab62b46": "Añadir servidor",
-  "6983a0a4e3ff0f2d": "Cadsense Weaver already has a server with this name.",
-  "d5ae1220fef464ca": "Usa letras minúsculas, dígitos, - y _, empezando por una letra.",
-  "b8f689eb90bde889": "Escribe el comando que inicia el servidor.",
-  "5997d8db800cf069": "Escribe la URL del servidor.",
-  "eed34bc76fe74838": "Escribe una URL http:// o https://.",
-  "7c9b0b2119661b39": "Escribe el ID de cliente que registraste.",
-  "c2ac0eee8da337ef": "Ponle un nombre sin espacios.",
-  "25a4a012dd886310": "Este nombre ya se usa arriba.",
-  "00d8e3b4b0df9b81": "Escribe un valor o quítalo.",
-  "5528dc2da8d80128": "Secreto",
   "db97727a2e498c18": [
     "We do not recommend managing multiple ",
     {
@@ -6706,6 +6636,17 @@
   ],
   "e3f32bcf2e8f7f4e": "Bytes lógicos por operación",
   "2bbe05564ca88fca": "Native counters identify which process is reading or writing. These application-level counters identify known app operations so process spikes can be correlated with specific persistence and logging paths.",
+  "0023a9c2d00793d6": [
+    ["agent"],
+    " necesita que inicies sesión. Quítalo aquí y añádelo en los ajustes propios de ",
+    ["agent"],
+    "."
+  ],
+  "11e61f654b2a27aa": ["No se inició en ", ["agent"], "."],
+  "064058d2c9a63be6": "Servidores MCP guardados",
+  "27e946661a3fa9a4": "Activado",
+  "f1c4783a0181bbc0": ["Guarda un secreto: ", ["names"]],
+  "686771154cd8d490": "De los ajustes propios de un agente, desactivado en Cadsense Weaver",
   "73bdcde8e15c5551": "Selección no disponible",
   "8b479a8cc85ec5d8": "Buscar hilos",
   "d8506254b2ca66a2": "Secreto",
@@ -7219,82 +7160,25 @@
   "c8d5543577ecec87": "Restablecer las instrucciones de títulos de hilos al valor predeterminado",
   "4a1a459e284d0d3e": "Limita los títulos a unas pocas palabras. Empieza por el tema principal.",
   "66029954dc3532cb": "Servidores MCP",
-  "bf9f9b222ea7ed46": "You do not have permission to change settings.",
-  "832f9ca6a9404cd0": "These servers apply to all projects. Select All projects to change them.",
-  "1ed037385c0ab77b": "Servidores de este proyecto",
-  "fd173c391bab727c": "Sign-ins",
-  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
+  "f6d44a8276ec5b0e": ["No se iniciaron la última vez: ", ["names"]],
+  "69d4a32df90b6452": ["Necesitaron iniciar sesión la última vez: ", ["names"]],
+  "280f2049d464fa8f": [
+    "Vienen de los ajustes propios de ",
+    ["agent"],
+    ", así que corrígelos o quítalos allí. Las herramientas de Cadsense Weaver funcionan sin ellos."
+  ],
+  "d98c996595d703b7": "Añadidos en una versión anterior. Los agentes los usan hasta que los quites. Añade los nuevos en los ajustes propios del agente.",
   "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
-  "c02abe5c5d9dd26b": "Agents reach HTTP MCP servers through Cadsense Weaver, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
-  "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
-  "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
   "50c4ca8304c74866": ["No se pudo quitar ", ["server"]],
-  "e63d54d19bfab6c5": [["server"], " quitado"],
   "eed08b094a4a45b1": ["Remove ", ["server"], " from Cadsense Weaver"],
   "3945df5ce3096fc9": ["Cerrar sesión en ", ["server"]],
-  "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
   "e173db335036a4d7": ["Turn ", ["server"], " back on for agents in Cadsense Weaver"],
   "68175de4e6df4d1d": ["¿Quitar ", ["server"], "?"],
-  "88159ef0732ea254": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " servidor MCP requiere atención"],
-        "other": [["count"], " servidores MCP requieren atención"]
-      }
-    ]
+  "a2d51084d800dbf6": [
+    "Los agentes de este proyecto reciben entonces el servidor de todos los proyectos: ",
+    ["address"]
   ],
-  "7acaee18e3a7470e": [["provider"], " requiere iniciar sesión"],
-  "30a9a76e5bc07697": ["No se pudo iniciar en ", ["provider"]],
-  "ed16b7112186fcee": "Encontrados en tus agentes",
-  "ac0e43322ffe0fa7": "Mostrar servidores de",
-  "016a98136f181e3e": "Already in Cadsense Weaver.",
-  "df5c807e528ab795": "Uses SSE, which Cadsense Weaver doesn't support.",
-  "62f675cebd956a18": "Desactivado",
-  "ac63edd4c337ade8": "Turned off in settings. Cadsense Weaver still holds its sign-in.",
-  "0462bb0803bc46c8": "Local",
-  "df1024ed9076eefb": "Runs on this machine. Cadsense Weaver still holds its sign-in.",
-  "4fb23f60717d69d3": "HTTP sin cifrar",
-  "a8d382924c32c59f": "Plain HTTP to another machine; Cadsense Weaver won't send it a sign-in. Cadsense Weaver still holds its sign-in.",
-  "eb18941d08cbd941": "Inaccesible",
-  "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
-  "6e26e63dc5feafca": "Usa encabezados",
-  "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
-  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
-  "599789f783e8fee1": "Sin inicio de sesión",
-  "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
-  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
-  "df44fd2648fe2216": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
-  "28a15c6c51067f3f": "Plain HTTP to another machine; Cadsense Weaver won't send it a sign-in.",
-  "87f474254f5564fe": "Desactivado en la configuración.",
-  "d7bf7c4fdd617190": "Comprobando tus servidores MCP…",
-  "0b5843cf39b250c2": "No se pudieron comprobar tus servidores MCP",
-  "91024f68f8908901": "No hay servidores MCP",
-  "cdbde8a55afbeccc": "Añade uno aquí o desde los servidores que usan tus agentes, más abajo.",
-  "b23637a6f3b224c3": "No MCP servers configured.",
-  "d2186474e9a34805": "Servidor",
-  "e0f1789c4964d62c": "Dirección o comando",
-  "27e7ad8e58037a82": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
-  "19eb5d33bba23381": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
-  "714569a9a89f0c1f": "The MCP gateway is off. Turn it on to use sign-ins here.",
-  "1513719fec2eab1c": "Con sesión iniciada",
-  "09699211838572a5": "Requiere inicio de sesión",
-  "4cfc9c05b5b568d7": "Otros servidores",
-  "4d964b4268e79ca6": "Agents in Cadsense Weaver will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
-  "bb8f7fa07872d958": "Cadsense Weaver signs out unless another configuration uses this sign-in.",
-  "42406d0592ee5ab4": "Agents stop getting it from Cadsense Weaver.",
-  "ce3e67b64d87bb9c": "Cerrando sesión…",
-  "7d15dc75ec276b91": "Leyendo las configuraciones de tus agentes…",
-  "14f96c8b70800339": "No se pudieron leer las configuraciones de tus agentes",
-  "afa0931235ed3081": "No se encontraron servidores MCP",
-  "949f08d9aff2ddd9": "None of Claude, Codex, Grok Build or Antigravity names one in its config.",
-  "3a47c1420ef44a91": "Todos los agentes",
-  "e9f4c03a60bb16e0": "Origen",
-  "1c5d25b5c3efcf91": "Transporte SSE",
-  "239314091a303167": "Added",
-  "3b7f35692d960ae2": "No compatible",
-  "773ccf965339a425": "Add",
+  "66be36ddb1335581": "Los agentes dejan de recibirlo de Cadsense Weaver.",
   "885c3f0f158e54e3": "Monoespaciada del sistema",
   "fcb3d30a4941a9ff": "Restablecer la fuente de la interfaz al valor predeterminado",
   "f34f9a08fba94182": "Everything outside code blocks.",
@@ -7376,7 +7260,6 @@
   "236a3358c0e50ed0": "General",
   "009cca2f3dd7fb4d": "Chat",
   "6cc80e231e32f6d3": "Atajos de teclado",
-  "6d094f19f872ffda": "Herramientas",
   "cb42df13dee0dc91": "Secretos",
   "009d54a3c33f470b": "Storage",
   "b9048fe222bb7936": "Acerca de",
@@ -7414,7 +7297,6 @@
   "c5fe746ec731243f": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador voz anunciar leer en voz alta mensajes actividad pasos",
   "6a6e92b79568d715": "accesibilidad a11y lector de pantalla nvda jaws voiceover orca narrador título de ventana título de pestaña alt tab barra de tareas estado del hilo orden en curso aprobación",
   "0b1746d76383f8d9": "compact compaction context window summarize pause codex claude opencode",
-  "77edc49aa64d5c12": "mcp server gateway sign in oauth token claude codex connector proxy",
   "7db64ecab3d3087b": "cad iniciar sesión cerrar sesión cuenta part studio conexión",
   "d2f2aa0fd4e21fc9": "tab complete autocompletar completado predecir siguiente prompt mensaje claude codex texto fantasma",
   "c6fcc247fc1ddb08": "Restablecer la sugerencia del siguiente prompt al valor predeterminado",
@@ -7453,8 +7335,6 @@
   "6e15bff7b6296497": "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
-  "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
-  "4df2c6808c4dd13b": "import mcp servers claude codex grok antigravity config",
   "9218dce2812c9f0d": "permitir desactivar activar abrir controlar herramientas de vista previa sesiones proyecto anulación",
   "57f4ae0cbcf14d19": "Perfiles del navegador",
   "dde823a184dc8596": "Perfil predeterminado del navegador",
@@ -7868,6 +7748,7 @@
   "d810ec7c6078968a": ["Eliminar ", ["name"]],
   "11f73890c3937756": "Operaciones y variables",
   "ed0e83be5c4c238b": "Mostrar",
+  "5ada4dd68270c9ff": "Añadido",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Esta pieza",
   "e1dba9a36840f16b": "Otro documento",
@@ -7924,7 +7805,6 @@
     ["names"],
     ". Compruébalo antes de fusionar."
   ],
-  "83ab6c409a223b17": "Esta operación no se regeneró en Onshape.",
   "84acaf67487f85b1": "Añadir agujero",
   "5818dfe43f6f728b": "Extruir una cara",
   "6f49840f35868465": "Añadir redondeo",
@@ -7960,6 +7840,8 @@
   "6062abc8cfbbfce1": "Buscando dentro",
   "31b63608686316e5": "No se pudo leer esta zona. Dibújala de nuevo.",
   "238f1adf78fffe0b": "Aquí no hay nada. Dibuja alrededor de una parte del modelo.",
+  "92f64116eb7db158": "Esta operación no se regeneró en Onshape.",
+  "e1e810be13f8cd1a": "En la última sincronización, esta operación falló en Onshape y no estaba en la forma.",
   "16b8ae2d3cbb107d": "Esta herramienta necesita una forma de Onshape. Podrás usarla cuando esta pieza se haya fusionado allí.",
   "a00fc679fdb5331f": "Esta herramienta necesita una forma de Onshape. Elige Principal en la fila de formas para usarla.",
   "2119d95acf97a4ee": "Si el cuadro de chat te hace una pregunta, respóndela primero. Si no, inténtalo de nuevo.",
@@ -8076,10 +7958,16 @@
       }
     ]
   ],
-  "845bf824a0703849": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
-  "392e065b22df15f5": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
-  "6f8245f58e16d864": "Para enviarlas, abre una de tus piezas de este robot.",
-  "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella.",
+  "e1652986a0219f38": ["¿Cerrar ", ["name"], " y enviar?"],
+  "2cc2e88369555bdf": [
+    "Las piezas nuevas llegan a Onshape a través de un Part Studio del espacio de trabajo del robot. ",
+    ["name"],
+    " está en otro lugar, así que se cierra."
+  ],
+  "e5f25997aa2f70c4": "Lo que tú o un agente cambiasteis en ella y no fusionasteis se pierde, junto con su historial. Para conservarlo, cancela y envíalo antes junto a la pieza.",
+  "ad606abaa225a0f1": "Se pierden sus pasos para deshacer y rehacer.",
+  "1d1423f4354e1006": "Cerrar y enviar",
+  "2732556a7815630e": "Descartar cambios y enviar",
   "77f25281e8e28c98": "El robot es más antiguo que la pieza abierta. Sincroniza para actualizarlo.",
   "a4245f5eb5270bca": "Un corte a través de la pieza",
   "13637234b136936e": "El borrador ha cambiado desde entonces. Cierra esto y vuelve a elegir la cara en la forma nueva.",
@@ -8090,5 +7978,22 @@
   "21ce29ba6958c96a": "Esta forma aún no tiene ninguna cara que esta herramienta pueda usar. Aquí solo sirve el inicio o el final de la extrusión con la que empezó una pieza.",
   "0f50ca50581eb3ce": "En Principal, esto no saldrá en la vista previa. Elige Ahora para añadirlo allí o pulsa Intro para añadirlo aquí de todos modos.",
   "c97f58c893793b82": "Este ordenador todavía no ha generado el borrador más reciente, así que esto no saldrá en la vista previa. Espera un momento o pulsa Intro para añadirlo de todos modos.",
-  "750a20bc517cb9e4": "Esta cara todavía no se puede usar en una forma de este ordenador. Elige la cara plana inicial o final de la extrusión con la que empezó la pieza. Si la cara también está en Principal, elige Principal, haz clic en ella allí y vuelve a elegir la herramienta."
+  "750a20bc517cb9e4": "Esta cara todavía no se puede usar en una forma de este ordenador. Elige la cara plana inicial o final de la extrusión con la que empezó la pieza. Si la cara también está en Principal, elige Principal, haz clic en ella allí y vuelve a elegir la herramienta.",
+  "0638c3d9493eae9b": "La configuración determina parte de esta operación. Cámbialo en Onshape.",
+  "618f41f8fe6b3c37": "Atenuar el robot",
+  "67c233e8c51fc24b": "Mostrar el robot",
+  "f6670a564a193815": "De Onshape",
+  "d90c48ca35069c18": "Las relaciones de posición no se comprueban",
+  "7a7e8c7de220ab35": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pieza nueva, solo en este equipo"],
+        "many": [["count"], " piezas nuevas, solo en este equipo"],
+        "other": [["count"], " piezas nuevas, solo en este equipo"]
+      }
+    ]
+  ],
+  "d0fb3b94229eff5a": "No se comprueba el encaje."
 }

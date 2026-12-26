@@ -9,7 +9,6 @@ import {
   type IdleCompactionMode,
   resolveTextGenerationSelectionEnabled,
   type McpServerName,
-  type McpServerProjectOverride,
   type ModelSelection,
   type ProjectId,
   ProjectSettingsOverrides,
@@ -265,25 +264,31 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
-/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
-export function setProjectMcpServer(
+/**
+ * `settings` without one saved MCP server or project switch; `projectId` null is the server every
+ * project gets, which takes the projects' switches for it along. A project's own server of that
+ * name is another one and stays.
+ */
+export function withoutMcpServer(
   settings: ServerSettings,
-  projectId: ProjectId,
+  projectId: ProjectId | null,
   name: McpServerName,
-  server: McpServerProjectOverride | null,
 ): ServerSettings {
-  const entry = settings.projectSettingsOverrides[projectId];
-  if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
-  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
+  const { [name]: _removed, ...environment } = settings.mcpServers;
   return {
     ...settings,
-    projectSettingsOverrides: {
-      ...settings.projectSettingsOverrides,
-      [projectId]: {
-        ...entry,
-        mcpServers: server === null ? others : { ...others, [name]: server },
-      },
-    },
+    mcpServers: projectId === null ? environment : settings.mcpServers,
+    projectSettingsOverrides: Object.fromEntries(
+      Object.entries(settings.projectSettingsOverrides).map(([id, entry]) => {
+        const saved = entry.mcpServers;
+        if (saved === undefined || !Object.hasOwn(saved, name)) return [id, entry];
+        if (projectId === null ? saved[name]?.transport !== undefined : id !== projectId) {
+          return [id, entry];
+        }
+        const { [name]: _switch, ...others } = saved;
+        return [id, { ...entry, mcpServers: others }];
+      }),
+    ),
   };
 }
 
@@ -306,7 +311,6 @@ export function applyServerSettingsPatch(
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
     mcpServers: mcpServersPatch,
-    removeProjectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
@@ -489,7 +493,7 @@ export function applyServerSettingsPatch(
   const resolvedBackgroundActivity = resolveBackgroundActivitySettings(
     normalizedBackgroundActivity,
   );
-  const updated = {
+  const nextWithReplacements = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
     codexMcpToolApprovals,
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
@@ -497,14 +501,6 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
-  const nextWithReplacements = removeProjectMcpServer
-    ? setProjectMcpServer(
-        updated,
-        removeProjectMcpServer.projectId,
-        removeProjectMcpServer.name,
-        null,
-      )
-    : updated;
   if (!selectionPatch) {
     return nextWithReplacements;
   }

@@ -199,7 +199,7 @@ interface Fixtures {
 
 async function openPage(
   { t3, app, browser, screen }: Fixtures,
-  path: "/welcome" | "/settings/tools",
+  path: "/welcome" | "/settings/general",
   options: { client?: "desktop" | "web"; session?: Session | null } = {},
 ) {
   const { client = "desktop", session = { _tag: "signed-out" } } = options;
@@ -295,7 +295,7 @@ test("Settings shows who is signed in to Onshape and signs out", async ({
   browser,
   screen,
 }) => {
-  const page = await openPage({ t3, app, browser, screen }, "/settings/tools");
+  const page = await openPage({ t3, app, browser, screen }, "/settings/general");
   await expect(page.text(OPTIONAL)).toBeVisible({ timeout: 30_000 });
   await app.screenshot("settings-1-signed-out");
 
@@ -303,7 +303,7 @@ test("Settings shows who is signed in to Onshape and signs out", async ({
   await page.button("Sign in to Onshape").tap();
   await screen.getByRole("button", "About", { exact: true }).tap();
   await expect(page.button("Show window")).toBeHidden();
-  await screen.getByRole("button", "Tools", { exact: true }).tap();
+  await screen.getByRole("button", "General", { exact: true }).tap();
   await expect(page.button("Show window")).toBeVisible();
   await app.screenshot("settings-2-window-open");
 
@@ -344,7 +344,7 @@ test("Settings shows who is signed in to Onshape and signs out", async ({
   await expect(screen.getByRole("option").first()).toBeVisible();
 });
 
-for (const path of ["/welcome", "/settings/tools"] as const) {
+for (const path of ["/welcome", "/settings/general"] as const) {
   test(`In a browser ${path} says Onshape needs the desktop app`, async ({
     t3,
     app,

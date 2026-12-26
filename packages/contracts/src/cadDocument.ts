@@ -133,5 +133,10 @@ export const CadManifest = Schema.Struct({
    * before `syncedAt`. Absent in older copies.
    */
   mainAt: Schema.optionalKey(IsoDateTime),
+  /**
+   * The names of this document's Variable Studios that the part has variables from and that cannot be
+   * changed from here, by their tabs. Absent when there are none, and in older copies.
+   */
+  fixedStudioNames: Schema.optionalKey(Schema.Record(OnshapeElementId, Schema.String)),
 });
 export type CadManifest = typeof CadManifest.Type;

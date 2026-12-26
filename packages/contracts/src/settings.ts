@@ -1630,10 +1630,6 @@ export const ServerSettingsPatch = Schema.Struct({
    * sent back with `valueRedacted` and no value keeps its stored secret.
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
-  /** Remove just this server under the settings write lock, preserving concurrent project edits. */
-  removeProjectMcpServer: Schema.optionalKey(
-    Schema.Struct({ projectId: ProjectId, name: McpServerName }),
-  ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
@@ -1650,7 +1646,7 @@ export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
 export function requiredScopesForServerSettingsPatch(
   patch: ServerSettingsPatch,
 ): ReadonlyArray<AuthEnvironmentScope> {
-  let changesProviders = patch.removeProjectMcpServer !== undefined;
+  let changesProviders = false;
   let changesSettings = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
