@@ -5563,6 +5563,32 @@ scenario(
     }),
 );
 
+scenario("Preview: Send publishes immediately while cleanup has the document lock", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    world.change(setValue("Boss", "depth", "6 mm"));
+    yield* world.built();
+    assert.strictEqual((yield* previewed(world))._tag, "ready");
+    const waiting = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    onshape.interfere({
+      on: isDeleteBranch,
+      before: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release))),
+    });
+    world.change(setValue("Boss", "depth", "7 mm"));
+    yield* world.built();
+    const running = yield* Effect.forkScoped(previewed(world));
+    yield* Deferred.await(waiting).pipe(Effect.timeout("4 seconds"));
+    const sent = yield* world.apply.pipe(Effect.timeout("2 seconds"));
+    assert.strictEqual(sent.state._tag, "applying");
+    assert.strictEqual((yield* world.read)?.batchId, sent.batchId);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.interrupt(running);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.strictEqual(onshape.calls.filter(isCreateBranch).length, 2);
+  }),
+);
+
 const newSizes = ["width 50 mm", "height 20 mm", "half #width / 2"];
 
 /**

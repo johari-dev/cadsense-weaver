@@ -4308,8 +4308,12 @@ const make = Effect.gen(function* () {
         }),
       };
       if (!next.places && !next.looks && lastUse.has(source.documentId)) {
-        const sent = yield* previews.withLock(source.documentId, takePreview(threadId, ref, next));
-        if (sent) return sent;
+        // Never queue the user's click behind a rebuild or cleanup, even one in another chat.
+        const taken = yield* previews.tryWithLock(
+          source.documentId,
+          takePreview(threadId, ref, next),
+        );
+        if (Option.isSome(taken) && taken.value) return taken.value;
       }
       return yield* startApply(jobFor(threadId, ref, next), next);
     },
