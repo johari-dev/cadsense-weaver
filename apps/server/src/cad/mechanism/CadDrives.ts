@@ -150,16 +150,16 @@ const make = Effect.gen(function* () {
         // A sync during the rename leaves a record only for the old CAD.
         if ((yield* snapshot(input)).cad !== cad) return yield* changed();
       }
-      const current = next.pending ?? next.accepted;
-      const stale = current !== null && current.cad !== cad;
-      const state = !current ? "empty" : stale ? "stale" : next.pending ? "proposed" : "confirmed";
-      const oldProposal = next.pending && next.pending.cad !== cad ? next.pending.proposal : null;
-      const oldConfirmation =
-        next.accepted && next.accepted.cad !== cad ? next.accepted.proposal : null;
+      // The accepted drawing can become current again while a later proposal is still stale.
+      const proposal = next.pending?.cad === cad ? next.pending.proposal : null;
+      const confirmed = next.accepted?.cad === cad ? next.accepted.proposal : null;
+      const oldProposal = proposal ? null : (next.pending?.proposal ?? null);
+      const oldConfirmation = confirmed ? null : (next.accepted?.proposal ?? null);
       const history =
         oldProposal || oldConfirmation
           ? { proposal: oldProposal, confirmed: oldConfirmation }
           : null;
+      const state = proposal ? "proposed" : confirmed ? "confirmed" : history ? "stale" : "empty";
       const notes = [
         "Ratios are output per input. Signs refer to the stated positive axes.",
         "Synced assembly only. Local placements, draft geometry and unlisted parts are excluded.",
@@ -169,13 +169,14 @@ const make = Effect.gen(function* () {
         notes.push(
           "History is from earlier CAD. Never use those claims as current or carry confirmation forward.",
         );
-      if (stale) notes.push("The CAD changed. Read the robot and propose the drive again.");
+      if (state === "stale")
+        notes.push("The CAD changed. Read the robot and propose the drive again.");
       return {
         revision,
         state,
         history,
-        proposal: !stale && next.pending ? next.pending.proposal : null,
-        confirmed: !stale && next.accepted?.cad === cad ? next.accepted.proposal : null,
+        proposal,
+        confirmed,
         notes,
       } satisfies Study;
     },

@@ -182,7 +182,22 @@ it.effect("keeps confirmation separate from a corrected proposal even after rest
       ...proposal,
       groups: [motor, { ...shaft, drive: { ...shaft.drive, kind: "open_belt" } }],
     };
-    const edit = { revision: current.revision, proposal: corrected };
+    // A proposal made with one shape missing stays in history when the full drawing returns.
+    world.missing = ["b"];
+    const partial = yield* read().pipe(Effect.provide(restarted));
+    yield* read({ revision: partial.revision, proposal: corrected }).pipe(
+      Effect.provide(restarted),
+    );
+    world.missing = [];
+    const restored = yield* read().pipe(Effect.provide(restarted));
+    expect(restored).toMatchObject({
+      state: "confirmed",
+      confirmed: proposal,
+      proposal: null,
+      history: { proposal: corrected, confirmed: null },
+    });
+    yield* Effect.flip(approve(restored.revision));
+    const edit = { revision: restored.revision, proposal: corrected };
     const results = yield* Effect.all([call(edit), call(edit)], { concurrency: 2 }).pipe(
       Effect.provide(restarted),
     );
