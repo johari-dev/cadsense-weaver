@@ -95,6 +95,8 @@ function createFakeViewer(
     }>,
     /** Whether all of the model is in the picture. */
     isWhole: true,
+    /** How often it was told that the canvas has kept a new size. */
+    sizesKept: 0,
     orbit: (azimuth: number) => {
       camera = view(azimuth);
       for (const listener of settled) listener();
@@ -131,6 +133,11 @@ function createFakeViewer(
       color = model.color;
       paint(isClay ? "clay" : color);
       await answers;
+    },
+    followSize: () => {
+      fake.sizesKept += 1;
+      // Somebody whose part fits it again.
+      if (fake.isWhole) fake.orbit(7);
     },
     setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => {
@@ -565,6 +572,25 @@ it("keeps stills across a restart and lines them up after a resize", async () =>
   expect(still!.width / still!.height).toBeCloseTo(40 / 30, 2);
   release();
   expect(await app.until("live")).toEqual(["red"]);
+});
+
+it("W1 W3 W8 tells the viewer once that the panel has kept its size, and saves what it makes of it", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  const { sizesKept } = app.fake;
+  for (const width of ["180px", "150px", "120px"]) {
+    app.host.style.width = width;
+    await frame();
+  }
+  await vi.waitFor(() => expect(app.fake.sizesKept).toBe(sizesKept + 1));
+  await app.saved();
+  app.restart();
+  app.open("a");
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(7) });
 });
 
 it("switches between a thread's own model and its batch's in place", async () => {

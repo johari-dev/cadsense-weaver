@@ -453,7 +453,11 @@ export function createCadModelStore(input: CadModelStoreInput) {
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const stopObserving = observeResize(host, () => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => void capture(), RESIZE_SETTLE_MS);
+      resizeTimer = setTimeout(() => {
+        // If it moves the camera, there is a picture once that has come to rest.
+        drawn?.viewer.followSize();
+        void capture();
+      }, RESIZE_SETTLE_MS);
     });
 
     const panel = {

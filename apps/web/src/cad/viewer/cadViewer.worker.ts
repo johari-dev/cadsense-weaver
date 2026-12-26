@@ -131,6 +131,14 @@ let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
 
 /** A version shown with "in-view" that still has to be compared with the one before, once it is drawn. */
 let arriving: { readonly animate: boolean; readonly margin: FitMargin } | null = null;
+/** The size that the view on screen was last judged at. Null until it is drawn. */
+let keptSize: typeof size | null = null;
+/** A new size that still has to be judged, with the one before. */
+let resized: {
+  readonly from: typeof size;
+  readonly animate: boolean;
+  readonly margin: FitMargin;
+} | null = null;
 /** The corners of the one before, leaving out those that were only looked at. */
 let grewFrom: ReadonlyArray<Vec3> | null = null;
 
@@ -170,6 +178,14 @@ function onFrame(now: number) {
     const { animate, margin } = arriving;
     arriving = null;
     if (!nextView && hasOutgrownView()) receive({ type: "view", view: "fit", animate, margin });
+  }
+  if (resized && !showing) {
+    const { from, animate, margin } = resized;
+    resized = null;
+    const [corners, camera] = [cornersOf(shown), goal ?? shown.camera];
+    // A fit for a new version may have it in view already.
+    if (!nextView && isInView(corners, camera, from) && !isInView(corners, camera))
+      receive({ type: "view", view: "fit", animate, margin });
   }
   if (nextView && !showing) {
     const view = nextView;
@@ -216,6 +232,7 @@ function onFrame(now: number) {
       return;
     }
     if (showing) showing.drawn = true;
+    keptSize ??= size;
     replaced = null;
     reportPicture(shown);
   }
@@ -296,10 +313,14 @@ function fitted(
 
 const cornersOf = ({ model, explode }: Shown) => [...partCorners(model.geometry, explode)];
 
-const isInView = (corners: ReadonlyArray<Vec3>, camera: CadCamera) =>
+const isInView = (
+  corners: ReadonlyArray<Vec3>,
+  camera: CadCamera,
+  { width, height }: Pick<typeof size, "width" | "height"> = size,
+) =>
   corners.every((corner) => {
-    const at = projectPoint(camera, corner, size.width, size.height);
-    return at !== null && at.x >= 0 && at.y >= 0 && at.x <= size.width && at.y <= size.height;
+    const at = projectPoint(camera, corner, width, height);
+    return at !== null && at.x >= 0 && at.y >= 0 && at.x <= width && at.y <= height;
   });
 
 /** Whether the version before was all in the picture that the camera is headed for, and this one is not. */
@@ -446,6 +467,10 @@ function show(input: CadViewerCalls["show"]["input"], call: number) {
     nextView = kept ? (replaced?.nextView ?? null) : null;
     movedAt = null;
     fitFrom = kept || (camera && !wasInView) ? null : { margin, camera };
+    if (!kept) {
+      keptSize = null;
+      resized = null;
+    }
   }
   const before = kept ?? shown;
   if (before?.modelId !== modelId) {
@@ -598,6 +623,14 @@ function receive(message: CadViewerMessage) {
     case "resize":
       size = message;
       return requestFrame();
+    case "followSize":
+      if (!hasSize() || keptSize === null) return;
+      // Not out of the hand of somebody who is turning it.
+      resized = dragging
+        ? null
+        : { from: keptSize, animate: message.animate, margin: message.margin };
+      keptSize = size;
+      return requestFrame(false);
     case "suspend":
       suspended = true;
       cancelAnimationFrame(frame);
@@ -735,6 +768,7 @@ function receive(message: CadViewerMessage) {
       clearHover();
       dragging = true;
       arriving = null;
+      resized = null;
       const [dx, dy] = message.by;
       const from = goal ?? shown.camera;
       return moveTo(
