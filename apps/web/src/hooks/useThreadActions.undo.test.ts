@@ -15,8 +15,6 @@ const commands = vi.hoisted(() => ({
   delete: vi.fn(),
   settle: vi.fn(),
   unsettle: vi.fn(),
-  snooze: vi.fn(),
-  unsnooze: vi.fn(),
 }));
 const router = vi.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
@@ -71,7 +69,6 @@ const threadShell = vi.hoisted(() => ({
   pinOrderKey: "a0" as string | null,
   pinnedAt: null as string | null,
   unsettledAt: null as string | null,
-  snoozedUntil: null as string | null,
   projectId: "project",
   environmentId: "undo-env",
   session: null,
@@ -102,10 +99,6 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.settle;
       case threadEnvironment.unsettle:
         return commands.unsettle;
-      case threadEnvironment.snooze:
-        return commands.snooze;
-      case threadEnvironment.unsnooze:
-        return commands.unsnooze;
       default:
         return vi.fn();
     }
@@ -133,7 +126,6 @@ beforeEach(() => {
   threadShell.pinOrderKey = "a0";
   threadShell.pinnedAt = null;
   threadShell.unsettledAt = null;
-  threadShell.snoozedUntil = null;
   shellLoaded.current = true;
 });
 afterEach(() => {
@@ -143,9 +135,8 @@ afterEach(() => {
 });
 
 describe("unpin Undo", () => {
-  it("restores the original snooze after restoring the pin", async () => {
+  it("restores the original pin order", async () => {
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
-    threadShell.snoozedUntil = "2030-01-01T09:00:00.000Z";
     await useThreadActions().unpinThread(target);
     vi.mocked(announce).mockClear();
     await currentUndo()();
@@ -154,13 +145,6 @@ describe("unpin Undo", () => {
       environmentId: target.environmentId,
       input: { threadId: target.threadId, orderKey: "a0" },
     });
-    expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil: threadShell.snoozedUntil },
-    });
-    expect(commands.pin.mock.invocationCallOrder[0]).toBeLessThan(
-      commands.snooze.mock.invocationCallOrder[0]!,
-    );
   });
 });
 
@@ -253,11 +237,9 @@ describe("delete navigation", () => {
   );
 });
 
-describe("settle and snooze Undo", () => {
-  it("re-pins and re-snoozes a thread that settling had cleared", async () => {
-    const snoozedUntil = "2030-01-01T09:00:00.000Z";
+describe("settle Undo", () => {
+  it("re-pins a thread that settling had cleared", async () => {
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
-    threadShell.snoozedUntil = snoozedUntil;
     const actions = useThreadActions();
     await actions.settleThread(target);
     await currentUndo()();
@@ -265,24 +247,6 @@ describe("settle and snooze Undo", () => {
     expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
       environmentId: target.environmentId,
       input: { threadId: target.threadId, orderKey: "a0" },
-    });
-    expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
-    });
-  });
-
-  // regression: #12972 the sidebar undo notice must reverse a snooze
-  it("wakes the thread from the snooze notice", async () => {
-    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
-    const actions = useThreadActions();
-    await actions.snoozeThread(target, "2100-01-01T00:00:00.000Z");
-    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Snoozed", count: 1 });
-    expect(add).not.toHaveBeenCalled();
-    await currentUndo()();
-    expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
-      environmentId: target.environmentId,
-      input: { threadId: target.threadId, reason: "user" },
     });
   });
 });

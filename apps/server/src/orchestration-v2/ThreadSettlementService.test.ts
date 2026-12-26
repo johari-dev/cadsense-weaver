@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   ProjectId,
   ProviderInstanceId,
-  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -59,8 +58,6 @@ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
     archivedAt: null,
     settledOverride: null,
     settledAt: null,
-    snoozedUntil: null,
-    snoozedAt: null,
     pinnedAt: null,
     ...overrides,
   };
@@ -78,41 +75,6 @@ describe("isAutoSettlementCandidate", () => {
         NOW_MS,
       ),
     ).toBe(true);
-  });
-
-  it("keeps snoozed threads snoozed until a fresh failure or timer wake", () => {
-    const snoozed = shell({
-      snoozedUntil: at(60 * 60 * 1_000),
-      snoozedAt: at(-60 * 60 * 1_000),
-    });
-    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS)).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-30 * 60 * 1_000) }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-2 * 60 * 60 * 1_000) }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: snoozed.snoozedAt }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: null }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
-    ).toBe(false);
   });
 });
 
@@ -151,74 +113,5 @@ describe("resolveAutoSettlementAt", () => {
         thread: shell({ createdAt: at(-DAY_MS) }),
       }),
     ).toBeNull();
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({
-        ...input,
-        thread: { ...input.thread, lastSnoozeWakeAt: at(-DAY_MS) },
-      }),
-    ).toBeNull();
-  });
-
-  it.each(["manual", "timer"])("restarts inactivity on a %s snooze wake", (wake) => {
-    const thread = {
-      ...shell({ latestRunCompletedAt: at(-4 * DAY_MS) }),
-      ...(wake === "manual"
-        ? { lastSnoozeWakeAt: at(-1_000) }
-        : { snoozedAt: at(-3 * DAY_MS), snoozedUntil: at(-1_000) }),
-    };
-    const input = {
-      thread,
-      nowMs: NOW_MS,
-      autoSettleAfterDays: 1,
-    };
-    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
-    expect(
-      ThreadSettlementService.resolveAutoSettlementAt({ ...input, nowMs: NOW_MS + DAY_MS }),
-    ).toEqual(at(-1_000));
-  });
-});
-
-describe("isSnoozed", () => {
-  const snoozed = { snoozedAt: at(-2 * DAY_MS), snoozedUntil: at(DAY_MS) };
-  it("defers existing input while new questions and approvals wake the thread", () => {
-    const request = {
-      id: RuntimeRequestId.make("question"),
-      kind: "user_input" as const,
-      createdAt: snoozed.snoozedAt,
-    };
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, pendingRuntimeRequest: request }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, pendingRuntimeRequest: { ...request, createdAt: at(-DAY_MS) } }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, pendingRuntimeRequest: { ...request, kind: "command" } }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, snoozedAt: null, pendingRuntimeRequest: request }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-  });
-  it("keeps a run completed after snoozing parked until the timer", () => {
-    const thread = shell({
-      ...snoozed,
-      status: "completed",
-      latestRunRequestedAt: at(-2 * DAY_MS + 1),
-      latestRunStartedAt: at(-DAY_MS - 1),
-      latestRunCompletedAt: at(-DAY_MS),
-    });
-    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
   });
 });
