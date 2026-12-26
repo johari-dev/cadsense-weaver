@@ -10,8 +10,10 @@ import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 /** The client's sync engines, one per environment or thread, shared by every atom over them. */
 export const layer = (subscription?: EnvironmentServers.ServerConfigSubscriptionOptions) =>
   Layer.mergeAll(
-    ThreadCommandQueue.layer.pipe(Layer.provideMerge(EnvironmentShells.layer)),
-    EnvironmentThreads.layer,
+    ThreadCommandQueue.layer.pipe(
+      Layer.provideMerge(EnvironmentShells.layer),
+      Layer.provideMerge(EnvironmentThreads.layer),
+    ),
     EnvironmentServers.layer(subscription),
     ProjectFaviconUrls.layer.pipe(Layer.provideMerge(AssetUrlMinter.layer)),
   );

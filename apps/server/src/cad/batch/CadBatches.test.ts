@@ -62,6 +62,7 @@ import { readPieces } from "../assembly/readAssembly.ts";
 import * as CadLocalRebuilds from "../local/CadLocalRebuilds.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
+import { CanHold } from "../enabled.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import * as CadBatches from "./CadBatches.ts";
 import { referencesWithoutIds } from "./featureDiff.ts";
@@ -74,7 +75,9 @@ import {
   isAskWhy,
   isAssemblyRead,
   isHistoryRead,
+  isHold,
   isInsert,
+  isMatesRead,
   isSetLook,
   isTableRead,
   isTableWrite,
@@ -439,6 +442,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** New ids of features cannot be noted. */
     isDiskFull: false,
     newIds: [] as ReadonlyArray<NewId>,
+    /** Whether this Weaver holds new parts to others, as of the next start. */
+    canHold: true,
     /** The Part Studios of the robot's document that it finds, the best first. */
     studios: [places.here.elementId] as ReadonlyArray<string>,
     /** Those of them that are gone since the robot was read. */
@@ -736,6 +741,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     Layer.provide(Layer.succeed(OnshapeBridge.OnshapeBridge)(bridge)),
     Layer.provide(Layer.succeed(ServerConfig.ServerConfig)(config)),
     Layer.provide(layerDyingFileSystem),
+    Layer.provide(Layer.sync(CanHold)(() => placing.canHold)),
   );
   // Each start is a new process: nothing but the file carries over.
   let running: { batches: CadBatches.CadBatches["Service"]; scope: Scope.Closeable } | undefined;
@@ -1173,6 +1179,10 @@ const reasonOf = <A, E>(effect: Effect.Effect<A, E>) =>
   );
 const never = Effect.never as Effect.Effect<void>;
 
+const applyAndSettle = Effect.fn("applyAndSettle")(function* (world: World) {
+  yield* world.apply;
+  return yield* world.settled;
+});
 const applyAndMerge = Effect.fn("applyAndMerge")(function* (world: World) {
   yield* world.apply;
   const ready = yield* world.settled;
@@ -12578,5 +12588,515 @@ tableScenario("W1 the shape is still compared when only a value was changed", (w
     const { state } = yield* world.settled;
     assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
     assert.property(state, "shape");
+  }),
+);
+
+// New parts that are held to one that is there. Failures, beside A to H of the lane's list: the hold moves or
+// changes something else and is offered for merge; Onshape says yes and holds nothing; the hold lands twice, or on
+// what took the target's place; main lacks it after the merge and the card says all is well.
+
+const heldTo = (part: CadPlacedPart, to = "Wheel", partId = "Boss"): CadPlacedPart => ({
+  ...part,
+  hold: {
+    to,
+    what: {
+      documentId: OnshapeDocumentId.make("d".repeat(24)),
+      elementId: OnshapeElementId.make("e".repeat(24)),
+      versionId: null,
+      configuration: "default",
+      partId,
+    },
+  },
+});
+const motor = placedAt("Motor", known("JHD", BOUGHT), 0.5);
+const doubtsHolds = (state: CadBatchState) =>
+  state._tag === "merged-unverified" && state.lacksHolds === true;
+const groupsInMain = ({ onshape }: World) =>
+  (onshape.main().groups[ROBOT] ?? []).map(({ members }) =>
+    members.map((id) => onshape.main().robots[ROBOT]!.find((one) => one.id === id)?.partId),
+  );
+
+placing("a new part is held to one that is there, and nothing else changes", (world) =>
+  Effect.gen(function* () {
+    world.change(addBrace);
+    yield* world.place(
+      heldTo(motor),
+      ...twoBraces.map((one) => heldTo(one, "Base", "Extrude/1+0")),
+    );
+    yield* world.apply;
+    const ready = yield* world.settled;
+    assert.deepEqual(placedIn(ready.state)?.held, { count: 3, moved: [] });
+    assert.deepEqual(groupsInMain(world), []);
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    yield* world.refreshed;
+    const brace = braceIn(world);
+    assert.deepEqual(groupsInMain(world), [
+      ["JHD", "Boss"],
+      [brace, "Extrude/1+0"],
+      [brace, "Extrude/1+0"],
+    ]);
+    assert.isFalse(
+      world.onshape.calls.filter(isHold).some(({ path }) => path.includes("a".repeat(24))),
+    );
+    assert.deepEqual(world.placing.parts, []);
+  }),
+);
+
+placing("without a hold nobody looks at the mates", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(motor);
+    assert.notProperty(placedIn((yield* applyAndSettle(world)).state), "held");
+    assert.isFalse(world.onshape.calls.some((call) => isHold(call) || isMatesRead(call)));
+  }),
+);
+
+placing("a hold that moves something else is never offered for merge", (world) =>
+  Effect.gen(function* () {
+    world.onshape.warpHolds(([base, wheel, ...others]) => [
+      base!,
+      { ...wheel!, transform: rowsAt(0.15) },
+      ...others,
+    ]);
+    yield* world.place(heldTo(motor, "Base", "Extrude/1+0"));
+    const { state } = yield* applyAndSettle(world);
+    if (state._tag !== "failed" || state.failure._tag !== "holds-change-others")
+      return assert.fail(describeState(state));
+    const { moved, ...others } = state.failure;
+    assert.deepEqual(others, {
+      _tag: "holds-change-others",
+      parts: ["Motor"],
+      changed: [],
+      isUnreadable: false,
+    });
+    assert.deepEqual(
+      moved.map(({ name, millimeters }) => [name, Math.round(millimeters)]),
+      [["Wheel <1>", 50]],
+    );
+    // Loose, it can go.
+    yield* world.discard;
+    world.placing.parts = [motor];
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.deepEqual(world.robotInMain(), [...untouched, "JHD at 500"]);
+    assert.deepEqual(groupsInMain(world), []);
+  }),
+);
+
+for (const [what, answer, isUnreadable] of [
+  ["holds nothing", { feature: { featureId: "nobody" } }, false],
+  ["names nothing", {}, null],
+] as const) {
+  placing(`Onshape answers 200 to a hold and ${what}`, (world) =>
+    Effect.gen(function* () {
+      world.onshape.interfere({ on: isHold, answer: { status: 200, body: answer } });
+      yield* world.place(heldTo(motor));
+      const { state } = yield* applyAndSettle(world);
+      assert.notStrictEqual(state._tag, "ready-to-merge");
+      if (isUnreadable === false) assert.strictEqual(stopReason(state), "branch-changed");
+      assert.deepEqual(groupsInMain(world), []);
+    }),
+  );
+}
+
+placing("a robot whose mates cannot all be read holds nothing", (world) =>
+  Effect.gen(function* () {
+    const answer = ({ path }: OnshapeCall) => ({
+      status: 200,
+      body: { sourceMicroversion: path.split("/")[5]!, isComplete: false, features: [] },
+    });
+    world.onshape.interfere({ on: isMatesRead, answer });
+    yield* world.place(heldTo(motor));
+    const { state } = yield* applyAndSettle(world);
+    if (state._tag !== "failed" || state.failure._tag !== "holds-change-others")
+      return assert.fail(describeState(state));
+    assert.isTrue(state.failure.isUnreadable);
+    assert.isFalse(world.onshape.calls.some(isHold));
+  }),
+);
+
+placing(
+  "what a new size moves by itself is on the card",
+  (world) =>
+    Effect.gen(function* () {
+      world.change(setValue("Boss", "depth", "9 mm"));
+      yield* world.place(heldTo(motor, "Base", "Extrude/1+0"));
+      const { state } = yield* applyAndSettle(world);
+      const moved = placedIn(state)?.held?.moved.map(({ name, millimeters }) => [
+        name,
+        Math.round(millimeters),
+      ]);
+      assert.deepEqual(moved, [["Wheel <1>", 20]]);
+    }),
+  [
+    copyOf("Base", "Extrude/1+0", 0),
+    {
+      ...copyOf("Wheel", "Boss", 0.1),
+      transform: (features) => rowsAt(JSON.stringify(features).includes("9 mm") ? 0.12 : 0.1),
+    },
+  ],
+);
+
+for (const [what, change] of [
+  ["took out", (copies) => copies.filter(({ id }) => id !== "Wheel")],
+  [
+    "replaced",
+    (copies) => copies.map((one) => (one.id === "Wheel" ? { ...one, partId: "Extrude/1+0" } : one)),
+  ],
+] satisfies ReadonlyArray<
+  readonly [string, (copies: ReadonlyArray<FakeCopy>) => ReadonlyArray<FakeCopy>]
+>) {
+  placing(`a part that somebody ${what} holds nothing`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(heldTo(motor));
+      onshape.editRobot(onshape.mainId, ROBOT, change);
+      const { state } = yield* applyAndSettle(world);
+      assert.strictEqual(stopReason(state), "hold-target-gone");
+      assert.isFalse(onshape.calls.some(isInsert));
+    }),
+  );
+}
+
+for (const [how, interference] of [
+  ["never arrives", { lose: "request" }],
+  ["is lost after it took effect", { lose: "answer" }],
+  ["arrives twice", { twice: true }],
+] as const) {
+  placing(`the hold ${how}, and main has it once`, (world) =>
+    Effect.gen(function* () {
+      yield* world.place(heldTo(motor));
+      world.onshape.interfere({ on: isHold, ...interference });
+      const { state } = yield* applyAndSettle(world);
+      assert.notStrictEqual(state._tag, "ready-to-merge");
+      if (state._tag !== "interrupted") yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+      assert.deepEqual(groupsInMain(world), [["JHD", "Boss"]]);
+      assert.deepEqual(world.robotInMain(), [...untouched, "JHD at 500"]);
+    }),
+  );
+}
+
+for (const [when, before] of [
+  ["right before the hold", true],
+  ["right after it", false],
+] as const) {
+  placing(`somebody works on the branch ${when}`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(heldTo(motor));
+      const act = Effect.sync(() => onshape.editElsewhere(onshape.branches()[0]!.id));
+      onshape.interfere({ on: isHold, ...(before ? { before: act } : { after: act }) });
+      assert.strictEqual(stopReason((yield* applyAndSettle(world)).state), "branch-changed");
+    }),
+  );
+}
+
+placing("a merge that leaves the hold behind is not called done", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(heldTo(motor));
+    yield* applyAndSettle(world);
+    world.onshape.forgetHoldsInMerges();
+    yield* world.merge;
+    assert.isTrue(doubtsHolds((yield* world.settled).state));
+    // Nor at the next look.
+    yield* world.merge;
+    assert.isTrue(doubtsHolds((yield* world.read)!.state));
+    // The part itself is there, so it is not sent again.
+    assert.deepEqual(world.placing.parts, []);
+    assert.deepEqual(world.robotInMain(), [...untouched, "JHD at 500"]);
+  }),
+);
+
+placing("a merge whose holds could not be read is done once they can", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(heldTo(motor));
+    yield* applyAndSettle(world);
+    const answer = { status: 500, body: {} };
+    const after = Effect.sync(() => world.onshape.interfere({ on: isMatesRead, answer }));
+    world.onshape.interfere({ on: isMerge, after });
+    yield* world.merge;
+    assert.isTrue(doubtsHolds((yield* world.settled).state));
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.deepEqual(groupsInMain(world), [["JHD", "Boss"]]);
+  }),
+);
+
+placing(
+  "a new part that came in fixed is never held, which would fix what it is held to",
+  (world) =>
+    Effect.gen(function* () {
+      world.onshape.warpInserts((copies) => [
+        ...copies.slice(0, -1),
+        { ...copies.at(-1)!, fixed: true },
+      ]);
+      yield* world.place(heldTo(motor));
+      const { state } = yield* applyAndSettle(world);
+      assert.isTrue(state._tag === "failed" && state.failure._tag === "holds-change-others");
+      assert.isFalse(world.onshape.calls.some(isHold));
+    }),
+);
+
+placing("a Weaver that holds nothing sends and merges no hold of another one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(heldTo(motor));
+    world.placing.canHold = false;
+    yield* world.restart;
+    assert.strictEqual(yield* reasonOf(world.apply), "batch-of-other-app");
+    assert.isFalse(onshape.calls.some(isCreateBranch));
+    world.placing.canHold = true;
+    yield* world.restart;
+    yield* applyAndSettle(world);
+    world.placing.canHold = false;
+    yield* world.restart;
+    assert.strictEqual(yield* reasonOf(world.merge), "batch-of-other-app");
+    assert.isFalse(onshape.calls.some(isMerge));
+    yield* world.discard;
+  }),
+);
+
+placing("answers about another version of main prove nothing", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(heldTo(motor));
+    yield* applyAndSettle(world);
+    const branch = onshape.branches()[0]!.microversion;
+    onshape.forgetHoldsInMerges();
+    yield* world.merge;
+    // As if Onshape gave main's version the answers of the branch.
+    const isOfMain = (call: OnshapeCall) =>
+      isAssemblyRead(call) && call.path.includes(`/m/${onshape.main().microversion}/`);
+    const branchSays = (call: OnshapeCall) =>
+      onshape.perform({ ...call, path: call.path.replace(/\/m\/\w+/, `/m/${branch}`) });
+    yield* world.settled;
+    onshape.interfere({ on: isOfMain, answer: branchSays });
+    onshape.interfere({ on: isOfMain, answer: branchSays });
+    yield* world.merge;
+    assert.isTrue(doubtsHolds((yield* world.read)!.state));
+  }),
+);
+
+placing("a color is no reason for another part to change its name", (world) =>
+  Effect.gen(function* () {
+    world.look(lookOf("Boss", { color: graphite }));
+    world.onshape.warpInserts(([base, ...others]) => [
+      { ...base!, name: "Mystery part" },
+      ...others,
+    ]);
+    yield* world.place(heldTo(motor));
+    const { state } = yield* applyAndSettle(world);
+    assert.isTrue(state._tag === "failed" && state.failure._tag === "holds-change-others");
+  }),
+);
+
+placing("a name, a size and a hold go together", (world) =>
+  Effect.gen(function* () {
+    world.look(named);
+    world.change(setValue("Boss", "depth", "9 mm"));
+    yield* world.place(heldTo(motor));
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.strictEqual(looksInMain(world).Boss?.name, "Front wheel");
+    assert.deepEqual(groupsInMain(world), [["JHD", "Boss"]]);
+  }),
+);
+
+placing(
+  "what somebody moved while it merged stays in doubt, also when they move it back",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      yield* world.place(heldTo(motor, "Base", "Extrude/1+0"));
+      yield* applyAndSettle(world);
+      const wheelAt = (x: number) =>
+        Effect.sync(() => onshape.editRobot(onshape.mainId, ROBOT, movedTo(isWheel, x)));
+      onshape.interfere({ on: isMerge, before: wheelAt(0.3), after: wheelAt(0.1) });
+      yield* world.merge;
+      assert.isTrue(doubtsHolds((yield* world.settled).state));
+      yield* world.merge;
+      assert.isTrue(doubtsHolds((yield* world.read)!.state));
+    }),
+);
+
+placing("more holds than one look at the history covers", (world) =>
+  Effect.gen(function* () {
+    const many = Array.from({ length: 45 }, (_, at) =>
+      heldTo(placedAt(`Motor ${at}`, known("JHD", BOUGHT), 1 + at / 10)),
+    );
+    yield* world.place(...many);
+    assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    assert.lengthOf(groupsInMain(world), many.length);
+    assert.lengthOf(world.onshape.calls.filter(isHold), many.length);
+  }),
+);
+
+const movedTo =
+  (id: (copy: FakeCopy) => boolean, x: number) =>
+  (copies: ReadonlyArray<FakeCopy>): ReadonlyArray<FakeCopy> =>
+    copies.map((one) => (id(one) ? { ...one, transform: rowsAt(x) } : one));
+const isWheel = ({ id }: FakeCopy) => id === "Wheel";
+
+placing("a robot that Onshape says something else of since its check is not merged", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(heldTo(motor, "Base", "Extrude/1+0"));
+    yield* applyAndSettle(world);
+    onshape.solveVersions(movedTo(isWheel, 0.3));
+    yield* world.merge;
+    const { state } = yield* world.settled;
+    assert.isTrue(state._tag === "failed" && state.failure._tag === "holds-change-others");
+    assert.isFalse(onshape.calls.some(isMerge));
+  }),
+);
+
+placing("nor is a merge called done when Onshape says it only after that", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(heldTo(motor, "Base", "Extrude/1+0"));
+    yield* applyAndSettle(world);
+    const after = Effect.sync(() => onshape.solveVersions(movedTo(isWheel, 0.3)));
+    onshape.interfere({ on: isMerge, after });
+    yield* world.merge;
+    assert.isTrue(doubtsHolds((yield* world.settled).state));
+    yield* world.merge;
+    assert.isTrue(doubtsHolds((yield* world.read)!.state));
+  }),
+);
+
+placing("a new part that is elsewhere in the full answer is not held there", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.solveVersions(movedTo(({ partId }) => partId === "JHD", 0.9));
+    yield* world.place(heldTo(motor));
+    const { state } = yield* applyAndSettle(world);
+    assert.strictEqual(stopReason(state), "unexpected-result");
+    assert.isFalse(onshape.calls.some(isHold));
+  }),
+);
+
+placing("a target that is another part in the full answer holds nothing", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.solveVersions((copies) =>
+      copies.map((one) => (isWheel(one) ? { ...one, partId: "Extrude/1+0" } : one)),
+    );
+    yield* world.place(heldTo(motor));
+    const { state } = yield* applyAndSettle(world);
+    assert.strictEqual(stopReason(state), "hold-target-gone");
+    assert.isFalse(onshape.calls.some(isHold));
+  }),
+);
+
+placing("Onshape says something else while a second merge waits for a lost one", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(heldTo(motor, "Base", "Extrude/1+0"));
+    yield* applyAndSettle(world);
+    onshape.interfere({ on: isMerge, lose: "request" });
+    yield* Effect.gen(function* () {
+      yield* world.merge;
+      assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+      yield* world.merge;
+      assert.strictEqual((yield* world.mergeAtOnce).state._tag, "merging");
+      onshape.solveVersions(movedTo(isWheel, 0.3));
+      const calls = onshape.calls.length;
+      for (let seconds = 0; onshape.calls.length === calls && seconds < 40; seconds += 1) {
+        yield* TestClock.adjust("1 second");
+        // As slow as a save of Weaver's, so that it has its turn in every second.
+        yield* Effect.promise(() =>
+          NodeFS.promises.writeFile(`${world.file}.turn`, "", { flush: true }),
+        );
+      }
+    }).pipe(Effect.provide(TestClock.layer()));
+    const { state } = yield* world.settled;
+    assert.isTrue(state._tag === "failed" && state.failure._tag === "holds-change-others");
+    assert.lengthOf(onshape.calls.filter(isMerge), 1);
+  }),
+);
+
+placing("an insert that names a part that was there sends nothing, and loses nothing", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const body = {
+      insertInstanceResponses: [{ occurrences: [{ path: ["Wheel"], transform: null }] }],
+    };
+    onshape.interfere({ on: isInsert, answer: { status: 200, body } });
+    yield* world.place(motor);
+    const { state } = yield* applyAndSettle(world);
+    assert.strictEqual(stopReason(state), "unexpected-result");
+    onshape.editElsewhere(onshape.mainId);
+    assert.strictEqual((yield* world.discard).state._tag, "discarded");
+    assert.lengthOf(world.placing.parts, 1);
+  }),
+);
+
+placing("a held part that is in main leaves the list, also when a name is missing there", (world) =>
+  Effect.gen(function* () {
+    world.look(named);
+    yield* world.place(heldTo(motor));
+    yield* applyAndSettle(world);
+    world.onshape.forgetLooksInMerges();
+    yield* world.merge;
+    yield* world.settled;
+    yield* world.merge;
+    const { state } = (yield* world.read)!;
+    assert.isTrue(state._tag === "merged-unverified" && state.lacksLooks);
+    assert.deepEqual(world.placing.parts, []);
+  }),
+);
+
+placing("a merge whose answer was lost is found, and its holds are proven", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(heldTo(motor));
+    yield* applyAndSettle(world);
+    world.onshape.interfere({ on: isMerge, lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    yield* finish(world);
+    assert.deepEqual(groupsInMain(world), [["JHD", "Boss"]]);
+    assert.strictEqual(world.onshape.calls.filter(isMerge).length, 1);
+  }),
+);
+
+placing("without an answer, what somebody moved while it merged stays in doubt too", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(heldTo(motor, "Base", "Extrude/1+0"));
+    yield* applyAndSettle(world);
+    const wheelAt = (x: number) =>
+      Effect.sync(() => onshape.editRobot(onshape.mainId, ROBOT, movedTo(isWheel, x)));
+    onshape.interfere({ on: isMerge, before: wheelAt(0.3), after: wheelAt(0.1), lose: "answer" });
+    yield* world.merge;
+    yield* world.settled;
+    yield* world.merge;
+    assert.isTrue(doubtsHolds((yield* world.read)!.state));
+  }),
+);
+
+const HOLDING_SAVES = 20;
+for (let nth = 1; nth <= HOLDING_SAVES; nth += 1) {
+  placing(`Weaver dies right after save ${nth} of ${HOLDING_SAVES} with a hold`, (world) =>
+    Effect.gen(function* () {
+      yield* world.place(heldTo(motor));
+      const died = yield* world.dieAfterSave(nth);
+      const drive = Effect.gen(function* () {
+        yield* world.apply;
+        yield* world.settled;
+        yield* world.merge;
+        return yield* Effect.never;
+      });
+      yield* Effect.raceFirst(died, drive);
+      yield* world.restart;
+      yield* finish(world);
+      assert.deepEqual(groupsInMain(world), [["JHD", "Boss"]]);
+      assert.deepEqual(world.robotInMain(), [...untouched, "JHD at 500"]);
+    }),
+  );
+}
+placing("the saves that a hold was cut off at are all there are", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(heldTo(motor));
+    yield* applyAndMerge(world);
+    assert.strictEqual(world.saves(), HOLDING_SAVES);
   }),
 );

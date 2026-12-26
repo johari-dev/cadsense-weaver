@@ -12,20 +12,30 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   addPreparingComposerImages,
   cancelPreparingComposerImages,
   countPreparingComposerImages,
 } from "./components/chat/preparingComposerImages";
+import { snapshotComposerSend } from "./components/ChatView.logic";
+import { restoreComposerDraft } from "./components/chat/chatViewSend";
+import { toastManager } from "./components/ui/toast";
+import { shouldRenderThreadScopedToast } from "./components/ui/toast.logic";
 import { DraftId, queuedRunEditDraftId, useComposerDraftStore } from "./composerDraftStore";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { threadContextReference } from "./lib/composerContextRecords";
+import {
+  fileContextReference,
+  imageContextReference,
+  threadContextReference,
+} from "./lib/composerContextRecords";
 import {
   questionAttachmentDraftId,
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
   holdQuestionAttachmentPreparation,
+  moveDraftAttachments,
   setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   usePendingUserInputQuestionIndex,
@@ -37,6 +47,40 @@ vi.mock("./lib/attachmentUploadQueue", () => ({ releaseDraftAttachments: release
 const environmentId = EnvironmentId.make("environment-1");
 const threadId = ThreadId.make("thread-1");
 const requestId = ApprovalRequestId.make("request-1");
+
+function file(id: string) {
+  return {
+    type: "file" as const,
+    id,
+    name: `${id}.txt`,
+    mimeType: "text/plain",
+    sizeBytes: 1,
+    file: new File(["x"], `${id}.txt`, { type: "text/plain" }),
+  };
+}
+
+function makeImage(id: string) {
+  return {
+    type: "image" as const,
+    id,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 1,
+    previewUrl: `blob:${id}`,
+    file: new File(["x"], `${id}.png`, { type: "image/png" }),
+  };
+}
+
+function captureToasts() {
+  const notify = vi.spyOn(toastManager, "add").mockReturnValue("warning");
+  onTestFinished(() => notify.mockRestore());
+  return notify;
+}
+
+function fillerFiles(count: number) {
+  return Array.from({ length: count }, (_, i) => file(`filler-${i}`));
+}
+
 beforeEach(() => {
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   useQuestionAttachmentPreparation.setState({ counts: {} });
@@ -128,18 +172,7 @@ it.each([
       "queued edit": queuedRunEditDraftId(thread, "run-1"),
       "draft thread": draftThread,
     };
-    const file = (id: string) => ({
-      type: "file" as const,
-      id,
-      name: `${id}.txt`,
-      mimeType: "text/plain",
-      sizeBytes: 1,
-      file: new File(["x"], `${id}.txt`, { type: "text/plain" }),
-    });
-    const filler = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, i) =>
-      file(`filler-${i}`),
-    );
-    store.addFiles(drafts[full], filler);
+    store.addFiles(drafts[full], fillerFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1));
     const readyIds = Array.from({ length: ready }, (_, i) => `ready-${i}`);
     store.addFiles(key, readyIds.map(file));
     const preparingIds = Array.from({ length: preparing }, (_, i) => `preparing-${i}`);
@@ -257,3 +290,105 @@ it.each(["cancelled"] as const)(
     expect(usePendingUserInputAnswers.getState()).toEqual({});
   },
 );
+
+it.each(["failed send", "cancelled", "expired"] as const)(
+  "%s: fills the last slot and warns only for attachments over the limit",
+  (path) => {
+    const notify = captureToasts();
+    const store = useComposerDraftStore.getState();
+    const thread = { environmentId, threadId };
+    const existing = file("existing");
+    const existingChip = formatInlineContextReference(fileContextReference(existing));
+    store.addFiles(thread, [existing, ...fillerFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2)]);
+    store.setPrompt(thread, `New draft ${existingChip}`);
+
+    const kept = makeImage("kept");
+    const lostImage = makeImage("overflow");
+    const lostFile = file("notes");
+    const keptChip = formatInlineContextReference(imageContextReference(kept));
+    const imageChip = formatInlineContextReference(imageContextReference(lostImage));
+    const fileChip = formatInlineContextReference(fileContextReference(lostFile));
+    const prompt = `Compare ${imageChip} ${keptChip} with ${fileChip} ${imageChip}`;
+    const images = [kept, lostImage];
+    const files = [existing, lostFile];
+    if (path === "failed send") {
+      restoreComposerDraft(
+        thread,
+        snapshotComposerSend({ prompt, images, files, threadContexts: [], replyTo: null }),
+      );
+    } else {
+      const request = RuntimeRequestId.make("stopped-full");
+      const key = questionAttachmentDraftId(environmentId, threadId, request, "first");
+      store.addImages(key, images);
+      store.addFiles(key, files);
+      usePendingUserInputAnswers.setState({
+        [userInputDraftKey(environmentId, threadId, request)]: { first: { customAnswer: prompt } },
+      });
+      makeThreadRequestsResolvedAnnouncer(environmentId, threadId)([{ id: request, status: path }]);
+      expect(store.getComposerDraft(key)).toBeNull();
+      expect(release).toHaveBeenCalledWith([lostImage, lostFile]);
+    }
+
+    const draft = store.getComposerDraft(thread);
+    expect(draft?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1);
+    expect(draft?.images.map(({ id }) => id)).toEqual([kept.id]);
+    expect.soft(draft?.prompt).toBe(`New draft ${existingChip}\n\nCompare ${keptChip} with`);
+    expect(notify).toHaveBeenCalledTimes(1);
+    const [toast] = notify.mock.calls[0]!;
+    expect(toast.type).toBe("warning");
+    // A side chat can be docked next to its parent, which owns the route.
+    expect(
+      shouldRenderThreadScopedToast(toast.data, {
+        environmentId,
+        threadId: ThreadId.make("parent"),
+      }),
+    ).toBe(true);
+    expect(renderToStaticMarkup(toast.title)).toBe("Some attachments were not restored");
+    expect(renderToStaticMarkup(toast.description)).toBe(
+      `overflow.png, notes.txt could not be restored: the composer is at its ${PROVIDER_SEND_TURN_MAX_ATTACHMENTS}-attachment limit.`,
+    );
+  },
+);
+
+it("warns for a file moved back to a full question draft", () => {
+  const notify = captureToasts();
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  store.addFiles(key, fillerFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS));
+  const extra = file("extra");
+  store.addFiles(thread, [extra]);
+  expect(moveDraftAttachments(thread, key)).toEqual([]);
+  expect(release).toHaveBeenCalledWith([extra]);
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(renderToStaticMarkup(notify.mock.calls[0]![0].description)).toContain(extra.name);
+});
+
+it("silently skips duplicates and replaces a reattach marker even at the limit", () => {
+  const notify = captureToasts();
+  const store = useComposerDraftStore.getState();
+  const thread = { environmentId, threadId };
+  const existing = makeImage("existing");
+  const duplicate = file("duplicate");
+  const picked = file("picked");
+  const marker = { ...picked, id: "marker", file: null };
+  store.addImages(thread, [existing]);
+  store.addFiles(thread, [duplicate, marker], { appendReference: true });
+  store.addFiles(thread, fillerFiles(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 3));
+  restoreComposerDraft(
+    thread,
+    snapshotComposerSend({
+      prompt: "Retry",
+      images: [{ ...existing, id: "another-image" }],
+      files: [{ ...duplicate, id: "another-file" }, picked],
+      threadContexts: [],
+      replyTo: null,
+    }),
+  );
+  const draft = store.getComposerDraft(thread);
+  expect(draft?.images).toEqual([existing]);
+  expect(draft?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1);
+  expect(draft?.files.slice(0, 2)).toEqual([duplicate, picked]);
+  expect(draft?.prompt).toContain(formatInlineContextReference(fileContextReference(picked)));
+  expect(notify).not.toHaveBeenCalled();
+});

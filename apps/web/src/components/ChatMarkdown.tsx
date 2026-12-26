@@ -1903,6 +1903,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
+    // The inline code map only caches successful results of the same resolver used on a miss.
+    islandInputs: [skills, cwd, imageBaseDir ?? cwd, homeDirectory],
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
