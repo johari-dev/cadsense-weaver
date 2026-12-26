@@ -127,6 +127,7 @@ const call = (args?: Record<string, unknown>, threadId = mine) =>
   );
 const invalidParams = Schema.is(McpSchema.InvalidParams);
 const decodeStudy = Schema.decodeUnknownEffect(Study);
+const decodeRecord = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
 const read = (args?: Record<string, unknown>, threadId = mine) =>
   call(args, threadId).pipe(Effect.flatMap((result) => decodeStudy(result.structuredContent)));
 
@@ -880,9 +881,7 @@ it.effect("keeps earlier ranges on disk without offering them as current drive e
       expect(reopened.history).toBeNull();
       expect(JSON.stringify(reopened)).not.toContain('"limits"');
       const original = { proposal: { ...proposal, groups: [motor, { ...shaft, limits }] } };
-      expect(
-        Schema.decodeSync(Schema.fromJsonString(Schema.Json))(yield* fs.readFileString(file)),
-      ).toMatchObject({
+      expect(yield* fs.readFileString(file).pipe(Effect.flatMap(decodeRecord))).toMatchObject({
         retired: { pending: original, accepted: original },
       });
       expect(stale.notes.join(" ")).toMatch(/older ranges/iu);
