@@ -137,6 +137,10 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
       return resolve(msg("The Part Studio kept changing while Weaver read it. Try again."));
     case "storage-failed":
       return resolve(msg("Weaver could not read or save the local copy on this computer."));
+    case "project-failed":
+      return resolve(
+        msg("The link opens, but Weaver could not make a project for it on this computer."),
+      );
     case "no-model":
       return resolve(msg("This model is not ready to view."));
     case "nothing-to-apply":
