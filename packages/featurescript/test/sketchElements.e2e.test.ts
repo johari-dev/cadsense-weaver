@@ -179,7 +179,13 @@ describe("parts of an ellipse, and clockwise circles", () => {
     const built = raised([oval({}, angles), chord], ties);
     expect(built.complete, why(built)).toBe(true);
     expect(solidVolumes(built)).toEqual([expect.closeTo(cut(angles), 4)]);
-    // Turned by 90 degrees it's the same, and its long axis may be the second one.
+    // The same with its long axis second, a quarter turn on.
+    const second = oval({ xDir: 0, yDir: -1, radius: 0.01, minorRadius: 0.02 }, [
+      angles[0] + 90,
+      angles[1] + 90,
+    ]);
+    expect(solidVolumes(raised([second, chord]))).toEqual([expect.closeTo(cut(angles), 4)]);
+    // And turned by 90 degrees.
     const [x, y] = [at(angles[0]), at(angles[1])].map(([p, q]): [number, number] => [-q, p]) as [
       [number, number],
       [number, number],
@@ -192,6 +198,10 @@ describe("parts of an ellipse, and clockwise circles", () => {
     const built = raised([oval({}), line("chord", [20, 0], [-20, 0])]);
     expect(why(built)).toMatch(/without a startParam and endParam/);
     expect(built.features.at(-1)!.isFinal).toBe(false);
+    const none = raised([oval({}, [0, 1e-8])]);
+    expect(why(none)).toMatch(/ends where it starts/);
+    // All the way round is all of it.
+    expect(solidVolumes(raised([oval({}, [0, 360])]))).toEqual([expect.closeTo(200 * Math.PI, 5)]);
   });
 
   it("draws a circle and an ellipse that run clockwise, unless it matters which way", () => {
@@ -226,6 +236,10 @@ describe("parts of an ellipse, and clockwise circles", () => {
     expect(half.complete, why(half)).toBe(true);
     // The side it has on its left.
     const beside = rebuilt(sketch(ring), extruded(picks("entities", region("Drawn", "ring", 1))));
-    expect(why(beside)).toMatch(/beside a clockwise circle or arc is not supported/);
+    expect(why(beside)).toMatch(/beside a clockwise curve is not supported/);
+    const byOval = extruded(picks("entities", region("Drawn", "oval", 1)));
+    const turned = rebuilt(sketch(oval({ clockwise: true }, undefined, true)), byOval);
+    expect(why(turned)).toMatch(/beside a clockwise curve is not supported/);
+    expect(solidVolumes(rebuilt(sketch(oval({}, undefined, true)), byOval))).toHaveLength(1);
   });
 });

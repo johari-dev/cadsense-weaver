@@ -608,7 +608,7 @@ function imprinted(env: QueryEnv, query: FsMap): string[] {
   const along = sided.flatMap(({ made }) => [...rootsOf(env.state, made)]);
   if (along.some((id) => env.state.entities.get(id)?.sketch?.clockwise))
     return env.unsupported(
-      `A saved pick (${describe(env, query)}) beside a clockwise circle or arc is not supported locally yet.`,
+      `A saved pick (${describe(env, query)}) beside a clockwise curve is not supported locally yet.`,
     );
   const shapesOf = (ids: readonly string[]) =>
     ids.flatMap((id) => env.state.entities.get(id)?.shape ?? []);
