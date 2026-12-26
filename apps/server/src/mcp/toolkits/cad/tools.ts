@@ -130,18 +130,18 @@ const CadEdit = Schema.Union([
 export type CadEdit = typeof CadEdit.Type;
 
 /** The language of `steps.ts`, for agents. */
-const STEPS = `Draws with short steps instead of \`edits\`, one in each line. Quicker to write, and Weaver adds the constraints and dimensions, so sizes stay changeable. Numbers are mm. A length can use variables: #width / 2 - 3.
-#width = 40                     sets a length variable, new or not
+const STEPS = `Draws with short steps instead of \`edits\`, one in each line. Quicker to write, and Weaver adds the constraints and dimensions, so sizes stay changeable. Numbers are mm. People change one size later, and then the rest must still fit. So begin with a variable for each size you were given, and write every number that follows from one with it: the middle #width / 2, the inner side of a wall #width - #wall, what comes next to it #width + #gap. A bare number is only for what depends on nothing.
+#width = 40                     sets a length variable, new or not. Also #rib = #width / 2 - 3
 sketch s1 on Top                Top (X right, Y up), Front (X right, Z up), Right (Y right, Z up), or the face where an extrude ends or starts: plate.top, plate.bottom. Its outlines follow, indented:
   rect r 0,0 60 x #width        lower left corner, width x height. Or: rect r center 0,0 60 x 40
   circle c 10,20 d 8            middle, diameter. circle c 30,0 d 8 x6 around 0,0 makes six, evenly spaced
-  poly p 0,0 40,0 40,10 0,30    closed, through these corners
+  poly p 0,0 #width,0 #width,#wall 0,30    closed, through these corners
   slot g 10,10 50,10 w 8        between the middles of its round ends
 extrude plate s1 6 "Base"       a new part from the areas of s1, 6 deep. An outline inside another is a hole. After the depth: add joins the part there, cut cuts into it, both goes half each way, back the other way. extrude h s2 through cut
 revolve shaft s1 around X       a full turn around the sketch's X or Y axis. Also with add or cut
 fillet f1 3 plate.along         edges of a step: name.along its extrusion, name.top, name.bottom, name.all
 chamfer c1 1 plate.top
-name plate "Base plate" #336699
+name plate "Base plate"         and a color like #336699 only if the user wants one
 set plate depth 12              a size of a step by its parameterId, or of an outline: set s1 r.width 50 (width, height, diameter, x, y)
 change s1                       then, indented, each outline that is different now, whole, under its old name
 delete f1
