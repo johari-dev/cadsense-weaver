@@ -146,9 +146,10 @@ export function CadShapeRow(props: {
       const wasVisible = left >= min && left <= max;
       const bounds = viewport.getBoundingClientRect();
       const item = selected.getBoundingClientRect();
-      min = Math.ceil(left + item.right - bounds.right);
-      max = Math.floor(left + item.left - bounds.left);
-      if (wasVisible) viewport.scrollLeft = Math.max(min, Math.min(left, max));
+      min = left + item.right - bounds.right;
+      max = left + item.left - bounds.left;
+      // Keep the strip's two pixels of padding. Scroll positions can snap to fractional CSS pixels.
+      if (wasVisible) viewport.scrollLeft = Math.max(min + 2, Math.min(left, max - 2));
     };
     reveal();
     return observeResize([viewport, track], reveal);
