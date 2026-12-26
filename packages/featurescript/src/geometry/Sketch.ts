@@ -1,6 +1,13 @@
 import { crossesItself, type BezierSpan } from "./Crossing.ts";
 import { fitSplineCurve, fitSplineRun } from "./FitSpline.ts";
-import { addBodies, historyOf, imagesOf, type EntityType, type GeometryState } from "./Model.ts";
+import {
+  addBodies,
+  historyOf,
+  imagesOf,
+  type Entity,
+  type EntityType,
+  type GeometryState,
+} from "./Model.ts";
 import { runOn, curveKind, ShapeSet, subShapes, toList, xyz, type Oc, type Shape } from "./occt.ts";
 
 export type Vec3 = readonly [number, number, number];
@@ -378,7 +385,12 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
   // Else it starts or ends off its control points, which no recorded one does.
   const clamped =
     knots.slice(1, degree).every((knot) => knot === first) &&
-    knots.slice(count + 1, -1).every((knot) => knot === last);
+    knots.slice(count + 1, -1).every((knot) => knot === last) &&
+    // No more of them at an end than that takes.
+    knots[degree + 1]! > first &&
+    knots[count - 1]! < last;
+  if (degree > MOST_DEGREE)
+    return `${entity.id} is a spline of degree ${degree}, and only ones up to ${MOST_DEGREE} can be drawn here.`;
   if (closes === 1 && !(count > 2 && same(pole(0), pole(count - 1))))
     return `${entity.id} is a closed spline whose ends aren't in one place.`;
   if (!rises || !isTrimmed || !whole || !clamped || !(from >= first && from < to && to <= last))
@@ -389,6 +401,9 @@ function splineGuess(entity: SketchSpline, guess: readonly number[]): SketchSpli
     return `${entity.id} is an open spline that ends where it starts, which is not supported locally yet.`;
   return spline;
 }
+
+/** The highest degree the kernel draws a curve of. */
+export const MOST_DEGREE = 25;
 
 /** How messages name an entity's kind, e.g. "a Bézier curve". */
 export function describe(entity: SketchEntity): string {
@@ -537,6 +552,8 @@ export class Sketch {
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
+  /** The outside edges that whole curves are taken over from (Onshape's Use), by the curve's id. */
+  readonly used: { readonly id: string; readonly edge: Entity }[] = [];
   /** `skSetInitialGuess` entries by entity id, applied when the sketch is solved. */
   readonly guesses = new Map<string, readonly number[]>();
   solved = false;
@@ -610,7 +627,8 @@ function toWorldDirection(plane: SketchPlane, [u, v]: Vec2): Vec3 {
 
 type Points = InstanceType<Oc["NCollection_Array1_gp_Pnt"]>;
 
-function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
+/** A sketch curve as the edge it's drawn as. */
+export function edgeOf(oc: Oc, plane: SketchPlane, entity: SketchCurve): Shape {
   const point = (p: Vec2) => new oc.gp_Pnt(...toWorld(plane, p));
   const points = (list: readonly Vec2[]) => {
     const array = new oc.NCollection_Array1_gp_Pnt(1, list.length);
