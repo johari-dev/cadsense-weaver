@@ -464,6 +464,11 @@ function OpenedRobot(props: {
           onShowRobot={show}
         />
       ) : null}
+      {status.isOlderThanPart && !status.isLoading ? (
+        <p role="alert" className={CAD_NOTE_CLASS}>
+          <T>The robot is older than the open part. Sync to bring it up to date.</T>
+        </p>
+      ) : null}
       {status.isLoading || ((hasNew || isGoneDrawn) && phase === "live") ? null : (
         <RobotLabel status={status} phase={phase} />
       )}

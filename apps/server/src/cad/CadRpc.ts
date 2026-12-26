@@ -40,7 +40,7 @@ export const layer = Layer.mergeAll(
       return CadMirrorRpcGroup.of({
         [CAD_WS_METHODS.importPartStudio]: (input) => together.openPart(input),
         [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
-        [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
+        [CAD_WS_METHODS.sync]: (input) => together.syncPart(input),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),
         [CAD_WS_METHODS.updateDraft]: (input) => mirror.updateDraft(input, "user"),
         [CAD_WS_METHODS.readHistory]: (input) => mirror.readHistory(input),
@@ -93,7 +93,7 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.syncAssembly]: (input) => together.syncRobot(input),
         [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
         [CAD_WS_METHODS.readAssemblyModel]: (input) => assemblies.readModel(input),
-        [CAD_WS_METHODS.subscribeAssembly]: (input) => assemblies.status(input),
+        [CAD_WS_METHODS.subscribeAssembly]: (input) => together.robotStatus(input),
         [CAD_WS_METHODS.updatePlacing]: (input) => placed.edit(input, "user"),
         [CAD_WS_METHODS.stepPlacing]: (input) => placed.step(input),
         [CAD_WS_METHODS.subscribePlacing]: (input) =>

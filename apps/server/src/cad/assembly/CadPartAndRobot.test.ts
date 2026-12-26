@@ -271,6 +271,15 @@ const makeWorld = Effect.gen(function* () {
       })),
     ),
     open: (tab: string) => together.openPart({ threadId, url: linkTo(tab) }),
+    /** Whether the robot is drawn from this version of the document. */
+    robotShows: assemblies
+      .readFrom({ threadId })
+      .pipe(Effect.map((robot) => robot?.ref.microversionId as string | undefined)),
+    robotStatus: together.robotStatus({ threadId }).pipe(
+      Stream.filter((now) => now?.isLoading === false),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    ),
     openRobot: together
       .openRobot({ threadId, url: linkTo(ROBOT) })
       .pipe(Effect.andThen(robotIs), Effect.asVoid),
@@ -792,7 +801,8 @@ scenario("G a part that was synced after the robot is not older", (world) =>
     yield* world.mirror.sync({ threadId });
     world.onshape.calls.length = 0;
     assert.isNull(yield* world.together.partLag({ threadId }));
-    assert.lengthOf(world.onshape.calls, 0);
+    // The robot is read then, and not the part.
+    assert.notInclude(world.askedOf(PLATE), "variables");
     assert.notProperty(yield* world.status, "isOlderThanRobot");
   }),
 );
@@ -850,4 +860,130 @@ scenario("G nor is one that was synced and edited while the robot was still bein
     assert.isNull(yield* together.partLag({ threadId }));
     assert.notProperty(yield* world.status, "isOlderThanRobot");
   }),
+);
+
+// H: after a merge or a sync of the part, the robot keeps the old shape, and nobody is told.
+/** The part was merged from here, and is synced as the panel does it then. */
+const syncPartAfterMerge = Effect.fnUntraced(function* (world: World) {
+  yield* shortenInOnshape(world);
+  yield* TestClock.adjust("1 minute");
+  yield* world.together.syncPart({ threadId });
+});
+
+scenario("H the robot follows a part that was merged, and reads only that one again", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* syncPartAfterMerge(world);
+    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+    assert.notProperty(yield* world.robotStatus, "isOlderThanPart");
+    assert.include(world.askedOf(PLATE), "gltf");
+    // The other tab is only looked into, once, for whether its version can be trusted.
+    assert.notInclude(
+      onshape.calls.filter(({ path }) => path.includes(ARM)).map(({ path }) => path.slice(-5)),
+      "/gltf",
+    );
+  }),
+);
+
+scenario("H so it does when nobody but the panel looks", (world) =>
+  Effect.gen(function* () {
+    yield* syncPartAfterMerge(world);
+    yield* world.together.robotStatus({ threadId }).pipe(
+      Stream.filter((now) => (now?.ref.microversionId as string) === world.onshape.now),
+      Stream.runHead,
+      passTime,
+    );
+    assert.deepEqual(yield* world.heel, NEW);
+  }),
+);
+
+scenario("H a robot that cannot be read stays, and says that it is older", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    const failure = new OnshapeUnavailableError({ maybeSent: false });
+    onshape.fails = () => null;
+    yield* shortenInOnshape(world);
+    const before = yield* world.robotStatus;
+    yield* TestClock.adjust("1 minute");
+    onshape.fails = (path) => (path.startsWith("/assemblies/") ? failure : null);
+    yield* together.syncPart({ threadId });
+    assert.strictEqual(yield* together.robotLag({ threadId }), "not-read");
+    const after = yield* world.robotStatus;
+    assert.deepEqual(after?.robot, before?.robot);
+    assert.strictEqual(after?.isOlderThanPart, true);
+    // The part is the newer one, so nothing is said about it.
+    assert.isNull(yield* together.partLag({ threadId }));
+    assert.notProperty(yield* world.status, "isOlderThanRobot");
+    onshape.fails = () => null;
+    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+  }),
+);
+
+scenario("H nothing is read when the part has not changed, or is not on the robot", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* world.open(PLATE);
+    yield* world.openRobot;
+    yield* TestClock.adjust("1 minute");
+    onshape.save(ARM);
+    onshape.calls.length = 0;
+    yield* together.syncPart({ threadId });
+    assert.isNull(yield* together.robotLag({ threadId }));
+    yield* together.openPart({ threadId, url: linkTo(LOOSE) });
+    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.isEmpty(onshape.calls.filter(({ path }) => path.startsWith("/assemblies/")));
+  }),
+);
+
+scenario("H both agree in the end when Onshape changes while the robot is being read", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    yield* TestClock.adjust("1 minute");
+    let isFirst = true;
+    onshape.before = (path) =>
+      Effect.sync(() => {
+        if (!path.startsWith("/assemblies/") || !isFirst) return;
+        isFirst = false;
+        onshape.heels[PLATE] = 77;
+        onshape.save(PLATE);
+      });
+    yield* together.syncPart({ threadId });
+    assert.isNull(yield* together.robotLag({ threadId }));
+    assert.strictEqual(yield* world.robotShows, onshape.now);
+    assert.deepEqual(yield* world.heel, { variable: "77 mm", feature: "77" });
+  }),
+);
+
+scenario(
+  "H two syncs of the robot during one read of the part leave none of them behind",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape, together } = world;
+      yield* shortenInOnshape(world);
+      const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let isFirst = true;
+      onshape.before = (path) => {
+        if (!path.includes(`/m/${onshape.now}/e/${PLATE}/features`) || !isFirst) return Effect.void;
+        isFirst = false;
+        return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)));
+      };
+      yield* together.syncRobot({ threadId });
+      yield* Deferred.await(reached);
+      yield* TestClock.adjust("1 second");
+      onshape.heels[PLATE] = 77;
+      onshape.save(PLATE);
+      yield* together.syncRobot({ threadId });
+      yield* Deferred.succeed(released, undefined);
+      yield* together.partStatus({ threadId }).pipe(
+        Stream.filter(
+          ({ copy, syncing }) => !syncing && copy?.onshape?.source.microversionId === onshape.now,
+        ),
+        Stream.runHead,
+        passTime,
+      );
+      assert.deepEqual(yield* world.heel, { variable: "77 mm", feature: "77" });
+    }),
 );

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 
+import * as CadAssemblies from "../../../cad/assembly/CadAssemblies.ts";
 import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -12,6 +13,34 @@ const WORDS = {
   "not-read": `Weaver could not read it from Onshape just now. Do not rely on its sizes, and tell the user to click Sync in the CAD panel.`,
   "being-read": `Weaver is reading the new state right now. Read it again before you go on.`,
 } satisfies Record<CadPartAndRobot.PartLag, string>;
+
+const OLDER_ROBOT =
+  "The robot is OLDER THAN THE OPEN PART: that part has changed in Onshape since the robot was synced, so here it still has its old shape.";
+const ROBOT_WORDS = {
+  "not-read": `${OLDER_ROBOT} Weaver could not read the robot from Onshape just now. Tell the user to click Sync at the robot in the CAD panel.`,
+  "being-read": `${OLDER_ROBOT} Weaver is reading the new state right now. Look again in a moment.`,
+} satisfies Record<CadPartAndRobot.RobotLag, string>;
+
+/**
+ * The robot, and what `ask` says of it and the open part. Asking can bring the robot up to date, so it is asked
+ * again then. Whoever goes on with it for a while can compare the revision, because a sync can come in between.
+ */
+export const robotWith = Effect.fnUntraced(function* <A, E, R>(ask: Effect.Effect<A, E, R>) {
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  const assemblies = yield* CadAssemblies.CadAssemblies;
+  const before = yield* assemblies.read({ threadId: thread.threadId });
+  const said = yield* ask;
+  const now = yield* assemblies.read({ threadId: thread.threadId });
+  return { ...now, said: now.revision === before.revision ? said : yield* ask };
+});
+
+/** The same for an agent that reads the robot, as lines for its warnings. */
+export const robotLag = Effect.gen(function* () {
+  const { thread } = yield* McpInvocationContext.McpInvocationContext;
+  const together = yield* CadPartAndRobot.CadPartAndRobot;
+  const lag = yield* together.robotLag({ threadId: thread.threadId });
+  return lag === null ? [] : [ROBOT_WORDS[lag]];
+});
 
 /**
  * Before an agent reads or edits the open part: brings it up to the robot it is on, and gives what to say when

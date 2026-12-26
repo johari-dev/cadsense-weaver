@@ -159,6 +159,10 @@ const connect = Effect.fn("connect")(function* (
     readonly draft?: CadDraft;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
+    /** Asking about it brings it up to date, once. */
+    readonly isBroughtUpToDate?: boolean;
+    /** Why it is older than the open part. */
+    readonly lag?: CadPartAndRobot.RobotLag;
     /** The robot is synced while the draft is rebuilt. */
     readonly isSyncedMeanwhile?: () => boolean;
     /** Why the open part is older than the robot. */
@@ -256,6 +260,20 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.provide(
         Layer.mergeAll(
+          Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
+            openRobot: () => Effect.die("An agent opens nothing."),
+            syncRobot: () => Effect.die("An agent syncs nothing."),
+            openPart: () => Effect.die("An agent opens nothing."),
+            syncPart: () => Effect.die("An agent syncs nothing."),
+            partLag: () => Effect.succeed(world?.partLag ?? null),
+            robotLag: () =>
+              Effect.sync(() => {
+                if (world?.isBroughtUpToDate && robotRevision === 7) robotRevision += 1;
+                return world?.lag ?? null;
+              }),
+            partStatus: () => Stream.die("unused"),
+            robotStatus: () => Stream.die("unused"),
+          }),
           Layer.succeed(CadAssemblies.CadAssemblies)({
             // R7.6
             open: () => Effect.die("An agent opens nothing."),
@@ -305,13 +323,6 @@ const connect = Effect.fn("connect")(function* (
               world?.draft
                 ? Effect.succeed(world.draft)
                 : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
-          }),
-          Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
-            openRobot: () => Effect.die("An agent opens nothing."),
-            syncRobot: () => Effect.die("An agent syncs nothing."),
-            openPart: () => Effect.die("An agent opens nothing."),
-            partLag: () => Effect.succeed(world?.partLag ?? null),
-            partStatus: () => Stream.die("unused"),
           }),
           Layer.succeed(CadBoughtParts.CadBoughtParts)({
             // L9
@@ -426,6 +437,15 @@ live("R7.2 R7.4 lists each part once, with its place, its copies and whose it is
       placed: { revision: revisionOf({ on: assembly.ref, revision: 0 }), parts: [] },
       notes: [LEFT_OUT],
     });
+  }),
+);
+
+live("says of a robot that is older than the open part that it is", () =>
+  Effect.gen(function* () {
+    const { read, look } = yield* connect({ status, lag: "not-read" });
+    const older = "OLDER THAN THE OPEN PART";
+    expect((yield* read()).structuredContent.notes.join(" ")).toContain(older);
+    expect(JSON.stringify(yield* look())).toContain(older);
   }),
 );
 
@@ -932,6 +952,13 @@ live("takes nothing from the open part when the robot is synced while that is re
     isSyncedMeanwhile = false;
     expect((yield* read()).structuredContent.placed.parts).toEqual([]);
     expect((yield* place(0, brace)).isError).toBe(false);
+  }),
+);
+
+live("shows a robot that was brought up to the open part for this very question", () =>
+  Effect.gen(function* () {
+    const { look } = yield* connect({ status, isBroughtUpToDate: true });
+    expect((yield* look()).isError).toBe(false);
   }),
 );
 

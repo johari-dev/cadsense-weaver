@@ -27,7 +27,7 @@ import * as CadPictures from "../../../cad/pictures/CadPictures.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
-import { partLagOnRobot } from "./partLag.ts";
+import { partLagOnRobot, robotLag, robotWith } from "./partLag.ts";
 import { asPlaceable, revisionOf, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
@@ -68,6 +68,7 @@ const CadReadRobotTool = Tool.make("cad_read_robot", {
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
+    CadPartAndRobot.CadPartAndRobot,
   ],
 })
   .annotate(Tool.Title, "Read the robot")
@@ -112,6 +113,7 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
     CadPlacedDrawing.CadPlacedDrawing,
     CadPlacedParts.CadPlacedParts,
     CadBoughtParts.CadBoughtParts,
+    CadPartAndRobot.CadPartAndRobot,
     CadPictures.CadPictures,
   ],
 })
@@ -146,8 +148,8 @@ interface Robot {
   readonly placing: CadPlacing;
   /** Nobody waited for the draft's rebuild, so its placed parts are drawn as they were, or not at all. */
   readonly isRebuilding: boolean;
-  /** Why what comes from the open part is older than the robot, null when it is not. */
-  readonly partIsOlder: string | null;
+  /** That it, or what comes from the open part, is older than the other and could not be brought up to it. */
+  readonly older: ReadonlyArray<string>;
 }
 
 /**
@@ -168,12 +170,14 @@ const readRobot = Effect.fn("readRobot")(
     const { threadId } = thread;
     const placed = yield* CadPlacedParts.CadPlacedParts;
     const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
-    // Without a robot there is nothing to wait for.
-    const before = yield* assemblies.read({ threadId });
+    // Without a robot there is nothing to wait for, and this fails.
     const { parts } = yield* placed.read({ threadId });
+    const showsPart = usesPart || parts.some(({ part }) => part._tag === "draft");
     // First, because what the part makes is worked out from what this can bring.
-    const lag =
-      usesPart || parts.some(({ part }) => part._tag === "draft") ? yield* partLagOnRobot : null;
+    const asked = yield* robotWith(
+      Effect.all([robotLag, showsPart ? partLagOnRobot : Effect.succeed(null)], { concurrency: 2 }),
+    );
+    const [ofRobot, ofPart] = asked.said;
     const made = yield* bodies(drawing, threadId);
     const isRebuilding = Option.isNone(made);
     const placing = yield* placed.read({ threadId });
@@ -189,10 +193,10 @@ const readRobot = Effect.fn("readRobot")(
     const { assembly, revision } = yield* assemblies.read({ threadId });
     // A sync can come in between. States are for the pieces of their own revision, and so is what was asked
     // about the open part.
-    if (Option.isNone(status) || status.value.revision !== revision || revision !== before.revision)
+    if (Option.isNone(status) || status.value.revision !== revision || revision !== asked.revision)
       return yield* invalid("The robot was synced just now. Try again.");
-    const partIsOlder = lag?.words ?? null;
-    const robot: Robot = { assembly, status: status.value, placing, isRebuilding, partIsOlder };
+    const older = ofPart === null ? ofRobot : [...ofRobot, ofPart.words];
+    const robot: Robot = { assembly, status: status.value, placing, isRebuilding, older };
     return { ...robot, made: Option.getOrNull(made) };
   },
   Effect.catchTags({
@@ -312,7 +316,7 @@ const titleOf = ({ assembly, status }: Robot) =>
 
 /** What keeps the picture from being the robot as it is, for the text and for the picture itself. */
 const warningsOf = (robot: Robot) => {
-  const { status, placing, isRebuilding, partIsOlder } = robot;
+  const { status, placing, isRebuilding, older } = robot;
   const drawn = new Set(status.robot?.placed.map(({ placedId }) => placedId));
   const shapeless = placing.parts.filter(({ placedId }) => !drawn.has(placedId));
   const missing = leftOut(robot).join(", ");
@@ -320,7 +324,7 @@ const warningsOf = (robot: Robot) => {
   const waiting = status.shapes.filter((state) => state === "waiting").length;
   const failed = status.shapes.filter((state) => state === "failed").length;
   return [
-    ...(partIsOlder === null ? [] : [partIsOlder]),
+    ...older,
     ...(isBefore ? ["The picture is still of the robot from before the last sync."] : []),
     ...(status.robot?.isWhole === false
       ? [

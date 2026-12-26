@@ -1,7 +1,8 @@
 import type {
   CadError,
-  CadLocalCopyStatus,
   CadLocalError,
+  CadPartStudioRef,
+  CadSyncInput,
   CadThreadInput,
   ThreadId,
 } from "@t3tools/contracts";
@@ -23,6 +24,12 @@ import * as CadAssemblies from "./CadAssemblies.ts";
  * Onshape could not be read, or it is being read right now.
  */
 export type PartLag = "has-work" | "not-read" | "being-read";
+/** The same for the robot, which holds no work: what is placed on it stays. */
+export type RobotLag = Exclude<PartLag, "has-work">;
+interface Lags {
+  readonly part: PartLag | null;
+  readonly robot: RobotLag | null;
+}
 
 /** Tools of agents end at about a minute, and some rebuild the part after this. */
 const AGENT_WAIT = "15 seconds";
@@ -37,19 +44,25 @@ export class CadPartAndRobot extends Context.Service<
     /** As in `CadAssemblies`. Then goes on to bring the open part up to date, without the caller waiting. */
     readonly openRobot: CadAssemblies.CadAssemblies["Service"]["open"];
     readonly syncRobot: CadAssemblies.CadAssemblies["Service"]["sync"];
-    /** As in `CadMirror`. The robot can be synced while the part is on its way here. */
+    /** As in `CadMirror`. Then goes on to bring the robot up to date, such as after a merge. */
     readonly openPart: CadMirror.CadMirror["Service"]["importPartStudio"];
+    readonly syncPart: (input: CadSyncInput) => Effect.Effect<void, CadError>;
     /**
      * For an agent that is about to read or edit the part. Brings it up to date first if it is older than the
      * robot, waits a while for that, and says why it is older all the same. Null when it is not.
      */
     readonly partLag: (input: CadThreadInput) => Effect.Effect<PartLag | null>;
+    /** The same for an agent that is about to read the robot. */
+    readonly robotLag: (input: CadThreadInput) => Effect.Effect<RobotLag | null>;
     /** As in `CadMirror`, with `isOlderThanRobot`. */
     readonly partStatus: CadMirror.CadMirror["Service"]["status"];
+    /** As in `CadAssemblies`, with `isOlderThanPart`. */
+    readonly robotStatus: CadAssemblies.CadAssemblies["Service"]["status"];
   }
 >()("t3/cad/assembly/CadPartAndRobot") {}
 
-/** Each round only if Onshape or the robot has changed meanwhile, so this ends long before. */
+const NOTHING: Lags = { part: null, robot: null };
+/** Each time only if Onshape or the other one has changed meanwhile, so this ends long before. */
 const MAX_ROUNDS = 5;
 
 const make = Effect.gen(function* () {
@@ -58,10 +71,19 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
 
   /**
-   * The open part if it shows an older state than the robot, from what is on this computer. Not sure when it
-   * has the same features and variables, and something in it is from another tab, which can have another shape.
+   * Which of the two shows an older state of the open part, null when neither does, from what is on this
+   * computer. Not sure when the part has the same features and variables, and something in it is from another
+   * tab, which can have another shape by now.
    */
-  const findOlder = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const compare = Effect.fnUntraced(function* (threadId: ThreadId): Effect.fn.Return<
+    {
+      readonly older: "part" | "robot";
+      readonly isSure: boolean;
+      readonly studio: Omit<CadPartStudioRef, "microversionId">;
+      readonly unknown: { readonly part: boolean; readonly robot: boolean };
+    } | null,
+    CadLocalError
+  > {
     const robot = yield* assemblies.readFrom({ threadId });
     if (robot === null) return null;
     const draft = yield* mirror.readDraft({ threadId }).pipe(
@@ -77,25 +99,48 @@ const make = Effect.gen(function* () {
       studio.documentId === robot.ref.documentId &&
       studio.workspaceId === robot.ref.workspaceId &&
       robot.tabs.has(studio.elementId);
-    // Only a part that was read after all of the robot is the newer one for sure. One that was read at the
-    // same time is asked for again, which costs a single call when it is not older.
-    if (!isOnIt || microversionId === robot.ref.microversionId || mainAt > robot.readAt)
-      return null;
+    if (!isOnIt || microversionId === robot.ref.microversionId) return null;
     const onRobot = robot.tabs.get(studio.elementId) ?? null;
-    // Without one of the two it can be older, and then it says so rather than not.
+    // Without one of the two either can be older, and then it says so rather than not.
     const isSure = tabVersion === undefined || onRobot === null || tabVersion !== onRobot;
     if (!isSure && standsAlone(draft.baseFeatures)) return null;
+    // Only a part that was read after all of the robot is the newer one for sure. One that was read at the
+    // same time is asked for again, which costs a single call when it is not older.
+    const older = mainAt > robot.readAt ? "robot" : "part";
     const unknown = { part: tabVersion === undefined, robot: onRobot === null };
-    return { studio, isSure, unknown };
+    return { older, isSure, studio, unknown };
   });
 
-  /** Reads the open part until it is as new as the robot, which can be synced again meanwhile. */
+  /** Reads the open part again. Says why it could not, null when it could. */
+  const readPart = (threadId: ThreadId, studio: Omit<CadPartStudioRef, "microversionId">) =>
+    mirror.sync({ threadId, leavesWork: studio }).pipe(
+      Effect.as(null),
+      Effect.catch((error) =>
+        error._tag === "CadRequestError" && error.reason === "draft-has-edits"
+          ? Effect.succeed("has-work" as const)
+          : Effect.logWarning("Could not bring a CAD part up to its robot.", { error }).pipe(
+              Effect.as("not-read" as const),
+            ),
+      ),
+    );
+  /** Keeps what is placed on the robot, and the robot from before until the new one is here. */
+  const readRobot = (threadId: ThreadId) =>
+    assemblies.sync({ threadId }).pipe(
+      Effect.as(null),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not bring a CAD robot up to its part.", { error }).pipe(
+          Effect.as("not-read" as const),
+        ),
+      ),
+    );
+
+  /** Reads whichever is older again, until both are the same. The other can be read anew meanwhile. */
   const refresh = Effect.fn("CadPartAndRobot.refresh")(
-    function* (threadId: ThreadId): Effect.fn.Return<PartLag | null, CadLocalError> {
+    function* (threadId: ThreadId): Effect.fn.Return<Lags, CadLocalError> {
       let hasLearned = false;
       for (let round = 0; round < MAX_ROUNDS; round += 1) {
-        const found = yield* findOlder(threadId);
-        if (found === null) return null;
+        const found = yield* compare(threadId);
+        if (found === null) return NOTHING;
         // Without it, a change to any other tab would look like one to this one.
         const { unknown } = found;
         if ((unknown.part || unknown.robot) && !hasLearned) {
@@ -110,36 +155,28 @@ const make = Effect.gen(function* () {
           );
           continue;
         }
-        const lag = yield* mirror.sync({ threadId, leavesWork: found.studio }).pipe(
-          Effect.as(null),
-          Effect.catch((error) =>
-            error._tag === "CadRequestError" && error.reason === "draft-has-edits"
-              ? Effect.succeed("has-work" as const)
-              : Effect.logWarning("Could not bring a CAD part up to its robot.", { error }).pipe(
-                  Effect.as("not-read" as const),
-                ),
-          ),
-        );
+        const part = found.older === "part" ? yield* readPart(threadId, found.studio) : null;
+        const robot = found.older === "robot" ? yield* readRobot(threadId) : null;
         // When only something from another tab can differ, whoever works on it has nothing old before them.
-        if (lag !== null) return found.isSure ? lag : null;
+        if (part !== null || robot !== null) return found.isSure ? { part, robot } : NOTHING;
       }
-      return "not-read";
+      return { part: "not-read", robot: "not-read" };
     },
     Effect.catch((error) =>
       Effect.logWarning("Could not compare a CAD part with its robot.", { error }).pipe(
-        Effect.as("not-read" as const),
+        Effect.as<Lags>({ part: "not-read", robot: null }),
       ),
     ),
   );
   /** What is being read now, for everybody who waits for it. */
-  const running = new Map<ThreadId, Fiber.Fiber<PartLag | null>>();
-  /** The robot was synced while one was running, which can have looked at the robot from before. */
+  const running = new Map<ThreadId, Fiber.Fiber<Lags>>();
+  /** One of them was read anew while one was running, which can have looked at the one from before. */
   const again = new Set<ThreadId>();
-  /** Says so when one is through, because what it found out can change what the status says. */
+  /** Says so when one is through, because what it found out can change what is said of both. */
   const through = yield* PubSub.unbounded<ThreadId>();
   /** It failed after those who waited were told that it goes on. Whoever asks next hears that first. */
-  const unheard = new Set<ThreadId>();
-  /** Goes on when the caller does not, or a window that closes would leave the part half read. */
+  const unheard = new Map<ThreadId, Lags>();
+  /** Goes on when the caller does not, or a window that closes would leave one of them half read. */
   const start = Effect.fnUntraced(function* (threadId: ThreadId) {
     const known = running.get(threadId);
     if (known !== undefined) return known;
@@ -157,27 +194,33 @@ const make = Effect.gen(function* () {
     return fiber;
   });
 
-  const isOlder = (threadId: ThreadId) =>
-    findOlder(threadId).pipe(
-      Effect.map((found) => found?.isSure === true),
-      Effect.orElseSucceed(() => false),
+  /** Which one is older for sure, null when none is or nobody can tell. */
+  const olderOne = (threadId: ThreadId) =>
+    compare(threadId).pipe(
+      Effect.map((found) => (found?.isSure ? found.older : null)),
+      Effect.orElseSucceed(() => null),
     );
-  const partLag: CadPartAndRobot["Service"]["partLag"] = Effect.fn("CadPartAndRobot.partLag")(
-    function* ({ threadId }) {
-      // The user can have synced it since, or opened another part.
-      if (unheard.delete(threadId) && (yield* isOlder(threadId))) return "not-read" as const;
+  const lagOf = <One extends keyof Lags>(one: One) =>
+    Effect.fn("CadPartAndRobot.lagOf")(function* ({ threadId }: CadThreadInput) {
+      const missed = unheard.get(threadId)?.[one] ?? null;
+      if (missed !== null) unheard.set(threadId, { ...unheard.get(threadId)!, [one]: null });
+      // The user can have synced one of them since, or opened another part.
+      if (missed !== null && (yield* olderOne(threadId)) === one) return missed;
       const fiber = yield* start(threadId);
-      const lag = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(AGENT_WAIT));
-      if (Option.isSome(lag)) return lag.value;
+      const lags = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(AGENT_WAIT));
+      if (Option.isSome(lags)) return lags.value[one];
       yield* Fiber.join(fiber).pipe(
-        Effect.tap((late) => Effect.sync(() => late === "not-read" && unheard.add(threadId))),
+        Effect.tap((late) =>
+          Effect.sync(() => {
+            if (late.part === "not-read" || late.robot === "not-read") unheard.set(threadId, late);
+          }),
+        ),
         Effect.forkIn(scope),
       );
-      return "being-read" as const;
-    },
-  );
+      return (yield* olderOne(threadId)) === one ? ("being-read" as const) : null;
+    });
 
-  const andThenPart =
+  const andThenRefresh =
     <Input extends CadThreadInput>(read: (input: Input) => Effect.Effect<void, CadError>) =>
     (input: Input) =>
       read(input).pipe(
@@ -188,35 +231,63 @@ const make = Effect.gen(function* () {
         }),
       );
 
-  const partStatus: CadPartAndRobot["Service"]["partStatus"] = ({ threadId }) => {
-    const robots = assemblies.status({ threadId }).pipe(
-      Stream.map((status) => status && [status.ref, status.syncedAt]),
-      Stream.changesWith(sameJson),
-      // The part can be shown without knowing anything about the robot.
-      Stream.catchCause(() => Stream.make(null)),
-    );
-    const ended = Stream.fromPubSub(through).pipe(Stream.filter((of) => of === threadId));
-    return Stream.zipLatest(
-      mirror.status({ threadId }),
-      Stream.merge(robots.pipe(Stream.as(undefined)), ended.pipe(Stream.as(undefined))),
-    ).pipe(
-      Stream.mapEffect(([status]) =>
-        Effect.map(isOlder(threadId), (older): CadLocalCopyStatus =>
-          older && status.copy !== null
-            ? { ...status, copy: { ...status.copy, isOlderThanRobot: true } }
-            : status,
+  /** `status` with a word about which one is older, again whenever `other` has been read anew. */
+  const saying = <Status, E>(
+    threadId: ThreadId,
+    status: Stream.Stream<Status, E>,
+    other: Stream.Stream<unknown, CadLocalError>,
+    say: (status: Status, older: "part" | "robot") => Status,
+  ) =>
+    Stream.zipLatest(
+      status,
+      Stream.merge(
+        // Either can be shown without knowing anything about the other.
+        other.pipe(
+          Stream.changesWith(sameJson),
+          Stream.catchCause(() => Stream.make(null)),
+          Stream.as(undefined),
+        ),
+        Stream.fromPubSub(through).pipe(
+          Stream.filter((of) => of === threadId),
+          Stream.as(undefined),
         ),
       ),
-      Stream.changesWith<CadLocalCopyStatus>(sameJson),
+    ).pipe(
+      Stream.mapEffect(([now]) =>
+        Effect.map(olderOne(threadId), (older) => (older === null ? now : say(now, older))),
+      ),
+      Stream.changesWith<Status>(sameJson),
     );
-  };
+  const partStatus: CadPartAndRobot["Service"]["partStatus"] = ({ threadId }) =>
+    saying(
+      threadId,
+      mirror.status({ threadId }),
+      assemblies
+        .status({ threadId })
+        .pipe(Stream.map((robot) => robot && [robot.ref, robot.syncedAt])),
+      (status, older) =>
+        older === "part" && status.copy !== null
+          ? { ...status, copy: { ...status.copy, isOlderThanRobot: true } }
+          : status,
+    );
+  const robotStatus: CadPartAndRobot["Service"]["robotStatus"] = ({ threadId }) =>
+    saying(
+      threadId,
+      assemblies.status({ threadId }),
+      mirror.status({ threadId }).pipe(Stream.map(({ copy }) => copy?.onshape ?? null)),
+      (status, older) =>
+        older === "robot" && status !== null ? { ...status, isOlderThanPart: true } : status,
+    );
 
   return CadPartAndRobot.of({
-    openRobot: andThenPart(assemblies.open),
-    syncRobot: andThenPart(assemblies.sync),
-    openPart: andThenPart(mirror.importPartStudio),
-    partLag,
+    openRobot: andThenRefresh(assemblies.open),
+    syncRobot: andThenRefresh(assemblies.sync),
+    openPart: andThenRefresh(mirror.importPartStudio),
+    syncPart: andThenRefresh(mirror.sync),
+    partLag: lagOf("part"),
+    robotLag: lagOf("robot"),
     partStatus,
+    robotStatus,
   });
 });
 
