@@ -54,14 +54,14 @@ function tridiagonal(
   return x;
 }
 
-/** The derivative at the first and last point; at the point where it closes for a closed one. */
-function endDerivatives(
+/** The derivative at each point. */
+function derivativesOf(
   points: readonly Vec3[],
   t: readonly number[],
   closed: boolean,
   start: Vec3 | undefined,
   end: Vec3 | undefined,
-): readonly [Vec3, Vec3] {
+): readonly Vec3[] {
   const all = closed ? [...points, points[0]!] : points;
   const h = t.slice(1).map((at, i) => at - t[i]!);
   const slope = h.map((step, i) => minus(all[i + 1]!, all[i]!).map((n) => n / step));
@@ -85,7 +85,7 @@ function endDerivatives(
       rows.map((row) => row.above),
       rows.map((row) => row.right),
     );
-    return [d[0] as unknown as Vec3, d[last] as unknown as Vec3];
+    return d as unknown as Vec3[];
   }
   // Round the loop: the inner points by the derivative where it closes, `rest + share * d`, which
   // the equation at that point then settles.
@@ -105,13 +105,19 @@ function endDerivatives(
   const d = seam.right.map(
     (n, k) => (n - seam.above * next[k]! - seam.below * previous[k]!) / weight,
   ) as unknown as Vec3;
-  return [d, d];
+  return [d, ...solved.map((row) => d.map((n, k) => row[k]! + row[3]! * n) as unknown as Vec3)];
+}
+
+/** How the spline runs: its parameters, and its derivative at each point. */
+export function fitSplineRun({ points, closed, start, end, ...given }: FitSpline) {
+  const parameters = given.parameters ?? centripetal(points, closed);
+  return { parameters, derivatives: derivativesOf(points, parameters, closed, start, end) };
 }
 
 /** The spline as a curve of the kernel, or null where that can't make it. */
 export function fitSplineCurve(oc: Oc, spline: FitSpline) {
-  const { points, closed, parameters = centripetal(points, closed) } = spline;
-  const [start, end] = endDerivatives(points, parameters, closed, spline.start, spline.end);
+  const { points, closed } = spline;
+  const { parameters, derivatives } = fitSplineRun(spline);
   const array = new oc.NCollection_Array1_gp_Pnt(1, points.length);
   points.forEach((point, i) => array.SetValue(i + 1, new oc.gp_Pnt(...point)));
   const spaced = new oc.NCollection_Array1_double(1, parameters.length);
@@ -120,7 +126,7 @@ export function fitSplineCurve(oc: Oc, spline: FitSpline) {
   const flags = new oc.NCollection_Array1_bool(1, points.length);
   const last = points.length - 1;
   for (const i of points.keys()) {
-    const known = i === 0 ? start : i === last && !closed ? end : null;
+    const known = i === 0 || (i === last && !closed) ? derivatives[i]! : null;
     tangents.SetValue(i + 1, new oc.gp_Vec(...(known ?? [0, 0, 0])));
     flags.SetValue(i + 1, known !== null);
   }
