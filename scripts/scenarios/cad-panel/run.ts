@@ -1645,6 +1645,8 @@ chapter("Design options", async () => {
   await step("Later edits cannot be replaced by a stale option", async (page) => {
     await sendMessage("Set #width to 95 mm");
     await untilWidth(page, 95);
+    await agentSaid(page, "I set #width to 95 mm");
+    await seesLocalShape(page);
     await button("Options").click();
     await button("Preview A · 90 mm").click();
     await panel().getByText("Your draft changed. Undo the edits or ask for new options.").waitFor();
