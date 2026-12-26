@@ -11822,14 +11822,17 @@ placing("H4 someone works on the branch between two groups of names", (world) =>
     world.look(...manyParts.map(({ featureId }, at) => lookOf(featureId, { name: `Rib ${at}` })));
     // Right after the look at the first group.
     const { onshape } = world;
+    let namedBefore = 0;
     onshape.interfere({
       on: (call) => isHistoryRead(call) && onshape.calls.some(isSetLook),
-      after: workInAnotherTab(onshape),
+      after: Effect.suspend(() => {
+        namedBefore = onshape.calls.filter(isSetLook).length;
+        return workInAnotherTab(onshape);
+      }),
     });
     yield* world.apply;
     assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
-    // It was in the second group that Weaver noticed.
-    assert.isAbove(onshape.calls.filter(isSetLook).length, 40);
+    assert.strictEqual(namedBefore, 40);
   }),
 );
 
@@ -11853,17 +11856,35 @@ for (const lose of ["request", "answer"] as const)
     }),
   );
 
-scenario("H6 a history that says nothing in the middle hides nothing at the end", (world) =>
-  Effect.gen(function* () {
-    const { onshape } = world;
-    world.change((features) => [...features, ...manyParts.slice(0, 45)]);
-    afterCall(world, isAdd, 3);
-    const entry = { microversionId: "a".repeat(24), nextMicroversionId: "b".repeat(24) };
-    onshape.interfere({ on: isHistoryRead, answer: { status: 200, body: [entry] } });
-    yield* world.apply;
-    assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
-  }),
-);
+for (const [title, answer] of [
+  ["says nothing", () => [{ microversionId: "a".repeat(24), nextMicroversionId: "b".repeat(24) }]],
+  ["is cut short", (now) => now.slice(0, 39)],
+  ["is from before our writes", (now) => now.slice(-1)],
+  ["is from before our last writes", (now) => now.slice(30)],
+] satisfies ReadonlyArray<
+  [string, (now: ReadonlyArray<Schema.Json>) => ReadonlyArray<Schema.Json>]
+>)
+  for (const isTouched of [true, false])
+    scenario(
+      `H6 a history that ${title} in the middle ${isTouched ? "hides nobody's work" : "stops nothing"}`,
+      (world) =>
+        Effect.gen(function* () {
+          const { onshape } = world;
+          world.change(addMany);
+          if (isTouched) afterCall(world, isAdd, 3);
+          onshape.interfere({
+            on: isHistoryRead,
+            answer: () => ({ status: 200, body: answer(onshape.branches()[0]!.history) }),
+          });
+          if (!isTouched) {
+            assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+            // Once more right after, and at the end.
+            return assert.lengthOf(onshape.calls.filter(isHistoryRead), 3);
+          }
+          yield* world.apply;
+          assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+        }),
+    );
 
 scenario(
   "H7 work in another tab that later work pushes out of the history stops the send",
@@ -11902,4 +11923,24 @@ scenario("H8 nothing new since the last look is nobody else's work", (world) =>
       ["Part 40"],
     );
   }),
+);
+
+scenario(
+  "H9 more than fifty writes that nobody could look at are never offered for merge",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(addMany);
+      // As for a batch that an older version began, which did not look before the end.
+      for (let nth = 0; nth < 12; nth += 1)
+        onshape.interfere({
+          on: isHistoryRead,
+          answer: () => ({ status: 200, body: onshape.branches()[0]!.history.slice(0, 5) }),
+        });
+      yield* world.apply;
+      assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+      // The next one looks in time.
+      yield* world.discard;
+      assert.strictEqual((yield* applyAndMerge(world)).state._tag, "merged");
+    }),
 );

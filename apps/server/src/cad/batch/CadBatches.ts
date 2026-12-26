@@ -286,16 +286,9 @@ const SavedBatch = Schema.Struct({
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
   /** The version after each of our writes to this branch, null where Onshape did not say. */
   ownVersions: Schema.optionalKey(Schema.Array(Schema.NullOr(OnshapeMicroversionId))),
-  /**
-   * Up to `version` only we had worked on the branch, by its history, with that many `writes`. `asked` is after
-   * how many of them we last looked, also when the answer said nothing.
-   */
+  /** Up to that version only we had worked on the branch, by its history, with that many of our writes. */
   historyRead: Schema.optionalKey(
-    Schema.Struct({
-      version: OnshapeMicroversionId,
-      writes: NonNegativeInt,
-      asked: NonNegativeInt,
-    }),
+    Schema.Struct({ version: OnshapeMicroversionId, writes: NonNegativeInt }),
   ),
   /**
    * The branch as our last write left it, or at the first look after that if Onshape did not say. Absent
@@ -1301,33 +1294,34 @@ const make = Effect.gen(function* () {
   /**
    * Stops when somebody worked in another tab of the branch between two of our writes, or merged into it.
    * No version shows that, because the next answer names one that has it all. The tabs we wrote to are
-   * compared in full. Gives how far it has looked, null when it could not.
+   * compared in full. Gives how far that is known, null when the answer does not tell.
    */
   const verifyHistory = Effect.fn("CadBatches.verifyHistory")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
   ) {
     const { batch, historyRead, ownVersions: own = [] } = job.saved;
-    const { version: since = batch.checkedAgainst, writes = 0 } = historyRead ?? {};
+    const since = historyRead?.version ?? batch.checkedAgainst;
     // An unnamed write of ours would look like somebody else's.
     if (since === null || own.length === 0 || own.includes(null)) return null;
     const history = yield* job.onshape.history(branchId).pipe(rejected("check"));
-    const [{ microversionId: version }] = history;
-    const asked = own.length;
-    if (version === since) return { version, writes: asked, asked };
-    const first = history.findIndex(({ before }) => before === since);
-    const isFull = history.length >= BatchOnshape.HISTORY_LENGTH;
-    // Each of our writes makes one entry. So few of them do not fill the answer without somebody else's.
-    if (first === -1 && isFull && asked - writes < BatchOnshape.HISTORY_LENGTH)
+    const isNothingNew = history[0].microversionId === since;
+    const first = isNothingNew ? -1 : history.findIndex(({ before }) => before === since);
+    const reachesBack = isNothingNew || first !== -1;
+    const isUpToDate = history.some(({ microversionId }) => microversionId === own.at(-1));
+    // There is more than Onshape shows, so nobody can tell any more who did it.
+    if (!reachesBack && isUpToDate && history.length >= BatchOnshape.HISTORY_LENGTH)
       return yield* stopped("branch-changed");
-    // A full answer that does not go back that far is all from after it. A shorter one proves nothing.
-    const entries = first === -1 && isFull ? history : history.slice(0, first + 1);
+    // Any other answer that does not go back that far proves nothing.
+    const entries = history.slice(0, first + 1);
     const isOwn = ({ microversionId }: (typeof entries)[number]) => own.includes(microversionId);
     const ownTabs = new Set(entries.filter(isOwn).flatMap(({ tab }) => tab ?? []));
     const isForeign = (entry: (typeof entries)[number]) =>
       !isOwn(entry) && (entry.tab === null || !ownTabs.has(entry.tab));
     if (entries.some(isForeign)) return yield* stopped("branch-changed");
-    return first === -1 ? { version: since, writes, asked } : { version, writes: asked, asked };
+    return reachesBack && isUpToDate
+      ? { version: history[0].microversionId, writes: own.length }
+      : null;
   });
 
   const sendSteps = Effect.fn("CadBatches.sendSteps")(function* (
@@ -1412,8 +1406,8 @@ const make = Effect.gen(function* () {
     for (const [index, step] of steps.entries()) {
       if (index < first) continue;
       const { ownVersions = [], historyRead } = job.saved;
-      // Later the history would no longer reach back to the last look at it.
-      if (ownVersions.length - (historyRead?.asked ?? 0) >= WRITES_PER_LOOK) {
+      // Later the history would no longer reach back to the last look. Without an answer it asks before each write.
+      if (ownVersions.length - (historyRead?.writes ?? 0) >= WRITES_PER_LOOK) {
         const read = yield* verifyHistory(job, branchId);
         if (read !== null) yield* job.set({ ...job.saved, historyRead: read });
       }
