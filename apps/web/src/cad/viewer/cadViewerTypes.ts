@@ -121,18 +121,20 @@ export interface CadCrossing {
 
 /** Which parts to look at, by id. The others fade, but solid ones still hide what is behind them. */
 export interface CadFocus {
-  /** Drawn as usual. */
-  readonly clear: ReadonlyArray<string>;
-  /** Drawn in a color that asks for attention, also those that `clear` has too. */
+  /** Drawn as usual. With "all", nothing fades. */
+  readonly clear: ReadonlyArray<string> | "all";
+  /** Parts and faces drawn in a color that asks for attention, also those that `clear` has too. */
   readonly marked?: ReadonlyArray<string>;
+  /** Places in the assembled model that get a frame in the same color, also behind other parts. */
+  readonly boxes?: ReadonlyArray<{ readonly min: Vec3; readonly max: Vec3 }>;
 }
 
 /** Where parts go instead of where the file has them, by id, in the form that it uses. */
 export type CadPlaces = ReadonlyMap<string, CadPart["transform"]>;
 
-/** A shape that an edit would cut away or add: a flat base, moved along a line. */
+/** A shape that an edit would cut away or add, or a place to look at: a flat base, moved along a line. */
 export interface CadHintVolume {
-  readonly effect: "cut" | "add";
+  readonly effect: "cut" | "add" | "mark";
   /**
    * The base in the assembled model: its outline, then any holes in it. Each is points in order, in
    * either direction, without the first one again at the end. All of them are in one plane. A side line is

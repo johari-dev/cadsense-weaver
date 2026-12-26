@@ -1,10 +1,4 @@
-import type {
-  CadBatch,
-  CadDraft,
-  CadShapeCheck,
-  CadShapePlace,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { CadBatch, CadDraft, CadShapePlace, ThreadId } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -21,15 +15,6 @@ const MATERIAL = {
   more: "Onshape has more material",
   other: "Onshape's surface is another one",
 } satisfies Record<CadShapePlace["material"], string>;
-
-const NOT_COMPARED = {
-  "not-built-here":
-    "this computer could not build all of it, or does not build the original part as Onshape does",
-  "no-shape": "Onshape did not give the shape of every part",
-  "out-of-time": "it took too long",
-  "copy-changed": "the local copy was synced or replaced meanwhile",
-  "newer-main": "the part had changed in Onshape since the last sync",
-} satisfies Record<Extract<CadShapeCheck, { _tag: "not-compared" }>["reason"], string>;
 
 /** The last send of this draft, as long as it waits for the user's merge, and whether its shape is the one built here. */
 const describeSent = (
@@ -54,10 +39,7 @@ const describeSent = (
   if (shape === undefined) return [sent];
   if (shape._tag === "same") return [sent, "Its shape there is the one that this computer built."];
   if (shape._tag === "not-compared")
-    return [
-      sent,
-      `Nobody has compared its shape with the one built here: ${NOT_COMPARED[shape.reason]}.`,
-    ];
+    return [sent, "Weaver could not compare Onshape's shape with one from this computer."];
 
   const names = new Map<string, string>(
     workingFeatures.map((feature) => [feature.featureId, shownName(feature)]),

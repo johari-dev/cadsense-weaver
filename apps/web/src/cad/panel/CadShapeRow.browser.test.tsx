@@ -381,6 +381,30 @@ it("says what is shown instead only while that is on screen", async () => {
   await expect.element(instead).not.toBeInTheDocument();
 });
 
+it("marks a branch as ready only while it is, and not where its shape is another", async () => {
+  const isMarked = (color: "bg-success" | "bg-warning") => () =>
+    page
+      .getByRole("button", { name: /^Branch, from Onshape/ })
+      .element()
+      .querySelector(`.${color}`) !== null;
+  await using app = await openPanel({ draft, batch: ready, ...rebuilt(null) });
+  await expect.poll(isMarked("bg-success")).toBe(true);
+  const place = { min: [0, 0, 0], max: [0.01, 0.01, 0.01], off: 0.005 } as const;
+  const places = [{ ...place, material: "less", faceIds: [], featureIds: [] }] as const;
+  const shape = { _tag: "differs", places, placeCount: 1, parts: { here: 1, onshape: 1 } } as const;
+  const another = batchOf({ _tag: "ready-to-merge", problems: [], shape });
+  await act(() => app.cad.set({ batch: another }));
+  await expect.poll(isMarked("bg-warning")).toBe(true);
+  expect(isMarked("bg-success")()).toBe(false);
+  await expect
+    .element(page.getByRole("button", { name: /differs from the preview/ }))
+    .toBeVisible();
+  // A merge that is under way has found out nothing new.
+  await act(() => app.cad.set({ batch: batchOf({ _tag: "merging" }) }));
+  await expect.poll(isMarked("bg-warning")).toBe(false);
+  expect(isMarked("bg-success")()).toBe(false);
+});
+
 it("says how far the changes are on their way to the branch", async () => {
   await using app = await openPanel({ draft, ...rebuilt(rebuiltHere(3)) });
   const problems = [problem()];

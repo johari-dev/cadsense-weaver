@@ -2631,6 +2631,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "Onshapes Form ist anders",
   "cd5ecc149906cb2e": "Bereit zum Zusammenführen",
   "f76849bae0544ee1": "Wird in deinen Hauptarbeitsbereich zusammengeführt",
   "dfad555b47820975": "Zusammengeführt, noch nicht geprüft",
@@ -2668,6 +2669,8 @@
   "77e61803c4ce2d69": "Änderungen, die in Onshape am temporären Branch gemacht wurden, werden mit ihm gelöscht.",
   "24894c6827082fb9": "Branch löschen",
   "2fbd421139ce3c29": "Zurück",
+  "165278edef959fdd": "Onshape hat eine andere Form gebaut als die Vorschau.",
+  "48d8e14612b787f8": "Sieh dir die Unterschiede mit cad_check an, finde die Ursache und korrigiere den Entwurf.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4357,6 +4360,7 @@
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
   "2926ff17aaf8f56a": "Dort gab es dadurch keine neuen Fehler, aber Weaver zeigt es nicht an.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
+  "b7a81eacea8e3cb7": "Sie bekommen die Form, die Onshape gebaut hat. Sie weicht von deiner Vorschau ab.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
   "baa0adac5266265a": "Die Zusammenführung hat deinen Hauptarbeitsbereich erreicht, aber Weaver hat dort noch nicht alle Namen und Farben deiner Teile gesehen. Dein Entwurf hat sie noch, und beim Synchronisieren gehen sie verloren.",
   "a9a190b01e92c420": "Die Zusammenführung ist in deinem Hauptarbeitsbereich angekommen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
@@ -4594,6 +4598,47 @@
   "463eb2816817a907": "Umdrehen",
   "b819d267c8cdffcc": "Schnitt schließen",
   "925dceca29b713ad": "Teile sehen bis zur nächsten Änderung aus Onshape hohl aus.",
+  "03ac87dc8fd83f1c": [
+    "Onshape hat bei ",
+    ["at"],
+    " weniger Material, in einem Bereich von ",
+    ["size"],
+    "."
+  ],
+  "f6c197f7f1b25bdc": [
+    "Onshape hat bei ",
+    ["at"],
+    " mehr Material, in einem Bereich von ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "Onshapes Oberfläche ist bei ",
+    ["at"],
+    " eine andere, in einem Bereich von ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Das Teil auf dem temporären Branch weicht an einer Stelle von der Vorschau ab.",
+        "other": [
+          "Das Teil auf dem temporären Branch weicht an ",
+          ["count"],
+          " Stellen von der Vorschau ab."
+        ]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Onshape hat ", ["onshape"], " Teile und die Vorschau ", ["here"], "."],
+  "031ba0f5699da951": "Die größte:",
+  "f9ecd3da9a5eec18": "Orange zeigt, wo.",
+  "b9051a0c8a181f6a": "Das Zusammenführen bringt Onshapes Form in deinen Hauptarbeitsbereich. Sieh sie dir zuerst an oder lass den Agenten den Entwurf korrigieren.",
+  "c6382c9f960ca85f": "Onshape hat dieselbe Form gebaut wie dieser Computer.",
+  "3a6493181d9b4b7d": "Weaver konnte Onshapes Form nicht mit einer von diesem Computer vergleichen. Sieh dir das Modell an, bevor du zusammenführst.",
   "5ce0a9e744bc0d05": "Formen",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Haupt",
@@ -4606,6 +4651,7 @@
   "289cfba8e660964f": "Ohne deine neuesten Änderungen",
   "3d08eca2d7d43f67": "Unvollständig",
   "419f0d628cf40808": "Branch",
+  "8bf16630c6413c51": "Branch, von Onshape. Weicht von der Vorschau ab",
   "cd57cd90108802af": "Branch, von Onshape",
   "177bcd7ffb068e4d": "Meilenstein speichern",
   "2d185cc11c991d67": "Formen anzeigen",
@@ -8183,6 +8229,7 @@
     ]
   ],
   "1c40409da2de624c": "Alles mergen",
+  "04b0c238a7120771": "Trotzdem zusammenführen",
   "facd55e537db0fe3": [
     [
       "count",

@@ -2795,6 +2795,7 @@
       }
     ]
   ],
+  "483c7b999594a850": "Kształt z Onshape jest inny",
   "cd5ecc149906cb2e": "Gotowe do scalenia",
   "f76849bae0544ee1": "Scalanie z głównym obszarem roboczym",
   "dfad555b47820975": "Scalono, jeszcze nie sprawdzono",
@@ -2834,6 +2835,8 @@
   "77e61803c4ce2d69": "Zmiany wprowadzone na tymczasowej gałęzi w Onshape zostaną usunięte razem z nią.",
   "24894c6827082fb9": "Usuń gałąź",
   "2fbd421139ce3c29": "Wróć",
+  "165278edef959fdd": "Onshape zbudował inny kształt niż podgląd.",
+  "48d8e14612b787f8": "Obejrzyj różnice za pomocą cad_check, znajdź przyczynę i popraw wersję roboczą.",
   "7f592dbf86d985e5": [
     [
       "count",
@@ -4599,6 +4602,7 @@
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
   "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
+  "b7a81eacea8e3cb7": "Otrzymają kształt zbudowany przez Onshape, który różni się od Twojego podglądu.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
   "baa0adac5266265a": "Scalenie dotarło do głównego obszaru roboczego, ale Weaver nie zobaczył tam jeszcze wszystkich nazw i kolorów Twoich części. Szkic nadal je ma, a synchronizacja je usunie.",
   "a9a190b01e92c420": "Scalenie dotarło do głównego obszaru roboczego. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",
@@ -4844,6 +4848,39 @@
   "463eb2816817a907": "Odwróć",
   "b819d267c8cdffcc": "Zamknij przekrój",
   "925dceca29b713ad": "Części wyglądają na puste do następnej zmiany z Onshape.",
+  "03ac87dc8fd83f1c": ["Onshape ma mniej materiału wokół ", ["at"], ", w obszarze ", ["size"], "."],
+  "f6c197f7f1b25bdc": [
+    "Onshape ma więcej materiału wokół ",
+    ["at"],
+    ", w obszarze ",
+    ["size"],
+    "."
+  ],
+  "0cc8a32f455d4682": [
+    "Powierzchnia w Onshape jest inna wokół ",
+    ["at"],
+    ", w obszarze ",
+    ["size"],
+    "."
+  ],
+  "ad422f7f44e12e5b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Część na tymczasowej gałęzi różni się od podglądu w jednym miejscu.",
+        "few": ["Część na tymczasowej gałęzi różni się od podglądu w ", ["count"], " miejscach."],
+        "many": ["Część na tymczasowej gałęzi różni się od podglądu w ", ["count"], " miejscach."],
+        "other": ["Część na tymczasowej gałęzi różni się od podglądu w ", ["count"], " miejsca."]
+      }
+    ]
+  ],
+  "1140e72c8a4c18f3": ["Liczba części w Onshape: ", ["onshape"], ", w podglądzie: ", ["here"], "."],
+  "031ba0f5699da951": "Największe:",
+  "f9ecd3da9a5eec18": "Kolor pomarańczowy pokazuje gdzie.",
+  "b9051a0c8a181f6a": "Scalenie przeniesie kształt z Onshape do głównego obszaru roboczego. Najpierw go obejrzyj albo pozwól agentowi poprawić wersję roboczą.",
+  "c6382c9f960ca85f": "Onshape zbudował ten sam kształt co ten komputer.",
+  "3a6493181d9b4b7d": "Weaver nie mógł porównać kształtu z Onshape z kształtem z tego komputera. Obejrzyj model przed scaleniem.",
   "5ce0a9e744bc0d05": "Kształty",
   "561cb97be847181e": "Onshape",
   "07666d7c51844529": "Główny",
@@ -4856,6 +4893,7 @@
   "289cfba8e660964f": "Bez Twoich ostatnich zmian",
   "3d08eca2d7d43f67": "Niepełny",
   "419f0d628cf40808": "Gałąź",
+  "8bf16630c6413c51": "Gałąź, z Onshape. Różni się od podglądu",
   "cd57cd90108802af": "Gałąź, z Onshape",
   "177bcd7ffb068e4d": "Zapisz kamień milowy",
   "2d185cc11c991d67": "Pokaż kształty",
@@ -8616,6 +8654,7 @@
     ]
   ],
   "1c40409da2de624c": "Scal wszystko",
+  "04b0c238a7120771": "Scal mimo to",
   "facd55e537db0fe3": [
     [
       "count",

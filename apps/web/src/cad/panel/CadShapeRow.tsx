@@ -28,6 +28,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
+import { differs } from "./CadShapeCheck";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
 import { moveAlong } from "../moveAlong";
 import {
@@ -180,6 +181,9 @@ export function CadShapeRow(props: {
     );
   };
   const hasBranch = shapes.some(({ _tag }) => _tag === "batch");
+  // A merge that is under way says nothing about whether the two agree.
+  const isReady = batch?.state._tag === "ready-to-merge";
+  const isAnother = isReady && differs(batch.state.shape);
   const isIncomplete = rebuild.result !== null && rebuild.result.stop !== null;
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
@@ -279,8 +283,14 @@ export function CadShapeRow(props: {
                 tile(
                   "batch",
                   gt`Branch`,
-                  gt`Branch, from Onshape`,
-                  <TileMark icon={CheckIcon} className="bg-success text-black" />,
+                  isAnother
+                    ? gt`Branch, from Onshape. It differs from the preview`
+                    : gt`Branch, from Onshape`,
+                  isAnother ? (
+                    <TileMark icon={TriangleAlertIcon} className="bg-warning text-black" />
+                  ) : isReady ? (
+                    <TileMark icon={CheckIcon} className="bg-success text-black" />
+                  ) : null,
                 )
               ) : (
                 <NoBranch
