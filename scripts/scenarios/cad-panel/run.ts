@@ -245,11 +245,12 @@ const mergeOpened = async () => {
 
 const boreOnScreen = async () => {
   const canvas = (await panel().locator("canvas").first().boundingBox())!;
-  // Both bracket sizes fit by width in this tall view. The bore is about 16.2% of that
-  // width above the center. A fraction of the height hits the rim when the rail takes space.
+  // Both brackets fit by width. The camera keeps the model centered and leaves
+  // a tool rail's width on each side. The bore is 18% of the fitted span above center.
+  const span = canvas.width - 2 * 48;
   return {
-    x: canvas.x + canvas.width * 0.488,
-    y: canvas.y + canvas.height / 2 - canvas.width * 0.162,
+    x: canvas.x + canvas.width / 2 - span * 0.013,
+    y: canvas.y + canvas.height / 2 - span * 0.18,
   };
 };
 const pickBore = async (page: Page) => {
@@ -274,7 +275,11 @@ const pixels = async (
   clip: { x: number; y: number; width: number; height: number },
 ) => {
   await page.mouse.move(10, 10);
-  const png = await page.screenshot({ clip });
+  // The floating tools and their shadow would count as part of the model.
+  const png = await page.screenshot({
+    clip,
+    style: 'section[aria-label^="CAD"] [role="toolbar"] { visibility: hidden; }',
+  });
   return page.evaluate(
     async ([bytes, width, height]) => {
       const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)]));
