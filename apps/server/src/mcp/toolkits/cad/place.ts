@@ -195,13 +195,18 @@ const sendingNote = Effect.fnUntraced(function* (threadId: ThreadId, { on, parts
   const mirror = yield* CadMirror.CadMirror;
   // The parts are placed by now, so nothing here may look like a failure of that.
   const draft = yield* mirror.readDraft({ threadId }).pipe(Effect.orElseSucceed(() => null));
-  if (draft === null) return ["To send them, the user opens one of their parts of this robot."];
+  if (draft === null)
+    return [
+      "Only the user can send them, with Send to Onshape at the robot in the CAD panel. No part has to be open for that.",
+    ];
   const source = draft.manifest?.source;
   if (source?.documentId === on.documentId && source.workspaceId === on.workspaceId) return [];
   return [
     draft.baseFeatures.length === 0
       ? `Your part has no place in the robot's document yet. Tell the user: ${source === undefined ? "" : "if the CAD panel shows changes of the part that went to another document, discard them; "}add an empty Part Studio to the robot's document in Onshape, then click Send to Onshape in the CAD panel and paste its link. That sends your part and what is placed together.`
-      : "Your open part is not in the robot's document, so what is placed cannot be sent with it. Tell the user.",
+      : parts.some(({ part }) => part._tag === "draft")
+        ? "Your open part is in another Onshape document than the robot, so its copies cannot be sent. Tell the user: take them back, then add the part by its link under Bought parts in the CAD panel, and place it from there."
+        : "Only the user can send them, with Send to Onshape at the robot in the CAD panel. It asks before it closes your open part, which is in another document.",
   ];
 });
 

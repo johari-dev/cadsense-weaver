@@ -1212,9 +1212,9 @@ const LINK_NOTE = /empty Part Studio to the robot's document.*Send to Onshape.*t
 for (const [title, draft, note] of [
   ["drawn from nothing", draftIn(null, false), LINK_NOTE],
   ["linked elsewhere and not merged", draftIn(id("e"), false), LINK_NOTE],
-  ["of another document", draftIn(id("e"), true), /not in the robot's document/],
+  ["of another document", draftIn(id("e"), true), /its copies cannot be sent.*take them back/],
   ["of the robot's document", draftIn(DOCUMENT, true), null],
-  ["missing", undefined, /opens one of their parts of this robot/],
+  ["missing", undefined, /Only the user can send them.*No part has to be open/],
 ] as const)
   live(`F10 tells the agent how the user sends what is placed, with a part ${title}`, () =>
     Effect.gen(function* () {
