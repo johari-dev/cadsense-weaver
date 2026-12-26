@@ -1531,8 +1531,9 @@ export default function ChatView(props: ChatViewProps) {
   // Only this computer has the CAD, and only this page the panel and the first screen to open it.
   const opensLinksIn =
     startSlots.isOffered && environmentId === primaryEnvironmentId && !embedded && !poppedOut
-      ? // Not any more while its first message is on the way, also in the background.
-        isDraftHeroState && !backgroundSubmissionPending
+      ? // Not any more while its first message is on the way, also in the background. In a narrow window the
+        // panel would cover the chat, which only a click may do.
+        isDraftHeroState && !backgroundSubmissionPending && !prefersPlanSidebarSheet
         ? "empty"
         : "started"
       : null;

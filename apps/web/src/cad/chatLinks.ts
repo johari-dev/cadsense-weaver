@@ -47,7 +47,8 @@ export const reconsider = (threadRef: ScopedThreadRef, url: string) =>
 export const openBeside = (threadRef: ScopedThreadRef, url: string) => {
   const key = scopedThreadKey(threadRef);
   if (useChatLinks.getState().opening[key]) return null;
-  useRightPanelStore.getState().open(threadRef, "cad");
+  // Not as if the user had gone there: they write on, and a space would press a button of the panel.
+  useRightPanelStore.getState().openInBackground(threadRef, "cad");
   const { promise, resolve } = Promise.withResolvers<boolean>();
   const link: OpeningLink = { url, stop: null, opened: promise, end: resolve };
   useChatLinks.setState(({ opening }) => ({ opening: { ...opening, [key]: link } }));
