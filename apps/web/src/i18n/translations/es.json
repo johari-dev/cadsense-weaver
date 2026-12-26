@@ -4557,10 +4557,12 @@
   "1f40c29145ca5402": "Abriendo",
   "5e40b66f7fcd5a6d": "Abrir pieza",
   "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
+  "b44688e6a17c9737": "Para mantenerla en el robot, ábrela desde el espacio de trabajo del robot y vuelve a colocarla.",
+  "d1935a6dc01cf516": "Para mantenerla en el robot, pega su enlace en «Añadir una pieza comprada».",
   "f5249b8515931c8c": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
   "87b633905aebaa42": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
   "d51bd7d003017ff4": "Termina primero el último envío y luego envía estas.",
-  "9d94144bb6f481c2": [
+  "3f316aebdcbb27c2": [
     [
       "count",
       "plural",
@@ -4569,17 +4571,13 @@
           ["count"],
           " pieza nueva es una copia de ",
           ["name"],
-          ", que está en otro documento de Onshape. Retírala. Luego pega el enlace de ",
-          ["name"],
-          " en «Añadir una pieza comprada»."
+          ", que no está en el espacio de trabajo del robot en Onshape. Retírala antes de enviar."
         ],
         "other": [
           ["count"],
           " piezas nuevas son copias de ",
           ["name"],
-          ", que está en otro documento de Onshape. Retíralas. Luego pega el enlace de ",
-          ["name"],
-          " en «Añadir una pieza comprada»."
+          ", que no está en el espacio de trabajo del robot en Onshape. Retíralas antes de enviar."
         ]
       }
     ]
@@ -8298,10 +8296,10 @@
     ]
   ],
   "e1652986a0219f38": ["¿Cerrar ", ["name"], " y enviar?"],
-  "7727a33f3518dc77": [
-    "Las piezas nuevas llegan a Onshape a través de un Part Studio del documento del robot. ",
+  "2cc2e88369555bdf": [
+    "Las piezas nuevas llegan a Onshape a través de un Part Studio del espacio de trabajo del robot. ",
     ["name"],
-    " está en otro documento, así que se cierra."
+    " está en otro lugar, así que se cierra."
   ],
   "e5f25997aa2f70c4": "Lo que tú o un agente cambiasteis en ella y no fusionasteis se pierde, junto con su historial. Para conservarlo, cancela y envíalo antes junto a la pieza.",
   "ad606abaa225a0f1": "Se pierden sus pasos para deshacer y rehacer.",

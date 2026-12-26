@@ -1940,18 +1940,31 @@ it("W6 W10 keeps the button, and says why it cannot be used and what to click", 
   const world = withNew([...BRACES, { ...SPARES[0]!, placedId: CadPlacedId.make("placed-3") }]);
   await using app = await openRobot({ ...world, draft: draftOf([], 4) });
   await expect.element(send).toBeDisabled();
-  const reason = page.getByText(/^2 new parts are copies of Gearbox plate, which is in another/);
+  const reason = page.getByText(
+    /^2 new parts are copies of Gearbox plate, .* paste its link under “Add a bought part”\.$/,
+  );
   await expect.element(reason).toBeVisible();
   await expect.element(send).toHaveAccessibleDescription(/2 new parts are copies/);
   await shot("robot-send-stuck");
+  // In the robot's own document it cannot be a bought part.
+  const elsewhere = draftOf([], 5);
+  const { documentId } = world.assembly.status.ref;
+  const source = { ...elsewhere.manifest!.source, documentId };
+  await act(() =>
+    app.cad.set({ draft: { ...elsewhere, manifest: { ...elsewhere.manifest!, source } } }),
+  );
+  await expect.element(page.getByText(/open it from the robot's own workspace/)).toBeVisible();
   await button("Take them back").click();
   await expect.element(send).toBeEnabled();
   expect(app.cad.now().placing?.parts.map(({ placedId }) => placedId)).toEqual(["placed-3"]);
 
   // The part's own changes are on their way.
   const own = sendable(SPARES);
-  const { source } = own.draft.manifest;
-  const plan = { source, draftRevision: 3, operations: own.draft.operations };
+  const plan = {
+    source: own.draft.manifest.source,
+    draftRevision: 3,
+    operations: own.draft.operations,
+  };
   await act(() =>
     app.cad.set({ draft: own.draft, batch: batchOf({ _tag: "checking" }, { plan }) }),
   );
@@ -1962,7 +1975,9 @@ it("W6 W10 keeps the button, and says why it cannot be used and what to click", 
 });
 
 it("W10 keeps the button beside the last send when new parts came after it", async () => {
-  const world = sendable(SPARES, []);
+  // The draft of a revision is kept, so this one needs another than the tests before it.
+  const one = sendable(SPARES, []);
+  const world = { ...one, draft: { ...one.draft, revision: 13 } };
   const ready = sentBatch(world);
   await using app = await openRobot({ ...world, batch: ready });
   await expect.element(page.getByRole("region", { name: "Ready to merge" })).toBeVisible();
@@ -1985,7 +2000,7 @@ it("W10 keeps the button beside the last send when new parts came after it", asy
   await act(() =>
     app.cad.set({
       batch,
-      draft: { ...world.draft, revision: 4, manifest: { ...manifest, source } },
+      draft: { ...world.draft, revision: 14, manifest: { ...manifest, source } },
       placing: { ...world.placing, revision: 9, parts: more.slice(2) },
     }),
   );
@@ -1993,9 +2008,23 @@ it("W10 keeps the button beside the last send when new parts came after it", asy
   await send.click();
   await vi.waitFor(() =>
     expect(sent(app, "apply")).toMatchObject([
-      { input: { revision: 4, placing: { revision: 9 } } },
+      { input: { revision: 14, placing: { revision: 9 } } },
     ]),
   );
+});
+
+it("W10 does not hold new parts back for a merge of the open part alone that is over", async () => {
+  const one = sendable(SPARES, []);
+  const { manifest } = one.draft;
+  const merged = { mergedInto: null, microversionId: id("7"), unchecked: false } as never;
+  const state = { _tag: "merged", ...(merged as object) } as CadBatchState;
+  const plan = { source: manifest.source, draftRevision: 15, operations: [] };
+  const batch = { ...batchOf(state, { plan }), branchWorkspaceId: null };
+  const source = { ...manifest.source, microversionId: OnshapeMicroversionId.make(id("7")) };
+  const draft = { ...one.draft, revision: 16, manifest: { ...manifest, source } };
+  await using app = await openRobot({ ...one, draft, batch });
+  await send.click();
+  await vi.waitFor(() => expect(sent(app, "apply")).toMatchObject([{ input: { revision: 16 } }]));
 });
 
 // The failures F1 to F12 of a part drawn from nothing are in the lane's list for placing parts.

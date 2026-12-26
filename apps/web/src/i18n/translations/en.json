@@ -4522,10 +4522,12 @@
   "1f40c29145ca5402": "Opening",
   "5e40b66f7fcd5a6d": "Open part",
   "0856e7e2cfcf77fc": ["Go to ", ["name"]],
+  "b44688e6a17c9737": "To keep it on the robot, open it from the robot's own workspace and place it again.",
+  "d1935a6dc01cf516": "To keep it on the robot, paste its link under “Add a bought part”.",
   "f5249b8515931c8c": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
   "87b633905aebaa42": "Your part's last changes are still open. Finish them beside the part first.",
   "d51bd7d003017ff4": "Finish the last send first, then send these.",
-  "9d94144bb6f481c2": [
+  "3f316aebdcbb27c2": [
     [
       "count",
       "plural",
@@ -4534,17 +4536,13 @@
           ["count"],
           " new part is a copy of ",
           ["name"],
-          ", which is in another Onshape document. Take it back. Then paste the link of ",
-          ["name"],
-          " under “Add a bought part”."
+          ", which is not in the robot's workspace in Onshape. Take it back before you send."
         ],
         "other": [
           ["count"],
           " new parts are copies of ",
           ["name"],
-          ", which is in another Onshape document. Take them back. Then paste the link of ",
-          ["name"],
-          " under “Add a bought part”."
+          ", which is not in the robot's workspace in Onshape. Take them back before you send."
         ]
       }
     ]
@@ -8209,10 +8207,10 @@
     ]
   ],
   "e1652986a0219f38": ["Close ", ["name"], " and send?"],
-  "7727a33f3518dc77": [
-    "New parts go to Onshape through a Part Studio of the robot's document. ",
+  "2cc2e88369555bdf": [
+    "New parts go to Onshape through a Part Studio in the robot's workspace. ",
     ["name"],
-    " is in another document, so it closes."
+    " is somewhere else, so it closes."
   ],
   "e5f25997aa2f70c4": "What you or an agent changed in it and did not merge is lost, and so is its history. To keep that, cancel and send it beside the part first.",
   "ad606abaa225a0f1": "Its undo and redo steps are lost.",

@@ -441,6 +441,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     newIds: [] as ReadonlyArray<NewId>,
     /** The Part Studios of the robot's document that it finds, the best first. */
     studios: [places.here.elementId] as ReadonlyArray<string>,
+    /** Those of them that are gone since the robot was read. */
+    deleted: [] as ReadonlyArray<string>,
   };
   const bodiesOf = (ids: ReadonlyArray<OnshapeFeatureId>, prefix = "") =>
     ids.map((madeBy): DraftBody => ({
@@ -551,10 +553,10 @@ const startWorld = Effect.fn("startWorld")(function* (
             const next = placing.studios.find((id) => !tried.some((one) => one === id));
             return next === undefined ? null : OnshapeElementId.make(next);
           }),
-        requireAsSeen: ({ revision }) =>
+        whileAsSeen: ({ revision }, work) =>
           Effect.suspend(() =>
             revision === placing.revision
-              ? Effect.succeed({ ...placing, on, canUndo: false, canRedo: false })
+              ? work
               : Effect.fail(new CadRequestError({ reason: "places-changed" })),
           ),
         areAsTaken: ({ parts }) =>
@@ -593,10 +595,13 @@ const startWorld = Effect.fn("startWorld")(function* (
         importPartStudio: ({ url, discardRevision }, only) =>
           Effect.gen(function* () {
             opening.before();
+            // Somebody has deleted that tab.
+            if (placing.deleted.some((tab) => url.endsWith(tab)))
+              return yield* new CadRequestError({ reason: "not-a-part-studio" });
             if (only !== undefined) {
               if (only.revision !== (isPartOpen ? draft.revision : null))
                 return yield* new CadRequestError({ reason: "draft-changed" });
-              yield* only.isWanted;
+              yield* only.during(Effect.void);
             }
             if (isPartOpen && discardRevision !== undefined && discardRevision !== draft.revision)
               return yield* new CadRequestError({ reason: "draft-changed" });
@@ -12460,6 +12465,23 @@ placing("W7 goes past a Part Studio whose rollback bar is in the middle", (world
     yield* world.sendPlaces();
     assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
     assert.deepEqual(world.openedTabs, world.placing.studios);
+  }),
+);
+
+placing("W7 goes past a Part Studio that somebody has deleted", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    world.importElsewhere();
+    const { revision } = world.draft();
+    const [gone, here] = ["c".repeat(24), "e".repeat(24)];
+    world.placing.deleted = [gone];
+    world.placing.studios = [gone];
+    assert.strictEqual(yield* reasonOf(world.sendPlaces(revision)), "no-part-studio");
+    assert.strictEqual(world.draft().revision, revision);
+    world.placing.studios = [gone, here];
+    yield* world.sendPlaces(revision);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.deepEqual(world.openedTabs, [here]);
   }),
 );
 

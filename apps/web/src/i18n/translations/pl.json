@@ -4843,10 +4843,12 @@
   "1f40c29145ca5402": "Otwieranie",
   "5e40b66f7fcd5a6d": "Otwórz część",
   "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
+  "b44688e6a17c9737": "Aby została na robocie, otwórz ją z obszaru roboczego robota i umieść ponownie.",
+  "d1935a6dc01cf516": "Aby została na robocie, wklej jej link w polu „Dodaj kupioną część”.",
   "f5249b8515931c8c": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
   "87b633905aebaa42": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
   "d51bd7d003017ff4": "Najpierw dokończ ostatnie wysłanie, a potem wyślij te części.",
-  "9d94144bb6f481c2": [
+  "3f316aebdcbb27c2": [
     [
       "count",
       "plural",
@@ -4855,33 +4857,25 @@
           ["count"],
           " nowa część jest kopią ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij ją. Potem wklej link do ",
-          ["name"],
-          " w polu „Dodaj kupioną część”."
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij ją przed wysłaniem."
         ],
         "few": [
           ["count"],
           " nowe części są kopiami ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij je. Potem wklej link do ",
-          ["name"],
-          " w polu „Dodaj kupioną część”."
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
         ],
         "many": [
           ["count"],
           " nowych części jest kopiami ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij je. Potem wklej link do ",
-          ["name"],
-          " w polu „Dodaj kupioną część”."
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
         ],
         "other": [
           ["count"],
           " nowej części jest kopiami ",
           ["name"],
-          ", który jest w innym dokumencie Onshape. Cofnij je. Potem wklej link do ",
-          ["name"],
-          " w polu „Dodaj kupioną część”."
+          ", który nie jest w obszarze roboczym robota w Onshape. Cofnij je przed wysłaniem."
         ]
       }
     ]
@@ -8775,10 +8769,10 @@
     ]
   ],
   "e1652986a0219f38": ["Zamknąć ", ["name"], " i wysłać?"],
-  "7727a33f3518dc77": [
-    "Nowe części trafiają do Onshape przez Part Studio w dokumencie robota. ",
+  "2cc2e88369555bdf": [
+    "Nowe części trafiają do Onshape przez Part Studio w obszarze roboczym robota. ",
     ["name"],
-    " jest w innym dokumencie, więc zostanie zamknięty."
+    " jest gdzie indziej, więc zostanie zamknięty."
   ],
   "e5f25997aa2f70c4": "To, co Ty lub agent w nim zmieniliście i nie scaliliście, przepadnie razem z historią. Aby to zachować, anuluj i najpierw wyślij to przy części.",
   "ad606abaa225a0f1": "Jej kroki cofania i ponawiania przepadną.",

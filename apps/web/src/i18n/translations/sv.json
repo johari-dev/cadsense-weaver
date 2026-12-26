@@ -4554,10 +4554,12 @@
   "1f40c29145ca5402": "Öppnar",
   "5e40b66f7fcd5a6d": "Öppna delen",
   "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
+  "b44688e6a17c9737": "Öppna den från robotens arbetsyta och placera den igen för att behålla den på roboten.",
+  "d1935a6dc01cf516": "Klistra in dess länk under ”Lägg till en köpt del” för att behålla den på roboten.",
   "f5249b8515931c8c": "Din del skickades till ett annat dokument än robotens. Kasta det bredvid delen och skicka den sedan härifrån.",
   "87b633905aebaa42": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
   "d51bd7d003017ff4": "Avsluta först den senaste sändningen och skicka sedan de här.",
-  "9d94144bb6f481c2": [
+  "3f316aebdcbb27c2": [
     [
       "count",
       "plural",
@@ -4566,17 +4568,13 @@
           ["count"],
           " ny del är en kopia av ",
           ["name"],
-          ", som finns i ett annat Onshape-dokument. Ta tillbaka den. Klistra sedan in länken till ",
-          ["name"],
-          " under ”Lägg till en köpt del”."
+          ", som inte finns i robotens arbetsyta i Onshape. Ta tillbaka den innan du skickar."
         ],
         "other": [
           ["count"],
           " nya delar är kopior av ",
           ["name"],
-          ", som finns i ett annat Onshape-dokument. Ta tillbaka dem. Klistra sedan in länken till ",
-          ["name"],
-          " under ”Lägg till en köpt del”."
+          ", som inte finns i robotens arbetsyta i Onshape. Ta tillbaka dem innan du skickar."
         ]
       }
     ]
@@ -8262,10 +8260,10 @@
     ]
   ],
   "e1652986a0219f38": ["Stänga ", ["name"], " och skicka?"],
-  "7727a33f3518dc77": [
-    "Nya delar skickas till Onshape genom en Part Studio i robotens dokument. ",
+  "2cc2e88369555bdf": [
+    "Nya delar skickas till Onshape genom en Part Studio i robotens arbetsyta. ",
     ["name"],
-    " finns i ett annat dokument och stängs därför."
+    " finns någon annanstans och stängs därför."
   ],
   "e5f25997aa2f70c4": "Det som du eller en agent har ändrat i den och inte slagit samman går förlorat, tillsammans med historiken. Avbryt och skicka det först vid delen om du vill behålla det.",
   "ad606abaa225a0f1": "Dess steg för att ångra och göra om går förlorade.",

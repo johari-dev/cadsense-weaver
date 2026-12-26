@@ -161,11 +161,12 @@ export function RobotSend(props: {
         actions={actions}
       />
     );
-  // One without parts for this robot is of the open part alone, and shown beside that.
-  const isBusyWithPart = batch !== null && !isOfRobot(batch, assembly);
-  const card = batch === null || isBusyWithPart ? null : batch;
   /** The last send has nothing more to ask, so the next one can go. */
-  const isOver = card !== null && shownBatch(latest, draft, dismissalOf(card)) === null;
+  const isOver = batch !== null && shownBatch(latest, draft, dismissalOf(batch)) === null;
+  // One without parts for this robot is of the open part alone, and shown beside that.
+  const isOfPart = batch !== null && !isOfRobot(batch, assembly);
+  const isBusyWithPart = isOfPart && !isOver;
+  const card = isOfPart ? null : batch;
   const isBusyWithSend = card !== null && !isOver;
   const lastSend =
     card === null ? null : (
@@ -217,6 +218,11 @@ export function RobotSend(props: {
     else if (isElsewhere) setToClose({ of: copy, placing: now, isOpen: true });
     else await actions.applyPlaces(now);
   };
+  /** A part of the robot's own document cannot be added as a bought one. */
+  const toKeep =
+    copy?.onshape?.source.documentId === assembly.ref.documentId
+      ? gt`To keep it on the robot, open it from the robot's own workspace and place it again.`
+      : gt`To keep it on the robot, paste its link under “Add a bought part”.`;
   /** What keeps the button from being used, and the way on. */
   const reason: { readonly text: string; readonly action?: ReactNode } | null = isBusyWithPart
     ? {
@@ -232,13 +238,13 @@ export function RobotSend(props: {
         }
       : stuck.length > 0
         ? {
-            text: gt`${plural(
+            text: `${gt`${plural(
               { count: stuck.length },
               {
-                one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is in another Onshape document. Take it back. Then paste the link of ${{ name }} under “Add a bought part”.`,
-                other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is in another Onshape document. Take them back. Then paste the link of ${{ name }} under “Add a bought part”.`,
+                one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is not in the robot's workspace in Onshape. Take it back before you send.`,
+                other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is not in the robot's workspace in Onshape. Take them back before you send.`,
               },
-            )}`,
+            )}`} ${toKeep}`,
             action: (
               <Button size="xs" variant="outline" onClick={() => void newParts.takeBack(stuck)}>
                 {gt`${plural(
@@ -379,7 +385,7 @@ function CloseQuestion(props: {
     <CadConfirm
       {...dialog}
       title={gt`Close ${{ name }} and send?`}
-      description={gt`New parts go to Onshape through a Part Studio of the robot's document. ${{ name }} is in another document, so it closes.`}
+      description={gt`New parts go to Onshape through a Part Studio in the robot's workspace. ${{ name }} is somewhere else, so it closes.`}
       warnings={[
         hasChanges
           ? gt`What you or an agent changed in it and did not merge is lost, and so is its history. To keep that, cancel and send it beside the part first.`

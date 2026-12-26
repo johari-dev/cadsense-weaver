@@ -96,12 +96,15 @@ type Kept = Pick<
 /** A document can have many tabs, and a sync does not wait for all of them. */
 const TABLE_USERS_TIMEOUT = "8 seconds";
 
-/** For an import that nobody asked for by itself. Both are looked at when the copy is replaced. */
+/** For an import that nobody asked for by itself. Both hold when the copy is replaced. */
 interface OnlyInPlaceOf {
-  /** The revision of the copy that may go, or null when there must be none. Else `draft-changed`. */
+  /**
+   * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
+   * edits to its files that could not be read, which have no revision.
+   */
   readonly revision: number | null;
-  /** Fails when it is not wanted any more. */
-  readonly isWanted: Effect.Effect<void, CadLocalError>;
+  /** Runs the replacement, and keeps what it is for as it is until then. Or fails, and nothing is replaced. */
+  readonly during: <A, E>(replace: Effect.Effect<A, E>) => Effect.Effect<A, E | CadLocalError>;
 }
 
 /** Each thread's local copy of a Part Studio and the draft edited in it. */
@@ -547,8 +550,8 @@ const make = Effect.gen(function* () {
     /** What becomes of the draft and its history, or a refusal when that would drop edits. */
     const nextDraft = Effect.fnUntraced(function* (copy: LocalCopies.OpenCopy | null) {
       if (input.only !== undefined) {
-        if (input.only.revision !== (copy?.revision ?? null)) return yield* refuse("draft-changed");
-        yield* input.only.isWanted;
+        const isAsKnown = input.only.revision === (copy?.revision ?? null);
+        if (!isAsKnown || copy?.hasRefusedEdits === true) return yield* refuse("draft-changed");
       }
       if (input.leavesWork && copy !== null && holdsWork(copy))
         return yield* refuse("draft-has-edits");
@@ -635,7 +638,10 @@ const make = Effect.gen(function* () {
       );
       yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
       return revision;
-    }).pipe((replace) => copyLock.withLock(threadId, replace));
+    }).pipe(
+      (replace) => input.only?.during(replace) ?? replace,
+      (replace) => copyLock.withLock(threadId, replace),
+    );
   });
 
   const importPartStudio = Effect.fn("CadMirror.importPartStudio")(function* (

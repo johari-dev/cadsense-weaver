@@ -2943,9 +2943,8 @@ const make = Effect.gen(function* () {
     closes: number | undefined,
   ) {
     const { on } = placing;
-    const isWanted = Effect.asVoid(placedSends.requireAsSeen({ threadId, ...placing }));
-    // Before anything is closed for them.
-    yield* isWanted;
+    const seen = { threadId, ...placing };
+    yield* placedSends.whileAsSeen(seen, Effect.void);
     const open = yield* mirror.readDraft({ threadId }).pipe(
       Effect.catchIf(
         (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
@@ -2964,31 +2963,38 @@ const make = Effect.gen(function* () {
       const ways = { sameSource: false, landed: "already-merged" } as const;
       yield* requireOver(threadId, ref, previous, ways);
     }
-    let revision = open?.revision ?? null;
+    let opened: CadDraft | null = open;
     const tried: Array<OnshapeElementId> = [];
-    let next = yield* placedSends.studioFor({ threadId, on, tried });
-    while (next !== null) {
+    while (tried.length < MOST_TO_OPEN) {
+      const next = yield* placedSends.studioFor({ threadId, on, tried });
+      if (next === null) break;
       tried.push(next);
-      revision = yield* mirror.importPartStudio(
-        {
-          threadId,
-          url: `https://cad.onshape.com/documents/${on.documentId}/w/${on.workspaceId}/e/${next}`,
-          ...(revision !== null && { discardRevision: revision }),
-        },
-        { revision, isWanted },
-      );
-      const draft = yield* mirror.readDraft({ threadId });
+      const before = opened?.revision ?? null;
+      const revision = yield* mirror
+        .importPartStudio(
+          {
+            threadId,
+            url: `https://cad.onshape.com/documents/${on.documentId}/w/${on.workspaceId}/e/${next}`,
+            ...(before !== null && { discardRevision: before }),
+          },
+          { revision: before, during: (replace) => placedSends.whileAsSeen(seen, replace) },
+        )
+        .pipe(
+          Effect.catchIf(
+            // Somebody has deleted that tab since the robot was read.
+            (error) => error._tag === "CadRequestError" && error.reason === "not-a-part-studio",
+            () => Effect.succeed(null),
+          ),
+        );
+      if (revision === null) continue;
+      opened = yield* mirror.readDraft({ threadId });
       // Somebody worked on it already, which the user has not seen.
-      if (draft.revision !== revision) return yield* requestError("draft-changed");
+      if (opened.revision !== revision) return yield* requestError("draft-changed");
       // Nothing can be sent through one whose rollback bar somebody has left in the middle.
-      const isUsable = draft.manifest?.isRolledToEnd === true;
-      next =
-        isUsable || tried.length === MOST_TO_OPEN
-          ? null
-          : yield* placedSends.studioFor({ threadId, on, tried });
-      // Without a better one, the send says what is wrong with this one, which is open now.
-      if (next === null) return draft;
+      if (opened.manifest?.isRolledToEnd === true) return opened;
     }
+    // Without a better one, the send says what is wrong with the last one, which is open now.
+    if (opened !== null && opened !== open) return opened;
     return yield* requestError("no-part-studio");
   });
 

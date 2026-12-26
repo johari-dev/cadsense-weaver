@@ -4578,10 +4578,12 @@
   "1f40c29145ca5402": "Abrindo",
   "5e40b66f7fcd5a6d": "Abrir peça",
   "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
+  "b44688e6a17c9737": "Para mantê-la no robô, abra-a no espaço de trabalho do robô e posicione-a de novo.",
+  "d1935a6dc01cf516": "Para mantê-la no robô, cole o link dela em “Adicionar peça comprada”.",
   "f5249b8515931c8c": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
   "87b633905aebaa42": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
   "d51bd7d003017ff4": "Conclua primeiro o último envio e depois envie estas.",
-  "9d94144bb6f481c2": [
+  "3f316aebdcbb27c2": [
     [
       "count",
       "plural",
@@ -4590,17 +4592,13 @@
           ["count"],
           " peça nova é uma cópia de ",
           ["name"],
-          ", que está em outro documento do Onshape. Retire-a. Depois cole o link de ",
-          ["name"],
-          " em “Adicionar peça comprada”."
+          ", que não está no espaço de trabalho do robô no Onshape. Retire-a antes de enviar."
         ],
         "other": [
           ["count"],
           " peças novas são cópias de ",
           ["name"],
-          ", que está em outro documento do Onshape. Retire-as. Depois cole o link de ",
-          ["name"],
-          " em “Adicionar peça comprada”."
+          ", que não está no espaço de trabalho do robô no Onshape. Retire-as antes de enviar."
         ]
       }
     ]
@@ -8309,10 +8307,10 @@
     ]
   ],
   "e1652986a0219f38": ["Fechar ", ["name"], " e enviar?"],
-  "7727a33f3518dc77": [
-    "Peças novas vão para o Onshape por um Part Studio do documento do robô. ",
+  "2cc2e88369555bdf": [
+    "Peças novas vão para o Onshape por um Part Studio do espaço de trabalho do robô. ",
     ["name"],
-    " está em outro documento, por isso será fechado."
+    " está em outro lugar, por isso será fechado."
   ],
   "e5f25997aa2f70c4": "O que você ou um agente mudou nele e não mesclou será perdido, junto com o histórico. Para manter, cancele e envie primeiro ao lado da peça.",
   "ad606abaa225a0f1": "Os passos de desfazer e refazer dela se perdem.",

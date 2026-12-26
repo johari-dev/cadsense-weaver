@@ -932,7 +932,6 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       Effect.gen(function* () {
         const world = yield* makeWorld;
         const { onshape, mirror } = world;
-        const isWanted = Effect.void;
         /** While Onshape answers the import, which has looked at the copy once by then. */
         const meanwhile = (work: Effect.Effect<void>) => {
           let isDone = false;
@@ -949,7 +948,8 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
 
         // Opened or started since the send found none. Either waits for an import that is running.
         yield* world.startPart();
-        const none = { revision: null, isWanted };
+        const during = <A, E>(replace: Effect.Effect<A, E>) => replace;
+        const none = { revision: null, during };
         const refused = yield* Effect.flip(mirror.importPartStudio({ threadId, url: URL }, none));
         expect(refused).toEqual(requestError("draft-changed"));
         expect(yield* kept).toEqual({ manifest: null, names: [] });
@@ -960,30 +960,50 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         meanwhile(
           world.editWorking((features) => [...features, added("meanwhile")]).pipe(Effect.orDie),
         );
-        const edited = mirror.importPartStudio(input, { revision, isWanted });
+        const edited = mirror.importPartStudio(input, { revision, during });
         expect(yield* Effect.flip(edited)).toEqual(requestError("draft-changed"));
         expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
 
         // What it was for has changed.
         const now = { ...input, discardRevision: (yield* world.draft).revision };
         let isGone = false;
+        /** What the file says before and after the replacement, which is all within. */
+        const within: number[] = [];
+        const noted = world.readWorking.pipe(
+          Effect.map(({ revision }) => void within.push(revision)),
+          Effect.orDie,
+        );
         meanwhile(Effect.sync(() => void (isGone = true)));
         const only = {
           revision: now.discardRevision,
-          isWanted: Effect.suspend(() =>
-            isGone ? Effect.fail(requestError("places-changed")) : Effect.void,
-          ),
+          during: <A, E>(replace: Effect.Effect<A, E>) =>
+            Effect.gen(function* () {
+              if (isGone) return yield* Effect.fail(requestError("places-changed"));
+              yield* noted;
+              return yield* Effect.tap(replace, noted);
+            }),
         };
         expect(yield* Effect.flip(mirror.importPartStudio(now, only))).toEqual(
           requestError("places-changed"),
         );
         expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
 
+        // Edits that cannot be read are no revision of the draft, and must not go unseen either.
         isGone = false;
+        const file = yield* world.fs.readFileString(world.workingPath);
+        meanwhile(world.fs.writeFileString(world.workingPath, "{ half an edit").pipe(Effect.orDie));
+        expect(yield* Effect.flip(mirror.importPartStudio(now, only))).toEqual(
+          requestError("draft-changed"),
+        );
+        expect(yield* world.fs.readFileString(world.workingPath)).toBe("{ half an edit");
+        yield* world.fs.writeFileString(world.workingPath, file);
+
         onshape.before = () => Effect.void;
+        within.length = 0;
         const opened = yield* mirror.importPartStudio(now, only);
         const draft = yield* world.draft;
         expect(draft.revision).toBe(opened);
+        expect(within).toEqual([now.discardRevision, opened]);
         expect(draft.manifest).not.toBeNull();
       }),
     );

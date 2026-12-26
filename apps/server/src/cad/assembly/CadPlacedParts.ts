@@ -66,6 +66,11 @@ export class CadPlacedParts extends Context.Service<
     readonly step: (
       input: SeenPlacing & { readonly step: "undo" | "redo" },
     ) => Effect.Effect<CadPlacing, CadLocalError>;
+    /** Runs `work` while nobody can change them, or fails with `places-changed` if somebody has. */
+    readonly whileAsSeen: <A, E>(
+      seen: SeenPlacing,
+      work: Effect.Effect<A, E>,
+    ) => Effect.Effect<A, E | CadLocalError>;
     /** What is on one of the thread's assemblies, whichever is open now. */
     readonly partsOn: (input: PlacedOn) => Effect.Effect<CadPlacing["parts"], CadLocalError>;
     /**
@@ -273,17 +278,25 @@ const make = Effect.gen(function* () {
     write(threadId, file, encodeStored(storedOf(changed)));
 
   /** One change, seen by nobody before it is saved. `next` gives null when it changes nothing. */
+  const loadAsSeen = Effect.fnUntraced(function* ({ threadId, on, revision }: SeenPlacing) {
+    const now = yield* load(threadId);
+    if (now.saved.revision !== revision || !sameJson(placeOf(now.assembly), on))
+      return yield* refuse("places-changed");
+    return now;
+  });
+  const whileAsSeen: CadPlacedParts["Service"]["whileAsSeen"] = (seen, work) =>
+    lock.withLock(seen.threadId, Effect.andThen(loadAsSeen(seen), work));
+
   const change = Effect.fn("CadPlacedParts.change")(
     function* (
-      { threadId, on, revision }: SeenPlacing,
+      seen: SeenPlacing,
       next: (
         saved: Saved,
         assembly: CadAssembly,
       ) => Effect.Effect<Omit<Saved, "revision"> | null, CadLocalError>,
     ) {
-      const { assembly, file, saved } = yield* load(threadId);
-      if (saved.revision !== revision || !sameJson(placeOf(assembly), on))
-        return yield* refuse("places-changed");
+      const { threadId, revision } = seen;
+      const { assembly, file, saved } = yield* loadAsSeen(seen);
       const wanted = yield* next(saved, assembly);
       if (wanted === null) return shown(assembly, saved);
       const changed: Saved = { ...saved, ...wanted, revision: revision + 1 };
