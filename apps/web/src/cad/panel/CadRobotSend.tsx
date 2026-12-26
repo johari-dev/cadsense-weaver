@@ -82,6 +82,8 @@ export function RobotSend(props: {
   readonly needsLink: boolean;
   readonly link: LinkQuestion;
   readonly openEdits: OpenEdits;
+  /** The part's sizes are beside this, and say themselves when its draft cannot be read. */
+  readonly showsSizes: boolean;
 }) {
   const { threadRef, assembly, copy, batchQuery, newParts, needsLink, link, openEdits } = props;
   const { placing } = newParts;
@@ -126,6 +128,7 @@ export function RobotSend(props: {
   const broken = [...(copy === null ? [] : [draftQuery]), batchQuery].find(
     ({ error }) => error !== null,
   );
+  const isToldBeside = props.showsSizes && copy !== null && draftQuery.error !== null;
   const hasUnreadableEdits = copy !== null && copy.workingFilesProblem !== null;
   const isSignedOut = session?._tag === "signed-out";
   const name = copy?.onshape?.name ?? gt`New part`;
@@ -159,7 +162,7 @@ export function RobotSend(props: {
           {gt`Sync ${{ name }}`}
         </Button>
       ) : null}
-      {broken === undefined ? null : (
+      {broken === undefined || isToldBeside ? null : (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-destructive-foreground">
             {cadFailureText(broken.failure, messages)}
@@ -325,7 +328,7 @@ export function RobotSend(props: {
     card === null &&
     ((isSignedOut && !needsLink && !link.isAsking) ||
       actions.failed !== null ||
-      broken !== undefined ||
+      (broken !== undefined && !isToldBeside) ||
       hasUnreadableEdits);
   return (
     <>

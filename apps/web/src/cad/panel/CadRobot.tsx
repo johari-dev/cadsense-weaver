@@ -807,6 +807,7 @@ function OpenedRobot(props: {
             needsLink={needsLink}
             link={props.link}
             openEdits={props.openEdits}
+            showsSizes={isPickedOpen}
             showsChanges={marked.length > 0 && marked.length === changed.length}
           />
           <div ref={setSizesHost} data-part-sizes className="contents" />

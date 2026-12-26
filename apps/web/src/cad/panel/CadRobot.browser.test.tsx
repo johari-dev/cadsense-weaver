@@ -1390,7 +1390,7 @@ it("E9 keeps the sizes locked while a merge is asked for, whichever view is open
   // The batch does not say so yet.
   await act(() => app.cad.set({ batch }));
   await button("Back to Bracket").click();
-  await button("6 features").click();
+  await button("5 features").click();
   const row = sizesCard.getByRole("button", { name: /^Bore lead-in/ });
   await row.click();
   await expect.element(sizesCard.getByText("0.020 in").first()).toBeVisible();
@@ -1400,10 +1400,10 @@ it("E9 keeps the sizes locked while a merge is asked for, whichever view is open
   await expect.element(radius).toBeVisible();
 });
 
-it("E5 says when the draft of a part cannot be read, and reads it on a click", async () => {
-  await using app = await openRobot(withNew([]));
+it("E5 says once when the draft of a part cannot be read, and reads it on a click", async () => {
+  await using app = await openRobot({ ...withNew([]), draft: partOf("4", 497) });
   await app.click("arm p1");
-  await vi.waitFor(() => expect(imports(app)).toHaveLength(1));
+  await expect.element(sizesCard).toBeVisible();
   {
     using _broken = answerRpc(CAD_WS_METHODS.readDraft, () =>
       Effect.fail(new CadRequestError({ reason: "storage-failed" })),
