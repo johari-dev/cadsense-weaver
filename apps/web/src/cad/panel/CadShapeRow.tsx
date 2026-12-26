@@ -36,6 +36,7 @@ import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { TooltipScrollDismissArea } from "../../components/ui/tooltip";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
@@ -121,27 +122,40 @@ export function CadShapeRow(props: {
   useEffect(() => {
     if (openedId !== undefined && answered !== null) remember(openedId, answered.stop !== null);
   }, [openedId, answered]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the selection when the strip reopens, changes size or gains versions, without moving the rest of the panel
+  // The requested milestone can take minutes. The pressed button still names the shape on screen.
+  const requestedId = lookingAt?.isWanted ? openedId : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the selection in view as the strip changes size, unless the user has scrolled away
   useLayoutEffect(() => {
     const viewport = strip.current;
     const track = viewport?.firstElementChild;
     if (!viewport || !track) return;
-    const reveal = () => {
-      const selected = track.querySelector<HTMLElement>("[aria-pressed=true]");
-      if (!selected) return;
+    const selected =
+      (requestedId && track.querySelector<HTMLElement>("[aria-expanded=true]")) ||
+      track.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (!selected) return;
+    const offset = () => {
       const bounds = viewport.getBoundingClientRect();
       const item = selected.getBoundingClientRect();
-      if (item.left < bounds.left || item.right > bounds.right) {
-        viewport.scrollBy({ left: item.left - bounds.left - (bounds.width - item.width) / 2 });
-      }
+      if (item.left < bounds.left) return Math.floor(item.left - bounds.left);
+      if (item.right > bounds.right) return Math.ceil(item.right - bounds.right);
+      return 0;
+    };
+    let browsing = false;
+    const onScroll = () => {
+      browsing = offset() !== 0;
+    };
+    const reveal = () => {
+      if (!browsing) viewport.scrollBy({ left: offset() });
     };
     reveal();
-    const observer = new ResizeObserver(reveal);
-    observer.observe(viewport);
-    observer.observe(track);
-    return () => observer.disconnect();
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the pressed button changes without necessarily changing the size
-  }, [folded, shown, openedId]);
+    viewport.addEventListener("scroll", onScroll);
+    const stop = observeResize([viewport, track], reveal);
+    return () => {
+      stop();
+      viewport.removeEventListener("scroll", onScroll);
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- unfolding or changing the selection may not change the size
+  }, [folded, shown, requestedId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a form or comparison goes away with the button that closed it, which drops the browser's focus to the page
   useEffect(() => {
     if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
@@ -428,8 +442,7 @@ function Version({
               <cadPanelSlots.Picture
                 key={JSON.stringify([
                   scopedThreadKey(picture.threadRef),
-                  picture.source,
-                  picture.revision,
+                  picture.source._tag === "local" ? "local" : picture.source,
                 ])}
                 {...picture}
               />
@@ -445,7 +458,7 @@ function Version({
           type="button"
           {...button}
           aria-description={detail}
-          className="relative flex h-7 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info pointer-coarse:h-11"
+          className="relative flex h-7 max-w-36 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-none before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border first:before:hidden hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default disabled:opacity-60 aria-expanded:bg-accent aria-expanded:text-foreground aria-pressed:bg-info/15 aria-pressed:font-medium aria-pressed:text-info-foreground pointer-coarse:h-11"
         >
           <Icon aria-hidden className={cn("size-3.5 shrink-0", behind && "opacity-40")} />
           <span className="truncate">{name}</span>
@@ -499,6 +512,8 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
   };
   const destination = gt`Onshape`;
   const status = name();
+  const showDestination =
+    batch !== null && (batch.state._tag !== "discarded" || batch.state.mayBeInMain);
   return (
     <SharedTooltipTrigger
       label={destination}
@@ -508,7 +523,11 @@ function NoBranch({ batch }: { readonly batch: CadBatch | null }) {
           aria-label={destination}
           className="relative flex shrink-0 items-center gap-1.5 px-2 text-muted-foreground before:absolute before:top-1/2 before:-left-3 before:h-px before:w-3 before:bg-border"
         >
-          <GitBranchIcon aria-hidden className="size-3.5" />
+          {showDestination ? (
+            <span>{destination} ·</span>
+          ) : (
+            <GitBranchIcon aria-hidden className="size-3.5" />
+          )}
           <span>{status}</span>
           {isFailed ? <TileMark icon={XIcon} className="bg-destructive text-white" /> : null}
         </div>

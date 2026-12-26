@@ -239,6 +239,12 @@ const expectPicture = async (version: typeof main, color: keyof typeof COLORS) =
   return canvas;
 };
 
+const expectNoPicture = async (version: typeof main) => {
+  const canvas = await previewOf(version);
+  await expect.element(canvas).toHaveAttribute("data-preview", "empty");
+  expect(canvas.hidden).toBe(true);
+  expect(colorIn(canvas)).toBeNull();
+};
 const closePreview = async (version: typeof main) => {
   await userEvent.unhover(version);
   await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument();
@@ -454,6 +460,7 @@ it("says how far the changes are on their way to the branch", async () => {
   ] satisfies ReadonlyArray<readonly [CadBatchState, string]>) {
     await act(() => app.cad.set({ batch: batchOf(state) }));
     await expect.element(row.getByText(says, { exact: true })).toBeVisible();
+    if (says !== "Not sent") await expect.element(row.getByText("Onshape")).toBeVisible();
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
   }
   // Once the local copy has the merge, newer changes are what the row is about.
@@ -532,7 +539,7 @@ it("never shows one thread's picture in another's row", async () => {
   await app.goTo(stuckThread);
   await expect.element(page.getByText(/^Answer 0 for thread-stuck/)).toBeVisible();
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
-  expect(colorIn(await previewOf(now))).toBeNull();
+  await expectNoPicture(now);
   await app.goTo(thread);
   await expectPicture(now, "local");
 });
@@ -546,6 +553,7 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   await expect.element(depth, SLOW).toBeVisible();
   await userEvent.click(depth);
   await userEvent.keyboard("{Control>}a{/Control}0.3");
+  const preview = await expectPicture(now, "local");
   const older = /Without your latest changes/;
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 4), ...rebuilt(rebuiltHere(4)) }));
   await expect.element(label).toMatchTextContent(older);
@@ -553,7 +561,8 @@ it("keeps what the user is typing or measuring when a new shape is ready", async
   await expect.element(depth).toHaveFocus();
   // Faint, because this is not the newest shape.
   await expect.element(now).toHaveAttribute("aria-pressed", "true");
-  expect(now.element().querySelector("canvas")?.hasAttribute("data-older")).toBe(true);
+  await expect.element(preview).toHaveAttribute("data-preview", "older");
+  expect(Number(getComputedStyle(preview).opacity)).toBeLessThan(0.5);
   await userEvent.keyboard("{Escape}");
   await expect.element(label, SLOW).not.toMatchTextContent(older);
 
@@ -869,7 +878,7 @@ it("keeps a hundred milestones in reach of the mouse and the keyboard", async ()
   expect(row.element().querySelector("canvas")).toBeNull();
   await expect.element(now).toBeInViewport({ ratio: 1 });
   const builds = app.cad.milestonesBuilding.length;
-  expect(colorIn(await previewOf(gears))).toBeNull();
+  await expectNoPicture(gears);
   expect(app.cad.milestonesBuilding).toHaveLength(builds);
   await expect.element(now).toBeInViewport({ ratio: 1 });
   expect(app.panel.element().scrollWidth).toBeLessThanOrEqual(app.panel.element().clientWidth);
@@ -881,6 +890,18 @@ it("keeps a hundred milestones in reach of the mouse and the keyboard", async ()
   await expect.element(comparison).toBeVisible();
   await app.panel.screenshot({ path: "__screenshots__/cad-panel/milestone-many.png" });
   expect(row.element().querySelectorAll("button[tabindex='0']")).toHaveLength(1);
+  // Opening a distant milestone must leave it in reach until its model arrives.
+  const first = row.getByRole("button", { name: "Step 0, a milestone" });
+  await first.click();
+  await expect.element(first).toHaveAttribute("aria-expanded", "true");
+  await expect.element(now).toHaveAttribute("aria-pressed", "true");
+  await expect.element(first).toBeInViewport({ ratio: 1 });
+  await userEvent.keyboard("{ArrowRight}");
+  const next = row.getByRole("button", { name: "Step 1, a milestone" });
+  await expect.element(next).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(next).toHaveAttribute("aria-expanded", "true");
+  await expect.element(next).toBeInViewport({ ratio: 1 });
   // Main stays selected as the strip grows. A long name fits and remains available in full.
   await main.click();
   const long = "Gearbox mounting holes before the second reduction";
