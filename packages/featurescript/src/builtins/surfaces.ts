@@ -7,6 +7,7 @@ import {
   type Oc,
   type Shape,
 } from "../geometry/occt.ts";
+import { isApart } from "../geometry/Query.ts";
 import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import type { ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, FsTagged, untag, type FsValue } from "../runtime/Value.ts";
@@ -693,6 +694,10 @@ export const SURFACE_BUILTINS = {
         "ENCLOSE_CANNOT_CREATE_SOLID",
       );
     });
+    if (solids.some((one, i) => solids.slice(i + 1).some((other) => !isApart(oc, one, other))))
+      return call.unsupported(
+        "opEnclose of sheets that close up into solids which touch or overlap is not supported locally yet.",
+      );
     model.geometry = addBodies(
       oc,
       model.geometry,

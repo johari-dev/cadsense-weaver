@@ -170,9 +170,9 @@ export const it = function(context is Context)
         circle("d", [x, 0], cover),
       ]),
     ];
-    const enclosed = (cover: number) => [
+    const enclosed = (cover: number, x = 40) => [
       ...tube("A", 0, 5, 5),
-      ...tube("B", 40, 6, cover),
+      ...tube("B", x, 6, cover),
       feature("Solid", "enclose", [
         written(
           "entities",
@@ -186,9 +186,25 @@ export const it = function(context is Context)
       ]),
     ];
     expect(boxes(enclosed(6), "SOLID").boxes).toHaveLength(2);
-    const loose = boxes(enclosed(10), "SHEET");
-    expect(loose.why).toMatch(/not supported locally/);
-    expect(loose.boxes).toHaveLength(2);
+    // Ends that are too wide, and two tubes that run into each other.
+    for (const features of [enclosed(10), enclosed(6, 8)]) {
+      const stopped = boxes(features, "SHEET");
+      expect(stopped.why).toMatch(/not supported locally/);
+      expect(stopped.boxes).toHaveLength(2);
+    }
+  });
+
+  it("don't say which way they're extruded in turn when they're picked at once", () => {
+    const two = path(line("a", [0, 0], [30, 0]), line("b", [50, 0], [60, 20]));
+    const further = feature("Further", "extrude", [
+      choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+      choice("operationType", "NewBodyOperationType", "NEW"),
+      written("entities", 'qCreatedBy(makeId("Wall"), EntityType.FACE)'),
+      choice("endBound", "BoundingType", "BLIND"),
+      amount("depth", "10 mm"),
+    ]);
+    const made = boxes([two, surface(["a", "b"].map(edge)), further], "SOLID");
+    expect(made).toEqual({ why: expect.stringMatching(/face different ways/), boxes: [] });
   });
 
   it("aren't rounded, but stay where that stops", () => {
@@ -246,7 +262,7 @@ export const it = function(context is Context)
     ];
     const anywhere =
       "qBodyType(qSketchFilter(qGeometry(qEverything(EntityType.EDGE), GeometryType.LINE), SketchObject.YES), BodyType.WIRE)";
-    stops([straight, ...under, surface([anywhere])], /face opposite ways/);
+    stops([straight, ...under, surface([anywhere])], /face different ways/);
     const backward = path(line("a", [10, 0], [20, 0]), line("b", [0, 0], [10, 0]));
     expect(boxes([backward, surface([every])], "SHEET").why).toBe("");
     const onward = path(line("a", [0, 0], [10, 0]), line("b", [10, 0], [20, 0]));

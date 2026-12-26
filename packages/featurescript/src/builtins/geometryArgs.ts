@@ -102,6 +102,8 @@ export function isOrdered(
   );
 }
 
+/** The cosine of the angle between two ways that are the same: 0.0001 degrees apart. */
+const SAME_WAY = 1 - 1e-12;
 /**
  * Whether it's known which way what a query finds faces, for std takes the first: where a pick finds
  * several without a known order, they have to face the same way.
@@ -116,7 +118,8 @@ export function isFacingKnown(call: BuiltinCall, model: ModelContext, oc: Oc, qu
         model.sketchPlane(shape)?.normal ?? (type === "FACE" ? flatNormal(oc, shape) : null);
       return normal ? [normal] : [];
     });
-    const isTurned = (normal: Vec3) => normal.reduce((sum, c, i) => sum + c * first![i]!, 0) < 0;
+    const isTurned = (normal: Vec3) =>
+      normal.reduce((sum, c, i) => sum + c * first![i]!, 0) < SAME_WAY;
     return !others.some(isTurned) || inOrder(strict, pick.query);
   });
 }

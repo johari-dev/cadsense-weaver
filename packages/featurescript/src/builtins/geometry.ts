@@ -470,7 +470,7 @@ export const GEOMETRY_BUILTINS = {
     const entities = resolve(call, model, oc, definition.getField("entities"));
     if (!isFacingKnown(call, model, oc, definition.getField("entities")))
       return call.unsupported(
-        "This pick finds things that face opposite ways, and which one Onshape extrudes by isn't known. Pick them one by one, the one that says the way first.",
+        "This pick finds things that face different ways, and which one Onshape extrudes by isn't known. Pick them one by one, the one that says the way first.",
       );
     const curves = entities.filter((entity) => entity.type === "EDGE");
     if (curves.length && curves.length < entities.length)
