@@ -46,6 +46,7 @@ const Tabs = Schema.Array(
   Schema.Struct({
     id: OnshapeElementId,
     name: Schema.String,
+    elementType: Schema.optionalKey(Schema.String),
     microversionId: OnshapeMicroversionId,
   }),
 );

@@ -2583,8 +2583,7 @@
   "9eb2967f4680b7f4": "Isto espera por você porque um recurso tem um problema.",
   "c90b292e33268213": "Isto espera por você porque algo mais mudou na montagem.",
   "88b830a73c704a40": "Isto espera por você porque uma peça nova pode ficar diferente no Onshape.",
-  "f184884dca4a9698": "Isto espera por você porque um nome ou uma cor não encontrou nenhuma peça.",
-  "8a73d062c30c28bd": "Isto espera por você porque também altera outras abas, que o Weaver não mostra.",
+  "125f735e8d42100d": "O Weaver não pôde verificar todos os nomes e cores.",
   "5741fa0c068c10ab": "Isto espera por você porque outra pessoa pode ter trabalhado no branch temporário.",
   "90ace12df0126b96": "Isto espera por você porque ninguém sabe o que aconteceu com uma mesclagem anterior.",
   "a44f8200ea6f8dfd": "Isto espera por você porque outras pessoas continuam alterando o documento enquanto o Weaver verifica.",
@@ -2642,7 +2641,9 @@
     ". A mesclagem deixa isso de fora."
   ],
   "8596753f9284469c": ["Também altera ", ["names"], "."],
+  "bd01f6a77b886c34": ["Novos avisos em ", ["names"], "."],
   "b602abfc34b8c215": ["Não verificado: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["O Weaver não verificou ", ["names"], " em detalhes."],
   "c43ae77689b329eb": [["assembly"], " perde uma peça."],
   "e992fe44772d3680": "Estas alterações deixam cópias sem peça nas montagens.",
   "10b3aab1494055a6": "uma peça sem nome",
@@ -3016,6 +3017,8 @@
   "9054f861ada4acbf": ["Enviando, ", ["sent"], " de ", ["total"]],
   "09a06c1aad2f09ef": "Enviando ao Onshape",
   "2a10d75ff2e63d92": "Enviar ao Onshape e mesclar",
+  "7f5e6f6a1148e0cd": ["Também houve atualização em ", ["names"], "."],
+  "fdae19521427e771": ["Nomes ou cores de ", ["names"], " foram ignorados."],
   "adbcb90b1ff997c2": [
     [
       "count",

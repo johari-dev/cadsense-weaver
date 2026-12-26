@@ -8562,7 +8562,11 @@ tableScenario(
       onshape.addAssembly({ name: "Robot", copies: [] });
       world.changeVariable();
       yield* world.apply;
-      const alsoChanges = { partStudios: ["Side plate", "Cover"], notChecked: ["Robot"] };
+      const alsoChanges = {
+        partStudios: ["Side plate", "Cover"],
+        notChecked: [],
+        assemblies: ["Robot"],
+      };
       const ready = { ...READY, alsoChanges };
       assert.deepEqual((yield* world.settled).state, ready);
       yield* world.restart;
@@ -8986,7 +8990,7 @@ for (const [reason, on] of [
         on: (call) => on(call) && call.path.includes(onshape.main().microversion),
         answer: { status: 404, body: [] },
       });
-      onshape.interfere({ on: isAssemblyRead, lose: "answer" });
+      for (let i = 0; i < 2; i++) onshape.interfere({ on: isAssemblyRead, lose: "answer" });
       world.change(setValue("Fillet", "radius", "4 mm"));
       yield* world.apply;
       const assemblies = { lostParts: [], isComplete: false };
@@ -9104,7 +9108,10 @@ for (const [title, on, isLostNamed] of [
         Effect.gen(function* () {
           world.onshape.addAssembly({ name: "Broken", copies: [] });
           world.onshape.addAssembly(twoSpacers);
-          world.onshape.interfere({ on, ...interference });
+          // Both attempts at this read fail. Other assemblies still answer.
+          let path: string | undefined;
+          const sameRead = (call: OnshapeCall) => on(call) && (path ??= call.path) === call.path;
+          for (let i = 0; i < 2; i++) world.onshape.interfere({ on: sameRead, ...interference });
           world.change(remove("Boss"));
           yield* world.apply;
           const { lostParts } = spacersLost;
@@ -12911,6 +12918,127 @@ const waits = Effect.fn("waits")(function* (
   assert.isFalse(world.onshape.calls.some(isMerge));
   return batch;
 });
+
+// A shared value must not need a second click just because it is shared. A new problem, a
+// hidden feature, a lost part or an incomplete check must still prevent an unattended merge.
+tableScenario(
+  "one click: shared value reports the other tabs after merging, even on reopening",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addStudio({ tab: SIDE, name: "Side plate", uses: [SIZES] });
+      onshape.addAssembly({ name: "Gearbox", copies: [] });
+      world.changeVariable();
+      yield* world.sendAll;
+      const batch = yield* world.rested;
+      assert.strictEqual(batch.state._tag, "merged", describeState(batch.state));
+      assert.deepEqual(sizesIn(world), newSizes);
+      assert.lengthOf(onshape.calls.filter(isListOf(SIDE)), 1);
+      yield* world.refreshed;
+      yield* world.restart;
+      assert.deepEqual((yield* world.read)?.agreed, {
+        alsoChanges: { partStudios: ["Side plate"], notChecked: [], assemblies: ["Gearbox"] },
+      });
+    }),
+);
+
+for (const status of ["WARNING", "ERROR", "UNKNOWN"] as const)
+  for (const old of [true, false])
+    tableScenario(
+      `one click: shared value with ${old ? "old" : "new"} ${status} in another tab`,
+      (world) =>
+        Effect.gen(function* () {
+          world.onshape.addStudio({
+            ...breaksSide,
+            status: (tables) => (old || widthIn(tables) === "50 mm" ? status : "OK"),
+          });
+          world.changeVariable();
+          yield* world.sendAll;
+          if (old) assert.strictEqual((yield* world.rested).state._tag, "merged");
+          else if (status !== "WARNING") yield* waits(world, "failed");
+          else {
+            const { state } = yield* waits(world, "ready-to-merge", "other-tabs");
+            assert.deepInclude(state._tag === "ready-to-merge" && state.alsoChanges, {
+              warnings: ["Side plate"],
+            });
+          }
+        }),
+    );
+
+tableScenario("one click: shared value with a hidden feature waits", (world) =>
+  Effect.gen(function* () {
+    world.onshape.addStudio({ ...breaksSide, status: () => "OK", isRolledBack: true });
+    world.changeVariable();
+    yield* world.sendAll;
+    yield* waits(world, "ready-to-merge", "other-tabs");
+  }),
+);
+
+scenario("one click: a missing color does not hold back the geometry", (world) =>
+  Effect.gen(function* () {
+    world.change(wider);
+    world.look(lookOf("Fillet", { color: graphite }));
+    yield* world.sendAll;
+    const batch = yield* world.rested;
+    assert.strictEqual(batch.state._tag, "merged", describeState(batch.state));
+    assert.deepEqual(batch.agreed, { missingLooks: ["Fillet 1"] });
+    assert.isTrue(sameFeatureJson(world.onshape.main().studio.features, wider(plate)));
+    assert.isFalse(world.onshape.calls.some(isSetLook));
+  }),
+);
+
+for (const failures of [1, 2])
+  scenario(`one click: retries only the missing assembly read (${failures} failures)`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      onshape.addAssembly({ name: "Gearbox", copies: [] });
+      onshape.addAssembly({ name: "Frame", copies: [] });
+      const first = (call: OnshapeCall) => isAssemblyRead(call) && call.path.includes(ROBOT);
+      for (let i = 0; i < failures; i++) onshape.interfere({ on: first, lose: "answer" });
+      world.change(remove("Boss"));
+      yield* world.sendAll;
+      if (failures === 1) assert.strictEqual((yield* world.rested).state._tag, "merged");
+      else yield* waits(world, "ready-to-merge", "assembly");
+      assert.lengthOf(onshape.calls.filter(first), 2);
+      assert.lengthOf(onshape.calls.filter(isAssemblyRead), 3);
+    }),
+  );
+
+// Identical feature lists alone cannot prove that a teammate only touched an unrelated tab.
+for (const what of [
+  "robot",
+  "gap",
+  "table",
+  "duplicate name",
+  "unknown history",
+  "derived",
+] as const)
+  placing(`one click: proof of an unrelated edit in main (${what})`, (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      if (what === "table") onshape.editTable(onshape.mainId, SIZES, () => sizes);
+      if (what === "duplicate name") onshape.addStudio({ tab: SIDE, name: "Robot", uses: [] });
+      if (what === "derived") world.change(addLast(feature("new", "importDerived", "Derived", [])));
+      else world.change(wider);
+      onshape.editRobot(onshape.mainId, ROBOT, () => [copyOf("Base", "Extrude/1+0", 0.2)]);
+      const mainHistory = (call: OnshapeCall) =>
+        isHistoryRead(call) && call.path.includes(onshape.mainId);
+      if (what === "gap" || what === "unknown history")
+        onshape.interfere({
+          on: mainHistory,
+          answer: {
+            status: 200,
+            body: what === "gap" ? [{ ...onshape.main().history[0], nextMicroversionId: "" }] : [],
+          },
+        });
+      world.comparing.check = { _tag: "not-compared", reason: "out-of-time" };
+      yield* world.sendAll;
+      if (what === "robot") {
+        assert.strictEqual((yield* world.rested).state._tag, "merged");
+        assert.lengthOf(onshape.calls.filter(mainHistory), 1);
+      } else yield* waits(world, "ready-to-merge", "others-changed");
+    }),
+  );
 
 scenario("one click: a clean change goes into main, and its branch is gone", (world) =>
   Effect.gen(function* () {

@@ -2219,25 +2219,19 @@ chapter("A size that parts share", async () => {
     await change.getByText("Sizes").waitFor();
     await button("1 change").click();
   });
-  await step("Before the merge, the card says what else changes", async (page) => {
-    await panel().getByRole("button", { name: "Close", exact: true }).click();
-    await sendDraft();
-    const ready = card("Ready to merge");
-    await ready.getByText(/Also changes Side plate\./).waitFor();
-    await ready.getByText(/Not checked: Gearbox\./).waitFor();
-    await seesLiveModel(page);
-    return [check("Main's width", shared.width(), 80)];
-  });
-  await step("The question before the merge lists it", async () => {
-    await mergeOpened();
-    await dialog().getByText("#plate_width").waitFor();
-  });
-  await step("Merged", async () => {
-    await confirm("Merge 1 change");
-    await card("Merged").waitFor();
-    await until("the branch to be deleted", () => shared.fake.branches().length === 0);
-    return [check("Main's width", shared.width(), 100)];
-  });
+  await step(
+    "One click updates both parts and says which assembly still needs a look",
+    async (page) => {
+      await panel().getByRole("button", { name: "Close", exact: true }).click();
+      await sendAndMerge();
+      const done = card("In Onshape's main");
+      await done.getByText("Also updated Side plate.").waitFor();
+      await done.getByText("Weaver did not check Gearbox in detail.").waitFor();
+      await seesLiveModel(page);
+      await until("the branch to be deleted", () => shared.fake.branches().length === 0);
+      return [check("Main's width", shared.width(), 100)];
+    },
+  );
   await step("An agent sets the next one, too wide for the other part", async (page) => {
     await button("Done").click();
     await draftSize("plate_width", "200 mm");

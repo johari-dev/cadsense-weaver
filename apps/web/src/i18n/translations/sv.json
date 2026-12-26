@@ -2559,8 +2559,7 @@
   "9eb2967f4680b7f4": "Det här väntar på dig eftersom en funktion har ett problem.",
   "c90b292e33268213": "Det här väntar på dig eftersom något annat i sammanställningen har ändrats.",
   "88b830a73c704a40": "Det här väntar på dig eftersom en ny del kan se annorlunda ut i Onshape.",
-  "f184884dca4a9698": "Det här väntar på dig eftersom ett namn eller en färg inte hittade någon del.",
-  "8a73d062c30c28bd": "Det här väntar på dig eftersom det också ändrar andra flikar, som Weaver inte visar.",
+  "125f735e8d42100d": "Weaver kunde inte verifiera alla namn och färger.",
   "5741fa0c068c10ab": "Det här väntar på dig eftersom någon annan kan ha arbetat på den tillfälliga grenen.",
   "90ace12df0126b96": "Det här väntar på dig eftersom ingen vet vad som hände med en tidigare sammanslagning.",
   "a44f8200ea6f8dfd": "Det här väntar på dig eftersom andra fortsätter att ändra dokumentet medan Weaver kontrollerar.",
@@ -2618,7 +2617,9 @@
     ". En sammanslagning utelämnar det."
   ],
   "8596753f9284469c": ["Ändrar också ", ["names"], "."],
+  "bd01f6a77b886c34": ["Nya varningar i ", ["names"], "."],
   "b602abfc34b8c215": ["Inte kontrollerat: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver kontrollerade inte ", ["names"], " i detalj."],
   "c43ae77689b329eb": [["assembly"], " förlorar en del."],
   "e992fe44772d3680": "De här ändringarna lämnar kopior utan del i sammanställningar.",
   "10b3aab1494055a6": "en del utan namn",
@@ -2992,6 +2993,8 @@
   "9054f861ada4acbf": ["Skickar, ", ["sent"], " av ", ["total"]],
   "09a06c1aad2f09ef": "Skickar till Onshape",
   "2a10d75ff2e63d92": "Skicka till Onshape och slå samman",
+  "7f5e6f6a1148e0cd": ["Uppdaterade även ", ["names"], "."],
+  "fdae19521427e771": ["Hoppade över namn eller färger för ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",

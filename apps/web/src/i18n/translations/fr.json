@@ -2567,8 +2567,7 @@
   "9eb2967f4680b7f4": "Ceci vous attend, car une fonction a un problème.",
   "c90b292e33268213": "Ceci vous attend, car autre chose a changé dans l'assemblage.",
   "88b830a73c704a40": "Ceci vous attend, car une nouvelle pièce peut avoir un autre aspect dans Onshape.",
-  "f184884dca4a9698": "Ceci vous attend, car un nom ou une couleur n'a trouvé aucune pièce.",
-  "8a73d062c30c28bd": "Ceci vous attend, car cela modifie aussi d'autres onglets, que Weaver ne montre pas.",
+  "125f735e8d42100d": "Weaver n’a pas pu vérifier tous les noms et toutes les couleurs.",
   "5741fa0c068c10ab": "Ceci vous attend, car quelqu'un d'autre a pu travailler sur la branche temporaire.",
   "90ace12df0126b96": "Ceci vous attend, car personne ne sait ce qu'est devenue une fusion précédente.",
   "a44f8200ea6f8dfd": "Ceci vous attend, car d'autres modifient sans cesse le document pendant que Weaver vérifie.",
@@ -2626,7 +2625,9 @@
     ". Une fusion l'omet."
   ],
   "8596753f9284469c": ["Modifie aussi ", ["names"], "."],
+  "bd01f6a77b886c34": ["Nouveaux avertissements dans ", ["names"], "."],
   "b602abfc34b8c215": ["Non vérifié : ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver n’a pas vérifié ", ["names"], " en détail."],
   "c43ae77689b329eb": [["assembly"], " perd une pièce."],
   "e992fe44772d3680": "Ces modifications laissent des copies sans pièce dans des assemblages.",
   "10b3aab1494055a6": "une pièce sans nom",
@@ -2999,6 +3000,8 @@
   "9054f861ada4acbf": ["Envoi, ", ["sent"], " sur ", ["total"]],
   "09a06c1aad2f09ef": "Envoi vers Onshape",
   "2a10d75ff2e63d92": "Envoyer vers Onshape et fusionner",
+  "7f5e6f6a1148e0cd": ["Mise à jour également de ", ["names"], "."],
+  "fdae19521427e771": ["Noms ou couleurs ignorés pour ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",
