@@ -252,6 +252,7 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadAssemblies.CadAssemblies)({
             // R7.6
             open: () => Effect.die("An agent opens nothing."),
+            readFrom: () => Effect.die("unused"),
             sync: () => Effect.die("An agent syncs nothing."),
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),

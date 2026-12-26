@@ -256,6 +256,7 @@ export interface CadWorld {
   readonly milestoneShapes: Readonly<Record<string, CadLocalResult | CadLocalError>>;
   readonly shapeStoredAt: string | null;
   readonly partsWithoutShape: number;
+  readonly isOlderThanRobot: boolean;
   /** The robot, and what it is made of. A list of an older revision than the status is given out only later. */
   readonly assembly: {
     readonly status: CadAssemblyStatus;
@@ -311,6 +312,7 @@ const statusOf = ({
   syncing,
   shapeStoredAt,
   partsWithoutShape,
+  isOlderThanRobot,
 }: CadWorld): CadLocalCopyStatus => ({
   copy: draft && {
     onshape: draft.manifest && {
@@ -326,6 +328,7 @@ const statusOf = ({
     faceMakersKnown: true,
     shapeStoredAt,
     partsWithoutShape,
+    ...(isOlderThanRobot && { isOlderThanRobot }),
   },
   syncing,
 });
@@ -342,6 +345,7 @@ const EMPTY: CadWorld = {
   milestoneShapes: {},
   shapeStoredAt: "2026-03-17T19:12:28.000Z",
   partsWithoutShape: 0,
+  isOlderThanRobot: false,
   assembly: null,
   placing: null,
   bought: null,

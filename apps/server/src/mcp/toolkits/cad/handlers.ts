@@ -23,6 +23,7 @@ import { changeLines, featureLine, featurePage, firstFew, variableLines } from "
 import { invalid, toFailure } from "./failures.ts";
 import { hasNotShown, mergeFeature, NOT_SHOWN } from "./feature.ts";
 import { incompleteInputs, newProblems } from "./requiredInputs.ts";
+import { partLag } from "./partLag.ts";
 import { rebuildLines } from "./rebuilt.ts";
 import { sentLines } from "./sent.ts";
 import { type CadEdit, CadToolkit } from "./tools.ts";
@@ -239,20 +240,19 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
   ),
   cad_read: McpToolAccess.reads(({ featureId, search, cursor = 0 }) =>
     Effect.gen(function* () {
+      const lag = yield* partLag;
       const draft = yield* readDraft;
       const { revision, workingFeatures, manifest, workingFilesProblem } = draft;
       if (featureId !== undefined) {
         const feature = workingFeatures.find((candidate) => candidate.featureId === featureId);
-        const why = yield* goingBack(revision);
+        const why = [lag?.words, yield* goingBack(revision)].flatMap((one) => one ?? []).join(" ");
         if (feature === undefined)
-          return yield* invalid(
-            [`The draft has no feature ${featureId}.`, why].filter((one) => one !== null).join(" "),
-          );
+          return yield* invalid(`The draft has no feature ${featureId}. ${why}`.trim());
         return {
           revision,
           ...featurePage(feature, cursor),
           usedBy: bounded(usersOf(workingFeatures, feature).map(nameOf)),
-          ...(why === null ? {} : { warning: why }),
+          ...(why === "" ? {} : { warning: why }),
         };
       }
 
@@ -280,8 +280,8 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       });
       const variables = variableLines(draft, wanted, MAX_LINES);
       const end = cursor + FEATURES_PER_PAGE;
-      const warnings = [workingFilesProblem, yield* goingBack(revision)].filter(
-        (one) => one !== null,
+      const warnings = [lag?.words, workingFilesProblem, yield* goingBack(revision)].flatMap(
+        (one) => one ?? [],
       );
       const failed = workingFeatures.filter(
         (feature) => manifest?.featureStatuses[feature.featureId] === "ERROR",
@@ -305,6 +305,8 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
   cad_edit: McpToolAccess.actsAsCaller(({ revision, edits }) =>
     Effect.gen(function* () {
       const mirror = yield* CadMirror.CadMirror;
+      const lag = yield* partLag;
+      if (lag?.isBeingRead) return yield* invalid(`${lag.words} Nothing was changed.`);
       const draft = yield* readDraft;
       // Before its edits are looked at, which may name features that are gone since.
       if (draft.revision !== revision)
@@ -348,11 +350,13 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         revision: saved.revision,
         changes: bounded([...lookLines(after), ...changeLines(after)]),
         problems: boundedProblems(checkDraft(after).problems),
+        ...(lag !== null && { warning: lag.words }),
       };
     }),
   ),
   cad_check: McpToolAccess.reads(() =>
     Effect.gen(function* () {
+      const lag = yield* partLag;
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
       const sent = yield* sentLines(yield* threadId, draft);
@@ -375,6 +379,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
         // Without any, nobody knows where the names go.
         parts: bounded(bodies.length === 0 ? [] : [...lost, ...parts]),
         notChecked: [
+          ...(lag === null ? [] : [lag.words]),
           draft.manifest === null
             ? "Whether Onshape rebuilds the part the same way. That is only known after the user sends it, with Send to Onshape in the CAD panel."
             : "Whether Onshape rebuilds the part the same way. That is only known after the user applies.",

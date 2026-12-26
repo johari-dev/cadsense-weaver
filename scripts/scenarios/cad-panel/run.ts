@@ -1920,6 +1920,22 @@ chapter("The whole robot", async () => {
     await button("14 features").waitFor();
     await sees("2 pieces in it");
   });
+  await step(
+    "Somebody changes it in Onshape, and one sync of the robot updates it too",
+    async () => {
+      const width = robot.width();
+      for (const next of [width + 7, width]) {
+        await button("Back to Practice robot").click();
+        robot.setWidth(`${next} mm`);
+        await button(/Sync/).click();
+        // Without a sync of its own.
+        await untilDraft("width", next);
+        await button("Back to Bracket").click();
+        await button("14 features").waitFor();
+      }
+      return [check("Changes in the draft", await button("1 change").count(), 0)];
+    },
+  );
   await step("The agent hears where an area was circled, also on the robot", async (page) => {
     await seesLiveModel(page);
     const before = onshape.asked();

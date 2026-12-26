@@ -4421,6 +4421,7 @@
   "8c1629ae36ada2af": "The model shows a milestone. Choose Now to send your draft.",
   "6257e1619f2da931": "The connection was lost, so Weaver does not know yet whether this was sent. If the sending does not appear here, send it again.",
   "6b83b3663573e05f": "Some edits to the working files could not be read, so they are not in the draft. Fix them before you apply.",
+  "10d206989e48a115": "This part is older than the robot. Sync to bring it up to date.",
   "a4e9d446f2be169e": "Click one or two faces or edges. Curves are approximate.",
   "5e4bd493da5d7ffe": "The model does not show your changes yet.",
   "e321d312eb7386a8": "Apply",

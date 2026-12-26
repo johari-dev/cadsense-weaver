@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 
 import * as CadAssemblies from "./assembly/CadAssemblies.ts";
 import * as CadBoughtParts from "./assembly/CadBoughtParts.ts";
+import * as CadPartAndRobot from "./assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "./assembly/CadPlacedDrawing.ts";
 import * as CadPlacedParts from "./assembly/CadPlacedParts.ts";
 import * as CadPlacedSends from "./assembly/CadPlacedSends.ts";
@@ -33,8 +34,10 @@ export const layer = Layer.mergeAll(
     ),
   ),
   CadMirrorRpcGroup.toLayer(
-    Effect.map(CadMirror.CadMirror, (mirror) =>
-      CadMirrorRpcGroup.of({
+    Effect.gen(function* () {
+      const mirror = yield* CadMirror.CadMirror;
+      const together = yield* CadPartAndRobot.CadPartAndRobot;
+      return CadMirrorRpcGroup.of({
         [CAD_WS_METHODS.importPartStudio]: (input) => mirror.importPartStudio(input),
         [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
         [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
@@ -47,9 +50,9 @@ export const layer = Layer.mergeAll(
         [CAD_WS_METHODS.restoreMilestone]: (input) => mirror.restoreMilestone(input),
         [CAD_WS_METHODS.subscribeMilestones]: (input) => mirror.milestones(input),
         [CAD_WS_METHODS.subscribeRequests]: (input) => mirror.requests(input),
-        [CAD_WS_METHODS.subscribeLocalCopy]: (input) => mirror.status(input),
-      }),
-    ),
+        [CAD_WS_METHODS.subscribeLocalCopy]: (input) => together.partStatus(input),
+      });
+    }),
   ),
   CadBatchRpcGroup.toLayer(
     Effect.map(CadBatches.CadBatches, (batches) =>
@@ -84,9 +87,10 @@ export const layer = Layer.mergeAll(
       const placed = yield* CadPlacedParts.CadPlacedParts;
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       const bought = yield* CadBoughtParts.CadBoughtParts;
+      const together = yield* CadPartAndRobot.CadPartAndRobot;
       return CadAssemblyRpcGroup.of({
-        [CAD_WS_METHODS.openAssembly]: (input) => assemblies.open(input),
-        [CAD_WS_METHODS.syncAssembly]: (input) => assemblies.sync(input),
+        [CAD_WS_METHODS.openAssembly]: (input) => together.openRobot(input),
+        [CAD_WS_METHODS.syncAssembly]: (input) => together.syncRobot(input),
         [CAD_WS_METHODS.readAssembly]: (input) => assemblies.read(input),
         [CAD_WS_METHODS.readAssemblyModel]: (input) => assemblies.readModel(input),
         [CAD_WS_METHODS.subscribeAssembly]: (input) => assemblies.status(input),
@@ -111,6 +115,7 @@ export const layerServices = CadBatches.layer.pipe(
   Layer.provideMerge(CadPlacedDrawing.layer),
   Layer.provideMerge(CadPlacedParts.layer),
   Layer.provideMerge(CadBoughtParts.layer),
+  Layer.provideMerge(CadPartAndRobot.layer),
   Layer.provideMerge(Layer.mergeAll(CadAssemblies.layer, CadLocalRebuilds.layer)),
   Layer.provideMerge(CadMirror.layer.pipe(Layer.provide(CadRequests.layer))),
   Layer.provideMerge(CadModels.layer),

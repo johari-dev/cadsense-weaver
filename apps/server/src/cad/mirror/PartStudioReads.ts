@@ -47,7 +47,12 @@ export const parseTabUrl = (url: string): Option.Option<PartStudio> => {
 
 const Microversion = Schema.Struct({ microversion: OnshapeMicroversionId });
 const Elements = Schema.Array(
-  Schema.Struct({ id: Schema.String, name: Schema.String, elementType: Schema.String }),
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    elementType: Schema.String,
+    microversionId: Schema.optionalKey(Schema.Unknown),
+  }),
 );
 const VariableTables = Schema.Array(OnshapeVariableTable);
 /** A second table in the answer would be another studio inside this one. */
@@ -73,6 +78,7 @@ const decodeFeatureStatuses = Schema.decodeUnknownEffect(FeatureStatuses);
 
 const decodeMicroversion = Schema.decodeUnknownEffect(Microversion);
 const decodeElements = Schema.decodeUnknownEffect(Elements);
+const decodeTabVersion = Schema.decodeUnknownOption(OnshapeMicroversionId);
 const decodeVariableTables = Schema.decodeUnknownEffect(VariableTables);
 const decodeFeatureList = Schema.decodeUnknownEffect(FeatureList);
 
@@ -235,6 +241,8 @@ export const make = (
       return yield* new CadRequestError({ reason: "not-a-part-studio" });
     return {
       partStudio: element.name,
+      /** Null when Onshape does not say. */
+      tabVersion: Option.getOrNull(decodeTabVersion(element.microversionId)),
       nameOf: (id: OnshapeElementId) =>
         elements.find((candidate) => candidate.id === id)?.name ?? "Variable Studio",
     };

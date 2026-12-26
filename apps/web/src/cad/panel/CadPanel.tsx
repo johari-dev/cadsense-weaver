@@ -906,6 +906,13 @@ function OpenedPartStudio(props: {
           props.syncedAt === null && props.milestone === null && draft?.workingFeatures.length === 0
         }
       />
+      {copy?.isOlderThanRobot &&
+      !syncing &&
+      (batch === null || batch.state._tag === "discarded") ? (
+        <p role="alert" className={CAD_NOTE_CLASS}>
+          <T>This part is older than the robot. Sync to bring it up to date.</T>
+        </p>
+      ) : null}
       {toolbar && measuring && viewer !== null ? (
         <p role="status" className={CAD_NOTE_CLASS}>
           <T>Click one or two faces or edges. Curves are approximate.</T>

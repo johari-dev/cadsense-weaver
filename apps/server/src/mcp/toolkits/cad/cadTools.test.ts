@@ -29,6 +29,7 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
 import * as CadLocalRebuilds from "../../../cad/local/CadLocalRebuilds.ts";
 import { makeOnshapeShape } from "../../../cad/local/onshapeShape.testkit.ts";
+import * as CadPartAndRobot from "../../../cad/assembly/CadPartAndRobot.ts";
 import * as CadPlacedDrawing from "../../../cad/assembly/CadPlacedDrawing.ts";
 import { draftBodies } from "../../../cad/assembly/draftBodies.ts";
 import { readModelHeader } from "../../../cad/models/readModelHeader.ts";
@@ -123,6 +124,8 @@ const connect = Effect.fn("connect")(function* (
     providerInstanceId: ProviderInstanceId.make("codex"),
   });
   const onshapeShape = yield* makeOnshapeShape(mirror);
+  /** How the part stands to the robot. Brings it up to date first where the real one could. */
+  let lag: Effect.Effect<CadPartAndRobot.PartLag | null> = Effect.succeed(null);
   let localRevision: number | null = null;
   /** What the user sent last. */
   let batch: CadBatch | null = null;
@@ -196,6 +199,14 @@ const connect = Effect.fn("connect")(function* (
         }),
       ),
       Layer.provide(Layer.succeed(CadMirror.CadMirror)(mirror)),
+      Layer.provide(
+        Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
+          openRobot: () => Effect.die("An agent opens nothing."),
+          syncRobot: () => Effect.die("An agent syncs nothing."),
+          partLag: () => Effect.suspend(() => lag),
+          partStatus: () => Stream.die("unused"),
+        }),
+      ),
       Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
       Layer.provide(ServerSettings.layerTest()),
       Layer.provide(Layer.succeedContext(sessions)),
@@ -241,6 +252,7 @@ const connect = Effect.fn("connect")(function* (
   return {
     drafts,
     copies,
+    stands: (next: typeof lag) => void (lag = next),
     /** The user sends something, or it gets further. */
     send: (next: CadBatch) => void (batch = next),
     history: mirror.readHistory({ threadId: mine }),
@@ -316,6 +328,40 @@ live("says that a part started here is not in Onshape, and works on it like any 
     expect(read.revision).toBe(revision);
     expect(read.features).toHaveLength(1);
     expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("reads and edits a part only as new as the robot, or says that it is older", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    const { revision } = yield* agent.call("cad_read");
+    const edits = [{ action: "update", featureId: ids.thickness, changes: { suppressed: true } }];
+    const older = /OLDER THAN THE ROBOT/;
+    // It could not be brought up to date, so everything says so. Work on it goes on.
+    agent.stands(Effect.succeed("has-work"));
+    expect((yield* agent.call("cad_read")).warning).toMatch(older);
+    expect((yield* agent.call("cad_read", { featureId: ids.thickness })).warning).toMatch(older);
+    expect((yield* agent.call("cad_check")).notChecked[0]).toMatch(older);
+    const edited = yield* agent.call("cad_edit", { revision, edits });
+    expect(edited.warning).toMatch(older);
+    // While it is being read, an edit would be made on what is about to be replaced.
+    agent.stands(Effect.succeed("being-read"));
+    const before = yield* agent.history;
+    const again = { revision: edited.revision, edits };
+    expect(yield* agent.refusal("cad_edit", again)).toMatch(older);
+    expect(yield* agent.history).toEqual(before);
+    // Brought up to date first, it has another revision than the one the agent read.
+    const rest = bracket.features.slice(0, -1);
+    agent.stands(
+      agent.copies
+        .syncFeatures(mine, rest)
+        .pipe(Effect.orDie, Effect.andThen(Effect.succeed(null))),
+    );
+    const newest = yield* agent.call("cad_read");
+    expect(newest.features).toHaveLength(rest.length);
+    expect(newest).not.toHaveProperty("warning");
+    agent.stands(Effect.succeed(null));
+    expect(yield* agent.refusal("cad_edit", again)).toMatch(/draft changed/i);
   }),
 );
 

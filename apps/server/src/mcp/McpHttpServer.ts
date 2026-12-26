@@ -20,6 +20,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as CadBatches from "../cad/batch/CadBatches.ts";
 import { CAD_ENABLED, CAD_PLACING_ENABLED } from "../cad/enabled.ts";
+import * as CadPartAndRobot from "../cad/assembly/CadPartAndRobot.ts";
 import * as CadLocalRebuilds from "../cad/local/CadLocalRebuilds.ts";
 import * as CadMirror from "../cad/mirror/CadMirror.ts";
 import * as CadModels from "../cad/models/CadModels.ts";
@@ -760,6 +761,7 @@ const registerCadView = Effect.fn("McpHttpServer.registerCadView")(function* () 
     | CadBatches.CadBatches
     | CadLocalRebuilds.CadLocalRebuilds
     | CadPictures.CadPictures
+    | CadPartAndRobot.CadPartAndRobot
   >();
   const built = yield* decodeAsAdvertised(CadView.CadViewToolkit);
   yield* registerImageTool(
