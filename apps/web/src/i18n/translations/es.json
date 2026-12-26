@@ -602,7 +602,6 @@
   "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
   "a70213a92747bc79": [["count"], " trabajando"],
-  "5cd31e4a180d5252": [["count"], " terminados"],
   "b68af0dcf56ec1c2": [["count"], " fallidos"],
   "6b5f4968cdc321b8": [["count"], " detenidos"],
   "b0ae5317e8dcfc58": [["count"], " inactivos"],
@@ -623,6 +622,9 @@
   ],
   "cb0cedce492117a7": "En caché",
   "37c2334897cd002b": ["Fase ", ["number"]],
+  "72e8fc8d28dc80c7": [
+    ["count", "plural", { "one": [["count"], " completado"], "other": [["count"], " completados"] }]
+  ],
   "9549028c19657d3b": "Flujo de trabajo",
   "8d8b53f61fcb4f53": [
     [
@@ -2067,11 +2069,11 @@
   "373e4ba119612e4e": "No se pudo copiar el ID del hilo",
   "98fc8937fe327596": "El título del hilo no puede estar vacío",
   "44d341907571bd4f": "No se pudo cambiar el nombre del hilo",
-  "19180f7cff28da58": "No se pudo resolver el hilo",
-  "a2443e01cb5501bc": "No se pudo quitar el hilo de resueltos",
+  "69266e9183f4d2f7": "No se pudo marcar el hilo como hecho",
+  "677900cad1e0a864": "No se pudo reabrir el hilo",
   "aaaf9d1c347e7d96": "No se pudo fijar el hilo",
   "00659cc1f70ba570": "No se pudo desfijar el hilo",
-  "4155b76a259950e4": ["Resolver (", ["count"], ")"],
+  "f91b71475752b228": ["Marcar como hecho (", ["count"], ")"],
   "bc5ec5a92e253965": "Personalizado…",
   "0dd9c50df357f591": ["Marcar como no leídos (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Eliminar (", ["count"], ")"],
@@ -2089,7 +2091,6 @@
   "2f1902bea5d4da3c": "No se pudieron eliminar los hilos",
   "d83ad0e030e11756": "Proyecto creado",
   "34a59f5a86403a52": "No se pudo convertir el hilo en un proyecto",
-  "47ceb9578c6420dc": "No se pudo actualizar la resolución automática",
   "d496164500ab1b6d": "Ruta no disponible",
   "aed3c03f29d8a756": "Este hilo no tiene una ruta de espacio de trabajo para copiar.",
   "4bc62b1c19ddcfc8": ["¿Archivar el hilo \"", ["title"], "\"?"],
@@ -2120,7 +2121,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Mostrar menos",
-  "663f4b255cfd45d7": "Resueltos",
+  "05898f3af596d5b5": "Hechos",
   "3fa8f2db539948b2": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
@@ -2168,15 +2169,15 @@
   "4764ea56fa675e1b": "Buscar en el hilo",
   "b57c98da94af259e": "Desfijar hilo",
   "2d8ddf92810b7fc5": "Fijar hilo",
-  "f3d6329e49155a25": "Quitar hilo de resueltos",
-  "62430a10261a50af": "Resolver hilo",
+  "d35dab2fc09121a6": "Reabrir hilo",
+  "d7aa46775702ba07": "Marcar como hecho",
   "8b6b79702f5776bd": "Cambiar nombre del hilo",
+  "83a1044494ba4d0c": "Marcar como hecho automáticamente",
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
   "9d28d58651b90271": "Marcar como no leído",
   "37217296b2d03faf": "Mover a un proyecto…",
   "be9c6f9e4e9bd781": "Convertir en proyecto",
-  "662e3aee2fab6995": "Resolución automática",
   "b342eb56e62beedd": "Según los ajustes",
   "8f769eaef1b7d7e8": "Nunca",
   "53f81ff92ff07943": "ID del hilo",
@@ -2228,13 +2229,13 @@
   "3a703b6967707a9a": "Error de escritura desconocido de IndexedDB",
   "95f022c48452dc26": "Error de eliminación desconocido de IndexedDB",
   "209af684ae725118": "Error de cursor desconocido de IndexedDB",
-  "fc37d0dc21caa8aa": [
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "one": ["Se resolvió ", ["count"], " hilo"],
-        "other": ["Se resolvieron ", ["count"], " hilos"]
+        "one": ["Se marcó ", ["count"], " hilo como hecho"],
+        "other": ["Se marcaron ", ["count"], " hilos como hechos"]
       }
     ]
   ],
@@ -2268,13 +2269,13 @@
       }
     ]
   ],
-  "0571a101175a0207": [
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "one": ["Se deshizo la resolución de ", ["count"], " hilo"],
-        "other": ["Se deshizo la resolución de ", ["count"], " hilos"]
+        "one": ["Se reabrió ", ["count"], " hilo"],
+        "other": ["Se reabrieron ", ["count"], " hilos"]
       }
     ]
   ],
@@ -2341,11 +2342,12 @@
   "98fbae839ccbf26f": ["No se pudo guardar en ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Falló el guardado. Prueba a volver a conectar y guardar de nuevo.",
   "5ddd22b70b76ed3e": "Abrir en el panel lateral",
+  "e30f66e5361ba944": "No se pudo actualizar cuándo se marca el hilo como hecho",
   "73a5d7d37a9886ae": "Acciones del hilo no disponibles",
   "26510fdbb3f18bcb": "Este hilo aún no se ha cargado.",
   "bc7f37aa902e403d": "No se puede archivar mientras el proveedor está activo.",
-  "00fd39155f15d018": "El servidor de este entorno aún no permite resolver hilos. Actualiza el servidor para usar Resolver.",
-  "c773f8ffc9995bd7": "El servidor de este entorno aún no permite desactivar la resolución automática por hilo. Actualiza el servidor para usarlo.",
+  "d79e79e0661180fa": "Actualiza el servidor de este entorno para marcar los hilos como hechos.",
+  "c978b28664d0ec94": "Actualiza el servidor de este entorno para evitar que determinados hilos se marquen como hechos automáticamente.",
   "9ade536105186bfc": "El servidor de este entorno aún no permite fijar hilos. Actualiza el servidor para usar Fijar.",
   "d1b05dce314d9c1e": "¿Desfijar el hilo \"este hilo\"?",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
@@ -2354,7 +2356,6 @@
   "e7948a6f2bea1555": "No se pudo deshacer el archivado",
   "397b79de870fa784": "Se fijó 1 hilo",
   "f61766fb193b1c87": "No se pudo deshacer el desfijado",
-  "94a54b6af4ff09a7": "No se pudo deshacer la resolución",
   "d87195520fdeccd9": "¿Eliminar el hilo \"este hilo\"?",
   "73ea724d46b688d0": "Barra lateral visible",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
@@ -3526,7 +3527,7 @@
   "560be3ec0622a04c": "en curso",
   "f854bef94bef8739": "fallida",
   "5eec9a47686ed263": "detenida",
-  "db9a5b6f1dab6330": "terminada",
+  "89248dd980ed1179": "completada",
   "65bbf3b7249632b8": "sin empezar",
   "cf150e6c044e17b2": ["Abrir el chat de ", ["title"]],
   "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
@@ -3551,7 +3552,7 @@
   "9d5919ee08628e3e": "En ejecución",
   "e5a415ec6e6134ad": "En cola",
   "f138564b2bda6c10": "Esperando",
-  "3016661cafa0b0f7": "Terminado",
+  "368847897cf93ad9": "Completado",
   "af202eef507795c9": "Falló",
   "360765e3facc6595": "Detenido",
   "3b533ffe8f8e843e": "Revertido",
@@ -3593,6 +3594,7 @@
   ],
   "3237699bd13dd4bb": "Detener subagente",
   "075398ac562d74b0": "Desconectar la sesión del agente",
+  "5525775069143368": ["Hecho ", ["time"]],
   "97979066245a093e": ["Mostrar ", ["count"], " más"],
   "98221e86b713e652": "Comprobando…",
   "82bae19370780d87": "Volver a comprobar",
@@ -4096,10 +4098,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "No se pudo detener el trabajo en segundo plano.",
   "7675677d0e0f3d4d": "Este hilo ya no está disponible",
-  "623ede11df14bf5a": ["Resuelto ", ["time"]],
-  "8a93e58d6891b837": "Resuelto",
-  "6f1c7414253a4eeb": "Quitando de resueltos...",
-  "728c07da35340d07": "Quitar de resueltos",
   "6742616f8bdf1698": ["Bifurcación de ", ["title"]],
   "fdf333d770d205eb": "No se pudo bifurcar esta respuesta.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -5567,8 +5565,8 @@
   "de02a440be900529": "Los hilos que archivas siguen aquí y se pueden restaurar en cualquier momento.",
   "478049513e5dde48": "Archiva un hilo",
   "f0e943bdf993c7da": "Desde su menú en la barra lateral.",
-  "96e36e0333af5535": "Hilos resueltos",
-  "ce399c8daf2eb57c": "Quitado de Resueltos.",
+  "7a6241b51f194812": "Hilos marcados como hechos",
+  "3fcf439a111b5dc5": "Eliminado de Hechos.",
   "5792186af998d39a": [
     "Archivado ",
     {
@@ -6017,7 +6015,7 @@
   "b81f5fc9003057ee": "Hilo: turno anterior",
   "173fd40dfa216f55": "Hilo: turno siguiente",
   "30d79ff11cedf981": "Hilo: Alternar entre leído y no leído",
-  "f3d8f81de0f3f663": "Hilo: resolver",
+  "eeab7f6eb538f0b6": "Hilo: marcar como hecho",
   "81af34b9e2bb4ed7": "Hilo: fijar",
   "8298dd9ebe225f36": "Hilo: regenerar título",
   "e1fd2948276c18e3": "Hilo: deshacer",
@@ -6803,7 +6801,7 @@
   "3ac964c639e5b2de": "Formato de hora",
   "6a994710fa6038b8": "Notificaciones en la app",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
-  "2cbe9321e5d8acd4": "Resolver automáticamente los hilos inactivos",
+  "1b097c415dcc1676": "Marcar los hilos inactivos como hechos",
   "0b9bf3c26e587da8": "Reanudar tras los límites de uso",
   "ce4c1599719b5fd0": "Ajuste de línea",
   "5b0e2687bc15a535": "Filas de hilos de la barra lateral",
@@ -6832,7 +6830,7 @@
   "80689a0dc7d82e6c": "Instrucciones para los títulos de hilos",
   "3536e53c8aeccfaa": "¿Restaurar los ajustes predeterminados?",
   "921adb918d97c345": ["Se restablecerá: ", ["settings"], "."],
-  "6fe6f36c8f891637": "Días de inactividad antes de resolver automáticamente",
+  "eb48cc23b2b5fdb5": "Días de inactividad antes de marcar como hecho",
   "6274c9c302ffafc6": "Barra lateral",
   "2d56fec612cd7754": "Restablecer el orden de proyectos al valor predeterminado",
   "3ab816eed991790d": "Confirmaciones",
@@ -6908,10 +6906,9 @@
   "45d2bd7dfbb9f73a": "Restablecer el directorio base para añadir proyectos al valor predeterminado",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
-  "c3f360650bc87130": "Resolver automáticamente",
-  "b15891e39aabdcdc": "Los hilos de la barra lateral sin actividad durante este tiempo se resuelven automáticamente.",
-  "f04a742044ab187f": "Restablecer la resolución automática al valor predeterminado",
-  "35529621835469c0": "Cualquier actividad nueva quita automáticamente un hilo de resueltos.",
+  "b41a41bbdc9f5fd4": "Mover los hilos a Hechos tras un periodo de inactividad.",
+  "8556b5acc765fa6a": "Restablecer el plazo para marcar como hecho",
+  "30391f4aa9b845ca": "Cualquier actividad nueva reabre el hilo automáticamente.",
   "2817cd8f9d90912d": "Generación de texto",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Restablecer el modelo de generación de texto al valor predeterminado",
@@ -7011,7 +7008,7 @@
   "6d49999f19231b80": "Restablecer",
   "5a0b65cefe9ba43f": "Disposición · arrastra los elementos para moverlos",
   "7a867ef413c4517b": "Espaciador",
-  "0f7bd4a3bc5eb8e5": "El estado de un hilo, como Trabajando o Listo, aparece en lugar de su hora. Si ocultas la hora, el estado queda al final de la línea superior.",
+  "4dd0d2067a4b0d5f": "El estado de un hilo, como Trabajando o Completado, aparece en lugar de su hora. Si ocultas la hora, el estado queda al final de la línea superior.",
   "53943fffe1a49f5a": "Suelta un elemento aquí para ocultarlo.",
   "a6fdb122dbfc803d": "espacio",
   "fa7abddc6635a0c7": "Vista previa",
@@ -7436,7 +7433,7 @@
   "ade891d044b9530c": "Hasta mañana",
   "7737f15cc36390b8": ", te necesita",
   "47b0ec14afc8d78e": ", con errores",
-  "d65c42826207b5ea": ", terminado",
+  "c4a0680c17b8bb3d": ", completado",
   "ed6d7d499e49f776": ", en curso",
   "689aaab6a2ebc383": ["Nuevo hilo (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Búsquedas recientes",
@@ -7463,7 +7460,10 @@
   "853f8ef3cf7eddc8": "Respuesta",
   "4e2cda7e59c8b279": "Limitado",
   "f2c2d92538d121a6": "Falló",
+  "6161042f53498ea0": "Completado",
   "3289313a9cc92802": "Hecho",
+  "0757781b553d5bb3": "Reabriendo...",
+  "9f25feb90583ab95": "Reabrir",
   "915c92ecde05b381": "Pendiente",
   "5d951bbad16901a1": "Fijados",
   "c44f94c59e5d5430": [
@@ -7485,20 +7485,19 @@
       "v": "v"
     }
   ],
-  "8e800a9dfe7f9487": "Resolver",
-  "dd46b84dfd8849bd": "Quitar de resueltos",
+  "c237763b1075b047": "Marcar como hecho",
+  "182049c015041be2": "Reabrir",
   "f8fec76a8dea38d4": "Borrador sin enviar",
   "b0b811c800c8af57": "Desfijar hilo",
   "4fca00950ff1db87": "Regenerando título",
-  "467c8192b9726ba6": "Quitar hilo de resueltos",
-  "9e8470dfcf1004d6": "Resolver hilo",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Reabrir hilo",
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Resuelto,",
-        "other": ["Resueltos ", ["count"], ","]
+        "=1": "Hecho,",
+        "other": ["Hechos (", ["count"], "),"]
       }
     ]
   ],
@@ -7638,14 +7637,14 @@
   "0a764ad416af5d9f": "Ruta de la carpeta copiada",
   "8b7fe7c0b46f87af": "No se pudo copiar la ruta de la carpeta",
   "10f133661b6c6ca9": "Copiar enlace: Panel derecho o hilo",
-  "f80e32a081fb3147": "Quitar de resueltos",
   "232e5d23fb153493": "Archivar",
   "f9849d33b5718e2e": "Desfijar",
   "3929694003d683ca": "Eliminar…",
   "fcdec2506ba52c87": "Organizar",
   "73d28359cd450c43": "Cambiar nombre…",
   "1d0c0c1419decff5": "Fijar",
-  "aefb74928bd5de6a": "Resolver",
+  "fbcbdce878f85753": "Reabrir",
+  "fdf35f8601d2ebe2": "Marcar como hecho",
   "00965e5fc25107db": ["Interrumpir (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Subir",
   "020d18c320e5dd3f": "Bajar",

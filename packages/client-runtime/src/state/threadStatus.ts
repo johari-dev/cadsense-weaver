@@ -94,7 +94,7 @@ export function resolveThreadListStatus(thread: ThreadListStatusInput): ThreadLi
   return "ready";
 }
 
-/** Row status: a failure the user has already opened settles to ready, like Done. */
+/** Row status: a failure the user has already opened returns to ready, like a completed run. */
 export function resolveThreadListRowStatus(thread: ThreadListRowStatusInput): ThreadListStatus {
   const status = resolveThreadListStatus(thread);
   // A runtime failure without a failed run has nothing to date it, so it stays.

@@ -38,7 +38,7 @@ describe("nextThreadAnnouncement", () => {
   it("follows a turn from start to finish", () => {
     expect(
       speak([idle(firstRun, "completed"), busy(), busy(), idle(secondRun, "completed")]),
-    ).toEqual(["Working", "Done"]);
+    ).toEqual(["Working", "Completed"]);
   });
 
   it("stays silent when a thread opens mid-turn or after one", () => {
@@ -56,7 +56,7 @@ describe("nextThreadAnnouncement", () => {
         busy("input"),
         idle(secondRun, "completed"),
       ]),
-    ).toEqual(["Needs approval", "Needs your input", "Done"]);
+    ).toEqual(["Needs approval", "Needs your input", "Completed"]);
   });
 });
 
