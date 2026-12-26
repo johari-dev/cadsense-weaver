@@ -13,6 +13,7 @@ import {
   hasPendingKeys,
   movePendingKeys,
 } from "./components/chat/pendingKeys";
+import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import {
   ResponseContextRecord,
@@ -549,6 +550,8 @@ interface ComposerDraftStoreState {
   >;
   stickyActiveProvider: ProviderInstanceId | null;
   getComposerDraft: (target: ComposerThreadTarget) => ComposerThreadDraftState | null;
+  /** Includes pending input that has not yet joined the draft. */
+  isDraftOccupied: (draftId: DraftId) => boolean;
   getDraftSessionByLogicalProjectKey: (logicalProjectKey: string) => ProjectDraftSession | null;
   getDraftThreadByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
   getDraftSessionByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
@@ -2454,6 +2457,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
         getComposerDraft: (target) => getComposerDraftState(get(), target),
+        isDraftOccupied: (draftId) => {
+          const key = composerTargetKey(draftId);
+          return (
+            hasPendingKeys(key) ||
+            countPreparingComposerImages(key) > 0 ||
+            composerDraftHasUserContent(get().draftsByThreadKey[key])
+          );
+        },
         getDraftSessionByLogicalProjectKey: (logicalProjectKey) => {
           const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
           if (normalizedLogicalProjectKey.length === 0) {
@@ -2613,10 +2624,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 previousThreadKeyForLogicalProject,
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
-              !hasPendingKeys(previousThreadKeyForLogicalProject) &&
-              !composerDraftHasUserContent(
-                state.draftsByThreadKey[previousThreadKeyForLogicalProject],
-              ) &&
+              !state.isDraftOccupied(DraftId.make(previousThreadKeyForLogicalProject)) &&
               !draftThreadHasOpenPreview(previousDraftThread)
             ) {
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];

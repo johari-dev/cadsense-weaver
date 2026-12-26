@@ -6,13 +6,11 @@ import {
 import { DEFAULT_SERVER_SETTINGS, type ScopedProjectRef, type ThreadId } from "@t3tools/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
-  composerDraftHasUserContent,
   markPromotedDraftThreadByRef,
   type DraftId,
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
-import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
@@ -76,6 +74,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       environmentServerConfigs.get(projectRef.environmentId)?.settings ?? DEFAULT_SERVER_SETTINGS;
     const {
       getComposerDraft,
+      isDraftOccupied,
       getDraftSessionByLogicalProjectKey,
       getDraftSession,
       getDraftThread,
@@ -84,12 +83,10 @@ export function createNewThreadHandler(router: AnyRouter) {
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
-    const hasContent = (id: DraftId) =>
-      hasPendingKeys(id) || composerDraftHasUserContent(getComposerDraft(id));
-    // Never over text the user wrote: a draft can gain some while this awaits.
+    // A draft can gain input between selection and seeding.
     const seedPrompt = (draftId: DraftId) => {
       if (options?.prompt === undefined) return;
-      if (hasContent(draftId)) return;
+      if (isDraftOccupied(draftId)) return;
       setPrompt(draftId, options.prompt);
     };
     const currentRouteTarget = getCurrentRouteTarget();
@@ -156,7 +153,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
+      reusableStoredDraftThread && !isDraftOccupied(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
@@ -219,7 +216,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       currentRouteTarget?.kind === "draft" &&
       latestActiveDraftThread.logicalProjectKey === logicalProjectKey &&
       latestActiveDraftThread.promotedTo == null &&
-      !hasContent(currentRouteTarget.draftId)
+      !isDraftOccupied(currentRouteTarget.draftId)
     ) {
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
         threadId: latestActiveDraftThread.threadId,

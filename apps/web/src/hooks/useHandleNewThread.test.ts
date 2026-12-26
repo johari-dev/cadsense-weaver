@@ -1,8 +1,8 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const testState = vi.hoisted(() => ({
-  setPrompt: vi.fn(),
   router: {
     state: { location: { href: "/draft/draft-open" }, matches: [{ params: {} }] },
     navigate: vi.fn(),
@@ -16,32 +16,6 @@ vi.mock("@tanstack/react-router", () => ({
 vi.mock("../components/Sidebar.logic", () => ({
   orderItemsByPreferredIds: ({ items }: { items: unknown[] }) => items,
 }));
-vi.mock("../composerDraftStore", () => {
-  const openDraft = {
-    logicalProjectKey: "local:/project",
-    promotedTo: null,
-    threadId: "thread-open",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    runtimeMode: "full-access",
-    interactionMode: "default",
-  };
-  return {
-    composerDraftHasUserContent: () => false,
-    markPromotedDraftThreadByRef: vi.fn(),
-    useComposerDraftStore: Object.assign(() => null, {
-      getState: () => ({
-        getComposerDraft: () => null,
-        getDraftSessionByLogicalProjectKey: () => null,
-        getDraftSession: () => openDraft,
-        getDraftThread: () => null,
-        applyStickyState: vi.fn(),
-        setLogicalProjectDraftThreadId: vi.fn(),
-        setModelSelection: vi.fn(),
-        setPrompt: testState.setPrompt,
-      }),
-    }),
-  };
-});
 vi.mock("../state/entities", () => ({
   readProjects: () => [
     {
@@ -66,18 +40,49 @@ vi.mock("../uiStateStore", () => ({
   useUiStateStore: () => [],
 }));
 
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
+import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
 describe("useNewThreadHandler", () => {
-  it("seeds the prompt into the empty draft that is already open", async () => {
-    const opened = await useNewThreadHandler()(
-      { environmentId: "local", projectId: "project" } as never,
-      { prompt: "Read the playbook. " },
-    );
+  const project = scopeProjectRef(EnvironmentId.make("local"), ProjectId.make("project"));
+  const draftId = DraftId.make("draft-open");
 
-    expect(opened?.draftId).toBe("draft-open");
-    expect(testState.setPrompt).toHaveBeenCalledWith("draft-open", "Read the playbook. ");
+  beforeEach(() => {
+    testState.router.navigate.mockClear();
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState());
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId("local:/project", project, draftId);
+  });
+
+  it("seeds the prompt into the empty draft that is already open", async () => {
+    useComposerDraftStore.setState({ logicalProjectDraftThreadKeyByLogicalProjectKey: {} });
+    const opened = await useNewThreadHandler()(project, { prompt: "Read the playbook. " });
+
+    expect(opened?.draftId).toBe(draftId);
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+      "Read the playbook. ",
+    );
     expect(testState.router.navigate).not.toHaveBeenCalled();
+  });
+
+  it("seeds a new draft when the open draft holds only a preparing screenshot", async () => {
+    const key = composerTargetKey(draftId);
+    const file = new File(["image"], "screenshot.png", { type: "image/png" });
+    addPreparingComposerImages(key, [{ id: "image", name: file.name, file, hidden: false }]);
+    onTestFinished(() => cancelPreparingComposerImages(key));
+
+    const opened = await useNewThreadHandler()(project, { prompt: "Review this issue" });
+
+    const store = useComposerDraftStore.getState();
+    expect(opened?.draftId).not.toBe(draftId);
+    expect(store.getDraftSession(draftId)).not.toBeNull();
+    expect(store.getComposerDraft(draftId)?.prompt ?? "").toBe("");
+    expect(opened && store.getComposerDraft(opened.draftId)?.prompt).toBe("Review this issue");
   });
 });
 
