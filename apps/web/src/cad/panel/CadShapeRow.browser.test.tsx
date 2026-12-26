@@ -247,7 +247,8 @@ const expectNoPicture = async (version: typeof main) => {
 };
 const closePreview = async (version: typeof main) => {
   await userEvent.unhover(version);
-  await expect.element(page.getByRole("tooltip")).not.toBeInTheDocument();
+  // A closing tooltip loses its role while its picture is still fading out.
+  await expect.poll(() => document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
 };
 
 const draft = draftOf(CHANGES, 3);
@@ -460,7 +461,8 @@ it("says how far the changes are on their way to the branch", async () => {
   ] satisfies ReadonlyArray<readonly [CadBatchState, string]>) {
     await act(() => app.cad.set({ batch: batchOf(state) }));
     await expect.element(row.getByText(says, { exact: true })).toBeVisible();
-    if (says !== "Not sent") await expect.element(row.getByText("Onshape")).toBeVisible();
+    if (says !== "Not sent")
+      await expect.element(row.getByText("Onshape ·", { exact: true })).toBeVisible();
     await expect.element(now).toHaveAttribute("aria-pressed", "true");
   }
   // Once the local copy has the merge, newer changes are what the row is about.
@@ -902,6 +904,12 @@ it("keeps a hundred milestones in reach of the mouse and the keyboard", async ()
   await userEvent.keyboard("{Enter}");
   await expect.element(next).toHaveAttribute("aria-expanded", "true");
   await expect.element(next).toBeInViewport({ ratio: 1 });
+  // Scrolling back to Now while Step 1 builds does not ask for a jump when it finishes.
+  row.element().scrollLeft = row.element().scrollWidth;
+  await expect.element(now).toBeInViewport({ ratio: 1 });
+  await act(() => app.cad.set({ milestoneShapes: { "step-1": shapeOf(2) } }));
+  await expect.element(next, SLOW).toHaveAttribute("aria-pressed", "true");
+  await expect.element(now).toBeInViewport({ ratio: 1 });
   // Main stays selected as the strip grows. A long name fits and remains available in full.
   await main.click();
   const long = "Gearbox mounting holes before the second reduction";
@@ -917,6 +925,11 @@ it("keeps a hundred milestones in reach of the mouse and the keyboard", async ()
   await button("Show shapes").click();
   await expect.element(added).toBeInViewport({ ratio: 1 });
   await expect.element(added).toHaveAttribute("aria-pressed", "true");
+  // The sheet follows the window on a small screen.
+  for (const width of [430, 390, 360, 330]) {
+    await page.viewport(width, 700);
+    await expect.element(added).toBeInViewport({ ratio: 1 });
+  }
 });
 
 it("leaves room for the model and the buttons, however much has changed", async () => {

@@ -123,7 +123,11 @@ export function CadShapeRow(props: {
     if (openedId !== undefined && answered !== null) remember(openedId, answered.stop !== null);
   }, [openedId, answered]);
   // The requested milestone can take minutes. The pressed button still names the shape on screen.
-  const requestedId = lookingAt?.isWanted ? openedId : undefined;
+  const requestedId =
+    lookingAt?.isWanted && milestones.some((one) => one.milestoneId === openedId)
+      ? openedId
+      : undefined;
+  const target = requestedId === undefined ? shown : "milestone";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the selection in view as the strip changes size, unless the user has scrolled away
   useLayoutEffect(() => {
     const viewport = strip.current;
@@ -133,29 +137,23 @@ export function CadShapeRow(props: {
       (requestedId && track.querySelector<HTMLElement>("[aria-expanded=true]")) ||
       track.querySelector<HTMLElement>("[aria-pressed=true]");
     if (!selected) return;
-    const offset = () => {
+    // Remember the previous range of scroll positions where this button fit. That distinguishes
+    // scrolling away from the button being pushed out of view by a resize, even on consecutive frames.
+    let min = -Infinity;
+    let max = Infinity;
+    const reveal = () => {
+      const left = viewport.scrollLeft;
+      const wasVisible = left >= min && left <= max;
       const bounds = viewport.getBoundingClientRect();
       const item = selected.getBoundingClientRect();
-      if (item.left < bounds.left) return Math.floor(item.left - bounds.left);
-      if (item.right > bounds.right) return Math.ceil(item.right - bounds.right);
-      return 0;
-    };
-    let browsing = false;
-    const onScroll = () => {
-      browsing = offset() !== 0;
-    };
-    const reveal = () => {
-      if (!browsing) viewport.scrollBy({ left: offset() });
+      min = Math.ceil(left + item.right - bounds.right);
+      max = Math.floor(left + item.left - bounds.left);
+      if (wasVisible) viewport.scrollLeft = Math.max(min, Math.min(left, max));
     };
     reveal();
-    viewport.addEventListener("scroll", onScroll);
-    const stop = observeResize([viewport, track], reveal);
-    return () => {
-      stop();
-      viewport.removeEventListener("scroll", onScroll);
-    };
+    return observeResize([viewport, track], reveal);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- unfolding or changing the selection may not change the size
-  }, [folded, shown, requestedId]);
+  }, [folded, target, requestedId]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a form or comparison goes away with the button that closed it, which drops the browser's focus to the page
   useEffect(() => {
     if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
