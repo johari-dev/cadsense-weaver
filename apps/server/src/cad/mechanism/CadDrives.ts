@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../../config.ts";
+import { CadAssemblies } from "../assembly/CadAssemblies.ts";
 import { CadPlacedDrawing } from "../assembly/CadPlacedDrawing.ts";
 import { sameJson } from "../mirror/featureList.ts";
 import { makeDriveParts } from "./driveParts.ts";
@@ -117,6 +118,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const lock = yield* KeyedLock.make<string>();
   const { snapshot, hash, keyOf } = yield* makeDriveParts;
+  const assemblies = yield* CadAssemblies;
   const drawing = yield* CadPlacedDrawing;
   const changes = yield* PubSub.unbounded<ThreadId>();
   const checks = new Map<ThreadId, CadDrive.CheckInput>();
@@ -325,11 +327,25 @@ const make = Effect.gen(function* () {
           const check = checks.get(threadId);
           return { study, check: check?.revision === study.revision ? check : null };
         }).pipe(Effect.catchTags({ DriveError: () => Effect.succeed(null) }));
-        return Stream.make(threadId).pipe(
-          Stream.concat(Stream.fromSubscription(announced)),
+        const edits = Stream.fromSubscription(announced).pipe(
           Stream.filter((changed) => changed === threadId),
+          Stream.map(() => true),
+        );
+        // A sync can finish without changing the model or the revision. Wake even
+        // someone who subscribed while it was loading and saw no study yet.
+        return assemblies.status({ threadId }).pipe(
+          Stream.map(
+            (status) =>
+              status?.robot?.isWhole === true &&
+              !status.isLoading &&
+              !status.isDrawingBroken &&
+              status.revision === view.assemblyRevision &&
+              status.robot.modelId === view.modelId,
+          ),
+          Stream.changes,
+          Stream.merge(edits),
           Stream.buffer({ capacity: 1, strategy: "sliding" }),
-          Stream.mapEffect(() => readPanel),
+          Stream.mapEffect((ready) => (ready ? readPanel : Effect.succeed(null))),
           Stream.changesWith<CadDrive.Panel | null>(sameJson),
         );
       }),

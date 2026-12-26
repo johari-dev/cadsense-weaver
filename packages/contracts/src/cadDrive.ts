@@ -285,6 +285,7 @@ export const Drawing = Schema.Struct({
   assemblyRevision: NonNegativeInt,
   modelId: Schema.String,
   placingRevision: NonNegativeInt,
+  /** Null unless at least one part of this draft is placed on the assembly. */
   draftRevision: Schema.NullOr(NonNegativeInt),
 });
 export type Drawing = typeof Drawing.Type;

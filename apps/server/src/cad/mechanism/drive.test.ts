@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -135,6 +136,7 @@ const read = (args?: Record<string, unknown>, threadId = mine) =>
 const setup = Effect.gen(function* () {
   const draft = yield* importParts(new Map([[mine, []]]));
   const world = {
+    loading: yield* SubscriptionRef.make(false),
     revision: 1,
     missing: [] as string[],
     onRead: () => {},
@@ -179,30 +181,32 @@ const setup = Effect.gen(function* () {
     status: () =>
       world.unavailable()
         ? Stream.fail(new CadRequestError({ reason: "no-assembly" }))
-        : Stream.sync((): CadAssemblyStatus => ({
-            ref: world.assembly.ref,
-            name: "Bench",
-            revision: world.revision,
-            url: "local",
-            syncedAt: "2026-01-01T00:00:00.000Z",
-            shapes: world.assembly.sources.map(() => "ready"),
-            isDrawingBroken: false,
-            isLoading: false,
-            stoppedBy: null,
-            robot:
-              !world.assembly.pieces.length && !world.drawn.length
-                ? null
-                : {
-                    revision: world.revision,
-                    modelId: "bench",
-                    isWhole: true,
-                    placed: world.drawn.map((placedId) => ({
-                      placedId,
-                      own: assembly.pieces[0]!.transform!,
-                    })),
-                    missing: world.missing,
-                  },
-          })),
+        : SubscriptionRef.changes(world.loading).pipe(
+            Stream.map((isLoading): CadAssemblyStatus => ({
+              ref: world.assembly.ref,
+              name: "Bench",
+              revision: world.revision,
+              url: "local",
+              syncedAt: "2026-01-01T00:00:00.000Z",
+              shapes: world.assembly.sources.map(() => "ready"),
+              isDrawingBroken: false,
+              isLoading,
+              stoppedBy: null,
+              robot:
+                !world.assembly.pieces.length && !world.drawn.length
+                  ? null
+                  : {
+                      revision: world.revision,
+                      modelId: "bench",
+                      isWhole: true,
+                      placed: world.drawn.map((placedId) => ({
+                        placedId,
+                        own: assembly.pieces[0]!.transform!,
+                      })),
+                      missing: world.missing,
+                    },
+            })),
+          ),
   });
   const app = McpHttpServer.layerCadDriveToolkit.pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -1079,7 +1083,15 @@ it.effect(
       expect(yield* first(panel({ ...drawing, placingRevision: 1 }))).toBeNull();
       expect(yield* first(panel({ ...drawing, assemblyRevision: 2 }))).toBeNull();
       expect(yield* first(panel(undefined, ThreadId.make("other")))).toBeNull();
-      expect((yield* first(panel()))?.study.proposal).toEqual(proposed);
+      // Subscribe mid-sync, then finish with the very same model and revision.
+      yield* SubscriptionRef.set(world.loading, true);
+      const reloaded = yield* panel().pipe(
+        Stream.take(2),
+        Stream.tap(() => SubscriptionRef.set(world.loading, false)),
+        Stream.runCollect,
+      );
+      expect(reloaded[0]).toBeNull();
+      expect(reloaded[1]?.study.proposal).toEqual(proposed);
       const asked = { revision: pending.revision, output: "roller", mode, goal };
       const seen = yield* panel().pipe(
         Stream.take(3),
