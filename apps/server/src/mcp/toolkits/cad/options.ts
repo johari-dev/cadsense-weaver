@@ -25,13 +25,20 @@ import { partLag } from "./partLag.ts";
 import type { CadEdit, OptionsInput } from "./tools.ts";
 
 const lines = (items: ReadonlyArray<CadMilestone>) =>
-  items.flatMap(({ milestoneId, name, option, canRestore }) =>
-    option
-      ? [
-          `${option.letter}. ${name} (${milestoneId}), ${(option.volumeMm3 / 1000).toFixed(2)} cm³. ${option.tradeoff}${option.beforeSync ? " From before sync. Cannot choose." : option.isCurrent ? " In the draft." : canRestore ? "" : " Draft changed. Cannot choose."}`,
-        ]
-      : [],
-  );
+  items.flatMap(({ milestoneId, name, option, canRestore }) => {
+    if (!option) return [];
+    const state = option.beforeSync
+      ? "From before sync. Cannot choose."
+      : option.isCurrent
+        ? "In the draft."
+        : canRestore
+          ? ""
+          : "Draft changed. Cannot choose.";
+    const volume = (option.volumeMm3 / 1000).toFixed(2);
+    return [
+      `${option.letter}. ${name} (${milestoneId}), ${volume} cm³. ${option.tradeoff} ${state}`.trim(),
+    ];
+  });
 
 export const cadOptions = Effect.fn("CadToolkit.options")(function* (
   { revision, choose, refine, options }: OptionsInput,
@@ -167,6 +174,6 @@ export const cadOptions = Effect.fn("CadToolkit.options")(function* (
     choices: lines(saved),
     problems,
     status:
-      `Local previews only. Draft unchanged (${(base.volumeMm3 / 1000).toFixed(2)} cm³). Wait for the user to choose. ${late?.words ?? ""}`.trim(),
+      `Local previews only. Draft unchanged (${(base.volumeMm3 / 1000).toFixed(2)} cm³). The panel shows the details. ${refine ? "Say what changed." : "Give your pick, why and what is unchecked."} Keep it to two or three lines, then wait for the user to choose. ${late?.words ?? ""}`.trim(),
   };
 });
