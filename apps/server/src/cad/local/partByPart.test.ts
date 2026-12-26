@@ -342,6 +342,13 @@ it("says so when a part may be back that someone's feature had taken away", () =
   })!;
   expect(now.parts).toEqual({ "Part A": 10, "Part B": 20 });
   expect(now.missesParts).toBe(true);
+  // Also when it is only suppressed.
+  const off = [theirs[0]!, { ...theirs[1]!, suppressed: true }];
+  const suppressed = shown([...original, ...off], {
+    before: [...original, ...theirs],
+    of: asOnshape([...original, ...removal]),
+  })!;
+  expect(suppressed.missesParts).toBe(true);
 });
 
 it("does not take a part for the user's own because a feature has a new name", () => {
@@ -419,6 +426,46 @@ it("follows someone's feature on the edges of a bore to the part that the bore i
   )!;
   expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 30 });
   expect(now.doubtful).toEqual(["Part A"]);
+});
+
+it("follows someone's features one on the other to the part under the first", () => {
+  const bore = disc("Bore", 60, "10 mm", { cuts: "C", radius: 2 });
+  const removal = disc("Removal", 60, "50 mm", { cuts: "all", radius: 9 });
+  const theirs = (id: string, on: string, depth: string) =>
+    custom({
+      ...hole[1]!,
+      featureId: id,
+      name: id,
+      parameters: [
+        query("edges", `qCreatedBy(makeId("${on}"), EntityType.EDGE)`),
+        { btType: "BTMParameterQuantity-147", parameterId: "wide", expression: depth },
+      ],
+    });
+  const list = (depth: string) => [
+    ...original,
+    ...bore,
+    theirs("Countersink", "Bore", "1 mm"),
+    theirs("Removal", "Countersink", depth),
+  ];
+  const now = shown(list("5 mm"), {
+    before: list("50 mm"),
+    of: asOnshape([...original, ...bore, ...removal]),
+  })!;
+  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20 });
+  expect(now.missesParts).toBe(true);
+});
+
+it("doubts a part when a feature is deleted that worked on it and left no face there", () => {
+  const low = asOnshape([...original.slice(0, 4), ...disc("C", 60, "28 mm")]);
+  const lowered = custom({
+    ...hole[1]!,
+    featureId: "Lower",
+    name: "Lower",
+    parameters: [query("faces", 'qCapEntity(makeId("C"), CapType.END, EntityType.FACE)')],
+  });
+  const now = shown(original, { before: [...original, lowered], of: low })!;
+  expect(now.parts).toEqual({ "Part A": 10, "Part B": 20, "Part C": 28 });
+  expect(now.doubtful).toEqual(["Part C"]);
 });
 
 it("misses one of two that were made together", () => {

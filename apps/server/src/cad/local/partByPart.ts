@@ -128,8 +128,10 @@ export const partByPart = ({
     const all = new Set<string>();
     const queue: Array<string> = [one.featureId];
     while (queue.length > 0) {
-      const uses = changes.uses.get(queue.pop()!);
+      const next = queue.pop()!;
+      const uses = changes.uses.get(next);
       if (uses === null) return true;
+      for (const maker of changes.on.get(next) ?? []) all.add(maker);
       for (const id of uses ?? []) {
         const other = features[at.get(id) ?? -1];
         if (other && leftOut.has(other.featureId) && !all.has(id) && isShaping(other))
@@ -137,7 +139,7 @@ export const partByPart = ({
         all.add(id);
       }
     }
-    return meet(all, makers) || meet(changes.on.get(one.featureId) ?? [], makers);
+    return meet(all, makers);
   };
   /** The first place in the list from which something is another. */
   const firstOf = (some: ReadonlyArray<OnshapeFeature>) =>
@@ -224,6 +226,7 @@ export const partByPart = ({
   // Doubt starts where the change reaches something that is not known, and goes on through the list: to all
   // that is made with it later, and to all that this works on. It is kept from where on each part is in doubt.
   const doubtful = new Map<string, number>();
+  const removed = original.filter(({ featureId }) => !at.has(featureId));
   const unsure = new Map<ReadonlySet<string>, number>();
   const infected = new Set<string>();
   const lower = <Key>(all: Map<Key, number>, key: Key, since: number) => {
@@ -235,7 +238,11 @@ export const partByPart = ({
     const reaching = changed.filter((one) => makers.has(one.featureId) || mayWorkOn(one, makers));
     // One that made it and was deleted has no place any more.
     if (reaching.length > 0) lower(doubtful, part.partId, firstOf(reaching));
-    else if ((isUntold && changes.features.size > 0) || meet(makers, changes.features))
+    else if (
+      (isUntold && changes.features.size > 0) ||
+      meet(makers, changes.features) ||
+      removed.some((one) => mayWorkOn(one, makers))
+    )
       lower(doubtful, part.partId, -1);
   }
   for (const { family, gone, made, isKnown } of sorted) {
@@ -291,7 +298,7 @@ export const partByPart = ({
   const isBack = (family: ReadonlySet<string>) =>
     undone.some((id) => {
       const one = features[at.get(id) ?? -1];
-      return one === undefined || mayWorkOn(one, family);
+      return one === undefined || one.suppressed || mayWorkOn(one, family);
     });
   let missesParts = false;
   const shown: Array<{ readonly from: ShapeFile; readonly part: CadPart }> = [];

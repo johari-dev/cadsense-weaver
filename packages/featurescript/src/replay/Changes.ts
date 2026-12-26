@@ -38,7 +38,8 @@ export interface Changes {
   /** Those there are now that weren't there as they are. */
   readonly made: ReadonlySet<string>;
   /**
-   * Which features each one refers to, by id, as they are now. Null for one that takes all parts there
+   * Which features each one refers to, by id, as they are now, or as they were for one that is gone or
+   * suppressed. The same goes for what follows here. Null for one that takes all parts there
    * are, or refers to something that can't be read. Empty for one that says nothing of what it uses.
    */
   readonly uses: ReadonlyMap<string, ReadonlySet<string> | null>;
@@ -167,6 +168,7 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
     return isSame ? undefined : features.add(one.id);
   });
   for (const id of was.at.keys()) if (!is.at.has(id)) features.add(id);
+  const all = [...was.features.filter(({ id }) => !is.at.has(id)), ...is.features];
 
   const [then, now] = [bodiesIn(before.rebuild, print), bodiesIn(after.rebuild, print)];
   // Two can be alike. Then the one that was made in the same way is the same one.
@@ -184,11 +186,11 @@ export function changesBetween(before: Rebuilt, after: Rebuilt): Changes {
     features,
     gone: new Set(then.keys()),
     made: new Set(now.keys()),
-    uses: new Map(is.features.map((one) => [one.id, one.uses])),
-    shapedBy: new Map(is.features.map((one) => [one.id, one.shapedBy])),
-    targets: new Map(is.features.map((one) => [one.id, one.targets])),
+    uses: new Map(all.map((one) => [one.id, one.uses])),
+    shapedBy: new Map(all.map((one) => [one.id, one.shapedBy])),
+    targets: new Map(all.map((one) => [one.id, one.targets])),
     on: new Map(
-      is.features.map((one) => {
+      all.map((one) => {
         const old = was.features[was.at.get(one.id) ?? -1];
         return [one.id, new Set([...one.on, ...(old?.on ?? [])])];
       }),
