@@ -211,6 +211,15 @@ const raced = { mergedInto: MOVED, microversionId: MOVED, unchecked: true };
 /** Onshape has the merge, but its answer never came. */
 const lost = { mergedInto: null, microversionId: MOVED, unchecked: true };
 const cleared = { branchWorkspaceId: null };
+/** Onshape said no before there was a branch. */
+const refusedAtStart = (step: "create-branch" | "check", status: number) =>
+  during(
+    {
+      _tag: "failed",
+      failure: { _tag: "rejected", step, operationIndex: null, status, message: null },
+    },
+    { ...cleared, checkedAgainst: null, checkedBranch: null },
+  );
 
 const broken = (id: string, name: string, fields: Parameters<typeof problem>[0] = {}) =>
   problem({ featureId: OnshapeFeatureId.make(id), name, ...fields });
@@ -529,6 +538,12 @@ const BATCH_SCENES: Record<CadBatchState["_tag"], ReadonlyArray<Scene & { name?:
       show: failed({ _tag: "rebuild-failed", problems: CAUSES_FIRST }),
       says: "2 problems, 30 more features affected",
       next: "Ask agent",
+    },
+    {
+      name: "failed-without-rights",
+      show: refusedAtStart("create-branch", 403),
+      says: "Ask its owner to let you edit it, then send again.",
+      next: "Back to draft",
     },
     {
       name: "failed-refused",
@@ -1191,6 +1206,21 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
     .element(button(/^Send to Onshape/))
     .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   expect(cad.calls).toEqual([]);
+});
+
+it("speaks of missing rights only where they are the likely reason", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad(refusedAtStart("create-branch", 400));
+  await using _app = await openPanel(WIDE);
+  const rights = page.getByText(/Maybe you can only view the document that your changes go to/);
+  await expect.element(page.getByText(/\(code 400\)/)).toBeVisible();
+  await expect.element(rights).not.toBeInTheDocument();
+  await act(() => cad.set(refusedAtStart("check", 403)));
+  await expect.element(page.getByText(/\(code 403\)/)).toBeVisible();
+  await expect.element(rights).not.toBeInTheDocument();
+  await act(() => cad.set(refusedAtStart("create-branch", 403)));
+  await expect.element(rights).toBeVisible();
 });
 
 it("knows the part's own batch, whatever news of it comes first", async () => {

@@ -1496,6 +1496,15 @@ function FailedCard(props: BatchCardProps & { readonly failure: CadBatchFailure 
             )}{" "}
             <MainUntouched />
           </p>
+          {/* The first thing that needs more than the right to view. */}
+          {failure.step === "create-branch" && failure.status === 403 ? (
+            <p>
+              <T>
+                Maybe you can only view the document that your changes go to. Ask its owner to let
+                you edit it, then send again. Your changes stay on this computer.
+              </T>
+            </p>
+          ) : null}
           <OnNewerMain batch={batch} />
           {failure.operationIndex === null ? null : (
             <CadChangeList

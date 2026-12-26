@@ -1428,8 +1428,9 @@ const make = Effect.gen(function* () {
   });
 
   const ensureBranch = Effect.fn("CadBatches.ensureBranch")(function* (job: Job) {
+    // Looking for branches is no attempt to make one. Only the attempt says whether this account may.
     const adopted = job.saved.creatingBranch
-      ? yield* adoptBranches(job).pipe(rejected("create-branch"))
+      ? yield* adoptBranches(job).pipe(rejected("check"))
       : job.saved.batch.branchWorkspaceId;
     if (adopted !== null) return adopted;
 
@@ -1451,7 +1452,7 @@ const make = Effect.gen(function* () {
         checkedAgainst: branch.microversion,
       },
     });
-    yield* adoptBranches(job).pipe(rejected("create-branch"));
+    yield* adoptBranches(job).pipe(rejected("check"));
     return branch.id;
   });
 
