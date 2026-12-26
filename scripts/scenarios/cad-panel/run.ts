@@ -1882,10 +1882,16 @@ chapter("A helper works on after its agent", async () => {
   await step("Open the bracket", () => openBracket("A helper"));
   await step("The change counts for the message that the helper was started for", async (page) => {
     await sendMessage(wish);
-    await agentSaid(page, "A helper does that.");
+    // The agent's own work is over, and nothing has changed yet.
+    await page
+      .getByText(/^Worked for/)
+      .first()
+      .waitFor();
+    const before = await sizeInDraft(page, "#width");
     await untilWidth(page, 94);
     await lineUnder(page, wish).getByText("1 change to the model").waitFor();
     await button("Show before this", lineUnder(page, wish)).waitFor();
+    return [check("It was the helper", before === 94, false)];
   });
 });
 

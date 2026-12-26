@@ -1,5 +1,4 @@
 import {
-  isOrchestrationV2WorkActive,
   type MessageId,
   type OrchestrationV2Run,
   OrchestrationV2RunStatus,
@@ -10,10 +9,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  type ProjectionRecordFilter,
-  ProjectionStoreV2,
-} from "../../orchestration-v2/ProjectionStore.ts";
+import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
 import { ACTIVE_RUN_STATUSES } from "../../orchestration-v2/ThreadManagementService.ts";
 
 /** The run that this one only goes on with, after a restart or a usage limit, or because the user said so. */
@@ -107,28 +103,22 @@ export const layer = Layer.effect(
       }
     });
     /**
-     * The message that the subagents were started for which worked at `time`, without a run. Null when that
-     * is more than one message, because nobody knows which of them made an edit.
+     * The message that the subagents were started for which work on without a run. Null when that is more
+     * than one message, because nobody knows which of them makes an edit.
      */
-    const messageOfSubagents = Effect.fnUntraced(function* (
-      threadId: ThreadId,
-      filter: Pick<ProjectionRecordFilter, "subagentStatuses" | "subagentRunIds">,
-      time = Infinity,
-    ) {
-      const { subagents } = yield* store.getThreadRecords(threadId, ["subagents"], filter);
+    const messageOfSubagents = Effect.fnUntraced(function* (threadId: ThreadId) {
+      const { subagents } = yield* store.getThreadRecords(threadId, ["subagents"], {
+        subagentStatuses: WORKING,
+      });
       const messages = new Set<MessageId | null>();
-      for (const { origin, runId, status, startedAt, completedAt } of subagents) {
+      for (const { origin, runId, startedAt } of subagents) {
         // One of the app has a thread of its own, and so a part of its own.
-        if (origin === "app_owned" || startedAt === null) continue;
-        const began = DateTime.toEpochMillis(startedAt);
-        const isWorking =
-          completedAt === null
-            ? isOrchestrationV2WorkActive(status)
-            : DateTime.toEpochMillis(completedAt) >= time;
-        if (began > time || !isWorking) continue;
+        if (origin === "app_owned") continue;
         const run = runId && (yield* store.getRun(threadId, runId));
         messages.add(
-          run && run.status !== "rolled_back" ? yield* messageOf(threadId, run, began) : null,
+          run && startedAt !== null && run.status !== "rolled_back"
+            ? yield* messageOf(threadId, run, DateTime.toEpochMillis(startedAt))
+            : null,
         );
       }
       const [only = null] = messages;
@@ -136,8 +126,7 @@ export const layer = Layer.effect(
     });
     const current = Effect.fn("CadRequests.current")(function* (threadId: ThreadId) {
       const shell = yield* store.getThreadShell(threadId);
-      if (!shell?.activeRunId)
-        return yield* messageOfSubagents(threadId, { subagentStatuses: WORKING });
+      if (!shell?.activeRunId) return yield* messageOfSubagents(threadId);
       const run = yield* store.getRun(threadId, shell.activeRunId);
       return run === undefined ? null : yield* messageOf(threadId, run);
     }, orNobody);
@@ -162,13 +151,7 @@ export const layer = Layer.effect(
         )
         .toSorted((a, b) => a.ordinal - b.ordinal)
         .at(-1);
-      return running === undefined
-        ? yield* messageOfSubagents(
-            threadId,
-            { subagentRunIds: runs.filter(began).map(({ id }) => id) },
-            time,
-          )
-        : yield* messageOf(threadId, running, time);
+      return running === undefined ? null : yield* messageOf(threadId, running, time);
     }, orNobody);
     const textOf = (threadId: ThreadId, messageId: MessageId) =>
       store.getMessagesById(threadId, [messageId]).pipe(

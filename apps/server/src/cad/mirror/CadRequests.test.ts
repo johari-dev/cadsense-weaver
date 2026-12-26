@@ -86,9 +86,7 @@ const ask = <A>(
                   : field === "subagents"
                     ? {
                         subagents: subagents.filter(
-                          ({ status, runId }) =>
-                            (filter?.subagentStatuses?.includes(status) ?? true) &&
-                            (filter?.subagentRunIds?.includes(runId!) ?? true),
+                          ({ status }) => filter?.subagentStatuses?.includes(status) ?? true,
                         ),
                       }
                     : field === "messages"
@@ -254,8 +252,7 @@ it.effect("follows work that only goes on back to the message it began with", ()
 );
 
 // Failures: an edit of a subagent that works on after its run counts for no message, for one that was sent
-// after it was started, or for another subagent's; it takes the place of the running work; one that has ended
-// by the time somebody looks at a saved file is forgotten.
+// after it was started, or for another subagent's; it takes the place of the running work.
 it.effect("counts work of a subagent after its run for the message it was started for", () =>
   Effect.gen(function* () {
     const ran = (from: number, to: number | null) => ({
@@ -289,18 +286,5 @@ it.effect("counts work of a subagent after its run for the message it was starte
     expect(yield* now(null, early, subagent(null, 1_100, null))).toBeNull();
     expect(yield* now(null, subagent("gone", 1_100, null))).toBeNull();
     expect(yield* now(null, subagent("undone", 6_550, null))).toBeNull();
-
-    const at = (time: number, ...all: Subagents) =>
-      ask((requests) => requests.at(threadId, time), null, runs, steers, undefined, all);
-    // Both have ended, or one has, by the time that somebody looks.
-    const [first, second] = [subagent("one", 1_100, 6_200), subagent("three", 5_200, 6_400)];
-    expect(yield* at(6_100, first, second)).toBeNull();
-    expect(yield* at(6_300, first, second)).toBe("asked three");
-    expect(yield* at(6_100, first, early)).toBeNull();
-    expect(yield* at(4_500, first, early)).toBe("asked one");
-    expect(yield* at(6_450, first, second)).toBeNull();
-    // Of a file that was saved while a run worked.
-    expect(yield* at(1_500, first)).toBe("asked one");
-    expect(yield* at(5_600, first)).toBe("meanwhile");
   }),
 );
