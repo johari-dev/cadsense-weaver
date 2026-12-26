@@ -16,8 +16,10 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  OnshapeWrongAccountError,
   CadMilestoneId,
   MessageId,
 } from "@t3tools/contracts";
@@ -564,6 +566,42 @@ it("R5.8 one field opens the link of an assembly or of a Part Studio", async () 
     .toMatchTextContent(
       "Could not open the link. This link does not open an Onshape Part Studio or assembly.",
     );
+});
+
+it("says why a link does not open, and keeps it to try again", async () => {
+  await using app = await openRobot({});
+  const link = page.getByRole("textbox", { name: "Onshape link" });
+  for (const [path, reason] of [
+    ["private", "Your Onshape account can't open this link."],
+    ["v/4/robot", "This link is of a saved version."],
+    ["whole", "This link is of a whole document."],
+  ] as const) {
+    const url = `https://cad.onshape.com/${path}`;
+    await link.fill(url);
+    await button("Open").click();
+    await expect.element(page.getByRole("alert")).toMatchTextContent(reason);
+    await expect.element(link).toHaveValue(url);
+  }
+  // Nothing was opened in place of what they lead to.
+  expect(app.cad.calls).toEqual([]);
+  // Whoever signed in meanwhile has not opened anything with the other account.
+  const [expected, actual] = ["a", "b"].map((digit) => OnshapeUserId.make(digit.repeat(24)));
+  app.cad.refuse(new OnshapeWrongAccountError({ expected: expected!, actual: actual! }));
+  await link.fill("https://cad.onshape.com/part");
+  await button("Open").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent("Your Onshape account changed while the link was opening. Try again.");
+  app.cad.refuse(null);
+  app.cad.calls.length = 0;
+  // The browser would not send this one as an address.
+  await link.fill("cad.onshape.com/robot");
+  await button("Open").click();
+  await vi.waitFor(() =>
+    expect(app.cad.calls).toMatchObject([
+      { method: "openAssembly", input: { url: "cad.onshape.com/robot" } },
+    ]),
+  );
 });
 
 it("measures faces and edges, and leaves the viewer as a Part Studio needs it", async () => {

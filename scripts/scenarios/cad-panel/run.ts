@@ -373,7 +373,12 @@ chapter("The ordinary way", async () => {
   await step("Another link is refused", async () => {
     await panel().getByLabel("Onshape link").fill("https://cad.onshape.com/documents");
     await button("Open").click();
-    await sees("This link does not open an Onshape Part Studio or assembly.");
+    await sees("This is not the link of an Onshape document.");
+  });
+  await step("A link without access says so", async () => {
+    await panel().getByLabel("Onshape link").fill(Onshape.PRIVATE_LINK);
+    await button("Open").click();
+    await sees("Your Onshape account can't open this link.");
   });
   await step("The Part Studio opens, and says that Onshape gave no shape", async () => {
     onshape.withholdShape(true);

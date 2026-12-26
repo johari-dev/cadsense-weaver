@@ -678,6 +678,8 @@ function ImportForm(props: {
       }
     >
       <form
+        // The answer says more about a wrong link than the browser does.
+        noValidate
         className="flex w-full gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
