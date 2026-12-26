@@ -1,0 +1,3670 @@
+{
+  "features": [
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FTsketch_1",
+      "featureType": "newSketch",
+      "name": "T sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "a",
+          "startPointId": "a.start",
+          "endPointId": "a.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "b",
+          "startPointId": "b.start",
+          "endPointId": "b.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.03,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "c",
+          "startPointId": "c.start",
+          "endPointId": "c.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.03,
+            "pntY": 0.03,
+            "dirX": 0.8660254037844387,
+            "dirY": -0.49999999999999994
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "d",
+          "startPointId": "d.start",
+          "endPointId": "d.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.03877346902300178,
+            "pntY": 0.03957456132866976,
+            "dirX": 0.5735764363510459,
+            "dirY": -0.819152044288992
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "e",
+          "startPointId": "e.start",
+          "endPointId": "e.end",
+          "centerId": "e.center",
+          "startParam": 2.1816615649929116,
+          "endParam": 3.752457891787808,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "radius": 0.01,
+            "xCenter": 0.0469649894658917,
+            "yCenter": 0.04531032569218022,
+            "xDir": 1,
+            "yDir": 0,
+            "clockwise": false
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FTforward_1",
+      "featureType": "extrude",
+      "name": "T forward",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "THIN"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "wallShape",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"a\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"b\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"c\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"d\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"e\");"
+            }
+          ]
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FTbackwardfirst_1",
+      "featureType": "extrude",
+      "name": "T backward first",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "THIN"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "wallShape",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"d\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"c\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"b\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"a\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FTsketch_1\"), EntityType.EDGE, \"e\");"
+            }
+          ]
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "12 mm" }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FTallofthesketch_1",
+      "featureType": "extrude",
+      "name": "T all of the sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "THIN"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "wallShape",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"FTsketch_1\"), EntityType.EDGE);"
+            }
+          ]
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "14 mm" }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FLsketch_1",
+      "featureType": "newSketch",
+      "name": "L sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "l0",
+          "startPointId": "l0.start",
+          "endPointId": "l0.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.08,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "l1",
+          "startPointId": "l1.start",
+          "endPointId": "l1.end",
+          "startParam": 0,
+          "endParam": 0.015,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.12,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "l2",
+          "startPointId": "l2.start",
+          "endPointId": "l2.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.12,
+            "pntY": 0.015,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "l3",
+          "startPointId": "l3.start",
+          "endPointId": "l3.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.1,
+            "pntY": 0.015,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "l4",
+          "startPointId": "l4.start",
+          "endPointId": "l4.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.1,
+            "pntY": 0.035,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "l5",
+          "startPointId": "l5.start",
+          "endPointId": "l5.end",
+          "startParam": 0,
+          "endParam": 0.035,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.08,
+            "pntY": 0.035,
+            "dirX": 0,
+            "dirY": -1
+          }
+        },
+        {
+          "btType": "BTMSketchCurve-4",
+          "entityId": "c",
+          "centerId": "c.center",
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "radius": 0.005,
+            "xCenter": 0.112,
+            "yCenter": 0.028,
+            "xDir": 1,
+            "yDir": 0,
+            "clockwise": false
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FLclosed_1",
+      "featureType": "extrude",
+      "name": "L closed",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "THIN"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "wallShape",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qSketchRegion(makeId(\"FLsketch_1\"));"
+            }
+          ]
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FLbyitsedges_1",
+      "featureType": "extrude",
+      "name": "L by its edges",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "THIN"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "wallShape",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FLsketch_1\"), EntityType.EDGE, \"l0\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FLsketch_1\"), EntityType.EDGE, \"l1\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FLsketch_1\"), EntityType.EDGE, \"l2\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FLsketch_1\"), EntityType.EDGE, \"l3\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FLsketch_1\"), EntityType.EDGE, \"l4\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FLsketch_1\"), EntityType.EDGE, \"l5\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FLsketch_1\"), EntityType.EDGE, \"c\");"
+            }
+          ]
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "flipWall", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "12 mm" }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FFsketch_1",
+      "featureType": "newSketch",
+      "name": "F sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o0",
+          "startPointId": "o0.start",
+          "endPointId": "o0.end",
+          "startParam": 0,
+          "endParam": 0.05,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.14,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o1",
+          "startPointId": "o1.start",
+          "endPointId": "o1.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.19,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o2",
+          "startPointId": "o2.start",
+          "endPointId": "o2.end",
+          "startParam": 0,
+          "endParam": 0.05,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.19,
+            "pntY": 0.04,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o3",
+          "startPointId": "o3.start",
+          "endPointId": "o3.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.14,
+            "pntY": 0.04,
+            "dirX": 0,
+            "dirY": -1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s0",
+          "startPointId": "s0.start",
+          "endPointId": "s0.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.15,
+            "pntY": 0.01,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s1",
+          "startPointId": "s1.start",
+          "endPointId": "s1.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.16,
+            "pntY": 0.01,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s2",
+          "startPointId": "s2.start",
+          "endPointId": "s2.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.16,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s3",
+          "startPointId": "s3.start",
+          "endPointId": "s3.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.15,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": -1
+          }
+        },
+        {
+          "btType": "BTMSketchCurve-4",
+          "entityId": "c",
+          "centerId": "c.center",
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "radius": 0.005,
+            "xCenter": 0.175,
+            "yCenter": 0.02,
+            "xDir": 1,
+            "yDir": 0,
+            "clockwise": false
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FFplate_1",
+      "featureType": "extrude",
+      "name": "F plate",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "featureId": "FFsketch_1",
+              "filterInnerLoops": true
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FFpoint_1",
+      "featureType": "newSketch",
+      "name": "F point",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCapEntity(makeId(\"FFplate_1\"), CapType.END, EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchPoint-158",
+          "entityId": "p",
+          "isConstruction": false,
+          "isUserPoint": true,
+          "parameters": [],
+          "x": 0.165,
+          "y": 0.03
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FFhole_1",
+      "featureType": "hole",
+      "name": "F hole",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "style",
+          "enumName": "HoleStyle",
+          "value": "SIMPLE"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endStyle",
+          "enumName": "HoleEndStyle",
+          "value": "THROUGH"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "startStyle",
+          "enumName": "HoleStartStyle",
+          "value": "SKETCH"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        {
+          "btType": "BTMParameterQuantity-147",
+          "parameterId": "holeDiameter",
+          "expression": "6 mm"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "locations",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qBodyType(qCreatedBy(makeId(\"FFpoint_1\"), EntityType.VERTEX), BodyType.POINT);"
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "scope",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"FFplate_1\"), EntityType.BODY);"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FNhost_1",
+      "featureType": "newSketch",
+      "name": "N host",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "h0",
+          "startPointId": "h0.start",
+          "endPointId": "h0.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.21,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "h1",
+          "startPointId": "h1.start",
+          "endPointId": "h1.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.24,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "h2",
+          "startPointId": "h2.start",
+          "endPointId": "h2.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.24,
+            "pntY": 0.03,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "h3",
+          "startPointId": "h3.start",
+          "endPointId": "h3.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.21,
+            "pntY": 0.03,
+            "dirX": 0,
+            "dirY": -1
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FNguest_1",
+      "featureType": "newSketch",
+      "name": "N guest",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qSketchRegion(makeId(\"FNhost_1\"));"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchPoint-158",
+          "entityId": "p",
+          "isConstruction": false,
+          "isUserPoint": true,
+          "parameters": [],
+          "x": 0.225,
+          "y": 0.01
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FHsketch_1",
+      "featureType": "newSketch",
+      "name": "H sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "forth",
+          "startPointId": "forth.start",
+          "endPointId": "forth.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.26,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "back",
+          "startPointId": "back.start",
+          "endPointId": "back.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.29,
+            "pntY": 0.01,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "one",
+          "startPointId": "one.start",
+          "endPointId": "one.end",
+          "startParam": 0,
+          "endParam": 0.015,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.26,
+            "pntY": 0.02,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "two",
+          "startPointId": "two.start",
+          "endPointId": "two.end",
+          "startParam": 0,
+          "endParam": 0.015,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.275,
+            "pntY": 0.035,
+            "dirX": 0,
+            "dirY": -1
+          }
+        },
+        {
+          "btType": "BTMSketchCurve-4",
+          "entityId": "c",
+          "centerId": "c.center",
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "radius": 0.004,
+            "xCenter": 0.287,
+            "yCenter": 0.028,
+            "xDir": 1,
+            "yDir": 0,
+            "clockwise": false
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FHup_1",
+      "featureType": "extrude",
+      "name": "H up",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SURFACE"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "surfaceOperationType",
+          "enumName": "NewSurfaceOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "surfaceEntities",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"forth\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"back\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"one\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"two\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"c\");"
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "10 mm" }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FHdown_1",
+      "featureType": "extrude",
+      "name": "H down",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SURFACE"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "surfaceOperationType",
+          "enumName": "NewSurfaceOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "surfaceEntities",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"forth\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"back\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"one\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"two\");"
+            },
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"c\");"
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": true },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "12 mm" }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FHthick_1",
+      "featureType": "thicken",
+      "name": "H thick",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"FHup_1\"), EntityType.BODY);"
+            }
+          ]
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "midplane", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness1", "expression": "2 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "thickness2", "expression": "1 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "keepTools", "value": true }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FPsketch_1",
+      "featureType": "newSketch",
+      "name": "P sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o0",
+          "startPointId": "o0.start",
+          "endPointId": "o0.end",
+          "startParam": 0,
+          "endParam": 0.06,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.31,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o1",
+          "startPointId": "o1.start",
+          "endPointId": "o1.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.37,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o2",
+          "startPointId": "o2.start",
+          "endPointId": "o2.end",
+          "startParam": 0,
+          "endParam": 0.06,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.37,
+            "pntY": 0.04,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "o3",
+          "startPointId": "o3.start",
+          "endPointId": "o3.end",
+          "startParam": 0,
+          "endParam": 0.04,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.31,
+            "pntY": 0.04,
+            "dirX": 0,
+            "dirY": -1
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FPpockets_1",
+      "featureType": "extrude",
+      "name": "P pockets",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "featureId": "FPsketch_1",
+              "filterInnerLoops": false
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "6.35 mm" }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FPribssketch_1",
+      "featureType": "newSketch",
+      "name": "P ribs sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "r0",
+          "startPointId": "r0.start",
+          "endPointId": "r0.end",
+          "startParam": 0,
+          "endParam": 0.08,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.3,
+            "pntY": 0.017,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "r1",
+          "startPointId": "r1.start",
+          "endPointId": "r1.end",
+          "startParam": 0,
+          "endParam": 0.006,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.38,
+            "pntY": 0.017,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "r2",
+          "startPointId": "r2.start",
+          "endPointId": "r2.end",
+          "startParam": 0,
+          "endParam": 0.08,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.38,
+            "pntY": 0.023,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "r3",
+          "startPointId": "r3.start",
+          "endPointId": "r3.end",
+          "startParam": 0,
+          "endParam": 0.006,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.3,
+            "pntY": 0.023,
+            "dirX": 0,
+            "dirY": -1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s0",
+          "startPointId": "s0.start",
+          "endPointId": "s0.end",
+          "startParam": 0,
+          "endParam": 0.12,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.342631365227284,
+            "pntY": 0.07873200671265167,
+            "dirX": -0.25881904510252035,
+            "dirY": -0.9659258262890683
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s1",
+          "startPointId": "s1.start",
+          "endPointId": "s1.end",
+          "startParam": 0,
+          "endParam": 0.005999999999999986,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.31157307981498156,
+            "pntY": -0.037179092442036536,
+            "dirX": 0.9659258262890681,
+            "dirY": -0.2588190451025216
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s2",
+          "startPointId": "s2.start",
+          "endPointId": "s2.end",
+          "startParam": 0,
+          "endParam": 0.12,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.31736863477271593,
+            "pntY": -0.03873200671265166,
+            "dirX": 0.25881904510252035,
+            "dirY": 0.9659258262890683
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "s3",
+          "startPointId": "s3.start",
+          "endPointId": "s3.end",
+          "startParam": 0,
+          "endParam": 0.0059999999999999845,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.34842692018501836,
+            "pntY": 0.07717909244203655,
+            "dirX": -0.9659258262890684,
+            "dirY": 0.2588190451025205
+          }
+        },
+        {
+          "btType": "BTMSketchCurve-4",
+          "entityId": "b",
+          "centerId": "b.center",
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "radius": 0.008,
+            "xCenter": 0.33,
+            "yCenter": 0.02,
+            "xDir": 1,
+            "yDir": 0,
+            "clockwise": false
+          }
+        },
+        {
+          "btType": "BTMSketchCurve-4",
+          "entityId": "t",
+          "centerId": "t.center",
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryCircle-115",
+            "radius": 0.005,
+            "xCenter": 0.341,
+            "yCenter": 0.02,
+            "xDir": 1,
+            "yDir": 0,
+            "clockwise": false
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FPribs_1",
+      "featureType": "extrude",
+      "name": "P ribs",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "REMOVE"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "featureId": "FPribssketch_1",
+              "filterInnerLoops": false
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "6.35 mm" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "defaultScope", "value": false },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "booleanScope",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"FPpockets_1\"), EntityType.BODY);"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FPround_1",
+      "featureType": "fillet",
+      "name": "P round",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "filletType",
+          "enumName": "FilletType",
+          "value": "EDGE"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qParallelEdges(qOwnedByBody(qCreatedBy(makeId(\"FPpockets_1\"), EntityType.BODY), EntityType.EDGE), vector(0, 0, 1));"
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "tangentPropagation",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "blendControlType",
+          "enumName": "BlendControlType",
+          "value": "RADIUS"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "crossSection",
+          "enumName": "FilletCrossSection",
+          "value": "CIRCULAR"
+        },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "radius", "expression": "1.5 mm" }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FWsketch_1",
+      "featureType": "newSketch",
+      "name": "W sketch",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCreatedBy(makeId(\"Top\"), EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "w0",
+          "startPointId": "w0.start",
+          "endPointId": "w0.end",
+          "startParam": 0,
+          "endParam": 0.03,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.39,
+            "pntY": 0,
+            "dirX": 1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "w1",
+          "startPointId": "w1.start",
+          "endPointId": "w1.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.42,
+            "pntY": 0,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "w2",
+          "startPointId": "w2.start",
+          "endPointId": "w2.end",
+          "startParam": 0,
+          "endParam": 0.01,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.42,
+            "pntY": 0.02,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "w3",
+          "startPointId": "w3.start",
+          "endPointId": "w3.end",
+          "startParam": 0,
+          "endParam": 0.003,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.41,
+            "pntY": 0.02,
+            "dirX": 0,
+            "dirY": 1
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "w4",
+          "startPointId": "w4.start",
+          "endPointId": "w4.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.41,
+            "pntY": 0.023,
+            "dirX": -1,
+            "dirY": 0
+          }
+        },
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "w5",
+          "startPointId": "w5.start",
+          "endPointId": "w5.end",
+          "startParam": 0,
+          "endParam": 0.023,
+          "isConstruction": false,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.39,
+            "pntY": 0.023,
+            "dirX": 0,
+            "dirY": -1
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FWblock_1",
+      "featureType": "extrude",
+      "name": "W block",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "bodyType",
+          "enumName": "ExtendedToolBodyType",
+          "value": "SOLID"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "operationType",
+          "enumName": "NewBodyOperationType",
+          "value": "NEW"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualSketchRegionQuery-140",
+              "featureId": "FWsketch_1",
+              "filterInnerLoops": false
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "endBound",
+          "enumName": "BoundingType",
+          "value": "BLIND"
+        },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "depth", "expression": "6 mm" }
+      ]
+    },
+    {
+      "btType": "BTMSketch-151",
+      "featureId": "FWline_1",
+      "featureType": "newSketch",
+      "name": "W line",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "sketchPlane",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qCapEntity(makeId(\"FWblock_1\"), CapType.END, EntityType.FACE);"
+            }
+          ]
+        }
+      ],
+      "entities": [
+        {
+          "btType": "BTMSketchCurveSegment-155",
+          "entityId": "l",
+          "startPointId": "l.start",
+          "endPointId": "l.end",
+          "startParam": 0,
+          "endParam": 0.02,
+          "isConstruction": true,
+          "geometry": {
+            "btType": "BTCurveGeometryLine-117",
+            "pntX": 0.395,
+            "pntY": 0.005,
+            "dirX": 1,
+            "dirY": 0
+          }
+        }
+      ],
+      "constraints": []
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FWround_1",
+      "featureType": "fillet",
+      "name": "W round",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "filletType",
+          "enumName": "FilletType",
+          "value": "EDGE"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qParallelEdges(qOwnedByBody(qCreatedBy(makeId(\"FWblock_1\"), EntityType.BODY), EntityType.EDGE), vector(0, 0, 1));"
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterBoolean-144",
+          "parameterId": "tangentPropagation",
+          "value": false
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "blendControlType",
+          "enumName": "BlendControlType",
+          "value": "RADIUS"
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "crossSection",
+          "enumName": "FilletCrossSection",
+          "value": "CIRCULAR"
+        },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "radius", "expression": "1.6 mm" }
+      ]
+    },
+    {
+      "btType": "BTMFeature-134",
+      "featureId": "FRturned_1",
+      "featureType": "transform",
+      "name": "R turned",
+      "suppressed": false,
+      "parameters": [
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "entities",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=qUnion([qCreatedBy(makeId(\"FFplate_1\"), EntityType.BODY), qCreatedBy(makeId(\"FPpockets_1\"), EntityType.BODY)]);"
+            }
+          ]
+        },
+        {
+          "btType": "BTMParameterEnum-145",
+          "parameterId": "transformType",
+          "enumName": "TransformType",
+          "value": "ROTATION"
+        },
+        {
+          "btType": "BTMParameterQueryList-148",
+          "parameterId": "transformAxis",
+          "queries": [
+            {
+              "btType": "BTMIndividualQuery-138",
+              "queryString": "query=sketchEntityQuery(makeId(\"FHsketch_1\"), EntityType.EDGE, \"forth\");"
+            }
+          ]
+        },
+        { "btType": "BTMParameterQuantity-147", "parameterId": "angle", "expression": "180 deg" },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "oppositeDirection", "value": false },
+        { "btType": "BTMParameterBoolean-144", "parameterId": "makeCopy", "value": true }
+      ]
+    }
+  ],
+  "failed": ["W round"],
+  "solids": [
+    {
+      "box": [0, -2, 0, 62.7935, 54.321, 10],
+      "volume": 4161.0367,
+      "faces": [
+        { "kind": "plane", "box": [0, -2, 0, 0, 1, 10], "normal": [-1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [40.6556, 51.8635, 0, 42.3764, 54.321, 10],
+          "normal": [0.81915, 0.57358, 0]
+        },
+        { "kind": "plane", "box": [0, -2, 0, 32, -2, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [0, 1, 0, 29, 1, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [29, 1, 0, 29, 31.7321, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [32, -2, 0, 32, 26.5359, 10], "normal": [1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [29, 18.1214, 0, 52.5744, 31.7321, 10],
+          "normal": [0.5, 0.86603, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [32, 8.7572, 0, 62.7935, 26.5359, 10],
+          "normal": [-0.5, -0.86603, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [37.9543, 18.1214, 0, 52.5744, 39.001, 10],
+          "normal": [-0.81915, -0.57358, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [40.4118, 8.7572, 0, 62.7935, 40.7217, 10],
+          "normal": [0.81915, 0.57358, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 11,
+          "box": [35.965, 39.001, 0, 40.6556, 54.321, 10],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 10],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [0, -2, 0, 62.7935, 54.321, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [0, -2, 10, 62.7935, 54.321, 10], "normal": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [35.965, 39.001, 0, 40.6556, 54.321, 0], "axis": [0, 0, 1] },
+        { "box": [35.965, 39.001, 10, 40.6556, 54.321, 10], "axis": [0, 0, 1] },
+        { "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 0], "axis": [0, 0, 1] },
+        { "box": [38.965, 40.7217, 10, 42.3764, 51.8635, 10], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [0, -2, 0],
+        [0, -2, 10],
+        [0, 1, 0],
+        [0, 1, 10],
+        [29, 1, 0],
+        [29, 1, 10],
+        [32, -2, 0],
+        [32, -2, 10],
+        [29, 31.7321, 0],
+        [29, 31.7321, 10],
+        [32, 26.5359, 0],
+        [32, 26.5359, 10],
+        [52.5744, 18.1214, 0],
+        [52.5744, 18.1214, 10],
+        [62.7935, 8.7572, 0],
+        [62.7935, 8.7572, 10],
+        [37.9543, 39.001, 0],
+        [37.9543, 39.001, 10],
+        [40.4118, 40.7217, 0],
+        [40.4118, 40.7217, 10],
+        [40.6556, 54.321, 0],
+        [40.6556, 54.321, 10],
+        [42.3764, 51.8635, 0],
+        [42.3764, 51.8635, 10]
+      ]
+    },
+    {
+      "box": [0, -1, 0, 59.3872, 55.1402, 12],
+      "volume": 4777.7293,
+      "faces": [
+        { "kind": "plane", "box": [0, -1, 0, 0, 2, 12], "normal": [-1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [40.0821, 52.6827, 0, 41.8028, 55.1402, 12],
+          "normal": [0.81915, 0.57358, 0]
+        },
+        { "kind": "plane", "box": [0, -1, 0, 31, -1, 12], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [0, 2, 0, 28, 2, 12], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [28, 2, 0, 28, 33.4641, 12], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [31, -1, 0, 31, 28.2679, 12], "normal": [1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [28, 21.2428, 0, 49.168, 33.4641, 12],
+          "normal": [0.5, 0.86603, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [31, 11.8786, 0, 59.3872, 28.2679, 12],
+          "normal": [-0.5, -0.86603, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [37.1352, 21.2428, 0, 49.168, 38.4274, 12],
+          "normal": [-0.81915, -0.57358, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [39.5926, 11.8786, 0, 59.3872, 40.1481, 12],
+          "normal": [0.81915, 0.57358, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 12,
+          "box": [34.965, 38.4274, 0, 40.0821, 55.1402, 12],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 9,
+          "box": [37.965, 40.1481, 0, 41.8028, 52.6827, 12],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [0, -1, 0, 59.3872, 55.1402, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [0, -1, 12, 59.3872, 55.1402, 12], "normal": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [34.965, 38.4274, 0, 40.0821, 55.1402, 0], "axis": [0, 0, 1] },
+        { "box": [34.965, 38.4274, 12, 40.0821, 55.1402, 12], "axis": [0, 0, 1] },
+        { "box": [37.965, 40.1481, 0, 41.8028, 52.6827, 0], "axis": [0, 0, 1] },
+        { "box": [37.965, 40.1481, 12, 41.8028, 52.6827, 12], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [0, -1, 0],
+        [0, -1, 12],
+        [0, 2, 0],
+        [0, 2, 12],
+        [28, 2, 0],
+        [28, 2, 12],
+        [31, -1, 0],
+        [31, -1, 12],
+        [28, 33.4641, 0],
+        [28, 33.4641, 12],
+        [31, 28.2679, 0],
+        [31, 28.2679, 12],
+        [49.168, 21.2428, 0],
+        [49.168, 21.2428, 12],
+        [59.3872, 11.8786, 0],
+        [59.3872, 11.8786, 12],
+        [37.1352, 38.4274, 0],
+        [37.1352, 38.4274, 12],
+        [39.5926, 40.1481, 0],
+        [39.5926, 40.1481, 12],
+        [40.0821, 55.1402, 0],
+        [40.0821, 55.1402, 12],
+        [41.8028, 52.6827, 0],
+        [41.8028, 52.6827, 12]
+      ]
+    },
+    {
+      "box": [0, -2, 0, 62.7935, 54.321, 14],
+      "volume": 5825.4514,
+      "faces": [
+        { "kind": "plane", "box": [0, -2, 0, 0, 1, 14], "normal": [-1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [40.6556, 51.8635, 0, 42.3764, 54.321, 14],
+          "normal": [0.81915, 0.57358, 0]
+        },
+        { "kind": "plane", "box": [0, -2, 0, 32, -2, 14], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [0, 1, 0, 29, 1, 14], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [29, 1, 0, 29, 31.7321, 14], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [32, -2, 0, 32, 26.5359, 14], "normal": [1, 0, 0] },
+        {
+          "kind": "plane",
+          "box": [29, 18.1214, 0, 52.5744, 31.7321, 14],
+          "normal": [0.5, 0.86603, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [32, 8.7572, 0, 62.7935, 26.5359, 14],
+          "normal": [-0.5, -0.86603, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [37.9543, 18.1214, 0, 52.5744, 39.001, 14],
+          "normal": [-0.81915, -0.57358, 0]
+        },
+        {
+          "kind": "plane",
+          "box": [40.4118, 8.7572, 0, 62.7935, 40.7217, 14],
+          "normal": [0.81915, 0.57358, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 11,
+          "box": [35.965, 39.001, 0, 40.6556, 54.321, 14],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 14],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [0, -2, 0, 62.7935, 54.321, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [0, -2, 14, 62.7935, 54.321, 14], "normal": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [35.965, 39.001, 0, 40.6556, 54.321, 0], "axis": [0, 0, 1] },
+        { "box": [35.965, 39.001, 14, 40.6556, 54.321, 14], "axis": [0, 0, 1] },
+        { "box": [38.965, 40.7217, 0, 42.3764, 51.8635, 0], "axis": [0, 0, 1] },
+        { "box": [38.965, 40.7217, 14, 42.3764, 51.8635, 14], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [0, -2, 0],
+        [0, -2, 14],
+        [0, 1, 0],
+        [0, 1, 14],
+        [29, 1, 0],
+        [29, 1, 14],
+        [32, -2, 0],
+        [32, -2, 14],
+        [29, 31.7321, 0],
+        [29, 31.7321, 14],
+        [32, 26.5359, 0],
+        [32, 26.5359, 14],
+        [52.5744, 18.1214, 0],
+        [52.5744, 18.1214, 14],
+        [62.7935, 8.7572, 0],
+        [62.7935, 8.7572, 14],
+        [37.9543, 39.001, 0],
+        [37.9543, 39.001, 14],
+        [40.4118, 40.7217, 0],
+        [40.4118, 40.7217, 14],
+        [40.6556, 54.321, 0],
+        [40.6556, 54.321, 14],
+        [42.3764, 51.8635, 0],
+        [42.3764, 51.8635, 14]
+      ]
+    },
+    {
+      "box": [78, -2, 0, 122, 37, 10],
+      "volume": 4620,
+      "faces": [
+        { "kind": "plane", "box": [78, -2, 0, 122, -2, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [81, 1, 0, 119, 1, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [119, 1, 0, 119, 14, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [122, -2, 0, 122, 17, 10], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [99, 14, 0, 119, 14, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [102, 17, 0, 122, 17, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [99, 14, 0, 99, 34, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [102, 17, 0, 102, 37, 10], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [81, 34, 0, 99, 34, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [78, 37, 0, 102, 37, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [78, -2, 0, 78, 37, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [81, 1, 0, 81, 34, 10], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [78, -2, 0, 122, 37, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [78, -2, 10, 122, 37, 10], "normal": [0, 0, 1] }
+      ],
+      "rims": [],
+      "corners": [
+        [78, -2, 0],
+        [78, -2, 10],
+        [81, 1, 0],
+        [81, 1, 10],
+        [119, 1, 0],
+        [119, 1, 10],
+        [122, -2, 0],
+        [122, -2, 10],
+        [119, 14, 0],
+        [119, 14, 10],
+        [122, 17, 0],
+        [122, 17, 10],
+        [99, 14, 0],
+        [99, 14, 10],
+        [102, 17, 0],
+        [102, 17, 10],
+        [99, 34, 0],
+        [99, 34, 10],
+        [102, 37, 0],
+        [102, 37, 10],
+        [78, 37, 0],
+        [78, 37, 10],
+        [81, 34, 0],
+        [81, 34, 10]
+      ]
+    },
+    {
+      "box": [105, 21, 0, 119, 35, 10],
+      "volume": 1036.7256,
+      "faces": [
+        { "kind": "cylinder", "radius": 7, "box": [105, 21, 0, 119, 35, 10], "axis": [0, 0, -1] },
+        { "kind": "cylinder", "radius": 4, "box": [108, 24, 0, 116, 32, 10], "axis": [0, 0, 1] },
+        { "kind": "plane", "box": [105, 21, 0, 119, 35, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [105, 21, 10, 119, 35, 10], "normal": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [105, 21, 0, 119, 35, 0], "axis": [0, 0, 1] },
+        { "box": [105, 21, 10, 119, 35, 10], "axis": [0, 0, 1] },
+        { "box": [108, 24, 0, 116, 32, 0], "axis": [0, 0, 1] },
+        { "box": [108, 24, 10, 116, 32, 10], "axis": [0, 0, 1] }
+      ],
+      "corners": []
+    },
+    {
+      "box": [78, -2, 0, 122, 37, 12],
+      "volume": 5544,
+      "faces": [
+        { "kind": "plane", "box": [78, -2, 0, 122, -2, 12], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [81, 1, 0, 119, 1, 12], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [119, 1, 0, 119, 14, 12], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [122, -2, 0, 122, 17, 12], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [99, 14, 0, 119, 14, 12], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [102, 17, 0, 122, 17, 12], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [99, 14, 0, 99, 34, 12], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [102, 17, 0, 102, 37, 12], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [81, 34, 0, 99, 34, 12], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [78, 37, 0, 102, 37, 12], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [78, -2, 0, 78, 37, 12], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [81, 1, 0, 81, 34, 12], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [78, -2, 0, 122, 37, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [78, -2, 12, 122, 37, 12], "normal": [0, 0, 1] }
+      ],
+      "rims": [],
+      "corners": [
+        [78, -2, 0],
+        [78, -2, 12],
+        [81, 1, 0],
+        [81, 1, 12],
+        [119, 1, 0],
+        [119, 1, 12],
+        [122, -2, 0],
+        [122, -2, 12],
+        [119, 14, 0],
+        [119, 14, 12],
+        [122, 17, 0],
+        [122, 17, 12],
+        [99, 14, 0],
+        [99, 14, 12],
+        [102, 17, 0],
+        [102, 17, 12],
+        [99, 34, 0],
+        [99, 34, 12],
+        [102, 37, 0],
+        [102, 37, 12],
+        [78, 37, 0],
+        [78, 37, 12],
+        [81, 34, 0],
+        [81, 34, 12]
+      ]
+    },
+    {
+      "box": [105, 21, 0, 119, 35, 12],
+      "volume": 1244.0707,
+      "faces": [
+        { "kind": "cylinder", "radius": 7, "box": [105, 21, 0, 119, 35, 12], "axis": [0, 0, -1] },
+        { "kind": "cylinder", "radius": 4, "box": [108, 24, 0, 116, 32, 12], "axis": [0, 0, 1] },
+        { "kind": "plane", "box": [105, 21, 0, 119, 35, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [105, 21, 12, 119, 35, 12], "normal": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [105, 21, 0, 119, 35, 0], "axis": [0, 0, 1] },
+        { "box": [105, 21, 12, 119, 35, 12], "axis": [0, 0, 1] },
+        { "box": [108, 24, 0, 116, 32, 0], "axis": [0, 0, 1] },
+        { "box": [108, 24, 12, 116, 32, 12], "axis": [0, 0, 1] }
+      ],
+      "corners": []
+    },
+    {
+      "box": [140, 0, 0, 190, 40, 10],
+      "volume": 17931.8585,
+      "faces": [
+        { "kind": "plane", "box": [140, 0, 0, 190, 0, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [190, 0, 0, 190, 40, 10], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [140, 40, 0, 190, 40, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [140, 0, 0, 140, 40, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [150, 10, 0, 160, 10, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [160, 10, 0, 160, 20, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [150, 20, 0, 160, 20, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [150, 10, 0, 150, 20, 10], "normal": [1, 0, 0] },
+        { "kind": "cylinder", "radius": 5, "box": [170, 15, 0, 180, 25, 10], "axis": [0, 0, 1] },
+        { "kind": "cylinder", "radius": 3, "box": [162, 27, 0, 168, 33, 10], "axis": [0, 0, 1] },
+        { "kind": "plane", "box": [140, 0, 0, 190, 40, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [140, 0, 10, 190, 40, 10], "normal": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [170, 15, 0, 180, 25, 0], "axis": [0, 0, 1] },
+        { "box": [170, 15, 10, 180, 25, 10], "axis": [0, 0, 1] },
+        { "box": [162, 27, 0, 168, 33, 0], "axis": [0, 0, 1] },
+        { "box": [162, 27, 10, 168, 33, 10], "axis": [0, 0, -1] }
+      ],
+      "corners": [
+        [140, 0, 0],
+        [140, 0, 10],
+        [190, 0, 0],
+        [190, 0, 10],
+        [190, 40, 0],
+        [190, 40, 10],
+        [140, 40, 0],
+        [140, 40, 10],
+        [150, 10, 0],
+        [150, 10, 10],
+        [160, 10, 0],
+        [160, 10, 10],
+        [160, 20, 0],
+        [160, 20, 10],
+        [150, 20, 0],
+        [150, 20, 10]
+      ]
+    },
+    {
+      "box": [260, -2, 0, 290, 1, 10],
+      "volume": 900,
+      "faces": [
+        { "kind": "plane", "box": [260, -2, 0, 260, 1, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [290, -2, 0, 290, 1, 10], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [260, -2, 0, 290, 1, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [260, -2, 10, 290, 1, 10], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [260, -2, 0, 290, -2, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [260, 1, 0, 290, 1, 10], "normal": [0, 1, 0] }
+      ],
+      "rims": [],
+      "corners": [
+        [260, -2, 0],
+        [260, 1, 0],
+        [260, -2, 10],
+        [260, 1, 10],
+        [290, -2, 0],
+        [290, 1, 0],
+        [290, -2, 10],
+        [290, 1, 10]
+      ]
+    },
+    {
+      "box": [260, 9, 0, 290, 12, 10],
+      "volume": 900,
+      "faces": [
+        { "kind": "plane", "box": [290, 9, 0, 290, 12, 10], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [260, 9, 0, 260, 12, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [260, 9, 0, 290, 12, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [260, 9, 10, 290, 12, 10], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [260, 12, 0, 290, 12, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [260, 9, 0, 290, 9, 10], "normal": [0, -1, 0] }
+      ],
+      "rims": [],
+      "corners": [
+        [290, 12, 0],
+        [290, 9, 0],
+        [290, 12, 10],
+        [290, 9, 10],
+        [260, 12, 0],
+        [260, 9, 0],
+        [260, 12, 10],
+        [260, 9, 10]
+      ]
+    },
+    {
+      "box": [260, 18, 0, 277, 35, 10],
+      "volume": 930,
+      "faces": [
+        { "kind": "plane", "box": [260, 18, 0, 260, 21, 10], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [274, 35, 0, 277, 35, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [260, 18, 10, 277, 35, 10], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [260, 18, 0, 277, 35, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [260, 18, 0, 277, 18, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [260, 21, 0, 274, 21, 10], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [277, 18, 0, 277, 35, 10], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [274, 21, 0, 274, 35, 10], "normal": [-1, 0, 0] }
+      ],
+      "rims": [],
+      "corners": [
+        [260, 18, 0],
+        [260, 21, 0],
+        [260, 18, 10],
+        [260, 21, 10],
+        [277, 35, 0],
+        [274, 35, 0],
+        [277, 35, 10],
+        [274, 35, 10],
+        [277, 18, 0],
+        [274, 21, 0],
+        [277, 18, 10],
+        [274, 21, 10]
+      ]
+    },
+    {
+      "box": [281, 22, 0, 293, 34, 10],
+      "volume": 848.23,
+      "faces": [
+        { "kind": "plane", "box": [281, 22, 0, 293, 34, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [281, 22, 10, 293, 34, 10], "normal": [0, 0, 1] },
+        { "kind": "cylinder", "radius": 6, "box": [281, 22, 0, 293, 34, 10], "axis": [0, 0, 1] },
+        { "kind": "cylinder", "radius": 3, "box": [284, 25, 0, 290, 31, 10], "axis": [0, 0, -1] }
+      ],
+      "rims": [
+        { "box": [281, 22, 0, 293, 34, 0], "axis": [0, 0, 1] },
+        { "box": [284, 25, 0, 290, 31, 0], "axis": [0, 0, 1] },
+        { "box": [281, 22, 10, 293, 34, 10], "axis": [0, 0, 1] },
+        { "box": [284, 25, 10, 290, 31, 10], "axis": [0, 0, 1] }
+      ],
+      "corners": []
+    },
+    {
+      "box": [310, 0, 0, 324.9879, 17, 6.35],
+      "volume": 1438.5053,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, 0, 0, 311.5, 1.5, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [320.3842, 0, 0, 321.8331, 1.1118, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, 15.5, 0, 311.5, 17, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [321.6334, 16.2105, 0, 322.9544, 17, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [324.5161, 12.6949, 0, 324.9879, 14.1753, 6.35],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [311.5, 17, 0, 321.6334, 17, 6.35], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [321.8331, 1.1118, 0, 324.9368, 12.6949, 6.35],
+          "normal": [0.96593, -0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [322.9544, 14.1753, 0, 324.5161, 16.2105, 6.35],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [311.5, 0, 0, 320.3842, 0, 6.35], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [310, 0, 0, 324.9879, 17, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [310, 0, 6.35, 324.9879, 17, 6.35], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [310, 1.5, 0, 310, 15.5, 6.35], "normal": [-1, 0, 0] }
+      ],
+      "rims": [
+        { "box": [310, 0, 0, 311.5, 1.5, 0], "axis": [0, 0, 1] },
+        { "box": [310, 0, 6.35, 311.5, 1.5, 6.35], "axis": [0, 0, 1] },
+        { "box": [320.3842, 0, 0, 321.8331, 1.1118, 0], "axis": [0, 0, 1] },
+        { "box": [320.3842, 0, 6.35, 321.8331, 1.1118, 6.35], "axis": [0, 0, 1] },
+        { "box": [310, 15.5, 0, 311.5, 17, 0], "axis": [0, 0, 1] },
+        { "box": [310, 15.5, 6.35, 311.5, 17, 6.35], "axis": [0, 0, 1] },
+        { "box": [321.6334, 16.2105, 0, 322.9544, 17, 0], "axis": [0, 0, 1] },
+        { "box": [321.6334, 16.2105, 6.35, 322.9544, 17, 6.35], "axis": [0, 0, 1] },
+        { "box": [324.5161, 12.6949, 0, 324.9879, 14.1753, 0], "axis": [0, 0, 1] },
+        { "box": [324.5161, 12.6949, 6.35, 324.9879, 14.1753, 6.35], "axis": [0, 0, 1] },
+        { "box": [322.9544, 14.1753, 0, 324.5161, 16.2105, 0], "axis": [0, 0, 1] },
+        { "box": [322.9544, 14.1753, 6.35, 324.5161, 16.2105, 6.35], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [311.5, 0, 0],
+        [311.5, 0, 6.35],
+        [310, 1.5, 0],
+        [310, 1.5, 6.35],
+        [321.8331, 1.1118, 0],
+        [321.8331, 1.1118, 6.35],
+        [320.3842, 0, 0],
+        [320.3842, 0, 6.35],
+        [311.5, 17, 0],
+        [311.5, 17, 6.35],
+        [310, 15.5, 0],
+        [310, 15.5, 6.35],
+        [321.6334, 17, 0],
+        [321.6334, 17, 6.35],
+        [322.9544, 16.2105, 0],
+        [322.9544, 16.2105, 6.35],
+        [324.9368, 12.6949, 0],
+        [324.9368, 12.6949, 6.35],
+        [324.5161, 14.1753, 0],
+        [324.5161, 14.1753, 6.35]
+      ]
+    },
+    {
+      "box": [328.2017, 0, 0, 370, 17, 6.35],
+      "volume": 4109.584,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, 0, 0, 370, 1.5, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [328.2017, 0, 0, 329.7017, 1.8882, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, 15.5, 0, 370, 17, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [344.608, 16.5385, 0, 345.6904, 17, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [330.7323, 11.142, 0, 331.8368, 12.2137, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [336.4689, 15.2933, 0, 338.4476, 15.9108, 6.35],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [345.6904, 17, 0, 368.5, 17, 6.35], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [328.2528, 1.8882, 0, 330.7323, 11.142, 6.35],
+          "normal": [-0.96593, 0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [331.8368, 12.2137, 0, 336.4689, 15.2933, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 5,
+          "box": [338.4476, 15, 0, 344.608, 16.5385, 6.35],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [329.7017, 0, 0, 368.5, 0, 6.35], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [328.2017, 0, 0, 370, 17, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [328.2017, 0, 6.35, 370, 17, 6.35], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [370, 1.5, 0, 370, 15.5, 6.35], "normal": [1, 0, 0] }
+      ],
+      "rims": [
+        { "box": [368.5, 0, 0, 370, 1.5, 0], "axis": [0, 0, 1] },
+        { "box": [368.5, 0, 6.35, 370, 1.5, 6.35], "axis": [0, 0, 1] },
+        { "box": [328.2017, 0, 0, 329.7017, 1.8882, 0], "axis": [0, 0, 1] },
+        { "box": [328.2017, 0, 6.35, 329.7017, 1.8882, 6.35], "axis": [0, 0, 1] },
+        { "box": [368.5, 15.5, 0, 370, 17, 0], "axis": [0, 0, 1] },
+        { "box": [368.5, 15.5, 6.35, 370, 17, 6.35], "axis": [0, 0, 1] },
+        { "box": [344.608, 16.5385, 0, 345.6904, 17, 0], "axis": [0, 0, 1] },
+        { "box": [344.608, 16.5385, 6.35, 345.6904, 17, 6.35], "axis": [0, 0, 1] },
+        { "box": [330.7323, 11.142, 0, 331.8368, 12.2137, 0], "axis": [0, 0, 1] },
+        { "box": [330.7323, 11.142, 6.35, 331.8368, 12.2137, 6.35], "axis": [0, 0, 1] },
+        { "box": [336.4689, 15.2933, 0, 338.4476, 15.9108, 0], "axis": [0, 0, 1] },
+        { "box": [336.4689, 15.2933, 6.35, 338.4476, 15.9108, 6.35], "axis": [0, 0, 1] },
+        { "box": [331.8368, 12.2137, 0, 336.4689, 15.2933, 0], "axis": [0, 0, 1] },
+        { "box": [338.4476, 15, 0, 344.608, 16.5385, 0], "axis": [0, 0, 1] },
+        { "box": [331.8368, 12.2137, 6.35, 336.4689, 15.2933, 6.35], "axis": [0, 0, 1] },
+        { "box": [338.4476, 15, 6.35, 344.608, 16.5385, 6.35], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [368.5, 0, 0],
+        [368.5, 0, 6.35],
+        [370, 1.5, 0],
+        [370, 1.5, 6.35],
+        [328.2528, 1.8882, 0],
+        [328.2528, 1.8882, 6.35],
+        [329.7017, 0, 0],
+        [329.7017, 0, 6.35],
+        [368.5, 17, 0],
+        [368.5, 17, 6.35],
+        [370, 15.5, 0],
+        [370, 15.5, 6.35],
+        [345.6904, 17, 0],
+        [345.6904, 17, 6.35],
+        [344.608, 16.5385, 0],
+        [344.608, 16.5385, 6.35],
+        [330.7323, 11.142, 0],
+        [330.7323, 11.142, 6.35],
+        [331.8368, 12.2137, 0],
+        [331.8368, 12.2137, 6.35],
+        [336.4689, 15.2933, 0],
+        [336.4689, 15.2933, 6.35],
+        [338.4476, 15.7006, 0],
+        [338.4476, 15.7006, 6.35]
+      ]
+    },
+    {
+      "box": [335.0121, 23, 0, 370, 40, 6.35],
+      "volume": 3523.9912,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, 38.5, 0, 370, 40, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, 23, 0, 370, 24.5, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [338.1669, 38.8882, 0, 339.6158, 40, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [344.608, 23, 0, 345.6904, 23.4615, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [335.0121, 25.8247, 0, 335.4839, 27.3051, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [336.4689, 24.0892, 0, 338.4476, 24.7067, 6.35],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [345.6904, 23, 0, 368.5, 23, 6.35], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [335.0632, 27.3051, 0, 338.1669, 38.8882, 6.35],
+          "normal": [-0.96593, 0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [335.4839, 24.7067, 0, 336.4689, 25.8247, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 5,
+          "box": [338.4476, 23.4615, 0, 344.608, 25, 6.35],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [335.0121, 23, 0, 370, 40, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [335.0121, 23, 6.35, 370, 40, 6.35], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [370, 24.5, 0, 370, 38.5, 6.35], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [339.6158, 40, 0, 368.5, 40, 6.35], "normal": [0, 1, 0] }
+      ],
+      "rims": [
+        { "box": [368.5, 38.5, 0, 370, 40, 0], "axis": [0, 0, 1] },
+        { "box": [368.5, 38.5, 6.35, 370, 40, 6.35], "axis": [0, 0, 1] },
+        { "box": [368.5, 23, 0, 370, 24.5, 0], "axis": [0, 0, 1] },
+        { "box": [368.5, 23, 6.35, 370, 24.5, 6.35], "axis": [0, 0, 1] },
+        { "box": [338.1669, 38.8882, 0, 339.6158, 40, 0], "axis": [0, 0, 1] },
+        { "box": [338.1669, 38.8882, 6.35, 339.6158, 40, 6.35], "axis": [0, 0, 1] },
+        { "box": [344.608, 23, 0, 345.6904, 23.4615, 0], "axis": [0, 0, 1] },
+        { "box": [344.608, 23, 6.35, 345.6904, 23.4615, 6.35], "axis": [0, 0, 1] },
+        { "box": [335.0121, 25.8247, 0, 335.4839, 27.3051, 0], "axis": [0, 0, 1] },
+        { "box": [335.0121, 25.8247, 6.35, 335.4839, 27.3051, 6.35], "axis": [0, 0, 1] },
+        { "box": [336.4689, 24.0892, 0, 338.4476, 24.7067, 0], "axis": [0, 0, 1] },
+        { "box": [336.4689, 24.0892, 6.35, 338.4476, 24.7067, 6.35], "axis": [0, 0, 1] },
+        { "box": [335.4839, 24.7067, 0, 336.4689, 25.8247, 0], "axis": [0, 0, 1] },
+        { "box": [338.4476, 23.4615, 0, 344.608, 25, 0], "axis": [0, 0, 1] },
+        { "box": [335.4839, 24.7067, 6.35, 336.4689, 25.8247, 6.35], "axis": [0, 0, 1] },
+        { "box": [338.4476, 23.4615, 6.35, 344.608, 25, 6.35], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [370, 38.5, 0],
+        [368.5, 40, 0],
+        [370, 38.5, 6.35],
+        [368.5, 40, 6.35],
+        [368.5, 23, 0],
+        [368.5, 23, 6.35],
+        [370, 24.5, 0],
+        [370, 24.5, 6.35],
+        [338.1669, 38.8882, 0],
+        [338.1669, 38.8882, 6.35],
+        [339.6158, 40, 0],
+        [339.6158, 40, 6.35],
+        [345.6904, 23, 0],
+        [345.6904, 23, 6.35],
+        [344.608, 23.4615, 0],
+        [344.608, 23.4615, 6.35],
+        [335.0632, 27.3051, 0],
+        [335.0632, 27.3051, 6.35],
+        [335.4839, 25.8247, 0],
+        [335.4839, 25.8247, 6.35],
+        [336.4689, 24.7067, 0],
+        [336.4689, 24.7067, 6.35],
+        [338.4476, 24.2994, 0],
+        [338.4476, 24.2994, 6.35]
+      ]
+    },
+    {
+      "box": [310, 23, 0, 331.7983, 40, 6.35],
+      "volume": 2024.0981,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, 38.5, 0, 311.5, 40, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [330.2983, 38.1118, 0, 331.7983, 40, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, 23, 0, 311.5, 24.5, 6.35],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [321.6334, 23, 0, 322.9544, 23.7895, 6.35],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [328.1632, 27.7863, 0, 329.2677, 28.858, 6.35],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [311.5, 23, 0, 321.6334, 23, 6.35], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [329.2677, 28.858, 0, 331.7472, 38.1118, 6.35],
+          "normal": [0.96593, -0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [322.9544, 23.7895, 0, 328.1632, 27.7863, 6.35],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [310, 23, 0, 331.7983, 40, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [310, 23, 6.35, 331.7983, 40, 6.35], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [311.5, 40, 0, 330.2983, 40, 6.35], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [310, 24.5, 0, 310, 38.5, 6.35], "normal": [-1, 0, 0] }
+      ],
+      "rims": [
+        { "box": [310, 38.5, 0, 311.5, 40, 0], "axis": [0, 0, 1] },
+        { "box": [310, 38.5, 6.35, 311.5, 40, 6.35], "axis": [0, 0, 1] },
+        { "box": [330.2983, 38.1118, 0, 331.7983, 40, 0], "axis": [0, 0, 1] },
+        { "box": [330.2983, 38.1118, 6.35, 331.7983, 40, 6.35], "axis": [0, 0, 1] },
+        { "box": [310, 23, 0, 311.5, 24.5, 0], "axis": [0, 0, 1] },
+        { "box": [310, 23, 6.35, 311.5, 24.5, 6.35], "axis": [0, 0, 1] },
+        { "box": [321.6334, 23, 0, 322.9544, 23.7895, 0], "axis": [0, 0, 1] },
+        { "box": [321.6334, 23, 6.35, 322.9544, 23.7895, 6.35], "axis": [0, 0, 1] },
+        { "box": [328.1632, 27.7863, 0, 329.2677, 28.858, 0], "axis": [0, 0, 1] },
+        { "box": [328.1632, 27.7863, 6.35, 329.2677, 28.858, 6.35], "axis": [0, 0, 1] },
+        { "box": [322.9544, 23.7895, 0, 328.1632, 27.7863, 0], "axis": [0, 0, 1] },
+        { "box": [322.9544, 23.7895, 6.35, 328.1632, 27.7863, 6.35], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [311.5, 40, 0],
+        [310, 38.5, 0],
+        [311.5, 40, 6.35],
+        [310, 38.5, 6.35],
+        [331.7472, 38.1118, 0],
+        [331.7472, 38.1118, 6.35],
+        [330.2983, 40, 0],
+        [330.2983, 40, 6.35],
+        [311.5, 23, 0],
+        [311.5, 23, 6.35],
+        [310, 24.5, 0],
+        [310, 24.5, 6.35],
+        [321.6334, 23, 0],
+        [321.6334, 23, 6.35],
+        [322.9544, 23.7895, 0],
+        [322.9544, 23.7895, 6.35],
+        [329.2677, 28.858, 0],
+        [329.2677, 28.858, 6.35],
+        [328.1632, 27.7863, 0],
+        [328.1632, 27.7863, 6.35]
+      ]
+    },
+    {
+      "box": [390, 0, 0, 420, 23, 6],
+      "volume": 3960,
+      "faces": [
+        { "kind": "plane", "box": [390, 0, 0, 420, 0, 6], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [390, 0, 0, 420, 23, 0], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [390, 0, 6, 420, 23, 6], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [420, 0, 0, 420, 20, 6], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [410, 20, 0, 420, 20, 6], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [410, 20, 0, 410, 23, 6], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [390, 23, 0, 410, 23, 6], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [390, 0, 0, 390, 23, 6], "normal": [-1, 0, 0] }
+      ],
+      "rims": [],
+      "corners": [
+        [390, 0, 0],
+        [390, 0, 6],
+        [420, 0, 0],
+        [420, 0, 6],
+        [420, 20, 0],
+        [420, 20, 6],
+        [410, 20, 0],
+        [410, 20, 6],
+        [410, 23, 0],
+        [410, 23, 6],
+        [390, 23, 0],
+        [390, 23, 6]
+      ]
+    },
+    {
+      "box": [140, -40, -10, 190, 0, 0],
+      "volume": 17931.8585,
+      "faces": [
+        { "kind": "plane", "box": [140, 0, -10, 190, 0, 0], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [190, -40, -10, 190, 0, 0], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [140, -40, -10, 190, -40, 0], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [140, -40, -10, 140, 0, 0], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [150, -10, -10, 160, -10, 0], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [160, -20, -10, 160, -10, 0], "normal": [-1, 0, 0] },
+        { "kind": "plane", "box": [150, -20, -10, 160, -20, 0], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [150, -20, -10, 150, -10, 0], "normal": [1, 0, 0] },
+        {
+          "kind": "cylinder",
+          "radius": 5,
+          "box": [170, -25, -10, 180, -15, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 3,
+          "box": [162, -33, -10, 168, -27, 0],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [140, -40, 0, 190, 0, 0], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [140, -40, -10, 190, 0, -10], "normal": [0, 0, -1] }
+      ],
+      "rims": [
+        { "box": [170, -25, 0, 180, -15, 0], "axis": [0, 0, -1] },
+        { "box": [170, -25, -10, 180, -15, -10], "axis": [0, 0, -1] },
+        { "box": [162, -33, 0, 168, -27, 0], "axis": [0, 0, -1] },
+        { "box": [162, -33, -10, 168, -27, -10], "axis": [0, 0, 1] }
+      ],
+      "corners": [
+        [140, 0, 0],
+        [140, 0, -10],
+        [190, 0, 0],
+        [190, 0, -10],
+        [190, -40, 0],
+        [190, -40, -10],
+        [140, -40, 0],
+        [140, -40, -10],
+        [150, -10, 0],
+        [150, -10, -10],
+        [160, -10, 0],
+        [160, -10, -10],
+        [160, -20, 0],
+        [160, -20, -10],
+        [150, -20, 0],
+        [150, -20, -10]
+      ]
+    },
+    {
+      "box": [310, -17, -6.35, 324.9879, 0, 0],
+      "volume": 1438.5053,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, -1.5, -6.35, 311.5, 0, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [320.3842, -1.1118, -6.35, 321.8331, 0, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, -17, -6.35, 311.5, -15.5, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [321.6334, -17, -6.35, 322.9544, -16.2105, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [324.5161, -14.1753, -6.35, 324.9879, -12.6949, 0],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [311.5, -17, -6.35, 321.6334, -17, 0], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [321.8331, -12.6949, -6.35, 324.9368, -1.1118, 0],
+          "normal": [0.96593, 0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [322.9544, -16.2105, -6.35, 324.5161, -14.1753, 0],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [311.5, 0, -6.35, 320.3842, 0, 0], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [310, -17, 0, 324.9879, 0, 0], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [310, -17, -6.35, 324.9879, 0, -6.35], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [310, -15.5, -6.35, 310, -1.5, 0], "normal": [-1, 0, 0] }
+      ],
+      "rims": [
+        { "box": [310, -1.5, 0, 311.5, 0, 0], "axis": [0, 0, -1] },
+        { "box": [310, -1.5, -6.35, 311.5, 0, -6.35], "axis": [0, 0, -1] },
+        { "box": [320.3842, -1.1118, 0, 321.8331, 0, 0], "axis": [0, 0, -1] },
+        { "box": [320.3842, -1.1118, -6.35, 321.8331, 0, -6.35], "axis": [0, 0, -1] },
+        { "box": [310, -17, 0, 311.5, -15.5, 0], "axis": [0, 0, -1] },
+        { "box": [310, -17, -6.35, 311.5, -15.5, -6.35], "axis": [0, 0, -1] },
+        { "box": [321.6334, -17, 0, 322.9544, -16.2105, 0], "axis": [0, 0, -1] },
+        { "box": [321.6334, -17, -6.35, 322.9544, -16.2105, -6.35], "axis": [0, 0, -1] },
+        { "box": [324.5161, -14.1753, 0, 324.9879, -12.6949, 0], "axis": [0, 0, -1] },
+        { "box": [324.5161, -14.1753, -6.35, 324.9879, -12.6949, -6.35], "axis": [0, 0, -1] },
+        { "box": [322.9544, -16.2105, 0, 324.5161, -14.1753, 0], "axis": [0, 0, -1] },
+        { "box": [322.9544, -16.2105, -6.35, 324.5161, -14.1753, -6.35], "axis": [0, 0, -1] }
+      ],
+      "corners": [
+        [311.5, 0, 0],
+        [311.5, 0, -6.35],
+        [310, -1.5, 0],
+        [310, -1.5, -6.35],
+        [321.8331, -1.1118, 0],
+        [321.8331, -1.1118, -6.35],
+        [320.3842, 0, 0],
+        [320.3842, 0, -6.35],
+        [311.5, -17, 0],
+        [311.5, -17, -6.35],
+        [310, -15.5, 0],
+        [310, -15.5, -6.35],
+        [321.6334, -17, 0],
+        [321.6334, -17, -6.35],
+        [322.9544, -16.2105, 0],
+        [322.9544, -16.2105, -6.35],
+        [324.9368, -12.6949, 0],
+        [324.9368, -12.6949, -6.35],
+        [324.5161, -14.1753, 0],
+        [324.5161, -14.1753, -6.35]
+      ]
+    },
+    {
+      "box": [328.2017, -17, -6.35, 370, 0, 0],
+      "volume": 4109.584,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, -1.5, -6.35, 370, 0, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [328.2017, -1.8882, -6.35, 329.7017, 0, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, -17, -6.35, 370, -15.5, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [344.608, -17, -6.35, 345.6904, -16.5385, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [330.7323, -12.2137, -6.35, 331.8368, -11.142, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [336.4689, -15.9108, -6.35, 338.4476, -15.2933, 0],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [345.6904, -17, -6.35, 368.5, -17, 0], "normal": [0, -1, 0] },
+        {
+          "kind": "plane",
+          "box": [328.2528, -11.142, -6.35, 330.7323, -1.8882, 0],
+          "normal": [-0.96593, -0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [331.8368, -15.2933, -6.35, 336.4689, -12.2137, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 5,
+          "box": [338.4476, -16.5385, -6.35, 344.608, -15, 0],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [329.7017, 0, -6.35, 368.5, 0, 0], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [328.2017, -17, 0, 370, 0, 0], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [328.2017, -17, -6.35, 370, 0, -6.35], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [370, -15.5, -6.35, 370, -1.5, 0], "normal": [1, 0, 0] }
+      ],
+      "rims": [
+        { "box": [368.5, -1.5, 0, 370, 0, 0], "axis": [0, 0, -1] },
+        { "box": [368.5, -1.5, -6.35, 370, 0, -6.35], "axis": [0, 0, -1] },
+        { "box": [328.2017, -1.8882, 0, 329.7017, 0, 0], "axis": [0, 0, -1] },
+        { "box": [328.2017, -1.8882, -6.35, 329.7017, 0, -6.35], "axis": [0, 0, -1] },
+        { "box": [368.5, -17, 0, 370, -15.5, 0], "axis": [0, 0, -1] },
+        { "box": [368.5, -17, -6.35, 370, -15.5, -6.35], "axis": [0, 0, -1] },
+        { "box": [344.608, -17, 0, 345.6904, -16.5385, 0], "axis": [0, 0, -1] },
+        { "box": [344.608, -17, -6.35, 345.6904, -16.5385, -6.35], "axis": [0, 0, -1] },
+        { "box": [330.7323, -12.2137, 0, 331.8368, -11.142, 0], "axis": [0, 0, -1] },
+        { "box": [330.7323, -12.2137, -6.35, 331.8368, -11.142, -6.35], "axis": [0, 0, -1] },
+        { "box": [336.4689, -15.9108, 0, 338.4476, -15.2933, 0], "axis": [0, 0, -1] },
+        { "box": [336.4689, -15.9108, -6.35, 338.4476, -15.2933, -6.35], "axis": [0, 0, -1] },
+        { "box": [331.8368, -15.2933, 0, 336.4689, -12.2137, 0], "axis": [0, 0, -1] },
+        { "box": [338.4476, -16.5385, 0, 344.608, -15, 0], "axis": [0, 0, -1] },
+        { "box": [331.8368, -15.2933, -6.35, 336.4689, -12.2137, -6.35], "axis": [0, 0, -1] },
+        { "box": [338.4476, -16.5385, -6.35, 344.608, -15, -6.35], "axis": [0, 0, -1] }
+      ],
+      "corners": [
+        [368.5, 0, 0],
+        [368.5, 0, -6.35],
+        [370, -1.5, 0],
+        [370, -1.5, -6.35],
+        [328.2528, -1.8882, 0],
+        [328.2528, -1.8882, -6.35],
+        [329.7017, 0, 0],
+        [329.7017, 0, -6.35],
+        [368.5, -17, 0],
+        [368.5, -17, -6.35],
+        [370, -15.5, 0],
+        [370, -15.5, -6.35],
+        [345.6904, -17, 0],
+        [345.6904, -17, -6.35],
+        [344.608, -16.5385, 0],
+        [344.608, -16.5385, -6.35],
+        [330.7323, -11.142, 0],
+        [330.7323, -11.142, -6.35],
+        [331.8368, -12.2137, 0],
+        [331.8368, -12.2137, -6.35],
+        [336.4689, -15.2933, 0],
+        [336.4689, -15.2933, -6.35],
+        [338.4476, -15.7006, 0],
+        [338.4476, -15.7006, -6.35]
+      ]
+    },
+    {
+      "box": [335.0121, -40, -6.35, 370, -23, 0],
+      "volume": 3523.9912,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, -40, -6.35, 370, -38.5, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [368.5, -24.5, -6.35, 370, -23, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [338.1669, -40, -6.35, 339.6158, -38.8882, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [344.608, -23.4615, -6.35, 345.6904, -23, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [335.0121, -27.3051, -6.35, 335.4839, -25.8247, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [336.4689, -24.7067, -6.35, 338.4476, -24.0892, 0],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [345.6904, -23, -6.35, 368.5, -23, 0], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [335.0632, -38.8882, -6.35, 338.1669, -27.3051, 0],
+          "normal": [-0.96593, -0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [335.4839, -25.8247, -6.35, 336.4689, -24.7067, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 5,
+          "box": [338.4476, -25, -6.35, 344.608, -23.4615, 0],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [335.0121, -40, 0, 370, -23, 0], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [335.0121, -40, -6.35, 370, -23, -6.35], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [370, -38.5, -6.35, 370, -24.5, 0], "normal": [1, 0, 0] },
+        { "kind": "plane", "box": [339.6158, -40, -6.35, 368.5, -40, 0], "normal": [0, -1, 0] }
+      ],
+      "rims": [
+        { "box": [368.5, -40, 0, 370, -38.5, 0], "axis": [0, 0, -1] },
+        { "box": [368.5, -40, -6.35, 370, -38.5, -6.35], "axis": [0, 0, -1] },
+        { "box": [368.5, -24.5, 0, 370, -23, 0], "axis": [0, 0, -1] },
+        { "box": [368.5, -24.5, -6.35, 370, -23, -6.35], "axis": [0, 0, -1] },
+        { "box": [338.1669, -40, 0, 339.6158, -38.8882, 0], "axis": [0, 0, -1] },
+        { "box": [338.1669, -40, -6.35, 339.6158, -38.8882, -6.35], "axis": [0, 0, -1] },
+        { "box": [344.608, -23.4615, 0, 345.6904, -23, 0], "axis": [0, 0, -1] },
+        { "box": [344.608, -23.4615, -6.35, 345.6904, -23, -6.35], "axis": [0, 0, -1] },
+        { "box": [335.0121, -27.3051, 0, 335.4839, -25.8247, 0], "axis": [0, 0, -1] },
+        { "box": [335.0121, -27.3051, -6.35, 335.4839, -25.8247, -6.35], "axis": [0, 0, -1] },
+        { "box": [336.4689, -24.7067, 0, 338.4476, -24.0892, 0], "axis": [0, 0, -1] },
+        { "box": [336.4689, -24.7067, -6.35, 338.4476, -24.0892, -6.35], "axis": [0, 0, -1] },
+        { "box": [335.4839, -25.8247, 0, 336.4689, -24.7067, 0], "axis": [0, 0, -1] },
+        { "box": [338.4476, -25, 0, 344.608, -23.4615, 0], "axis": [0, 0, -1] },
+        { "box": [335.4839, -25.8247, -6.35, 336.4689, -24.7067, -6.35], "axis": [0, 0, -1] },
+        { "box": [338.4476, -25, -6.35, 344.608, -23.4615, -6.35], "axis": [0, 0, -1] }
+      ],
+      "corners": [
+        [370, -38.5, 0],
+        [368.5, -40, 0],
+        [370, -38.5, -6.35],
+        [368.5, -40, -6.35],
+        [368.5, -23, 0],
+        [368.5, -23, -6.35],
+        [370, -24.5, 0],
+        [370, -24.5, -6.35],
+        [338.1669, -38.8882, 0],
+        [338.1669, -38.8882, -6.35],
+        [339.6158, -40, 0],
+        [339.6158, -40, -6.35],
+        [345.6904, -23, 0],
+        [345.6904, -23, -6.35],
+        [344.608, -23.4615, 0],
+        [344.608, -23.4615, -6.35],
+        [335.0632, -27.3051, 0],
+        [335.0632, -27.3051, -6.35],
+        [335.4839, -25.8247, 0],
+        [335.4839, -25.8247, -6.35],
+        [336.4689, -24.7067, 0],
+        [336.4689, -24.7067, -6.35],
+        [338.4476, -24.2994, 0],
+        [338.4476, -24.2994, -6.35]
+      ]
+    },
+    {
+      "box": [310, -40, -6.35, 331.7983, -23, 0],
+      "volume": 2024.0981,
+      "faces": [
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, -40, -6.35, 311.5, -38.5, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [330.2983, -40, -6.35, 331.7983, -38.1118, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [310, -24.5, -6.35, 311.5, -23, 0],
+          "axis": [0, 0, -1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [321.6334, -23.7895, -6.35, 322.9544, -23, 0],
+          "axis": [0, 0, 1]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 1.5,
+          "box": [328.1632, -28.858, -6.35, 329.2677, -27.7863, 0],
+          "axis": [0, 0, 1]
+        },
+        { "kind": "plane", "box": [311.5, -23, -6.35, 321.6334, -23, 0], "normal": [0, 1, 0] },
+        {
+          "kind": "plane",
+          "box": [329.2677, -38.1118, -6.35, 331.7472, -28.858, 0],
+          "normal": [0.96593, 0.25882, 0]
+        },
+        {
+          "kind": "cylinder",
+          "radius": 8,
+          "box": [322.9544, -27.7863, -6.35, 328.1632, -23.7895, 0],
+          "axis": [0, 0, -1]
+        },
+        { "kind": "plane", "box": [310, -40, 0, 331.7983, -23, 0], "normal": [0, 0, 1] },
+        { "kind": "plane", "box": [310, -40, -6.35, 331.7983, -23, -6.35], "normal": [0, 0, -1] },
+        { "kind": "plane", "box": [311.5, -40, -6.35, 330.2983, -40, 0], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [310, -38.5, -6.35, 310, -24.5, 0], "normal": [-1, 0, 0] }
+      ],
+      "rims": [
+        { "box": [310, -40, 0, 311.5, -38.5, 0], "axis": [0, 0, -1] },
+        { "box": [310, -40, -6.35, 311.5, -38.5, -6.35], "axis": [0, 0, -1] },
+        { "box": [330.2983, -40, 0, 331.7983, -38.1118, 0], "axis": [0, 0, -1] },
+        { "box": [330.2983, -40, -6.35, 331.7983, -38.1118, -6.35], "axis": [0, 0, -1] },
+        { "box": [310, -24.5, 0, 311.5, -23, 0], "axis": [0, 0, -1] },
+        { "box": [310, -24.5, -6.35, 311.5, -23, -6.35], "axis": [0, 0, -1] },
+        { "box": [321.6334, -23.7895, 0, 322.9544, -23, 0], "axis": [0, 0, -1] },
+        { "box": [321.6334, -23.7895, -6.35, 322.9544, -23, -6.35], "axis": [0, 0, -1] },
+        { "box": [328.1632, -28.858, 0, 329.2677, -27.7863, 0], "axis": [0, 0, -1] },
+        { "box": [328.1632, -28.858, -6.35, 329.2677, -27.7863, -6.35], "axis": [0, 0, -1] },
+        { "box": [322.9544, -27.7863, 0, 328.1632, -23.7895, 0], "axis": [0, 0, -1] },
+        { "box": [322.9544, -27.7863, -6.35, 328.1632, -23.7895, -6.35], "axis": [0, 0, -1] }
+      ],
+      "corners": [
+        [311.5, -40, 0],
+        [310, -38.5, 0],
+        [311.5, -40, -6.35],
+        [310, -38.5, -6.35],
+        [331.7472, -38.1118, 0],
+        [331.7472, -38.1118, -6.35],
+        [330.2983, -40, 0],
+        [330.2983, -40, -6.35],
+        [311.5, -23, 0],
+        [311.5, -23, -6.35],
+        [310, -24.5, 0],
+        [310, -24.5, -6.35],
+        [321.6334, -23, 0],
+        [321.6334, -23, -6.35],
+        [322.9544, -23.7895, 0],
+        [322.9544, -23.7895, -6.35],
+        [329.2677, -28.858, 0],
+        [329.2677, -28.858, -6.35],
+        [328.1632, -27.7863, 0],
+        [328.1632, -27.7863, -6.35]
+      ]
+    }
+  ],
+  "surfaces": [
+    {
+      "box": [260, 0, 0, 290, 0, 10],
+      "volume": 0,
+      "faces": [{ "kind": "plane", "box": [260, 0, 0, 290, 0, 10], "normal": [0, -1, 0] }],
+      "rims": [],
+      "corners": [
+        [260, 0, 0],
+        [260, 0, 10],
+        [290, 0, 0],
+        [290, 0, 10]
+      ]
+    },
+    {
+      "box": [260, 10, 0, 290, 10, 10],
+      "volume": 0,
+      "faces": [{ "kind": "plane", "box": [260, 10, 0, 290, 10, 10], "normal": [0, 1, 0] }],
+      "rims": [],
+      "corners": [
+        [290, 10, 0],
+        [290, 10, 10],
+        [260, 10, 0],
+        [260, 10, 10]
+      ]
+    },
+    {
+      "box": [260, 20, 0, 275, 35, 10],
+      "volume": 0,
+      "faces": [
+        { "kind": "plane", "box": [260, 20, 0, 275, 20, 10], "normal": [0, -1, 0] },
+        { "kind": "plane", "box": [275, 20, 0, 275, 35, 10], "normal": [1, 0, 0] }
+      ],
+      "rims": [],
+      "corners": [
+        [260, 20, 0],
+        [260, 20, 10],
+        [275, 35, 0],
+        [275, 35, 10],
+        [275, 20, 0],
+        [275, 20, 10]
+      ]
+    },
+    {
+      "box": [283, 24, 0, 291, 32, 10],
+      "volume": 0,
+      "faces": [
+        { "kind": "cylinder", "radius": 4, "box": [283, 24, 0, 291, 32, 10], "axis": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [283, 24, 0, 291, 32, 0], "axis": [0, 0, 1] },
+        { "box": [283, 24, 10, 291, 32, 10], "axis": [0, 0, 1] }
+      ],
+      "corners": []
+    },
+    {
+      "box": [260, 0, -12, 290, 0, 0],
+      "volume": 0,
+      "faces": [{ "kind": "plane", "box": [260, 0, -12, 290, 0, 0], "normal": [0, 1, 0] }],
+      "rims": [],
+      "corners": [
+        [260, 0, 0],
+        [260, 0, -12],
+        [290, 0, 0],
+        [290, 0, -12]
+      ]
+    },
+    {
+      "box": [260, 10, -12, 290, 10, 0],
+      "volume": 0,
+      "faces": [{ "kind": "plane", "box": [260, 10, -12, 290, 10, 0], "normal": [0, -1, 0] }],
+      "rims": [],
+      "corners": [
+        [290, 10, 0],
+        [290, 10, -12],
+        [260, 10, 0],
+        [260, 10, -12]
+      ]
+    },
+    {
+      "box": [260, 20, -12, 275, 35, 0],
+      "volume": 0,
+      "faces": [
+        { "kind": "plane", "box": [260, 20, -12, 275, 20, 0], "normal": [0, 1, 0] },
+        { "kind": "plane", "box": [275, 20, -12, 275, 35, 0], "normal": [-1, 0, 0] }
+      ],
+      "rims": [],
+      "corners": [
+        [260, 20, 0],
+        [260, 20, -12],
+        [275, 35, 0],
+        [275, 35, -12],
+        [275, 20, 0],
+        [275, 20, -12]
+      ]
+    },
+    {
+      "box": [283, 24, -12, 291, 32, 0],
+      "volume": 0,
+      "faces": [
+        { "kind": "cylinder", "radius": 4, "box": [283, 24, -12, 291, 32, 0], "axis": [0, 0, 1] }
+      ],
+      "rims": [
+        { "box": [283, 24, 0, 291, 32, 0], "axis": [0, 0, 1] },
+        { "box": [283, 24, -12, 291, 32, -12], "axis": [0, 0, 1] }
+      ],
+      "corners": []
+    }
+  ],
+  "sketchFaces": [
+    [80, 0, 0, 120, 35, 0],
+    [107, 23, 0, 117, 33, 0],
+    [150, 10, 0, 160, 20, 0],
+    [170, 15, 0, 180, 25, 0],
+    [140, 0, 0, 190, 40, 0],
+    [150, 10, 10, 160, 20, 10],
+    [170, 15, 10, 180, 25, 10],
+    [140, 0, 10, 190, 40, 10],
+    [210, 0, 0, 240, 30, 0],
+    [210, 0, 0, 240, 30, 0],
+    [283, 24, 0, 291, 32, 0],
+    [310, 0, 0, 370, 40, 0],
+    [300, 17, 0, 322.5838, 23, 0],
+    [345, 17, 0, 380, 23, 0],
+    [329.0217, 26.387, 0, 348.4269, 78.732, 0],
+    [311.5731, -38.732, 0, 330.9783, 13.613, 0],
+    [322.5838, 13.613, 0, 326.0903, 17, 0],
+    [337.2727, 15, 0, 345, 17, 0],
+    [337.2727, 23, 0, 345, 25, 0],
+    [322.5838, 23, 0, 329.0217, 27.94, 0],
+    [330.9783, 12.06, 0, 337.2727, 17, 0],
+    [337, 16.6672, 0, 337.4162, 17, 0],
+    [337, 23, 0, 337.4162, 23.3328, 0],
+    [333.9097, 23, 0, 337.2727, 26.387, 0],
+    [322, 17, 0, 327.698, 23, 0],
+    [326.0903, 17, 0, 333.9097, 23, 0],
+    [325.1828, 12, 0, 332.302, 17, 0],
+    [332.302, 17, 0, 337, 23, 0],
+    [336, 17, 0, 338, 23, 0],
+    [337.4162, 17, 0, 346, 23, 0],
+    [327.698, 23, 0, 334.8172, 28, 0],
+    [390, 0, 0, 420, 23, 0],
+    [390, 0, 6, 420, 23, 6]
+  ],
+  "sketchEdges": [
+    [0, 0, 0, 30, 0, 0],
+    [30, 0, 0, 30, 30, 0],
+    [30, 15, 0, 55.9808, 30, 0],
+    [38.7735, 15, 0, 55.9808, 39.5746, 0],
+    [36.965, 39.5746, 0, 41.2292, 53.5018, 0],
+    [80, 0, 0, 120, 0, 0],
+    [120, 0, 0, 120, 15, 0],
+    [100, 15, 0, 120, 15, 0],
+    [100, 15, 0, 100, 35, 0],
+    [80, 35, 0, 100, 35, 0],
+    [80, 0, 0, 80, 35, 0],
+    [107, 23, 0, 117, 33, 0],
+    [80, 0, 0, 120, 0, 0],
+    [120, 0, 0, 120, 15, 0],
+    [100, 15, 0, 120, 15, 0],
+    [100, 15, 0, 100, 35, 0],
+    [80, 35, 0, 100, 35, 0],
+    [80, 0, 0, 80, 35, 0],
+    [107, 23, 0, 117, 33, 0],
+    [140, 0, 0, 190, 0, 0],
+    [190, 0, 0, 190, 40, 0],
+    [140, 40, 0, 190, 40, 0],
+    [140, 0, 0, 140, 40, 0],
+    [150, 10, 0, 160, 10, 0],
+    [160, 10, 0, 160, 20, 0],
+    [150, 20, 0, 160, 20, 0],
+    [150, 10, 0, 150, 20, 0],
+    [170, 15, 0, 180, 25, 0],
+    [140, 0, 0, 190, 0, 0],
+    [190, 0, 0, 190, 40, 0],
+    [140, 40, 0, 190, 40, 0],
+    [140, 0, 0, 140, 40, 0],
+    [150, 10, 0, 160, 10, 0],
+    [160, 10, 0, 160, 20, 0],
+    [150, 20, 0, 160, 20, 0],
+    [150, 10, 0, 150, 20, 0],
+    [170, 15, 0, 180, 25, 0],
+    [140, 0, 10, 190, 0, 10],
+    [190, 0, 10, 190, 40, 10],
+    [140, 40, 10, 190, 40, 10],
+    [140, 0, 10, 140, 40, 10],
+    [150, 10, 10, 160, 10, 10],
+    [160, 10, 10, 160, 20, 10],
+    [150, 20, 10, 160, 20, 10],
+    [150, 10, 10, 150, 20, 10],
+    [170, 15, 10, 180, 25, 10],
+    [210, 0, 0, 240, 0, 0],
+    [240, 0, 0, 240, 30, 0],
+    [210, 30, 0, 240, 30, 0],
+    [210, 0, 0, 210, 30, 0],
+    [210, 0, 0, 240, 0, 0],
+    [240, 0, 0, 240, 30, 0],
+    [210, 30, 0, 240, 30, 0],
+    [210, 0, 0, 210, 30, 0],
+    [210, 0, 0, 240, 0, 0],
+    [240, 0, 0, 240, 30, 0],
+    [210, 30, 0, 240, 30, 0],
+    [210, 0, 0, 210, 30, 0],
+    [260, 0, 0, 290, 0, 0],
+    [260, 10, 0, 290, 10, 0],
+    [260, 20, 0, 275, 20, 0],
+    [275, 20, 0, 275, 35, 0],
+    [283, 24, 0, 291, 32, 0],
+    [283, 24, 0, 291, 32, 0],
+    [310, 0, 0, 370, 0, 0],
+    [370, 0, 0, 370, 40, 0],
+    [310, 40, 0, 370, 40, 0],
+    [310, 0, 0, 310, 40, 0],
+    [310, 0, 0, 370, 0, 0],
+    [370, 0, 0, 370, 40, 0],
+    [310, 40, 0, 370, 40, 0],
+    [310, 0, 0, 310, 40, 0],
+    [300, 17, 0, 380, 17, 0],
+    [380, 17, 0, 380, 23, 0],
+    [300, 23, 0, 380, 23, 0],
+    [300, 17, 0, 300, 23, 0],
+    [311.5731, -37.1791, 0, 342.6314, 78.732, 0],
+    [311.5731, -38.732, 0, 317.3686, -37.1791, 0],
+    [317.3686, -38.732, 0, 348.4269, 77.1791, 0],
+    [342.6314, 77.1791, 0, 348.4269, 78.732, 0],
+    [322, 12, 0, 338, 28, 0],
+    [336, 15, 0, 346, 25, 0],
+    [300, 17, 0, 322.5838, 17, 0],
+    [322.5838, 17, 0, 326.0903, 17, 0],
+    [326.0903, 17, 0, 332.302, 17, 0],
+    [332.302, 17, 0, 337, 17, 0],
+    [337, 17, 0, 337.4162, 17, 0],
+    [337.4162, 17, 0, 345, 17, 0],
+    [345, 17, 0, 380, 17, 0],
+    [380, 17, 0, 380, 23, 0],
+    [345, 23, 0, 380, 23, 0],
+    [337.4162, 23, 0, 345, 23, 0],
+    [337, 23, 0, 337.4162, 23, 0],
+    [333.9097, 23, 0, 337, 23, 0],
+    [327.698, 23, 0, 333.9097, 23, 0],
+    [322.5838, 23, 0, 327.698, 23, 0],
+    [300, 23, 0, 322.5838, 23, 0],
+    [300, 17, 0, 300, 23, 0],
+    [329.0217, 27.94, 0, 342.6314, 78.732, 0],
+    [327.698, 23, 0, 329.0217, 27.94, 0],
+    [326.0903, 17, 0, 327.698, 23, 0],
+    [325.1828, 13.613, 0, 326.0903, 17, 0],
+    [311.5731, -37.1791, 0, 325.1828, 13.613, 0],
+    [311.5731, -38.732, 0, 317.3686, -37.1791, 0],
+    [317.3686, -38.732, 0, 330.9783, 12.06, 0],
+    [330.9783, 12.06, 0, 332.302, 17, 0],
+    [332.302, 17, 0, 333.9097, 23, 0],
+    [333.9097, 23, 0, 334.8172, 26.387, 0],
+    [334.8172, 26.387, 0, 348.4269, 77.1791, 0],
+    [342.6314, 77.1791, 0, 348.4269, 78.732, 0],
+    [337.4162, 17, 0, 338, 23, 0],
+    [337.2727, 23, 0, 337.4162, 23.3328, 0],
+    [334.8172, 23.3328, 0, 337.2727, 26.387, 0],
+    [329.0217, 26.387, 0, 334.8172, 28, 0],
+    [322.5838, 23, 0, 329.0217, 27.94, 0],
+    [322, 17, 0, 322.5838, 23, 0],
+    [322.5838, 13.613, 0, 325.1828, 17, 0],
+    [325.1828, 12, 0, 330.9783, 13.613, 0],
+    [330.9783, 12.06, 0, 337.2727, 16.6672, 0],
+    [337.2727, 16.6672, 0, 337.4162, 17, 0],
+    [345, 17, 0, 346, 23, 0],
+    [337.2727, 23, 0, 345, 25, 0],
+    [337, 23, 0, 337.2727, 23.3328, 0],
+    [336, 17, 0, 337, 23, 0],
+    [337, 16.6672, 0, 337.2727, 17, 0],
+    [337.2727, 15, 0, 345, 17, 0],
+    [390, 0, 0, 420, 0, 0],
+    [420, 0, 0, 420, 20, 0],
+    [410, 20, 0, 420, 20, 0],
+    [410, 20, 0, 410, 23, 0],
+    [390, 23, 0, 410, 23, 0],
+    [390, 0, 0, 390, 23, 0],
+    [390, 0, 0, 420, 0, 0],
+    [420, 0, 0, 420, 20, 0],
+    [410, 20, 0, 420, 20, 0],
+    [410, 20, 0, 410, 23, 0],
+    [390, 23, 0, 410, 23, 0],
+    [390, 0, 0, 390, 23, 0],
+    [390, 0, 6, 420, 0, 6],
+    [420, 0, 6, 420, 20, 6],
+    [410, 20, 6, 420, 20, 6],
+    [410, 20, 6, 410, 23, 6],
+    [390, 23, 6, 410, 23, 6],
+    [390, 0, 6, 390, 23, 6]
+  ],
+  "sketchPoints": [
+    [0, 0, 0],
+    [30, 0, 0],
+    [30, 0, 0],
+    [30, 30, 0],
+    [30, 30, 0],
+    [55.9808, 15, 0],
+    [38.7735, 39.5746, 0],
+    [55.9808, 15, 0],
+    [41.2292, 53.5018, 0],
+    [38.7735, 39.5746, 0],
+    [80, 0, 0],
+    [120, 0, 0],
+    [120, 0, 0],
+    [120, 15, 0],
+    [120, 15, 0],
+    [100, 15, 0],
+    [100, 15, 0],
+    [100, 35, 0],
+    [100, 35, 0],
+    [80, 35, 0],
+    [80, 35, 0],
+    [80, 0, 0],
+    [80, 0, 0],
+    [120, 0, 0],
+    [120, 15, 0],
+    [100, 15, 0],
+    [100, 35, 0],
+    [80, 35, 0],
+    [140, 0, 0],
+    [190, 0, 0],
+    [190, 0, 0],
+    [190, 40, 0],
+    [190, 40, 0],
+    [140, 40, 0],
+    [140, 40, 0],
+    [140, 0, 0],
+    [150, 10, 0],
+    [160, 10, 0],
+    [160, 10, 0],
+    [160, 20, 0],
+    [160, 20, 0],
+    [150, 20, 0],
+    [150, 20, 0],
+    [150, 10, 0],
+    [140, 0, 0],
+    [190, 0, 0],
+    [190, 40, 0],
+    [140, 40, 0],
+    [150, 10, 0],
+    [160, 10, 0],
+    [160, 20, 0],
+    [150, 20, 0],
+    [165, 30, 10],
+    [140, 0, 10],
+    [190, 0, 10],
+    [190, 40, 10],
+    [140, 40, 10],
+    [150, 10, 10],
+    [160, 10, 10],
+    [160, 20, 10],
+    [150, 20, 10],
+    [210, 0, 0],
+    [240, 0, 0],
+    [240, 0, 0],
+    [240, 30, 0],
+    [240, 30, 0],
+    [210, 30, 0],
+    [210, 30, 0],
+    [210, 0, 0],
+    [210, 0, 0],
+    [240, 0, 0],
+    [240, 30, 0],
+    [210, 30, 0],
+    [225, 10, 0],
+    [210, 0, 0],
+    [240, 0, 0],
+    [240, 30, 0],
+    [210, 30, 0],
+    [260, 0, 0],
+    [290, 0, 0],
+    [290, 10, 0],
+    [260, 10, 0],
+    [260, 20, 0],
+    [275, 20, 0],
+    [275, 35, 0],
+    [275, 20, 0],
+    [310, 0, 0],
+    [370, 0, 0],
+    [370, 0, 0],
+    [370, 40, 0],
+    [370, 40, 0],
+    [310, 40, 0],
+    [310, 40, 0],
+    [310, 0, 0],
+    [310, 0, 0],
+    [370, 0, 0],
+    [370, 40, 0],
+    [310, 40, 0],
+    [300, 17, 0],
+    [380, 17, 0],
+    [380, 17, 0],
+    [380, 23, 0],
+    [380, 23, 0],
+    [300, 23, 0],
+    [300, 23, 0],
+    [300, 17, 0],
+    [342.6314, 78.732, 0],
+    [311.5731, -37.1791, 0],
+    [311.5731, -37.1791, 0],
+    [317.3686, -38.732, 0],
+    [317.3686, -38.732, 0],
+    [348.4269, 77.1791, 0],
+    [348.4269, 77.1791, 0],
+    [342.6314, 78.732, 0],
+    [300, 17, 0],
+    [380, 17, 0],
+    [380, 23, 0],
+    [300, 23, 0],
+    [342.6314, 78.732, 0],
+    [311.5731, -37.1791, 0],
+    [317.3686, -38.732, 0],
+    [348.4269, 77.1791, 0],
+    [322.5838, 17, 0],
+    [345, 17, 0],
+    [345, 23, 0],
+    [322.5838, 23, 0],
+    [329.0217, 27.94, 0],
+    [325.1828, 13.613, 0],
+    [330.9783, 12.06, 0],
+    [334.8172, 26.387, 0],
+    [337.2727, 23.3328, 0],
+    [337.2727, 16.6672, 0],
+    [326.0903, 17, 0],
+    [332.302, 17, 0],
+    [337, 17, 0],
+    [337.4162, 17, 0],
+    [337.4162, 23, 0],
+    [337, 23, 0],
+    [333.9097, 23, 0],
+    [327.698, 23, 0],
+    [390, 0, 0],
+    [420, 0, 0],
+    [420, 0, 0],
+    [420, 20, 0],
+    [420, 20, 0],
+    [410, 20, 0],
+    [410, 20, 0],
+    [410, 23, 0],
+    [410, 23, 0],
+    [390, 23, 0],
+    [390, 23, 0],
+    [390, 0, 0],
+    [390, 0, 0],
+    [420, 0, 0],
+    [420, 20, 0],
+    [410, 20, 0],
+    [410, 23, 0],
+    [390, 23, 0],
+    [395, 5, 6],
+    [415, 5, 6],
+    [390, 0, 6],
+    [420, 0, 6],
+    [420, 20, 6],
+    [410, 20, 6],
+    [410, 23, 6],
+    [390, 23, 6]
+  ]
+}

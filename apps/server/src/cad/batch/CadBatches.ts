@@ -30,6 +30,7 @@ import {
   type CadPlacedOn,
   type CadThreadInput,
   type OnshapeError,
+  NonNegativeInt,
   OnshapeElementId,
   OnshapeFeature,
   OnshapeFeatureId,
@@ -46,6 +47,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { isNamedAfterVariable, shownName, templateOf } from "@t3tools/shared/cadNames";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -284,6 +286,10 @@ const SavedBatch = Schema.Struct({
   versionAfter: Schema.optionalKey(Schema.NullOr(OnshapeMicroversionId)),
   /** The version after each of our writes to this branch, null where Onshape did not say. */
   ownVersions: Schema.optionalKey(Schema.Array(Schema.NullOr(OnshapeMicroversionId))),
+  /** Up to that version only we had worked on the branch, by its history, with that many of our writes. */
+  historyRead: Schema.optionalKey(
+    Schema.Struct({ version: OnshapeMicroversionId, writes: NonNegativeInt }),
+  ),
   /**
    * The branch as our last write left it, or at the first look after that if Onshape did not say. Absent
    * before that look, and after another write.
@@ -360,6 +366,19 @@ type StepRecord = typeof StepRecord.Type;
 const StepRecordJson = Schema.fromJsonString(StepRecord);
 const encodeRecord = Schema.encodeEffect(StepRecordJson);
 const decodeRecord = Schema.decodeUnknownOption(StepRecordJson);
+
+/** After so many of our writes the history is looked at. A step can take a few more before the next one. */
+const WRITES_PER_LOOK = BatchOnshape.HISTORY_LENGTH - 10;
+
+/** So many writes since the last look that the history could not show them all. An older version made no looks. */
+const isLookOverdue = ({ ownVersions = [], historyRead }: SavedBatch) =>
+  !ownVersions.includes(null) &&
+  ownVersions.length - (historyRead?.writes ?? 0) >= BatchOnshape.HISTORY_LENGTH;
+/** After a write of ours that the history showed right after the one before. */
+const lookedAt = (saved: SavedBatch, version: OnshapeMicroversionId | null): SavedBatch =>
+  version === null || saved.ownVersions === undefined
+    ? saved
+    : { ...saved, historyRead: { version, writes: saved.ownVersions.length } };
 
 /** The batch after a write of ours. */
 const wrote = (saved: SavedBatch, version: OnshapeMicroversionId | null): SavedBatch => ({
@@ -488,11 +507,13 @@ const hasAllLooks = ({ looks }: NonNullable<SavedBatch["checked"]>) =>
 const startedOver = (saved: SavedBatch): SavedBatch => {
   const { batch, versionAfter, retiredBranches, tables, places, looks, checked } = saved;
   const { branchWorkspaceId: workspaceId, checkedAgainst } = batch;
-  // When Onshape did not name it, one that cannot match, because something was written since.
-  const microversionId = versionAfter ?? checkedAgainst;
+  // When Onshape did not name it, one that cannot match, because something was written since. The same when
+  // nobody could look for work by others up to it: only the user may delete that.
+  const microversionId = isLookOverdue(saved) ? checkedAgainst : (versionAfter ?? checkedAgainst);
   const {
     versionAfter: _version,
     ownVersions: _own,
+    historyRead: _read,
     firstSeen: _seen,
     lostAt: _time,
     ...rest
@@ -1281,6 +1302,39 @@ const make = Effect.gen(function* () {
     return yield* stopped("branch-changed", changed);
   });
 
+  /**
+   * Stops when somebody worked in another tab of the branch between two of our writes, or merged into it.
+   * No version shows that, because the next answer names one that has it all. The tabs we wrote to are
+   * compared in full. Gives how far that is known, null when the answer does not tell.
+   */
+  const verifyHistory = Effect.fn("CadBatches.verifyHistory")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+  ) {
+    const { batch, historyRead, ownVersions: own = [] } = job.saved;
+    const since = historyRead?.version ?? batch.checkedAgainst;
+    // An unnamed write of ours would look like somebody else's.
+    if (since === null || own.length === 0 || own.includes(null)) return null;
+    const history = yield* job.onshape.history(branchId).pipe(rejected("check"));
+    const isNothingNew = history[0].microversionId === since;
+    const first = isNothingNew ? -1 : history.findIndex(({ before }) => before === since);
+    const reachesBack = isNothingNew || first !== -1;
+    const isUpToDate = history.some(({ microversionId }) => microversionId === own.at(-1));
+    // There is more than Onshape shows, so nobody can tell any more who did it.
+    if (!reachesBack && isUpToDate && history.length >= BatchOnshape.HISTORY_LENGTH)
+      return yield* stopped("branch-changed");
+    // Any other answer that does not go back that far proves nothing.
+    const entries = history.slice(0, first + 1);
+    const isOwn = ({ microversionId }: (typeof entries)[number]) => own.includes(microversionId);
+    const ownTabs = new Set(entries.filter(isOwn).flatMap(({ tab }) => tab ?? []));
+    const isForeign = (entry: (typeof entries)[number]) =>
+      !isOwn(entry) && (entry.tab === null || !ownTabs.has(entry.tab));
+    if (entries.some(isForeign)) return yield* stopped("branch-changed");
+    return reachesBack && isUpToDate
+      ? { version: history[0].microversionId, writes: own.length }
+      : null;
+  });
+
   const sendSteps = Effect.fn("CadBatches.sendSteps")(function* (
     job: Job,
     branchId: OnshapeWorkspaceId,
@@ -1362,6 +1416,12 @@ const make = Effect.gen(function* () {
 
     for (const [index, step] of steps.entries()) {
       if (index < first) continue;
+      const { ownVersions = [], historyRead } = job.saved;
+      // Later the history would no longer reach back to the last look. Without an answer it asks before each write.
+      if (ownVersions.length - (historyRead?.writes ?? 0) >= WRITES_PER_LOOK) {
+        const read = yield* verifyHistory(job, branchId);
+        if (read !== null) yield* job.set({ ...job.saved, historyRead: read });
+      }
       const { featureIds } = job.saved.batch;
       yield* job.progress(step.operationIndex);
       const sent = rejected("operation", step.operationIndex);
@@ -1678,28 +1738,6 @@ const make = Effect.gen(function* () {
     return { partStudios: affected.map(({ name }) => name), notChecked };
   });
 
-  /**
-   * Stops when somebody worked in another tab of the branch between two of our writes, or merged into it.
-   * No version shows that, because the next answer names one that has it all. The tabs we wrote to are
-   * compared in full.
-   */
-  const verifyHistory = Effect.fn("CadBatches.verifyHistory")(function* (
-    { saved, onshape }: Job,
-    branchId: OnshapeWorkspaceId,
-  ) {
-    const own = saved.ownVersions ?? [];
-    // An unnamed write of ours would look like somebody else's.
-    if (own.length === 0 || own.includes(null)) return;
-    const history = yield* onshape.history(branchId).pipe(rejected("check"));
-    const first = history.findIndex(({ before }) => before === saved.batch.checkedAgainst);
-    const entries = history.slice(0, first + 1);
-    const isOwn = ({ microversionId }: (typeof entries)[number]) => own.includes(microversionId);
-    const ownTabs = new Set(entries.filter(isOwn).flatMap(({ tab }) => tab ?? []));
-    const isForeign = (entry: (typeof entries)[number]) =>
-      !isOwn(entry) && (entry.tab === null || !ownTabs.has(entry.tab));
-    if (entries.some(isForeign)) return yield* stopped("branch-changed");
-  });
-
   /** The assembly that parts were placed on, as a workspace has it now, with that workspace's version. */
   const readRobot = ({ saved: { accountId } }: Job, on: CadPlacedOn, id: OnshapeWorkspaceId) =>
     readPieces({ bridge, accountId, tab: { ...on, workspaceId: id } });
@@ -1902,19 +1940,22 @@ const make = Effect.gen(function* () {
       ...withState(job.saved, applying),
       looks: { ...looks, isSending: true, sent },
     });
-    for (const { part, sent: look } of news)
-      yield* job.onshape.setLook(branchId, part, look).pipe(rejected("look"));
+    let after = microversionId;
+    for (const group of Arr.chunksOf(news, WRITES_PER_LOOK)) {
+      for (const { part, sent: look } of group)
+        yield* job.onshape.setLook(branchId, part, look).pipe(rejected("look"));
+      // One entry for each call, on the version before them, or somebody else has worked there meanwhile.
+      const history = yield* job.onshape.history(branchId).pipe(rejected("check"));
+      const own = history.slice(0, group.length);
+      if (own.length < group.length || own.at(-1)?.before !== after)
+        return yield* stopped("branch-changed");
+      after = history[0].microversionId;
+      const named = own
+        .toReversed()
+        .reduce((saved, one) => wrote(saved, one.microversionId), job.saved);
+      yield* job.set({ ...lookedAt(named, after), firstSeen: after });
+    }
     yield* job.setState({ _tag: "checking" });
-    // One entry for each call, on the version before them, or somebody else has worked there meanwhile.
-    const history = yield* job.onshape.history(branchId).pipe(rejected("check"));
-    const own = history.slice(0, news.length);
-    if (own.length < news.length || own.at(-1)?.before !== microversionId)
-      return yield* stopped("branch-changed");
-    const [{ microversionId: after }] = history;
-    yield* job.set({
-      ...own.toReversed().reduce((saved, one) => wrote(saved, one.microversionId), job.saved),
-      firstSeen: after,
-    });
     const named = yield* job.onshape.parts(after, source.elementId).pipe(rejected("check"));
     if (!sent.every((look) => hasLook(named, look))) return yield* stopped("unexpected-result");
     // What the user looks at before they merge has them too. A shape is worth having, not worth failing for.
@@ -2211,7 +2252,7 @@ const make = Effect.gen(function* () {
       versionAfter = last.microversionId;
       written.push(versionAfter);
     }
-    yield* job.set({ ...written.reduce(wrote, job.saved), tables: sent });
+    yield* job.set({ ...lookedAt(written.reduce(wrote, job.saved), versionAfter), tables: sent });
   });
 
   /** Stops unless the branch's tables are main's with the draft's values. */
@@ -3156,7 +3197,7 @@ const make = Effect.gen(function* () {
       const mainNow = yield* job.onshape
         .microversion(job.mainId)
         .pipe(BatchOnshape.refusedMeansBlocked);
-      if (mainNow !== checkedAgainst) {
+      if (mainNow !== checkedAgainst || isLookOverdue(job.saved)) {
         if (!isOfThisApp(job.saved)) return yield* requestError("batch-of-other-app");
         // The lost merge may have landed only just now.
         if (job.saved.mergeSentAt !== null) yield* rememberDoubt(job);

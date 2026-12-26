@@ -177,15 +177,20 @@ describe("sketches on a face", () => {
       written("entities", 'qCreatedBy(makeId("Points"), EntityType.FACE)'),
     );
     expect(rebuild([...block, points, faces]).volumes.at(-1)).toBeCloseTo(60 * 40 * 6, 4);
-    expect(rebuild([...pocketed, points, faces]).why).toMatch(/fills the holes of the face/);
-    // Nor by another way to the same faces.
+    // The face's holes are regions as well, as recorded, by whichever way they're picked.
     for (const pick of [
+      'qCreatedBy(makeId("Points"), EntityType.FACE)',
       'qOwnedByBody(qCreatedBy(makeId("Points"), EntityType.BODY), EntityType.FACE)',
       'qAdjacent(qCreatedBy(makeId("Points"), EntityType.EDGE), AdjacencyType.EDGE, EntityType.FACE)',
-    ])
-      expect(
-        rebuild([...pocketed, points, extrude("Boss", "NEW", written("entities", pick))]).why,
-      ).toMatch(/fills the holes of the face/);
+    ]) {
+      const filled = rebuild([
+        ...pocketed,
+        points,
+        extrude("Boss", "NEW", written("entities", pick)),
+      ]);
+      expect(filled.why).toBe("");
+      expect(filled.volumes.at(-1)).toBeCloseTo(60 * 40 * 6, 4);
+    }
     // What the sketch drew itself is still its own.
     const drawnDisc = sketch("Points", blockTop, [circle("disc", [30, 5], 3)]);
     const disc = extrude("Boss", "NEW", written("entities", 'qSketchRegion(makeId("Points"))'));
@@ -225,14 +230,85 @@ describe("sketches on a face", () => {
       amount("instanceCount", "2"),
     ]);
     expect(rebuild([...triangle, points, along]).why).toMatch(/Which way Onshape takes/);
+    // Nor through a sketch in between, whose region has the part's outline.
+    const onHost = sketch("Points", 'qCreatedBy(makeId("Host"), EntityType.FACE)', [
+      point("a", 10, 10),
+    ]);
+    const host = sketch("Host", blockTop, [point("b", 5, 5)]);
+    expect(rebuild([...triangle, host, onHost, along]).why).toMatch(/Which way Onshape takes/);
+    // Nor by way of a plane square to it, nor where a line drawn over it is what the region has.
+    const side =
+      'qLargest(qBodyType(qCreatedBy(makeId("Points"), EntityType.EDGE), BodyType.SHEET))';
+    const square = (type: string, ...more: string[]) =>
+      feature("Square", "cPlane", [
+        choice("cplaneType", "CPlaneType", type),
+        written("entities", side, ...more),
+      ]);
+    const end = 'sketchEntityQuery(makeId("Points"), EntityType.VERTEX, "a")';
+    for (const plane of [square("MID_PLANE"), square("CURVE_POINT", end)])
+      for (const taken of [[points], [host, onHost]])
+        expect(rebuild([...triangle, ...taken, plane]).why).toMatch(/Which way Onshape takes/);
+    // An edge from another sketch can't be picked at all: not for its start, nor under a line drawn
+    // over it.
+    const first = holes(`qEdgeVertex(${side}, true)`);
+    const drawnOver = sketch("Points", 'qCreatedBy(makeId("Host"), EntityType.FACE)', [
+      line("own", [0, 40], [60, 0]),
+    ]);
+    for (const taken of [onHost, drawnOver])
+      expect(rebuild([...triangle, host, taken, first]).why).toMatch(
+        /from another sketch's region/,
+      );
+    // Nor all of them by the sketch's body.
+    const whole = feature("Curve", "compositeCurve", [
+      written("edges", 'qOwnerBody(qCreatedBy(makeId("Points"), EntityType.FACE))'),
+    ]);
+    expect(rebuild([...triangle, host, onHost, whole]).why).toMatch(/from another sketch's region/);
+    const over = sketch("Points", blockTop, [line("own", [0, 40], [60, 0])]);
+    const alongIt = (way: string) =>
+      rebuild([
+        ...triangle,
+        over,
+        {
+          ...along,
+          parameters: along.parameters.map((one) =>
+            one.parameterId === "directionOne" ? written("directionOne", way) : one,
+          ),
+        },
+      ]);
+    expect(alongIt(side).why).toMatch(/Which way Onshape takes/);
+    expect(alongIt('sketchEntityQuery(makeId("Points"), EntityType.EDGE, "own")').why).toBe("");
+    // A clockwise arc, whose way isn't known either, by the region it bounds.
+    const bow = {
+      ...circle("bow", [0, 0], 10),
+      btType: "BTMSketchCurveSegment-155",
+      startParam: 0,
+      endParam: Math.PI,
+    };
+    const half = sketch("Host", TOP, [
+      { ...bow, geometry: { ...bow.geometry, clockwise: true } },
+      line("chord", [-10, 0], [10, 0]),
+    ]);
+    const around = feature("Copies", "circularPattern", [
+      choice("patternType", "PatternType", "PART"),
+      written("entities", 'qCreatedBy(makeId("Block"), EntityType.BODY)'),
+      written("axis", side),
+      amount("angle", "90 deg"),
+      amount("instanceCount", "2"),
+      flag("equalSpace", false),
+    ]);
+    const inside = sketch("Points", 'qCreatedBy(makeId("Host"), EntityType.FACE)', [
+      point("a", 0, -5),
+    ]);
+    expect(rebuild([...block, half, inside, around]).why).toMatch(/Which way Onshape takes/);
     // A sketch on a region of another sketch.
     const nested = [
       sketch("Region", blockTop, rectangle("r", 10, 10, 40, 20)),
       sketch("Points", 'qSketchRegion(makeId("Region"))', [point("a", 30, 15)]),
     ];
-    expect(rebuild([...block, ...nested, holes(everyPoint)]).why).toMatch(
-      /another sketch's region/,
-    );
+    // Its outline is drawn in as well, as recorded: four corners and the point.
+    const everywhere = rebuild([...block, ...nested, holes(everyPoint)]);
+    expect(everywhere.why).toBe("");
+    expect((rebuild(block).volumes[0]! - everywhere.volumes[0]!) / DISC).toBeCloseTo(5, 6);
     expect(rebuild([...block, ...nested, holes(drawnPoints)]).why).toBe("");
   });
 

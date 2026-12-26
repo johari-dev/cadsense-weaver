@@ -108,6 +108,7 @@ export const importParts = Effect.fn("importParts")(function* (
           lookBatch: () => Effect.die("unused"),
           dropBatch: () => Effect.void,
           saveLocal: () => Effect.succeed(true),
+          keptMilestone: () => Effect.succeed(null),
           dropLocal: () => Effect.void,
           shapesOf: () =>
             Effect.succeed({

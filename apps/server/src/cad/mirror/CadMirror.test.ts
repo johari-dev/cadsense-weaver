@@ -330,6 +330,7 @@ const makeModels = () => {
           Object.assign(stored, { base, partsWithoutShape });
         }).pipe(Effect.andThen(Effect.suspend(() => hooks.afterDrop))),
       saveLocal: () => Effect.succeed(true),
+      keptMilestone: () => Effect.succeed(null),
       dropLocal: () => Effect.void,
       shapesOf: (_threadId, base) =>
         Effect.sync(() => ({
