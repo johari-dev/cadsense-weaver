@@ -344,13 +344,14 @@ export class ModelContext {
   }
   /**
    * An edge's shape, running the way to take it. Only a curve by itself is known to run the way it
-   * was made; any other goes the way its kernel has it, and OpenCascade's isn't Onshape's.
+   * was made, but for an arc drawn clockwise; any other goes the way its kernel has it, and
+   * OpenCascade's isn't Onshape's.
    */
   oriented(edge: Entity): Shape {
     return !this.knowsWay(edge) && this.isTurned(edge.id) ? edge.shape.Reversed() : edge.shape;
   }
-  knowsWay({ id, bodyType }: Entity): boolean {
-    return bodyType === "WIRE" && !this.state.unknownWays.has(id);
+  knowsWay({ id, bodyType, sketch }: Entity): boolean {
+    return bodyType === "WIRE" && !sketch?.clockwise && !this.state.unknownWays.has(id);
   }
   /** Notes curves this feature made that run either way, going by the edges it took. */
   noteUnknownWays(ids: readonly string[]) {

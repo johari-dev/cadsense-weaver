@@ -40,6 +40,15 @@ function sameValue(one: FsValue, other: FsValue): boolean {
   return equals(a, b);
 }
 
+/** Directions around which the moments of inertia tell all of them. */
+const AXES = [
+  [1, 0, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+  [1, 1, 0],
+  [0, 1, 1],
+  [1, 0, 1],
+] as const;
 /** What an entity is, by numbers that don't mind how OpenCascade built it, and which way it faces. */
 function measured(oc: Oc, entity: Entity): readonly number[] {
   const { type, shape, frame, bodyType } = entity;
@@ -56,8 +65,14 @@ function measured(oc: Oc, entity: Entity): readonly number[] {
     oc.BRepGProp.SurfaceProperties(shape, props, false, false);
   else if (bodyType === "SOLID") oc.BRepGProp.VolumeProperties(shape, props, false, false, false);
   else return [];
-  const size = Math.abs(props.Mass()) ** root;
-  const numbers = [size, ...xyz(props.CentreOfMass())];
+  const mass = Math.abs(props.Mass());
+  const center = props.CentreOfMass();
+  const numbers = [
+    mass ** root,
+    ...xyz(center),
+    // How it's spread around its center tells it from its mirror image.
+    ...AXES.map((axis) => props.RadiusOfGyration(new oc.gp_Ax1(center, new oc.gp_Dir(...axis)))),
+  ];
   if (type !== "FACE" || bodyType === "SOLID") return numbers;
   // A surface or plane has a side of its own, and a plane its x.
   const surface = new oc.BRepAdaptor_Surface(oc.TopoDS.Face(shape), true);
@@ -92,10 +107,10 @@ export function sameResult(
     const gone = [...before.geometry.entities.keys()].filter(
       (id) => !model.geometry.entities.has(id),
     );
-    return { groups, gone: gone.length };
+    return { groups, gone };
   };
   const [a, b] = [changes(one), changes(other)];
-  if (a.gone !== b.gone || a.groups.size !== b.groups.size) return null;
+  if (a.gone.join() !== b.gone.join() || a.groups.size !== b.groups.size) return null;
   if (!sameValue(one.variables(), other.variables())) return null;
   const turned: string[] = [];
   for (const [key, mine] of a.groups) {

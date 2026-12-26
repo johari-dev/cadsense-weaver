@@ -53,9 +53,7 @@ export function roundAxis(
   direction: Vec3,
 ): Vec3 {
   const isCurve = entity.type === "EDGE" && entity.bodyType === "WIRE";
-  if (isCurve && !model.knowsWay(entity))
-    return model.isTurned(entity.id) ? negated(direction) : direction;
-  if (!isRoundOnFace(oc, entity) && !entity.sketch?.clockwise) return direction;
+  if (isCurve ? model.knowsWay(entity) : !isRoundOnFace(oc, entity)) return direction;
   const sense = axisSense(call, oc, model, entity);
   // The rules say which of the axis's two ways; off the axis they don't apply after all.
   const along = sense?.reduce((sum, c, i) => sum + c * direction[i]!, 0) ?? 0;

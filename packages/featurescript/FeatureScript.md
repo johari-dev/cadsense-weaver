@@ -74,14 +74,16 @@ now and then: OpenCascade's memory (`runtime.memoryBytes()`) grows by about 1 MB
 isn't given back.
 
 While replaying (`ModelContext.exact`), what isn't known to match Onshape stops the feature, where a
-custom feature's preview takes the likeliest answer: a round edge's axis whose direction no recorded
-rule covers (`axisSense.ts`; it decides which way a pattern turns), a solid's straight edge as an axis
-or direction, a chamfer
-where faces don't meet square or bend away from the edge (Onshape offsets the faces, OpenCascade
+custom feature's preview takes the likeliest answer: a chamfer where faces don't meet square or bend away from the edge (Onshape offsets the faces, OpenCascade
 measures along them; a whole loop, such as a hole's mouth in a cylinder, is built by offsetting where
 that works, `offsetChamfer.ts`), and a blend OpenCascade can't build. Two solids match within these limits: volume 0.001%, or 0.1 um over the whole surface; area
 0.001%, each face 0.02%; faces' middles and the bounding box 5 um. A face Onshape has as a spline may be 0.1%
 off in area: it fits those through a few exact points, and recorded chamfers stray up to 4.3 um between.
+
+Which way an edge of a part runs is up to Onshape's kernel, and so is a round axis no recorded rule
+covers (`axisSense.ts`). Code that reads one asks `ModelContext.oriented` or `isTurned`. A feature that
+asked runs again with those turned round (`Runtime.checkWays`), and stops if it comes out differently
+(`runtime/ways.ts`). A curve made of such an edge comes out the same, but its way stays unknown.
 
 ## Layout
 
