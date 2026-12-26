@@ -35,7 +35,13 @@ import {
 import { CadAssembly, CadAssemblyStatus } from "./cadAssembly.ts";
 import { CadAssemblyModelFile, CadModelFile, CadModelSource } from "./cadModel.ts";
 import { OnshapeError, OnshapeSession } from "./cadOnshape.ts";
-import { CadBoughtAnswer, CadBoughtPart, CadPlacing, CadPlacingEdit } from "./cadPlacing.ts";
+import {
+  CadPlacedOn,
+  CadBoughtAnswer,
+  CadBoughtPart,
+  CadPlacing,
+  CadPlacingEdit,
+} from "./cadPlacing.ts";
 
 export const CAD_WS_METHODS = {
   subscribeSession: "cad.subscribeSession",
@@ -305,6 +311,17 @@ export const CadImportInput = Schema.Struct({
   url: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
   ...emptyFields,
   ...discardFields,
+  /**
+   * For a part that the user has only clicked in the assembly: what they saw then. Refused with `draft-changed`
+   * unless `draft` is the revision of the open part, null for none, with `draft-has-edits` where there is work, and
+   * with `places-changed` when other parts are placed. Returns once the features are here, and the shape follows.
+   */
+  onlyOver: Schema.optionalKey(
+    Schema.Struct({
+      draft: Schema.NullOr(NonNegativeInt),
+      placing: Schema.Struct({ on: CadPlacedOn, revision: NonNegativeInt }),
+    }),
+  ),
 });
 export type CadImportInput = typeof CadImportInput.Type;
 

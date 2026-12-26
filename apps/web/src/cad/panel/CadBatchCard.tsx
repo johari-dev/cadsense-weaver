@@ -45,6 +45,7 @@ import {
   problemCauses,
   problemName,
 } from "./cadStage";
+import { type OpenEdits, OpenEditNote } from "./openEdits";
 import { differs, ShapeAgrees, ShapeDifference, useLargestPlace } from "./CadShapeCheck";
 import { CadSyncButton, type SyncQuestion } from "./CadSyncButton";
 import { OpenOnshapeButton, OpenTabInOnshape } from "./OpenOnshapeButton";
@@ -61,6 +62,8 @@ interface BatchCardProps {
   readonly actions: CadActions;
   readonly onDismiss: () => void;
   readonly onAskBeforeSync: (question: SyncQuestion) => void;
+  /** What is typed in the part beside this card. */
+  readonly openEdits?: OpenEdits;
   /** Discards the batch as the user confirmed it, and then asks where else the part should go if wanted. */
   readonly onDiscard: (asked: CadBatch, asksForLink: boolean) => Promise<void>;
   /** There are edits to the working files that are not in the draft. */
@@ -1150,6 +1153,8 @@ function MergeButton(
   const gt = useGT();
   /** The batch as it was when the question was asked, which is what the user answers for. */
   const [asked, setAsked] = useState(batch);
+  /** Something was saved after the click, which can be known before the draft that has it is here. */
+  const [isOutdated, setOutdated] = useState(false);
   const [open, setOpen] = useState(false);
   const { operations, variableChanges = [], partLooks: wanted = [] } = batch.plan;
   const { missing = [] } = (batch.state._tag === "ready-to-merge" && batch.state.looks) || {};
@@ -1191,15 +1196,29 @@ function MergeButton(
         size="xs"
         variant={isAnotherShape ? "outline" : "default"}
         disabled={!props.canMerge || actions.pending !== null}
-        onClick={() => {
-          if (isAnswered) return void actions.merge(batch);
-          setAsked(batch);
-          setOpen(true);
+        onClick={(event) => {
+          const ask = (isOutdated: boolean) => {
+            setAsked(batch);
+            setOutdated(isOutdated);
+            setOpen(true);
+          };
+          const goOn = () => (isAnswered ? void actions.merge(batch) : ask(false));
+          if (draft === null || props.openEdits === undefined) return goOn();
+          // A size can still be on its way from the field that this click has left. It is not in what was checked, so
+          // the user hears of it before the merge.
+          void props.openEdits
+            .settle(draft.revision, event.currentTarget.ownerDocument)
+            .then((revision) => {
+              if (revision === null) return;
+              if (revision === draft.revision) goOn();
+              else ask(true);
+            });
         }}
       >
         <GitMergeIcon aria-hidden />
         {isAnotherShape ? gt`Merge anyway` : label}
       </Button>
+      {props.openEdits?.isStopped ? <OpenEditNote className="text-warning-foreground" /> : null}
       <CadConfirm
         open={open}
         onOpenChange={setOpen}
@@ -1210,7 +1229,7 @@ function MergeButton(
             <T>They will get the shape that Onshape built, which differs from your preview.</T>
           ) : null,
           batch.mayBeInMain ? <MayBeInMain /> : null,
-          hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
+          isOutdated || hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
         ]}
         confirmLabel={label}
         confirmIcon={GitMergeIcon}
@@ -1247,7 +1266,15 @@ function ResumeButton(props: BatchCardProps & { readonly label: string }) {
     <Button
       size="xs"
       disabled={actions.pending !== null}
-      onClick={() => void actions.resume(batch.plan.draftRevision, batch.plan.placed)}
+      onClick={async (event) => {
+        // An undo can still be on its way, and then this is not what the user wants to send any more.
+        const revision = await (props.openEdits?.settle(
+          draft.revision,
+          event.currentTarget.ownerDocument,
+        ) ?? draft.revision);
+        if (revision === batch.plan.draftRevision)
+          void actions.resume(batch.plan.draftRevision, batch.plan.placed);
+      }}
     >
       {props.label}
     </Button>

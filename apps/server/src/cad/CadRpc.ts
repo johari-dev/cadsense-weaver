@@ -52,8 +52,17 @@ export const layer = Layer.mergeAll(
       const mirror = yield* CadMirror.CadMirror;
       const batches = yield* CadBatches.CadBatches;
       const together = yield* CadPartAndRobot.CadPartAndRobot;
+      const placed = yield* CadPlacedParts.CadPlacedParts;
       return CadMirrorRpcGroup.of({
-        [CAD_WS_METHODS.importPartStudio]: (input) => together.openPart(input),
+        [CAD_WS_METHODS.importPartStudio]: (input) =>
+          together.openPart(input, (replace) =>
+            input.onlyOver === undefined
+              ? replace
+              : placed.whileAsSeen(
+                  { threadId: input.threadId, ...input.onlyOver.placing },
+                  replace,
+                ),
+          ),
         [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
         [CAD_WS_METHODS.sync]: (input) => batches.sync(input),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),

@@ -39,7 +39,8 @@ import { CadFirstSend } from "./CadFirstSend";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { CadSyncQuestion, type SyncQuestion } from "./CadSyncButton";
 import { SignInButton } from "./SignInButton";
-import { CAD_SURFACE_CLASS } from "./surface";
+import { type OpenEdits, OpenEditNote } from "./openEdits";
+import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
 import { type SendWay, useCadActions } from "./useCadActions";
 
 type OpenCopy = NonNullable<CadLocalCopyStatus["copy"]>;
@@ -80,8 +81,11 @@ export function RobotSend(props: {
   /** As in `needsLinkFor`. */
   readonly needsLink: boolean;
   readonly link: LinkQuestion;
+  readonly openEdits: OpenEdits;
+  /** The part's sizes are beside this, and say themselves when its draft cannot be read. */
+  readonly showsSizes: boolean;
 }) {
-  const { threadRef, assembly, copy, batchQuery, newParts, needsLink, link } = props;
+  const { threadRef, assembly, copy, batchQuery, newParts, needsLink, link, openEdits } = props;
   const { placing } = newParts;
   const hasNew = placing !== null && placing.parts.length > 0;
   const { environmentId, threadId } = threadRef;
@@ -106,6 +110,7 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   /** Fixed when the question opens, so a change made meanwhile is refused instead of lost or sent unseen. */
   const [toClose, setToClose] = useState<{
     readonly of: OpenCopy;
@@ -123,6 +128,7 @@ export function RobotSend(props: {
   const broken = [...(copy === null ? [] : [draftQuery]), batchQuery].find(
     ({ error }) => error !== null,
   );
+  const isToldBeside = props.showsSizes && copy !== null && draftQuery.error !== null;
   const hasUnreadableEdits = copy !== null && copy.workingFilesProblem !== null;
   const isSignedOut = session?._tag === "signed-out";
   const name = copy?.onshape?.name ?? gt`New part`;
@@ -156,7 +162,7 @@ export function RobotSend(props: {
           {gt`Sync ${{ name }}`}
         </Button>
       ) : null}
-      {broken === undefined ? null : (
+      {broken === undefined || isToldBeside ? null : (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-destructive-foreground">
             {cadFailureText(broken.failure, messages)}
@@ -210,10 +216,23 @@ export function RobotSend(props: {
           onShowPart={copy === null || isOther ? undefined : props.onShowPart}
           onDismiss={() => setDismissed(dismissalOf(card))}
           onAskBeforeSync={(question) => setAsked({ question, isOpen: true })}
+          openEdits={openEdits}
         />
         {question}
       </>
     );
+  // The card of the last send has them.
+  const hasNotices =
+    card === null &&
+    ((isSignedOut && !needsLink && !link.isAsking) ||
+      actions.failed !== null ||
+      (broken !== undefined && !isToldBeside) ||
+      hasUnreadableEdits);
+  const noticesHere = hasNotices ? (
+    <div className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col items-start gap-2 p-3")}>
+      {notices}
+    </div>
+  ) : null;
   const changes = draft === null ? 0 : changeCount(draft);
   const count = placing?.parts.length ?? 0;
   // As it was sent, all of it is on that card. The parts in Onshape leave the list, which is a change too.
@@ -221,7 +240,15 @@ export function RobotSend(props: {
     card !== null &&
     (changes === 0 || draft?.revision === card.plan.draftRevision) &&
     (!hasNew || (isOfThisRobot && card.plan.placed?.revision === placing.revision));
-  if ((!hasNew && changes === 0) || isAsSent) return lastSend;
+  if ((!hasNew && changes === 0) || isAsSent)
+    // At the same place as below, or the card would lose the question it asks as soon as the draft changes.
+    return (
+      <>
+        {lastSend}
+        {/* Nobody knows then whether a send is under way, and until that is known no other part is opened. */}
+        {batchQuery.error === null ? null : noticesHere}
+      </>
+    );
   const summary = [
     changes === 0
       ? null
@@ -247,10 +274,7 @@ export function RobotSend(props: {
   const asSeen = async () => {
     const seen = pressed.current ?? newParts.look();
     pressed.current = null;
-    setSaving(true);
-    const now = await newParts.asOnScreen(seen);
-    setSaving(false);
-    return now;
+    return await newParts.asOnScreen(seen);
   };
   const isReady = canSendWith(copy, assembly);
   /** An open part that cannot go into the robot's document any more. */
@@ -264,11 +288,20 @@ export function RobotSend(props: {
     onshape !== null && copy?.onshape != null && isSamePart(onshape.source, copy.onshape.source);
   const send = async (way: SendWay) => {
     if (isLoading) return;
+    const page = root.current?.ownerDocument ?? document;
+    setSaving(true);
+    // Both from the click on: a number of a new part or a size of the open one can still be on its way from the
+    // field that it has left.
+    const [revision, now] = await Promise.all([
+      draft === null ? null : openEdits.settle(draft.revision, page),
+      hasNew ? asSeen() : null,
+    ]);
+    setSaving(false);
+    if (draft !== null && revision === null) return;
     // The open part's changes alone, which can also go to a document of their own.
-    if (!hasNew) return draft === null ? undefined : await actions.apply(way, draft.revision);
-    const now = await asSeen();
+    if (!hasNew) return revision === null ? undefined : await actions.apply(way, revision);
     if (now === null || now.parts.length === 0) return;
-    if (isReady && draft !== null) await actions.apply(way, draft.revision, now);
+    if (isReady && revision !== null) await actions.apply(way, revision, now);
     else if (isElsewhere) setToClose({ of: copy, placing: now, way, isOpen: true });
     else await actions.applyPlaces(way, now);
   };
@@ -308,13 +341,6 @@ export function RobotSend(props: {
         : actions.pending === "apply" && !isReady
           ? { text: gt`Getting ready. This can take a moment.` }
           : null;
-  // The card of the last send has them.
-  const hasNotices =
-    card === null &&
-    ((isSignedOut && !needsLink && !link.isAsking) ||
-      actions.failed !== null ||
-      broken !== undefined ||
-      hasUnreadableEdits);
   return (
     <>
       {lastSend}
@@ -328,12 +354,21 @@ export function RobotSend(props: {
           isAsking
           onAsk={() => link.ask()}
           onClose={() => link.stop()}
-          places={{ count, asSeen, onPress }}
+          places={{
+            count,
+            asSeen: async () => {
+              setSaving(true);
+              const now = await asSeen();
+              setSaving(false);
+              return now;
+            },
+            onPress,
+          }}
           className={cn(CAD_SURFACE_CLASS, "w-75 max-w-full")}
         />
       ) : (
         <InModelHeader at="end">
-          <div className="flex flex-col items-end gap-0.5">
+          <div ref={root} className="flex flex-col items-end gap-0.5">
             <div className="flex items-center gap-1.5">
               {changes === 0 ? (
                 <span id={summaryId} hidden>
@@ -399,6 +434,7 @@ export function RobotSend(props: {
           </div>
         </InModelHeader>
       )}
+      {openEdits.isStopped ? <OpenEditNote className={CAD_NOTE_CLASS} /> : null}
       {reason === null ? null : (
         <div
           className={cn(
@@ -430,13 +466,7 @@ export function RobotSend(props: {
           }
         />
       )}
-      {hasNotices ? (
-        <div
-          className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full flex-col items-start gap-2 p-3")}
-        >
-          {notices}
-        </div>
-      ) : null}
+      {noticesHere}
     </>
   );
 }

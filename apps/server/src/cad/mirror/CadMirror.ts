@@ -103,7 +103,7 @@ const TABLE_USERS_TIMEOUT = "8 seconds";
  * For an import that nobody asked for by itself. Both hold when the copy is replaced. It ends once the features are
  * here, because a send waits for it that only needs those. The shape follows, and who else uses a Variable Studio is not asked.
  */
-interface OnlyInPlaceOf {
+export interface OnlyInPlaceOf {
   /**
    * The revision of the copy that may go, or null when there must be none. Else `draft-changed`, also with
    * edits to its files that are not in the draft, which have no revision.
