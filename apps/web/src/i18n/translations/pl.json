@@ -674,7 +674,6 @@
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "a70213a92747bc79": [["count"], " pracuje"],
-  "5cd31e4a180d5252": [["count"], " gotowe"],
   "b68af0dcf56ec1c2": [["count"], " nieudanych"],
   "6b5f4968cdc321b8": [["count"], " zatrzymanych"],
   "b0ae5317e8dcfc58": [["count"], " bezczynnych"],
@@ -698,6 +697,7 @@
   ],
   "cb0cedce492117a7": "Z pamięci podręcznej",
   "37c2334897cd002b": ["Faza ", ["number"]],
+  "72e8fc8d28dc80c7": ["ukończono: ", ["count"]],
   "9549028c19657d3b": "Przepływ pracy",
   "8d8b53f61fcb4f53": [
     [
@@ -3770,7 +3770,7 @@
   "560be3ec0622a04c": "w toku",
   "f854bef94bef8739": "zakończone niepowodzeniem",
   "5eec9a47686ed263": "zatrzymane",
-  "db9a5b6f1dab6330": "gotowe",
+  "89248dd980ed1179": "ukończono",
   "65bbf3b7249632b8": "nierozpoczęte",
   "cf150e6c044e17b2": ["Otwórz czat ", ["title"]],
   "008cfd4cecc13fd4": ["Zatrzymaj przepływ pracy ", ["label"]],
@@ -3797,7 +3797,7 @@
   "9d5919ee08628e3e": "W toku",
   "e5a415ec6e6134ad": "W kolejce",
   "f138564b2bda6c10": "Oczekiwanie",
-  "3016661cafa0b0f7": "Gotowe",
+  "368847897cf93ad9": "Ukończone",
   "af202eef507795c9": "Niepowodzenie",
   "360765e3facc6595": "Zatrzymano",
   "3b533ffe8f8e843e": "Cofnięto",
@@ -7276,7 +7276,7 @@
   "45d2bd7dfbb9f73a": "Zresetuj katalog bazowy dodawania projektów do domyślnego",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki po zresetowaniu ich limitów użycia. Automatyczne wznawianie możesz anulować w każdym wątku.",
-  "38f940b22d04a18a": "Po podanej niżej liczbie dni bez aktywności wątki trafiają do sekcji Gotowe.",
+  "b41a41bbdc9f5fd4": "Przenoś wątki do sekcji Gotowe po okresie bez aktywności.",
   "8556b5acc765fa6a": "Przywróć domyślny czas oznaczania jako gotowe",
   "30391f4aa9b845ca": "Nowa aktywność automatycznie otwiera wątek ponownie.",
   "2817cd8f9d90912d": "Generowanie tekstu",
@@ -8007,13 +8007,13 @@
   "b0b811c800c8af57": "Odepnij wątek",
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
   "4d3abcce1904a432": "Otwórz wątek ponownie",
-  "17411170f5ce70b4": [
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Oznaczono jako gotowe,",
-        "other": ["Oznaczono jako gotowe (", ["count"], "),"]
+        "=1": "Gotowe,",
+        "other": ["Gotowe (", ["count"], "),"]
       }
     ]
   ],

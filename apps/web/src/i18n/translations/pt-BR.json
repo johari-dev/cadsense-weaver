@@ -614,7 +614,6 @@
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "a70213a92747bc79": [["count"], " trabalhando"],
-  "5cd31e4a180d5252": [["count"], " concluídos"],
   "b68af0dcf56ec1c2": [["count"], " com falha"],
   "6b5f4968cdc321b8": [["count"], " parados"],
   "b0ae5317e8dcfc58": [["count"], " ociosos"],
@@ -635,6 +634,7 @@
   ],
   "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
+  "72e8fc8d28dc80c7": [["count"], " concluídos"],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
     [
@@ -3567,7 +3567,7 @@
   "560be3ec0622a04c": "em execução",
   "f854bef94bef8739": "com falha",
   "5eec9a47686ed263": "parada",
-  "db9a5b6f1dab6330": "concluída",
+  "89248dd980ed1179": "concluída",
   "65bbf3b7249632b8": "não iniciada",
   "cf150e6c044e17b2": ["Abrir o chat ", ["title"]],
   "008cfd4cecc13fd4": ["Parar o workflow ", ["label"]],
@@ -3592,7 +3592,7 @@
   "9d5919ee08628e3e": "Executando",
   "e5a415ec6e6134ad": "Na fila",
   "f138564b2bda6c10": "Aguardando",
-  "3016661cafa0b0f7": "Concluído",
+  "368847897cf93ad9": "Concluído",
   "af202eef507795c9": "Com falha",
   "360765e3facc6595": "Parado",
   "3b533ffe8f8e843e": "Revertido",
@@ -6953,7 +6953,7 @@
   "45d2bd7dfbb9f73a": "Redefinir o diretório base para adicionar projetos para o padrão",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
-  "38f940b22d04a18a": "As threads inativas vão para Prontas após o número de dias abaixo.",
+  "b41a41bbdc9f5fd4": "Mover as threads para Prontas após um período de inatividade.",
   "8556b5acc765fa6a": "Redefinir quando marcar as threads como prontas",
   "30391f4aa9b845ca": "Qualquer nova atividade reabre a thread automaticamente.",
   "2817cd8f9d90912d": "Geração de texto",
@@ -7605,13 +7605,13 @@
   "b0b811c800c8af57": "Desafixar thread",
   "4fca00950ff1db87": "Regenerando título",
   "4d3abcce1904a432": "Reabrir thread",
-  "17411170f5ce70b4": [
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Marcada como pronta,",
-        "other": [["count"], " marcadas como prontas,"]
+        "=1": "Pronta,",
+        "other": ["Prontas (", ["count"], "),"]
       }
     ]
   ],

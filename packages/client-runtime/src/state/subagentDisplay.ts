@@ -15,7 +15,7 @@ import type { M } from "gt-i18n";
 
 const SUBAGENT_STATUS_COUNTS = {
   working: ({ count }: { count: number }) => msg`${{ count }} working`,
-  done: ({ count }: { count: number }) => msg`${{ count }} done`,
+  done: ({ count }: { count: number }) => msg`${{ count }} completed`,
   failed: ({ count }: { count: number }) => msg`${{ count }} failed`,
   stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
   idle: ({ count }: { count: number }) => msg`${{ count }} idle`,

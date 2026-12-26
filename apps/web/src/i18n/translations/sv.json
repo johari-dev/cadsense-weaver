@@ -589,7 +589,6 @@
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "a70213a92747bc79": [["count"], " arbetar"],
-  "5cd31e4a180d5252": [["count"], " klara"],
   "b68af0dcf56ec1c2": [["count"], " misslyckades"],
   "6b5f4968cdc321b8": [["count"], " stoppade"],
   "b0ae5317e8dcfc58": [["count"], " inaktiva"],
@@ -610,6 +609,7 @@
   ],
   "cb0cedce492117a7": "Cachad",
   "37c2334897cd002b": ["Fas ", ["number"]],
+  "72e8fc8d28dc80c7": [["count"], " slutförda"],
   "9549028c19657d3b": "Arbetsflöde",
   "8d8b53f61fcb4f53": [
     [
@@ -3548,7 +3548,7 @@
   "560be3ec0622a04c": "körs",
   "f854bef94bef8739": "misslyckad",
   "5eec9a47686ed263": "stoppad",
-  "db9a5b6f1dab6330": "klar",
+  "89248dd980ed1179": "slutförd",
   "65bbf3b7249632b8": "inte startad",
   "cf150e6c044e17b2": ["Öppna chatten ", ["title"]],
   "008cfd4cecc13fd4": ["Stoppa arbetsflödet ", ["label"]],
@@ -3573,7 +3573,7 @@
   "9d5919ee08628e3e": "Körs",
   "e5a415ec6e6134ad": "I kö",
   "f138564b2bda6c10": "Väntar",
-  "3016661cafa0b0f7": "Klar",
+  "368847897cf93ad9": "Slutförd",
   "af202eef507795c9": "Misslyckad",
   "360765e3facc6595": "Stoppad",
   "3b533ffe8f8e843e": "Återställd",
@@ -6909,7 +6909,7 @@
   "45d2bd7dfbb9f73a": "Återställ baskatalog för nya projekt till standard",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
-  "38f940b22d04a18a": "Inaktiva trådar flyttas till Klara efter det antal dagar som anges nedan.",
+  "b41a41bbdc9f5fd4": "Flytta trådar till Klara efter en tids inaktivitet.",
   "8556b5acc765fa6a": "Återställ när trådar markeras som klara",
   "30391f4aa9b845ca": "Ny aktivitet öppnar tråden igen automatiskt.",
   "2817cd8f9d90912d": "Textgenerering",
@@ -7552,13 +7552,13 @@
   "b0b811c800c8af57": "Lossa tråd",
   "4fca00950ff1db87": "Genererar om titeln",
   "4d3abcce1904a432": "Öppna tråden igen",
-  "17411170f5ce70b4": [
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Markerad som klar,",
-        "other": [["count"], " markerade som klara,"]
+        "=1": "Klar,",
+        "other": ["Klara (", ["count"], "),"]
       }
     ]
   ],

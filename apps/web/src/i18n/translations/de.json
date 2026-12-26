@@ -599,7 +599,6 @@
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "a70213a92747bc79": [["count"], " arbeiten"],
-  "5cd31e4a180d5252": [["count"], " fertig"],
   "b68af0dcf56ec1c2": [["count"], " fehlgeschlagen"],
   "6b5f4968cdc321b8": [["count"], " gestoppt"],
   "b0ae5317e8dcfc58": [["count"], " inaktiv"],
@@ -620,6 +619,7 @@
   ],
   "cb0cedce492117a7": "Aus dem Cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
+  "72e8fc8d28dc80c7": [["count"], " abgeschlossen"],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
     [
@@ -3578,7 +3578,7 @@
   "560be3ec0622a04c": "läuft",
   "f854bef94bef8739": "fehlgeschlagen",
   "5eec9a47686ed263": "gestoppt",
-  "db9a5b6f1dab6330": "fertig",
+  "89248dd980ed1179": "abgeschlossen",
   "65bbf3b7249632b8": "nicht gestartet",
   "cf150e6c044e17b2": ["Chat ", ["title"], " öffnen"],
   "008cfd4cecc13fd4": ["Workflow ", ["label"], " stoppen"],
@@ -3603,7 +3603,7 @@
   "9d5919ee08628e3e": "Läuft",
   "e5a415ec6e6134ad": "Eingereiht",
   "f138564b2bda6c10": "Wartet",
-  "3016661cafa0b0f7": "Fertig",
+  "368847897cf93ad9": "Abgeschlossen",
   "af202eef507795c9": "Fehlgeschlagen",
   "360765e3facc6595": "Gestoppt",
   "3b533ffe8f8e843e": "Zurückgesetzt",
@@ -6965,7 +6965,7 @@
   "45d2bd7dfbb9f73a": "Basisverzeichnis für neue Projekte auf Standard zurücksetzen",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
-  "38f940b22d04a18a": "Nach der unten angegebenen Anzahl von Tagen ohne Aktivität wandern Threads in „Erledigt“.",
+  "b41a41bbdc9f5fd4": "Threads nach einer Zeit ohne Aktivität in „Erledigt“ verschieben.",
   "8556b5acc765fa6a": "Frist für die Markierung als erledigt zurücksetzen",
   "30391f4aa9b845ca": "Neue Aktivität öffnet den Thread automatisch wieder.",
   "2817cd8f9d90912d": "Textgenerierung",
@@ -7610,13 +7610,13 @@
   "b0b811c800c8af57": "Thread loslösen",
   "4fca00950ff1db87": "Titel wird neu generiert",
   "4d3abcce1904a432": "Thread wieder öffnen",
-  "17411170f5ce70b4": [
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Als erledigt markiert,",
-        "other": [["count"], " als erledigt markiert,"]
+        "=1": "Erledigt,",
+        "other": ["Erledigt (", ["count"], "),"]
       }
     ]
   ],

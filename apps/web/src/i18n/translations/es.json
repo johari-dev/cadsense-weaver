@@ -602,7 +602,6 @@
   "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
   "a70213a92747bc79": [["count"], " trabajando"],
-  "5cd31e4a180d5252": [["count"], " terminados"],
   "b68af0dcf56ec1c2": [["count"], " fallidos"],
   "6b5f4968cdc321b8": [["count"], " detenidos"],
   "b0ae5317e8dcfc58": [["count"], " inactivos"],
@@ -623,6 +622,7 @@
   ],
   "cb0cedce492117a7": "En caché",
   "37c2334897cd002b": ["Fase ", ["number"]],
+  "72e8fc8d28dc80c7": [["count"], " completados"],
   "9549028c19657d3b": "Flujo de trabajo",
   "8d8b53f61fcb4f53": [
     [
@@ -3548,7 +3548,7 @@
   "560be3ec0622a04c": "en curso",
   "f854bef94bef8739": "fallida",
   "5eec9a47686ed263": "detenida",
-  "db9a5b6f1dab6330": "terminada",
+  "89248dd980ed1179": "completada",
   "65bbf3b7249632b8": "sin empezar",
   "cf150e6c044e17b2": ["Abrir el chat de ", ["title"]],
   "008cfd4cecc13fd4": ["Detener el flujo de trabajo ", ["label"]],
@@ -3573,7 +3573,7 @@
   "9d5919ee08628e3e": "En ejecución",
   "e5a415ec6e6134ad": "En cola",
   "f138564b2bda6c10": "Esperando",
-  "3016661cafa0b0f7": "Terminado",
+  "368847897cf93ad9": "Completado",
   "af202eef507795c9": "Falló",
   "360765e3facc6595": "Detenido",
   "3b533ffe8f8e843e": "Revertido",
@@ -6938,7 +6938,7 @@
   "45d2bd7dfbb9f73a": "Restablecer el directorio base para añadir proyectos al valor predeterminado",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Reanuda automáticamente los hilos cuando se restablecen sus límites de uso. Puedes cancelar la reanudación automática en cada hilo.",
-  "38f940b22d04a18a": "Los hilos inactivos pasan a Hechos al cabo de los días indicados abajo.",
+  "b41a41bbdc9f5fd4": "Mover los hilos a Hechos tras un periodo de inactividad.",
   "8556b5acc765fa6a": "Restablecer el plazo para marcar como hecho",
   "30391f4aa9b845ca": "Cualquier actividad nueva reabre el hilo automáticamente.",
   "2817cd8f9d90912d": "Generación de texto",
@@ -7584,13 +7584,13 @@
   "b0b811c800c8af57": "Desfijar hilo",
   "4fca00950ff1db87": "Regenerando título",
   "4d3abcce1904a432": "Reabrir hilo",
-  "17411170f5ce70b4": [
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Marcado como hecho,",
-        "other": [["count"], " marcados como hechos,"]
+        "=1": "Hecho,",
+        "other": ["Hechos (", ["count"], "),"]
       }
     ]
   ],

@@ -599,7 +599,6 @@
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "a70213a92747bc79": [["count"], " en cours"],
-  "5cd31e4a180d5252": [["count"], " terminé(s)"],
   "b68af0dcf56ec1c2": [["count"], " en échec"],
   "6b5f4968cdc321b8": [["count"], " arrêté(s)"],
   "b0ae5317e8dcfc58": [["count"], " inactif(s)"],
@@ -620,6 +619,7 @@
   ],
   "cb0cedce492117a7": "En cache",
   "37c2334897cd002b": ["Phase ", ["number"]],
+  "72e8fc8d28dc80c7": [["count"], " terminés"],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
     [
@@ -3565,7 +3565,7 @@
   "560be3ec0622a04c": "en cours",
   "f854bef94bef8739": "en échec",
   "5eec9a47686ed263": "arrêtée",
-  "db9a5b6f1dab6330": "terminée",
+  "89248dd980ed1179": "terminée",
   "65bbf3b7249632b8": "pas commencée",
   "cf150e6c044e17b2": ["Ouvrir la discussion ", ["title"]],
   "008cfd4cecc13fd4": ["Arrêter le workflow ", ["label"]],
@@ -3590,7 +3590,7 @@
   "9d5919ee08628e3e": "En cours",
   "e5a415ec6e6134ad": "En file d’attente",
   "f138564b2bda6c10": "En attente",
-  "3016661cafa0b0f7": "Terminé",
+  "368847897cf93ad9": "Terminé",
   "af202eef507795c9": "Échec",
   "360765e3facc6595": "Arrêté",
   "3b533ffe8f8e843e": "Annulé",
@@ -6978,7 +6978,7 @@
   "45d2bd7dfbb9f73a": "Réinitialiser le répertoire de base pour l’ajout de projets à la valeur par défaut",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
-  "38f940b22d04a18a": "Les fils inactifs passent dans Faits après le nombre de jours indiqué ci-dessous.",
+  "b41a41bbdc9f5fd4": "Déplacer les fils dans Faits après une période d’inactivité.",
   "8556b5acc765fa6a": "Réinitialiser le délai de marquage comme fait",
   "30391f4aa9b845ca": "Toute nouvelle activité rouvre automatiquement le fil.",
   "2817cd8f9d90912d": "Génération de texte",
@@ -7624,13 +7624,13 @@
   "b0b811c800c8af57": "Désépingler le fil",
   "4fca00950ff1db87": "Régénération du titre",
   "4d3abcce1904a432": "Rouvrir le fil",
-  "17411170f5ce70b4": [
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Marqué comme fait,",
-        "other": [["count"], " marqués comme faits,"]
+        "=1": "Fait,",
+        "other": ["Faits (", ["count"], "),"]
       }
     ]
   ],
