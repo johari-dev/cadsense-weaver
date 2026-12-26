@@ -163,25 +163,28 @@ export function chainsOf(
   for (const first of edges) {
     if (!left.delete(first)) continue;
     const links = [{ one: first, way: first }];
+    const forked = (): never =>
+      call.unsupported(
+        `More than two lines of this ${what} meet at a point, or two run over each other. What Onshape makes of that isn't known; pick each line once.`,
+      );
     const next = (at: Vec2) => {
       const found = [...left].flatMap((one) => [
         ...(met(one.from, at) ? [{ one, way: one }] : []),
         ...(met(one.to, at) ? [{ one, way: turned(one) }] : []),
       ]);
-      if (found.length > 1)
-        return call.unsupported(
-          `More than two lines of this ${what} meet at a point, or two run over each other. What Onshape makes of that isn't known; pick each line once.`,
-        );
+      if (found.length > 1) return forked();
       const [only] = found;
       if (only) left.delete(only.one);
       return only;
     };
     const isClosed = () => met(links[0]!.way.from, links.at(-1)!.way.to);
-    for (let link = next(first.to); link; link = isClosed() ? undefined : next(link.way.to))
-      links.push(link);
+    const onward = () => (isClosed() ? undefined : next(links.at(-1)!.way.to));
+    for (let link = onward(); link; link = onward()) links.push(link);
     if (!isClosed())
       for (let link = next(first.from); link; link = next(link.way.to))
         links.unshift({ one: link.one, way: turned(link.way) });
+    // Where a loop closes, two lines have met already.
+    if (isClosed() && next(first.from)) forked();
     chains.push({
       first,
       picked: links.map(({ one }) => one),

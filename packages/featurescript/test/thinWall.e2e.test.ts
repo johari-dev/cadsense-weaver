@@ -155,6 +155,13 @@ describe("thin walls", () => {
       both(2, 0),
       /More than two/,
     );
+    // A line that leaves a loop where it starts.
+    stops(
+      [...box, line("x", [0, 0], [-20, 0])],
+      ["b0", "b1", "b2", "b3", "x"].map(edge),
+      both(1, 0),
+      /More than two/,
+    );
     stops(
       [line("a", [0, 0], [30, 0]), line("b", [30, 0.0001], [30, 20])],
       [edge("a"), edge("b")],
