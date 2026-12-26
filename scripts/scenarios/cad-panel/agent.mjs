@@ -179,6 +179,10 @@ const runTurn = async (threadId, turnId, prompt) => {
         const result = await use("cad_options", { revision, options });
         if (result.choices.length !== 3 || !result.problems[0]?.includes("Broken"))
           throw new Error(JSON.stringify(result));
+        const choose = /option-[a-f0-9-]+/.exec(result.choices[0])[0];
+        const early = await call("cad_options", { revision, choose });
+        if (!early.isError || !JSON.stringify(early.content).includes("Wait for the user"))
+          throw new Error("A choice must wait for a new message.");
         await say("Three widths are ready. Broken was refused.");
       }
     } else if (/use the widest option/i.test(prompt)) {
