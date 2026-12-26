@@ -736,9 +736,11 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       if (!readOnly) redo();
     },
     escape: () => {
-      if (tool === null && circling === null) return props.onEscape?.() ?? false;
-      closeTool();
-      setCircling(null);
+      if (tool !== null || circling !== null) {
+        closeTool();
+        setCircling(null);
+      } else if (selection !== null) select(null);
+      else return props.onEscape?.() ?? false;
       return true;
     },
   });

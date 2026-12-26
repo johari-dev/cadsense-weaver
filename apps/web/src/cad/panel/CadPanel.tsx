@@ -146,7 +146,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   } | null>(null);
   const root = useRef<HTMLElement>(null);
   const holdsFocus = useRef(false);
-  const { keysRef, noteFocus, notePress } = usePanelKeysIn(root);
+  const { keys, noteFocus, notePress } = usePanelKeysIn(root);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the form for the link goes away with what it did, which drops the browser's focus to the page
   useEffect(() => {
     if (holdsFocus.current && root.current?.ownerDocument.activeElement?.tagName === "BODY") {
@@ -579,7 +579,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
       }}
       onKeyDownCapture={onTouch}
     >
-      <PanelKeysContext value={keysRef}>{content()}</PanelKeysContext>
+      <PanelKeysContext value={keys}>{content()}</PanelKeysContext>
     </section>
   );
 }

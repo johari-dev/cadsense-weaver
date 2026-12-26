@@ -751,6 +751,44 @@ it.each([
   },
 );
 
+it("fits the model by F while nothing is picked, and leaves the letter to text and to the chat", async () => {
+  await using app = await openBlock(760, 82);
+  const setView = vi.spyOn(app.shown.viewer!, "setView").mockClear();
+  const fits = () => setView.mock.calls.filter(([view]) => view === "fit").length;
+  const chat = page.getByTestId("composer-editor");
+  await app.lookFromTop();
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  // In a size it is a letter.
+  await userEvent.keyboard("f");
+  await expect.element(plateDepth).toHaveValue("f");
+  await userEvent.keyboard("{Escape}{Escape}");
+  await expect.element(plateDepth).not.toBeInTheDocument();
+  expect(fits()).toBe(0);
+  await userEvent.keyboard("f");
+  expect(fits()).toBe(1);
+  await userEvent.keyboard("{Control>}f{/Control}{Alt>}f{/Alt}{Escape}");
+  expect(fits()).toBe(1);
+  await expect.element(chat).toHaveTextContent("");
+
+  // The menu shows the key, and finds "Front" by it.
+  await button("Views").click();
+  await expect
+    .element(page.getByRole("menuitem", { name: /^Fit to panel/ }))
+    .toMatchTextContent(/F$/);
+  await userEvent.keyboard("f");
+  await userEvent.keyboard("{Escape}");
+  expect(fits()).toBe(1);
+
+  // What is typed over a pick without a field for it is a wish for the chat, from its first letter on.
+  await app.clickModel();
+  await expect.element(plateDepth, SLOW).toHaveFocus();
+  await act(() => (plateDepth.element() as HTMLElement).blur());
+  await userEvent.keyboard("fillet it");
+  await expect.element(chat).toHaveTextContent("fillet it");
+  expect(fits()).toBe(1);
+});
+
 it("leaves the toolbar, zooming, circling and Escape alone while the model is cut", async () => {
   await using app = await openBlock(760, 81);
   const viewer = app.shown.viewer!;

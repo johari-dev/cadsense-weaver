@@ -1530,6 +1530,45 @@ it("leaves the undo key to a number while it is typed, and to the chat", async (
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
 });
 
+it("lets go of a part on Escape, then of the tools, and then gives Escape away", async () => {
+  await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] });
+  const used: Array<boolean> = [];
+  const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
+  window.addEventListener("keydown", listen);
+  onTestFinished(() => window.removeEventListener("keydown", listen));
+  // The model here is not real, so its clicks do not say that the user is in the panel.
+  await list.getByRole("heading", { name: "Parts" }).click();
+  await app.click("bumper");
+  await expect.element(button("Open part")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Open part")).not.toBeInTheDocument();
+  expect(app.asked.lit).toEqual([]);
+
+  // A new one, with a number half typed.
+  await app.click("placed-1");
+  await moved("Up").fill("4");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(moved("Up")).toHaveValue("0");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(moved("Up")).not.toBeInTheDocument();
+  expect(app.asked.lit).toEqual([]);
+  expect(app.cad.placingEdits()).toBe(0);
+
+  // A bought one that is on no robot yet.
+  await list.getByRole("button", { name: /^Gear 20T/ }).click();
+  await expect.element(button("Place it myself")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Place it myself")).not.toBeInTheDocument();
+
+  used.length = 0;
+  await button("Measure").click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Measure")).toHaveAttribute("aria-pressed", "false");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(list).toBeVisible();
+  expect(used).toEqual([true, false]);
+});
+
 it("turns about the middle of the part, and with the keyboard moves by a millimeter", async () => {
   await using app = await openRobot(withNew(BRACES));
   await app.click("placed-1");

@@ -164,9 +164,21 @@ function OpenedRobot(props: {
   usePanelKeys({
     undo: () => void newParts.step("undo"),
     redo: () => void newParts.step("redo"),
+    escape: () => {
+      if (lit.length > 0 || pickedBought !== null) letGo();
+      else if (measuring) setMeasuring(false);
+      else if (cutting) setCutting(false);
+      else return false;
+      return true;
+    },
   });
   const bought = useBoughtParts(props.threadRef, assembly);
   const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
+  const letGo = () => {
+    setSelected([]);
+    setClicked(null);
+    setPickedBoughtId(null);
+  };
   const pickedBought = bought?.parts.find((part) => boughtId(part) === pickedBoughtId) ?? null;
   const [isPlacing, setPlacing] = useState(false);
   /** Something that is still there. The ids of what was taken back stay in `selected`. */

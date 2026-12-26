@@ -7,15 +7,18 @@ import {
   useEffect,
   useEffectEvent,
   useRef,
+  useState,
 } from "react";
 
 import { isMacPlatform } from "../lib/utils";
 
 export type PanelStep = "undo" | "redo";
 
-/** What the keys of the panel mean for what it shows now. */
-interface PanelKeys extends Readonly<Record<PanelStep, () => void>> {
-  /** Closes what is open. Returns whether there was something. */
+const TEXT = "input, textarea, [contenteditable]:not([contenteditable=false])";
+
+/** What the keys of the panel mean for what it shows now. Each part of it says only what is its own. */
+interface PanelKeys extends Partial<Readonly<Record<PanelStep | "fit", () => void>>> {
+  /** Closes or lets go of one thing, the last first. Returns whether there was something. */
   readonly escape?: () => boolean;
 }
 
@@ -29,30 +32,42 @@ export const panelStepOf = (event: KeyboardEvent): PanelStep | null => {
   return pressed.has("y") && !mac && !event.shiftKey ? "redo" : null;
 };
 
+/** Not with Shift, which begins a sentence for the chat. */
+const isFit = ({ key, shiftKey, ctrlKey, metaKey, altKey }: KeyboardEvent) =>
+  key.toLowerCase() === "f" && !shiftKey && !ctrlKey && !metaKey && !altKey;
+
 /** The keys as a button's tooltip shows them. */
 export const panelStepKeys = (step: PanelStep) => {
   if (isMacPlatform(navigator.platform)) return step === "undo" ? "⌘Z" : "⇧⌘Z";
   return step === "undo" ? "Ctrl Z" : "Ctrl Shift Z";
 };
 
-/** Whether the user is in a panel, one for each that is on screen. */
-const panels = new Set<(event: KeyboardEvent) => boolean>();
+/** One for each panel that is on screen. */
+const panels = new Set<{
+  /** Whether the user is in it, or in a menu or question of it. */
+  readonly isIn: (event: KeyboardEvent) => boolean;
+  /** Whether this is the key that fits its model. */
+  readonly fits: (event: KeyboardEvent) => boolean;
+}>();
 
 /**
  * Whether this undo or redo is pressed in a CAD panel, or in a menu or question of one. Nobody else may take
  * it then, also when the panel does nothing with it.
  */
 export const isStepInPanel = (event: KeyboardEvent) =>
-  panelStepOf(event) !== null && [...panels].some((isIn) => isIn(event));
+  panelStepOf(event) !== null && [...panels].some(({ isIn }) => isIn(event));
 
-export const PanelKeysContext = createContext<RefObject<PanelKeys | null> | null>(null);
+/** Whether this letter is for the model. Any other that is typed beside a field begins a message in the chat. */
+export const isFitInPanel = (event: KeyboardEvent) => [...panels].some(({ fits }) => fits(event));
+
+export const PanelKeysContext = createContext<Set<PanelKeys> | null>(null);
 
 /**
- * Listens to the keys that the whole panel has in common. `keysRef` is for the views in it, to say what the
+ * Listens to the keys that the whole panel has in common. `keys` is for the views in it, to say what the
  * keys do. The panel's element takes the other two, which React also calls for its menus and questions.
  */
 export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
-  const keysRef = useRef<PanelKeys | null>(null);
+  const [keys] = useState(() => new Set<PanelKeys>());
   const focusedRef = useRef<EventTarget | null>(null);
   /** Whether the last click or focus was in the panel, for when nothing has the focus after it. */
   const wasInRef = useRef(false);
@@ -70,37 +85,47 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
       element.contains(target) || (wasInRef.current && target.contains(element));
     const isIn = ({ target }: KeyboardEvent) =>
       isOn(target as Node) || (target !== null && focusedRef.current === target);
+    // With something picked, whatever is typed is about that: its size, or a wish for the chat.
+    const fits = (event: KeyboardEvent) =>
+      isFit(event) &&
+      isOn(event.target as Node) &&
+      (event.target as HTMLElement).closest(TEXT) === null &&
+      element.querySelector('[data-cad-in-use="picked"]') === null;
     const keyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       // Text has an undo of its own, but not in a field that is already saved.
-      const types = target.closest(
-        "input:not([data-saved]), textarea, [contenteditable]:not([contenteditable=false])",
-      );
+      const types = target.closest(`:is(${TEXT}):not([data-saved])`);
       if (event.defaultPrevented || types !== null || !isOn(target)) return;
       if (event.key === "Escape") {
-        // Otherwise the same key would stop the agent too.
-        if (keysRef.current?.escape?.()) event.preventDefault();
+        // Otherwise the same key would stop the agent too. One press closes one thing, however long it is held.
+        if (event.repeat || [...keys].some(({ escape }) => escape?.())) event.preventDefault();
+        return;
+      }
+      if (fits(event)) {
+        event.preventDefault();
+        for (const { fit } of keys) fit?.();
         return;
       }
       const step = panelStepOf(event);
       if (step === null) return;
       event.preventDefault();
       // One press is one step, or a held key would go on long after it is let go.
-      if (!event.repeat) keysRef.current?.[step]();
+      if (!event.repeat) for (const own of keys) own[step]?.();
     };
-    panels.add(isIn);
+    const mine = { isIn, fits };
+    panels.add(mine);
     page.addEventListener("pointerdown", leave, true);
     page.addEventListener("focusin", leave, true);
     page.addEventListener("keydown", keyDown);
     return () => {
-      panels.delete(isIn);
+      panels.delete(mine);
       page.removeEventListener("pointerdown", leave, true);
       page.removeEventListener("focusin", leave, true);
       page.removeEventListener("keydown", keyDown);
     };
-  }, [panel]);
+  }, [panel, keys]);
   return {
-    keysRef,
+    keys,
     noteFocus: (event: FocusEvent) => {
       focusedRef.current = event.target;
       wasInRef.current = true;
@@ -113,17 +138,21 @@ export function usePanelKeysIn(panel: RefObject<HTMLElement | null>) {
 
 /** Says what the keys of the panel do for as long as the caller is on screen. */
 export function usePanelKeys(own: PanelKeys) {
-  const keysRef = use(PanelKeysContext);
-  const undo = useEffectEvent(own.undo);
-  const redo = useEffectEvent(own.redo);
+  const keys = use(PanelKeysContext);
+  const undo = useEffectEvent(() => own.undo?.());
+  const redo = useEffectEvent(() => own.redo?.());
+  const fit = useEffectEvent(() => own.fit?.());
   const escape = useEffectEvent(() => own.escape?.() ?? false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the listener is outside of what React renders
   useEffect(() => {
-    if (keysRef === null) return;
-    const mine = { undo: () => undo(), redo: () => redo(), escape: () => escape() };
-    keysRef.current = mine;
-    return () => {
-      if (keysRef.current === mine) keysRef.current = null;
+    if (keys === null) return;
+    const mine = {
+      undo: () => undo(),
+      redo: () => redo(),
+      fit: () => fit(),
+      escape: () => escape(),
     };
-  }, [keysRef]);
+    keys.add(mine);
+    return () => void keys.delete(mine);
+  }, [keys]);
 }
