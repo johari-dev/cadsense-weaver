@@ -6,6 +6,7 @@ import {
   DIMENSION_TYPES,
   GEOMETRIC_CONSTRAINT_TYPES,
   isFree,
+  PATTERN_TYPES,
   Sketch,
   withGuess,
   type SketchConstraint,
@@ -147,6 +148,8 @@ function ellipseOf(call: BuiltinCall, value: FsMap) {
   };
 }
 
+/** Whether a name is an entity's own, or could be one of its points'. */
+const isNameIn = (name: string, entity: string) => name === entity || name.startsWith(`${entity}.`);
 const twoNamed = (id: string) =>
   `Two things in a sketch have the name ${id}, or that of one of its points. Give one another.`;
 
@@ -299,6 +302,7 @@ const EXTERNAL_SECOND = [
   "externalVertex",
   "externalEdge",
   "externalFace",
+  "externalMaster",
 ] as const;
 const REFERENCE_FIELDS: readonly string[] = [
   ...FIRST,
@@ -306,6 +310,8 @@ const REFERENCE_FIELDS: readonly string[] = [
   ...EXTERNAL_FIRST,
   ...EXTERNAL_SECOND,
   "localMirror",
+  "localMidpoint",
+  "localSecondOffset",
   // The edge an `externalVertex` ends; the vertex says it all.
   "externalVertexEdge",
 ];
@@ -367,6 +373,8 @@ function externalRef(
       `A sketch ${type} constraint on this outside ${entity.type.toLowerCase()} is not supported locally yet.`,
     );
   const id = `external ${sketch.externals.length}`;
+  if (sketch.entities.some((entity) => isNameIn(entity.id, id)))
+    return call.unsupported(twoNamed(id));
   sketch.externals.push({ ...seen, id, construction: true });
   sketch.constraints.push({
     id,
@@ -390,6 +398,119 @@ function partOf(entity: SketchEntity, part: SketchRef["part"]): Vec2 | null {
 /** Types that relate a sketch curve or point to outside geometry it lies on. */
 const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
 
+/** What else a sketch pattern names besides its copies. */
+const PATTERN_FIELDS = {
+  CIRCULAR_PATTERN: ["localPivot"],
+  LINEAR_PATTERN: ["localDirection1", "localDirection2"],
+} satisfies Record<(typeof PATTERN_TYPES)[number], readonly string[]>;
+
+/**
+ * Reads a sketch pattern: `localInstance<thing>,<step>` for a circular one and
+ * `localInstance<thing>,<step>,<step>` for a linear one name each copy of each thing. A deleted one's
+ * name is empty.
+ */
+function patternOf(
+  call: BuiltinCall,
+  { sketch }: SketchHandle,
+  id: string,
+  type: (typeof PATTERN_TYPES)[number],
+  definition: FsMap,
+): SketchConstraint | null {
+  const named = (field: string) => {
+    const name = untag(definition.getField(field));
+    if (name === undefined || name === "") return null;
+    if (typeof name !== "string")
+      return call.unsupported(`The sketch pattern field ${field} has to be a name.`);
+    return (
+      sketch.ref(name) ??
+      call.unsupported(
+        `A sketch pattern of ${name}, which isn't there, is not supported locally yet.`,
+      )
+    );
+  };
+  const isPlain = ["alignment", "direction"].every((field) => !definition.getField(field));
+  if (!isPlain)
+    return call.unsupported("A sketch pattern with an alignment is not supported locally yet.");
+  // How many of its copies each thing names, the deleted ones among them.
+  const listed = new Map<string, number>();
+  const things = new Map<
+    number,
+    { readonly at: readonly [number, number]; readonly ref: SketchRef }[]
+  >();
+  const most: [number, number] = [0, 0];
+  for (const [key] of definition.entries()) {
+    const field = String(untag(key));
+    const found = /^localInstance(0|[1-9]\d*),(0|[1-9]\d*)(?:,(0|[1-9]\d*))?$/.exec(field);
+    if (!found) {
+      if (
+        /^(local|external)/.test(field) &&
+        !(PATTERN_FIELDS[type] as readonly string[]).includes(field)
+      )
+        return call.unsupported(`The sketch pattern field ${field} is not supported locally yet.`);
+      continue;
+    }
+    if ((found[3] === undefined) !== (type === "CIRCULAR_PATTERN"))
+      return call.unsupported(
+        `The sketch pattern field ${field} is not supported locally yet for a ${type}.`,
+      );
+    const at = [Number(found[2]), Number(found[3] ?? 0)] as const;
+    [most[0], most[1]] = [Math.max(most[0], at[0]), Math.max(most[1], at[1])];
+    listed.set(found[1]!, (listed.get(found[1]!) ?? 0) + 1);
+    const ref = named(field);
+    if (ref) things.set(Number(found[1]), [...(things.get(Number(found[1])) ?? []), { at, ref }]);
+  }
+  // The copies are entities of their own, so another number of them would have to be drawn anew.
+  const counts = ["patternc1", "patternc2"].map((field, i) => {
+    const count = untag(definition.getField(field));
+    if (count === undefined) return most[i]! + 1;
+    return typeof count === "number"
+      ? count
+      : call.unsupported(`The sketch pattern field ${field} has to be a plain number.`);
+  });
+  if (
+    counts.some((count, i) => count !== most[i]! + 1 && !(i === 1 && type === "CIRCULAR_PATTERN"))
+  )
+    return call.unsupported(
+      "A sketch pattern with another number of copies than are drawn is not supported locally yet.",
+    );
+  const each = (most[0] + 1) * (most[1] + 1);
+  const number = untag(definition.getField("patterng")) ?? listed.size;
+  if (number !== listed.size || [...listed.values()].some((names) => names !== each))
+    return call.unsupported(
+      "A sketch pattern that doesn't list every copy of everything in it is not supported locally yet.",
+    );
+  // All its copies were deleted.
+  if ([...things.values()].every((all) => all.length < 2)) return null;
+  const copies = [...things.values()].flatMap((all) => {
+    const [first, ...others] = all.sort((p, q) => p.at[0] - q.at[0] || p.at[1] - q.at[1]);
+    return others.map(({ at, ref }) => ({
+      of: first!.ref,
+      is: ref,
+      steps: [at[0] - first!.at[0], at[1] - first!.at[1]] as const,
+    }));
+  });
+  const rest = {
+    id,
+    copies,
+    first: null,
+    second: null,
+    mirror: null,
+    direction: "MINIMUM",
+    alignment: "UNSPECIFIED",
+  } as const;
+  if (type === "LINEAR_PATTERN")
+    return { ...rest, type, ways: [named("localDirection1"), named("localDirection2")] };
+  const pivot = named("localPivot");
+  if (!pivot)
+    return call.unsupported("A sketch pattern without a pivot is not supported locally yet.");
+  const open = untag(definition.getField("openPattern"));
+  if (typeof open !== "boolean")
+    return call.unsupported(
+      "A sketch pattern that doesn't say whether it's open is not supported locally yet.",
+    );
+  return { ...rest, type, pivot, open, count: counts[0]! };
+}
+
 /**
  * Reads an `skConstraint` definition, resolving its references against the sketch's entities and
  * the model, and narrowing its type to one the solver handles. Null for one that says no more than
@@ -403,11 +524,41 @@ function constraintOf(
 ): SketchConstraint | null {
   const { sketch } = handle;
   const given = String(untag(definition.getField("constraintType")));
+  const pattern = PATTERN_TYPES.find((known) => known === given);
+  if (pattern) return patternOf(call, handle, id, pattern, definition);
+  // Such a dimension only shows a size the others give.
+  const sized = [...DIMENSION_TYPES, "ANGLE", "CENTERLINE_DIMENSION"].includes(given);
+  const driven = untag(definition.getField("driven"));
+  if (sized && driven !== undefined && typeof driven !== "boolean")
+    return call.unsupported(
+      "A sketch dimension whose driven isn't true or false is not supported locally yet.",
+    );
+  if (sized && driven) return null;
   for (const [key] of definition.entries()) {
     const name = String(untag(key));
     if (/^(local|external)/.test(name) && !REFERENCE_FIELDS.includes(name))
       return call.unsupported(`The sketch constraint field ${name} is not supported locally yet.`);
   }
+  // What each side of it is may be said once. A double offset has two originals, counted below.
+  const isDouble = given === "OFFSET" && definition.getField("localSecondOffset") !== undefined;
+  const saidOnce = [
+    [...FIRST, ...EXTERNAL_FIRST],
+    isDouble ? ["localMaster", "externalMaster"] : [...SECOND, ...EXTERNAL_SECOND],
+    isDouble ? ["localSecond", "externalSecond"] : [],
+  ];
+  for (const fields of saidOnce) {
+    const said = fields.filter((field) => definition.getField(field) !== undefined);
+    if (said.length > 1)
+      return call.unsupported(
+        `A sketch constraint with both ${said.slice(0, 2).join(" and ")} is not supported locally yet.`,
+      );
+  }
+  const stray = [...SECOND, ...EXTERNAL_SECOND].find(
+    (field) =>
+      isDouble && !/Master$|Second$/.test(field) && definition.getField(field) !== undefined,
+  );
+  if (stray)
+    return call.unsupported(`A double sketch offset with ${stray} is not supported locally yet.`);
   const ref = (field: string) => {
     const name = untag(definition.getField(field));
     if (name === undefined) return null;
@@ -450,6 +601,35 @@ function constraintOf(
     direction: choice("direction", DIRECTIONS),
     alignment: choice("alignment", ALIGNMENTS),
   };
+  const both = (first: SketchRef | null, second: SketchRef | null) =>
+    first && second
+      ? ([first, second] as const)
+      : regenError(call, "SKETCH_CONSTRAINT_TWO_ENTITIES");
+  const middle = given === "MIDPOINT" ? ref("localMidpoint") : null;
+  if (middle) {
+    const ends = both(
+      ref("localEntity1") ?? outside(["externalEntity1"], null),
+      ref("localEntity2") ?? outside(["externalEntity2"], null),
+    );
+    return { ...fields, first: middle, second: null, type: "MIDDLE", ends };
+  }
+  const offset = given === "OFFSET" ? ref("localSecondOffset") : null;
+  const originals = ["localMaster", "externalMaster", "localSecond", "externalSecond"];
+  if (
+    given === "OFFSET" &&
+    originals.filter((field) => definition.getField(field) !== undefined).length !==
+      (offset ? 2 : 1)
+  )
+    return call.unsupported(
+      "A sketch offset with another number of originals than offset curves is not supported locally yet.",
+    );
+  if (offset) {
+    const pairs = [
+      both(ref("localOffset"), ref("localMaster") ?? outside(["externalMaster"], null)),
+      both(offset, ref("localSecond") ?? outside(["externalSecond"], null)),
+    ];
+    return { ...fields, first: null, second: null, type: "OFFSETS", pairs };
+  }
   if (given === "BEZIER_DEGREE") {
     const degree = value("bezierDegree");
     const bezier = sketch.entities.find(({ id }) => id === localFirst?.entity);
@@ -462,7 +642,12 @@ function constraintOf(
   if (LIES_ON.includes(given)) return { ...fields, type: "COINCIDENT" };
   const half = (field: string) => {
     const named = untag(definition.getField(field));
-    return named === "LEFT" ? 1 : named === "RIGHT" ? -1 : null;
+    if (named === undefined) return null;
+    return named === "LEFT"
+      ? 1
+      : named === "RIGHT"
+        ? -1
+        : call.unsupported(`The sketch constraint field ${field} is neither LEFT nor RIGHT.`);
   };
   const halves = [half("halfSpace0"), half("halfSpace1")] as const;
   // A diameter measured from a centerline: the point or line is half of it away.
@@ -624,6 +809,8 @@ export const SKETCH_BUILTINS = {
       if (guess && target.isNamedBy(placed)) return call.unsupported(twoNamed(placed.id));
       return placed;
     });
+    const taken = entities.find(({ id }) => target.externals.some((seen) => isNameIn(id, seen.id)));
+    if (taken) return call.unsupported(twoNamed(taken.id));
     const solve = (constraints: readonly SketchConstraint[]) =>
       solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
     const settled = solve(target.constraints);
