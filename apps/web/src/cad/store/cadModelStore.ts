@@ -335,11 +335,8 @@ export function createCadModelStore(input: CadModelStoreInput) {
         setStill(null);
         return onState({ phase: "empty" });
       }
-      // What was on screen stays there until then.
-      if (isAheadOf(request, file)) {
-        waitForNext();
-        return runLater(signal);
-      }
+      // What is on screen stays there until then, and so does what was said of it.
+      if (isAheadOf(request, file)) return runLater(signal);
       const hasStill = last?.modelId === file.modelId;
       if (live === null) {
         const current = hasStill ? last : null;

@@ -245,6 +245,8 @@ async function setUp(options: { readonly limit?: number } = {}) {
   const broken = { viewer: false, refusal: null as CadViewerFailure | null, downloads: 0 };
   const models = new Map<string, Color>();
   const downloads: Array<string> = [];
+  /** The threads that the server was asked for a model of. */
+  const reads: Array<string> = [];
   let holdDownloads: Promise<void> = Promise.resolve();
   let answersAtOnce = false;
   const createStore = () =>
@@ -255,6 +257,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
         return fake.viewer;
       },
       readModel: async ({ threadId }, source) => {
+        reads.push(threadId);
         if (!answersAtOnce) await frame();
         const color = models.get(source._tag === "batch" ? `${threadId}:batch` : threadId);
         if (!color) return null;
@@ -303,6 +306,7 @@ async function setUp(options: { readonly limit?: number } = {}) {
     broken,
     viewers,
     downloads,
+    reads,
     uploading: async (modelId: string) => {
       while (!viewers.at(-1)?.uploads.has(modelId)) await frame();
     },
@@ -564,14 +568,20 @@ it("shows no newer assembly before the panel has heard of it", async () => {
   expect(app.seen()).toBe("blue");
 });
 
-it("asks again for an assembly that the server comes back to, though nobody asks anew", async () => {
+it("asks again for an assembly that the server comes back to, and says the same meanwhile", async () => {
   await using app = await setUp();
-  // Somebody places a part elsewhere and takes it back, and the panel only hears of the end, which it knows.
+  app.models.set("a", "red");
+  app.open("a", robot, "red");
+  await app.until("live");
+  await app.saved();
+  // Somebody places a part elsewhere and takes it back. The panel only hears of the end, which it knows already.
   app.models.set("a", "blue");
   app.open("a", robot, "red");
-  await app.saved();
-  expect(app.states).not.toContain("live");
-  expect(app.downloads).toEqual([]);
+  const before = app.reads.length;
+  await expect.poll(() => app.reads.length, { timeout: 10_000 }).toBeGreaterThan(before + 2);
+  expect(new Set(app.states)).toEqual(new Set(["still"]));
+  expect(app.seen()).toBe("red");
+  expect(app.downloads).not.toContain("blue");
   app.models.set("a", "red");
   await expect.poll(() => app.states.at(-1), { timeout: 10_000 }).toBe("live");
   expect(app.seen()).toBe("red");
