@@ -214,6 +214,7 @@ const withoutShape = ({ comparison }: Base, draftStop: CadLocalStop | null): Cad
 };
 
 const decodeResult = Schema.decodeUnknownOption(CadLocalResult);
+const encodeParts = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const make = Effect.fn("CadLocalRebuilds.make")(function* (
   options: LocalBuilder.LocalBuilderOptions,
@@ -443,7 +444,11 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
         modelPath,
         base: draft.manifest?.source ?? null,
         comparedWith: onshape?.path ?? null,
-        ...(madeOf !== undefined && { keep: { madeOf, result: resultOf(true) } }),
+        // One that a crash or the clock cut short can get further the next time.
+        ...(madeOf !== undefined &&
+          !(built.stop && built.stop.reason in ENDED) && {
+            keep: { madeOf, result: resultOf(true) },
+          }),
       });
       // Parts without a base are compared with the same nothing, so that cannot tell them apart.
       if (isTrusted && of._tag === "local" && !(yield* isCurrent(threadId, draft))) {
@@ -603,7 +608,7 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
     const source = { _tag: "milestone", milestoneId } as const;
     const madeOf = NodeCrypto.createHash("sha256")
       .update(
-        JSON.stringify([
+        encodeParts([
           yield* engineId,
           base.request,
           draft.workingFeatures,

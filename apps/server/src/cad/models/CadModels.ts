@@ -49,7 +49,7 @@ import { withPartLooks } from "./partLooks.ts";
 import { cadModelPath } from "./modelPath.ts";
 import type { ModelDetails } from "./writeModelFile.ts";
 
-/** Past this, models no thread uses go at once. Models in use always stay. */
+/** Past this, models no thread uses go at once, and then spare ones. Models in use always stay. */
 const SIZE_LIMIT_BYTES = 2 * 1024 ** 3;
 /** A client may still be downloading the model that a sync just replaced. */
 const UNUSED_KEEP_MS = 24 * 60 * 60_000;
@@ -439,6 +439,8 @@ const make = Effect.gen(function* () {
       `).map((row) => row.threadId),
     );
     const used = new Set<string>();
+    /** Shapes of milestones that nobody looks at now. They can be built again, so they make room. */
+    const spare = new Set<string>();
     const records = (yield* fs.exists(threadsDir)) ? yield* fs.readDirectory(threadsDir) : [];
     for (const name of records) {
       if (!name.endsWith(".json")) continue;
@@ -448,10 +450,18 @@ const make = Effect.gen(function* () {
       if (deletedThreads.has(models.threadId)) {
         yield* fs.remove(filePath);
         yield* startUnusedAge(modelsOf(models));
-      } else for (const modelId of modelsOf(models)) used.add(modelPath(modelId));
+      } else {
+        for (const modelId of modelsOf({ ...models, milestones: [] })) used.add(modelPath(modelId));
+        for (const { modelId } of models.milestones ?? []) spare.add(modelPath(modelId));
+      }
     }
 
-    const unused: Array<{ filePath: string; bytes: number; since: number }> = [];
+    const unused: Array<{
+      filePath: string;
+      bytes: number;
+      since: number;
+      isSpare: boolean;
+    }> = [];
     let total = 0;
     for (const { name, type } of yield* fs.readDirectoryEntries(modelsDir)) {
       const filePath = path.join(modelsDir, name);
@@ -465,10 +475,14 @@ const make = Effect.gen(function* () {
         continue;
       }
       total += Number(info.size);
-      if (!used.has(filePath)) unused.push({ filePath, bytes: Number(info.size), since });
+      if (!used.has(filePath))
+        unused.push({ filePath, bytes: Number(info.size), since, isSpare: spare.has(filePath) });
     }
-    for (const { filePath, bytes, since } of unused.toSorted((a, b) => a.since - b.since)) {
-      if (total <= SIZE_LIMIT_BYTES && now - since < UNUSED_KEEP_MS) break;
+    const inOrder = unused.toSorted(
+      (a, b) => Number(a.isSpare) - Number(b.isSpare) || a.since - b.since,
+    );
+    for (const { filePath, bytes, since, isSpare } of inOrder) {
+      if (total <= SIZE_LIMIT_BYTES && (isSpare || now - since < UNUSED_KEEP_MS)) break;
       // Asked right before, because a build can begin at any time.
       if ([...building].some((shapes) => shapes.some((id) => id && modelPath(id) === filePath)))
         continue;
@@ -746,11 +760,10 @@ const make = Effect.gen(function* () {
         yield* update(threadId, (models) => ({
           ...models,
           milestone: { modelId, milestoneId },
-          milestones: [...(models.milestones ?? []).filter((one) => one !== found), found].filter(
-            (one, at, all) =>
-              all.findLastIndex((each) => each.milestoneId === one.milestoneId) === at,
-          ),
+          milestones: [...milestones.filter((one) => one !== found), found],
         }));
+        // Those used last go last when the disk needs room.
+        yield* startUnusedAge([modelId]);
         return { modelId, result };
       }).pipe(files.withPermit);
     },

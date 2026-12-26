@@ -17,6 +17,7 @@ import {
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,7 @@ import { importParts, type TestTable } from "../../mcp/toolkits/cad/localCopies.
 import * as CadMirror from "../mirror/CadMirror.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as CadLocalRebuilds from "./CadLocalRebuilds.ts";
+import { engineIdOf } from "./engineId.ts";
 import * as LocalBuilder from "./LocalBuilder.ts";
 import { makeOnshapeShape } from "./onshapeShape.testkit.ts";
 
@@ -139,6 +141,15 @@ const startWorld = Effect.fn("startWorld")(function* (
     ThreadId,
     { readonly milestoneId: CadMilestoneId; readonly modelId: string; readonly bytes: string }
   >();
+  const kept = new Map<
+    CadMilestoneId,
+    {
+      readonly madeOf: string;
+      readonly result: unknown;
+      readonly shape: { milestoneId: CadMilestoneId; modelId: string; bytes: string };
+    }
+  >();
+  const milestoneSaves: Array<CadMilestoneId> = [];
   let beforeSave: Effect.Effect<void> = Effect.void;
   let afterSave: Effect.Effect<void> = Effect.void;
   let featureStatuses: CadManifest["featureStatuses"] = {};
@@ -192,10 +203,22 @@ const startWorld = Effect.fn("startWorld")(function* (
                 milestoneId: savedMilestones.get(threadId)?.milestoneId ?? null,
               })),
             ),
-          keptMilestone: () => Effect.succeed(null),
-          dropLocal: (threadId, kind) =>
-            Effect.sync(() => void (kind === "local" ? saved : savedMilestones).delete(threadId)),
-          saveLocal: ({ threadId, source, modelPath }) =>
+          keptMilestone: (threadId, milestoneId, madeOf) =>
+            Effect.sync(() => {
+              const found = kept.get(milestoneId);
+              if (found?.madeOf !== madeOf) return null;
+              savedMilestones.set(threadId, found.shape);
+              return { modelId: found.shape.modelId, result: found.result };
+            }),
+          dropLocal: (threadId, of) =>
+            Effect.sync(() => {
+              if (of._tag === "local") saved.delete(threadId);
+              else {
+                savedMilestones.delete(threadId);
+                kept.delete(of.milestoneId);
+              }
+            }),
+          saveLocal: ({ threadId, source, modelPath, keep }) =>
             Effect.suspend(() => beforeSave).pipe(
               Effect.andThen(fs.readFile(modelPath)),
               Effect.orDie,
@@ -203,12 +226,13 @@ const startWorld = Effect.fn("startWorld")(function* (
                 const content = Buffer.from(bytes).toString("base64");
                 if (source._tag === "local")
                   saved.set(threadId, { revision: source.draftRevision, bytes: content });
-                else
-                  savedMilestones.set(threadId, {
-                    milestoneId: source.milestoneId,
-                    modelId: source.modelId,
-                    bytes: content,
-                  });
+                else {
+                  const { milestoneId, modelId } = source;
+                  const shape = { milestoneId, modelId, bytes: content };
+                  milestoneSaves.push(milestoneId);
+                  savedMilestones.set(threadId, shape);
+                  if (keep) kept.set(milestoneId, { ...keep, shape });
+                }
                 return true;
               }),
               Effect.tap(() => afterSave),
@@ -226,6 +250,15 @@ const startWorld = Effect.fn("startWorld")(function* (
     edit,
     saved,
     savedMilestones,
+    /** Shapes that stay when another milestone is built. */
+    kept,
+    /** One for each time a milestone was built and its shape stored. */
+    milestoneSaves,
+    /** As a sync does. */
+    dropMilestones: () => {
+      savedMilestones.clear();
+      kept.clear();
+    },
     /** Keeps the draft as it is now. */
     keep: (name: string) =>
       Effect.gen(function* () {
@@ -1033,7 +1066,7 @@ it.live(
         let drops = 0;
         world.afterSave(
           Effect.sync(() => {
-            if (++drops === 1) world.savedMilestones.delete(mine);
+            if (++drops === 1) world.dropMilestones();
           }),
         );
         assert.isNotNull((yield* world.rebuildMilestone(milestone)).modelId);
@@ -1041,7 +1074,8 @@ it.live(
         assert.strictEqual(drops, 2);
 
         // As in a thread that was deleted: nothing stored for it stays.
-        world.afterSave(Effect.sync(() => void world.savedMilestones.delete(mine)));
+        world.dropMilestones();
+        world.afterSave(Effect.sync(world.dropMilestones));
         const failed = yield* Effect.flip(world.rebuildMilestone(milestone));
         assert.deepInclude(failed, { _tag: "CadRequestError", reason: "storage-failed" });
       }),
@@ -1067,8 +1101,66 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       // Asked again, it still says what stops it.
       const again = yield* world.rebuildMilestone(milestone);
       assert.deepInclude(again.stop, { featureId: stuck.featureId, reason: "out-of-time" });
+      // K3: what the clock cut short can get further the next time.
+      assert.isNotNull(again.modelId);
+      assert.strictEqual(world.kept.size, 0);
     }),
   ),
+);
+
+it.live("K1 K4 a milestone's shape is built once, whichever others were looked at since", () =>
+  run(
+    Effect.gen(function* () {
+      const world = yield* startWorld();
+      const thin = yield* world.keep("Thin");
+      yield* world.edit(mine, [thickness("20 mm")]);
+      const thick = yield* world.keep("Thick");
+      const first = yield* world.rebuildMilestone(thin);
+      const thinShape = world.savedMilestones.get(mine);
+      const second = yield* world.rebuildMilestone(thick);
+      assert.notStrictEqual(first.modelId, second.modelId);
+      assert.deepEqual(world.milestoneSaves, [thin.milestoneId, thick.milestoneId]);
+
+      assert.deepEqual(yield* world.rebuildMilestone(thin), first);
+      assert.strictEqual(world.savedMilestones.get(mine), thinShape);
+      assert.deepEqual(yield* world.rebuildMilestone(thick), second);
+      assert.lengthOf(world.milestoneSaves, 2);
+
+      // As another Weaver could have written it.
+      const { milestoneId } = thin;
+      world.kept.set(milestoneId, { ...world.kept.get(milestoneId)!, result: { shape: "old" } });
+      assert.deepEqual(yield* world.rebuildMilestone(thin), first);
+      assert.lengthOf(world.milestoneSaves, 3);
+    }),
+  ),
+);
+
+it.live("K5 another worker, library or kernel is another engine", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cad-engine-" });
+    const dist = path.join(folder, "app", "dist");
+    const library = path.join(dist, "std");
+    const kernel = path.join(folder, "node_modules", "replicad-opencascadejs");
+    yield* fs.makeDirectory(library, { recursive: true });
+    yield* fs.makeDirectory(kernel, { recursive: true });
+    const worker = path.join(dist, "worker.mjs");
+    const files = [worker, path.join(library, "extrude.fs"), path.join(kernel, "package.json")];
+    for (const file of files) yield* fs.writeFileString(file, "1");
+    const name = engineIdOf({ worker, library });
+    const names = [yield* name];
+    assert.strictEqual(yield* name, names[0]);
+    for (const file of files) {
+      yield* fs.writeFileString(file, "2");
+      names.push(yield* name);
+    }
+    yield* fs.writeFileString(path.join(library, "fillet.fs"), "1");
+    names.push(yield* name);
+    assert.strictEqual(new Set(names).size, names.length);
+    yield* fs.remove(kernel, { recursive: true });
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(name)));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 /** The bracket as someone draws it who keeps its sizes in a Variable Studio. */

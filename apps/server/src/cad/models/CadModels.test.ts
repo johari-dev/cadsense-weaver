@@ -911,6 +911,92 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  const saveKept = Effect.fn("test.saveKept")(function* (at: number, bytes = 5) {
+    const models = yield* CadModels.CadModels;
+    const fs = yield* FileSystem.FileSystem;
+    const threadId = thread("looks back");
+    const modelId = at.toString(16).padStart(64, "0");
+    const milestoneId = CadMilestoneId.make(`kept-${at}`);
+    const modelPath = yield* fs.makeTempFileScoped();
+    yield* fs.truncate(modelPath, bytes);
+    const source = { _tag: "milestone", milestoneId, modelId } as const;
+    const keep = { madeOf: `parts of ${at}`, result: { at } };
+    const { onshapePath } = yield* models.shapesOf(threadId, base);
+    const input = { threadId, source, modelPath, base, comparedWith: onshapePath, keep };
+    expect(yield* models.saveLocal(input)).toBe(true);
+    return {
+      source,
+      again: (madeOf = keep.madeOf) => models.keptMilestone(threadId, milestoneId, madeOf),
+      filePath: `${(yield* ServerConfig.ServerConfig).stateDir}/cad-models/${modelId}.cadm`,
+    };
+  });
+
+  it.effect("K2 K7 K8 keeps milestones' shapes beside each other until a sync", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("looks back");
+      const [first, second, third] = [yield* saveKept(1), yield* saveKept(2), yield* saveKept(3)];
+      const lookedAt = Effect.map(models.shapesOf(threadId, base), (shapes) => shapes.milestoneId);
+      for (const { source } of [first, second, third])
+        expect((yield* read("looks back", source)).source).toEqual(source);
+      expect(yield* first.again("other parts")).toBeNull();
+      expect(yield* lookedAt).toBe(third.source.milestoneId);
+      expect(yield* first.again()).toEqual({ modelId: first.source.modelId, result: { at: 1 } });
+      expect(yield* lookedAt).toBe(first.source.milestoneId);
+
+      yield* models.dropLocal(threadId, second.source);
+      expect(yield* second.again()).toBeNull();
+      expect(yield* lookedAt).toBe(first.source.milestoneId);
+      expect(yield* third.again()).not.toBeNull();
+
+      yield* saveRecorded("looks back");
+      expect(yield* first.again()).toBeNull();
+      expect(yield* reasonOf(read("looks back", third.source))).toBe("no-model");
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("K6 keeps the 20 shapes that were used last", () =>
+    Effect.gen(function* () {
+      const [first, second] = [yield* saveKept(1), yield* saveKept(2)];
+      for (let at = 3; at <= 20; at++) yield* saveKept(at);
+      expect(yield* first.again()).not.toBeNull();
+      const last = yield* saveKept(21);
+      expect(yield* second.again()).toBeNull();
+      expect(yield* first.again()).not.toBeNull();
+      expect(yield* last.again()).not.toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("K6 keeps 100 MB of them, and always the one that is looked at", () =>
+    Effect.gen(function* () {
+      const megabytes = 1024 ** 2;
+      const [first, second] = [yield* saveKept(1, 60 * megabytes), yield* saveKept(2)];
+      const third = yield* saveKept(3, 50 * megabytes);
+      expect(yield* first.again()).toBeNull();
+      expect(yield* second.again()).not.toBeNull();
+      expect(yield* third.again()).not.toBeNull();
+      const large = yield* saveKept(4, 101 * megabytes);
+      expect(yield* third.again()).toBeNull();
+      expect((yield* read("looks back", large.source)).byteLength).toBe(101 * megabytes);
+      expect(yield* large.again()).not.toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("K9 only shapes that nobody looks at make room when the disk needs it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const first = yield* saveKept(1);
+      yield* fs.truncate(first.filePath, 2 * 1024 ** 3);
+      // Too much by now, but it is the one that is looked at.
+      yield* saveShape("robot", "RAIL");
+      expect(yield* fs.exists(first.filePath)).toBe(true);
+      const second = yield* saveKept(2);
+      expect(yield* fs.exists(first.filePath)).toBe(false);
+      expect(yield* first.again()).toBeNull();
+      expect(yield* second.again()).not.toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("keeps a batch's model beside the synced one until that batch is dropped", () =>
     Effect.gen(function* () {
       const models = yield* CadModels.CadModels;

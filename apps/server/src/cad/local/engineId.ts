@@ -1,17 +1,17 @@
-// oxlint-disable effecttsgo/node-builtin-import -- hashes files, and finds a package the way the worker does
+// oxlint-disable effecttsgo/node-builtin-import -- hashes files, as elsewhere in the server
 import * as NodeCrypto from "node:crypto";
-import * as NodeModule from "node:module";
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-/** The geometry kernel, which the built worker loads and does not contain. */
-const KERNEL = "replicad-opencascadejs";
+/** Of the geometry kernel, which the built worker loads and does not contain. */
+const KERNEL = "node_modules/replicad-opencascadejs/package.json";
 
 /**
- * Names the engine that builds shapes: the worker, the standard library it reads and its geometry
- * kernel. A shape that another engine built can differ from what this one builds from the same draft.
+ * Names the engine that builds shapes: the worker, the standard library it reads and the version of its
+ * geometry kernel. A shape that another engine built can differ from what this one builds from the same
+ * draft. Fails when one of them is not found.
  */
 export const engineIdOf = Effect.fn("engineIdOf")(function* (input: {
   readonly worker: string;
@@ -25,11 +25,10 @@ export const engineIdOf = Effect.fn("engineIdOf")(function* (input: {
     hash.update(name);
     hash.update(yield* fs.readFile(path.join(input.library, name)));
   }
-  let folder = path.dirname(
-    yield* Effect.try(() => NodeModule.createRequire(input.worker).resolve(KERNEL)),
-  );
-  while (path.basename(folder) !== KERNEL && path.dirname(folder) !== folder)
+  // The nearest one above the worker, as Node.js finds it.
+  let folder = path.dirname(input.worker);
+  while (!(yield* fs.exists(path.join(folder, KERNEL))) && path.dirname(folder) !== folder)
     folder = path.dirname(folder);
-  hash.update(yield* fs.readFile(path.join(folder, "package.json")));
+  hash.update(yield* fs.readFile(path.join(folder, KERNEL)));
   return hash.digest("hex");
 });
