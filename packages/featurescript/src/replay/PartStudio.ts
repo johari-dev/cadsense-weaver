@@ -23,6 +23,13 @@ export interface RebuildOptions {
    * ones. Running a feature can't be interrupted, so this tells a watcher which one takes too long.
    */
   readonly onFeature?: (index: number, featureId: string) => void;
+  /**
+   * Leave out what can't be built and go on, instead of ending there. What comes after is then built on
+   * less than Onshape has: a feature that names what's missing is left out too, but one that takes
+   * whatever there is, such as a cut through all parts, isn't. So none of it is right before it has been
+   * held against Onshape's own.
+   */
+  readonly leaveOut?: boolean;
 }
 
 /** A feature the rebuild got to, and how it went. */
@@ -32,11 +39,14 @@ export type RebuiltFeature = Pick<ReplayFeature, "featureId" | "name" | "feature
 export interface Rebuild {
   /**
    * The features in order, without suppressed ones, up to and including the one that ended the
-   * rebuild: the first that faulted, or that ended in an ERROR `mayFail` doesn't allow.
+   * rebuild: the first that faulted, or that ended in an ERROR `mayFail` doesn't allow. With `leaveOut`,
+   * all of them.
    */
   readonly features: readonly RebuiltFeature[];
-  /** Whether every feature ran, none ending the rebuild. */
+  /** Whether every feature ran, none ending the rebuild or left out. */
   readonly complete: boolean;
+  /** The ids of those that `leaveOut` left out, in order. */
+  readonly leftOut: readonly string[];
   /** How many leading features were kept from the last rebuild instead of run again. */
   readonly reused: number;
   /**
@@ -79,6 +89,17 @@ interface Kept {
   readonly context: FsValue;
 }
 
+const modelIn = (context: FsValue) => (untag(context) as FsBuiltin<ModelContext>).native;
+
+/** The texts among each feature's inputs, by its id. One of them is the name of a variable it sets. */
+const textsOf = ({ features }: FeatureListJson) =>
+  new Map(
+    features.map(({ featureId, parameters }) => [
+      featureId,
+      parameters.flatMap(({ value }) => (typeof value === "string" ? [value] : [])),
+    ]),
+  );
+
 export const forked = (context: FsValue): FsValue => {
   const fork = new FsBuiltin((untag(context) as FsBuiltin<ModelContext>).native.fork());
   return context instanceof FsTagged ? new FsTagged(context.tag, fork) : fork;
@@ -101,35 +122,47 @@ export class PartStudio {
   }
 
   rebuild(list: FeatureListJson, options: RebuildOptions = {}): Rebuild {
-    const { references, mayFail, onFeature } = options;
+    const { references, mayFail, onFeature, leaveOut = false } = options;
     const { module, features } = this.engine.load(list, references);
     const allowed = (featureId: string) => mayFail?.has(featureId) === true;
     const keys = features.map(
       ({ featureId, source }) => `${allowed(featureId) ? "may fail" : ""}\n${source}`,
     );
-    const reused = this.unchanged(features, keys);
-    const kept = this.kept.slice(0, reused);
+    const fails = ({ run }: Kept, index: number) =>
+      run.fault !== null || (run.status === "ERROR" && !allowed(features[index]!.featureId));
+    const unchanged = this.kept.slice(0, this.unchanged(features, keys));
+    // One that was left out the last time ends this one, if nothing is to be left out now.
+    const end = leaveOut ? -1 : unchanged.findIndex(fails);
+    const kept = end < 0 ? unchanged : unchanged.slice(0, end + 1);
+    const reused = kept.length;
     // A rebuild a crash cuts short leaves only what was true before it.
     this.kept = kept;
-    const ends = ({ run }: Kept, index: number) =>
-      run.fault !== null || (run.status === "ERROR" && !allowed(features[index]!.featureId));
-    let ended = kept.length > 0 && ends(kept.at(-1)!, kept.length - 1);
+    const texts = leaveOut ? textsOf(list) : null;
+    let ended = end >= 0;
     for (let index = reused; index < features.length && !ended; index++) {
       const { featureId } = features[index]!;
       onFeature?.(index, featureId);
       const context = forked(kept.at(-1)?.context ?? this.engine.start);
       const step = { module, feature: functionName(featureId), id: featureId, isStd: true };
-      kept.push({ key: keys[index]!, run: this.engine.run(context, step, index), context });
-      ended = ends(kept.at(-1)!, index);
+      const run = this.engine.run(context, step, index);
+      const isLeftOut = fails({ key: "", run, context }, index);
+      // What a variable was before isn't what a feature that would have set it left.
+      if (isLeftOut) for (const text of texts?.get(featureId) ?? []) modelIn(context).unset(text);
+      kept.push({ key: keys[index]!, run, context });
+      ended = isLeftOut && !leaveOut;
     }
+    const leftOut = kept.flatMap((one, index) =>
+      leaveOut && fails(one, index) ? [features[index]!.featureId] : [],
+    );
     const context = forked(kept.at(-1)?.context ?? this.engine.start);
-    const model = (untag(context) as FsBuiltin<ModelContext>).native;
+    const model = modelIn(context);
     return {
       features: kept.map(({ run }, index) => {
         const { featureId, name, featureType, isFinal } = features[index]!;
         return { featureId, name, featureType, isFinal, ...run };
       }),
-      complete: !ended,
+      complete: !ended && leftOut.length === 0,
+      leftOut,
       reused,
       geometry: model.oc ? model.geometry : null,
       oc: model.oc,
@@ -139,7 +172,7 @@ export class PartStudio {
   }
 
   private pick(context: FsValue, entityId: string, options?: PickOptions): WrittenPick {
-    const model = (untag(context) as FsBuiltin<ModelContext>).native;
+    const model = modelIn(context);
     const entity = model.geometry.entities.get(entityId);
     if (!entity) return { refused: "It isn't part of this shape." };
     const written = writePick(
