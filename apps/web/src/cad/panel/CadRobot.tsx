@@ -553,7 +553,12 @@ function OpenedRobot(props: {
         </p>
       ) : null}
       {status.isOlderThanPart && !status.isLoading ? (
-        <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+        <div
+          className={cn(
+            CAD_SURFACE_CLASS,
+            "flex max-w-full flex-wrap items-center gap-3 px-3 py-2",
+          )}
+        >
           <p role="alert">
             <T>The assembly is older than the open part.</T>
           </p>

@@ -40,7 +40,7 @@ export function HeaderButton(props: {
   return (
     <SharedTooltipTrigger
       label={props.tooltip ?? props.label}
-      className="whitespace-pre-line"
+      {...(props.tooltip === undefined ? {} : { className: "whitespace-pre-line" })}
       render={
         <Button
           variant="ghost"

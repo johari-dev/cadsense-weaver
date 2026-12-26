@@ -36,7 +36,7 @@ const onshapeStatusAtom = Atom.make((get): OnshapeStatus => {
 /** Who is signed in to Onshape in the desktop app. */
 export const useOnshapeStatus = () => useAtomValue(onshapeStatusAtom);
 
-/** Whether Onshape's sign-in window is open, wherever in the app that was asked for. */
+/** Whether the app has asked for Onshape's sign-in window, and it has not closed yet. */
 export const useIsSignInWindowOpen = () => useAtomValue(signInWindowOpenAtom);
 
 const STATUS_UPDATE_TIMEOUT_MS = 5_000;

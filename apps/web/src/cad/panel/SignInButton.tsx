@@ -15,12 +15,12 @@ export function SignInButton() {
       <span role="status" className="text-muted-foreground">
         {gt`Waiting for you to sign in on Onshape's page…`}
       </span>
-      <Button size="xs" variant="outline" className="shrink-0" onClick={signIn}>
+      <Button size="xs" variant="outline" onClick={signIn}>
         {gt`Show window`}
       </Button>
     </>
   ) : (
-    <Button size="xs" className="shrink-0" onClick={signIn}>
+    <Button size="xs" onClick={signIn}>
       <T>Sign in to Onshape</T>
     </Button>
   );

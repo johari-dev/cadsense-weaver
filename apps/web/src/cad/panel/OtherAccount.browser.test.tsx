@@ -228,7 +228,9 @@ it("N1 to N7 says that it waits for as long as Onshape's window is open, whoever
   using _environment = installFakeEnvironment([thread]);
   using cad = installFakeCad({ session: { _tag: "signed-out" }, draft: draftOf([], 2) });
   let close = (_isSignedIn: boolean) => {};
-  const open = vi.fn(() => new Promise<boolean>((resolve) => (close = resolve)));
+  // One window, however often it is asked for.
+  let shown: Promise<boolean> | null = null;
+  const open = vi.fn(() => (shown ??= new Promise<boolean>((resolve) => (close = resolve))));
   /** Only for the call, because the app asks the desktop for much more. */
   const signIn = () => {
     using _bridge = stubGlobal("desktopBridge", { openOnshapeSignIn: open });
@@ -251,6 +253,7 @@ it("N1 to N7 says that it waits for as long as Onshape's window is open, whoever
   await expect.element(waiting).not.toBeInTheDocument();
 
   // From the settings.
+  shown = null;
   let opened = Promise.resolve<unknown>(null);
   await act(() => void (opened = signIn()));
   await expect.element(waiting).toBeVisible();
