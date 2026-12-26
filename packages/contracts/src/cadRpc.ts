@@ -111,6 +111,7 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
     "too-many-parts",
 
     "assembly-elsewhere",
+    "no-part-studio",
     "no-local-copy",
     "not-in-onshape",
     "already-in-onshape",
@@ -154,6 +155,8 @@ export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadR
         return "This link does not open an Onshape Part Studio.";
       case "not-an-assembly":
         return "This link does not open an Onshape assembly.";
+      case "no-part-studio":
+        return "The assembly's document has no Part Studio. Add an empty one in Onshape, then send again.";
       case "no-assembly":
         return "No assembly is open in this thread.";
       case "places-changed":
@@ -439,8 +442,13 @@ export type CadLocalCopyStatus = typeof CadLocalCopyStatus.Type;
 
 export const CadApplyInput = Schema.Struct({
   ...CadThreadInput.fields,
-  /** The draft the user reviewed. */
-  revision: NonNegativeInt,
+  /**
+   * The draft the user reviewed. Without it, `placing` goes alone: no part of the assembly's own document is
+   * open, so the server opens a Part Studio of it first. Never in the place of a part, unless `closes` says so.
+   */
+  revision: Schema.optionalKey(NonNegativeInt),
+  /** The draft of an open part of another document, which the user agreed to close with all that is not merged. */
+  closes: Schema.optionalKey(NonNegativeInt),
   /** The placed parts the user reviewed, to send them too. Any others fail with `places-changed`. */
   placing: Schema.optionalKey(
     Schema.Struct({ on: CadPlacing.fields.on, revision: CadPlacing.fields.revision }),

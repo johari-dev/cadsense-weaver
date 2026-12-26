@@ -2,6 +2,7 @@ import type {
   CadError,
   CadLocalError,
   CadPartStudioRef,
+  CadImportInput,
   CadThreadInput,
   ThreadId,
 } from "@t3tools/contracts";
@@ -44,7 +45,7 @@ export class CadPartAndRobot extends Context.Service<
     readonly openRobot: CadAssemblies.CadAssemblies["Service"]["open"];
     readonly syncRobot: CadAssemblies.CadAssemblies["Service"]["sync"];
     /** As in `CadMirror`. Then goes on to bring the robot up to date, such as after a merge. */
-    readonly openPart: CadMirror.CadMirror["Service"]["importPartStudio"];
+    readonly openPart: (input: CadImportInput) => Effect.Effect<void, CadError>;
     readonly syncPart: CadMirror.CadMirror["Service"]["sync"];
     /**
      * For a merge that was not read into the open part, such as one with newer work. Brings the robot up to
@@ -329,7 +330,7 @@ const make = Effect.gen(function* () {
   return CadPartAndRobot.of({
     openRobot: andThenRefresh(assemblies.open),
     syncRobot,
-    openPart: andThenRefresh(mirror.importPartStudio),
+    openPart: andThenRefresh((input) => Effect.asVoid(mirror.importPartStudio(input))),
     syncPart: andThenRefresh(mirror.sync),
     followMerge,
     partLag,
