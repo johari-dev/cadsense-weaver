@@ -48,7 +48,7 @@ const decodeLinkIds = Schema.decodeUnknownOption(
 );
 
 /** Where an address leads, also without its `https://`. */
-const parseLink = Effect.fn("parseLink")(function* (url: string) {
+export const parseLink = Effect.fn("parseLink")(function* (url: string) {
   const text = url.trim();
   // As some browsers copy it.
   const isBare = /^[\w.-]+\.onshape\.com(?:\/|$)/i.test(text);
@@ -65,7 +65,7 @@ const parseLink = Effect.fn("parseLink")(function* (url: string) {
   return { ...ids, hasConfiguration: configuration !== "" && configuration !== "default" };
 });
 
-const linkOf = (
+export const linkOf = (
   documentId: OnshapeDocumentId,
   workspaceId: OnshapeWorkspaceId,
   elementId: string | undefined,
@@ -75,7 +75,7 @@ const linkOf = (
 /** So that no name is too long for a project, in the units in which that is counted. */
 const MAX_NAME = 100;
 /** On one line. Null when nothing can be read in it. */
-const nameOf = (name: string) =>
+export const nameOf = (name: string) =>
   [...name.replace(/[\s\p{Cc}]+/gu, " ").trim()].slice(0, MAX_NAME).join("").trim() || null;
 
 /** Each field for itself, because nobody has seen this answer yet, and any of them can do without the others. */
