@@ -4312,6 +4312,12 @@
   "d16debbaee65e143": "Einige Änderungen sind möglicherweise auf dem temporären Branch.",
   "0fdb0998050ec0c6": "Weaver konnte nicht bestätigen, was aus der Zusammenführung geworden ist, und Onshape hat sich seitdem geändert. Einige dieser Änderungen sind möglicherweise in deinem Hauptarbeitsbereich. Sieh es dir in Onshape an, bevor du erneut sendest.",
   "f25315c0fa93b677": "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert. Wo ihr beide dasselbe geändert habt, blieb nur eine Version erhalten. Sieh es dir in Onshape an.",
+  "e9fab2b7f815e2c4": [
+    "Jemand hat kurz vor dem Zusammenführen in Onshape gespeichert, und dabei wurden diese Änderungen vielleicht überschrieben: ",
+    { "i": 1, "v": "v" },
+    "."
+  ],
+  "5d02503e84aaec21": "Um etwas davon zurückzuholen, öffne in Onshape „Versionen und Verlauf“. Der Eintrag direkt vor dem Zusammenführen enthält das Dokument, wie es vorher war. Falls das Zusammenführen dort zweimal steht, nimm den Eintrag vor dem ersten.",
   "dc7085f821f6e022": "Dein Hauptarbeitsbereich enthält möglicherweise mehr oder weniger, als geprüft wurde. Sieh es dir in Onshape an.",
   "fb1122d05169b5ac": "Lösche den temporären Branch, bevor du erneut sendest.",
   "0da81292839ee215": "Deine lokale Kopie stammt von vor dem Zusammenführen. Synchronisiere, um sie zu aktualisieren.",

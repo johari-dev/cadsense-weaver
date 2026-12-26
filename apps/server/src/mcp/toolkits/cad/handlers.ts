@@ -519,7 +519,12 @@ const handlersWith = (
             revision: named.revision,
             changes,
             problems: boundedProblems(checkDraft(after).problems),
-            rebuilt: bounded(rebuilt),
+            rebuilt: bounded([
+              ...rebuilt,
+              ...(result !== null && made === null
+                ? ["Which parts came out could not be seen now. Use cad_check for them."]
+                : []),
+            ]),
             parts: bounded([
               // Without any, nobody knows where the names go.
               ...(cameOut.length === 0 ? [] : lost),
