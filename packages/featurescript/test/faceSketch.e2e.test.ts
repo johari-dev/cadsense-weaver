@@ -177,15 +177,20 @@ describe("sketches on a face", () => {
       written("entities", 'qCreatedBy(makeId("Points"), EntityType.FACE)'),
     );
     expect(rebuild([...block, points, faces]).volumes.at(-1)).toBeCloseTo(60 * 40 * 6, 4);
-    expect(rebuild([...pocketed, points, faces]).why).toMatch(/fills the holes of the face/);
-    // Nor by another way to the same faces.
+    // The face's holes are regions as well, as recorded, by whichever way they're picked.
     for (const pick of [
+      'qCreatedBy(makeId("Points"), EntityType.FACE)',
       'qOwnedByBody(qCreatedBy(makeId("Points"), EntityType.BODY), EntityType.FACE)',
       'qAdjacent(qCreatedBy(makeId("Points"), EntityType.EDGE), AdjacencyType.EDGE, EntityType.FACE)',
-    ])
-      expect(
-        rebuild([...pocketed, points, extrude("Boss", "NEW", written("entities", pick))]).why,
-      ).toMatch(/fills the holes of the face/);
+    ]) {
+      const filled = rebuild([
+        ...pocketed,
+        points,
+        extrude("Boss", "NEW", written("entities", pick)),
+      ]);
+      expect(filled.why).toBe("");
+      expect(filled.volumes.at(-1)).toBeCloseTo(60 * 40 * 6, 4);
+    }
     // What the sketch drew itself is still its own.
     const drawnDisc = sketch("Points", blockTop, [circle("disc", [30, 5], 3)]);
     const disc = extrude("Boss", "NEW", written("entities", 'qSketchRegion(makeId("Points"))'));
@@ -230,9 +235,10 @@ describe("sketches on a face", () => {
       sketch("Region", blockTop, rectangle("r", 10, 10, 40, 20)),
       sketch("Points", 'qSketchRegion(makeId("Region"))', [point("a", 30, 15)]),
     ];
-    expect(rebuild([...block, ...nested, holes(everyPoint)]).why).toMatch(
-      /another sketch's region/,
-    );
+    // Its outline is drawn in as well, as recorded: four corners and the point.
+    const everywhere = rebuild([...block, ...nested, holes(everyPoint)]);
+    expect(everywhere.why).toBe("");
+    expect((rebuild(block).volumes[0]! - everywhere.volumes[0]!) / DISC).toBeCloseTo(5, 6);
     expect(rebuild([...block, ...nested, holes(drawnPoints)]).why).toBe("");
   });
 

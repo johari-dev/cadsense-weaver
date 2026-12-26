@@ -2170,6 +2170,7 @@ describe("sketch topology", () => {
     close(r.vector("circleCenter"), [50, 10, 0]);
     close(r.vector("arcCenter"), [0, 50, 0]);
     close(r.vector("p"), [70, 0, 0]);
+    // The construction line, but not its ends; the circle's and the arc's centers. As recorded.
     expect([r.number("constructionBodies"), r.number("constructionVertices")]).toEqual([1, 2]);
   });
 });

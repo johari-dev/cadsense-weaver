@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { FeatureJson } from "../src/replay/FeatureList.ts";
+import { FeatureScriptRuntime } from "../src/Runtime.ts";
+import { FsMap, untag, type FsValue } from "../src/runtime/Value.ts";
+import recording from "./recorded/second-answers.json" with { type: "json" };
+
+/**
+ * A second made-up Part Studio that Onshape built, and what it says is in it: every part with its
+ * walls, and all that its sketches hold. Lengths in millimeters, boxes as low x y z, high x y z.
+ * Each question has its place along X.
+ *
+ * Ways this goes wrong: a part is built with another shape than Onshape's, or stops though its answer
+ * is here; a sketch on a face with holes, or on another sketch's region, holds something else.
+ */
+const runtime = await FeatureScriptRuntime.withGeometry();
+interface Part {
+  readonly box: readonly number[];
+  readonly volume: number;
+  readonly faces: readonly {
+    readonly kind: string;
+    readonly radius?: number;
+    readonly box: readonly number[];
+  }[];
+  readonly corners: readonly (readonly number[])[];
+}
+interface Studio {
+  readonly solids: readonly Part[];
+  readonly sketchFaces: readonly (readonly number[])[];
+  readonly sketchEdges: readonly (readonly number[])[];
+  readonly sketchPoints: readonly (readonly number[])[];
+}
+const { features, failed, ...onshape } = recording as unknown as Studio & {
+  readonly features: readonly FeatureJson[];
+  /** Features that fail in Onshape too. */
+  readonly failed: readonly string[];
+};
+/** What the engine can't build yet, and where along X it stands. */
+const OPEN = /^(T|L) (forward|backward|all|closed|by)|^H (up|down|thick)/;
+const isOpen = ({ box: [x = 0] }: Part) => x < 135 || (x > 250 && x < 300);
+
+const run = runtime
+  .partStudio()
+  .rebuild({ features: features.filter(({ name }) => !OPEN.test(name) && !failed.includes(name)) });
+
+const plain = (value: FsValue): unknown => {
+  const bare = untag(value);
+  if (bare instanceof FsMap)
+    return Object.fromEntries(bare.entries().map(([key, item]) => [untag(key), plain(item)]));
+  return Array.isArray(bare) ? (bare as readonly FsValue[]).map(plain) : bare;
+};
+const module = runtime.load(
+  "answers/ask.fs",
+  `FeatureScript 3095;
+import(path : "onshape/std/geometry.fs", version : "3095.0");
+export const it = function(context is Context)
+{
+    const mm = function(x) { return roundToPrecision(x / millimeter, 4) + 0; };
+    const at = function(p) { return [mm(p[0]), mm(p[1]), mm(p[2])]; };
+    const boxOf = function(q)
+        {
+            const b = evBox3d(context, { "topology" : q, "tight" : true });
+            return concatenateArrays([at(b.minCorner), at(b.maxCorner)]);
+        };
+    const each = function(q, f) { return mapArray(evaluateQuery(context, q), f); };
+    const pointOf = function(q) { return at(evVertexPoint(context, { "vertex" : q })); };
+    const faceOf = function(f)
+        {
+            if (!isQueryEmpty(context, qGeometry(f, GeometryType.CYLINDER)))
+                return { "kind" : "cylinder", "radius" : mm(evSurfaceDefinition(context, { "face" : f }).radius), "box" : boxOf(f) };
+            return { "kind" : isQueryEmpty(context, qGeometry(f, GeometryType.PLANE)) ? "other" : "plane", "box" : boxOf(f) };
+        };
+    const partOf = function(b)
+        {
+            return {
+                    "box" : boxOf(b),
+                    "volume" : roundToPrecision(evVolume(context, { "entities" : b }) / (millimeter * millimeter * millimeter), 4),
+                    "faces" : each(qOwnedByBody(b, EntityType.FACE), faceOf),
+                    "corners" : each(qOwnedByBody(b, EntityType.VERTEX), pointOf)
+                };
+        };
+    const drawn = function(what) { return qSketchFilter(qConstructionFilter(qEverything(what), ConstructionObject.NO), SketchObject.YES); };
+    return {
+            "solids" : each(qBodyType(qEverything(EntityType.BODY), BodyType.SOLID), partOf),
+            "sketchFaces" : each(drawn(EntityType.FACE), boxOf),
+            "sketchEdges" : each(drawn(EntityType.EDGE), boxOf),
+            "sketchPoints" : each(drawn(EntityType.VERTEX), pointOf)
+        };
+};`,
+);
+const here = plain(
+  runtime.interpreter.callFunction(runtime.interpreter.topLevelValue(module, "it"), [run.context]),
+) as Studio;
+
+/** What of `some` has no counterpart in `others`, to 0.002 mm. */
+const without = (some: readonly (readonly number[])[], others: readonly (readonly number[])[]) => {
+  const left = [...others];
+  return some.filter((one) => {
+    const at = left.findIndex((other) => other.every((c, i) => Math.abs(c - one[i]!) < 2e-3));
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+};
+const same = (some: readonly (readonly number[])[], others: readonly (readonly number[])[]) => {
+  expect(without(some, others), "only in Onshape").toEqual([]);
+  expect(without(others, some), "only here").toEqual([]);
+};
+
+describe("what Onshape built", () => {
+  it("is what a sketch holds, on a face with holes and on another sketch's region too", () => {
+    expect(run.features.filter(({ status }) => status !== "OK")).toEqual([]);
+    same(onshape.sketchFaces, here.sketchFaces);
+    same(onshape.sketchEdges, here.sketchEdges);
+    same(onshape.sketchPoints, here.sketchPoints);
+  });
+
+  it("is what the engine builds, part by part", () => {
+    const parts = onshape.solids.filter((part) => !isOpen(part));
+    expect(here.solids).toHaveLength(parts.length);
+    for (const part of parts) {
+      const [ours, ...more] = here.solids.filter(
+        ({ box }) => without([part.box], [box]).length === 0,
+      );
+      expect([ours !== undefined, more.length], part.box.join(" ")).toEqual([true, 0]);
+      expect(ours!.volume).toBeCloseTo(part.volume, 3);
+      same(part.corners, ours!.corners);
+      const walls = ({ faces }: Part) =>
+        faces.map(({ kind, radius = 0, box }) => [Number(kind === "plane"), radius, ...box]);
+      same(walls(part), walls(ours!));
+    }
+  });
+});

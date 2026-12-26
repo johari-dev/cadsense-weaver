@@ -324,16 +324,6 @@ export type SketchConstraint = {
   | { readonly type: "ANGLE"; readonly angle: number }
 );
 
-/** What isn't known about the outline a face draws into a sketch, with the reasons. */
-export interface OutlineUnsure {
-  /** Whether it's drawn in at all. */
-  readonly all?: string;
-  /** The faces it's from that have holes: whether those are regions too. */
-  readonly holed?: readonly Shape[];
-  /** Where OpenCascade ends an edge and Onshape may not. */
-  readonly cuts?: readonly Vec3[];
-}
-
 /** How near a vertex of a sketch's regions is to a cut of its outline to be it, in meters. */
 const ON_CUT = 1e-7;
 
@@ -351,7 +341,8 @@ export class Sketch {
    * (`qSketchRegion` leaves it out).
    */
   readonly outline: ReadonlyMap<string, Shape>;
-  readonly unsure: OutlineUnsure;
+  /** Where OpenCascade ends an edge of that outline and Onshape may not. */
+  readonly cuts: readonly Vec3[];
   /** Drawn by a feature pattern's repeat, away from what the original's references name. */
   readonly repeated: boolean;
   readonly constraints: SketchConstraint[] = [];
@@ -361,12 +352,12 @@ export class Sketch {
   constructor(
     id: readonly string[],
     plane: SketchPlane,
-    { outline, unsure, repeated }: Pick<Sketch, "outline" | "unsure" | "repeated">,
+    { outline, cuts, repeated }: Pick<Sketch, "outline" | "cuts" | "repeated">,
   ) {
     this.id = id;
     this.plane = plane;
     this.outline = outline;
-    this.unsure = unsure;
+    this.cuts = cuts;
     this.repeated = repeated;
   }
 
@@ -685,11 +676,13 @@ export function addSketch(
       createdBy: wireOp,
       construction: entity.construction,
       annotate: (shape: Shape, type: EntityType) => {
+        // The ends of a construction line aren't construction themselves, as recorded.
+        const drawn = type === "VERTEX" ? { construction: false } : {};
         const { sketch: origin } = named(
           type === "VERTEX" ? `${entity.id}.${end(shape)}` : entity.id,
         );
         const turned = entity.kind === "arc" && entity.clockwise;
-        return { sketch: turned ? { ...origin, clockwise: true } : origin };
+        return { ...drawn, sketch: turned ? { ...origin, clockwise: true } : origin };
       },
     };
   });
@@ -708,7 +701,11 @@ export function addSketch(
         bodyType: "POINT" as const,
         createdBy: wireOp,
         construction: entity.construction,
-        annotate: () => named(id),
+        // Onshape doesn't count a center among the points that aren't construction, as recorded.
+        annotate: (_shape: Shape, type: EntityType) =>
+          type === "VERTEX" && entity.kind !== "point"
+            ? { ...named(id), construction: true }
+            : named(id),
       },
     ];
   });
@@ -760,13 +757,7 @@ export function addSketch(
     for (const edge of subShapes(oc, face, "EDGE"))
       for (const vertex of subShapes(oc, edge, "VERTEX"))
         atVertex.set(vertex, new Set([...(atVertex.get(vertex) ?? []), ...cutFrom(edge)]));
-  const { all, holed = [], cuts = [] } = sketch.unsure;
-  const onFace = holed.length ? loopsOf(oc, regions.faces, holed) : null;
-  /** Whether a region lies in a hole of the face, and in no loop the sketch drew. */
-  const fillsHole = (region: Shape) =>
-    onFace !== null && !onFace.has(region) && (loopOf?.get(region) ?? null) === null;
   const pointOf = (vertex: Shape): Vec3 => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex)));
-  const onOutline = (id: string) => sketch.outline.has(id);
   // A closed curve other than a circle starts somewhere here, which shows once another crosses it.
   const starts = [...bounding.map(({ edge }) => edge), ...sketch.outline.values()].flatMap((edge) =>
     oc.BRep_Tool.IsClosed(edge) &&
@@ -777,20 +768,15 @@ export function addSketch(
   const isCut = (vertex: Shape) => {
     const at = pointOf(vertex);
     return (
-      [...starts, ...cuts].some((cut) => Math.hypot(...cut.map((c, i) => c - at[i]!)) < ON_CUT) &&
+      [...starts, ...sketch.cuts].some(
+        (cut) => Math.hypot(...cut.map((c, i) => c - at[i]!)) < ON_CUT,
+      ) &&
       // Where another curve comes in, it's a corner after all. One that only runs along doesn't.
       (meetAt.get(vertex) ?? 0) < 3
     );
   };
   /** Why Onshape may not have this part of the regions. */
   const unsureOf = (shape: Shape, type: EntityType): string | undefined => {
-    const from =
-      type === "VERTEX"
-        ? [...(atVertex.get(shape) ?? [])]
-        : (type === "EDGE" ? [shape] : subShapes(oc, shape, "EDGE")).flatMap(cutFrom);
-    if (all && from.some(onOutline)) return all;
-    if (type === "BODY" ? regions.faces.some(fillsHole) : type === "FACE" && fillsHole(shape))
-      return "Whether Onshape fills the holes of the face a sketch is on with regions isn't known.";
     const ends =
       type === "VERTEX" ? [shape] : type === "EDGE" ? subShapes(oc, shape, "VERTEX") : [];
     return ends.some(isCut)

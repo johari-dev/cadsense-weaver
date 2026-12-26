@@ -205,12 +205,16 @@ export function ownerPlane(
   return null;
 }
 
-/** The edges, by entity id, of the solid or surface face a sketch is drawn on; none on a plane. */
+/**
+ * The edges, by entity id, of the face a sketch is drawn on, and where only OpenCascade ends one; none
+ * on a plane. Onshape draws them in for a part's face, a surface and another sketch's region alike,
+ * and makes regions of the face's holes too, as recorded.
+ */
 function outlineOf(
   oc: Oc,
   model: ModelContext,
   on: readonly Entity[],
-): Pick<Sketch, "outline" | "unsure"> {
+): Pick<Sketch, "outline" | "cuts"> {
   const outline = new Map<string, Shape>();
   for (const face of on) {
     if (face.type !== "FACE" || face.construction) continue;
@@ -221,10 +225,6 @@ function outlineOf(
         outline.set(entity.id, entity.shape);
   }
   const faces = on.filter(({ type, construction }) => type === "FACE" && !construction);
-  const drawn = faces.some(({ sketch }) => sketch !== null);
-  const holed = faces
-    .map(({ shape }) => shape)
-    .filter((shape) => subShapes(oc, shape, "WIRE").length > 1);
   const cuts = faces.flatMap((face) => {
     const body = model.geometry.entities.get(face.body);
     const curved = [...outline.values()].some(
@@ -236,16 +236,7 @@ function outlineOf(
       .filter((vertex) => seams.has(vertex))
       .map((vertex) => xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(vertex))));
   });
-  return {
-    outline,
-    unsure: {
-      ...(drawn && {
-        all: "Whether Onshape draws the outline of another sketch's region into a sketch isn't known.",
-      }),
-      holed,
-      cuts,
-    },
-  };
+  return { outline, cuts };
 }
 
 /** Planes that are the same plane, whichever way their normals and axes point. */
@@ -465,7 +456,7 @@ export const SKETCH_BUILTINS = {
     const drawnInto =
       on !== undefined && untag(definition.getField("disableImprinting")) !== true
         ? outlineOf(oc, model, resolve(call, model, oc, on))
-        : { outline: new Map<string, Shape>(), unsure: {} };
+        : { outline: new Map<string, Shape>(), cuts: [] };
     // A feature pattern draws its repeats on the original's plane, for this to move into place.
     const given = definition.getField("transform");
     const repeated = given !== undefined && model.patternInstances.length > 0;
