@@ -614,7 +614,6 @@
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "a70213a92747bc79": [["count"], " trabalhando"],
-  "5cd31e4a180d5252": [["count"], " concluídos"],
   "b68af0dcf56ec1c2": [["count"], " com falha"],
   "6b5f4968cdc321b8": [["count"], " parados"],
   "b0ae5317e8dcfc58": [["count"], " ociosos"],
@@ -635,6 +634,9 @@
   ],
   "cb0cedce492117a7": "Em cache",
   "37c2334897cd002b": ["Fase ", ["number"]],
+  "72e8fc8d28dc80c7": [
+    ["count", "plural", { "one": [["count"], " concluído"], "other": [["count"], " concluídos"] }]
+  ],
   "9549028c19657d3b": "Workflow",
   "8d8b53f61fcb4f53": [
     [
@@ -2079,11 +2081,11 @@
   "373e4ba119612e4e": "Falha ao copiar o ID da thread",
   "98fc8937fe327596": "O título da thread não pode ficar vazio",
   "44d341907571bd4f": "Falha ao renomear a thread",
-  "19180f7cff28da58": "Falha ao concluir a thread",
-  "a2443e01cb5501bc": "Falha ao reabrir a thread",
+  "69266e9183f4d2f7": "Não foi possível marcar a thread como pronta",
+  "677900cad1e0a864": "Não foi possível reabrir a thread",
   "aaaf9d1c347e7d96": "Falha ao fixar a thread",
   "00659cc1f70ba570": "Falha ao desafixar a thread",
-  "4155b76a259950e4": ["Concluir (", ["count"], ")"],
+  "f91b71475752b228": ["Marcar como pronta (", ["count"], ")"],
   "bc5ec5a92e253965": "Personalizado…",
   "0dd9c50df357f591": ["Marcar como não lida (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Excluir (", ["count"], ")"],
@@ -2101,7 +2103,6 @@
   "2f1902bea5d4da3c": "Falha ao excluir as threads",
   "d83ad0e030e11756": "Projeto criado",
   "34a59f5a86403a52": "Não foi possível transformar a thread em projeto",
-  "47ceb9578c6420dc": "Falha ao atualizar a conclusão automática",
   "d496164500ab1b6d": "Caminho indisponível",
   "aed3c03f29d8a756": "Esta thread não tem um caminho de workspace para copiar.",
   "4bc62b1c19ddcfc8": ["Arquivar a thread \"", ["title"], "\"?"],
@@ -2132,7 +2133,7 @@
     ]
   ],
   "a23adc330fb9a3a3": "Mostrar menos",
-  "663f4b255cfd45d7": "Concluídas",
+  "05898f3af596d5b5": "Prontas",
   "3fa8f2db539948b2": "Carregando",
   "b655b62eded46c1a": "Não foi possível carregar threads mais antigas. Tentar novamente",
   "08ff4b5e32bc46b8": "Nenhum projeto correspondente.",
@@ -2180,15 +2181,15 @@
   "4764ea56fa675e1b": "Localizar na thread",
   "b57c98da94af259e": "Desafixar thread",
   "2d8ddf92810b7fc5": "Fixar thread",
-  "f3d6329e49155a25": "Reabrir thread",
-  "62430a10261a50af": "Concluir thread",
+  "d35dab2fc09121a6": "Reabrir thread",
+  "d7aa46775702ba07": "Marcar como pronta",
   "8b6b79702f5776bd": "Renomear thread",
+  "83a1044494ba4d0c": "Marcar como pronta automaticamente",
   "3c857a9759c68dc6": "Gerando novamente…",
   "a63790d180d14271": "Gerar título novamente",
   "9d28d58651b90271": "Marcar como não lida",
   "37217296b2d03faf": "Mover para projeto…",
   "be9c6f9e4e9bd781": "Transformar em projeto",
-  "662e3aee2fab6995": "Comportamento da conclusão automática",
   "b342eb56e62beedd": "Seguir as configurações",
   "8f769eaef1b7d7e8": "Nunca",
   "53f81ff92ff07943": "ID da thread",
@@ -2240,13 +2241,13 @@
   "3a703b6967707a9a": "Erro desconhecido de gravação do IndexedDB",
   "95f022c48452dc26": "Erro desconhecido de remoção do IndexedDB",
   "209af684ae725118": "Erro desconhecido de cursor do IndexedDB",
-  "fc37d0dc21caa8aa": [
+  "1958abda84fd075b": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " thread concluída"],
-        "other": [["count"], " threads concluídas"]
+        "one": [["count"], " thread marcada como pronta"],
+        "other": [["count"], " threads marcadas como prontas"]
       }
     ]
   ],
@@ -2280,14 +2281,13 @@
       }
     ]
   ],
-  "0571a101175a0207": [
-    "Conclusão desfeita em ",
+  "86bcb11e04d41a78": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " thread"],
-        "other": [["count"], " threads"]
+        "one": [["count"], " thread reaberta"],
+        "other": [["count"], " threads reabertas"]
       }
     ]
   ],
@@ -2361,11 +2361,12 @@
   "98fbae839ccbf26f": ["Não foi possível salvar em ", ["label"], ": ", ["error"]],
   "b17960a16cc445b4": "Falha ao salvar. Tente reconectar e salvar novamente.",
   "5ddd22b70b76ed3e": "Abrir no painel lateral",
+  "e30f66e5361ba944": "Não foi possível atualizar quando a thread é marcada como pronta",
   "73a5d7d37a9886ae": "Ações de thread indisponíveis",
   "26510fdbb3f18bcb": "Esta thread ainda não foi carregada.",
   "bc7f37aa902e403d": "Não é possível arquivar enquanto o provedor está ativo.",
-  "00fd39155f15d018": "O servidor deste ambiente ainda não permite concluir threads. Atualize o servidor para usar Concluir.",
-  "c773f8ffc9995bd7": "O servidor deste ambiente ainda não permite desativar a conclusão automática por thread. Atualize o servidor para usar este recurso.",
+  "d79e79e0661180fa": "Atualize o servidor deste ambiente para marcar threads como prontas.",
+  "c978b28664d0ec94": "Atualize o servidor deste ambiente para evitar que algumas threads sejam marcadas como prontas automaticamente.",
   "9ade536105186bfc": "O servidor deste ambiente ainda não permite fixar threads. Atualize o servidor para usar Fixar.",
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
@@ -2374,7 +2375,6 @@
   "e7948a6f2bea1555": "Falha ao desfazer o arquivamento",
   "397b79de870fa784": "1 thread fixada",
   "f61766fb193b1c87": "Falha ao desfazer a desafixação",
-  "94a54b6af4ff09a7": "Falha ao desfazer a conclusão",
   "d87195520fdeccd9": "Excluir a thread \"esta thread\"?",
   "73ea724d46b688d0": "Barra lateral exibida",
   "1ed74c01ee24f8c4": "Barra lateral oculta",
@@ -3546,7 +3546,7 @@
   "560be3ec0622a04c": "em execução",
   "f854bef94bef8739": "com falha",
   "5eec9a47686ed263": "parada",
-  "db9a5b6f1dab6330": "concluída",
+  "89248dd980ed1179": "concluída",
   "65bbf3b7249632b8": "não iniciada",
   "cf150e6c044e17b2": ["Abrir o chat ", ["title"]],
   "008cfd4cecc13fd4": ["Parar o workflow ", ["label"]],
@@ -3571,7 +3571,7 @@
   "9d5919ee08628e3e": "Executando",
   "e5a415ec6e6134ad": "Na fila",
   "f138564b2bda6c10": "Aguardando",
-  "3016661cafa0b0f7": "Concluído",
+  "368847897cf93ad9": "Concluído",
   "af202eef507795c9": "Com falha",
   "360765e3facc6595": "Parado",
   "3b533ffe8f8e843e": "Revertido",
@@ -3613,6 +3613,7 @@
   ],
   "3237699bd13dd4bb": "Parar subagente",
   "075398ac562d74b0": "Desconectar a sessão do agente",
+  "5525775069143368": ["Pronta ", ["time"]],
   "97979066245a093e": ["Mostrar mais ", ["count"]],
   "98221e86b713e652": "Verificando…",
   "82bae19370780d87": "Verificar novamente",
@@ -4116,10 +4117,6 @@
   "62e9be336f35c09c": "Could not reconnect",
   "61538f025c25d18f": "Falha ao parar o trabalho em segundo plano.",
   "7675677d0e0f3d4d": "Esta thread não está mais disponível",
-  "623ede11df14bf5a": ["Concluída ", ["time"]],
-  "8a93e58d6891b837": "Concluída",
-  "6f1c7414253a4eeb": "Reabrindo...",
-  "728c07da35340d07": "Reabrir",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
   "fdf333d770d205eb": "Falha ao criar um fork desta resposta.",
   "6ec0ff92935849a3": "The fork was created, but its thread data did not arrive. Try opening it from the sidebar.",
@@ -5591,8 +5588,8 @@
   "de02a440be900529": "As threads que você arquiva continuam aqui e podem ser restauradas a qualquer momento.",
   "478049513e5dde48": "Arquive uma thread",
   "f0e943bdf993c7da": "Pelo menu dela na barra lateral.",
-  "96e36e0333af5535": "Threads concluídas",
-  "ce399c8daf2eb57c": "Removida de Concluídas.",
+  "7a6241b51f194812": "Threads marcadas como prontas",
+  "3fcf439a111b5dc5": "Removida de Prontas.",
   "5792186af998d39a": [
     "Arquivada ",
     {
@@ -6041,7 +6038,7 @@
   "b81f5fc9003057ee": "Thread: turno anterior",
   "173fd40dfa216f55": "Thread: próximo turno",
   "30d79ff11cedf981": "Thread: alternar entre lida e não lida",
-  "f3d8f81de0f3f663": "Thread: concluir",
+  "eeab7f6eb538f0b6": "Thread: marcar como pronta",
   "81af34b9e2bb4ed7": "Thread: fixar",
   "8298dd9ebe225f36": "Thread: gerar título novamente",
   "e1fd2948276c18e3": "Thread: desfazer",
@@ -6819,7 +6816,7 @@
   "3ac964c639e5b2de": "Formato de horário",
   "6a994710fa6038b8": "Notificações no app",
   "c1ad7ceaf68ebad5": "Ordem dos projetos",
-  "2cbe9321e5d8acd4": "Concluir automaticamente threads inativas",
+  "1b097c415dcc1676": "Marcar threads inativas como prontas",
   "0b9bf3c26e587da8": "Retomar após limites de uso",
   "ce4c1599719b5fd0": "Quebra de linha",
   "5b0e2687bc15a535": "Linhas de thread da barra lateral",
@@ -6848,7 +6845,7 @@
   "80689a0dc7d82e6c": "Instruções para o título das threads",
   "3536e53c8aeccfaa": "Restaurar as configurações padrão?",
   "921adb918d97c345": ["Isto vai redefinir: ", ["settings"], "."],
-  "6fe6f36c8f891637": "Dias de inatividade antes de concluir automaticamente",
+  "eb48cc23b2b5fdb5": "Dias de inatividade antes de marcar como pronta",
   "6274c9c302ffafc6": "Barra lateral",
   "2d56fec612cd7754": "Redefinir a ordem dos projetos para o padrão",
   "3ab816eed991790d": "Confirmações",
@@ -6924,10 +6921,9 @@
   "45d2bd7dfbb9f73a": "Redefinir o diretório base para adicionar projetos para o padrão",
   "c5fa2cc8ffeb83b8": "Automatically resume interrupted threads after the app or this computer restarts.",
   "537b13fd9a0e132a": "Retoma as threads automaticamente quando os limites de uso delas forem redefinidos. Você pode cancelar a retomada automática em cada thread.",
-  "c3f360650bc87130": "Concluir automaticamente",
-  "b15891e39aabdcdc": "Threads da barra lateral sem atividade por esse tempo são concluídas automaticamente.",
-  "f04a742044ab187f": "Redefinir a conclusão automática para o padrão",
-  "35529621835469c0": "Qualquer nova atividade reabre automaticamente uma thread concluída.",
+  "b41a41bbdc9f5fd4": "Mover as threads para Prontas após um período de inatividade.",
+  "8556b5acc765fa6a": "Redefinir quando marcar as threads como prontas",
+  "30391f4aa9b845ca": "Qualquer nova atividade reabre a thread automaticamente.",
   "2817cd8f9d90912d": "Geração de texto",
   "9af22f522f475852": "For thread titles and other generated text. Text generators from Providers also appear here.",
   "539e8eba01e1978b": "Redefinir o modelo de geração de texto para o padrão",
@@ -7027,7 +7023,7 @@
   "6d49999f19231b80": "Redefinir",
   "5a0b65cefe9ba43f": "Disposição · arraste os itens para movê-los",
   "7a867ef413c4517b": "Espaçador",
-  "0f7bd4a3bc5eb8e5": "O status de um thread, como Trabalhando ou Concluído, aparece no lugar do tempo. Com o tempo oculto, o status fica no fim da linha de cima.",
+  "4dd0d2067a4b0d5f": "O status de um thread, como Trabalhando ou Concluído, aparece no lugar do tempo. Com o tempo oculto, o status fica no fim da linha de cima.",
   "53943fffe1a49f5a": "Solte um item aqui para ocultá-lo.",
   "a6fdb122dbfc803d": "espaço",
   "fa7abddc6635a0c7": "Pré-visualização",
@@ -7458,7 +7454,7 @@
   "ade891d044b9530c": "Até amanhã",
   "7737f15cc36390b8": ", precisa de você",
   "47b0ec14afc8d78e": ", falhou",
-  "d65c42826207b5ea": ", pronto",
+  "c4a0680c17b8bb3d": ", concluído",
   "ed6d7d499e49f776": ", trabalhando",
   "689aaab6a2ebc383": ["Nova thread (", ["shortcut"], ")"],
   "ec7b0cdfbad3781b": "Pesquisas recentes",
@@ -7485,7 +7481,10 @@
   "853f8ef3cf7eddc8": "Resposta",
   "4e2cda7e59c8b279": "Limitada",
   "f2c2d92538d121a6": "Falhou",
+  "6161042f53498ea0": "Concluído",
   "3289313a9cc92802": "Pronta",
+  "0757781b553d5bb3": "Reabrindo...",
+  "9f25feb90583ab95": "Reabrir",
   "915c92ecde05b381": "Pendente",
   "5d951bbad16901a1": "Fixadas",
   "c44f94c59e5d5430": [
@@ -7507,20 +7506,19 @@
       "v": "v"
     }
   ],
-  "8e800a9dfe7f9487": "Concluir",
-  "dd46b84dfd8849bd": "Reabrir",
+  "c237763b1075b047": "Marcar como pronta",
+  "182049c015041be2": "Reabrir",
   "f8fec76a8dea38d4": "Rascunho não enviado",
   "b0b811c800c8af57": "Desafixar thread",
   "4fca00950ff1db87": "Regenerando título",
-  "467c8192b9726ba6": "Reabrir thread",
-  "9e8470dfcf1004d6": "Concluir thread",
-  "a50ebf873ed7e8af": [
+  "4d3abcce1904a432": "Reabrir thread",
+  "33b67ff3fe802ae8": [
     [
       "count",
       "plural",
       {
-        "=1": "Concluída,",
-        "other": [["count"], " concluídas,"]
+        "=1": "Pronta,",
+        "other": ["Prontas (", ["count"], "),"]
       }
     ]
   ],
@@ -7660,14 +7658,14 @@
   "0a764ad416af5d9f": "Caminho da pasta copiado",
   "8b7fe7c0b46f87af": "Falha ao copiar o caminho da pasta",
   "10f133661b6c6ca9": "Copiar link: Painel direito ou conversa",
-  "f80e32a081fb3147": "Reabrir",
   "232e5d23fb153493": "Arquivar",
   "f9849d33b5718e2e": "Desafixar",
   "3929694003d683ca": "Excluir…",
   "fcdec2506ba52c87": "Organizar",
   "73d28359cd450c43": "Renomear…",
   "1d0c0c1419decff5": "Fixar",
-  "aefb74928bd5de6a": "Concluir",
+  "fbcbdce878f85753": "Reabrir",
+  "fdf35f8601d2ebe2": "Marcar como pronta",
   "00965e5fc25107db": ["Interromper (", ["shortcut"], ")"],
   "d01cbbcbbb3545c6": "Mover para cima",
   "020d18c320e5dd3f": "Mover para baixo",

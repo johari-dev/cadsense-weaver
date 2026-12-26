@@ -2679,7 +2679,7 @@ const layerWsRpc = (
               Effect.mapError(
                 (cause) =>
                   new OrchestrationV2GetShellSnapshotError({
-                    message: "Failed to load older settled threads",
+                    message: "Failed to load older threads marked as done",
                     cause,
                   }),
               ),

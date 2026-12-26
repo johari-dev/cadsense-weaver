@@ -538,7 +538,7 @@ describe("sidebar render isolation", () => {
     expect(router.state.location.pathname).toBe("/local/thread-1");
 
     await act(() => selection.clearSelection());
-    await userEvent.click(row(1).getByRole("button", { name: "Settle thread", exact: true }));
+    await userEvent.click(row(1).getByRole("button", { name: "Mark as done", exact: true }));
     expect(settle).toHaveBeenCalledExactlyOnceWith({
       environmentId: settledThread.environmentId,
       input: { threadId: settledThread.id },
@@ -548,7 +548,7 @@ describe("sidebar render isolation", () => {
 });
 
 describe("sidebar settle sweep", () => {
-  // regression: #53960 dragging off the Settle button into the chat pane settled every row the cursor's y crossed
+  // regression: #53960 dragging off the Mark as done button into the chat pane settled every row the cursor's y crossed
   it("settles nothing when the press is released outside the sidebar", async () => {
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
@@ -593,7 +593,7 @@ describe("sidebar settle sweep", () => {
     const rowAt = (index: number) =>
       screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[index]}"]`)!;
     await expect.element(page.elementLocator(rowAt(3))).toBeInTheDocument();
-    const button = rowAt(0).querySelector<HTMLElement>('button[aria-label="Settle thread"]')!;
+    const button = rowAt(0).querySelector<HTMLElement>('button[aria-label="Mark as done"]')!;
     const start = button.getBoundingClientRect();
     const outsideX = rowAt(0).getBoundingClientRect().right + 400;
     const pointer = (type: string, x: number, y: number, buttons: number) =>
@@ -805,7 +805,7 @@ describe("sidebar settled pagination", () => {
 
 describe("sidebar settled placement", () => {
   // regression: #57384 a settled thread showed in Active while its environment's config was missing
-  it("keeps a settled thread in Settled while its environment's config has not loaded", async () => {
+  it("keeps a settled thread in Done while its environment's config has not loaded", async () => {
     const activeProject = project("active");
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
