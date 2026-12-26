@@ -4362,12 +4362,12 @@
   "da160fc1ca06fab5": ["Stäng ", ["name"]],
   "b7fc3c8b11777d62": ["Öppna ", ["name"]],
   "a30bab612a9993f9": "Delar",
-  "4dacce77e010579a": "Nya, kanske i Onshape",
-  "5f161ebdf6ca68a5": "Nya, inte i Onshape",
   "252afd47fd479350": "Köpta delar",
   "b2b5ab84bf342e8b": "inte placerad",
   "5b9a5d5bab8d0285": "Sammanställningen är tom.",
   "207fdb9952893c4f": "Ingen del heter så.",
+  "896f557e8904de2c": "Nya, inte i Onshape.",
+  "8eb9a8b86ee1bb28": "Ny, kanske i Onshape.",
   "71e76e863097aec0": "Från ett annat dokument",
   "7d04b60f57cfa3bf": [
     [
@@ -4381,7 +4381,6 @@
   ],
   "be60331bb28ef2a7": "Ny del",
   "484c26a6d6198f32": ["I ", ["group"], "."],
-  "f4b71fb27c7353cb": "Din egen.",
   "8a87998706dbd7fd": "Från ett annat dokument, i en fast version. Den kan bara ändras där.",
   "2507cf0af260dd99": ["Öppna ", ["name"], " och kasta dina ändringar?"],
   "0c87aaf6fa40ce5a": "Din nya del finns bara på den här datorn. Den går förlorad med allt i den.",
@@ -4554,6 +4553,7 @@
   "09ac823980548f5e": "Som före den senaste synkningen",
   "00468ccfa8a2ee1b": "Läs in resten",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Placerad av agenten.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4570,9 +4570,6 @@
   ],
   "7f65a96032220666": "Ångra placering",
   "58166bcf8fb42af3": "Gör om placering",
-  "852b649af9d06325": "Ny, kanske i Onshape.",
-  "7101e928fb8b879a": "Nya, inte i Onshape.",
-  "5493ac1df23dbf78": "Placerad av agenten.",
   "3f43171afdb752a5": "Ritas inte just nu. Den byggs fortfarande, eller så skapar din del den inte längre.",
   "a28dff6e4d10f8e1": "Jag förstår",
   "368eb73a01ecd1b4": "Synkronisera",
@@ -7842,6 +7839,7 @@
   "d810ec7c6078968a": ["Ta bort ", ["name"]],
   "11f73890c3937756": "Funktioner och variabler",
   "ed0e83be5c4c238b": "Visa",
+  "5ada4dd68270c9ff": "Tillagd",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Den här delen",
   "e1dba9a36840f16b": "Annat dokument",

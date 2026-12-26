@@ -2,7 +2,7 @@ import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { BoxIcon, PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
+import { PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 
@@ -19,6 +19,7 @@ import {
   type OwnParts,
   partRows,
 } from "./cadChanges";
+import { CAD_ADDED_CLASS } from "./surface";
 
 const KIND_ICONS = { added: PlusIcon, edited: PencilIcon, deleted: Trash2Icon };
 
@@ -259,7 +260,13 @@ export function CadChangeList(props: {
             key={`${change.kind} ${change.featureId}`}
             className={ROW_CLASS}
           >
-            <Icon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
+            <Icon
+              aria-hidden
+              className={cn(
+                "size-3.5 shrink-0",
+                change.kind === "added" ? CAD_ADDED_CLASS : "text-info-foreground",
+              )}
+            />
             <span className="min-w-0 truncate" dir={textDirection(change.name)}>
               {change.name}
             </span>
@@ -272,14 +279,14 @@ export function CadChangeList(props: {
       {partRows(props.looks, onRename && props.ownParts).map(({ key, look, part }) => {
         const { madeBy, name, color, isGone } = look ?? {};
         const shown = name ?? (look === null ? part?.label : makers.get(madeBy!)) ?? madeBy ?? "";
-        const Icon = look === null ? BoxIcon : TagIcon;
+        const Icon = look === null ? PlusIcon : TagIcon;
         return (
           <li key={`part ${key}`} className={ROW_CLASS}>
             <Icon
               aria-hidden
               className={cn(
                 "size-3.5 shrink-0",
-                look === null ? "text-muted-foreground" : "text-info-foreground",
+                look === null ? CAD_ADDED_CLASS : "text-info-foreground",
               )}
             />
             {part === undefined || onRename === undefined ? (

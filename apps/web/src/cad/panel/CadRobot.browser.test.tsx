@@ -301,6 +301,7 @@ const badge = (count: number) =>
     `${count} new ${count === 1 ? "part" : "parts"}, only on this computer. Fit isn't checked.`,
   );
 const list = page.getByRole("region", { name: "Parts" });
+const linkedPart = "From another document, at a fixed version. It can only be changed there.";
 const rows = () =>
   list
     .getByRole("listitem")
@@ -344,18 +345,23 @@ it("R5.1 finds the row of a clicked piece, and lights up what a row stands for",
     .element(list.getByRole("button", { name: "Arm plate <1>" }))
     .toHaveAttribute("aria-pressed", "false");
   expect(app.asked.lit).toEqual(["arm p2"]);
-  await expect.element(page.getByText("In Arm. Yours.")).toBeVisible();
+  const plate = button("Arm plate <2>. In Arm.");
+  await expect.element(plate).toHaveTextContent("Arm plate <2>");
+  await expect.element(page.getByText("Yours.")).not.toBeInTheDocument();
+  await plate.hover();
+  await expect.element(page.getByRole("tooltip")).toHaveTextContent("Arm plate <2>. In Arm.");
+  await page.getByTestId("composer-editor").hover();
   await shot("robot-picked");
 
   await app.click("arm gear motor");
-  await expect
-    .element(page.getByText(/^In Gearbox\. From another document, at a fixed version\./))
-    .toBeVisible();
+  await expect.element(button("Motor. In Gearbox.")).toBeVisible();
+  await button(linkedPart).click();
+  await expect.element(page.getByRole("tooltip")).toHaveTextContent(linkedPart);
   // All of the bolts, or all that is in a group.
   await list.getByRole("button", { name: "Bolt 4" }).click();
   expect(app.asked.lit).toEqual(["arm b1", "arm b2", "arm b3", "arm b4"]);
   await expect.element(page.getByText("4 × Bolt")).toBeVisible();
-  await expect.element(page.getByText("In Arm. Yours.")).toBeVisible();
+  await expect.element(button("4 × Bolt. In Arm.")).toBeVisible();
   await list.getByRole("button", { name: "Gearbox 1" }).click();
   expect(app.asked.lit).toEqual(["arm gear motor"]);
   // One of the bolts is their row.
@@ -866,7 +872,8 @@ it("R6.3 R6.4 R6.5 R6.7 opens a part of the robot, and leads back", async () => 
   await using app = await openRobot({ assembly: robot() });
   await expect.element(list).toBeVisible();
   await app.click("arm gear motor");
-  await expect.element(page.getByText(/^In Gearbox\. From another document/)).toBeVisible();
+  await expect.element(button("Motor. In Gearbox.")).toBeVisible();
+  await expect.element(button(linkedPart)).toBeVisible();
   await expect.element(button("Open part")).not.toBeInTheDocument();
   await app.click("arm p2");
   await shot("robot-open-part");
@@ -1219,7 +1226,10 @@ const withNew = (parts: ReadonlyArray<CadPlacedPart>, unbuilt: ReadonlyArray<str
   };
 };
 const card = (name: string) =>
-  page.getByRole("status").filter({ hasText: name }).filter({ hasText: "New, not in Onshape." });
+  page
+    .getByRole("status")
+    .filter({ hasText: name })
+    .filter({ has: button(/New, not in Onshape\./) });
 
 it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and stays", async () => {
   const world = withNew(BRACES);
@@ -1238,7 +1248,10 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
     expect(app.asked.focus).toEqual({ clear: ["placed-1", "placed-2"] });
     expect(app.asked.places?.get("placed-2")?.[12]).toBeCloseTo(1.2);
     // On top of the list, and counted with the others.
-    expect(rows().slice(0, 1)).toEqual(["New, not in Onshape+2Tower brace <1>Tower brace <2>"]);
+    expect(rows().slice(0, 1)).toEqual(["Tower brace <1>Tower brace <2>"]);
+    await expect
+      .element(list.getByRole("button", { name: "Tower brace <1>" }))
+      .toHaveAccessibleDescription("New, not in Onshape.");
     await expect.element(list.getByRole("searchbox", { name: "Search 12 parts" })).toBeVisible();
     await shot("robot-new-parts");
 
@@ -1247,7 +1260,12 @@ it("N1 N2 N8 N9 new parts stand out, and the robot comes back with one click and
       .element(list.getByRole("button", { name: "Tower brace <2>" }))
       .toHaveAttribute("aria-pressed", "true");
     await expect.element(card("Tower brace <2>")).toBeVisible();
-    await expect.element(page.getByText(/Placed by the agent\./)).toBeVisible();
+    const detail = "Tower brace <2>. New, not in Onshape. Placed by the agent.";
+    await expect.element(button(detail)).toHaveTextContent("Tower brace <2>");
+    await expect.element(page.getByText(/Placed by the agent\./)).not.toBeInTheDocument();
+    await button(detail).hover();
+    await expect.element(page.getByRole("tooltip")).toHaveTextContent(detail);
+    await page.getByTestId("composer-editor").hover();
     await expect.element(button("Open part")).not.toBeInTheDocument();
     await shot("robot-new-picked");
 
@@ -1887,7 +1905,8 @@ it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over
   await expect.element(card("Gear 40T")).toBeVisible();
   // The copy and what it is a copy of are not in one group.
   const [placed, , loaded] = rows();
-  expect(placed).toMatch(/^New, not in Onshape\+1Gear 40T/);
+  expect(placed).toMatch(/^Gear 40T/);
+  await expect.element(button("Gear 40T. New, not in Onshape.")).toBeVisible();
   expect(loaded).toMatch(/^Bought partsGear 40T/);
   // It can be used again, and leaving the list takes no copy off the robot.
   await list.getByRole("button", { name: /^Gear 40T\s*From another document/ }).click();
@@ -2178,7 +2197,12 @@ it("does not call parts unsent while nobody knows if their merge arrived", async
   await using app = await openRobot({ ...world, batch });
   await expect.element(page.getByText("The new parts may already be in Onshape.")).toBeVisible();
   await app.click("placed-1");
-  await expect.element(page.getByText(/^New, maybe in Onshape\./)).toBeVisible();
+  await expect
+    .element(button("Tower brace <1>. New, maybe in Onshape. Placed by the agent."))
+    .toBeVisible();
+  await expect
+    .element(list.getByRole("button", { name: "Tower brace <1>" }))
+    .toHaveAccessibleDescription("New, maybe in Onshape.");
   await list.getByRole("button", { name: "Close" }).click();
   await expect.element(button("2 new parts. Fit isn't checked.")).toHaveTextContent("+2");
   // A sync can include these same placements. They must not count twice.

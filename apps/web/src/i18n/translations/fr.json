@@ -4389,12 +4389,12 @@
   "da160fc1ca06fab5": ["Fermer ", ["name"]],
   "b7fc3c8b11777d62": ["Ouvrir ", ["name"]],
   "a30bab612a9993f9": "Pièces",
-  "4dacce77e010579a": "Nouvelles, peut-être dans Onshape",
-  "5f161ebdf6ca68a5": "Nouvelles, pas dans Onshape",
   "252afd47fd479350": "Pièces achetées",
   "b2b5ab84bf342e8b": "non placée",
   "5b9a5d5bab8d0285": "Cet assemblage est vide.",
   "207fdb9952893c4f": "Aucune pièce ne porte ce nom.",
+  "896f557e8904de2c": "Nouvelles, pas dans Onshape.",
+  "8eb9a8b86ee1bb28": "Nouvelle, peut-être dans Onshape.",
   "71e76e863097aec0": "D'un autre document",
   "7d04b60f57cfa3bf": [
     [
@@ -4408,7 +4408,6 @@
   ],
   "be60331bb28ef2a7": "Nouvelle pièce",
   "484c26a6d6198f32": ["Dans ", ["group"], "."],
-  "f4b71fb27c7353cb": "À vous.",
   "8a87998706dbd7fd": "D'un autre document, à une version fixe. Modifiable uniquement là-bas.",
   "2507cf0af260dd99": ["Ouvrir ", ["name"], " et abandonner vos modifications ?"],
   "0c87aaf6fa40ce5a": "Votre nouvelle pièce n'existe que sur cet ordinateur. Elle sera perdue avec tout son contenu.",
@@ -4587,6 +4586,7 @@
   "09ac823980548f5e": "Comme avant la dernière synchronisation",
   "00468ccfa8a2ee1b": "Charger le reste",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Placée par l'agent.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4604,9 +4604,6 @@
   ],
   "7f65a96032220666": "Annuler le placement",
   "58166bcf8fb42af3": "Rétablir le placement",
-  "852b649af9d06325": "Nouvelle, peut-être dans Onshape.",
-  "7101e928fb8b879a": "Nouvelles, pas dans Onshape.",
-  "5493ac1df23dbf78": "Placée par l'agent.",
   "3f43171afdb752a5": "Non dessinée pour l'instant. Elle est encore en construction, ou votre pièce ne la produit plus.",
   "a28dff6e4d10f8e1": "Compris",
   "368eb73a01ecd1b4": "Synchroniser",
@@ -7910,6 +7907,7 @@
   "d810ec7c6078968a": ["Supprimer ", ["name"]],
   "11f73890c3937756": "Fonctions et variables",
   "ed0e83be5c4c238b": "Afficher",
+  "5ada4dd68270c9ff": "Ajouté",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Cette pièce",
   "e1dba9a36840f16b": "Autre document",

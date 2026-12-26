@@ -1,6 +1,13 @@
 import type { CadAssembly, CadAssemblyPiece, ScopedThreadRef } from "@t3tools/contracts";
 import { part, plural, T, useGT } from "gt-react";
-import { BoxesIcon, EyeIcon, EyeOffIcon, MessageSquareIcon, Undo2Icon } from "lucide-react";
+import {
+  BoxesIcon,
+  EyeIcon,
+  EyeOffIcon,
+  MessageSquareIcon,
+  PlusIcon,
+  Undo2Icon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
@@ -12,8 +19,9 @@ import { IconButton } from "../edit/CadFeatureCard";
 import { newPartContextRecord } from "../edit/cadSelection";
 import { useAskInChat } from "../edit/useAskInChat";
 import type { drawnParts, NewParts } from "./newParts";
+import { PartDetail } from "./CadRobotPart";
 import { nameAmong, withoutNumber } from "./robotRows";
-import { CAD_SURFACE_CLASS, CAD_NEW_PART_CLASS } from "./surface";
+import { CAD_SURFACE_CLASS, CAD_ADDED_CLASS } from "./surface";
 
 /** The total includes new placements, just as in the list. When every part is new, +N does both jobs. */
 export function PartsCount(props: {
@@ -39,7 +47,10 @@ export function PartsCount(props: {
   const allNew = count > 0 && total === count;
   const label = count === 0 || total === null ? parts : `${parts}. ${newLabel}`;
   const number = allNew || total === null ? null : <span>{total}</span>;
-  const added = count === 0 ? null : <span className={CAD_NEW_PART_CLASS}>+{count}</span>;
+  const added =
+    count === 0 ? null : (
+      <span className={cn("font-medium tabular-nums", CAD_ADDED_CLASS)}>+{count}</span>
+    );
   // A full-width send card temporarily hides the list. Keep the same count without offering to open it.
   if (!list) {
     const summary = number === null ? newLabel : label;
@@ -111,8 +122,7 @@ export function NewPartCard(props: {
   readonly pieces: ReadonlyArray<CadAssemblyPiece>;
   readonly picked: NewParts["parts"];
   readonly drawn: ReturnType<typeof drawnParts>;
-  /** A merge sent them, and nobody knows whether it arrived. */
-  readonly mayBeSent: boolean;
+  readonly newLabel: string;
   readonly onTakeBack: () => void;
   /** To move the only one that is picked. */
   readonly children: ReactNode;
@@ -129,15 +139,15 @@ export function NewPartCard(props: {
       ? nameAmong(pieces, piece)
       : gt`${{ count }} × ${{ name: withoutNumber(piece.name) }}`;
   const isByAgent = picked.every(({ placedBy }) => placedBy === "agent");
+  const detail = isByAgent ? `${props.newLabel} ${gt`Placed by the agent.`}` : props.newLabel;
   return (
-    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-col gap-2 px-3 py-2")}>
-      <div className="flex items-center gap-3">
+    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full flex-col gap-2 px-2.5 py-1.5")}>
+      <div className="flex items-center gap-2 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11">
         <div role="status" className="min-w-0 flex-1">
-          <p className="font-medium wrap-anywhere">{title}</p>
-          <p className="text-muted-foreground">
-            {props.mayBeSent ? <T>New, maybe in Onshape.</T> : <T>New, not in Onshape.</T>}{" "}
-            {isByAgent ? <T>Placed by the agent.</T> : null}
-          </p>
+          <PartDetail label={`${title}. ${detail}`}>
+            <PlusIcon aria-hidden className={cn("size-3.5 shrink-0", CAD_ADDED_CLASS)} />
+            <span>{title}</span>
+          </PartDetail>
           {ids.some((id) => drawn.has(id)) ? null : (
             <p className="text-warning-foreground">
               <T>Not drawn now. It is still being built, or your part does not make it any more.</T>
@@ -151,10 +161,11 @@ export function NewPartCard(props: {
             onClick={() => ask(newPartContextRecord(ids, assembly, title))}
           />
         )}
-        <Button size="xs" variant="outline" className="shrink-0" onClick={props.onTakeBack}>
-          <Undo2Icon aria-hidden />
-          {gt`${plural({ count }, { one: part`Take back`, other: part`Take back ${{ count }}` })}`}
-        </Button>
+        <IconButton
+          icon={Undo2Icon}
+          label={gt`${plural({ count }, { one: part`Take back`, other: part`Take back ${{ count }}` })}`}
+          onClick={props.onTakeBack}
+        />
       </div>
       {props.children}
     </div>

@@ -2038,7 +2038,9 @@ chapter("The whole robot", async () => {
   await step("A row lights up its part, and says where it is", async () => {
     await button("Open Arm").click();
     await row("Arm plate <2>").click();
-    await sees("In Arm. Yours.");
+    await button("Open part").waitFor();
+    await button("Arm plate <2>. In Arm.").hover();
+    await running.page.getByRole("tooltip").getByText("Arm plate <2>. In Arm.").waitFor();
   });
   await step("A click on the model finds the row", async (page) => {
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
@@ -2242,6 +2244,7 @@ chapter("New parts on the robot", async () => {
   };
   await step("One brace moves up by an arrow, and then exactly", async (page) => {
     await row("Tower brace <1>").click();
+    await button("Tower brace <1>. New, not in Onshape. Placed by the agent.").waitFor();
     await dragUp(page);
     await until(
       "the arrow to have moved it up",

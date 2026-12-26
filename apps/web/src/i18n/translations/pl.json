@@ -4629,12 +4629,12 @@
   "da160fc1ca06fab5": ["Zwiń ", ["name"]],
   "b7fc3c8b11777d62": ["Rozwiń ", ["name"]],
   "a30bab612a9993f9": "Części",
-  "4dacce77e010579a": "Nowe, może już w Onshape",
-  "5f161ebdf6ca68a5": "Nowe, nie ma ich w Onshape",
   "252afd47fd479350": "Kupione części",
   "b2b5ab84bf342e8b": "nieumieszczona",
   "5b9a5d5bab8d0285": "To złożenie jest puste.",
   "207fdb9952893c4f": "Żadna część nie ma takiej nazwy.",
+  "896f557e8904de2c": "Nowe, nie ma ich w Onshape.",
+  "8eb9a8b86ee1bb28": "Nowa, może już w Onshape.",
   "71e76e863097aec0": "Z innego dokumentu",
   "7d04b60f57cfa3bf": [
     [
@@ -4650,7 +4650,6 @@
   ],
   "be60331bb28ef2a7": "Nowa część",
   "484c26a6d6198f32": ["W: ", ["group"], "."],
-  "f4b71fb27c7353cb": "Twoja część.",
   "8a87998706dbd7fd": "Z innego dokumentu, w stałej wersji. Można to zmienić tylko tam.",
   "2507cf0af260dd99": ["Otworzyć ", ["name"], " i odrzucić zmiany?"],
   "0c87aaf6fa40ce5a": "Nowa część jest tylko na tym komputerze. Przepadnie wraz z całą zawartością.",
@@ -4841,6 +4840,7 @@
   "09ac823980548f5e": "Jak przed ostatnią synchronizacją",
   "00468ccfa8a2ee1b": "Wczytaj resztę",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Umieszczona przez agenta.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4860,9 +4860,6 @@
   ],
   "7f65a96032220666": "Cofnij umieszczenie",
   "58166bcf8fb42af3": "Ponów umieszczenie",
-  "852b649af9d06325": "Nowa, może już w Onshape.",
-  "7101e928fb8b879a": "Nowe, nie ma ich w Onshape.",
-  "5493ac1df23dbf78": "Umieszczona przez agenta.",
   "3f43171afdb752a5": "Teraz nie jest rysowana. Jest jeszcze budowana albo Twoja część już jej nie tworzy.",
   "a28dff6e4d10f8e1": "Rozumiem",
   "368eb73a01ecd1b4": "Synchronizuj",
@@ -8317,6 +8314,7 @@
   "d810ec7c6078968a": ["Usuń ", ["name"]],
   "11f73890c3937756": "Operacje i zmienne",
   "ed0e83be5c4c238b": "Pokaż",
+  "5ada4dd68270c9ff": "Dodano",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Ta część",
   "e1dba9a36840f16b": "Inny dokument",

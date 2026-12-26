@@ -4400,12 +4400,12 @@
   "da160fc1ca06fab5": [["name"], " schließen"],
   "b7fc3c8b11777d62": [["name"], " öffnen"],
   "a30bab612a9993f9": "Teile",
-  "4dacce77e010579a": "Neu, vielleicht in Onshape",
-  "5f161ebdf6ca68a5": "Neu, nicht in Onshape",
   "252afd47fd479350": "Gekaufte Teile",
   "b2b5ab84bf342e8b": "nicht platziert",
   "5b9a5d5bab8d0285": "Diese Baugruppe ist leer.",
   "207fdb9952893c4f": "Kein Teil heißt so.",
+  "896f557e8904de2c": "Neu, nicht in Onshape.",
+  "8eb9a8b86ee1bb28": "Neu, vielleicht in Onshape.",
   "71e76e863097aec0": "Aus einem anderen Dokument",
   "7d04b60f57cfa3bf": [
     [
@@ -4419,7 +4419,6 @@
   ],
   "be60331bb28ef2a7": "Neues Teil",
   "484c26a6d6198f32": ["In ", ["group"], "."],
-  "f4b71fb27c7353cb": "Deins.",
   "8a87998706dbd7fd": "Aus einem anderen Dokument, in einer festen Version. Es kann nur dort geändert werden.",
   "2507cf0af260dd99": [["name"], " öffnen und deine Änderungen verwerfen?"],
   "0c87aaf6fa40ce5a": "Dein neues Teil gibt es nur auf diesem Computer. Es geht mit allem darin verloren.",
@@ -4598,6 +4597,7 @@
   "09ac823980548f5e": "Wie vor der letzten Synchronisierung",
   "00468ccfa8a2ee1b": "Den Rest laden",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Vom Agenten platziert.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4614,9 +4614,6 @@
   ],
   "7f65a96032220666": "Platzieren rückgängig machen",
   "58166bcf8fb42af3": "Platzieren wiederholen",
-  "852b649af9d06325": "Neu, vielleicht in Onshape.",
-  "7101e928fb8b879a": "Neu, nicht in Onshape.",
-  "5493ac1df23dbf78": "Vom Agenten platziert.",
   "3f43171afdb752a5": "Gerade nicht gezeichnet. Es wird noch gebaut, oder dein Teil erzeugt es nicht mehr.",
   "a28dff6e4d10f8e1": "Verstanden",
   "368eb73a01ecd1b4": "Synchronisieren",
@@ -7901,6 +7898,7 @@
   "d810ec7c6078968a": [["name"], " löschen"],
   "11f73890c3937756": "Features und Variablen",
   "ed0e83be5c4c238b": "Anzeigen",
+  "5ada4dd68270c9ff": "Hinzugefügt",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Dieses Teil",
   "e1dba9a36840f16b": "Anderes Dokument",

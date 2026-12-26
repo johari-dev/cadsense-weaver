@@ -401,6 +401,7 @@ function OpenedRobot(props: {
     batchQuery.isSuccess &&
     !mayBeSent &&
     !(batch && isOfRobot(batch, assembly) && hasBranches(batch));
+  const newLabel = localOnly ? gt`New, not in Onshape.` : gt`New, maybe in Onshape.`;
   const counts = { total: count, added: newPieces.length, localOnly };
   const closeList = () => {
     if (clicked && "newParts" in clicked) setClicked(null);
@@ -459,7 +460,7 @@ function OpenedRobot(props: {
           assembly={assembly}
           pieces={newPieces}
           picked={pickedNew}
-          mayBeSent={mayBeSent}
+          newLabel={newLabel}
           drawn={drawn}
           onTakeBack={() => void newParts.takeBack(pickedNew)}
         >
@@ -551,7 +552,7 @@ function OpenedRobot(props: {
             status={isListCurrent ? status : null}
             count={count}
             newPieces={newPieces}
-            mayBeSent={mayBeSent}
+            newLabel={newLabel}
             unbuilt={
               new Set(
                 newParts.parts.flatMap(({ placedId }) => (drawn.has(placedId) ? [] : placedId)),

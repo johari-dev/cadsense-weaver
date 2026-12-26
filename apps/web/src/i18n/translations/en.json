@@ -4330,12 +4330,12 @@
   "da160fc1ca06fab5": ["Close ", ["name"]],
   "b7fc3c8b11777d62": ["Open ", ["name"]],
   "a30bab612a9993f9": "Parts",
-  "4dacce77e010579a": "New, maybe in Onshape",
-  "5f161ebdf6ca68a5": "New, not in Onshape",
   "252afd47fd479350": "Bought parts",
   "b2b5ab84bf342e8b": "not placed",
   "5b9a5d5bab8d0285": "This assembly is empty.",
   "207fdb9952893c4f": "No part has this name.",
+  "896f557e8904de2c": "New, not in Onshape.",
+  "8eb9a8b86ee1bb28": "New, maybe in Onshape.",
   "71e76e863097aec0": "From another document",
   "7d04b60f57cfa3bf": [
     [
@@ -4349,7 +4349,6 @@
   ],
   "be60331bb28ef2a7": "New part",
   "484c26a6d6198f32": ["In ", ["group"], "."],
-  "f4b71fb27c7353cb": "Yours.",
   "8a87998706dbd7fd": "From another document, at a fixed version. It can only be changed there.",
   "2507cf0af260dd99": ["Open ", ["name"], " and drop your changes?"],
   "0c87aaf6fa40ce5a": "Your new part is only on this computer. It is lost with everything in it.",
@@ -4528,6 +4527,7 @@
   "09ac823980548f5e": "As before the last sync",
   "00468ccfa8a2ee1b": "Load the rest",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Placed by the agent.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4544,9 +4544,6 @@
   ],
   "7f65a96032220666": "Undo placing",
   "58166bcf8fb42af3": "Redo placing",
-  "852b649af9d06325": "New, maybe in Onshape.",
-  "7101e928fb8b879a": "New, not in Onshape.",
-  "5493ac1df23dbf78": "Placed by the agent.",
   "3f43171afdb752a5": "Not drawn now. It is still being built, or your part does not make it any more.",
   "a28dff6e4d10f8e1": "Got it",
   "368eb73a01ecd1b4": "Sync",
@@ -7799,6 +7796,7 @@
   "d810ec7c6078968a": ["Delete ", ["name"]],
   "11f73890c3937756": "Features and variables",
   "ed0e83be5c4c238b": "Show",
+  "5ada4dd68270c9ff": "Added",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "This part",
   "e1dba9a36840f16b": "Other document",

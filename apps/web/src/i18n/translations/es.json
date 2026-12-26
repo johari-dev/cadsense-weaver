@@ -4364,12 +4364,12 @@
   "da160fc1ca06fab5": ["Cerrar ", ["name"]],
   "b7fc3c8b11777d62": ["Abrir ", ["name"]],
   "a30bab612a9993f9": "Piezas",
-  "4dacce77e010579a": "Nuevas, quizá en Onshape",
-  "5f161ebdf6ca68a5": "Nuevas, no están en Onshape",
   "252afd47fd479350": "Piezas compradas",
   "b2b5ab84bf342e8b": "sin colocar",
   "5b9a5d5bab8d0285": "Este ensamblaje está vacío.",
   "207fdb9952893c4f": "Ninguna pieza tiene este nombre.",
+  "896f557e8904de2c": "Nuevas, no están en Onshape.",
+  "8eb9a8b86ee1bb28": "Nueva, quizá en Onshape.",
   "71e76e863097aec0": "De otro documento",
   "7d04b60f57cfa3bf": [
     [
@@ -4383,7 +4383,6 @@
   ],
   "be60331bb28ef2a7": "Pieza nueva",
   "484c26a6d6198f32": ["En ", ["group"], "."],
-  "f4b71fb27c7353cb": "Tuyo.",
   "8a87998706dbd7fd": "De otro documento, en una versión fija. Solo se puede cambiar allí.",
   "2507cf0af260dd99": ["¿Abrir ", ["name"], " y descartar tus cambios?"],
   "0c87aaf6fa40ce5a": "Tu pieza nueva solo está en este ordenador. Se perderá con todo lo que contiene.",
@@ -4556,6 +4555,7 @@
   "09ac823980548f5e": "Como antes de la última sincronización",
   "00468ccfa8a2ee1b": "Cargar el resto",
   "cc1181ff9a06025a": [["count"], " × ", ["name"]],
+  "87506aab9147c14c": "Colocada por el agente.",
   "6580f3cb89bf5670": [
     [
       "count",
@@ -4573,9 +4573,6 @@
   ],
   "7f65a96032220666": "Deshacer colocación",
   "58166bcf8fb42af3": "Rehacer colocación",
-  "852b649af9d06325": "Nueva, quizá en Onshape.",
-  "7101e928fb8b879a": "Nuevas, no están en Onshape.",
-  "5493ac1df23dbf78": "Colocada por el agente.",
   "3f43171afdb752a5": "Ahora no se dibuja. Aún se está construyendo, o tu pieza ya no la genera.",
   "a28dff6e4d10f8e1": "Entendido",
   "368eb73a01ecd1b4": "Sincronizar",
@@ -7869,6 +7866,7 @@
   "d810ec7c6078968a": ["Eliminar ", ["name"]],
   "11f73890c3937756": "Operaciones y variables",
   "ed0e83be5c4c238b": "Mostrar",
+  "5ada4dd68270c9ff": "Añadido",
   "1823cac26d8dbfd8": "Variable Studio",
   "4077c6b0697ddc35": "Esta pieza",
   "e1dba9a36840f16b": "Otro documento",

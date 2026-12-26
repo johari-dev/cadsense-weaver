@@ -8,6 +8,7 @@ import {
   EyeOffIcon,
   FolderIcon,
   Link2Icon,
+  PlusIcon,
   SearchIcon,
   TriangleAlertIcon,
   XIcon,
@@ -22,9 +23,10 @@ import {
   useState,
 } from "react";
 
+import { useSharedTooltip } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { IconButton } from "../edit/CadFeatureCard";
-import { CAD_NEW_PART_CLASS } from "./surface";
+import { CAD_ADDED_CLASS } from "./surface";
 import type { InUse } from "./followAgent";
 import { type BoughtParts, boughtId } from "./boughtParts";
 import { AddBoughtPart } from "./CadBoughtPart";
@@ -76,8 +78,7 @@ export function CadPartsList(props: {
   readonly newPieces: ReadonlyArray<CadAssemblyPiece>;
   /** Those of them that cannot be shown now. */
   readonly unbuilt: ReadonlySet<string>;
-  /** A merge may already have put the new parts in Onshape. */
-  readonly mayBeSent: boolean;
+  readonly newLabel: string;
   /** The parts that are lit up. */
   readonly selected: ReadonlyArray<string>;
   /** A new object for each request to reveal a row. */
@@ -180,19 +181,14 @@ export function CadPartsList(props: {
       <ul ref={list} className="min-h-0 overflow-y-auto overscroll-contain py-1">
         {newRows.length === 0 ? null : (
           <li data-new-parts className="mb-1 border-b pb-1">
-            <h3 className="flex items-center gap-1.5 px-2.5 py-1 text-muted-foreground">
-              <span className="flex-1">
-                {props.mayBeSent ? <T>New, maybe in Onshape</T> : <T>New, not in Onshape</T>}
-              </span>
-              <span className={CAD_NEW_PART_CLASS}>+{newPieces.length}</span>
-            </h3>
-            <ul>
+            <ul aria-label={props.newLabel}>
               {newRows.map((row) => (
                 <PartRow
                   key={row.id}
                   row={row}
                   isLit={isLit(row)}
                   isLinked={false}
+                  newLabel={props.newLabel}
                   note={row.partIds.some((id) => unbuilt.has(id)) ? "unbuilt" : null}
                   isAllLit={lit.size === row.partIds.length && isLit(row)}
                   onSelect={props.onSelect}
@@ -277,6 +273,7 @@ const PartRow = memo(function PartRow(props: {
   /** Nothing else is lit up either, so another click turns it off. */
   readonly isAllLit: boolean;
   readonly isLinked: boolean;
+  readonly newLabel?: string;
   readonly note: PieceNote | null;
   readonly onSelect: (partIds: ReadonlyArray<string>) => void;
   readonly setOpened: Dispatch<SetStateAction<ReadonlySet<string>>>;
@@ -292,7 +289,11 @@ const PartRow = memo(function PartRow(props: {
   const m = useMessages();
   const { name, isOpen, partIds } = row;
   const isWarning = note !== null && WARNINGS.has(note);
-  const Icon = isOpen === null ? BoxIcon : FolderIcon;
+  const Icon = props.newLabel ? PlusIcon : isOpen === null ? BoxIcon : FolderIcon;
+  const tooltip = useSharedTooltip(
+    { render: () => props.newLabel, contentKey: props.newLabel },
+    props.newLabel !== undefined,
+  );
   return (
     <li
       className={cn(
@@ -316,6 +317,8 @@ const PartRow = memo(function PartRow(props: {
       )}
       <button
         type="button"
+        {...(props.newLabel ? tooltip : null)}
+        aria-description={props.newLabel}
         aria-pressed={isLit}
         disabled={partIds.length === 0}
         onClick={() => props.onSelect(props.isAllLit ? [] : row.partIds)}
@@ -326,7 +329,13 @@ const PartRow = memo(function PartRow(props: {
           note === "suppressed" && "line-through",
         )}
       >
-        <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <Icon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0",
+            props.newLabel ? CAD_ADDED_CLASS : "text-muted-foreground",
+          )}
+        />
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {note === null ? null : <span className="sr-only">{m(PIECE_NOTES[note])}</span>}
         {isWarning ? (

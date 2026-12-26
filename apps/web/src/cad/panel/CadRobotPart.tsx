@@ -5,11 +5,12 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, BoxIcon, MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeftIcon, BoxIcon, Link2Icon, MessageSquareIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import { Button } from "../../components/ui/button";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { HeaderButton } from "../CadToolRail";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -88,6 +89,25 @@ export function ShowPartButton(props: {
   );
 }
 
+/** A tap on the part name or link gives the same detail as hover and keyboard focus. */
+export function PartDetail(props: { readonly label: string; readonly children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <TooltipTrigger
+        type="button"
+        closeOnClick={false}
+        aria-label={props.label}
+        onClick={() => setOpen(true)}
+        className="flex min-h-6 min-w-6 max-w-full cursor-help items-center justify-center gap-1 rounded text-start font-medium wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+      >
+        {props.children}
+      </TooltipTrigger>
+      <TooltipPopup>{props.label}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 /** What the user clicked, where it is and whose it is, and the way into it. */
 export function PickedPartCard(props: {
   readonly threadRef: ScopedThreadRef;
@@ -121,24 +141,28 @@ export function PickedPartCard(props: {
     open.workspaceId === studio.workspaceId &&
     open.elementId === studio.elementId;
 
+  const linked = gt`From another document, at a fixed version. It can only be changed there.`;
   const isOpening = actions.pending === "open-part";
   return (
-    <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+    <div
+      className={cn(
+        CAD_SURFACE_CLASS,
+        "flex max-w-full items-center gap-2 px-2.5 py-1.5 pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11",
+      )}
+    >
       <div role="status" className="min-w-0">
-        <p className="font-medium wrap-anywhere">{title}</p>
-        <p className="text-muted-foreground wrap-anywhere">
-          {[
-            group === undefined ? null : gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`,
-            piece.shape === null
-              ? null
-              : studio !== null
-                ? gt`Yours.`
-                : gt`From another document, at a fixed version. It can only be changed there.`,
-            note === null ? null : m(PIECE_NOTES[note]),
-          ]
-            .filter((line) => line !== null)
-            .join(" ")}
-        </p>
+        {group === undefined ? (
+          <p className="font-medium wrap-anywhere">{title}</p>
+        ) : (
+          <PartDetail
+            label={`${title}. ${gt`In ${{ group: nameAmong(assembly.pieces, group) }}.`}`}
+          >
+            {title}
+          </PartDetail>
+        )}
+        {note === null ? null : (
+          <p className="text-muted-foreground wrap-anywhere">{m(PIECE_NOTES[note])}</p>
+        )}
       </div>
       {ask === null ? null : (
         <IconButton
@@ -147,6 +171,11 @@ export function PickedPartCard(props: {
           onClick={() => ask(robotContextRecord(picked, assembly, title))}
         />
       )}
+      {piece.shape !== null && studio === null ? (
+        <PartDetail label={linked}>
+          <Link2Icon aria-hidden className="size-4 text-muted-foreground" />
+        </PartDetail>
+      ) : null}
       {studio === null || (!props.isSignedIn && !isOpenAlready) ? null : (
         <Button
           size="xs"
