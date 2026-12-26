@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+import { fakeTimers } from "../../../test/render";
 import {
   type CadCamera,
   type CadKeptCamera,
@@ -95,6 +96,10 @@ function createFakeViewer(
     }>,
     /** Whether all of the model is in the picture. */
     isWhole: true,
+    /** How often it was told that the canvas has kept a new size. */
+    sizesKept: 0,
+    /** Where it moves the camera to then. */
+    refitsTo: null as number | null,
     orbit: (azimuth: number) => {
       camera = view(azimuth);
       for (const listener of settled) listener();
@@ -131,6 +136,10 @@ function createFakeViewer(
       color = model.color;
       paint(isClay ? "clay" : color);
       await answers;
+    },
+    followSize: () => {
+      fake.sizesKept += 1;
+      if (fake.refitsTo !== null) fake.orbit(fake.refitsTo);
     },
     setSection: vi.fn<CadViewer["setSection"]>(),
     capture: async () => {
@@ -611,6 +620,69 @@ it("keeps stills across a restart and lines them up after a resize", async () =>
   expect(still!.width / still!.height).toBeCloseTo(40 / 30, 2);
   release();
   expect(await app.until("live")).toEqual(["red"]);
+});
+
+it("W1 W3 W8 tells the viewer once that the panel has kept its size, and saves what it makes of it", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red");
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  const { sizesKept } = app.fake;
+  app.fake.refitsTo = 7;
+  for (const width of ["180px", "150px", "120px"]) {
+    app.host.style.width = width;
+    await frame();
+  }
+  await vi.waitFor(() => expect(app.fake.sizesKept).toBe(sizesKept + 1));
+  await app.saved();
+  app.restart();
+  app.open("a");
+  await app.until("live");
+  expect(app.fake.shows.at(-1)).toEqual({ modelId: "red", camera: view(7) });
+});
+
+it("W11 W15 tells it once the next version is there, if the panel kept its size just before", async () => {
+  await using app = await setUp();
+  app.models.set("a", "red").set("a:batch", "green");
+  // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- steps the panel's own wait, while the stand-in viewer draws in real frames
+  using _timers = fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const resizeTo = async (width: string) => {
+    app.host.style.width = width;
+    // Observers report within the frame after the one that lays it out.
+    await frame();
+    await frame();
+  };
+  const keepSize = () => vi.advanceTimersByTime(400);
+  app.open("a");
+  await app.until("live");
+  await app.saved();
+  // The size it opened at.
+  keepSize();
+  const { sizesKept } = app.fake;
+  // Drawn, but the viewer has not said so yet.
+  const answerBatch = app.fake.holdAnswers();
+  app.show(batch);
+  await app.fake.drew("green");
+  await resizeTo("150px");
+  keepSize();
+  expect(app.fake.sizesKept).toBe(sizesKept);
+  answerBatch();
+  await app.until("live");
+  expect(app.fake.sizesKept).toBe(sizesKept + 1);
+
+  // Now it is being moved again when that version is there.
+  const answerOwn = app.fake.holdAnswers();
+  app.show(synced);
+  await app.fake.drew("red");
+  await resizeTo("120px");
+  keepSize();
+  await resizeTo("100px");
+  answerOwn();
+  await app.until("live");
+  expect(app.fake.sizesKept).toBe(sizesKept + 1);
+  keepSize();
+  expect(app.fake.sizesKept).toBe(sizesKept + 2);
 });
 
 it("switches between a thread's own model and its batch's in place", async () => {

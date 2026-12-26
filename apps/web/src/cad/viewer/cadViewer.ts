@@ -233,6 +233,8 @@ export function createCadViewer(fitMargin?: (canvas: HTMLCanvasElement) => FitMa
     },
     setView: (view) =>
       send({ type: "view", view, animate: animates(), margin: fitMargin?.(canvas) ?? null }),
+    followSize: () =>
+      send({ type: "followSize", animate: animates(), margin: fitMargin?.(canvas) ?? null }),
     lookAcross: (normal) => send({ type: "lookAcross", normal, animate: animates() }),
     setPickMode: (mode) => send({ type: "pickMode", mode }),
     setClay: (on) => {
