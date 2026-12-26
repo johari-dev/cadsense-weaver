@@ -1,6 +1,6 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
@@ -46,6 +46,9 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
   const gt = useGT();
   const link = useStartLink(environmentId);
   const field = useRef<HTMLInputElement>(null);
+  /** Also of a button that is gone, which the browser does not tell. */
+  const hadFocus = useRef(false);
+  const card = useRef<HTMLDivElement>(null);
   const cardId = useId();
   const { step, text } = link;
   const isBusy = step._tag === "reading" || step._tag === "opening";
@@ -65,10 +68,19 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
     return () => ownerDocument.removeEventListener("paste", onPasteAnywhere);
   }, []);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pressed button is gone with its card, which drops the browser's focus to the page
+  useEffect(() => {
+    const { activeElement, body } = field.current!.ownerDocument;
+    if (!hadFocus.current || activeElement !== body) return;
+    (step._tag === "idle" ? field : card).current?.focus({ preventScroll: true });
+  }, [step._tag]);
+
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, gt`Home`)}
       role="main"
+      onFocus={() => (hadFocus.current = true)}
+      onBlur={() => (hadFocus.current = false)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("text/uri-list")) event.preventDefault();
@@ -112,7 +124,7 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
                   onChange={(event) => link.edit(event.target.value)}
                   onPaste={(event) => {
                     const pasted = event.clipboardData.getData("text/plain");
-                    if (isBusy || !isForUs(pasted)) return;
+                    if (!isForUs(pasted)) return;
                     event.preventDefault();
                     void link.start(pasted);
                   }}
@@ -136,7 +148,7 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
                 </InputGroupAddon>
               </InputGroup>
             </form>
-            <div id={cardId} aria-live="polite">
+            <div id={cardId} ref={card} tabIndex={-1} aria-live="polite" className="outline-none">
               {step._tag === "idle" ? null : (
                 <Suspense fallback={null}>
                   <StartLinkCard link={link} />
@@ -154,11 +166,16 @@ export function StartScreen({ environmentId }: { readonly environmentId: Environ
 
 function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
-  const { scratchEnvironmentId, openScratchProject, startScratchThread } = useScratchProject();
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const startPart = useAtomCommand(cadEnvironment.startPart, { reportFailure: false });
   const openNewThread = useNewThreadHandler();
-  // Where a chat without a project goes, and so a part without one too.
-  const canStartWithout = scratchEnvironmentId(environmentId) === environmentId;
+  const chatEnvironmentId = scratchEnvironmentId(environmentId);
+  const startChat = async (target: EnvironmentId) => {
+    const project = await openScratchProject(target);
+    if (project === null) return;
+    await completeOnboarding().catch(() => undefined);
+    await openNewThread(scopeProjectRef(target, project.id), { replace: true });
+  };
   const startNewPart = async () => {
     const project = await openScratchProject(environmentId);
     if (project === null) return;
@@ -171,12 +188,14 @@ function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId })
     useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "cad");
     await completeOnboarding().catch(() => undefined);
     await openNewThread(scopeProjectRef(environmentId, project.id), {
+      replace: true,
       cad: { threadId, name: null },
     });
   };
   return (
     <div className="flex flex-wrap justify-center gap-1">
-      {canStartWithout ? (
+      {/* Only this computer has the CAD. */}
+      {chatEnvironmentId === environmentId ? (
         <Button variant="ghost" onClick={() => void startNewPart()}>
           <BoxIcon />
           <T>New part</T>
@@ -186,15 +205,8 @@ function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId })
         <FolderIcon />
         <T>Open a folder</T>
       </Button>
-      {canStartWithout ? (
-        <Button
-          variant="ghost"
-          onClick={() =>
-            void completeOnboarding()
-              .catch(() => undefined)
-              .then(() => startScratchThread(environmentId))
-          }
-        >
+      {chatEnvironmentId !== null ? (
+        <Button variant="ghost" onClick={() => void startChat(chatEnvironmentId)}>
           <MessageSquareDashedIcon />
           <T>Just chat</T>
         </Button>
@@ -203,45 +215,47 @@ function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId })
   );
 }
 
-/** Which agents can be talked to. None is needed to open a CAD. */
+/** Which agents can be talked to, and the way to the page that sets them up. None is needed to open a CAD. */
 function Agents({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const { checking, readyCount, firstClass, found, serverConfig } = useWelcomeAgents(environmentId);
-  if (checking && readyCount === 0) return <div className="h-14 shrink-0" />;
+  const isReady = (provider: ServerProvider) =>
+    welcomeAgentState(provider, serverConfig?.settings) === "ready";
   return (
     <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-center gap-x-1 px-6 pb-3 text-sm text-muted-foreground">
-      {readyCount === 0 ? (
+      {readyCount > 0 ? (
+        [...firstClass, ...found].map((provider) => (
+          <Button
+            key={provider.instanceId}
+            size="sm"
+            variant="ghost-muted"
+            render={
+              <Link
+                to="/welcome"
+                search={
+                  // The page only guides through the setup of these.
+                  !isReady(provider) && firstClass.includes(provider)
+                    ? { setup: provider.instanceId }
+                    : { agents: true }
+                }
+              />
+            }
+          >
+            {isReady(provider) ? <CheckIcon className="text-success-foreground" /> : <PlusIcon />}
+            {agentName(provider)}
+          </Button>
+        ))
+      ) : (
         <>
           <BotIcon aria-hidden className="me-1 size-4" />
-          <T>No agent yet. A CAD opens without one.</T>
+          {checking ? <T>Checking for agents…</T> : <T>No agent yet. A CAD opens without one.</T>}
           <Button
             size="xs"
             variant="outline"
-            className="ms-3"
             render={<Link to="/welcome" search={{ agents: true }} />}
           >
             <T>Set up</T>
           </Button>
         </>
-      ) : (
-        [...firstClass, ...found].map((provider) =>
-          welcomeAgentState(provider, serverConfig?.settings) === "ready" ? (
-            <span key={provider.instanceId} className="flex items-center gap-1.5 px-2">
-              <CheckIcon aria-hidden className="size-4 text-success-foreground" />
-              {agentName(provider)}
-            </span>
-          ) : (
-            <Button
-              key={provider.instanceId}
-              size="sm"
-              variant="ghost"
-              className="text-muted-foreground"
-              render={<Link to="/welcome" search={{ setup: provider.instanceId }} />}
-            >
-              <PlusIcon />
-              {agentName(provider)}
-            </Button>
-          ),
-        )
       )}
     </div>
   );

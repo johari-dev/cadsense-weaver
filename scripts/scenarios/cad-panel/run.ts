@@ -349,13 +349,20 @@ const isBorePicked = async (page: Page) => {
 };
 
 chapter("The ordinary way", async () => {
+  /** With nothing focused. The machine's own clipboard is not touched. */
+  const pasteAnywhere = (text: string) =>
+    running.page.evaluate((pasted) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      const event = { clipboardData, bubbles: true, cancelable: true };
+      document.body.dispatchEvent(new ClipboardEvent("paste", event));
+    }, text);
   const startLink = () => running.page.getByRole("textbox", { name: "Onshape link" });
   await step("The first screen asks for a link", () =>
     startLink().waitFor({ timeout: STARTUP_MS }),
   );
   await step("The app waits while Onshape's page is open", async (page) => {
-    await startLink().fill(Onshape.ROBOT_LINK);
-    await page.keyboard.press("Enter");
+    await pasteAnywhere(Onshape.ROBOT_LINK);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.getByText("Waiting for you to sign in").waitFor();
   });
@@ -367,7 +374,10 @@ chapter("The ordinary way", async () => {
     await button("Measure").waitFor();
   });
   await step("A link without access says so, and makes no project", async (page) => {
-    await page.evaluate(() => void (location.hash = "#/new"));
+    await page.keyboard.press("ControlOrMeta+K");
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox").fill("> new project");
+    await palette.getByRole("option", { name: "New project" }).click();
     await startLink().fill(Onshape.PRIVATE_LINK);
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name: "ada can't open this link" }).waitFor();

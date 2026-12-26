@@ -4,7 +4,13 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { type CadLink, type EnvironmentId, OnshapeSignedOutError } from "@t3tools/contracts";
+import {
+  type CadLink,
+  type EnvironmentId,
+  OnshapeSignedOutError,
+  type ScopedProjectRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";
 
@@ -33,13 +39,26 @@ export type StartStep =
   | { readonly _tag: "opening"; readonly name: string | null }
   | { readonly _tag: "failed"; readonly error: unknown };
 const IDLE: StartStep = { _tag: "idle" };
+interface Landing {
+  /** The one in the field that led to it. */
+  readonly link: string;
+  readonly projectRef: ScopedProjectRef;
+  readonly threadId: ThreadId;
+  readonly name: string | null;
+}
 
 const isSignedOut = Schema.is(OnshapeSignedOutError);
 
 /** From a pasted link to a project with that CAD open, and a chat beside it. */
 export function useStartLink(environmentId: EnvironmentId) {
   // Kept until it is open, also when the app is closed in between.
-  const [text, setText] = useLocalStorage("weaver:start-link:v1", "", Schema.String);
+  const [text, saveText] = useLocalStorage("weaver:start-link:v1", "", Schema.String);
+  /** The same at once, for what goes on in the render of the paste. */
+  const link = useRef(text);
+  const setText = (next: string) => {
+    link.current = next.trim();
+    saveText(next);
+  };
   const [step, setStep] = useState<StartStep>(IDLE);
   const quiet = { reportFailure: false };
   const readLink = useAtomCommand(cadEnvironment.readLink, quiet);
@@ -48,6 +67,8 @@ export function useStartLink(environmentId: EnvironmentId) {
   const status = useOnshapeStatus();
   /** What the user wants now. Whatever they wanted before ends, on the server too. */
   const wish = useRef<AbortController | null>(null);
+  /** A CAD that is open on the server, and whose chat is not open yet. */
+  const landing = useRef<Landing | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a link must not open a chat once the user has left the screen
   useEffect(() => () => wish.current?.abort(), []);
   const begin = (next: StartStep) => {
@@ -75,14 +96,21 @@ export function useStartLink(environmentId: EnvironmentId) {
     if (signal.aborted) return;
     if (opened._tag === "Failure") return failed(opened);
     const projectRef = scopeProjectRef(environmentId, opened.value.projectId);
+    landing.current = { link: link.current, projectRef, threadId, name };
+    return land(landing.current, signal);
+  };
+  /** Into the chat with the CAD. The link is kept until it is there. */
+  const land = async ({ projectRef, threadId, name }: Landing, signal: AbortSignal) => {
     try {
       await waitForProject(projectRef);
       if (signal.aborted) return;
-      setText("");
-      useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "cad");
       // Without it, the app only starts on this screen again.
       await completeOnboarding().catch(() => undefined);
-      await openNewThread(projectRef, { cad: { threadId, name } });
+      if (signal.aborted) return;
+      useRightPanelStore.getState().open(scopeThreadRef(environmentId, threadId), "cad");
+      await openNewThread(projectRef, { replace: true, cad: { threadId, name } });
+      landing.current = null;
+      setText("");
     } catch (error) {
       if (!signal.aborted) setStep({ _tag: "failed", error });
     }
@@ -93,25 +121,28 @@ export function useStartLink(environmentId: EnvironmentId) {
     const answer = await readLink({ environmentId, input: { url } }, { signal });
     if (signal.aborted) return;
     if (answer._tag === "Failure") return failed(answer);
-    const link = answer.value;
-    switch (link._tag) {
+    const found = answer.value;
+    switch (found._tag) {
       case "document":
-        return setStep({ _tag: "choose", link });
+        return setStep({ _tag: "choose", link: found });
       case "version":
-        return setStep({ _tag: "saved", link });
+        return setStep({ _tag: "saved", link: found });
       case "tab":
-        return choose(link);
+        return choose(found);
     }
   };
   /** Opens it, or says first what would be different from what the user may expect. */
   const choose = (tab: Tab) =>
     tab.isViewOnly || tab.hasConfiguration ? void begin({ _tag: "ask", tab }) : open(tab);
 
-  const signIn = async () => {
+  const signIn = async (url: string, before?: () => Promise<unknown>) => {
     const signal = begin({ _tag: "sign-in", closedEarly: false });
+    await before?.();
+    if (signal.aborted) return;
+    // Brings the window to the front if it is open, and then waits for it too.
     const result = await startSlots.signIn();
     if (signal.aborted) return;
-    if (result === "signed-in") return read(text.trim());
+    if (result === "signed-in") return read(url);
     setStep({ _tag: "sign-in", closedEarly: result === "closed" });
   };
 
@@ -125,20 +156,21 @@ export function useStartLink(environmentId: EnvironmentId) {
       setText(next);
     },
     /** Goes on until the CAD is open, or until it needs the user. */
-    start: async (url: string) => {
-      setText(url);
-      if (url.trim() === "") return void begin(IDLE);
+    start: async (typed: string) => {
+      setText(typed);
+      const url = typed.trim();
+      if (url === "") return void begin(IDLE);
+      // Only the way into its chat failed.
+      if (landing.current?.link === url)
+        return land(landing.current, begin({ _tag: "opening", name: landing.current.name }));
       if (status._tag === "signed-out") return void begin({ _tag: "sign-in", closedEarly: false });
-      return read(url.trim());
+      return status._tag === "signing-in" ? signIn(url) : read(url);
     },
     choose,
     open,
-    signIn,
-    switchAccount: async () => {
-      // The app is signed out by then, and only failed to delete what it saved.
-      await startSlots.signOut().catch(() => undefined);
-      return signIn();
-    },
+    signIn: () => signIn(link.current),
+    // After a failure the app is signed out too, and only could not delete what it saved.
+    switchAccount: () => signIn(link.current, () => startSlots.signOut().catch(() => undefined)),
     /** The link stays in the field. */
     cancel: () => void begin(IDLE),
   };

@@ -63,14 +63,17 @@ const heading = (name: string) => page.getByRole("heading", { name });
 const shot = (name: string) =>
   page.screenshot({ path: `./__screenshots__/start-screen/${name}.png` });
 
-async function openScreen(at = "/new") {
+async function openScreen(at = "/new", hasProjects = true) {
   const stack = new AsyncDisposableStack();
   stack.use(
-    installFakeEnvironment([threadWithHistory("thread-before", 1)], {
-      extraProjects: [
-        { id: ROBOT, title: "Practice robot" },
-        { id: SCRATCH, title: "scratch" },
-      ],
+    installFakeEnvironment(hasProjects ? [threadWithHistory("thread-before", 1)] : [], {
+      withoutProject: !hasProjects,
+      extraProjects: !hasProjects
+        ? []
+        : [
+            { id: ROBOT, title: "Practice robot" },
+            { id: SCRATCH, title: "scratch" },
+          ],
       scratchWorkspaceRoot: "/workspace/scratch",
     }),
   );
@@ -184,6 +187,24 @@ it("S1 S5 opens a pasted link in a new chat of its project, without another clic
   await expect.element(field).toHaveValue("");
 });
 
+it("S13 keeps the link going when its project is the first one, and is there before the answer", async () => {
+  await using app = await openScreen("/", false);
+  expect(app.path()).toBe("/new");
+  const opened = Promise.withResolvers<void>();
+  app.server.wait = Effect.promise(() => opened.promise);
+  await paste(document.body, LINK);
+  await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
+  using _ = installFakeEnvironment([], {
+    withoutProject: true,
+    extraProjects: [{ id: ROBOT, title: "Practice robot" }],
+  });
+  await expect.element(page.getByText("No projects yet")).not.toBeInTheDocument();
+  expect(app.server.cancelled).toBe(0);
+  await act(async () => opened.resolve());
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  await expect.element(page.getByRole("region", { name: /^CAD/ })).toBeVisible();
+});
+
 it("S2 S6 asks for the sign-in when it is needed, and goes on by itself", async () => {
   await using app = await openScreen();
   await act(() => app.cad.set({ session: { _tag: "signed-out" } }));
@@ -197,6 +218,8 @@ it("S2 S6 asks for the sign-in when it is needed, and goes on by itself", async 
 
   app.signIn.mockResolvedValueOnce("closed");
   await button("Sign in").click();
+  // S18: with the keyboard one goes on from there.
+  await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
   await expect
     .element(page.getByText("The Onshape window closed before you signed in."))
     .toBeVisible();
@@ -234,10 +257,57 @@ it("S4 opens nothing for a user who cancelled, went elsewhere or pasted another 
   await userEvent.click(field);
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
-  await act(() => app.router.navigate({ to: "/settings/about" }));
+  // Another one, into the field that still has the focus.
+  const other = `${LINK}/other`;
+  app.server.link = () => ({ ...TAB, url: other, name: "Other robot" });
+  await paste(field.element(), other);
+  await expect.element(page.getByText("Opening Other robot")).toBeVisible();
   await vi.waitFor(() => expect(app.server.cancelled).toBe(2));
+  await act(() => app.router.navigate({ to: "/settings/about" }));
+  await vi.waitFor(() => expect(app.server.cancelled).toBe(3));
   await act(async () => opened.resolve());
   expect(app.path()).toBe("/settings/about");
+});
+
+it("S15 brings the chat with the open CAD at the next try, and opens nothing twice", async () => {
+  await using app = await openScreen();
+  const { navigate } = app.router;
+  app.router.navigate = () => Promise.reject(new Error("The page did not load."));
+  await paste(document.body, LINK);
+  await expect.element(page.getByRole("alert")).toBeVisible();
+  await expect.element(field).toHaveValue(LINK);
+  app.router.navigate = navigate;
+  await button("Try again").click();
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  const opened = app.server.asked.flatMap((one) => ("open" in one ? [one.open.threadId] : []));
+  expect(opened).toEqual([app.chat()?.threadId]);
+});
+
+it("S16 S17 goes on with the link that is in the field when somebody has signed in", async () => {
+  await using app = await openScreen();
+  app.server.link = () => new CadRequestError({ reason: "no-access" });
+  await paste(document.body, LINK);
+  const signedOut = Promise.withResolvers<void>();
+  app.signOut.mockImplementationOnce(() => signedOut.promise);
+  await button("Switch account").click();
+  await button("Remove the link").click();
+  await act(async () => signedOut.resolve());
+  await expect.element(button("Just chat")).toBeVisible();
+  expect(app.signIn).not.toHaveBeenCalled();
+
+  await act(() => app.cad.set({ session: { _tag: "signed-out" } }));
+  app.server.link = () => TAB;
+  const closed = Promise.withResolvers<"signed-in">();
+  app.signIn.mockImplementation(() => closed.promise);
+  await paste(document.body, `${LINK}/first`);
+  await button("Sign in").click();
+  await paste(document.body, LINK);
+  const asks = page.getByRole("button", { name: /^(Sign in|Show window)$/ });
+  await asks.click();
+  await act(() => app.cad.set({ session: SIGNED_IN }));
+  await act(async () => closed.resolve("signed-in"));
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.server.asked.filter((one) => "open" in one)).toMatchObject([{ open: { url: LINK } }]);
 });
 
 it("S7 leaves other text and other fields alone", async () => {
