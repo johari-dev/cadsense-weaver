@@ -12330,6 +12330,9 @@ placing("W1 W8 without an open part, Send opens one and brings the new parts int
     assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
     assert.deepEqual(world.openedTabs, ["e".repeat(24)]);
     assert.deepEqual(plan.operations, []);
+    // Nothing was changed in the part, so its shape is no question.
+    assert.notProperty(state, "shape");
+    assert.deepEqual(world.comparing.asked, []);
     yield* world.merge;
     assert.strictEqual((yield* world.landed).state._tag, "merged");
     assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);

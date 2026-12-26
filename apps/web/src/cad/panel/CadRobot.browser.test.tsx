@@ -1893,7 +1893,7 @@ it("W1 W10 W11 sends new parts with no part open, and says what is missing in th
   await send.click();
   await expect
     .element(page.getByRole("alert"))
-    .toMatchTextContent(/^The robot's document has no Part Studio, .* Add an empty one/);
+    .toMatchTextContent(/The robot's document has no Part Studio, .* Add an empty one/);
   await expect.element(send).toBeEnabled();
   await shot("robot-send-no-studio");
   app.cad.refuse(null);

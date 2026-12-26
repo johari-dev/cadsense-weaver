@@ -1575,14 +1575,16 @@ const make = Effect.gen(function* () {
 
   /**
    * Whether Onshape built what the user saw here before they sent it. It takes nothing more from Onshape,
-   * and stands in nobody's way: without an answer, the user is told that nobody compared them.
+   * and stands in nobody's way: without an answer, the user is told that nobody compared them. Undefined when
+   * the send changes nothing in the Part Studio, which then has no preview either.
    */
   const compareShape = Effect.fn("CadBatches.compareShape")(function* (
     { threadId, saved }: Job,
     onshape: Effect.Success<ReturnType<typeof saveShape>>,
-  ): Effect.fn.Return<CadShapeCheck> {
+  ): Effect.fn.Return<CadShapeCheck | undefined> {
     const { batch, baseFeatures, workingFeatures, start } = saved;
     const { source, operations, variableChanges = [] } = batch.plan;
+    if (operations.length + variableChanges.length === 0) return undefined;
     if (onshape === null) return { _tag: "not-compared", reason: "no-shape" };
     const isOnNewerMain = batch.checkedAgainst !== source.microversionId;
     // A pick that has only ids says nothing else, so those have to be the very same.
@@ -2138,7 +2140,7 @@ const make = Effect.gen(function* () {
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;
     const found = {
       problems: warnings.map((problem) => withPlace(problem, shape)),
-      shape,
+      ...(shape && { shape }),
       ...(hasNews && { assemblies }),
       ...(alsoChanges && { alsoChanges }),
       ...(inserted && { placed: inserted.placed }),

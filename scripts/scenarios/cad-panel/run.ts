@@ -2200,7 +2200,7 @@ chapter("New parts on the robot", async () => {
   });
 });
 
-chapter("New parts, and no part open", async () => {
+chapter("New parts with no part open", async () => {
   const { robot } = onshape;
   const parts = () => panel().getByRole("region", { name: "Parts", exact: true });
   await step("The robot is open, and the agent places one part", async (page) => {
