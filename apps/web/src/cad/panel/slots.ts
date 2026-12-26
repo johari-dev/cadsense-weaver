@@ -103,6 +103,10 @@ export interface CadEditSlotProps {
   readonly robot: CadAssembly | null;
   /** What this computer last made of the draft, whichever shape is on screen. */
   readonly built: CadLocalResult | null;
+  /** It is building the newest draft, and `built` is older or not there yet. */
+  readonly isBuilding: boolean;
+  /** Puts this computer's shape of the draft on screen. Null if it is there already, or there is none. */
+  readonly onShowNow: (() => void) | null;
   readonly updateDraft: (
     input: CadUpdateDraftInput,
   ) => Promise<AtomCommandResult<CadUpdateDraftResult, unknown>>;

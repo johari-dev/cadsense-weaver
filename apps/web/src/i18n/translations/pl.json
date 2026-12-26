@@ -8730,5 +8730,8 @@
   "1c29588db7bc3623": "Wersja robocza zmieniła się od zbudowania tego kształtu. Spróbuj ponownie, gdy nowy będzie gotowy.",
   "41e939bc5d50f7de": "Ten komputer nie zdołał zbudować całej wersji roboczej, więc do jej kształtu nie można nic dodać.",
   "0ffaf0f03ad5f732": "Tej ściany nie można jeszcze użyć. Na kształcie z tego komputera wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część.",
-  "21ce29ba6958c96a": "Ten kształt nie ma jeszcze ściany, której to narzędzie może użyć. Działa tu tylko początek lub koniec wyciągnięcia, od którego zaczęła się część."
+  "21ce29ba6958c96a": "Ten kształt nie ma jeszcze ściany, której to narzędzie może użyć. Działa tu tylko początek lub koniec wyciągnięcia, od którego zaczęła się część.",
+  "029fe900a76ddd07": "Ten komputer jeszcze buduje część, więc tego nie będzie w podglądzie. Poczekaj chwilę lub naciśnij Enter, aby mimo to dodać.",
+  "0f50ca50581eb3ce": "Na „Głównym” tego nie będzie w podglądzie. Wybierz „Teraz”, aby dodać to tam, lub naciśnij Enter, aby mimo to dodać tutaj.",
+  "b169324e16e2208f": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część, albo wybierz „Główny”, kliknij tam ścianę i ponownie wybierz narzędzie."
 }

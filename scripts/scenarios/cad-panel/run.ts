@@ -545,8 +545,9 @@ chapter("A window of its own", async () => {
 chapter("A new hole", async () => {
   const WARNING = "Not where you clicked";
   /** A spot on the plate, left of the boss, in the sizes that other chapters leave behind too. */
-  const addHole = async (page: Page) => {
+  const addHole = async (page: Page, onceItMoved = async () => {}) => {
     await button("Add hole").click();
+    await onceItMoved();
     const canvas = (await panel().locator("canvas").first().boundingBox())!;
     await page.mouse.click(canvas.x + canvas.width * 0.3, canvas.y + canvas.height * 0.46);
     const form = panel().getByRole("form", { name: "Add hole" });
@@ -571,6 +572,17 @@ chapter("A new hole", async () => {
       check("Where the build stopped", result.stop, null),
       check("Asked of Onshape", onshape.asked() - calls, 0),
     ];
+  });
+  await step("The next hole started on Main goes to the preview", async (page) => {
+    await button(/^Main/).click();
+    await seesLiveModel(page);
+    // The features stay in front of the model until they are closed.
+    await button("Close").click();
+    await addHole(page, () => seesLocalShape(page));
+    const { stop } = await rebuiltHere(page, 18);
+    await button(/^Undo/).click();
+    await rebuiltHere(page, 16);
+    return [check("Where the build stopped", stop, null)];
   });
   await step("A hole that lands where the user clicked gets no warning", async (page) => {
     await sendDraft();

@@ -8186,5 +8186,8 @@
   "1c29588db7bc3623": "The draft has changed since this shape was built. Try again when the new one is here.",
   "41e939bc5d50f7de": "This computer could not build all of the draft, so nothing can be added to its shape.",
   "0ffaf0f03ad5f732": "This face cannot be used yet. On a shape from this computer, pick the flat start or end of the extrude that the part began with.",
-  "21ce29ba6958c96a": "This shape has no face that this tool can use yet. Only the start or end of the extrude that a part began with works here."
+  "21ce29ba6958c96a": "This shape has no face that this tool can use yet. Only the start or end of the extrude that a part began with works here.",
+  "029fe900a76ddd07": "This computer is still building the part, so this will not be in the preview. Wait a moment, or press Enter to add it anyway.",
+  "0f50ca50581eb3ce": "On Main, this will not be in the preview. Choose Now to add it there, or press Enter to add it here anyway.",
+  "b169324e16e2208f": "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with, or choose Main, click the face there, and pick the tool again."
 }
