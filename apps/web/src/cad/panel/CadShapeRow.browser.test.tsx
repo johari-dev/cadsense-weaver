@@ -521,6 +521,27 @@ it("names what stops the draft, too, in a part without a preview, for as long as
   const ended = { featureId: null, reason: "out-of-time", message: `${late} ${why}` } as const;
   await act(() => app.cad.set(rebuilt(withoutPreview(4, { features, stop: ended, originalStop }))));
   await expect.element(app.panel.getByText(new RegExp(`^${late}`))).toBeVisible();
+  // The original ends there, too, and that is the reason to give.
+  await act(() =>
+    app.cad.set(rebuilt(withoutPreview(4, { features, stop: ended, originalStop: ended }))),
+  );
+  await expect.element(app.panel.getByText(new RegExp(`^${late}`))).toBeVisible();
+  // The draft is without the feature that stops the original, and was built to its end.
+  const { originalStop: belt } = withoutPreview(4);
+  const rest = {
+    featureId: null,
+    reason: "not-compared",
+    message: "It was not compared.",
+  } as const;
+  const { features: all } = rebuiltHere(4);
+  await act(() =>
+    app.cad.set(
+      rebuilt(withoutPreview(4, { features: all, leftOut: [], stop: rest, originalStop: belt! })),
+    ),
+  );
+  await expect
+    .element(app.panel.getByText(/^Weaver cannot build “Timing belt” on this computer yet\./))
+    .toBeVisible();
 });
 
 it("says nothing of a missing preview once Onshape has the changes", async () => {

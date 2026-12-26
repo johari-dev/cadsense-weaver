@@ -581,8 +581,10 @@ function useLocalNews(
   if (originalStop !== undefined) {
     const { stop } = result!;
     // Its text ends with why the original has no shape. An older draft's can be gone by now.
+    // One that was not compared was built to its end, so only the original has a stop.
     const isDraftsOwn =
       stop !== null &&
+      stop.reason !== "not-compared" &&
       result!.draftRevision === copy.draftRevision &&
       (stop.featureId !== originalStop.featureId || stop.reason !== originalStop.reason);
     return {
@@ -591,7 +593,7 @@ function useLocalNews(
         isDraftsOwn
           ? stopText(stop, messages)
           : originalStop.unbuildable === undefined
-            ? (originalStop.noShapeWhy ?? originalStop.message)
+            ? originalStop.message
             : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
         shown === "synced" && seen?.shape === "synced" && seen.isCurrent
           ? gt`So you see the part without your changes.`

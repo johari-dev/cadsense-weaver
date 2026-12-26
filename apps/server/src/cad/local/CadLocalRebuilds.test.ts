@@ -913,6 +913,9 @@ it.live(
           yield* world.edit(mine, [thickness(size)]);
           const { stop, originalStop, modelId, leftOut } = yield* world.rebuild();
           assert.strictEqual(originalStop?.featureId, isInVain ? stuck.featureId : undefined);
+          // It says what happened there, and not only that nothing could be compared.
+          if (isInVain)
+            assert.match(originalStop!.message, /^This took too long .* could not rebuild/);
           assert.deepInclude(stop, { featureId: stuck.featureId, reason: "out-of-time" });
           assert.match(stop!.message, /could not rebuild the original part completely/);
           // What was built is still said, without a shape of it.
