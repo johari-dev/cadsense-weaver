@@ -211,12 +211,13 @@ describe("sizes of parts with a spline outline", () => {
         const path = newSketchOnPlane(context, id + "path", { "sketchPlane" : plane(vector(0, 0, 0) * meter, vector(0, -1, 0), vector(1, 0, 0)) });
         skLineSegment(path, "way", { "start" : vector(0, 0) * millimeter, "end" : vector(0, ${z}) * millimeter });
         skSolve(path);
-        opSweep(context, id + "e", { "profiles" : qContainsPoint(qSketchRegion(id + "s"), vector(5, 0, 0) * millimeter), "path" : sketchEntityQuery(id + "path", EntityType.EDGE, "way") });
+        opSweep(context, id + "e", { "profiles" : qContainsPoint(qSketchRegion(id + "s"), vector(5, 0, 0) * millimeter), "path" : sketchEntityQuery(id + "path", EntityType.EDGE, "way"), "hasScale" : true, "scaleFactor" : 0.6 });
         ${record("volume", 'evVolume(context, { "entities" : qCreatedBy(id + "e", EntityType.BODY) }) / millimeter^3')}`);
     for (const z of [100, -100]) {
       const r = swept(z);
       expect(r.status, `${z}: ${r.why}`).toBe("OK");
-      expect(r.number("volume"), `${z}`).toBeCloseTo(28911.944142, 4);
+      // Narrowing to 0.6, (1 + 0.6 + 0.36) / 3 of the straight one's 28911.944142.
+      expect(r.number("volume"), `${z}`).toBeCloseTo(18889.13684, 4);
     }
   });
 
