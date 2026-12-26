@@ -461,6 +461,8 @@ export interface SketchCopy {
 }
 
 /** An `skConstraint`, with its references resolved against the sketch's entities. */
+export type Half = 1 | -1;
+
 export type SketchConstraint = {
   readonly id: string;
   readonly first: SketchRef | null;
@@ -477,8 +479,11 @@ export type SketchConstraint = {
   | {
       readonly type: DimensionType;
       readonly length: number;
-      /** Which side of a circle's rim a DISTANCE is to, seen from outside: 1 the far one. */
-      readonly rims?: readonly [1 | -1, 1 | -1];
+      /**
+       * std's HalfSpace for each of the two, where a DISTANCE has one: 1 is LEFT, -1 RIGHT. For a
+       * circle LEFT is its far side and RIGHT its near one, for a line the side the other is on.
+       */
+      readonly halves?: readonly [Half | null, Half | null];
     }
   /** Radians, finite. */
   | { readonly type: "ANGLE"; readonly angle: number }

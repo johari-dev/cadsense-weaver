@@ -576,17 +576,11 @@ function constraintOf(
   if (dimension) {
     if (length === null) return regenError(call, "SKETCH_DIMENSION_DIST_ERROR");
     if (!Number.isFinite(length)) return regenError(call, "SKETCH_DIMENSION_INFINITY");
-    // Named for the second one first.
-    const [second, first] = ["halfSpace0", "halfSpace1"].map((field) => {
+    const halves = ["halfSpace0", "halfSpace1"].map((field) => {
       const half = untag(definition.getField(field));
       return half === "LEFT" ? 1 : half === "RIGHT" ? -1 : null;
     });
-    return {
-      ...fields,
-      type: dimension,
-      length,
-      ...(first && second && { rims: [first, second] as const }),
-    };
+    return { ...fields, type: dimension, length, halves: [halves[0]!, halves[1]!] };
   }
   if (given === "NONE") return regenError(call, "SKETCH_CONSTRAINT_UNKNOWN");
   return call.unsupported(`Sketch constraint ${given} is not supported locally yet.`);

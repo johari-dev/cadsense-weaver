@@ -841,7 +841,12 @@ function offsets(
   pairs: readonly (readonly [SketchRef, SketchRef])[],
   x0: Vars,
 ): Compiled | ConstraintProblem {
-  const found = pairs.flatMap(([curve, original]) => {
+  interface Held {
+    readonly residuals: readonly Residual[];
+    readonly off: (x: Vars) => number;
+    readonly parts: readonly (Point | number)[];
+  }
+  const found = pairs.flatMap(([curve, original]): Held[] => {
     const [c, o] = [layout.resolve(curve), layout.resolve(original)];
     if (c?.kind === "line" && o?.kind === "line") {
       const turned = nearest(angleBetween(c, o, ALIGNMENTS.UNSPECIFIED, x0), ZERO_ANGLE);
@@ -861,9 +866,10 @@ function offsets(
     return { unsupported: "Offsets of these sketch curves are not supported locally yet." };
   // On the side of its original where each is drawn.
   const [p, q] = [Math.sign(one.off(x0)), Math.sign(other.off(x0))];
-  if (Math.abs(Math.abs(one.off(x0)) - Math.abs(other.off(x0))) > 1e-6)
+  if (p === 0 || q === 0 || Math.abs(p * one.off(x0) - q * other.off(x0)) > 1e-6)
     return {
-      unsupported: "Offsets drawn at two different distances are not supported locally yet.",
+      unsupported:
+        "Offsets drawn at two different distances, or at none, are not supported locally yet.",
     };
   return {
     fixed: [],
@@ -894,7 +900,11 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
   const whole = new Set(
     pattern.copies.filter(({ of }) => of.part === null).map(({ of }) => of.entity),
   );
-  const found = pattern.copies.flatMap(({ of, is, steps }) => {
+  type Pair<Kind extends Geometry["kind"]> = Readonly<
+    Record<"of" | "is", Extract<Geometry, { readonly kind: Kind }>>
+  > & { readonly kind: Kind; readonly steps: readonly [number, number] };
+  type Copied = Pair<"point"> | Pair<"line"> | Pair<"circle">;
+  const found = pattern.copies.flatMap(({ of, is, steps }): (Copied | null)[] => {
     // Those of a line or arc that's copied itself say the same again.
     if (of.part !== null && whole.has(of.entity)) return [];
     const [a, b] = [layout.resolve(of), layout.resolve(is)];
@@ -902,9 +912,9 @@ function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | Const
     if (a?.kind === "line" && b?.kind === "line") return [{ kind: a.kind, of: a, is: b, steps }];
     if (a?.kind === "circle" && b?.kind === "circle")
       return [{ kind: a.kind, of: a, is: b, steps }];
-    return [{ kind: "other" as const }];
+    return [null];
   });
-  const pairs = found.filter((pair) => pair.kind !== "other");
+  const pairs = found.filter((pair) => pair !== null);
   if (pairs.length < found.length)
     return stop("of something that isn't a point, line, circle or arc");
   const equations = (move: Move): Residual[] =>
@@ -1284,53 +1294,54 @@ function distance(
       })),
     );
   }
-  const pointCircle = pair(a, b, "point", "circle");
-  if (pointCircle) {
-    const [{ point }, circle] = pointCircle;
-    const gap = (x: Vars) => norm(sub(point.at(x), circle.center.at(x))) - x[circle.radius]!;
-    // Outside the circle or inside it.
-    return nearest(
-      sides([point, ...circleParts(circle)], (x, s) => gap(x) - s * length, x0, length),
-    );
-  }
+  // Onshape measures along the line through a circle's center, to its near or its far side as the
+  // half-space says, and calls it negative where that lands behind. Of 2,300 such dimensions in
+  // Onshape's own sketches all but the broken ones hold this way.
+  const [halfA, halfB] = constraint.halves ?? [null, null];
   const lineCircle = pair(a, b, "line", "circle");
   if (lineCircle) {
     const [line, circle] = lineCircle;
+    const [halfLine, rim] = a.kind === "line" ? [halfA, halfB] : [halfB, halfA];
     const offset = (x: Vars) => side(circle.center.at(x), line.start.at(x), line.end.at(x));
-    return nearest(
-      sides(
-        [...lineParts(line), ...circleParts(circle)],
-        (x, s) => offset(x) - s * (x[circle.radius]! + length),
-        x0,
-      ),
-    );
+    const parts = [...lineParts(line), ...circleParts(circle)];
+    return halfLine && rim
+      ? only(residual(parts, (x) => halfLine * offset(x) + rim * x[circle.radius]! - length))
+      : nearest(sides(parts, (x, s) => offset(x) - s * (x[circle.radius]! + length), x0));
   }
-  if (a.kind === "circle" && b.kind === "circle") {
-    // From rim to rim, along the line through the centers: to the near or the far side of each.
-    const ways = constraint.rims
-      ? [constraint.rims]
-      : ([
-          [-1, -1],
-          [-1, 1],
-          [1, -1],
-          [1, 1],
-        ] as const);
-    const parts = [...circleParts(a), ...circleParts(b)];
-    const between = (x: Vars) => norm(sub(a.center.at(x), b.center.at(x)));
-    // Which way the centers part doesn't show in one place, and doesn't matter to what's between.
-    const isOne = between(x0) < ZERO_LENGTH;
-    return nearest(
-      ways.flatMap(([p, q]) =>
-        sides(
-          parts,
-          (x, s) => (isOne ? 0 : between(x)) + p * x[a.radius]! + q * x[b.radius]! - s * length,
-          x0,
-          length,
-        ),
-      ),
-    );
+  if (a.kind === "line" || b.kind === "line") return null;
+  const round = [
+    { shape: a, half: halfA },
+    { shape: b, half: halfB },
+  ].flatMap(({ shape, half }) => (shape.kind === "circle" ? [{ circle: shape, half }] : []));
+  const [p, q] = [a, b].map((shape) =>
+    shape.kind === "point" ? shape.point : shape.kind === "circle" ? shape.center : null,
+  );
+  if (!p || !q || round.length === 0) return null;
+  const parts = [p, q, ...round.map(({ circle }) => circle.radius)];
+  const between = (x: Vars) => norm(sub(p.at(x), q.at(x)));
+  if (!round.every(({ half }) => half)) {
+    const [only] = round;
+    // Outside the circle or inside it.
+    return round.length === 1 && only
+      ? nearest(
+          sides(parts, (x, s) => between(x) - x[only.circle.radius]! - s * length, x0, length),
+        )
+      : {
+          unsupported: `Which sides of its circles sketch distance ${constraint.id} runs between isn't given.`,
+        };
   }
-  return null;
+  const rims = (x: Vars) =>
+    round.reduce((sum, { circle, half }) => sum + half! * x[circle.radius]!, 0);
+  // One inside the other can be measured either way along the line. Drawn around one center there is
+  // no such line; `solveConstraints` stops if they'd part.
+  return between(x0) < ZERO_LENGTH
+    ? only(residual(parts, (x) => rims(x) - length))
+    : nearest(
+        [1, -1].map((way) => {
+          const off = (x: Vars) => way * between(x) + rims(x) - length;
+          return { residuals: [residual(parts, off)], off: Math.abs(off(x0)) };
+        }),
+      );
 }
 
 // ------------------------------------------------------------------ solving
@@ -1687,6 +1698,19 @@ export function solveConstraints(
   for (const constraint of constraints) {
     if (constraint.type !== "DISTANCE" || !constraint.first || !constraint.second) continue;
     const [l, m] = [constraint.first, constraint.second].map((ref) => layout.resolve(ref));
+    // Measured around one center, a distance says nothing about its circles once they part.
+    const centers = [l, m].map((g) =>
+      g?.kind === "circle" ? g.center : g?.kind === "point" ? g.point : null,
+    );
+    const parted = (v: Vars) =>
+      centers[0] && centers[1] ? norm(sub(centers[0].at(v), centers[1].at(v))) : 0;
+    if ((l?.kind === "circle" || m?.kind === "circle") && parted(x0) < ZERO_LENGTH) {
+      if (parted(x) >= ZERO_LENGTH)
+        return unsupported(
+          `The sketch would have to part the centers that distance ${constraint.id} is drawn around, and how Onshape does that isn't known here.`,
+        );
+      continue;
+    }
     if (l?.kind !== "line" || m?.kind !== "line") continue;
     const [a, b] = [l, m].map((line) => direction(sub(line.end.at(x), line.start.at(x))));
     if (Math.abs(Math.sin(a! - b!)) > NOT_PARALLEL)
@@ -1848,9 +1872,13 @@ function directedLines(layout: Layout, constraints: readonly SketchConstraint[])
     const uses =
       constraint.type === "MIRROR"
         ? [resolve(constraint.mirror)]
-        : UNDIRECTED.has(constraint.type)
-          ? []
-          : [resolve(constraint.first), resolve(constraint.second)];
+        : constraint.type === "LINEAR_PATTERN"
+          ? constraint.ways.map(resolve)
+          : constraint.type === "OFFSETS"
+            ? constraint.pairs.flat().map(resolve)
+            : UNDIRECTED.has(constraint.type)
+              ? []
+              : [resolve(constraint.first), resolve(constraint.second)];
     for (const g of uses) if (g?.kind === "line") directed.add(g);
   }
   return [...directed];
