@@ -167,6 +167,11 @@ describe("the open part in a few lines", () => {
       ),
     };
     const loose = { ...sketch, constraints: [] };
+    const others = JSON.parse(
+      JSON.stringify(revolve).replace('makeId(\\"s\\")', 'makeId(\\"other\\")'),
+    );
+    expect(others).not.toEqual(revolve);
+    expect(linesOf([sketch!, decode(others)]).at(-1)).toContain("an axis that is not told here");
     for (const one of [slanted, loose])
       expect(linesOf([decode(one), revolve!]).at(-1)).toContain(
         "around an axis that is not told here",

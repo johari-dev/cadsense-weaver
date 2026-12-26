@@ -695,8 +695,12 @@ const isAxis = (sketch: JsonObject, name: string, axis: string) => {
 
 /** Around which axis of its sketch something is turned, if the line for it is still as a step draws it. */
 export const axisIn = (sketch: JsonObject, query: string) => {
-  const [, name, axis] = /"(axis([XY])\d*)"\);$/.exec(query) ?? [];
-  return name !== undefined && axis !== undefined && isAxis(sketch, name, axis) ? axis : null;
+  // Its line can also be one of another sketch.
+  const [, of, name, axis] =
+    /^query=sketchEntityQuery\(makeId\("([^"]+)"\), EntityType\.EDGE, "(axis([XY])\d*)"\);$/.exec(
+      query,
+    ) ?? [];
+  return of === sketch.featureId && name && axis && isAxis(sketch, name, axis) ? axis : null;
 };
 
 /** The names of all outlines that steps drew, by the constraints that only they have. */
