@@ -2415,9 +2415,10 @@ describe("a tool on Main while the draft has changes", () => {
     const main = screen.getByRole("button", { name: "Main", exact: true });
     const isOnMain = (isIt: boolean) =>
       expect.element(main).toHaveAttribute("aria-pressed", `${isIt}`);
+    // The form for it can have a button of that name too, before the one among the tools.
     const isOn = (name: string, isIt: boolean) =>
       expect
-        .element(screen.getByRole("button", { name, exact: true }).first())
+        .element(screen.getByRole("button", { name, exact: true }).last())
         .toHaveAttribute("aria-pressed", `${isIt}`);
     return { ...panel, main, now, show, isOn, isOnMain };
   };
@@ -2532,7 +2533,7 @@ it("asks before it adds a hole while this computer still builds the part", async
   // It is done, so there is nothing left to ask.
   const built = { ...rebuiltHere(server), syncedFaces: [{ faceId: "JXK", face, part }] };
   await screen.rerender(panel.panel({ built }));
-  await screen.getByRole("button", { name: "Add hole" }).last().click();
+  await screen.getByRole("button", { name: "Add hole" }).first().click();
   await expect.poll(() => server.features.length).toBe(count + 2);
   expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
 
