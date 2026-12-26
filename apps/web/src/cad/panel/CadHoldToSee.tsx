@@ -68,6 +68,8 @@ export function CadHoldToSee(props: {
         event.currentTarget.setPointerCapture(event.pointerId);
         onHold(true);
       }}
+      onPointerUp={() => onHold(false)}
+      // Also when the browser takes the pointer away, as for a gesture of its own.
       onLostPointerCapture={() => onHold(false)}
       onKeyDown={(event) => {
         if (!isPress(event)) return;
