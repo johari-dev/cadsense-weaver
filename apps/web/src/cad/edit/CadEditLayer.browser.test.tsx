@@ -1929,7 +1929,7 @@ const openWithChat = async () => {
   };
 };
 
-/** Points in these tests are relative to the viewer, which starts beside the tool rail. */
+/** Points in these tests are relative to the viewer, including the area under the tools. */
 function drawAround(from: ScreenPoint, to: ScreenPoint) {
   const box = page.getByTestId("cad-circle").element().getBoundingClientRect();
   const at = ({ x, y }: ScreenPoint) => ({ x: box.left + x, y: box.top + y });

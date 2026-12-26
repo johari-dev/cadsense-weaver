@@ -183,6 +183,8 @@ export type NextCopy = Pick<
 export interface About {
   /** The message that the agent makes it for, and how much it has changed for that by now. */
   readonly request?: Omit<typeof Request.Type, "id" | "keptIn"> | null;
+  /** It belongs to the edit before it. It takes the place of that version, so one undo takes back both. */
+  readonly joinsLast?: boolean;
   /** The user goes back to a milestone, or to before a message. */
   readonly wentBack?: {
     readonly to: CadMilestoneId;
@@ -447,7 +449,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     paths: Paths,
     wanted: StoredCopy,
     author: CadDraftAuthor,
-    { request, wentBack }: About = {},
+    { request, wentBack, joinsLast = false }: About = {},
   ) {
     const { baseFeatures, variableChanges, partLooks = [] } = wanted;
     const workingFeatures = regainIds(baseFeatures, wanted.workingFeatures);
@@ -461,7 +463,8 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       Effect.catch(storageFailed),
     );
     const savedAt = DateTime.formatIso(yield* DateTime.now);
-    const steps = stepsFrom(next.history[0], contentId, next.history);
+    const earlier = joinsLast ? next.history.slice(1) : next.history;
+    const steps = stepsFrom(earlier[0], contentId, earlier);
     const before = requestsIn(next);
     const known = next.requests.find(({ messageId }) => messageId === request?.messageId);
     const made = request && {
@@ -470,7 +473,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     };
     // Undo and redo lead to a version that was there, with the work that it held. One from before
     // Weaver noted that holds nobody's: whoever is known by now came later.
-    const again = next.history.find((version) => version.contentId === contentId);
+    const again = earlier.find((version) => version.contentId === contentId);
     const held =
       wentBack?.requests ??
       (made ? [...new Set([...before, made.id])] : again ? (again.requests ?? []) : before);
@@ -498,7 +501,7 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         // Said also when there are none, unlike in a version from before Weaver noted it.
         requests: held.filter(isKnown),
       },
-      ...next.history.map((version) =>
+      ...earlier.map((version) =>
         version.requests?.every(isKnown) === false
           ? { ...version, requests: version.requests.filter(isKnown) }
           : version,
@@ -600,9 +603,14 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
       return refuse(`The edits in working/${WORKING_FILE} are not in the draft. ${listProblem}`);
 
     // Rewriting the file with its new revision is what catches a second save made from the old one.
+    const kept = new Set(features.map(({ featureId }) => featureId));
     const edited = {
       ...copy,
       workingFeatures: features,
+      // A later feature with the id of one that is gone is another part.
+      ...(copy.partLooks && {
+        partLooks: copy.partLooks.filter(({ madeBy }) => kept.has(madeBy)),
+      }),
       revision: copy.revision + 1,
       replacedText: digest(text),
     };

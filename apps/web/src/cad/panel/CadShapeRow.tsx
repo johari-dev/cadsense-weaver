@@ -10,7 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as Schema from "effect/Schema";
-import { part, plural, T, useGT } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -41,6 +41,7 @@ import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
 import { useLookBack } from "./lookBack";
 import { differs } from "./CadShapeCheck";
+import { stopText } from "./cadErrorText";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
 import { moveAlong } from "../moveAlong";
 import {
@@ -220,17 +221,30 @@ export function CadShapeRow(props: {
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
+  // Warnings, forms and comparisons need their own space below the model.
+  const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
 
   return (
     <div
       ref={root}
       data-cad-in-use={(lookingAt === null ? undefined : "picked") satisfies InUse}
-      // Never more than this of the panel, however much a milestone has to tell.
-      className="flex max-h-3/5 shrink-0 gap-1 border-t p-2"
+      data-floating-shapes={floats || undefined}
+      className={cn(
+        "flex shrink-0 gap-1",
+        floats
+          ? "z-20 -mt-(--cad-row) mb-2 h-[calc(var(--cad-row)-0.5rem)] w-fit max-w-[calc(100%-1rem)] self-center rounded-xl border bg-card/95 p-1 shadow-lg"
+          : "max-h-3/5 border-t p-2",
+      )}
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col gap-2",
+          // The compact strip scrolls sideways only. Its scrollbar can use the vertical padding.
+          floats ? "self-center" : "overflow-y-auto",
+        )}
+      >
         {folded ? null : (
           <TooltipScrollDismissArea
             ref={strip}
@@ -549,6 +563,7 @@ function useLocalNews(
   seen: Seen,
 ): LocalNews | null {
   const gt = useGT();
+  const messages = useMessages();
   if (copy.operationCount === 0) return null;
   if (result === null || (result.modelId === null && result.draftRevision !== copy.draftRevision)) {
     return { title: gt`Building the shape with your changes`, text: null, isProblem: false };
@@ -595,14 +610,14 @@ function useLocalNews(
           },
         )}`
       : gt`This computer cannot show your changes`,
-    text: [stop.message, instead, hasModel ? missing : null, hint]
+    text: [stopText(stop, messages), instead, hasModel ? missing : null, hint]
       .filter((each) => each !== null)
       .join(" "),
     isProblem: true,
   };
 }
 
-/** Says over the model where the shape on screen comes from and what it leaves out. */
+/** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
   readonly copy: LocalCopy;
@@ -651,15 +666,21 @@ export function CadShapeLabel(props: {
     : shown._tag === "synced"
       ? gt`As last synced`
       : null;
+  const label = detail === null ? source : `${source}. ${detail}`;
   return (
     <p
       role="status"
       className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4"
     >
       <SharedTooltipTrigger
-        label={source}
+        label={label}
         render={
-          <span className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground">
+          <span
+            role="img"
+            tabIndex={0}
+            aria-label={label}
+            className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
+          >
             <Icon aria-hidden className="size-3.5 shrink-0" />
             {milestone === null ? (
               <span className="wrap-anywhere">{source}</span>
@@ -672,17 +693,11 @@ export function CadShapeLabel(props: {
           </span>
         }
       />
-      {leavesOut.length === 0 ? (
-        detail === null ? null : (
-          <span className="text-muted-foreground">{detail}</span>
-        )
-      ) : (
-        leavesOut.map((each) => (
-          <span key={each} className="text-warning-foreground">
-            {each}
-          </span>
-        ))
-      )}
+      {leavesOut.map((each) => (
+        <span key={each} className="text-warning-foreground">
+          {each}
+        </span>
+      ))}
     </p>
   );
 }

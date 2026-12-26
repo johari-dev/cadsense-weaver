@@ -1038,7 +1038,7 @@ function ThreadEditLayer(props: CadEditLayerProps) {
         </InModelHeader>
       )}
 
-      <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-1.5">
+      <div className="absolute inset-x-2.5 bottom-2.5 ml-(--cad-rail) mb-(--cad-row) flex flex-col items-center gap-1.5">
         {/* A size that is only selected says nothing, or every other change would. */}
         {hint === null || ("none" in hint && tool === null && typed === null) ? null : (
           <p className="rounded-md border bg-card px-2 py-1" role="status">

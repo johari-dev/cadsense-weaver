@@ -188,6 +188,9 @@ const makeOnshape = () => {
 
 /** Holds what the store does after it has recorded something, while it is set. */
 let cleanupGate: Effect.Effect<void> = Effect.void;
+/** Holds every shape before its file is built, while it is set, and counts them. */
+let buildGate: Effect.Effect<void> = Effect.void;
+let held = 0;
 const layerHeldFiles = Layer.effect(
   FileSystem.FileSystem,
   Effect.map(FileSystem.FileSystem, (fs) =>
@@ -219,6 +222,16 @@ const makeWorld = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const context = yield* Effect.context<Layer.Services<typeof CadAssemblies.layer>>().pipe(
     Effect.provideService(OnshapeBridge.OnshapeBridge, bridge),
+    Effect.provideService(
+      CadModels.CadShapes,
+      CadModels.CadShapes.of({
+        ...shapes,
+        saveShape: (shape) =>
+          Effect.suspend(() => ((held += 1), buildGate)).pipe(
+            Effect.andThen(shapes.saveShape(shape)),
+          ),
+      }),
+    ),
   );
   const fileOf = (modelId: string) => `${stateDir}/cad-models/${modelId}.cadm`;
   return {
@@ -1230,6 +1243,136 @@ robotTest(
       );
       assert.strictEqual(yield* assemblies.shapeOf({ threadId, source }), modelId);
     }),
+);
+
+/** Holds all builds of an assembly with twelve kinds of parts, until it is let go. */
+const holdBuilds = Effect.fnUntraced(function* ({ onshape }: World) {
+  const kinds = Array.from({ length: 12 }, (_, at) => `f${at.toString(16)}`.padEnd(24, "0"));
+  onshape.assemblies[ROBOT] = kinds.map((tab) => ({ name: tab, tab }));
+  const released = yield* Deferred.make<void>();
+  buildGate = Deferred.await(released);
+  held = 0;
+  const release = Effect.suspend(() => {
+    buildGate = Effect.void;
+    return Deferred.succeed(released, undefined);
+  });
+  yield* Effect.addFinalizer(() => release);
+  const until = (count: number) =>
+    Effect.sync(() => held >= count).pipe(
+      Effect.repeat({ until: (areThere) => areThere, schedule: Schedule.spaced("5 millis") }),
+      TestClock.withLive,
+    );
+  return { release, until };
+});
+
+// Ways this can go wrong: a shape that is being built keeps the next from being asked for; so many answers
+// are asked for ahead that they fill the memory; those in hand are thrown away or not shown when the reading
+// stops; a cancel waits for all of them; or an answer does not count as one before it is built.
+robotTest("P1.10 asks for the next shapes while others are built, and keeps what came", (world) =>
+  Effect.gen(function* () {
+    const { onshape, shapeReads } = world;
+    const assemblies = yield* world.start;
+    const builds = yield* holdBuilds(world);
+    const limited = new OnshapeBlockedError({ reason: "limited" });
+    // Whatever comes after the eight that can be in hand.
+    onshape.fails = (path) => (path.endsWith("/gltf") && shapeReads().length > 8 ? limited : null);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* builds.until(8);
+    assert.lengthOf(shapeReads(), 8);
+    yield* builds.release;
+    const stopped = yield* settled(assemblies);
+    assert.deepEqual(stopped.stoppedBy, limited);
+    assert.lengthOf(
+      stopped.shapes.filter((state) => state === "ready"),
+      8,
+    );
+    assert.lengthOf(
+      stopped.shapes.filter((state) => state === "waiting"),
+      4,
+    );
+    assert.lengthOf(yield* world.drawn, 8);
+    onshape.fails = () => null;
+    onshape.calls.length = 0;
+    yield* assemblies.sync({ threadId });
+    assert.deepEqual((yield* settled(assemblies)).shapes, Array(12).fill("ready"));
+    assert.lengthOf(shapeReads(), 4);
+  }),
+);
+
+robotTest("P1.11 a cancel does not wait for what is still to be built", (world) =>
+  Effect.gen(function* () {
+    const assemblies = yield* world.start;
+    const builds = yield* holdBuilds(world);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* builds.until(8);
+    yield* assemblies.cancel({ threadId, revision: yield* revisionOf(assemblies) });
+    assert.isNull(yield* statusOf(assemblies));
+    assert.isNull(yield* statusOf(yield* world.start));
+  }),
+);
+
+robotTest("P1.12 an answer counts as one before its shape is built", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const builds = yield* holdBuilds(world);
+    const silent = new OnshapeUnavailableError({ maybeSent: true });
+    const second = yield* Deferred.make<void>();
+    // One never comes, then two answer, and then another one never comes.
+    onshape.before = (path) =>
+      path.endsWith("/e/f50000000000000000000000/gltf") ? Deferred.await(second) : Effect.void;
+    onshape.fails = (path) => (/\/e\/f[05]0+\/gltf$/.test(path) ? silent : null);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* assemblies.status({ threadId }).pipe(
+      Stream.filter((status) => status?.shapes[0] === "failed"),
+      Stream.runHead,
+      passTime,
+    );
+    yield* builds.until(6);
+    yield* Deferred.succeed(second, undefined);
+    yield* passTime(
+      assemblies.status({ threadId }).pipe(
+        Stream.filter((status) => status?.shapes[5] === "failed"),
+        Stream.runHead,
+      ),
+    );
+    yield* builds.release;
+    const { shapes } = yield* settled(assemblies);
+    assert.lengthOf(
+      shapes.filter((state) => state === "failed"),
+      2,
+    );
+    assert.lengthOf(
+      shapes.filter((state) => state === "ready"),
+      10,
+    );
+  }),
+);
+
+robotTest("P1.13 a refusal between two that never come is an answer too", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const assemblies = yield* world.start;
+    const kinds = ["1", "2", "3", "4"].map((digit) => `f${digit}`.padEnd(24, "0"));
+    onshape.assemblies[ROBOT] = kinds.map((tab) => ({ name: tab, tab }));
+    const gates = yield* Effect.forEach(kinds, () => Deferred.make<void>());
+    const at = (path: string) => kinds.findIndex((tab) => path.endsWith(`/e/${tab}/gltf`));
+    onshape.before = (path) => (gates[at(path)] ? Deferred.await(gates[at(path)]!) : Effect.void);
+    onshape.fails = (path) =>
+      [0, 2].includes(at(path)) ? new OnshapeUnavailableError({ maybeSent: true }) : null;
+    onshape.status = (path) => (at(path) === 1 ? 403 : 200);
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    for (const [index, gate] of gates.entries()) {
+      yield* Deferred.succeed(gate, undefined);
+      yield* passTime(
+        assemblies.status({ threadId }).pipe(
+          Stream.filter((status) => status?.shapes[index] !== "waiting"),
+          Stream.runHead,
+        ),
+      );
+    }
+    assert.deepEqual((yield* settled(assemblies)).shapes, ["failed", "failed", "failed", "ready"]);
+  }),
 );
 
 const untilReads = (shapeReads: World["shapeReads"], count: number) =>

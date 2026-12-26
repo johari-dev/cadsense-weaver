@@ -8,8 +8,11 @@ import type {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
+import { FileDiffIcon } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { InModelHeader } from "../CadToolRail";
 import { Button } from "../../components/ui/button";
 import { CadConfirm } from "./CadConfirm";
 import { CadSendButton } from "./CadSendButton";
@@ -81,6 +84,7 @@ export function RobotSend(props: {
   const { environmentId, threadId } = threadRef;
   const gt = useGT();
   const linkHint = useId();
+  const summaryId = useId();
   const messages = useMessages();
   const session = useOnshapeSession(threadRef).data;
   const user = session?._tag === "signed-in" ? session.accountId : session?._tag;
@@ -204,6 +208,23 @@ export function RobotSend(props: {
   if (!hasNew || card?.plan.placed?.revision === placing.revision) return lastSend;
   const changes = draft === null ? 0 : changeCount(draft);
   const count = placing.parts.length;
+  const summary = [
+    changes === 0
+      ? null
+      : gt`${plural(
+          { count: changes },
+          {
+            one: part`${{ count: changes }} change`,
+            other: part`${{ count: changes }} changes`,
+          },
+        )}`,
+    gt`${plural(
+      { count },
+      { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
+    )}`,
+  ]
+    .filter((text) => text !== null)
+    .join(", ");
   const onPress = () => {
     pressed.current = newParts.look();
   };
@@ -298,60 +319,70 @@ export function RobotSend(props: {
           className={cn(CAD_SURFACE_CLASS, "w-75 max-w-full")}
         />
       ) : (
-        <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-2 py-0.5 pr-0.5 pl-2.5")}>
-          <div>
-            <span className="font-medium">
-              {changes === 0
-                ? null
-                : `${gt`${plural(
-                    { count: changes },
-                    {
-                      one: part`${{ count: changes }} change`,
-                      other: part`${{ count: changes }} changes`,
-                    },
-                  )}`}, `}
-              {gt`${plural(
-                { count },
-                { one: part`${{ count }} new part`, other: part`${{ count }} new parts` },
-              )}`}
-            </span>
+        <InModelHeader at="end">
+          <div className="flex flex-col items-end gap-0.5">
+            <div className="flex items-center gap-1.5">
+              {changes === 0 ? (
+                <span id={summaryId} hidden>
+                  {summary}
+                </span>
+              ) : (
+                <SharedTooltipTrigger
+                  label={summary}
+                  render={
+                    <span
+                      id={summaryId}
+                      role="img"
+                      tabIndex={0}
+                      aria-label={summary}
+                      className="flex items-center gap-1"
+                    >
+                      <FileDiffIcon aria-hidden className="size-3.5" />
+                      <span>{changes}</span>
+                    </span>
+                  }
+                />
+              )}
+              {needsLink && !isBusyWithPart && !isBusyWithSend ? (
+                // Asking before the last batch is known could start on top of unfinished work.
+                <CadSendButton
+                  key="link"
+                  aria-describedby={
+                    reason === null ? `${summaryId} ${linkHint}` : `${summaryId} ${reasonId}`
+                  }
+                  disabled={!batchQuery.isSuccess}
+                  onClick={() => link.ask()}
+                />
+              ) : (
+                <CadSendButton
+                  aria-describedby={reason === null ? summaryId : `${reasonId} ${summaryId}`}
+                  disabled={
+                    isBusyWithPart ||
+                    isBusyWithSend ||
+                    stuck.length > 0 ||
+                    isLoading ||
+                    // Sending before the last batch is known could start on top of unfinished work.
+                    !batchQuery.isSuccess ||
+                    isSaving ||
+                    props.syncing ||
+                    isSignedOut ||
+                    actions.pending !== null ||
+                    broken !== undefined ||
+                    hasUnreadableEdits
+                  }
+                  onPointerDown={onPress}
+                  onClick={() => void send()}
+                />
+              )}
+            </div>
             {needsLink && reason === null ? (
               <p
                 id={linkHint}
-                className="text-muted-foreground"
+                className="max-w-32 text-right leading-4 text-muted-foreground"
               >{gt`Choose an empty Part Studio first.`}</p>
             ) : null}
           </div>
-          {needsLink && !isBusyWithPart && !isBusyWithSend ? (
-            // Asking before the last batch is known could start on top of unfinished work.
-            <CadSendButton
-              key="link"
-              aria-describedby={linkHint}
-              disabled={!batchQuery.isSuccess}
-              onClick={() => link.ask()}
-            />
-          ) : (
-            <CadSendButton
-              aria-describedby={reason === null ? undefined : reasonId}
-              disabled={
-                isBusyWithPart ||
-                isBusyWithSend ||
-                stuck.length > 0 ||
-                isLoading ||
-                // Sending before the last batch is known could start on top of unfinished work.
-                !batchQuery.isSuccess ||
-                isSaving ||
-                props.syncing ||
-                isSignedOut ||
-                actions.pending !== null ||
-                broken !== undefined ||
-                hasUnreadableEdits
-              }
-              onPointerDown={onPress}
-              onClick={() => void send()}
-            />
-          )}
-        </div>
+        </InModelHeader>
       )}
       {reason === null ? null : (
         <div

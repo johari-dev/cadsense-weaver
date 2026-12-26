@@ -143,6 +143,42 @@ export const plateSketch = sketch(
   ],
 );
 
+/** A sketch of one block of 60 x 40 x 6 mm at each of these places along X, in meters, and what draws them. */
+export const blocks = (
+  id: string,
+  name: string,
+  places: ReadonlyArray<number>,
+  operation: "NEW" | "ADD" = "NEW",
+) => [
+  sketch(
+    `${id}Sketch`,
+    `${name} sketch`,
+    'qCreatedBy(makeId("Top"), EntityType.FACE)',
+    places.flatMap((x, at) => [
+      line(`bottom${at}`, x, 0, 1, 0),
+      line(`right${at}`, x + 0.06, 0, 0, 1),
+      line(`top${at}`, x, 0.04, 1, 0),
+      line(`left${at}`, x, 0, 0, 1),
+    ]),
+    [],
+  ),
+  feature(id, "extrude", name, [
+    choice("bodyType", "ExtendedToolBodyType", "SOLID"),
+    choice("operationType", "NewBodyOperationType", operation),
+    region(`${id}Sketch`),
+    choice("endBound", "BoundingType", "BLIND"),
+    size("depth", "6 mm"),
+    {
+      btType: "BTMParameterBoolean-144",
+      ...hidden("MScope"),
+      value: true,
+      parameterId: "defaultScope",
+    },
+  ]),
+];
+/** One that this computer does not build. */
+export const unbuilt = (id: string) => feature(id, "notBuiltHere", "Special", []);
+
 export const plate = [
   plateSketch,
   feature(plateIds.plate, "extrude", "Plate", [

@@ -653,6 +653,8 @@ const startWorld = Effect.fn("startWorld")(function* (
             return { revision: draft.revision };
           }),
         updateDraft: () => Effect.succeed({ revision: draft.revision }),
+        inSteps: (_threadId, edit) => edit,
+        settled: () => Effect.void,
         status: () => Stream.empty,
         readHistory: () => Effect.succeed([]),
         readDraftVersion: () => Effect.fail(new CadRequestError({ reason: "unknown-version" })),
