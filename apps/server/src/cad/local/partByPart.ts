@@ -20,7 +20,7 @@ export interface PartByPart {
    * The parts in the file that were built here, by their ids there. Each was the same as in Onshape before
    * the change, and so were all that the same features made, or it is new and made with nothing unknown.
    */
-  readonly made: ReadonlyArray<ShownPart>;
+  readonly made: ReadonlyArray<ShownPart & { readonly syncedPartId?: string }>;
   /** The draft makes a part that is not in the file, and no part in it is doubtful for that. */
   readonly missesParts: boolean;
   /** The features that made a part which was built here, and may not be shown. */
@@ -321,7 +321,11 @@ export const partByPart = ({
       return one === undefined || one.suppressed || mayWorkOn(one, family);
     });
   let missesParts = false;
-  const shown: Array<{ readonly from: ShapeFile; readonly part: CadPart }> = [];
+  const shown: Array<{
+    readonly from: ShapeFile;
+    readonly part: CadPart;
+    readonly syncedPartId?: string;
+  }> = [];
   for (const { family, old, current, gone, made } of sorted) {
     // More are here as they were than Onshape had.
     const isLost =
@@ -351,8 +355,16 @@ export const partByPart = ({
       const [before, after] = [alike(old), alike(current)];
       const twin = before.length === after.length ? before[after.indexOf(body)] : undefined;
       const look = theirs.header.parts.find(({ partId }) => partId === known.get(twin?.id ?? ""));
+      // The order can change between rebuilds. Only one replaced solid of this operation
+      // can inherit its occurrence in the assembly.
+      const removed = alike(gone);
+      const syncedPartId =
+        before.length === after.length && removed.length === 1 && alike(made).length === 1
+          ? known.get(removed[0]!.id)
+          : undefined;
       shown.push({
         from: ours,
+        ...(syncedPartId !== undefined && { syncedPartId }),
         part: look === undefined ? part : { ...part, name: look.name, color: look.color },
       });
     }
@@ -362,7 +374,11 @@ export const partByPart = ({
   return {
     file: joinParts([...kept.map((part) => ({ from: theirs, part })), ...shown]),
     doubtful: kept.flatMap(({ partId, name }) => (doubtful.has(partId) ? [{ partId, name }] : [])),
-    made: shown.map(({ part: { partId, name } }) => ({ partId, name })),
+    made: shown.map(({ part: { partId, name }, syncedPartId }) => ({
+      partId,
+      name,
+      ...(syncedPartId !== undefined && { syncedPartId }),
+    })),
     missesParts,
     withheld,
   };

@@ -98,7 +98,13 @@ export const CadLocalResult = Schema.Struct({
       /** What each feature of the draft came to in it. Here one can be built after one that is not. */
       features: Schema.Array(CadLocalFeature),
       /** The parts in it that were built here. All others are as Onshape had them. */
-      made: Schema.Array(CadShownPart),
+      made: Schema.Array(
+        Schema.Struct({
+          ...CadShownPart.fields,
+          /** Its id at the last sync, only when this was the only replacement of that operation. */
+          syncedPartId: Schema.optionalKey(Schema.String),
+        }),
+      ),
       /** Of those others, the ones that the draft may have made different. */
       doubtful: Schema.Array(CadShownPart),
       /** Of the draft's changes, the ones that nothing in it shows and no doubtful part tells of. */
