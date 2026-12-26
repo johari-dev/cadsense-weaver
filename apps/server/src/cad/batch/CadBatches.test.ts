@@ -5512,7 +5512,10 @@ const afterLanding = (heard: ReadonlyArray<CadBatch>) =>
     .map(({ state, finishing }) => `${state._tag}, ${finishing ?? "through"}`)
     .filter((each, index, all) => each !== all[index - 1]);
 /** A client that listens, after each of its news only once it `reads` on. */
-const follow = Effect.fnUntraced(function* (world: World, reads: Effect.Effect<void> = Effect.void) {
+const follow = Effect.fnUntraced(function* (
+  world: World,
+  reads: Effect.Effect<void> = Effect.void,
+) {
   const news = yield* Queue.unbounded<CadBatch>();
   yield* world.latest.pipe(
     Stream.runForEach((batch) =>
