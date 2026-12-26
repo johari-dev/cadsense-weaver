@@ -1,5 +1,5 @@
 import { creatorOf, stateAfter, stateBefore } from "../runtime/ModelContext.ts";
-import { FsMap, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
+import { FsMap, keyOf, untag, type FsArray, type FsValue } from "../runtime/Value.ts";
 import { ordered, type Entity, type EntityType, type GeometryState, type Origin } from "./Model.ts";
 import { evaluateQuery, type QueryEnv } from "./Query.ts";
 import { curveKind, ShapeSet, subShapes, xyz, type Oc, type Shape } from "./occt.ts";
@@ -18,6 +18,73 @@ type Curve = InstanceType<Oc["BRepAdaptor_Curve"]>;
  * the wrong face.
  */
 export function evaluatePick(env: QueryEnv, query: FsMap): Entity[] {
+  const operation = query.getField("operationId");
+  if (typeof operation !== "object") return resolvePick(env, query);
+  const inState = answers.get(env.state) ?? new WeakMap<object, Map<string, Answer>>();
+  answers.set(env.state, inState);
+  const ofPick = inState.get(operation) ?? new Map<string, Answer>();
+  inState.set(operation, ofPick);
+  // Where nothing can be asked of the model, what depends on that isn't checked.
+  const asks = [env.named, env.picked, env.oriented, env.frameOf, env.narrowed].map(Boolean).join();
+  const key = `${asks}\n${contentOf(query)}`;
+  const known = ofPick.get(key);
+  if (known?.located.every(([id, found]) => env.locate(id).join("\n") === found))
+    return [...known.found];
+  const located: [readonly string[], string][] = [];
+  let isOfState = true;
+  // Anything else the model is asked could have another answer the next time.
+  const asked =
+    <Args extends unknown[], Result>(ask: ((...args: Args) => Result) | undefined) =>
+    (...args: Args): Result => {
+      isOfState = false;
+      return ask!(...args);
+    };
+  const found = resolvePick(
+    {
+      ...env,
+      locate: (id) => {
+        const place = env.locate(id);
+        located.push([id, place.join("\n")]);
+        return place;
+      },
+      ...(env.named && { named: asked(env.named) }),
+      ...(env.picked && { picked: asked(env.picked) }),
+      ...(env.oriented && { oriented: asked(env.oriented) }),
+      ...(env.frameOf && { frameOf: asked(env.frameOf) }),
+    },
+    query,
+  );
+  if (isOfState) ofPick.set(key, { found, located });
+  return [...found];
+}
+
+/**
+ * What picks came to, by the state they were asked in, which never changes. std asks for the same one many
+ * times over. An id in it can mean another feature inside a pattern (see `QueryEnv.locate`), so an answer
+ * holds only where each still means the same. Every unpacked pick has an id object of its own, and its
+ * answers go with it.
+ */
+interface Answer {
+  readonly found: readonly Entity[];
+  readonly located: readonly (readonly [id: readonly string[], place: string])[];
+}
+const answers = new WeakMap<GeometryState, WeakMap<object, Map<string, Answer>>>();
+
+const identities = new WeakMap<object, number>();
+let lastIdentity = 0;
+/** A pick's fields. Values in it never change, so the same one is told by being the same object. */
+const contentOf = (query: FsMap) =>
+  query
+    .entries()
+    .map(([key, value]) => {
+      if (typeof value !== "object") return `${keyOf(key)}=${keyOf(value)}`;
+      const identity = identities.get(value) ?? ++lastIdentity;
+      identities.set(value, identity);
+      return `${keyOf(key)}#${identity}`;
+    })
+    .join("\n");
+
+function resolvePick(env: QueryEnv, query: FsMap): Entity[] {
   checkFields(env, query);
   // Sketch curves and points are named outright, so std's own query for them finds the one.
   if (text(query, "queryType") === "SKETCH_ENTITY") {
@@ -277,6 +344,21 @@ function shortened(state: GeometryState, all: ReadonlySet<string>) {
  * known which of the two was picked. `env` is the model it was made in: a sketch drawn later can't tell. The same with a hole more or less in it doesn't count.
  */
 function mayBeAnother(
+  env: QueryEnv,
+  outline: readonly string[],
+  name: NonNullable<ReturnType<typeof shortened>>,
+): boolean {
+  // The same for every state after it.
+  const inState = others.get(env.state) ?? new Map<string, boolean>();
+  others.set(env.state, inState);
+  const key = [...outline, "", ...name.named].join("\n");
+  const known = inState.get(key) ?? findAnother(env, outline, name);
+  inState.set(key, known);
+  return known;
+}
+const others = new WeakMap<GeometryState, Map<string, boolean>>();
+
+function findAnother(
   { oc, state }: QueryEnv,
   outline: readonly string[],
   { named, mayLeaveOut }: NonNullable<ReturnType<typeof shortened>>,
