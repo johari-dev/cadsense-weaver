@@ -68,3 +68,29 @@ export async function openOnshapeSignIn(): Promise<"signed-in" | "closed" | "fai
     appAtomRegistry.set(signInWindowOpenAtom, false);
   }
 }
+
+/** Ends the sign-in in the desktop app. Returns whether nothing of it is left. */
+export async function signOutOfOnshape(): Promise<boolean> {
+  try {
+    await window.desktopBridge?.signOutOfOnshape();
+    return true;
+  } catch {
+    // The desktop app is signed out by now, and only failed to delete what it saved.
+    const m = await getMessages();
+    toastManager.add({
+      type: "error",
+      title: m(msg("Your saved Onshape sign-in could not be deleted")),
+      description: m(
+        msg(
+          "You may be signed in again when the app restarts. To try again, sign in and then sign out.",
+        ),
+      ),
+    });
+    return false;
+  }
+}
+
+/** Signs out and opens the sign-in page. Returns whether somebody is signed in after it. */
+export const changeOnshapeAccount = async () =>
+  // With something of it left, the old account would come back without a page.
+  (await signOutOfOnshape()) && (await openOnshapeSignIn()) === "signed-in";

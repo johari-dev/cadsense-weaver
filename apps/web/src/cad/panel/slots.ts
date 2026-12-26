@@ -18,7 +18,7 @@ import type { ComponentType, ReactNode } from "react";
 
 import { CadEditLayer } from "../edit/CadEditLayer";
 import { isElectron } from "../../env";
-import { openOnshapeSignIn } from "../../state/onshape";
+import { changeOnshapeAccount, openOnshapeSignIn } from "../../state/onshape";
 import { CadModelPicture, CadModelView } from "../store/CadModelView";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 
@@ -145,6 +145,8 @@ export interface CadPanelSlots {
   readonly EditLayer: ComponentType<CadEditSlotProps>;
   /** Opens Onshape's sign-in page. Null where this app cannot. */
   readonly signIn: (() => void) | null;
+  /** Signs out and opens that page. Answers whether somebody is signed in after it. Null like `signIn`. */
+  readonly changeAccount: (() => Promise<boolean>) | null;
 }
 
 export const cadPanelSlots: CadPanelSlots = {
@@ -153,4 +155,5 @@ export const cadPanelSlots: CadPanelSlots = {
   Picture: CadModelPicture,
   EditLayer: CadEditLayer,
   signIn: isElectron ? () => void openOnshapeSignIn() : null,
+  changeAccount: isElectron ? changeOnshapeAccount : null,
 };

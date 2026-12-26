@@ -17,6 +17,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { CHANGES, draftOf, installFakeCad, rebuiltHere } from "../../test/fakeCad";
@@ -29,6 +30,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { installFakeSocket } from "../../test/fakeSocket";
 import { act, render } from "../../test/render";
+import { CadOpenAnother } from "./panel/CadOpenAnother";
 import { type CadModelSlotProps, cadPanelSlots } from "./panel/slots";
 
 // Failures these guard against: a part that was opened in a chat without a message is gone after another
@@ -85,6 +87,7 @@ async function openEmptyChat(name: string) {
           rebuild: { rebuilding: null, result: rebuiltHere(3) },
         }),
       ),
+    router,
     isOpen: () => router.state.location.pathname === `/draft/${draftId}`,
   });
 }
@@ -231,4 +234,94 @@ it("E9 discarding it can be undone", async () => {
     threadId: app.threadId,
     cad: { isThere: true, name: "Gearbox plate" },
   });
+});
+
+// The button that opens another CAD. Failures: it is missing; the chat it is pressed in loses its part or
+// its text; the new chat is in another project or is the same one; what is pasted next goes elsewhere.
+const another = page.getByRole("button", { name: "Open another CAD in a new thread" });
+const link = page.getByLabelText("Onshape link");
+
+it("A2 A3 A4 A5 opens another CAD in a chat of its own, and leaves this one as it is", async () => {
+  await using app = await openEmptyChat("draft-with-one");
+  await act(() => app.cad.set({ onlyIn: app.threadId }));
+  await app.openPart();
+  await expect.element(panel).toBeVisible();
+  const { getState } = useComposerDraftStore;
+
+  await another.click();
+  await expect.poll(app.isOpen).toBe(false);
+  await expect.element(link).toHaveFocus();
+  // As pasted right after the click.
+  await userEvent.keyboard("https://cad.onshape.com");
+  await expect.element(link).toHaveValue("https://cad.onshape.com");
+  const openId = DraftId.make(app.router.state.location.pathname.replace("/draft/", ""));
+  expect(getState().getDraftSession(openId)?.projectId).toBe(PROJECT_ID);
+
+  // By key, because the list ignores a click on a row for half a second after it came.
+  row.element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(app.isOpen).toBe(true);
+  await expect.element(panel).toBeVisible();
+  expect(app.session()?.threadId).toBe(app.threadId);
+  // Nor is its message lost.
+  await act(() => getState().setPrompt(app.draftId, "Make it lighter"));
+  await another.click();
+  await expect.element(link).toHaveFocus();
+  expect(getState().getComposerDraft(app.draftId)?.prompt).toBe("Make it lighter");
+});
+
+it.each([
+  ["https://cad.onshape.com/documents/1/w/2/e/3", true],
+  // As some browsers copy it.
+  ["cad.onshape.com/documents/1/w/2/e/3", true],
+  ["https://example.com/onshape.com/3", false],
+  ["Make a gearbox", false],
+])(
+  "A4 before the panel was there, %s went into the message: a link is %s",
+  async (text, isLink) => {
+    await using app = await openEmptyChat(`draft-slow-${text.length}`);
+    await app.openPart();
+    await act(() => app.cad.set({ onlyIn: app.threadId }));
+    await expect.element(panel).toBeVisible();
+    await act(() => app.cad.set({ isSilent: true }));
+    await another.click();
+    const composer = page.getByTestId("composer-editor");
+    await expect.element(composer).toHaveFocus();
+    await userEvent.keyboard(text);
+    await expect.element(composer).toHaveTextContent(text);
+    await act(() => app.cad.set({ isSilent: false }));
+    await expect.element(link).toHaveValue(isLink ? text : "");
+    // A message goes on where it was begun.
+    await expect.element(isLink ? link : composer).toHaveFocus();
+    await expect.element(composer).toHaveTextContent(isLink ? "" : text);
+  },
+);
+
+it("A1 A3 offers it in a chat with messages too, also for a part that is still empty", async () => {
+  await using app = await openEmptyChat("draft-beside-thread");
+  const thread = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-before"));
+  const nothing = { baseFeatures: [], workingFeatures: [], manifest: null };
+  await act(() =>
+    app.cad.set({ onlyIn: thread.threadId, draft: { ...draftOf([], 1), ...nothing } }),
+  );
+  await act(() => useRightPanelStore.getState().open(thread, "cad"));
+  await act(() => app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.threadId}` }));
+  await another.click();
+  await expect.element(link).toHaveFocus();
+  await expect.poll(() => app.router.state.location.pathname).toMatch(/^\/draft\//);
+});
+
+it("A6 is not offered in a window of its own, where no other chat can open", async () => {
+  await using _app = await openEmptyChat("draft-popped-out");
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make("thread-before"));
+  const button = <CadOpenAnother threadRef={threadRef} />;
+  await using screen = await render(button);
+  await expect.element(another).toBeVisible();
+  await screen.rerender(
+    <OwnerWindowContext value={frame.contentWindow}>{button}</OwnerWindowContext>,
+  );
+  await expect.element(another).not.toBeInTheDocument();
 });

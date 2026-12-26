@@ -471,7 +471,7 @@ it("P2 a save that is never answered ends the send after a while", async () => {
   answer.resolve();
   await expect.element(button("Send to Onshape and merge")).toBeEnabled();
   expect(app.cad.calls).toEqual([]);
-}, 40_000);
+});
 
 it("P2 a new part does not go to its link without a size that is still open", async () => {
   await using app = await openBlock(760, 91);

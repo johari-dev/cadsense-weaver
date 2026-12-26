@@ -34,6 +34,7 @@ import {
   RobotVisibility,
 } from "./CadNewParts";
 import { MoveArrows, MoveRow } from "./CadMovePart";
+import { CadOpenAnother } from "./CadOpenAnother";
 import { CadPartsList, type ClickedPart } from "./CadPartsList";
 import { boughtId, useBoughtParts } from "./boughtParts";
 import { hasBranches, isOfOtherPart, mayHaveLanded } from "./cadStage";
@@ -48,6 +49,7 @@ import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./ne
 import { noteRobotView, robotViewOf } from "./robotOrPart";
 import { countParts, countShapeless, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
+import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
@@ -107,6 +109,7 @@ export function CadRobot(props: {
   const { assembly, revision } = pieces.data;
   return (
     <CadModelArea
+      another={<CadOpenAnother threadRef={threadRef} />}
       back={copy === null ? null : <ShowPartButton compact copy={copy} onClick={onShowPart} />}
     >
       <cadPanelSlots.Robot
@@ -867,6 +870,7 @@ function Notices(props: {
       <OpenOnshapeButton
         error={needsOnshapeOpened(actions.failed?.error) ? null : status.stoppedBy}
       />
+      {actions.failed === null ? <OtherAccount actions={actions} error={status.stoppedBy} /> : null}
       <ActionFailure actions={actions} />
       {props.children}
       {!canGoOn && failure === null ? null : (
