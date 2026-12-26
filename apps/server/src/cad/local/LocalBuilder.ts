@@ -41,6 +41,17 @@ export const DEFAULT_OPTIONS: LocalBuilderOptions = {
   // The whole process holds about 2.5 GB by then. Large parts add some 140 MB per edit.
   replaceAtBytes: 1.5 * 1024 ** 3,
 };
+/** Where a built server has the worker and the standard library. Null when it runs from source. */
+export const builtEngine = Effect.fnUntraced(function* () {
+  if (import.meta.url.endsWith(".ts")) return null;
+  const path = yield* Path.Path;
+  const beside = (name: string) => path.fromFileUrl(new URL(name, import.meta.url));
+  return {
+    worker: yield* beside("./cad-local-worker.mjs"),
+    library: yield* beside("./featurescript-std"),
+  };
+});
+
 /** For JavaScript's own memory. The engine's shapes are kept outside of it. */
 const MAX_HEAP_MEGABYTES = 2048;
 

@@ -178,6 +178,7 @@ const connect = Effect.fn("connect")(function* (
             dropBatch: () => Effect.die("unused"),
             dropSynced: () => Effect.die("unused"),
             saveLocal: () => Effect.die("unused"),
+            keptMilestone: () => Effect.succeed(null),
             dropLocal: () => Effect.die("unused"),
             shapesOf: () =>
               Effect.succeed({

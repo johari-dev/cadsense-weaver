@@ -660,10 +660,13 @@ chapter("Onshape builds something else", async () => {
     await sees("Onshape built the same shape as this computer did.");
     return [check("It is marked", (await orangeOnModel(page)).count > 20, false)];
   });
-  await step("Merge anyway merges the branch that was checked", async () => {
+  await step("Merge anyway merges the branch that was checked", async (page) => {
     await button("Discard").click();
     await confirm("Delete branch");
     await draftSize("width", "92 mm");
+    // Apply is there from the change before, and Weaver refuses to send a draft that nobody has seen yet.
+    await untilWidth(page, 92);
+    await agentSaid(page, "I set #width to 92 mm");
     onshape.addHole(true);
     await apply();
     await card(ANOTHER_SHAPE).waitFor();
@@ -1492,6 +1495,30 @@ chapter("Milestones", async () => {
     return [
       check("The draft's width", await sizeInDraft(page, "#width"), 80),
       check("On screen it is as wide as before", (await widthOnScreen(page)) > before - 2, true),
+    ];
+  });
+  await step("Holding the button, or B, shows the other one of the two", async (page) => {
+    const isWide = async () => (await widthOnScreen(page)) > wide - 2;
+    const wide = await widthOnScreen(page);
+    const isThen = () => sees("Before “Set #width to 80 mm”, on this computer");
+    // As a whole, because the other label ends with these words.
+    const isNow = () => sees(/^On this computer/);
+    await button("Hold to see now").hover();
+    await page.mouse.down();
+    await isNow();
+    await page.mouse.up();
+    await isThen();
+    // Measured with the key, because measuring takes the mouse out of the way, to where the window has it.
+    await page.keyboard.down("b");
+    await isNow();
+    await until("the shape as it is now", async () => !(await isWide()));
+    const held = await widthOnScreen(page);
+    await page.keyboard.up("b");
+    await isThen();
+    await until("the shape from before again", isWide);
+    return [
+      check("Narrower while it is held", held < wide - 2, true),
+      check("The draft's width", await sizeInDraft(page, "#width"), 80),
     ];
   });
   await step("Going back there takes it out, and brings it back on request", async (page) => {

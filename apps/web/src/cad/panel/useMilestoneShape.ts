@@ -24,7 +24,8 @@ export interface MilestoneChoice {
 
 /**
  * Has the server rebuild a milestone for as long as the user looks at it, which can take minutes. It
- * keeps one shape for a thread, so every choice asks again, and so does each sync while it is wanted.
+ * keeps the shapes used last, and only the server knows which, so every choice asks again, and so does
+ * each sync while it is wanted.
  */
 export function useMilestoneShape(
   { environmentId, threadId }: ScopedThreadRef,
