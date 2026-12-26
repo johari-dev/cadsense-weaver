@@ -17,7 +17,12 @@ export function CadSendButton(
     <SharedTooltipTrigger
       label={label}
       render={
-        <Button size={props.type === "submit" ? "sm" : "xs"} aria-label={label} {...props}>
+        <Button
+          className="pointer-coarse:min-h-11"
+          size={props.type === "submit" ? "sm" : "xs"}
+          aria-label={label}
+          {...props}
+        >
           <CloudUploadIcon aria-hidden />
           <T>Send</T>
         </Button>

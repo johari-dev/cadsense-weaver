@@ -31,6 +31,8 @@ export interface TestTable {
   readonly variables: ReadonlyArray<unknown>;
   /** The Variable Studio's own rows, when the part has only some of them. */
   readonly whole?: ReadonlyArray<unknown>;
+  /** It has another Variable Studio inside, so its own tab answers with a table for that one too. */
+  readonly hasInside?: true;
 }
 
 /**
@@ -54,8 +56,13 @@ export const importParts = Effect.fn("importParts")(function* (
         (table) => table.variableStudioReference?.referenceElementId === element,
       );
       return own === undefined
-        ? tables.map(({ whole: _whole, ...table }) => table)
-        : [{ variableStudioReference: null, variables: own.whole ?? own.variables }];
+        ? tables.map(({ whole: _whole, hasInside: _hasInside, ...table }) => table)
+        : [
+            ...(own.hasInside
+              ? [{ variableStudioReference: { referenceElementId: hexId(99) }, variables: [] }]
+              : []),
+            { variableStudioReference: null, variables: own.whole ?? own.variables },
+          ];
     }
     if (path.endsWith("/elements"))
       return [

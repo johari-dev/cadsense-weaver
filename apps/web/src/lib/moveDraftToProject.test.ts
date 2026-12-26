@@ -66,6 +66,42 @@ describe("moveDraftToProject", () => {
     expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
   });
 
+  it("moves a draft with a CAD part, but not to a server that does not have the part", () => {
+    const store = useComposerDraftStore.getState();
+    const { threadId } = store.getDraftSession(draftId)!;
+    store.setDraftCad({ environmentId, threadId }, { isThere: true, name: "Bracket" });
+
+    const elsewhere = { ...added, environmentId: EnvironmentId.make("environment-elsewhere") };
+    expect(moveDraftToProject(draftId, elsewhere)).toBe(false);
+    expect(store.getDraftSessionByProjectRef(currentRef)?.draftId).toBe(draftId);
+    prepareScreenshot(draftId);
+    expect(moveDraftToProject(draftId, elsewhere)).toBe(false);
+
+    expect(moveDraftToProject(draftId, added)).toBe(true);
+    expect(store.getDraftSessionByProjectRef(addedRef)).toMatchObject({
+      draftId,
+      threadId,
+      cad: { isThere: true, name: "Bracket" },
+    });
+  });
+
+  it("moves a message to another server after its CAD tab was opened for nothing", () => {
+    const store = useComposerDraftStore.getState();
+    const { threadId } = store.getDraftSession(draftId)!;
+    store.setDraftCad({ environmentId, threadId }, { isThere: false, name: null });
+    const elsewhere = { ...added, environmentId: EnvironmentId.make("environment-elsewhere") };
+
+    // Without a message there is nothing to take along, and the project there can have a draft of its own.
+    expect(moveDraftToProject(draftId, elsewhere)).toBe(false);
+
+    store.setPrompt(draftId, "Plan the next project");
+    expect(moveDraftToProject(draftId, elsewhere)).toBe(true);
+    expect(store.getComposerDraft(draftId)?.prompt).toBe("Plan the next project");
+    const moved = store.getDraftSession(draftId);
+    expect(moved?.environmentId).toBe(elsewhere.environmentId);
+    expect(moved?.cad).toBeUndefined();
+  });
+
   it("moves a draft holding only pasted keys that are not saved yet", () => {
     const store = useComposerDraftStore.getState();
     pendingKeys.ownerKey = composerTargetKey(draftId);

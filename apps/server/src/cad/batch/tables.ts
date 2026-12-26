@@ -49,6 +49,10 @@ export const withValues = (main: Studios, changes: Changes): Studios =>
     }),
   }));
 
+/** Whether a write can give every row back. It replaces them all, so an empty one would be lost. */
+export const hasAllExpressions = ({ variables }: Pick<CadVariableStudio, "variables">) =>
+  variables.every(({ expression }) => expression.trim() !== "");
+
 /** The rows as Onshape takes them. It works out `value` itself. */
 export const rowsToSend = ({ variables }: CadVariableStudio) =>
   variables.map(({ value: _value, ...row }) => row);

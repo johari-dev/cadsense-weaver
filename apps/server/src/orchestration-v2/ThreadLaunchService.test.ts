@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
+  ChatAttachmentId,
   CommandId,
   MessageId,
   ProjectId,
@@ -18,14 +19,19 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { OrchestratorProjectionError } from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
@@ -62,6 +68,7 @@ const layerLaunchFixture = (workspaceRoot: string) => {
     adapterRegistry: ProviderAdapterRegistry.layerFromAdapters([codexAdapter]),
   });
   const overrides = Layer.mergeAll(
+    DocumentText.layer,
     Layer.effect(
       ProjectService.ProjectService,
       Effect.map(ProjectService.ProjectService, (service) =>
@@ -169,6 +176,104 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       const projection = yield* threads.getThreadProjection(threadId);
       assert.equal(projection.messages.length, 1);
       assert.equal(projection.runs.length, 1);
+    }).pipe(Effect.provide(layerLaunchFixture(folder))),
+  ),
+);
+
+const pendingLaunch = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const image = {
+    type: "image" as const,
+    id: ChatAttachmentId.make(createPendingAttachmentId()),
+    name: "screen.png",
+    mimeType: "image/png",
+    sizeBytes: 3,
+  };
+  const pendingPath = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
+  yield* fs.writeFileString(pendingPath, "png");
+  const request = {
+    ...launchInput({ command: "command:launch:upload" }),
+    threadId: ThreadId.make("thread-upload"),
+    initialMessage: { text: "See image", attachments: [image] },
+  };
+  return { request, attachmentsDir, pendingPath };
+});
+
+const launchWithVerificationFailure = Effect.fn(function* (
+  request: ThreadLaunch.ThreadLaunchInput,
+  failure: "shell read failure" | "project mismatch",
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const error = yield* ThreadMessageIntake.launchThread(request).pipe(
+    Effect.provide(Layer.fresh(ThreadLaunch.layer)),
+    Effect.provideService(ThreadManagement.ThreadManagementService, {
+      ...threads,
+      getThreadShell: (threadId) =>
+        failure === "shell read failure"
+          ? Effect.fail(new OrchestratorProjectionError({ threadId }))
+          : threads
+              .getThreadShell(threadId)
+              .pipe(
+                Effect.map((shell) => shell && { ...shell, projectId: ProjectId.make("other") }),
+              ),
+    }),
+    Effect.flip,
+  );
+  assert.instanceOf(error, ThreadLaunch.ThreadLaunchError);
+  if (failure === "shell read failure") {
+    assert.instanceOf(error.cause, OrchestratorProjectionError);
+  } else {
+    assert.equal(error.cause, "Project identity changed.");
+  }
+});
+
+it.live.each(["shell read failure", "project mismatch"] as const)(
+  "keeps the committed upload and releases the replay copy on %s",
+  (failure) =>
+    withFolder("launch-upload-", (folder) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { request, attachmentsDir, pendingPath } = yield* pendingLaunch;
+        yield* launchWithVerificationFailure(request, failure);
+        const { messages } = yield* threads.getThreadProjection(request.threadId);
+        const attachment = messages[0]!.attachments[0]!;
+        const committedPath = resolveAttachmentPath({ attachmentsDir, attachment })!;
+        assert.notEqual(committedPath, pendingPath);
+        assert.equal(yield* fs.readFileString(committedPath), "png");
+
+        yield* launchWithVerificationFailure(request, failure);
+        assert.sameMembers(yield* fs.readDirectory(attachmentsDir), [
+          path.basename(pendingPath),
+          path.basename(committedPath),
+        ]);
+      }).pipe(Effect.provide(layerLaunchFixture(folder))),
+    ),
+);
+
+it.live("releases unused copies on a missing project and before a reused thread's message", () =>
+  withFolder("launch-unused-", (folder) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const { request, attachmentsDir } = yield* pendingLaunch;
+      const original = yield* fs.readDirectory(attachmentsDir);
+      const missing = yield* ThreadMessageIntake.launchThread({
+        ...request,
+        projectId: ProjectId.make("missing"),
+      }).pipe(Effect.flip);
+      assert.instanceOf(missing, ThreadLaunch.ThreadLaunchError);
+      assert.equal(missing.cause, "Project not found.");
+      assert.deepEqual(yield* fs.readDirectory(attachmentsDir), original);
+
+      yield* launches.launch(launchInput({ command: "command:empty", thread: request.threadId }));
+      yield* launchWithVerificationFailure(
+        { ...request, reuseExistingThread: true },
+        "shell read failure",
+      );
+      assert.deepEqual(yield* fs.readDirectory(attachmentsDir), original);
     }).pipe(Effect.provide(layerLaunchFixture(folder))),
   ),
 );

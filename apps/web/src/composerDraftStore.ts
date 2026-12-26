@@ -421,6 +421,15 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyStickyModelFields &
   LegacyV2StoreFields;
 
+/**
+ * What the CAD tab of a chat without a message has. It is there as soon as there was such a tab, also when
+ * it is closed again: nobody can tell that a link is on its way until Onshape says what it is. `isThere`
+ * is about the part or robot, and `name` is its name, if it has one.
+ */
+const DraftCad = Schema.Struct({ isThere: Schema.Boolean, name: Schema.NullOr(Schema.String) });
+export type DraftCad = typeof DraftCad.Type;
+const isDraftCad = Schema.is(DraftCad);
+
 const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
@@ -437,6 +446,7 @@ const PersistedDraftThreadState = Schema.Struct({
       }),
     ),
   ),
+  cad: Schema.optionalKey(DraftCad),
 });
 type PersistedDraftThreadState = typeof PersistedDraftThreadState.Type;
 
@@ -521,6 +531,11 @@ export interface DraftSessionState {
   runtimeMode: RuntimeMode;
   interactionMode: ProviderInteractionMode;
   promotedTo?: ScopedThreadRef | null;
+  /**
+   * The server keeps it by the thread's id, which the first message gives to the thread. So it is content of
+   * the draft like its text, and stays with this id in this environment.
+   */
+  cad?: DraftCad;
 }
 
 export type DraftThreadState = DraftSessionState;
@@ -550,8 +565,6 @@ interface ComposerDraftStoreState {
   >;
   stickyActiveProvider: ProviderInstanceId | null;
   getComposerDraft: (target: ComposerThreadTarget) => ComposerThreadDraftState | null;
-  /** Includes pending input that has not yet joined the draft. */
-  isDraftOccupied: (draftId: DraftId) => boolean;
   getDraftSessionByLogicalProjectKey: (logicalProjectKey: string) => ProjectDraftSession | null;
   getDraftThreadByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
   getDraftSessionByProjectRef: (projectRef: ScopedProjectRef) => ProjectDraftSession | null;
@@ -592,6 +605,8 @@ interface ComposerDraftStoreState {
       interactionMode?: ProviderInteractionMode;
     },
   ) => void;
+  /** Notes what the CAD tab has or had. Only for a thread that waits for its first message. */
+  setDraftCad: (threadRef: ScopedThreadRef, cad: DraftCad) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
   clearProjectDraftThreadById: (
     projectRef: ScopedProjectRef,
@@ -1485,6 +1500,28 @@ function draftThreadHasOpenPreview(draftThread: DraftThreadState | undefined): b
   return Object.keys(readThreadPreviewState(ref).sessions).length > 0;
 }
 
+/** Whether the user wrote or pasted anything into a draft. */
+export function draftHasMessage(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey">,
+  draftKey: string,
+): boolean {
+  return (
+    composerDraftHasUserContent(state.draftsByThreadKey[draftKey]) ||
+    hasPendingKeys(draftKey) ||
+    countPreparingComposerImages(draftKey) > 0
+  );
+}
+
+/** Whether a draft has anything to lose: its message, or what its CAD tab has or waits for. */
+export function draftHasContent(
+  state: Pick<ComposerDraftStoreState, "draftsByThreadKey" | "draftThreadsByThreadKey">,
+  draftKey: string,
+): boolean {
+  return (
+    draftHasMessage(state, draftKey) || state.draftThreadsByThreadKey[draftKey]?.cad !== undefined
+  );
+}
+
 function isComposerThreadKeyInUse(mappings: Record<string, string>, threadKey: string): boolean {
   return Object.values(mappings).includes(threadKey);
 }
@@ -1521,6 +1558,9 @@ function createDraftThreadState(
     interactionMode:
       options?.interactionMode ?? existingThread?.interactionMode ?? DEFAULT_INTERACTION_MODE,
     promotedTo: null,
+    ...(existingThread?.cad &&
+      existingThread.threadId === threadId &&
+      existingThread.environmentId === projectRef.environmentId && { cad: existingThread.cad }),
   };
 }
 
@@ -1548,6 +1588,8 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.createdAt === right.createdAt &&
     left.runtimeMode === right.runtimeMode &&
     left.interactionMode === right.interactionMode &&
+    left.cad?.name === right.cad?.name &&
+    left.cad?.isThere === right.cad?.isThere &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -1702,6 +1744,7 @@ function normalizePersistedDraftThreads(
             ? candidateDraftThread.interactionMode
             : DEFAULT_INTERACTION_MODE,
         promotedTo,
+        ...(isDraftCad(candidateDraftThread.cad) && { cad: candidateDraftThread.cad }),
       };
     }
   }
@@ -2013,6 +2056,7 @@ export function partializeComposerDraftStoreState(
           mappedDraftKeys.has(threadKey) ||
           isDraftThreadPromoting(draftThread) ||
           composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
+          draftThread.cad?.isThere === true ||
           state.sendingDraftsByThreadKey[threadKey] !== undefined ||
           draftThreadHasOpenPreview(draftThread),
       )
@@ -2437,6 +2481,7 @@ function toHydratedDraftThreadState(
           persistedDraftThread.promotedTo.threadId as ThreadId,
         )
       : null,
+    ...(persistedDraftThread.cad && { cad: persistedDraftThread.cad }),
   };
 }
 
@@ -2457,14 +2502,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
         stickyOptionsByModelByProvider: {},
         stickyActiveProvider: null,
         getComposerDraft: (target) => getComposerDraftState(get(), target),
-        isDraftOccupied: (draftId) => {
-          const key = composerTargetKey(draftId);
-          return (
-            hasPendingKeys(key) ||
-            countPreparingComposerImages(key) > 0 ||
-            composerDraftHasUserContent(get().draftsByThreadKey[key])
-          );
-        },
         getDraftSessionByLogicalProjectKey: (logicalProjectKey) => {
           const normalizedLogicalProjectKey = logicalProjectDraftKey(logicalProjectKey);
           if (normalizedLogicalProjectKey.length === 0) {
@@ -2624,7 +2661,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 previousThreadKeyForLogicalProject,
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
-              !state.isDraftOccupied(DraftId.make(previousThreadKeyForLogicalProject)) &&
+              !draftHasContent(state, previousThreadKeyForLogicalProject) &&
               !draftThreadHasOpenPreview(previousDraftThread)
             ) {
               delete nextDraftThreadsByThreadKey[previousThreadKeyForLogicalProject];
@@ -2681,6 +2718,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               runtimeMode: options.runtimeMode ?? existing.runtimeMode,
               interactionMode: options.interactionMode ?? existing.interactionMode,
               promotedTo: existing.promotedTo ?? null,
+              ...(existing.cad &&
+                nextProjectRef.environmentId === existing.environmentId && { cad: existing.cad }),
             };
             const isUnchanged =
               nextDraftThread.environmentId === existing.environmentId &&
@@ -2711,6 +2750,18 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     },
                   }
                 : {}),
+            };
+          });
+        },
+        setDraftCad: (threadRef, cad) => {
+          set((state) => {
+            const draftId = state.getDraftIdByRef(threadRef);
+            const existing = draftId && state.draftThreadsByThreadKey[draftId];
+            if (!draftId || !existing) return state;
+            const next = { ...existing, cad };
+            if (draftThreadsEqual(existing, next)) return state;
+            return {
+              draftThreadsByThreadKey: { ...state.draftThreadsByThreadKey, [draftId]: next },
             };
           });
         },
@@ -4091,17 +4142,23 @@ export function restoreFailedDraftThread(
   draftThread: DraftThreadState,
   threadId: ThreadId,
 ): void {
-  useComposerDraftStore.setState((state) => ({
-    draftThreadsByThreadKey: {
-      ...state.draftThreadsByThreadKey,
-      [draftId]: {
-        ...(state.draftThreadsByThreadKey[draftId] ?? draftThread),
-        threadId,
-        ...(threadId !== draftThread.threadId ? { createdAt: new Date().toISOString() } : {}),
-        promotedTo: null,
+  useComposerDraftStore.setState((state) => {
+    const { cad, ...session } = state.draftThreadsByThreadKey[draftId] ?? draftThread;
+    const isSameThread = threadId === draftThread.threadId;
+    return {
+      draftThreadsByThreadKey: {
+        ...state.draftThreadsByThreadKey,
+        [draftId]: {
+          ...session,
+          threadId,
+          ...(isSameThread ? {} : { createdAt: new Date().toISOString() }),
+          // Another id is for when a thread with the first one was made. The part is in that thread.
+          ...(isSameThread && cad && { cad }),
+          promotedTo: null,
+        },
       },
-    },
-  }));
+    };
+  });
 }
 
 export function finalizePromotedDraftThreadByRef(threadRef: ScopedThreadRef): void {
