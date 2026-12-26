@@ -20,9 +20,12 @@ export interface FitSpline {
 
 const minus = (a: Vec3, b: Vec3) => a.map((n, i) => n - b[i]!);
 
-const centripetal = (points: readonly Vec3[], closed: boolean): number[] => {
+/** The parameters Onshape gives such points, and the one where it's back at the start when closed. */
+export const centripetal = (points: readonly (readonly number[])[], closed: boolean): number[] => {
   const ends = [...points.slice(1), ...(closed ? [points[0]!] : [])];
-  const steps = ends.map((end, i) => Math.sqrt(Math.hypot(...minus(end, points[i]!))));
+  const steps = ends.map((end, i) =>
+    Math.sqrt(Math.hypot(...end.map((n, k) => n - points[i]![k]!))),
+  );
   const total = steps.reduce((sum, step) => sum + step, 0);
   let walked = 0;
   return [0, ...steps.map((step) => (walked += step) / total)];

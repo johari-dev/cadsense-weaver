@@ -1,8 +1,10 @@
 import {
   addSketch,
   degenerate,
+  describe,
   DIMENSION_TYPES,
   GEOMETRIC_CONSTRAINT_TYPES,
+  isFree,
   Sketch,
   withGuess,
   type SketchConstraint,
@@ -78,10 +80,13 @@ const sketchEntity =
   ([sketch, id, value], call) => {
     const { sketch: target } = sketchOf(call, sketch);
     const definition = map(call, value, "value");
+    /** Said by the replay of a spline, about its own points. */
+    const shapes = untag(definition.getField("replayedShapes"));
     const entity: SketchEntity = {
       ...build(call, definition),
       id: String(untag(id)),
       construction: untag(definition.getField("construction")) === true,
+      ...(shapes !== undefined && { shapes: String(shapes) }),
     };
     target.entities.push(entity);
     const named = (part: string) => `${entity.id}.${part}`;
@@ -378,14 +383,15 @@ const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
 
 /**
  * Reads an `skConstraint` definition, resolving its references against the sketch's entities and
- * the model, and narrowing its type to one the solver handles.
+ * the model, and narrowing its type to one the solver handles. Null for one that says no more than
+ * what's drawn.
  */
 function constraintOf(
   call: BuiltinCall,
   handle: SketchHandle,
   id: string,
   definition: FsMap,
-): SketchConstraint {
+): SketchConstraint | null {
   const { sketch } = handle;
   const given = String(untag(definition.getField("constraintType")));
   for (const [key] of definition.entries()) {
@@ -442,7 +448,7 @@ function constraintOf(
       return call.unsupported(
         "A Bézier curve with another degree than it's drawn with is not supported locally yet.",
       );
-    return { ...fields, type: "BEZIER_DEGREE" };
+    return null;
   }
   if (LIES_ON.includes(given)) return { ...fields, type: "COINCIDENT" };
   // A diameter measured from a centerline: the point or line is half of it away.
@@ -525,10 +531,6 @@ export const SKETCH_BUILTINS = {
   skPoint: sketchEntity((call, value) => ({
     kind: "point",
     position: position(call, value, "position"),
-    // A replayed spline's own points, which move with it.
-    ...(value.getField("replayedShapes") !== undefined && {
-      shapes: String(untag(value.getField("replayedShapes"))),
-    }),
   })),
   skEllipse: sketchEntity((call, value) => ({ kind: "ellipse", ...ellipseOf(call, value) })),
   skEllipticalArc: sketchEntity((call, value) => ({
@@ -583,6 +585,7 @@ export const SKETCH_BUILTINS = {
     const handle = sketchOf(call, sketch);
     const { sketch: target } = handle;
     const constraint = constraintOf(call, handle, String(untag(id)), map(call, value, "value"));
+    if (!constraint) return undefined;
     const problem = checkConstraint([...target.entities, ...target.externals], constraint);
     if (problem)
       return "error" in problem

@@ -1,3 +1,4 @@
+import { centripetal } from "../geometry/FitSpline.ts";
 import type { Dialog, SinglePick } from "./SinglePicks.ts";
 import type { Expression } from "../syntax/Ast.ts";
 import { parseExpression, parseModule } from "../syntax/Parser.ts";
@@ -32,6 +33,7 @@ export interface ParameterJson {
   readonly value?: unknown;
   readonly expression?: string;
   readonly isInteger?: boolean;
+  readonly units?: string;
   readonly queries?: readonly QueryJson[];
   readonly items?: readonly { readonly parameters: readonly ParameterJson[] }[];
   readonly featureIds?: readonly string[];
@@ -53,6 +55,8 @@ interface SketchEntityJson {
   readonly startParam?: number;
   readonly endParam?: number;
   readonly geometry?: { readonly btType: string } & Readonly<Record<string, unknown>>;
+  /** What a spline says of its points and handles. */
+  readonly parameters?: readonly ParameterJson[];
 }
 interface SketchConstraintJson {
   readonly entityId: string;
@@ -382,7 +386,11 @@ function parameterValue(
     case "ParameterString":
       return literal(String(parameter.value));
     case "ParameterQuantity": {
-      const value = quantity(parameter.expression ?? "");
+      // The sketcher leaves out the expression of a count, such as a Bézier curve's degree.
+      const { value: count, expression = "", units } = parameter;
+      const value = quantity(
+        expression === "" && units === "" && typeof count === "number" ? String(count) : expression,
+      );
       return parameter.isInteger ? `roundWithinTolerance(${value})` : value;
     }
     case "ParameterQueryList": {
@@ -434,23 +442,152 @@ const definition = (
 
 /** The kinds of sketch entity there's no way to draw here, in words. */
 const UNDRAWN: Readonly<Record<string, string>> = {
-  CurveGeometryInterpolatedSpline: "a spline through points",
-  CurveGeometrySpline: "a spline",
-  CurveGeometryControlPointSpline: "a Bézier curve",
   CurveGeometryConic: "a conic",
   SketchTextEntity: "text",
   SketchImageEntity: "an image",
 };
 const undrawn = (what: string) => unbuildable(`A sketch with ${what}`);
 
+type Geometry = NonNullable<SketchEntityJson["geometry"]>;
+const at = (x: unknown, y: unknown) =>
+  Number.isFinite(x) && Number.isFinite(y)
+    ? `vector(${String(x)}, ${String(y)}) * meter`
+    : unreplayable("A sketch entity without a position");
+/** A list of numbers a spline is given by. */
+const numbersOf = (geometry: Geometry, field: string): number[] => {
+  const list = geometry[field];
+  return Array.isArray(list) && list.every((n): n is number => Number.isFinite(n))
+    ? list
+    : unreplayable(`A sketch spline without ${field}`);
+};
+type Point = readonly [number, number];
+const pairsOf = (geometry: Geometry, field: string): Point[] => {
+  const list = numbersOf(geometry, field);
+  return list.length % 2 === 0
+    ? Array.from({ length: list.length / 2 }, (_, i) => [list[2 * i]!, list[2 * i + 1]!] as const)
+    : unreplayable(`A sketch spline with half a point in its ${field}`);
+};
+/** A point or line of a spline's own, which the sketcher draws with it. */
+const partOf = (entity: SketchEntityJson, construction: boolean) =>
+  `"construction" : ${construction}, "replayedShapes" : ${literal(entity.entityId)}`;
+const pointsOf = (entity: SketchEntityJson, points: readonly Point[], construction: boolean) =>
+  points.map(
+    ([x, y], i) =>
+      `skPoint(sketch, ${literal(`${entity.entityId}.${i}.internal`)}, {"position" : ${at(x, y)}, ${partOf(entity, construction)}});`,
+  );
+const lineOf = (entity: SketchEntityJson, name: string, start: Point, end: Point) =>
+  `skLineSegment(sketch, ${literal(`${entity.entityId}.${name}`)}, {"start" : ${at(...start)}, "end" : ${at(...end)}, ${partOf(entity, true)}});`;
+const isWhole = (entity: SketchEntityJson) => kindOf(entity) === "SketchCurve";
+/** Parameters closer than this are one: the sketcher ends a whole curve at 0.9999999999999999. */
+const SAME_PARAMETER = 1e-9;
+
+/**
+ * A spline through points, as the sketcher keeps it: the points, and for an open one its derivative
+ * at each end over a parameter from 0 to 1. Its handles say the same as those derivatives: they end
+ * where the control points next to the ends are.
+ */
+function splineThroughPoints(entity: SketchEntityJson, geometry: Geometry): string {
+  const says = (name: string) =>
+    entity.parameters?.find(({ parameterId }) => parameterId === name)?.value;
+  const points = pairsOf(geometry, "interpolationPoints");
+  const inner = geometry["derivatives"];
+  if (typeof inner === "object" && inner !== null && Object.keys(inner).length > 0)
+    return undrawn("a spline given a direction at a point between its ends");
+  if (Number(says("splinePointParamCount") ?? 0) > 0)
+    return undrawn("a spline whose points have parameters of their own");
+  const closed = geometry["isPeriodic"] === true;
+  if (closed !== isWhole(entity)) return unreplayable("A closed sketch spline with ends");
+  const [first, last] = [points[0], points.at(-1)];
+  if (!first || !last || points.length < (closed ? 3 : 2))
+    return unreplayable("A sketch spline with so few points");
+  const draw = (through: readonly Point[], ends = "") =>
+    [
+      `skFitSpline(sketch, ${literal(entity.entityId)}, {"points" : [${through.map((p) => at(...p)).join(", ")}], ${ends}"construction" : ${entity.isConstruction === true}});`,
+      ...pointsOf(entity, points, false),
+    ].join("\n    ");
+  if (closed) return draw([...points, first]);
+
+  const { startParam = 0, endParam = 1 } = entity;
+  if (Math.abs(startParam) > SAME_PARAMETER || Math.abs(endParam - 1) > SAME_PARAMETER)
+    return unreplayable("Part of a sketch spline through points");
+  const spaced = centripetal(points, false);
+  const pair = (name: string): Point =>
+    [`${name}X`, `${name}Y`].map((field) => geometry[field] ?? 0) as unknown as Point;
+  const ends = (
+    [
+      ["start", first, spaced[1]! / 3],
+      ["end", last, (spaced.at(-2)! - 1) / 3],
+    ] as const
+  ).map(([name, point, share]) => {
+    const [x, y] = pair(`${name}Derivative`);
+    if (!(Math.hypot(x, y) > 1e-8))
+      throw new UnreplayableError(
+        `The sketch spline ${entity.entityId} doesn't say how it runs at its ${name}. Set ${name}DerivativeX and ${name}DerivativeY: its derivative there in meters, over a parameter from 0 to 1.`,
+      );
+    const handle: Point = [point[0] + x * share, point[1] + y * share];
+    const drawn = pair(`${name}Handle`);
+    if (Math.hypot(...drawn) > 0 && Math.hypot(drawn[0] - handle[0], drawn[1] - handle[1]) > 1e-7)
+      throw new UnreplayableError(
+        `The sketch spline ${entity.entityId} says two things about how it runs at its ${name}: its ${name}Handle isn't where its ${name}Derivative puts it, at (${handle.join(", ")}) meters. Leave out ${name}HandleX and ${name}HandleY, or make them that.`,
+      );
+    return { derivative: `"${name}Derivative" : ${at(x, y)}, `, point, handle };
+  });
+  const isDrawn = (i: number) =>
+    says(".hasHandlesInSketch") === true &&
+    says(`.${i === 0 ? 0 : points.length - 1}.hasInternalHandle`) === true;
+  return [
+    draw(points, ends.map(({ derivative }) => derivative).join("")),
+    ...ends.flatMap(({ point, handle }, i) =>
+      isDrawn(i)
+        ? [lineOf(entity, `${i === 0 ? 0 : points.length - 1}.handle`, point, handle)]
+        : [],
+    ),
+  ].join("\n    ");
+}
+
+/** A spline by its control points, or a Bézier curve, which the sketcher draws with its points. */
+function splineByControlPoints(entity: SketchEntityJson, geometry: Geometry): string {
+  if (geometry["isRational"] === true) return undrawn("a spline whose control points have weights");
+  const id = literal(entity.entityId);
+  const construction = `"construction" : ${entity.isConstruction === true}`;
+  const [poles, knots] = [pairsOf(geometry, "controlPoints"), numbersOf(geometry, "knots")];
+  const { degree } = geometry;
+  if (
+    typeof degree !== "number" ||
+    !Number.isInteger(degree) ||
+    degree < 1 ||
+    poles.length <= degree ||
+    knots.length !== poles.length + degree + 1
+  )
+    return unreplayable("A sketch spline with other knots than its degree and control points need");
+  const [first, last] = [knots[degree]!, knots[poles.length]!];
+  const near = (parameter: number, end: number) =>
+    Math.abs(parameter - end) <= SAME_PARAMETER * (last - first) ? end : parameter;
+  const from = near(entity.startParam ?? first, first);
+  const to = near(entity.endParam ?? last, last);
+  const isBezier =
+    geometry["isBezier"] === true &&
+    poles.length === degree + 1 &&
+    knots.every((knot, i) => knot === (i <= degree ? first : last)) &&
+    from === first &&
+    to === last;
+  if (isBezier)
+    return [
+      `skBezier(sketch, ${id}, {"points" : [${poles.map((p) => at(...p)).join(", ")}], ${construction}});`,
+      ...pointsOf(entity, poles, true),
+      ...poles.slice(1).map((pole, i) => lineOf(entity, `cppolygon.${i}`, poles[i]!, pole)),
+    ].join("\n    ");
+  if (geometry["isBezier"] === true) return unreplayable("Part of a sketch Bézier curve");
+  const closed = isWhole(entity) && geometry["isPeriodic"] === true;
+  const guess = [closed ? 1 : 0, 0, degree, poles.length, ...poles.flat(), ...knots];
+  if (!closed) guess.push(from, to);
+  return `${closed ? "skSpline" : "skSplineSegment"}(sketch, ${id}, {${construction}});\n    skSetInitialGuess(sketch, {${id} : [${guess.join(", ")}]});`;
+}
+
 /** The call that draws one sketch entity where the feature list has it. */
 function sketchEntity(entity: SketchEntityJson): string {
   const id = literal(entity.entityId);
   const construction = `"construction" : ${entity.isConstruction === true}`;
-  const at = (x: unknown, y: unknown) =>
-    Number.isFinite(x) && Number.isFinite(y)
-      ? `vector(${String(x)}, ${String(y)}) * meter`
-      : unreplayable("A sketch entity without a position");
   if (kindOf(entity) === "SketchPoint")
     return `skPoint(sketch, ${id}, {"position" : ${at(entity.x, entity.y)}, ${construction}});`;
   const geometry = entity.geometry;
@@ -462,7 +599,7 @@ function sketchEntity(entity: SketchEntityJson): string {
     return typeof value === "number" ? value : unreplayable(`A sketch curve without ${field}`);
   };
   const [start, end] = [entity.startParam ?? 0, entity.endParam ?? 0];
-  const whole = kindOf(entity) === "SketchCurve";
+  const whole = isWhole(entity);
   switch (kindOf(geometry)) {
     case "CurveGeometryLine": {
       const point = (t: number) => at(n("pntX") + t * n("dirX"), n("pntY") + t * n("dirY"));
@@ -488,6 +625,11 @@ function sketchEntity(entity: SketchEntityJson): string {
     case "CurveGeometryEllipse":
       if (!whole) return undrawn("part of an ellipse");
       return `skEllipse(sketch, ${id}, {"center" : ${at(n("xCenter"), n("yCenter"))}, "majorAxis" : vector(${n("xDir")}, ${n("yDir")}), "majorRadius" : ${n("radius")} * meter, "minorRadius" : ${n("minorRadius")} * meter, ${construction}});`;
+    case "CurveGeometryInterpolatedSpline":
+      return splineThroughPoints(entity, geometry);
+    case "CurveGeometrySpline":
+    case "CurveGeometryControlPointSpline":
+      return splineByControlPoints(entity, geometry);
     default:
       return undrawn(UNDRAWN[kindOf(geometry)] ?? `a curve of type ${kindOf(geometry)}`);
   }

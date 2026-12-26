@@ -240,6 +240,7 @@ class Layout {
   constructor(entities: readonly SketchEntity[]) {
     for (const entity of entities) {
       const owner = entity.id;
+      const first = this.x0.length;
       this.size = Math.max(sizeOf(entity), 1e-4);
       const set = (
         part: SketchPart | null,
@@ -252,8 +253,6 @@ class Layout {
       switch (entity.kind) {
         case "point": {
           const point = this.point(entity.position);
-          const curve = entities.find(({ id }) => id === entity.shapes);
-          if (curve) this.shape(point, curve);
           set(null, { kind: "point", point });
           this.readers.push((x) => ({ ...entity, position: point.at(x) }));
           break;
@@ -338,23 +337,23 @@ class Layout {
         }
         default: {
           const drawn = freeEnds(entity);
-          const end = ({ point: at, along }: NonNullable<typeof drawn>[number]): CurveEnd => {
-            const point = this.point(at);
-            this.shape(point, entity);
-            return { point, along };
-          };
+          const end = ({ point, along }: NonNullable<typeof drawn>[number]): CurveEnd => ({
+            point: this.point(point),
+            along,
+          });
           const ends = drawn && ([end(drawn[0]), end(drawn[1])] as const);
           set(null, { kind: "curve", description: describe(entity), ends });
           if (ends) setEnds([ends[0].point, ends[1].point]);
           this.readers.push(() => entity);
         }
       }
+      const curve = isFree(entity) ? entity : entities.find(({ id }) => id === entity.shapes);
+      if (curve)
+        for (let index = first; index < this.x0.length; index++)
+          this.shaped.set(index, `${curve.id} (${describe(curve)})`);
     }
   }
 
-  private shape(point: Point, curve: SketchEntity) {
-    for (const index of point.deps) this.shaped.set(index, `${curve.id} (${describe(curve)})`);
-  }
   private number(value: number, angular = false): number {
     this.x0.push(value);
     this.scale.push(angular ? 1 : this.size);
@@ -440,7 +439,6 @@ function compile(
   const b = constraint.second ? layout.resolve(constraint.second) : undefined;
   const only = (...residuals: Residual[]): Compiled => ({ residuals, fixed: [] });
 
-  if (type === "BEZIER_DEGREE") return only();
   // Bézier curves, conics and splines keep their shape; nothing here can move them.
   for (const [g, other] of [
     [a, b],

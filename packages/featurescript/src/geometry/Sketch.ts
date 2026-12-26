@@ -15,12 +15,12 @@ export interface SketchPlane {
 interface EntityBase {
   readonly id: string;
   readonly construction: boolean;
+  /** The free curve this point or line shapes, by its id: moving it would bend the curve. */
+  readonly shapes?: string;
 }
 export interface SketchPoint extends EntityBase {
   readonly kind: "point";
   readonly position: Vec2;
-  /** The free curve this is a point of, by its id: moving the point would bend the curve. */
-  readonly shapes?: string;
 }
 export interface SketchLine extends EntityBase {
   readonly kind: "line";
@@ -415,8 +415,6 @@ export const GEOMETRIC_CONSTRAINT_TYPES = [
   "NORMAL",
   "QUADRANT",
   "OFFSET",
-  /** Holds as drawn; `skConstraint` stops at any other. */
-  "BEZIER_DEGREE",
 ] as const;
 /** Constraint types that hold a length. ANGLE, the one other, holds an angle. */
 export const DIMENSION_TYPES = [
