@@ -12,7 +12,7 @@ import {
   type Frame,
   type History,
 } from "../geometry/Model.ts";
-import { distance } from "../geometry/Query.ts";
+import { distance, isApart } from "../geometry/Query.ts";
 import type { Vec3 } from "../geometry/Sketch.ts";
 import {
   runOn,
@@ -1265,6 +1265,39 @@ function rejectVariants(
       return call.unsupported(`${field} is not supported locally yet.`);
 }
 
+/**
+ * The solids that `faces` are all the faces of, where every copy of one stands clear of it and of the
+ * others. Where a copy touches, the faces are added to the part instead, and that's another shape.
+ */
+function wholeAndApart(
+  oc: Oc,
+  model: ModelContext,
+  faces: readonly Entity[],
+  placed: readonly { readonly trsf: InstanceType<Oc["gp_Trsf"]> }[],
+): Entity[] {
+  return [...byBody(model, faces)].flatMap(([body, own]) => {
+    const count = subShapes(oc, body.shape, "FACE").length;
+    if (body.bodyType !== "SOLID" || new Set(own.map(({ id }) => id)).size < count) return [];
+    const shapes = [
+      body.shape,
+      ...placed.map(({ trsf }) =>
+        new oc.BRepBuilderAPI_Transform(body.shape, trsf, true, false).Shape(),
+      ),
+    ];
+    const boxes = shapes.map((shape) => {
+      const box = new oc.Bnd_Box();
+      oc.BRepBndLib.Add(shape, box, false);
+      return box;
+    });
+    const isClear = shapes.every((shape, i) =>
+      shapes
+        .slice(i + 1)
+        .every((other, k) => boxes[i]!.IsOut(boxes[i + 1 + k]!) || isApart(oc, shape, other)),
+    );
+    return isClear ? [body] : [];
+  });
+}
+
 export const OPERATION_BUILTINS = {
   opRevolve: ([ctx, id, value], call) => {
     const { model, oc } = kernel(call, ctx);
@@ -1562,20 +1595,27 @@ export const OPERATION_BUILTINS = {
     const selected = resolve(call, model, oc, definition.getField("entities"));
     if (selected.some((entity) => entity.type !== "BODY" && entity.type !== "FACE"))
       return call.unsupported("Patterning edges or vertices is not supported locally yet.");
-    const entities = selected.filter((entity) => entity.type === "BODY");
+    const placed = transforms.map((transform, i) => ({
+      trsf: toTrsf(call, oc, transform),
+      name: names[i]!,
+    }));
     const faces = selected.filter((entity) => entity.type === "FACE");
-    if (faces.length)
+    // All faces of a part make the whole part again: std patterns a feature that made one like this.
+    // Onshape names such copies after the part, as it does those of a pattern of parts.
+    const whole = wholeAndApart(oc, model, faces, placed);
+    const entities = [...selected.filter((entity) => entity.type === "BODY"), ...whole];
+    const rest = faces.filter((face) => !whole.some((body) => body.id === face.body));
+    if (rest.length)
       patternFaces(
         call,
         oc,
         model,
-        faces,
-        transforms.map((transform, i) => ({ trsf: toTrsf(call, oc, transform), name: names[i]! })),
+        rest,
+        placed,
         id,
         untag(definition.getField("copyPropertiesAndAttributes")) !== false,
       );
-    const copies = transforms.flatMap((transform, i) => {
-      const trsf = toTrsf(call, oc, transform);
+    const copies = placed.flatMap(({ trsf, name }) => {
       return entities.map((body) => {
         const moved = new oc.BRepBuilderAPI_Transform(body.shape, trsf, true, false);
         // Each copied entity names the seed entity it copies, for lineage.
@@ -1589,7 +1629,7 @@ export const OPERATION_BUILTINS = {
             return seed ? [seed] : [];
           },
           bodyType: body.bodyType,
-          createdBy: [...idOf(id), names[i]!],
+          createdBy: [...idOf(id), name],
           construction: body.construction,
           ...(body.frame ? { frame: movedFrame(oc, trsf, body.frame) } : {}),
           // Each copy carries what it copies: the body's attributes and properties, and each face's,
