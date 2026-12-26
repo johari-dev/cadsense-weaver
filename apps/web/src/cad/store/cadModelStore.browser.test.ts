@@ -578,8 +578,13 @@ it("asks again for an assembly that the server comes back to, and says the same 
   app.models.set("a", "blue");
   app.open("a", robot, "red");
   const before = app.reads.length;
-  await expect.poll(() => app.reads.length, { timeout: 10_000 }).toBeGreaterThan(before + 2);
-  expect(new Set(app.states)).toEqual(new Set(["still"]));
+  /** What the panel says in each frame. It draws only the last of what it is told at once. */
+  const said = new Set<CadModelState["phase"] | undefined>();
+  while (app.reads.length <= before + 2) {
+    await frame();
+    said.add(app.states.at(-1));
+  }
+  expect(said).toEqual(new Set(["still"]));
   expect(app.seen()).toBe("red");
   expect(app.downloads).not.toContain("blue");
   app.models.set("a", "red");
