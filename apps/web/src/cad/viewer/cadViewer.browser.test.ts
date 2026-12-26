@@ -2990,6 +2990,7 @@ it.each(["a part that has grown", "somebody"])(
   },
 );
 
+// oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests -- gives the worker time to draw at the last size. That it does not has no event to wait for
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 it.each([
   ["a view that was left there", 200, pair(0.025), pair(0.024), FRONT_CAMERA, false],
@@ -3024,8 +3025,6 @@ it.each([
     host.style.width = `${width}px`;
     const shown = viewer.show("other", camera, wasInView);
     await until(() => expect(news).not.toHaveLength(0));
-    // Time enough for the worker to draw it at the last size. That it does not has no event to wait for.
-    // oxlint-disable-next-line t3code/no-frame-waits-in-browser-tests
     for (let frames = 0; frames < 10; frames += 1) await nextFrame();
     const late = news;
     news = null;
