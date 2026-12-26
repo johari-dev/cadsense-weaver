@@ -820,7 +820,7 @@ it.each([
         draft: draftOf([], revision + 1, MOVED),
         batch: batchOf(
           { _tag: "merged", mergedInto: SYNCED, microversionId: MOVED, unchecked: false },
-          { branchWorkspaceId: null },
+          { branchWorkspaceId: null, agreed: {} },
         ),
       }),
     );
