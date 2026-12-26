@@ -133,7 +133,7 @@ const switchTo = (id: string) =>
     };
     opened?.close();
     opened = store.open(refOf(id), host, (state) => void onState(state));
-    opened.show(synced, "");
+    opened.show({ source: synced, revision: "" });
   });
 
 /** Long enough for the still to be captured, encoded and saved. */

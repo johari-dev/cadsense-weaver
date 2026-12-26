@@ -348,11 +348,8 @@ const watchPictures = async (page: Page) => {
       return cadSeen.times;
     });
 };
-/**
- * How wide the bracket is on screen, in percent of the view's height, which its scale follows. Measured
- * in the part of the panel that no control covers.
- */
-const widthOnScreen = async (page: Page) => {
+/** Where the bracket is on screen, from left to right, in the part of the panel that no control covers. */
+const bracketOnScreen = async (page: Page) => {
   await seesLiveModel(page);
   const canvas = (await panel().locator("canvas").first().boundingBox())!;
   const [width, height] = [Math.round(canvas.width), 200];
@@ -362,7 +359,12 @@ const widthOnScreen = async (page: Page) => {
     Array.from({ length: height }, (_, row) => data[(row * width + column) * 4 + 1]!),
   ).map((column) => column.some((green) => green > 120));
   if (!lit.includes(true)) throw new Error("No model is drawn.");
-  return Math.round(((lit.lastIndexOf(true) - lit.indexOf(true)) / canvas.height) * 100);
+  return { canvas, left: lit.indexOf(true), right: lit.lastIndexOf(true) };
+};
+/** How wide the bracket is on screen, in percent of the view's height, which its scale follows. */
+const widthOnScreen = async (page: Page) => {
+  const { canvas, left, right } = await bracketOnScreen(page);
+  return Math.round(((right - left) / canvas.height) * 100);
 };
 /** A size as the saved draft has it. */
 const draftValue = async (page: Page, feature: keyof typeof Onshape.FEATURES) => {
@@ -585,7 +587,9 @@ chapter("A part before the first message", async () => {
     await until("the thread of the message", async () => !(await isDraft(page)));
     await untilWidth(page, 92);
     await agentSaid(page, "I set #width to 92 mm");
-    await lineUnder(page, "Set #width to 92 mm").getByText("1 change to the model").waitFor();
+    await lineUnder(page, "Set #width to 92 mm")
+      .getByRole("img", { name: "1 change to the model", exact: true })
+      .waitFor();
     await row().waitFor({ state: "detached" });
     return [check("On screen", await panel().getByRole("button", { name: "1 change" }).count(), 1)];
   });
@@ -1759,7 +1763,9 @@ chapter("Milestones", async () => {
     await kept.getByText("Its shape is built.").waitFor({ timeout: 30_000 });
     await button("Continue from Before going back").click();
     await untilWidth(page, 80);
-    await lineUnder(page, "Set #width to 80 mm").getByText("1 change to the model").waitFor();
+    await lineUnder(page, "Set #width to 80 mm")
+      .getByRole("img", { name: "1 change to the model", exact: true })
+      .waitFor();
     return [check("The draft's width", await sizeInDraft(page, "#width"), 80)];
   });
 });
@@ -1937,7 +1943,9 @@ chapter("A helper works on after its agent", async () => {
     });
     const before = await sizeInDraft(page, "#width");
     await untilWidth(page, 94);
-    await lineUnder(page, wish).getByText("1 change to the model").waitFor();
+    await lineUnder(page, wish)
+      .getByRole("img", { name: "1 change to the model", exact: true })
+      .waitFor();
     await button("Show before this", lineUnder(page, wish)).waitFor();
     return [check("It was the helper", before === 94, false)];
   });
@@ -2058,16 +2066,23 @@ chapter("A size that parts share", async () => {
     await until("the branch to be deleted", () => shared.fake.branches().length === 0);
     return [check("Main's width", shared.width(), 100)];
   });
-  await step("An agent sets the next one, too wide for the other part", async () => {
+  await step("An agent sets the next one, too wide for the other part", async (page) => {
     await button("Done").click();
     await draftSize("plate_width", "200 mm");
     // It says so only once its check of the draft found nothing, and names who else changes.
     await running.page
       .getByText(/^I set #plate_width to 200 mm in the draft\..*also available in Side plate/)
       .waitFor();
+    await seesLocalShape(page);
+    const { canvas, left, right } = await bracketOnScreen(page);
+    const room = Math.min(left, canvas.width - right);
     await sendDraft();
     await card("Side plate would break in Onshape").waitFor();
-    return [check("Main's width", shared.width(), 100)];
+    return [
+      `Beside the bracket, twice as wide now, ${Math.round(room)} pixels are free`,
+      check("Neither end is cut off", room > 5, true),
+      check("Main's width", shared.width(), 100),
+    ];
   });
   await step("Somebody else changes the same size", async () => {
     await backToDraft();
@@ -2765,6 +2780,7 @@ chapter("A bought part on the robot", async () => {
       await button("Open part").click();
       await button("14 features").waitFor();
       await button("Back to Practice robot").click();
+      await button("Add a bought part").click();
       await panel().getByLabel("Link of a bought part").fill(GAS_SPRING_LINK);
       await button("Load").click();
       await sees("From another document, version V4. It never changes by itself.");

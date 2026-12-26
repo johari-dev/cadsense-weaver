@@ -619,12 +619,32 @@ describe("distances to circles", () => {
     ["LEFT", 2, 2, 3],
     ["LEFT", 6, 12, 7],
     ["RIGHT", 9, 3, 8],
+    // Drawn inside, where the far side is 3 mm away.
+    ["RIGHT", 2, 3, 8],
   ])("measures from a point to a circle's %s side, from %i mm", (rim, drawn, length, x) => {
     const [, side] = solved(
       [circle("ring", [0, 0], 5), line("side", [drawn, 0], [drawn, 20])],
       [fix("ring"), distance(`${length} mm`, "ring", "side.start", { halfSpace0: rim })],
     );
     expect(side!.start).toEqual(near([x, 0]));
+  });
+
+  it("measures a diameter from a centerline to the circle's far side", () => {
+    // 24 mm across, so 12 mm from the centerline to the top of the circle.
+    const [, ring] = solved(
+      [line("base", [0, 0], [20, 0]), circle("ring", [10, 6], 5)],
+      [
+        fix("base"),
+        tie("DIAMETER", { localFirst: "ring", length: "10 mm" }),
+        tie("CENTERLINE_DIMENSION", {
+          localFirst: "base",
+          localSecond: "ring",
+          length: "24 mm",
+          ...halves("LEFT", "LEFT"),
+        }),
+      ],
+    );
+    expect(ring!.center).toEqual(near([10, 7]));
   });
 
   it("stops where only one of two sides is named", () => {

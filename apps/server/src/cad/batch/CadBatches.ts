@@ -69,7 +69,7 @@ import * as ServerConfig from "../../config.ts";
 import * as CadPartAndRobot from "../assembly/CadPartAndRobot.ts";
 import * as CadPlacedSends from "../assembly/CadPlacedSends.ts";
 import { type DraftBody, NewId } from "../assembly/draftBodies.ts";
-import { readPieces } from "../assembly/readAssembly.ts";
+import { readDefinition, readPieces } from "../assembly/readAssembly.ts";
 import * as CadMirror from "../mirror/CadMirror.ts";
 import { misleadingProblem, sameJson } from "../mirror/featureList.ts";
 import * as PartStudioReads from "../mirror/PartStudioReads.ts";
@@ -78,6 +78,15 @@ import { bodyFor, isAround } from "../models/partLooks.ts";
 import * as CadModels from "../models/CadModels.ts";
 import * as OnshapeBridge from "../OnshapeBridge.ts";
 import { mayUse, readUses, usersOf } from "../variableUsers.ts";
+import {
+  checkHoldable,
+  checkHolds,
+  fingerprintOf,
+  type HoldFault,
+  type HoldMove,
+  isSameRobot,
+} from "../mates/checkHolds.ts";
+import { CanHold } from "../enabled.ts";
 import { checkAssemblies } from "./assemblies.ts";
 import * as BatchOnshape from "./BatchOnshape.ts";
 import { isAsAnswered } from "./sameFeatureJson.ts";
@@ -95,6 +104,7 @@ import {
   findBody,
   findPart,
   findTwice,
+  isHoldable,
   type Insert,
   mayBeThere,
   unsureInsert,
@@ -320,6 +330,8 @@ const SavedBatch = Schema.Struct({
       assemblies: Schema.optionalKey(CadAssemblyCheck),
       alsoChanges: Schema.optionalKey(CadOtherTabs),
       placed: Schema.optionalKey(CadPlacedCheck),
+      /** Of the whole robot, when a part of it is held. Onshape could say something else of that version later. */
+      fingerprint: Schema.optionalKey(Schema.String),
       shape: Schema.optionalKey(CadShapeCheck),
       looks: Schema.optionalKey(CadLooksCheck),
     }),
@@ -346,6 +358,8 @@ const SavedBatch = Schema.Struct({
   mergeSentAt: Schema.NullOr(OnshapeMicroversionId),
   /** When contact was lost during the last merge that got no answer. It stays, because it may still land. */
   mergeLostAt: Schema.optionalKey(Schema.Number),
+  /** The version of main that Onshape said the merge made. Whatever others did since, it stays readable. */
+  mergedAs: Schema.optionalKey(OnshapeMicroversionId),
 });
 type SavedBatch = typeof SavedBatch.Type;
 
@@ -524,6 +538,7 @@ const startedOver = (saved: SavedBatch): SavedBatch => {
     historyRead: _read,
     firstSeen: _seen,
     lostAt: _time,
+    mergedAs: _merged,
     ...rest
   } = saved;
   return {
@@ -937,6 +952,12 @@ const isAllInMain = (saved: SavedBatch, main: Features) =>
 /** For a merge that main has: until somebody has looked, its parts may lack what they were sent. */
 const looksInDoubt = ({ batch: { plan } }: SavedBatch) =>
   (plan.partLooks ?? []).length > 0 ? ({ lacksLooks: true } as const) : {};
+/** The same for what holds the new parts. */
+const hasHolds = ({ places }: SavedBatch) =>
+  places?.parts.some(({ hold }) => hold !== undefined) === true;
+const holdsInDoubt = (saved: SavedBatch) =>
+  hasHolds(saved) ? ({ lacksHolds: true } as const) : {};
+const inDoubt = (saved: SavedBatch) => ({ ...looksInDoubt(saved), ...holdsInDoubt(saved) });
 
 /** Whether a part is called and looks as it was sent. */
 const hasLook = (parts: ReadonlyArray<BatchOnshape.OnshapePart>, look: typeof SentLook.Type) => {
@@ -988,6 +1009,9 @@ const withPlace = (
 };
 
 const make = Effect.gen(function* () {
+  const canHold = yield* CanHold;
+  /** A batch can be from a Weaver that holds parts, and this one does not. */
+  const maySend = (saved: SavedBatch) => canHold || !hasHolds(saved);
   const bridge = yield* OnshapeBridge.OnshapeBridge;
   const mirror = yield* CadMirror.CadMirror;
   const together = yield* CadPartAndRobot.CadPartAndRobot;
@@ -1796,7 +1820,7 @@ const make = Effect.gen(function* () {
     if (presentIn(start, places.inserted).size > 0) {
       const merged = { mergedInto: null, microversionId, unchecked: true };
       yield* job.noteInMain;
-      yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...inDoubt(job.saved) });
       return false;
     }
     const sent = [...presentIn(start, earlierPlaces).values()];
@@ -2006,6 +2030,130 @@ const make = Effect.gen(function* () {
     readonly modelId: string | null;
   }
 
+  const inWords = ({ name, meters, degrees }: HoldMove) => ({
+    name,
+    millimeters: meters * 1_000,
+    degrees,
+  });
+  const holdsFailure = (
+    holds: ReadonlyArray<{ readonly name: string }>,
+    faults: ReadonlyArray<HoldFault>,
+  ): CadBatchFailure => ({
+    _tag: "holds-change-others",
+    parts: holds.map(({ name }) => name),
+    moved: faults.flatMap((fault) => (fault._tag === "moved" ? inWords(fault) : [])),
+    changed: [
+      ...new Set(
+        faults.flatMap((fault) =>
+          fault._tag === "moved" || fault._tag === "not-said" ? [] : fault.name,
+        ),
+      ),
+    ],
+    isUnreadable: faults.some(({ _tag }) => _tag === "not-said"),
+  });
+  /**
+   * Holds the new parts to what the user said, and makes sure that this and nothing else is what came of it. Every
+   * version stays readable, so what the robot was before the send is read here too. Stops with all that differs.
+   */
+  const sendHolds = Effect.fn("CadBatches.sendHolds")(function* (
+    job: Job,
+    branchId: OnshapeWorkspaceId,
+    input: {
+      /** With the new parts, and nothing held yet. */
+      readonly robot: Pick<CadAssembly, "sources" | "pieces"> & {
+        readonly microversionId: OnshapeMicroversionId;
+      };
+      readonly inserts: ReadonlyArray<Insert>;
+      /** Onshape's ids of the new parts, in the same order. */
+      readonly ids: ReadonlyArray<string>;
+    },
+  ) {
+    const { robot, inserts, ids } = input;
+    const { places, batch } = job.saved;
+    const { placed, source, operations, variableChanges = [] } = batch.plan;
+    const parts = places?.parts ?? [];
+    const holds = parts.flatMap(({ hold, name }, at) =>
+      hold === undefined ? [] : [{ name, members: [ids[at]!, hold.to] as const }],
+    );
+    if (placed === undefined || holds.length === 0 || batch.checkedAgainst === null) return null;
+    const { elementId } = placed.on;
+    const read = (microversionId: OnshapeMicroversionId) =>
+      job.onshape.robotAt(elementId, microversionId).pipe(rejected("check"));
+    const [start, before] = [yield* read(batch.checkedAgainst), yield* read(robot.microversionId)];
+    const stop = (faults: ReadonlyArray<HoldFault>) =>
+      Effect.andThen(
+        Effect.logWarning("Holding new parts would change something else.", { faults }),
+        new BatchStopped({ failure: holdsFailure(holds, faults) }),
+      );
+    const inTheWay = checkHoldable({
+      start,
+      before,
+      inserted: ids,
+      holds: holds.map(({ members }) => members),
+    });
+    if (inTheWay.length > 0) return yield* stop(inTheWay);
+    // Both answers about the robot have to have each of them where it was placed.
+    const inFull = yield* readDefinition(before.definition).pipe(rejected("check"));
+    if (!inserts.every((insert, at) => findPart(inFull, insert, ids[at]) !== undefined))
+      return yield* stopped("unexpected-result");
+    const adrift = parts.find(({ hold }) => hold !== undefined && !isHoldable(inFull, hold));
+    if (adrift !== undefined) return yield* stopped("hold-target-gone", null, adrift.name);
+
+    const applying = { _tag: "applying", appliedOperations: operations.length } as const;
+    yield* job.setState(applying);
+    const groups: Array<{ readonly id: string; readonly members: readonly [string, string] }> = [];
+    let after = robot.microversionId;
+    for (const some of Arr.chunksOf(holds, WRITES_PER_LOOK)) {
+      for (const { name, members } of some) {
+        const id = yield* job.onshape
+          .holdPart(branchId, elementId, { name: `${name}, held by Weaver`, members })
+          .pipe(rejected("hold"));
+        groups.push({ id, members });
+      }
+      // One entry for each call, on the version before them, or somebody else has worked there meanwhile.
+      const history = yield* job.onshape.history(branchId).pipe(rejected("check"));
+      const own = history.slice(0, some.length);
+      if (own.length < some.length || own.at(-1)?.before !== after)
+        return yield* stopped("branch-changed");
+      after = history[0].microversionId;
+      const saved = own
+        .toReversed()
+        .reduce((all, one) => wrote(all, one.microversionId), job.saved);
+      yield* job.set({ ...lookedAt(saved, after), firstSeen: after });
+    }
+    yield* job.setState({ _tag: "checking" });
+    // A new size can change any Part Studio of the document.
+    const own = robot.sources.flatMap((one) =>
+      one.documentId === source.documentId && one.versionId === null ? one.elementId : [],
+    );
+    const edited =
+      variableChanges.length > 0
+        ? [source.elementId, ...own]
+        : operations.length > 0
+          ? [source.elementId]
+          : [];
+    // A color changes nothing that Onshape says of a robot.
+    const named = (job.saved.looks?.sent ?? []).flatMap(({ partId, name }) =>
+      name === undefined ? [] : [{ elementId: source.elementId, partId }],
+    );
+    const end = yield* read(after);
+    const { faults, moved } = checkHolds({
+      start,
+      before,
+      after: end,
+      inserted: ids,
+      groups,
+      edited,
+      renamed: named,
+    });
+    if (faults.length > 0) return yield* stop(faults);
+    return {
+      microversionId: after,
+      held: { count: holds.length, moved: moved.map(inWords) },
+      fingerprint: fingerprintOf(end)!,
+    };
+  });
+
   /**
    * Puts the placed parts on the branch's assembly and compares all of it with what it was. Null when there
    * are none. Cut off after the first save, applying starts over on a new branch, because nobody knows
@@ -2027,6 +2175,9 @@ const make = Effect.gen(function* () {
     if (before.microversionId !== branch.microversionId) return yield* stopped("branch-changed");
     const twice = inserts.findIndex((insert) => findPart(before, insert) !== undefined);
     if (twice !== -1) return yield* stopped("already-placed", null, places.parts[twice]!.name);
+    // Before anything goes on it, because another part can have its place by now.
+    const adrift = places.parts.find(({ hold }) => hold !== undefined && !isHoldable(before, hold));
+    if (adrift !== undefined) return yield* stopped("hold-target-gone", null, adrift.name);
 
     // Not `checking`, because then every change is on the branch.
     const applying = { _tag: "applying", appliedOperations: operations.length } as const;
@@ -2040,6 +2191,10 @@ const make = Effect.gen(function* () {
     const ids = yield* job.onshape
       .insertParts(branchId, on.elementId, inserts)
       .pipe(rejected("place"));
+    // One that was there would be taken for the new part, and that for sent.
+    const wasThere = new Set(before.pieces.map(({ path }) => path[0]));
+    if (new Set(ids).size < ids.length || ids.some((id) => wasThere.has(id)))
+      return yield* stopped("unexpected-result");
     const inserted = {
       ...places.inserted,
       ...Object.fromEntries(ids.map((id, at) => [id, places.parts[at]!])),
@@ -2066,11 +2221,12 @@ const make = Effect.gen(function* () {
       ({ change, pieceId }) => change === "added" && ids.includes(pieceId),
     );
     if (!isAllThere || !isOnlyThat) return yield* stopped("unexpected-result");
+    const holds = yield* sendHolds(job, branchId, { robot: after, inserts, ids });
     // The user has to see the robot as it is by now before they merge, also when only a part's shape changed.
     if (places.seenAt !== batch.checkedAgainst)
       yield* placedSends.refresh({ threadId: job.threadId, on });
     return {
-      microversionId,
+      microversionId: holds?.microversionId ?? microversionId,
       placed: {
         count: inserts.length,
         others: countParts(before),
@@ -2079,7 +2235,9 @@ const make = Effect.gen(function* () {
         ),
         changedSinceSync: changesBetween(places.seen, places.start),
         alsoChanged: changesBetween(places.start, before),
+        ...(holds && { held: holds.held }),
       },
+      ...(holds && { fingerprint: holds.fingerprint }),
     };
   });
 
@@ -2158,7 +2316,12 @@ const make = Effect.gen(function* () {
     };
     yield* job.set({
       ...withState(job.saved, { _tag: "ready-to-merge", ...found }),
-      checked: { microversionId: checkedVersion, features: now.features, ...found },
+      checked: {
+        microversionId: checkedVersion,
+        features: now.features,
+        ...found,
+        ...(inserted?.fingerprint && { fingerprint: inserted.fingerprint }),
+      },
     });
   });
 
@@ -2197,7 +2360,7 @@ const make = Effect.gen(function* () {
         mergedInto: null,
         microversionId: now.microversionId,
         unchecked: true,
-        ...looksInDoubt(job.saved),
+        ...inDoubt(job.saved),
       });
       return null;
     }
@@ -2342,6 +2505,44 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** The robot as it passed its check. Null when Onshape says anything else of that version by now. */
+  const readChecked = Effect.fn("CadBatches.readChecked")(function* ({ onshape, saved }: Job) {
+    const { checked, batch } = saved;
+    const { placed } = batch.plan;
+    if (checked === null || placed === undefined) return null;
+    const robot = yield* onshape.robotAt(placed.on.elementId, checked.microversionId);
+    return fingerprintOf(robot) === checked.fingerprint ? robot : null;
+  });
+  /** The version that the merge made. Without its answer, only an entry right after the main it was sent to is it. */
+  const findMerged = Effect.fn("CadBatches.findMerged")(function* (job: Job) {
+    const { mergedAs, mergeSentAt } = job.saved;
+    if (mergedAs !== undefined || mergeSentAt === null) return mergedAs ?? null;
+    const [last] = yield* job.onshape.history(job.mainId);
+    if (last.before !== mergeSentAt) return null;
+    yield* job.set({ ...job.saved, mergedAs: last.microversionId });
+    return last.microversionId;
+  });
+  /** Whether the merge made main's robot the one that was checked, with what holds the new parts and all the rest. */
+  const hasHoldsInMain = Effect.fn("CadBatches.hasHoldsInMain")(
+    function* (job: Job) {
+      const { placed } = job.saved.batch.plan;
+      if (placed === undefined || !hasHolds(job.saved)) return true;
+      const [mergedAs, checked] = [yield* findMerged(job), yield* readChecked(job)];
+      if (mergedAs === null || checked === null) return false;
+      return isSameRobot(checked, yield* job.onshape.robotAt(placed.on.elementId, mergedAs));
+    },
+    (effect) =>
+      Effect.catchIf(
+        effect,
+        // That one is about saving here, which ends every kind of work.
+        (error) => error._tag !== "CadRequestError",
+        (error) =>
+          Effect.logWarning("Could not look at what holds the new parts in main", { error }).pipe(
+            Effect.as(false),
+          ),
+      ),
+  );
+
   /** Which of this batch's copies main's assembly has. `unclear` as for the values. */
   const placedInMain = (job: Job): Effect.Effect<PlacedInMain> => {
     const { placed } = job.saved.batch.plan;
@@ -2466,36 +2667,45 @@ const make = Effect.gen(function* () {
       microversionId: main.microversionId,
       unchecked: result.unchecked || main.microversionId !== result.microversionId,
     };
+    const { placed } = job.saved.batch.plan;
+    // First, because those that are there leave the list, whatever else is missing. They would be sent again.
+    const inMain = placed === undefined ? null : yield* placedInMain(job);
+    if (placed !== undefined && inMain !== null && inMain !== "unclear" && inMain.size > 0)
+      yield* placedSends.settle({
+        threadId: job.threadId,
+        on: placed.on,
+        sent: [...inMain.values()],
+      });
     if (!main.isRolledToEnd) {
-      yield* job.setState({ _tag: "merged-unverified", ...merged, ...looksInDoubt(job.saved) });
+      yield* job.setState({ _tag: "merged-unverified", ...merged, ...inDoubt(job.saved) });
       return false;
     }
     // What Onshape does not show may still be missing.
     // Also when somebody may have renamed one since: main takes the draft's place, and nobody else has them.
     const hasLooks = yield* hasLooksInMain(job, main, result.mergedInto !== null);
     if ((yield* hasValuesInMain(job)) !== true || hasLooks !== true) {
-      const lacks = hasLooks === true ? {} : looksInDoubt(job.saved);
+      const looks = hasLooks === true ? {} : looksInDoubt(job.saved);
+      const lacks = { ...looks, ...holdsInDoubt(job.saved) };
       yield* job.setState({ _tag: "merged-unverified", ...merged, ...lacks });
       return false;
     }
-    const { placed } = job.saved.batch.plan;
-
-    // Those that are there leave the list, or they would be sent again.
-    if (placed !== undefined) {
-      const inMain = yield* placedInMain(job);
+    if (placed !== undefined && inMain !== null) {
       const isMissing =
         inMain === "unclear" ||
         inMain.size === 0 ||
         // Somebody may have removed one since. Right after the merge that cannot be.
         (!merged.unchecked && inMain.size < placed.count);
-      if (inMain !== "unclear" && inMain.size > 0)
-        yield* placedSends.settle({
-          threadId: job.threadId,
-          on: placed.on,
-          sent: [...inMain.values()],
-        });
       if (isMissing) {
-        yield* job.setState({ _tag: "merged-unverified", ...merged });
+        yield* job.setState({
+          _tag: "merged-unverified",
+          ...merged,
+          ...holdsInDoubt(job.saved),
+        });
+        return false;
+      }
+      // At the version that the merge made, whatever others did since.
+      if (!(yield* hasHoldsInMain(job))) {
+        yield* job.setState({ _tag: "merged-unverified", ...merged, lacksHolds: true });
         return false;
       }
     }
@@ -2616,7 +2826,8 @@ const make = Effect.gen(function* () {
       unchecked: mergedInto !== batch.checkedAgainst || mergedFrom !== checked?.microversionId,
     };
     yield* job.noteInMain;
-    yield* job.setState({ _tag: "merged-unverified", ...result, ...looksInDoubt(job.saved) });
+    const unverified = { _tag: "merged-unverified", ...result, ...inDoubt(job.saved) } as const;
+    yield* job.set({ ...withState(job.saved, unverified), mergedAs: microversionId });
     const main = yield* job.onshape.features(job.mainId).pipe(BatchOnshape.refusedMeansBlocked);
     return yield* finishMerge(job, main, result);
   });
@@ -2785,7 +2996,7 @@ const make = Effect.gen(function* () {
     wait = 0,
   ) {
     // Its lists are as that version of the API writes them, and may mean something else in this one.
-    if (!isOfThisApp(next)) return yield* requestError("batch-of-other-app");
+    if (!isOfThisApp(next) || !maySend(next)) return yield* requestError("batch-of-other-app");
     return yield* startWork(
       job,
       withState(next, { _tag: "applying", appliedOperations: appliedOperations(next) }),
@@ -3094,6 +3305,7 @@ const make = Effect.gen(function* () {
         placing && (yield* placedSends.take({ threadId, ...placing, draftRevision: now.revision }));
 
       const count = taken?.parts.length ?? 0;
+      const held = taken?.parts.filter(({ hold }) => hold !== undefined).length ?? 0;
       const bodies =
         partLooks.length === 0
           ? null
@@ -3113,7 +3325,10 @@ const make = Effect.gen(function* () {
             operations,
             ...(variableChanges.length > 0 && { variableChanges }),
             ...(partLooks.length > 0 && { partLooks }),
-            ...(taken && count > 0 && { placed: { ...placing, assembly: taken.assembly, count } }),
+            ...(taken &&
+              count > 0 && {
+                placed: { ...placing, assembly: taken.assembly, count, ...(held > 0 && { held }) },
+              }),
           },
           state: { _tag: "draft" },
           branchWorkspaceId: null,
@@ -3177,6 +3392,14 @@ const make = Effect.gen(function* () {
     return yield* jobOf(input);
   });
 
+  /** Stops when Onshape says anything else of a robot with held parts than it did when that was checked. */
+  const requireAsChecked = Effect.fnUntraced(function* (job: Job) {
+    if (!hasHolds(job.saved) || (yield* readChecked(job).pipe(rejected("check"))) !== null) return;
+    const held = job.saved.places!.parts.filter(({ hold }) => hold !== undefined);
+    const what = "that Onshape says the same of the robot as before";
+    return yield* new BatchStopped({ failure: holdsFailure(held, [{ _tag: "not-said", what }]) });
+  });
+
   /**
    * An earlier merge that got lost merges the branch as it is when it arrives, whatever has been checked. So
    * another one is only sent once that cannot happen any more, and if both sides are still as the user
@@ -3190,6 +3413,7 @@ const make = Effect.gen(function* () {
   ) {
     if (!mayBeOvertaken) return yield* sendMerge(job, branchId);
     yield* Effect.sleep(yield* lateFor(job.saved.mergeLostAt));
+    yield* requireAsChecked(job);
     const { batch, checked } = job.saved;
     // It has landed, or someone has changed main. Either way the user has to look again.
     const settled = yield* Effect.gen(function* () {
@@ -3277,6 +3501,7 @@ const make = Effect.gen(function* () {
       // An older version of Weaver may have sent it. Discarding it is still possible.
       if (misleadingProblem(job.saved.baseFeatures, job.saved.workingFeatures) !== null)
         return yield* requestError("invalid-edit");
+      if (!maySend(job.saved)) return yield* requestError("batch-of-other-app");
       const { placed } = job.saved.batch.plan;
       const { places } = job.saved;
       // What the user sees on the robot is what goes into main.
@@ -3301,8 +3526,9 @@ const make = Effect.gen(function* () {
         yield* requireWithCopies(input.threadId, job.saved.batch.plan.source);
 
       // Nothing has been written yet, so a failed read leaves the batch ready.
-      const isAsChecked = yield* job.onshape.microversion(branchId).pipe(
-        rejected("check"),
+      const isAsChecked = yield* requireAsChecked(job).pipe(
+        // Last, so that as little as can be happens between this and the merge.
+        Effect.andThen(job.onshape.microversion(branchId).pipe(rejected("check"))),
         Effect.filterOrFail(
           (microversionId) => microversionId === checked.microversionId,
           () => stopped("branch-changed"),

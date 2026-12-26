@@ -640,10 +640,20 @@ function constraintOf(
     return null;
   }
   if (LIES_ON.includes(given)) return { ...fields, type: "COINCIDENT" };
+  const half = (field: string) => {
+    const named = untag(definition.getField(field));
+    if (named === undefined) return null;
+    return named === "LEFT"
+      ? 1
+      : named === "RIGHT"
+        ? -1
+        : call.unsupported(`The sketch constraint field ${field} is neither LEFT nor RIGHT.`);
+  };
+  const halves = [half("halfSpace0"), half("halfSpace1")] as const;
   // A diameter measured from a centerline: the point or line is half of it away.
   if (given === "CENTERLINE_DIMENSION") {
     if (length === null) return regenError(call, "SKETCH_DIMENSION_DIST_ERROR");
-    return { ...fields, type: "DISTANCE", length: length / 2 };
+    return { ...fields, type: "DISTANCE", length: length / 2, halves };
   }
   const geometric = GEOMETRIC_CONSTRAINT_TYPES.find((known) => known === given);
   if (geometric) return { ...fields, type: geometric };
@@ -656,16 +666,7 @@ function constraintOf(
   if (dimension) {
     if (length === null) return regenError(call, "SKETCH_DIMENSION_DIST_ERROR");
     if (!Number.isFinite(length)) return regenError(call, "SKETCH_DIMENSION_INFINITY");
-    const halves = ["halfSpace0", "halfSpace1"].map((field) => {
-      const half = untag(definition.getField(field));
-      if (half === undefined) return null;
-      return half === "LEFT"
-        ? 1
-        : half === "RIGHT"
-          ? -1
-          : call.unsupported(`The sketch constraint field ${field} is neither LEFT nor RIGHT.`);
-    });
-    return { ...fields, type: dimension, length, halves: [halves[0]!, halves[1]!] };
+    return { ...fields, type: dimension, length, halves };
   }
   if (given === "NONE") return regenError(call, "SKETCH_CONSTRAINT_UNKNOWN");
   return call.unsupported(`Sketch constraint ${given} is not supported locally yet.`);

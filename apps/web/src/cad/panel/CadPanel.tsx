@@ -468,6 +468,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
         source={source}
         revision={modelRevision(source, copy, batch)}
         facts={{ source, localResult: result, milestone: isMilestoneShown ? milestone : null }}
+        isHeld={isFlipped}
       >
         {(phase, viewer, visibleShape, failure) => (
           <OpenedPartStudio

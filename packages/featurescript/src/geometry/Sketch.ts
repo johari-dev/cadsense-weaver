@@ -460,9 +460,9 @@ export interface SketchCopy {
   readonly steps: readonly [number, number];
 }
 
-/** An `skConstraint`, with its references resolved against the sketch's entities. */
-export type Half = 1 | -1;
+type Half = 1 | -1;
 
+/** An `skConstraint`, with its references resolved against the sketch's entities. */
 export type SketchConstraint = {
   readonly id: string;
   readonly first: SketchRef | null;

@@ -154,7 +154,9 @@ export function CadModelView<Source extends CadShownSource, Facts>(
       model.close();
     };
   }, [environmentId, threadId]);
-  const show = useEffectEvent(() => opened.current?.show(props.source, revision));
+  const show = useEffectEvent(() =>
+    opened.current?.show({ source: props.source, revision, isHeld: props.isHeld ?? false }),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- before the effect below, so that they are known when the store tells what is on screen
   useLayoutEffect(() => {
     const known = factsOf.current;
@@ -168,7 +170,7 @@ export function CadModelView<Source extends CadShownSource, Facts>(
     requested.current = request;
     show();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- another attempt asks for the same again
-  }, [request, attempt]);
+  }, [request, props.isHeld, attempt]);
 
   return (
     <div className="relative size-full">

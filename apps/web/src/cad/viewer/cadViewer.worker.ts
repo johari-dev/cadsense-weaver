@@ -28,6 +28,7 @@ import {
   orbit,
   pan,
   pixelsInside,
+  projectPoint,
   retarget,
   STANDARD_VIEWS,
   TAN_HALF_FOV,
@@ -85,6 +86,8 @@ let clay = false;
 
 interface Shown extends Omit<CadScene, "clay"> {
   readonly modelId: string;
+  /** Took over from another version with "current". */
+  readonly isLookedAt: boolean;
   /** With its parts at `places`. */
   readonly model: CadGpuModel;
   readonly places: CadPlaces | null;
@@ -98,7 +101,12 @@ interface Shown extends Omit<CadScene, "clay"> {
 /** What was asked for. The next frame draws it. */
 let shown: Shown | null = null;
 /** What `show` replaced and where its camera was headed, to go back to if the new one is never drawn. */
-let replaced: { scene: Shown; goal: CadCamera | null; nextView: typeof nextView } | null = null;
+let replaced: {
+  scene: Shown;
+  goal: CadCamera | null;
+  nextView: typeof nextView;
+  arriving: typeof arriving;
+} | null = null;
 /** What the canvas holds, and the size it was drawn for. */
 let onCanvas:
   | (Omit<CadScene, "highlights" | "clay"> &
@@ -116,10 +124,15 @@ let frame = 0;
 /** The frame that last moved the camera. Null when it is about to start. */
 let movedAt: number | null = null;
 let dirty = false;
-/** A `show` waiting for its picture to reach the canvas. `keeps` is whether it asked for "current". */
+/** A `show` waiting for its picture to reach the canvas. `keeps` is whether it keeps the camera. */
 let showing: { call: number; drawn: boolean; keeps: boolean } | null = null;
 /** A `setView` waiting for the canvas to have a size and for `show` to have drawn its own camera. */
 let nextView: Extract<CadViewerMessage, { type: "view" }> | null = null;
+
+/** A version shown with "in-view" that still has to be compared with the one before, once it is drawn. */
+let arriving: { readonly animate: boolean; readonly margin: FitMargin } | null = null;
+/** The corners of the one before, leaving out those that were only looked at. */
+let grewFrom: ReadonlyArray<Vec3> | null = null;
 
 /** A new model waiting to fit once the canvas has a size. */
 let fitFrom: { margin: FitMargin } | null = null;
@@ -151,6 +164,11 @@ function onFrame(now: number) {
     };
     fitFrom = null;
     dirty = true;
+  }
+  if (arriving && !showing) {
+    const { animate, margin } = arriving;
+    arriving = null;
+    if (!nextView && hasOutgrownView()) receive({ type: "view", view: "fit", animate, margin });
   }
   if (nextView && !showing) {
     const view = nextView;
@@ -237,6 +255,7 @@ function abandonShow(cause: unknown) {
   movedAt = null;
   fitFrom = null;
   nextView = replaced?.nextView ?? null;
+  arriving = replaced?.arriving ?? null;
   shown = replaced?.scene ?? null;
   replaced = null;
   hoverPending = true;
@@ -272,6 +291,20 @@ function fitted(
       y: (margin.y * size.ratio) / size.height,
     },
   );
+}
+
+const cornersOf = ({ model, explode }: Shown) => [...partCorners(model.geometry, explode)];
+
+/** Whether the version before was all in the picture that the camera is headed for, and this one is not. */
+function hasOutgrownView() {
+  if (!shown || !grewFrom) return false;
+  const camera = goal ?? shown.camera;
+  const isInView = (corners: ReadonlyArray<Vec3>) =>
+    corners.every((corner) => {
+      const at = projectPoint(camera, corner, size.width, size.height);
+      return at !== null && at.x >= 0 && at.y >= 0 && at.x <= size.width && at.y <= size.height;
+    });
+  return isInView(grewFrom) && !isInView(cornersOf(shown));
 }
 
 function moveTo(camera: CadCamera, milliseconds: number) {
@@ -388,19 +421,23 @@ function focused(
   };
 }
 
-function show({ modelId, camera: asked, margin }: CadViewerCalls["show"]["input"], call: number) {
+function show(input: CadViewerCalls["show"]["input"], call: number) {
+  const { modelId, camera: asked, animate, margin } = input;
+  const keeps = asked === "current" || asked === "in-view";
   const model = models.get(modelId);
   if (!model) throw new CadViewerError({ reason: "not-loaded" });
   if (showing) fail(showing.call)(new CadViewerError({ reason: "superseded" }));
   const neverDrawn = showing !== null && !showing.drawn;
   if (!neverDrawn) {
     clearHover();
-    replaced = shown && { scene: shown, goal, nextView };
+    replaced = shown && { scene: shown, goal, nextView, arriving };
+    if (shown && !shown.isLookedAt && !arriving) grewFrom = cornersOf(shown);
   }
   // A model that was never drawn has no view to carry on from, unless it was itself carrying one on.
   const last = neverDrawn && !showing?.keeps ? (replaced?.scene ?? null) : shown;
-  const kept = asked === "current" ? last : null;
-  const camera = asked === "current" ? null : asked;
+  const kept = keeps ? last : null;
+  const camera = keeps ? null : asked;
+  const isLookedAt = kept !== null && asked === "current";
   showing = { call, drawn: false, keeps: kept !== null };
   if (!kept || kept !== shown) {
     goal = kept ? (replaced?.goal ?? null) : null;
@@ -413,6 +450,7 @@ function show({ modelId, camera: asked, margin }: CadViewerCalls["show"]["input"
     const [places, focus] = [kept?.places ?? null, kept?.focus ?? null];
     shown = {
       modelId,
+      isLookedAt,
       model: placed(model, places),
       places,
       focus,
@@ -425,7 +463,9 @@ function show({ modelId, camera: asked, margin }: CadViewerCalls["show"]["input"
       // Until the next frame, which fits it.
       camera: kept?.camera ?? camera ?? NO_CAMERA,
     };
-  } else shown = { ...before, camera: camera ?? before.camera };
+  } else shown = { ...before, isLookedAt, camera: camera ?? before.camera };
+  // Not out of the hand of somebody who is turning it.
+  arriving = kept && asked === "in-view" && !dragging ? { animate, margin } : null;
   hoverPending = true;
   requestFrame();
 }
@@ -689,6 +729,7 @@ function receive(message: CadViewerMessage) {
     case "drag": {
       clearHover();
       dragging = true;
+      arriving = null;
       const [dx, dy] = message.by;
       const from = goal ?? shown.camera;
       return moveTo(

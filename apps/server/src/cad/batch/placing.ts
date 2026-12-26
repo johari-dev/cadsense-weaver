@@ -1,5 +1,6 @@
 import type {
   CadAssembly,
+  CadHold,
   CadPieceChange,
   CadPlace,
   CadPlacedId,
@@ -80,6 +81,16 @@ export const findPart = (robot: Robot, { source, partId, place }: Insert, id?: s
       (id === undefined || at === id) &&
       piece.what === wanted &&
       isSamePlace(piece.place, place),
+  );
+};
+
+/** Whether a part at the top is still the one that a new part was to be held to. */
+export const isHoldable = (robot: Robot, { to, what }: CadHold) => {
+  const piece = partsOf(robot).get(to);
+  const { documentId, elementId, versionId, configuration, partId } = what;
+  return (
+    piece?.path.length === 1 &&
+    piece.what === JSON.stringify([documentId, elementId, versionId, configuration, partId])
   );
 };
 

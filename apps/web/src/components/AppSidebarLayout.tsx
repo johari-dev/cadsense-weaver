@@ -39,6 +39,8 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { DraftCads } from "../cad/DraftCads";
+import { StartLinkDrop } from "../cad/start/StartLinkDrop";
+import { startSlots } from "../cad/start/startSlots";
 import { CAD_ENABLED } from "../cad/enabled";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
@@ -465,6 +467,7 @@ export function AppSidebarLayout({
         {children}
         <BackgroundThreadAnnouncer />
         {CAD_ENABLED ? <DraftCads /> : null}
+        {startSlots.isOffered ? <StartLinkDrop /> : null}
         <RecentThreadSwitcher />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
