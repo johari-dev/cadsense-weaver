@@ -931,9 +931,6 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         readMcpResource:
           options.mcp?.readMcpResource ??
           (() => Effect.die("ClaudeQueryFake: unexpected readMcpResource")),
-        mcpAuthenticate: () => Effect.succeed(null),
-        mcpSubmitOAuthCallbackUrl: () => Effect.void,
-        reconnectMcpServer: () => Effect.void,
         callMcpTool:
           options.mcp?.callMcpTool ?? (() => Effect.die("ClaudeQueryFake: unexpected callMcpTool")),
         listPermissionRules: options.mcp?.listPermissionRules ?? Effect.succeed([]),

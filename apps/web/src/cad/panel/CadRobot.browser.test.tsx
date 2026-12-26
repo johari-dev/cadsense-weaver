@@ -930,7 +930,8 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   const back = button("Back to Practice robot");
   const changes = button("3 changes");
   const send = button("Send to Onshape");
-  for (const control of [back, changes, send]) {
+  const another = button("Open another CAD in a new thread");
+  for (const control of [back, another, changes, send]) {
     await expect.element(control).toBeInViewport({ ratio: 1 });
     await vi.waitFor(() =>
       expect(control.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44),
@@ -939,6 +940,8 @@ it("fits the part controls beside the way back to the robot on touch screens", a
   await expect
     .element(page.getByRole("img", { name: "3 pieces in it" }))
     .toBeInViewport({ ratio: 1 });
+  const topOf = (control: typeof send) => control.element().getBoundingClientRect().top;
+  expect(topOf(another)).toBe(topOf(send));
   await shot("robot-part-touch");
   await changes.click();
   await expect.element(page.getByRole("list", { name: "Changes" })).toBeVisible();
@@ -1965,13 +1968,33 @@ it("puts a dragged part under the pointer however it gets there, also far from t
   await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 5]));
 });
 
+it("keeps the bought part controls in view above hundreds of rows", async () => {
+  const pieces = Array.from({ length: 300 }, (_, n) => piece(`panel${n}`, `Panel ${n}`, PLATE));
+  await using _app = await openRobot({ assembly: robot({}, pieces), bought: [] }, 360, buyer);
+  const add = button("Add a bought part");
+  await expect.element(add).toBeVisible();
+  await list.screenshot({ path: "__screenshots__/cad-panel/bought-long.png" });
+  await expect.element(add).toBeInViewport({ ratio: 1 });
+  await add.click();
+  const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await expect.element(field).toBeInViewport({ ratio: 1 });
+  await expect.element(button("Load")).toBeInViewport({ ratio: 1 });
+  await add.click();
+  await expect.element(field).not.toBeInTheDocument();
+});
+
 it("L4 L10 L16 loads a bought part from a link, asks which one, and puts it over the robot", async () => {
   await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await list.screenshot({ path: "__screenshots__/cad-panel/bought-list.png" });
+  await expect.element(field).not.toBeInTheDocument();
+  await button("Add a bought part").click();
   await expect.element(field).toBeVisible();
   await expect.element(button("Load")).toBeDisabled();
   const url = "https://cad.onshape.com/documents/several";
   await field.fill(url);
+  await expect.element(button("Add a bought part")).toBeDisabled();
+  await expect.element(field).toHaveValue(url);
   await shot("robot-bought-field");
   await button("Load").click();
   await expect
@@ -2012,6 +2035,7 @@ it("L8 says why a link was refused until another one is typed, and offers nothin
   {
     await using app = await openRobot({ ...withNew([]), bought: [] }, 760, buyer);
     const field = page.getByRole("textbox", { name: "Link of a bought part" });
+    await button("Add a bought part").click();
     app.cad.refuse(new CadRequestError({ reason: "no-version" }));
     await field.fill("https://cad.onshape.com/documents/w");
     await button("Load").click();
@@ -2023,6 +2047,7 @@ it("L8 says why a link was refused until another one is typed, and offers nothin
   }
   await using _app = await openRobot(withNew(BRACES));
   await expect.element(badge(2)).toBeVisible();
+  await expect.element(button("Add a bought part")).not.toBeInTheDocument();
   await expect
     .element(page.getByRole("textbox", { name: "Link of a bought part" }))
     .not.toBeInTheDocument();
@@ -2116,12 +2141,16 @@ it("keeps the send and the parts list usable in a narrow touch panel", async ({
     badge(2),
     button("Show the robot"),
     send,
+    button("Open another CAD in a new thread"),
   ]) {
     await expect.element(control).toBeInViewport({ ratio: 1 });
     await vi.waitFor(() =>
       expect(control.element().getBoundingClientRect().height).toBeGreaterThanOrEqual(44),
     );
   }
+  // Beside the way back, however much is there.
+  const topOf = (control: typeof send) => control.element().getBoundingClientRect().top;
+  expect(topOf(send)).toBe(topOf(button("Back to Gearbox plate")));
   await panel.screenshot({ path: "__screenshots__/cad-panel/robot-bar-touch.png" });
   await expect.element(send).toHaveAccessibleDescription(/3 changes, 2 new parts/);
   await parts.click();
@@ -2370,6 +2399,7 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   const url = "https://cad.onshape.com/documents/one";
   await using app = await openRobot({ ...withNew(BRACES), bought: [LOADED] }, 760, buyer);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await button("Add a bought part").click();
   const picked = page.getByText(/^From another document, version/);
   // What was picked is taken back, so nothing is.
   await app.click("placed-1");
@@ -2386,6 +2416,7 @@ it("picks a loaded part only if the user has gone on to nothing else, and says i
   // An arrow in the hand stays there.
   await button(/^\d+ parts/).click();
   await app.click("placed-2");
+  await button("Add a bought part").click();
   await field.fill(url);
   await button("Load").click();
   await expect.element(field).toHaveValue("");
@@ -2910,10 +2941,12 @@ it("G2 keeps a link of a bought part and the choice behind it", async () => {
   await using app = await openRobot({ ...world, draft: draftOf(CHANGES, 4) }, 760, buyer);
   const agent = agentIn(app, world);
   const field = page.getByRole("textbox", { name: "Link of a bought part" });
+  await button("Add a bought part").click();
   await field.fill("https://cad.onshape.com/documents/several");
   await button("Load").click();
   const question = page.getByText("There are several parts in version V4. Which one?");
   await expect.element(question).toBeVisible();
+  await expect.element(button("Add a bought part")).toBeDisabled();
   await agent.draws();
   await expect.element(question).toBeVisible();
   await button("Gear 40T").click();

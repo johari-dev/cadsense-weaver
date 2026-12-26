@@ -22,6 +22,7 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 // Its first transform is slow; importing it here keeps that out of the tests' timeout.
 import "~/components/ChatView";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
@@ -132,7 +133,7 @@ async function openScreen(at = "/new", hasProjects = true) {
   const router = getRouter(createMemoryHistory({ initialEntries: [at] }));
   await router.load();
   stack.use(await render(<AppRoot router={router} />, { router: false }));
-  await expect.element(field).toBeVisible();
+  if (at !== "/") await expect.element(field).toBeVisible();
   return Object.assign(stack, {
     cad,
     server,
@@ -486,4 +487,138 @@ it("S8 does not come back at a start with projects", async () => {
   await act(() => app.router.navigate({ to: "/" }));
   await vi.waitFor(() => expect(app.path()).toMatch(/^\/draft\//));
   expect([PROJECT_ID, ROBOT, SCRATCH]).toContain(app.chat()?.projectId);
+});
+
+/** As with the mouse. Tells whether the app has taken it. */
+const dropped = (target: Element, type: string, data: string) => {
+  const dataTransfer = new DataTransfer();
+  dataTransfer.setData(type, data);
+  const event = new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+const drop = async (target: Element, type: string, data: string) => {
+  let isTaken = false;
+  await act(() => void (isTaken = dropped(target, type, data)));
+  return isTaken;
+};
+
+it("W1 W2 opens a link that is pasted into Add project", async () => {
+  await using app = await openScreen("/");
+  await vi.waitFor(() => expect(app.path()).toMatch(/^\/draft\//));
+  const before = app.path();
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const input = page.getByRole("dialog").getByRole("combobox");
+  await expect.element(input).toHaveValue("~/");
+  await input.fill(`~/${LINK}`);
+  await expect
+    .element(page.getByRole("option", { name: "Open this Onshape link in a project" }))
+    .toBeVisible();
+  await shot("add-project");
+  // W10: nothing takes it for a folder.
+  await expect
+    .element(page.getByRole("button", { name: /^(Create & )?Add/ }))
+    .not.toBeInTheDocument();
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.path()).not.toBe(before);
+  expect(app.server.asked[0]).toEqual({ read: LINK });
+  // W6: it was for that one time.
+  await act(() => app.router.navigate({ to: "/new" }));
+  await expect.element(field).toHaveValue("");
+  expect(app.server.asked).toHaveLength(2);
+});
+
+it("W3 leaves paths and searches alone that are no link", async () => {
+  await using app = await openScreen("/");
+  await vi.waitFor(() => expect(app.path()).toMatch(/^\/draft\//));
+  await act(() => openCommandPalette());
+  const input = page.getByRole("dialog").getByRole("combobox");
+  for (const text of [
+    "onshape",
+    "onshape.com/documents/robot",
+    "~/projects/cad.onshape.com/documents/robot",
+    "https://notonshape.com/documents/robot",
+    "https://example.com/?next=https://cad.onshape.com/documents/robot",
+    `look at ${LINK}`,
+    "/cad.onshape.com/documents/robot",
+    "\\\\cad.onshape.com\\documents\\robot",
+  ]) {
+    await input.fill(text);
+    await expect.element(input).toHaveValue(text);
+    expect(page.getByRole("option", { name: /Onshape link/ }).elements(), text).toEqual([]);
+  }
+  const offer = page.getByRole("option", { name: /Onshape link/ });
+  await input.fill(LINK.replace("https://", ""));
+  await expect.element(offer).toBeVisible();
+  // W7: where nobody can sign in, the palette is as before.
+  startSlots.isOffered = false;
+  await input.fill(LINK);
+  await expect.element(input).toHaveValue(LINK);
+  expect(offer.elements()).toEqual([]);
+});
+
+it("W4 W5 opens a link that is dropped on the window, and no other drop", async () => {
+  await using app = await openScreen("/");
+  await vi.waitFor(() => expect(app.path()).toMatch(/^\/draft\//));
+  const chat = app.path();
+  const composer = page.getByTestId("composer-editor");
+  await expect.element(composer).toBeVisible();
+  expect(await drop(document.body, "text/uri-list", "https://example.com/part")).toBe(false);
+  expect(await drop(document.body, "text/plain", LINK)).toBe(false);
+  const comment = `# ${LINK}\r\nhttps://example.com/part`;
+  expect(await drop(document.body, "text/uri-list", comment)).toBe(false);
+  await drop(composer.element(), "text/uri-list", LINK);
+  expect(app.path()).toBe(chat);
+  expect(app.server.asked).toEqual([]);
+
+  // While another one is still opening.
+  app.server.wait = Effect.never;
+  await drop(document.body, "text/uri-list", LINK);
+  await expect.element(page.getByText("Opening Practice robot")).toBeVisible();
+  app.server.wait = Effect.void;
+  const other = `${LINK}/other`;
+  app.server.link = () => ({ ...TAB, url: other, name: "Other robot" });
+  expect(await drop(document.body, "text/uri-list", other)).toBe(true);
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.server.asked.at(-1)).toMatchObject({ open: { url: other } });
+});
+
+it("W8 opens a link that is dropped on the very first screen", async () => {
+  await using app = await openScreen("/welcome");
+  await drop(document.body, "text/uri-list", LINK);
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  expect(app.server.asked.at(-1)).toMatchObject({ open: { url: LINK } });
+});
+
+it("W9 forgets a link whose way to the screen was blocked", async () => {
+  await using app = await openScreen("/");
+  await vi.waitFor(() => expect(app.path()).toMatch(/^\/draft\//));
+  const unblock = app.router.history.block({ blockerFn: () => true });
+  await drop(document.body, "text/uri-list", LINK);
+  unblock();
+  await act(() => app.router.navigate({ to: "/new" }));
+  await expect.element(button("Just chat")).toBeVisible();
+  await expect.element(field).toHaveValue("");
+  expect(app.server.asked).toEqual([]);
+});
+
+it("W13 leaves nothing in the history of a link that another one overtook", async () => {
+  await using app = await openScreen();
+  // A page that is there for good, unlike an empty chat of the same project.
+  const before = "/settings/about";
+  await act(() => app.router.navigate({ to: before }));
+  const second = `${LINK}/second`;
+  app.server.link = (url) => ({ ...TAB, url });
+  // Both before the screen is there.
+  await act(() => {
+    dropped(document.body, "text/uri-list", LINK);
+    dropped(document.body, "text/uri-list", second);
+  });
+  await vi.waitFor(() => expect(app.chat()?.projectId).toBe(ROBOT));
+  await act(() => app.router.history.back());
+  await vi.waitFor(() => expect(app.path()).toBe(before));
+  expect(app.server.asked.filter((one) => "open" in one)).toMatchObject([
+    { open: { url: second } },
+  ]);
 });

@@ -62,6 +62,8 @@ function requestErrorText(reason: CadRequestError["reason"], resolve: MessageRes
     case "unknown-placed-part":
       return resolve(msg("This new part is gone. It was taken back, or it is in Onshape by now."));
     case "not-placeable":
+    // Only agents can hold a part to another one until the panel can.
+    case "not-holdable":
       return resolve(msg("This part cannot be placed there."));
     case "placed-part-gone":
       return resolve(
@@ -254,6 +256,16 @@ export const needsOnshapeOpened = (error: unknown): boolean =>
   isCadError(error) &&
   error._tag === "OnshapeBlockedError" &&
   (error.reason === "blocked" || error.retryAfterSeconds === undefined);
+
+/**
+ * Whether another Onshape account could end this error than the one that is signed in now, `accountId`. For a
+ * document that this one may not open, nobody knows which.
+ */
+export const needsOtherAccount = (error: unknown, accountId: string): boolean =>
+  isCadError(error) &&
+  (error._tag === "OnshapeWrongAccountError"
+    ? error.expected !== accountId
+    : error._tag === "CadRequestError" && error.reason === "no-access");
 
 /**
  * Why this computer stopped building a shape, for people. What the engine says about a feature that it

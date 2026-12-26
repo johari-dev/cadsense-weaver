@@ -282,9 +282,6 @@ catalogs:
     remark-rehype:
       specifier: 11.1.2
       version: 11.1.2
-    tldts:
-      specifier: 7.4.2
-      version: 7.4.2
     unified:
       specifier: 11.0.5
       version: 11.0.5
@@ -351,7 +348,7 @@ patchedDependencies:
   '@legendapp/list@3.9.0': 3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
   '@pierre/diffs@1.7.0-beta.4': 5eae399aa4f300d5c757e3bb1a3d17bb2425f338aafcd71f21cfe34cb5e63389
-  '@pierre/trees@1.0.0': fccf9082148350770770aeeff5bea37630c15a2509a71fa1067b1255c53a2eb8
+  '@pierre/trees@1.0.0': 8e81bb7036ca7b991d1134a83d76d6ae4adb59d9bdb3d9ba1697605f0d222102
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   app-builder-lib@26.16.1: d903220821135ea7603c2e0c6f317884910f1501a3605050867d1c38148b4dcb
   dbus-next@0.10.2: cfff57561b0ee59b5addb3b2e6c6f20906e967507a530ab67e8db8108e520ba4
@@ -505,12 +502,6 @@ importers:
       saxes:
         specifier: 6.0.0
         version: 6.0.0
-      smol-toml:
-        specifier: 1.9.1
-        version: 1.9.1
-      tldts:
-        specifier: 'catalog:'
-        version: 7.4.2
       undici:
         specifier: 8.12.4
         version: 8.12.4
@@ -607,7 +598,7 @@ importers:
         version: 1.7.0-beta.4(patch_hash=5eae399aa4f300d5c757e3bb1a3d17bb2425f338aafcd71f21cfe34cb5e63389)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@pierre/trees':
         specifier: 1.0.0
-        version: 1.0.0(patch_hash=fccf9082148350770770aeeff5bea37630c15a2509a71fa1067b1255c53a2eb8)(@pierre/theme@2.0.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
+        version: 1.0.0(patch_hash=8e81bb7036ca7b991d1134a83d76d6ae4adb59d9bdb3d9ba1697605f0d222102)(@pierre/theme@2.0.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
       '@pierre/words':
         specifier: file:deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz
         version: file:apps/web/deps/pierre-words-0.2.2-t3.8-5c62bf54.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
@@ -7012,13 +7003,6 @@ packages:
     resolution: {integrity: sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A==}
     engines: {node: '>=14.0.0'}
 
-  tldts-core@7.4.2:
-    resolution: {integrity: sha512-nwEyF4vl4RSJjwSjBUmOSxc3BFPoIFdlRthJ6e+5v9P3bHNsoD06UjuqMUspqp7vsEZ1beaHi1km+optiE17yA==}
-
-  tldts@7.4.2:
-    resolution: {integrity: sha512-kCwffuaH8ntKtygnWe1b4BJKWiCUH30n5KfoTr6IchcXOwR7chAOFJxFrH3vjANafUYrIA4a7SDL+nn7SiR4Sw==}
-    hasBin: true
-
   tmp-promise@3.0.3:
     resolution: {integrity: sha512-RwM7MoPojPxsOBYnyd2hy0bxtIlVrihNs9pj5SUvY8Zz1sQcQG2tG1hSr8PDxfgEB8RNKDhqbIlroIarSNDNsQ==}
 
@@ -8984,7 +8968,7 @@ snapshots:
       react-dom: 19.3.0(react@19.3.0)
       shiki: 4.6.0
 
-  '@pierre/trees@1.0.0(patch_hash=fccf9082148350770770aeeff5bea37630c15a2509a71fa1067b1255c53a2eb8)(@pierre/theme@2.0.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)':
+  '@pierre/trees@1.0.0(patch_hash=8e81bb7036ca7b991d1134a83d76d6ae4adb59d9bdb3d9ba1697605f0d222102)(@pierre/theme@2.0.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)':
     dependencies:
       '@pierre/theming': 1.0.2(@pierre/theme@2.0.0)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(shiki@4.6.0)
       preact: 11.0.0-beta.0
@@ -13227,12 +13211,6 @@ snapshots:
   tinypool@2.2.0: {}
 
   tinyrainbow@3.2.0: {}
-
-  tldts-core@7.4.2: {}
-
-  tldts@7.4.2:
-    dependencies:
-      tldts-core: 7.4.2
 
   tmp-promise@3.0.3:
     dependencies:

@@ -1134,11 +1134,12 @@ describe("19. measuring at fixed-order speed", () => {
     const [adaptiveArea, fixedArea] = [area(true), area(false)];
     const adaptiveVolume = integrate(oc, body!.shape, 3, true);
     const fixedVolume = integrate(oc, body!.shape, 3, false);
-    // Fixed order is measurably off here, and the runtime matches the adaptive values.
+    // Fixed order is measurably off here. The ball less the hole is 3350.742073 mm3: the hole's disk
+    // integrated over the ball's chord lengths, and its area 1522.561962 mm2. It's cut along curves OpenCascade fits.
     expect(Math.abs(fixedArea / adaptiveArea - 1)).toBeGreaterThan(1e-10);
     expect(Math.abs(fixedVolume / adaptiveVolume - 1)).toBeGreaterThan(1e-10);
-    expect(Math.abs(numberVariable(run, "area") / adaptiveArea - 1)).toBeLessThan(1e-13);
-    expect(Math.abs(numberVariable(run, "volume") / adaptiveVolume - 1)).toBeLessThan(1e-13);
+    expect(Math.abs(numberVariable(run, "area") / 1522.56196214e-6 - 1)).toBeLessThan(5e-8);
+    expect(Math.abs(numberVariable(run, "volume") / 3350.742073211e-9 - 1)).toBeLessThan(5e-8);
   });
 
   it("see a face's new size after an operation changes it", () => {
@@ -1749,8 +1750,8 @@ describe("23. measuring edges", () => {
     oc.BRepGProp.LinearProperties(edge, props, false, false);
     return props.Mass();
   };
-  // A quadratic spline through three points, bent 90 degrees.
-  const bend = `opFitSpline(context, id + "bend", { "points" : [vector(0, 0, 0) * millimeter, vector(40, 0, 0) * millimeter, vector(40, 40, 0) * millimeter] });`;
+  // A parabola through three points, bent 90 degrees.
+  const bend = `opCreateBSplineCurve(context, id + "bend", { "bSplineCurve" : bSplineCurve({ "degree" : 2, "isPeriodic" : false, "controlPoints" : [vector(0, 0, 0) * millimeter, vector(60, -20, 0) * millimeter, vector(40, 40, 0) * millimeter] }) });`;
 
   it("measure a bent spline's length and centroid, and compare it by length", async () => {
     const oc = await loadOcct();

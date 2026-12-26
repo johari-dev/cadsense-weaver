@@ -34,6 +34,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpClientOAuth from "./McpClientOAuth.ts";
+import { storeSignIn } from "./McpClientOAuth.testkit.ts";
 import * as McpGateway from "./McpGateway.ts";
 import * as McpGatewayHttp from "./McpGatewayHttp.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -84,24 +85,10 @@ const mockUpstream = Effect.acquireRelease(
               response.end(JSON.stringify(value));
             };
             const path = (request.url ?? "").split("?")[0] ?? "";
-            if (path.startsWith("/.well-known/oauth-protected-resource")) {
-              const resource = path.slice("/.well-known/oauth-protected-resource".length) || "/mcp";
-              return json(200, { resource: `${base}${resource}`, authorization_servers: [base] });
-            }
-            if (path === "/.well-known/oauth-authorization-server") {
-              return json(200, {
-                issuer: base,
-                authorization_endpoint: `${base}/authorize`,
-                token_endpoint: `${base}/token`,
-                registration_endpoint: `${base}/register`,
-              });
-            }
-            if (path === "/register") return json(201, { client_id: "registered" });
             if (path === "/token") {
-              const form = new URLSearchParams(body);
-              return form.get("grant_type") === "refresh_token"
+              return new URLSearchParams(body).get("grant_type") === "refresh_token"
                 ? json(200, { access_token: "second", expires_in: 3600 })
-                : json(200, { access_token: "first", expires_in: 3600, refresh_token: "r" });
+                : json(400, { error: "unsupported_grant_type" });
             }
             hits.push({ path, headers: request.headers, body });
             if (path === "/moved") {
@@ -111,13 +98,7 @@ const mockUpstream = Effect.acquireRelease(
             if (path !== "/mcp") return json(404, {});
             const token = (request.headers.authorization ?? "").replace(/^Bearer /, "");
             if (refused.has(token)) {
-              return json(
-                401,
-                { error: "invalid_token" },
-                {
-                  "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource"`,
-                },
-              );
+              return json(401, { error: "invalid_token" });
             }
             const message = JSON.parse(body) as {
               id?: number;
@@ -253,9 +234,11 @@ const makeShared = () => {
   return Layer.mergeAll(
     McpGateway.layer.pipe(
       Layer.provideMerge(McpClientOAuth.layer),
-      Layer.provide(ServerSecretStore.layer),
+      Layer.provideMerge(ServerSecretStore.layer),
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-gateway-test-" })),
-      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer),
+      ),
     ),
     layerEventSink,
     IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
@@ -370,14 +353,9 @@ const handlerFor = (
 const rpc = (method: string, id = 1, params: object = {}) =>
   JSON.stringify({ jsonrpc: "2.0", id, method, params });
 
-const signIn = Effect.fn("signIn")(function* (server: ResolvedMcpServer) {
-  const oauth = yield* McpClientOAuth.McpClientOAuth;
-  const approved = new URL((yield* oauth.start(server)).authorizationUrl);
-  const callback = new URL(approved.searchParams.get("redirect_uri")!);
-  callback.searchParams.set("code", "c");
-  callback.searchParams.set("state", approved.searchParams.get("state")!);
-  yield* oauth.complete(server, callback.toString());
-});
+/** Signed in with "first", which lasts longer than any test. */
+const signedIn = (server: ResolvedMcpServer, issuer: string) =>
+  storeSignIn(server, issuer, { expiresAt: Number.MAX_SAFE_INTEGER });
 
 const setup = Effect.gen(function* () {
   const upstream = yield* mockUpstream;
@@ -400,7 +378,7 @@ const setup = Effect.gen(function* () {
     name: "files",
     transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
   };
-  yield* signIn(logs).pipe(Effect.provide(services));
+  yield* signedIn(logs, upstream.base).pipe(Effect.provide(services));
   const gateway = Context.get(services, McpGateway.McpGateway);
   const servers = [unsigned, local, logs];
   const route = (enabled = true) =>
@@ -716,7 +694,7 @@ it.live("never follows an upstream redirect with the token", () =>
       name: "moved",
       transport: { type: "http", url: `${upstream.base}/moved`, headers: [] },
     };
-    yield* signIn(moved).pipe(Effect.provide(services));
+    yield* signedIn(moved, upstream.base).pipe(Effect.provide(services));
     yield* gateway.route({
       enabled: true,
       providerInstanceId: claude,

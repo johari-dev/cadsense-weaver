@@ -57,7 +57,7 @@ import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
-import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
+import { shellStreamItemFromThreadShell, toShellApplicationEvent } from "./ShellStream.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
@@ -1815,6 +1815,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-lifecycle-delete"),
         threadId,
       });
+      const deletion = toShellApplicationEvent(remove.storedEvents[0]!);
+      if (!("event" in deletion)) return yield* Effect.die("Expected a thread deletion");
       const deletedShell = yield* orchestrator.getShellSnapshot();
       assert.notInclude(
         deletedShell.threads.map((thread) => thread.id),
@@ -1826,12 +1828,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       assert.deepEqual(
         shellStreamItemFromThreadShell({
-          stored: remove.storedEvents[0]!,
+          stored: deletion,
           shell: yield* orchestrator.getThreadShell(threadId),
         }),
         {
           kind: "thread.removed",
           sequence: remove.sequence,
+          deleted: true,
           location: "active",
           threadId,
         },

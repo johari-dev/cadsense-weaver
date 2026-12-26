@@ -440,12 +440,22 @@ describe("Spec: Environment Shell Synchronization", () => {
         Shell.acceptSub(box, {
           exact: { ...FAMILY_FLAGS, ...SHELL_WIRE_FLAGS, requestCompletionMarker: true },
         }),
-        Shell.push(box, Shell.snapshot(99), Shell.synced()),
+        Shell.push(box, Shell.snapshot(99), Shell.synced(), {
+          kind: "thread.removed",
+          location: "active",
+          threadId: v2ThreadShell.id,
+          sequence: 100,
+          deleted: true,
+        }),
         Story.advance("1 millis"),
         Shell.expectNoSnapshot(box),
         Shell.releaseConfig(box, { awaitPhase: "blocked" }),
         Story.advance("500 millis"),
         Shell.expectNoSnapshot(box, { notCached: true }),
+        Story.do("never touched the local transcript", ({ storage }) => {
+          expect(storage.counters.threadLoads).toBe(0);
+          expect(storage.counters.threadRemoves).toBe(0);
+        }),
       );
     },
   );

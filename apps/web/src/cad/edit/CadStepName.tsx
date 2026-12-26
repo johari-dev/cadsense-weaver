@@ -1,5 +1,8 @@
 import { type M, part, plural, useGT, useMessages } from "gt-react";
+import { FileDiffIcon } from "lucide-react";
 import { type ReactNode, use } from "react";
+
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 import { type DraftStep, SIZE_LABELS } from "./cadFeatures";
 
@@ -42,6 +45,8 @@ const stepText = (gt: ReturnType<typeof useGT>, m: M, step: DraftStep): string =
 /** Names one saved step. Suspends while it loads. */
 export function CadStepName(props: {
   readonly step: Promise<DraftStep | null>;
+  /** Use a compact count in the version list. Undo and redo use the full name. */
+  readonly compact?: boolean;
   /** Put before the name, and left out with it. */
   readonly prefix?: string;
   /** Shown when the step cannot be loaded. */
@@ -50,5 +55,25 @@ export function CadStepName(props: {
   const gt = useGT();
   const m = useMessages();
   const step = use(props.step);
-  return step === null ? props.fallback : `${props.prefix ?? ""}${stepText(gt, m, step)}`;
+  if (step === null) return props.fallback;
+  const label = stepText(gt, m, step);
+  if (props.compact && step.kind === "several") {
+    return (
+      <SharedTooltipTrigger
+        label={label}
+        render={
+          <span
+            role="img"
+            aria-label={label}
+            tabIndex={0}
+            className="inline-flex items-center gap-1 tabular-nums align-middle"
+          >
+            <FileDiffIcon aria-hidden className="size-3.5" />
+            {step.count}
+          </span>
+        }
+      />
+    );
+  }
+  return `${props.prefix ?? ""}${label}`;
 }

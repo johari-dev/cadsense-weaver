@@ -65,11 +65,12 @@ interface ActionState {
  * are branches: the server may settle a lost merge first, and then fail to delete the branch.
  */
 export function useCadActions(
-  { environmentId, threadId }: ScopedThreadRef,
+  threadRef: ScopedThreadRef,
   situation: string,
   /** Names the batch whose temporary branches are still there, for the user signed in now. */
   branches?: string,
 ) {
+  const { environmentId, threadId } = threadRef;
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
   const readLink = useAtomCommand(cadEnvironment.readLink, quiet);
@@ -124,6 +125,8 @@ export function useCadActions(
   if (failed !== null && !stillApplies) setState({ ...state, failed: null });
 
   return {
+    /** Of whose chat they are. */
+    threadRef,
     pending: state.pending,
     failed: stillApplies ? failed : null,
     /** Opens whatever the link leads to: an assembly, or else a Part Studio. */

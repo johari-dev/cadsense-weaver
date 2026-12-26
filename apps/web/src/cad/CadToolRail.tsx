@@ -61,10 +61,13 @@ export function HeaderButton(props: {
 export function CadModelArea({
   children,
   back,
+  another,
   comparing,
 }: {
   readonly children: ReactNode;
   readonly back?: ReactNode;
+  /** The way to another CAD, at the very end. */
+  readonly another?: ReactNode;
   readonly comparing?: boolean;
 }) {
   const [start, setStart] = useState<HTMLDivElement | null>(null);
@@ -72,9 +75,12 @@ export function CadModelArea({
   const [end, setEnd] = useState<HTMLDivElement | null>(null);
   return (
     <div className="@container/model group/model flex h-full min-h-0 flex-1 flex-col overflow-hidden [--cad-rail:3rem] pointer-coarse:[--cad-rail:3.5rem]">
-      <div className="hidden min-h-11 tabular-nums shrink-0 flex-wrap items-center justify-between gap-x-1 border-b px-2 py-1 has-[>div:not(:empty)]:flex">
+      <div className="hidden min-h-11 tabular-nums shrink-0 flex-wrap items-center justify-end gap-x-1 border-b px-2 py-1 has-[>div:not(:empty),>button]:flex">
         {/* Holding a milestone can hide every button. Keep their row in place. */}
-        <div ref={setStart} className="flex min-h-7 items-center gap-0.5 pointer-coarse:min-h-11">
+        <div
+          ref={setStart}
+          className="me-auto flex min-h-7 items-center gap-0.5 pointer-coarse:min-h-11"
+        >
           {back}
         </div>
         <div
@@ -89,6 +95,7 @@ export function CadModelArea({
           )}
         />
         <div ref={setEnd} className="flex items-center gap-1" />
+        {another}
       </div>
       <div
         data-cad-frame

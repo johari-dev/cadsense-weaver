@@ -167,7 +167,7 @@ const CadCheckTool = Tool.make("cad_check", {
     /** Absent when nothing that was sent waits for a merge. */
     sent: Schema.optional(Lines),
     parts: Lines,
-    notChecked: Lines,
+    notChecked: Schema.optional(Lines),
   }),
 })
   .annotate(Tool.Title, "Check the CAD draft")

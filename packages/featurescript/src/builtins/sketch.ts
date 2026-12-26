@@ -1,8 +1,11 @@
 import {
   addSketch,
+  crossingItself,
   degenerate,
+  describe,
   DIMENSION_TYPES,
   GEOMETRIC_CONSTRAINT_TYPES,
+  isFree,
   Sketch,
   withGuess,
   type SketchConstraint,
@@ -78,11 +81,19 @@ const sketchEntity =
   ([sketch, id, value], call) => {
     const { sketch: target } = sketchOf(call, sketch);
     const definition = map(call, value, "value");
+    /** Said by the replay of a spline, about its own points. */
+    const shapes = untag(definition.getField("replayedShapes"));
     const entity: SketchEntity = {
       ...build(call, definition),
       id: String(untag(id)),
       construction: untag(definition.getField("construction")) === true,
+      ...(shapes !== undefined && { shapes: String(shapes) }),
+      // Said by the replay too; std's calls have no way to.
+      ...(untag(definition.getField("replayedClockwise")) === true && { clockwise: true }),
     };
+    // What refers to a name two things have would find one or the other.
+    if (target.names(entity.id) || target.isNamedBy(entity))
+      return call.unsupported(twoNamed(entity.id));
     target.entities.push(entity);
     const named = (part: string) => `${entity.id}.${part}`;
     switch (entity.kind) {
@@ -135,6 +146,18 @@ function ellipseOf(call: BuiltinCall, value: FsMap) {
     minorRadius: optional(call, value, "minorRadius", 0),
   };
 }
+
+const twoNamed = (id: string) =>
+  `Two things in a sketch have the name ${id}, or that of one of its points. Give one another.`;
+
+const UNPLACED_SPLINE = {
+  kind: "spline",
+  degree: 1,
+  poles: [],
+  knots: [],
+  from: 0,
+  to: 0,
+} as const;
 
 /** A fit spline's points, parameters and end derivatives, checked the way std's docs describe. */
 function fitSplineOf(call: BuiltinCall, value: FsMap) {
@@ -369,14 +392,15 @@ const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
 
 /**
  * Reads an `skConstraint` definition, resolving its references against the sketch's entities and
- * the model, and narrowing its type to one the solver handles.
+ * the model, and narrowing its type to one the solver handles. Null for one that says no more than
+ * what's drawn.
  */
 function constraintOf(
   call: BuiltinCall,
   handle: SketchHandle,
   id: string,
   definition: FsMap,
-): SketchConstraint {
+): SketchConstraint | null {
   const { sketch } = handle;
   const given = String(untag(definition.getField("constraintType")));
   for (const [key] of definition.entries()) {
@@ -387,7 +411,16 @@ function constraintOf(
   const ref = (field: string) => {
     const name = untag(definition.getField(field));
     if (name === undefined) return null;
-    return sketch.ref(String(name)) ?? regenError(call, "SKETCH_MISSING_ENTITY");
+    const found = sketch.ref(String(name));
+    if (found) return found;
+    const curve = sketch.entities.find(
+      (entity) => isFree(entity) && String(name).startsWith(`${entity.id}.`),
+    );
+    if (curve)
+      return call.unsupported(
+        `A sketch constraint on ${String(name)}, which shapes ${curve.id} (${describe(curve)}), is not supported locally yet.`,
+      );
+    return regenError(call, "SKETCH_MISSING_ENTITY");
   };
   const anyOf = (fields: readonly string[]) =>
     fields.reduce<SketchRef | null>((found, field) => found ?? ref(field), null);
@@ -417,6 +450,15 @@ function constraintOf(
     direction: choice("direction", DIRECTIONS),
     alignment: choice("alignment", ALIGNMENTS),
   };
+  if (given === "BEZIER_DEGREE") {
+    const degree = value("bezierDegree");
+    const bezier = sketch.entities.find(({ id }) => id === localFirst?.entity);
+    if (bezier?.kind !== "bezier" || localFirst?.part || degree !== bezier.poles.length - 1)
+      return call.unsupported(
+        "A Bézier curve with another degree than it's drawn with is not supported locally yet.",
+      );
+    return null;
+  }
   if (LIES_ON.includes(given)) return { ...fields, type: "COINCIDENT" };
   // A diameter measured from a centerline: the point or line is half of it away.
   if (given === "CENTERLINE_DIMENSION") {
@@ -526,6 +568,14 @@ export const SKETCH_BUILTINS = {
     };
   }),
   skFitSpline: sketchEntity(fitSplineOf),
+  // Placed by an initial guess alone: a spline by its control points, such as one that follows
+  // other geometry.
+  skSpline: sketchEntity((call, value) =>
+    value.getField("guess") === undefined
+      ? UNPLACED_SPLINE
+      : call.unsupported("skSpline with a guess of its own is not supported locally yet."),
+  ),
+  skSplineSegment: sketchEntity(() => UNPLACED_SPLINE),
   /** Onshape's own numbers for entities, by id; read when the sketch solves (see `withGuess`). */
   skSetInitialGuess: ([sketch, guess], call) => {
     const { sketch: target } = sketchOf(call, sketch);
@@ -540,7 +590,10 @@ export const SKETCH_BUILTINS = {
     for (const [i, entity] of target.entities.entries()) {
       const numbers = target.guesses.get(entity.id);
       const placed = numbers ? withGuess(entity, numbers) : entity;
-      if (typeof placed !== "string") target.entities[i] = placed;
+      if (typeof placed === "string") continue;
+      // It has ends to name only now.
+      if (target.isNamedBy(placed)) return call.unsupported(twoNamed(placed.id));
+      target.entities[i] = placed;
     }
     return undefined;
   },
@@ -548,6 +601,7 @@ export const SKETCH_BUILTINS = {
     const handle = sketchOf(call, sketch);
     const { sketch: target } = handle;
     const constraint = constraintOf(call, handle, String(untag(id)), map(call, value, "value"));
+    if (!constraint) return undefined;
     const problem = checkConstraint([...target.entities, ...target.externals], constraint);
     if (problem)
       return "error" in problem
@@ -561,7 +615,9 @@ export const SKETCH_BUILTINS = {
     const entities = target.entities.map((entity) => {
       const guess = target.guesses.get(entity.id);
       const placed = guess ? withGuess(entity, guess) : entity;
-      return typeof placed === "string" ? call.unsupported(placed) : placed;
+      if (typeof placed === "string") return call.unsupported(placed);
+      if (guess && target.isNamedBy(placed)) return call.unsupported(twoNamed(placed.id));
+      return placed;
     });
     const solve = (constraints: readonly SketchConstraint[]) =>
       solveConstraints([...entities, ...target.externals], constraints, call.unsupported);
@@ -587,10 +643,15 @@ export const SKETCH_BUILTINS = {
     // Checked on the solved geometry: constraints may size what was drawn empty.
     if (solved.some(degenerate)) return regenError(call, "SKETCH_INPUT_INVALID");
     const oc = model.oc!;
+    const crossed = crossingItself(solved);
+    if (crossed)
+      return call.unsupported(
+        `${crossed.id} (${describe(crossed)}) crosses or touches itself, and which regions that makes is not supported locally yet.`,
+      );
     const before = model.geometry.entities;
     model.geometry = addSketch(oc, model.geometry, target, solved);
     recordOwnerPlane(oc, model, before, target.plane);
-    // How Onshape runs an arc drawn clockwise isn't known.
+    // How Onshape runs a curve drawn clockwise isn't known.
     model.noteUnknownWays(
       [...model.geometry.entities.values()]
         .filter(({ id, type, sketch }) => type === "EDGE" && sketch?.clockwise && !before.has(id))

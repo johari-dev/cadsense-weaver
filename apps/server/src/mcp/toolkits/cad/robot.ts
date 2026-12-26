@@ -10,7 +10,13 @@ import {
   OrchestratorMcpFailure,
   type ThreadId,
 } from "@t3tools/contracts";
-import { combined, pieceId, quotedName } from "@t3tools/shared/cadAssembly";
+import {
+  combined,
+  isHeldLate,
+  isMovedLate,
+  pieceId,
+  quotedName,
+} from "@t3tools/shared/cadAssembly";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -29,7 +35,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { invalid, toFailure } from "./failures.ts";
 import { matesInShort } from "./mates.ts";
 import { lagsOnRobot, ROBOT_FELL_BEHIND, robotWith } from "./partLag.ts";
-import { asPlaceable, revisionOf, wordsOfPlace } from "./place.ts";
+import { asPlaceable, revisionOf, wordsOfHold, wordsOfPlace } from "./place.ts";
 
 const Lines = Schema.Array(Schema.String);
 const Names = Schema.Array(Schema.String).check(Schema.isMaxLength(50));
@@ -100,7 +106,8 @@ export const CadViewRobotTool = Tool.make("cad_view_robot", {
     robot: Schema.String,
     notes: Lines,
     size: Schema.String,
-    cameras: Schema.Array(CadPictureCamera),
+    /** Only when one was passed, to go on from. */
+    cameras: Schema.optional(Schema.Array(CadPictureCamera)),
     screenshot: Schema.Struct({
       mimeType: Schema.Literal("image/jpeg"),
       data: Schema.String,
@@ -502,12 +509,12 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
           ...(ids.length > 0 && { where: found.map(whereLine) }),
           ...((options.canPlace || placing.parts.length > 0) && {
             placed: {
-              revision: revisionOf(placing),
+              revision: revisionOf(placing, robot.assembly),
               parts: placing.parts
                 .slice(0, MAX_PLACED_LINES)
                 .map(
-                  ({ placedId, name, place, placedBy }) =>
-                    `${quotedName(name)}; id ${placedId}; ${wordsOfPlace(place)}; placed by the ${placedBy}`,
+                  (part) =>
+                    `${quotedName(part.name)}; id ${part.placedId}; ${wordsOfPlace(part.place)}; placed by the ${part.placedBy}${wordsOfHold(robot.assembly, part)}`,
                 ),
             },
           }),
@@ -536,10 +543,18 @@ export const layerWith = (options: { readonly canPlace: boolean }) =>
             ...(more > 0 ? [`${more} more parts can be placed by their name.`] : []),
             ...placing.movedTooLate
               .slice(0, MAX_PLACED_LINES)
-              .map(
-                ({ name, place }) =>
-                  `${quotedName(name)} is in Onshape where it was when the user sent it. It was moved here after that, to: ${wordsOfPlace(place)}. Only the user can move it there, in Onshape.`,
-              ),
+              .flatMap((part) => [
+                ...(isMovedLate(part)
+                  ? [
+                      `${quotedName(part.name)} is in Onshape where it was when the user sent it. It was moved here after that, to: ${wordsOfPlace(part.place)}. Only the user can move it there, in Onshape.`,
+                    ]
+                  : []),
+                ...(isHeldLate(part)
+                  ? [
+                      `${quotedName(part.name)} was sent to Onshape${part.sent?.hold ? wordsOfHold(robot.assembly, { hold: part.sent.hold }) : ", loose"}. It was changed here after that${part.hold === undefined ? ", to be loose" : wordsOfHold(robot.assembly, part)}. That change is not in Onshape, and only the user can make it there.`,
+                    ]
+                  : []),
+              ]),
             ...(placing.parts.length > MAX_PLACED_LINES
               ? [`${placing.parts.length - MAX_PLACED_LINES} more placed parts are not listed.`]
               : []),
@@ -622,7 +637,7 @@ export const layerView = McpToolAccess.toLayer(CadViewRobotToolkit, {
               : []),
           ],
           size: `${picture.size.join(" x ")} mm along X, Y, Z`,
-          cameras: picture.cameras,
+          ...(views.some((view) => typeof view !== "string") && { cameras: picture.cameras }),
           screenshot: {
             mimeType: "image/jpeg" as const,
             data: picture.jpeg,

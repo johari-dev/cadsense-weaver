@@ -70,6 +70,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
+import { makeShellChangeLog } from "./orchestration-v2/ShellChangeLog.ts";
 import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -470,6 +471,81 @@ it.effect("thread resume skips unknown types, synchronizes, and receives the liv
 // Shell updates batch through `Stream.groupedWithin`, whose window needs real time to close.
 it.live("shell resume skips unknown types, synchronizes, and receives the live tail", () =>
   resumeSkipsUnknownTypes("shell"),
+);
+
+it.effect("shell replay distinguishes a deletion from absent single and batch rows", () =>
+  Effect.gen(function* () {
+    const gone = ThreadId.make("gone");
+    const reused = ThreadId.make("reused");
+    const change = (
+      sequence: number,
+      threadId: ThreadId,
+      type: "thread.deleted" | "thread.created" | "thread.archived" | "thread.metadata-updated",
+    ): OrchestrationV2StoredEvent => ({
+      sequence,
+      commandId: null,
+      event: {
+        id: EventId.make(`event-${sequence}`),
+        threadId,
+        type,
+        occurredAt: TEST_DEFAULT_DATE,
+        payload: makeTestAppThread({
+          id: threadId,
+          deletedAt: type === "thread.deleted" ? TEST_DEFAULT_DATE : null,
+        }),
+      },
+    });
+    const replay = (events: ReadonlyArray<OrchestrationV2StoredEvent>, afterSequence = 0) => {
+      const log = makeShellChangeLog();
+      log.record(events);
+      return subscribeOrchestrationV2Shell({
+        afterSequence,
+        requestCompletionMarker: true,
+        acceptShellDeltas: true,
+      }).pipe(
+        Effect.flatMap((stream) =>
+          stream.pipe(
+            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.runCollect,
+          ),
+        ),
+        provideServiceOverride(OrchestrationEventStore.OrchestrationEventStore, {
+          latestApplicationSequence: Effect.succeed(events.length),
+          shellChangesAfter: (cursor) => Effect.succeed(log.changesAfter(cursor)),
+        }),
+        provideServiceOverride(ThreadManagement.ThreadManagementService, {
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
+          getThreadShell: () => Effect.succeed(null),
+          getShellSnapshot: () =>
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: events.length,
+              threads: [],
+              archivedThreads: [],
+            }),
+        }),
+      );
+    };
+    const deleted = change(1, gone, "thread.deleted");
+    const missing = change(2, gone, "thread.metadata-updated");
+    const removal = { kind: "thread.removed", location: "active", threadId: gone } as const;
+    assert.deepEqual((yield* replay([deleted]))[0], { ...removal, sequence: 1, deleted: true });
+    assert.deepEqual((yield* replay([deleted, missing], 1))[0], { ...removal, sequence: 2 });
+    assert.deepEqual(
+      yield* replay([
+        deleted,
+        missing,
+        change(3, reused, "thread.deleted"),
+        change(4, reused, "thread.created"),
+        change(5, reused, "thread.archived"),
+      ]),
+      [
+        { ...removal, sequence: 2, deleted: true },
+        { ...removal, sequence: 5, threadId: reused },
+        { kind: "synchronized", throughSequence: 5 },
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect("coalesces streaming replay before synchronization and the live tail", () =>
