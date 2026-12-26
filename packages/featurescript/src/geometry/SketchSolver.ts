@@ -485,7 +485,8 @@ function compile(
     (type === "COINCIDENT" && lines) ||
     (type === "DISTANCE" &&
       (lines ||
-        (a?.kind === "point" && b?.kind === "point" && constraint.direction !== "MINIMUM")));
+        // The shortest way between two points has no sign, so there's nothing for it to turn.
+        (a?.kind === "point" && b?.kind === "point")));
   if (constraint.alignment !== "UNSPECIFIED" && !aligns)
     return {
       unsupported: `A ${type} sketch constraint with an alignment is not supported locally yet.`,
