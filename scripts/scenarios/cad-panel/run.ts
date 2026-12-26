@@ -555,8 +555,19 @@ chapter("A new hole", async () => {
     await seesLiveModel(page);
   };
   await step("Open the bracket", () => openBracket("A new hole"));
-  await step("A hole that lands where the user clicked gets no warning", async (page) => {
+  await step("A hole by hand is previewed before anything is sent", async (page) => {
+    // Until this computer has built the part as Onshape has it, there is no name for its faces.
+    await rebuiltHere(page, 14);
+    const calls = onshape.asked();
     await addHole(page);
+    const result = await rebuiltHere(page, 16);
+    await seesLocalShape(page);
+    return [
+      check("Where the build stopped", result.stop, null),
+      check("Asked of Onshape", onshape.asked() - calls, 0),
+    ];
+  });
+  await step("A hole that lands where the user clicked gets no warning", async (page) => {
     await apply();
     await readyAndChecked(page);
     // The check runs once the model is live.
@@ -1233,6 +1244,18 @@ const seesLocalShape = async (page: Page) => {
     .waitFor();
   await panel().getByText("Not checked by Onshape").waitFor();
   await seesLiveModel(page);
+};
+/** What this computer made of the draft, once it has built one with so many features. */
+const rebuiltHere = async (page: Page, features: number) => {
+  const threadId = await currentThread(page);
+  return ask(page, (client) =>
+    client["cad.subscribeLocalRebuild"]({ threadId }).pipe(
+      Stream.map(({ result }) => result),
+      Stream.filter((result) => result !== null && result.features.length === features),
+      Stream.runHead,
+      Effect.map((found) => Option.getOrThrow(found)!),
+    ),
+  );
 };
 /**
  * Draws around the bore, which goes through the middle of the boss, and asks the agent about it. Gives
