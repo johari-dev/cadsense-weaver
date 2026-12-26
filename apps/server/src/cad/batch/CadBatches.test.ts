@@ -10672,6 +10672,10 @@ const placedIn = (state: CadBatchState) => {
 /** Onshape's own id for the brace on the branch, once it is there. */
 const braceIn = ({ onshape }: World) =>
   onshape.main().studio.features.find(({ name }) => name === "Brace")!.featureId;
+const isReadOnBranch =
+  ({ onshape }: World) =>
+  (call: OnshapeCall) =>
+    isAssemblyRead(call) && !call.path.includes(onshape.mainId);
 const stopReason = (state: CadBatchState) =>
   state._tag === "failed" && state.failure._tag === "stopped" ? state.failure.reason : state;
 
@@ -10686,8 +10690,8 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
     );
     yield* world.apply;
     const ready = yield* world.settled;
-    // W5: inserting changed the version since the shape, so the warning still checks the tabs.
-    assert.isTrue(onshape.calls.some(isTabsRead));
+    // W5: only Weaver's own insert came since the parts were listed, and all of main's are still there.
+    assert.isFalse(onshape.calls.some(isTabsRead));
     const nothing = { changedSinceSync: [], alsoChanged: [], maybeDifferent: [] };
     // The draft is of the Part Studio that the wheel is from, and may change it.
     const maybeDifferent = ["Spare wheel"];
@@ -10720,6 +10724,60 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
     ]);
     assert.deepEqual(world.placing.parts, []);
     assert.deepEqual(onshape.branches(), []);
+  }),
+);
+
+placing("W12 what somebody does on the branch while its shape is read stops the insert", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    onshape.interfere({
+      on: ({ path }) => path.endsWith("/gltf"),
+      after: Effect.sync(() =>
+        onshape.edit(onshape.branches()[0]!.id, "a teammate", setValue("Fillet", "radius", "9 mm")),
+      ),
+    });
+    yield* world.apply;
+    assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    assert.isFalse(onshape.calls.some(isInsert));
+  }),
+);
+
+placing(
+  "W11 a changed part goes in with a new copy, and no other assembly is read for it",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      world.change(setValue("Fillet", "radius", "4 mm"));
+      yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+      yield* world.apply;
+      const { state } = yield* world.settled;
+      assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+      assert.notProperty(state, "assemblies");
+      assert.isTrue(onshape.calls.some(configuration));
+      assert.isFalse(onshape.calls.some(isTabsRead));
+      // As main had it, after the change to the part, and after the insert.
+      assert.lengthOf(onshape.calls.filter(isReadOnBranch(world)), 3);
+    }),
+);
+
+placing("W5 a part that an assembly loses is named beside a new copy too", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    onshape.addAssembly({
+      name: "Gearbox",
+      copies: [{ name: "Spacer <1>", madeBy: OnshapeFeatureId.make("Boss") }],
+    });
+    world.change(remove("Boss"));
+    yield* world.place(placedAt("Base 2", known("Extrude/1+0"), 0.4));
+    yield* world.apply;
+    const { state } = yield* world.settled;
+    assert.deepInclude(state, { _tag: "ready-to-merge" });
+    if (state._tag !== "ready-to-merge") return;
+    assert.deepInclude(
+      state.assemblies?.lostParts.find(({ assembly }) => assembly === "Gearbox"),
+      { part: "Spacer", copies: 1 },
+    );
   }),
 );
 
@@ -12473,9 +12531,12 @@ placing("W1 W8 without an open part, Send opens one and brings the new parts int
     assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
     assert.deepEqual(world.openedTabs, ["e".repeat(24)]);
     assert.deepEqual(plan.operations, []);
-    // Nothing was changed in the part, so its shape is no question.
+    // Nothing was changed in the part, so its shape is no question, nor whether an assembly has lost a part.
     assert.notProperty(state, "shape");
     assert.deepEqual(world.comparing.asked, []);
+    assert.isFalse(world.onshape.calls.some((call) => isTabsRead(call) || configuration(call)));
+    // The assembly before the insert and after it, once each.
+    assert.lengthOf(world.onshape.calls.filter(isReadOnBranch(world)), 2);
     yield* world.merge;
     assert.strictEqual((yield* world.landed).state._tag, "merged");
     assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
@@ -12654,6 +12715,8 @@ tableScenario("W1 the shape is still compared when only a value was changed", (w
     const { state } = yield* world.settled;
     assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
     assert.property(state, "shape");
+    // It can take a part away as well.
+    assert.isTrue(world.onshape.calls.some(configuration));
   }),
 );
 
@@ -12958,6 +13021,8 @@ for (const what of ["a name", "new parts"] as const)
       const { state } = yield* world.rested;
       assert.notStrictEqual(state._tag, "merged");
       assert.isFalse(world.onshape.calls.some(isMerge));
+      // Somebody else can have taken a part away since they were listed.
+      assert.isTrue(onshape.calls.some(isTabsRead));
     }),
   );
 
