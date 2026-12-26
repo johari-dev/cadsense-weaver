@@ -476,6 +476,9 @@ export const start = async (options: {
           return void response.end(found.glb);
         }
       }
+      // Private or deleted: Onshape does not say which.
+      if (documents[documentId] === undefined)
+        return site.json(response, 404, { message: "Not found.", status: 404 }, headers);
       const { name, fake } = documents[documentId]!;
       const pinned = /\/m\/([0-9a-f]{24})\//.exec(`${path}/`)?.[1];
       const features = pinned === undefined ? undefined : states.get(`${documentId} ${pinned}`);
