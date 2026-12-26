@@ -4721,6 +4721,7 @@
   "a28dff6e4d10f8e1": "Entendido",
   "368eb73a01ecd1b4": "Sincronizar",
   "f2ae40a0adc330c1": ["Sincronizado ", ["time"], ". Sincronizar"],
+  "b2e58d249f1f2596": ["Sincronizado ", ["time"], ". Haz clic para volver a sincronizar"],
   "6fa2967345a7e558": ["Abriendo ", ["name"]],
   "2c8d0f5b208b8112": "Aparece entero cuando están todas las piezas.",
   "6c7a041009211754": "Cargando piezas",
@@ -8194,7 +8195,6 @@
   "c97f58c893793b82": "Este ordenador todavía no ha generado el borrador más reciente, así que esto no saldrá en la vista previa. Espera un momento o pulsa Intro para añadirlo de todos modos.",
   "750a20bc517cb9e4": "Esta cara todavía no se puede usar en una forma de este ordenador. Elige la cara plana inicial o final de la extrusión con la que empezó la pieza. Si la cara también está en Principal, elige Principal, haz clic en ella allí y vuelve a elegir la herramienta.",
   "0638c3d9493eae9b": "La configuración determina parte de esta operación. Cámbialo en Onshape.",
-  "f6670a564a193815": "De Onshape",
   "d90c48ca35069c18": "Las relaciones de posición no se comprueban",
   "7a7e8c7de220ab35": [
     [
@@ -8215,5 +8215,7 @@
   "b35fcc852e4093d2": "De antes de la última sincronización, solo para ver",
   "ed9187c660c2eb41": "Comprobando tu espacio de trabajo principal",
   "ef44faa0cefa5a2c": "Actualizando el panel",
-  "abe6076992deafa5": "Esta forma está en una rama temporal, así que no se le puede añadir nada. Elige antes otra forma."
+  "abe6076992deafa5": "Esta forma está en una rama temporal, así que no se le puede añadir nada. Elige antes otra forma.",
+  "a75ef400a26e60d9": "Todavía no hay ninguna forma en la que usar esto.",
+  "52319068da5b6268": "No se puede añadir nada hasta que termine este envío."
 }
