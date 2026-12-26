@@ -17,6 +17,12 @@ export const Goal = Schema.Struct({
   travel: Schema.optionalKey(
     Schema.Struct({ distance: Positive, unit: Schema.Literals(["deg", "mm"]), source: Source }),
   ),
+  includesBranches: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Set true only if resistance and any inertia include all other groups driven from this path, reflected to the requested output.",
+    }),
+  ),
   load: Schema.optionalKey(
     Schema.Struct({
       resistance: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -85,7 +91,11 @@ export function tableFor(
   }
 }
 
+// Relative slack for rounded ratios and normalized torque margins, not a physical allowance.
+export const rounding = 1e-12;
+
 interface Findings {
+  readonly missingLoads: boolean;
   readonly ruledOut: string[];
   readonly unknowns: string[];
   readonly notes: string[];
@@ -108,12 +118,14 @@ export function underLoad(
   const requiredMotorRpm = fraction * freeRpm;
   const ceiling = statorLimit ? Math.min(1, (statorLimit.amps - freeA) / (stallA - freeA)) : 1;
   const result = { requiredMotorRpm, requiredStatorA: null, secondsToSpeed: null };
-  if (fraction > 1) ruledOut.push("Requested speed exceeds the nominal unloaded ceiling.");
+  if (fraction > 1 + rounding)
+    ruledOut.push("Requested speed exceeds the nominal unloaded ceiling.");
   if (ceiling <= 0) ruledOut.push("The stator current cap leaves no starting torque on this line.");
   if (!statorLimit)
     unknowns.push(
       "Per-motor stator current cap unknown. Only the full-voltage envelope can be tested.",
     );
+  if (findings.missingLoads) return result;
   if (!load || !efficiency) {
     unknowns.push("Supply total output resistance and transmission efficiency for a load check.");
     return result;
@@ -124,17 +136,19 @@ export function underLoad(
   const effort = (count * stallNm * efficiency.value * ((freeRpm * Math.PI) / 30)) / freeSI;
   const needed = load.resistance / effort;
   if (!(effort > 0 && Number.isFinite(effort)) || (load.resistance > 0 && !needed)) return null;
-  if (needed > 1) ruledOut.push("The resistance exceeds the full bank's nominal stall effort.");
-  if (needed >= ceiling && ceiling > 0 && ceiling < 1)
+  if (needed > 1 + rounding)
+    ruledOut.push("The resistance exceeds the full bank's nominal stall effort.");
+  if (ceiling - needed <= rounding * ceiling && ceiling > 0 && ceiling < 1)
     ruledOut.push("The stator current cap leaves no starting margin against this load.");
   const margin = 1 - fraction - needed;
-  if (fraction <= 1 && margin < -1e-12)
+  if (fraction <= 1 + rounding && margin < -rounding)
     ruledOut.push("Insufficient torque at the requested speed even without a current cap.");
-  if (margin <= 1e-12 && margin >= -1e-12)
+  if (Math.abs(margin) <= rounding)
     notes.push("At or near the equilibrium speed. No finite time to speed can be established.");
   if (!inertia) unknowns.push("Effective output inertia or mass is needed for time to speed.");
-  const requiredStatorA = needed > 1 ? null : freeA + needed * (stallA - freeA);
-  if (!inertia || !statorLimit || ruledOut.length || margin <= 1e-12 || ceiling - needed <= 1e-12)
+  const requiredStatorA =
+    needed > 1 + rounding ? null : freeA + Math.min(1, needed) * (stallA - freeA);
+  if (!inertia || !statorLimit || ruledOut.length || margin <= rounding)
     return { ...result, requiredStatorA };
   // Integrate J dv / (available effort - resistance) in SI. The cap gives constant
   // acceleration up to the knee, then the voltage-limited line gives a logarithm.

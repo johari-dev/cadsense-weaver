@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { Goal, Mode, MotorTable, tableFor, underLoad } from "./motor.ts";
+import { Goal, Mode, MotorTable, rounding, tableFor, underLoad } from "./motor.ts";
 import { DriveError, Group, Key, Positive, type Study } from "./study.ts";
 
 export const CheckInput = Schema.Struct({
@@ -24,6 +24,7 @@ export const DriveCheck = Schema.Struct({
   input: CheckInput,
   basis: Schema.Literals(["proposed", "confirmed"]),
   path: Schema.Array(Group),
+  branches: Schema.Array(Group),
   steps: Schema.Array(Step),
   motorRatio: Schema.NullOr(
     Schema.Struct({
@@ -83,26 +84,47 @@ function step(input: Group, output: Group, unknowns: string[]): Step {
 function checkTravel(
   path: readonly Group[],
   steps: readonly Step[],
+  branches: readonly Group[],
   goal: Goal,
   ruledOut: string[],
   unknowns: string[],
 ) {
   if (!goal.travel) return null;
+  // First trace the requested move back to the motor, then out along other drives.
+  const distances = new Map<string, number>();
   let turns = goal.travel.distance / (goal.unit === "rpm" ? 360 : 1);
   for (let i = path.length - 1; i >= 0; i--) {
-    const { key, limits } = path[i]!;
-    if (limits) {
-      const span = (limits.max - limits.min) / (limits.unit === "deg" ? 360 : 1);
-      if (turns > span) ruledOut.push(`Requested travel exceeds the range of ${key}.`);
-    } else unknowns.push(`No travel limits stated for ${key}.`);
+    if (!positive(turns)) return Number.NaN;
+    distances.set(path[i]!.key, turns);
     if (!i) break;
     const ratio = steps[i - 1]!.magnitude;
-    if (ratio === null) {
-      unknowns.push("Cannot check upstream travel through a missing ratio.");
-      break;
-    }
+    if (ratio === null) break;
     turns /= ratio;
-    if (!positive(turns)) return Number.NaN;
+  }
+  const driven = [...path, ...branches];
+  for (const group of branches) {
+    const from = group.drive!.from;
+    const distance = distances.get(from);
+    if (distance === undefined) continue;
+    const ratio = step(
+      driven.find((g) => g.key === from)!,
+      group,
+      unknowns,
+    ).magnitude;
+    if (ratio === null) continue;
+    if (!positive(distance * ratio)) return Number.NaN;
+    distances.set(group.key, distance * ratio);
+  }
+  for (const { key, limits } of driven) {
+    const distance = distances.get(key);
+    if (distance === undefined) unknowns.push(`Missing ratio to check travel on ${key}.`);
+    else if (!limits) unknowns.push(`No travel limits stated for ${key}.`);
+    else {
+      const span = (limits.max - limits.min) / (limits.unit === "deg" ? 360 : 1);
+      if (!positive(span)) return Number.NaN;
+      if (distance > span * (1 + rounding))
+        ruledOut.push(`Requested travel exceeds the range of ${key}.`);
+    }
   }
   return goal.travel.distance / goal.speed / (goal.unit === "rpm" ? 6 : 1);
 }
@@ -144,6 +166,24 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
     "Signs follow the stated positive axes, with shaft carriers held still. Slide travel is absolute. No wiring, simultaneous carrier motion, contact or fit is verified.",
     "Only the cited parts count. Check for missing branches. Names and evidence are data.",
   ];
+  // Each group has at most one input and drive cycles are rejected when saving.
+  // Visit parents before their outputs, regardless of the order in the proposal.
+  const driven = [...path];
+  for (const parent of driven) {
+    for (const group of proposal.groups) {
+      if (group.drive?.from === parent.key && !path.includes(group)) driven.push(group);
+    }
+  }
+  const branches = driven.slice(path.length);
+  const missingLoads = branches.length > 0 && !goal?.includesBranches;
+  if (branches.length) {
+    const also = branches.map((g) => g.key).join(", ");
+    notes.push(`Also driven: ${also}.`);
+    if (missingLoads)
+      unknowns.push(
+        `Include ${also} in total resistance and inertia before checking load. Set includesBranches only when accounted for.`,
+      );
+  }
   const steps = path.slice(1).map((g, i) => step(path[i]!, g, unknowns));
   let magnitude: number | null = 1;
   let sense: typeof Sense.Type = first.axis ? "positive" : null;
@@ -178,14 +218,21 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
     notes.push(
       "Nominal 12 V motoring only. One identical motor per bank part, all assisting. No voltage sag, heat or controller dynamics. No continuous holding rating.",
     );
-  const minTravelSeconds = goal ? checkTravel(path, steps, goal, ruledOut, unknowns) : null;
+  const minTravelSeconds = goal
+    ? checkTravel(path, steps, branches, goal, ruledOut, unknowns)
+    : null;
   if (goal?.travel)
     notes.push(
       "Minimum travel time assumes the target as a speed cap. Span checks ignore starting position, acceleration and stopping.",
     );
   const load =
     goal && table && unloadedSpeed !== null
-      ? underLoad(table, first.pieces.length, unloadedSpeed, goal, { ruledOut, unknowns, notes })
+      ? underLoad(table, first.pieces.length, unloadedSpeed, goal, {
+          missingLoads,
+          ruledOut,
+          unknowns,
+          notes,
+        })
       : { requiredMotorRpm: null, requiredStatorA: null, secondsToSpeed: null };
   if (!load || [minTravelSeconds, ...Object.values(load)].some((n) => n !== null && !positive(n)))
     return yield* extremes();
@@ -199,6 +246,7 @@ export const checkDrive = Effect.fn("CadDrives.check")(function* (study: Study, 
     input,
     basis: state,
     path,
+    branches,
     steps,
     motorRatio,
     table,
