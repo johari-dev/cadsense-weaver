@@ -255,6 +255,16 @@ export const needsOnshapeOpened = (error: unknown): boolean =>
   error._tag === "OnshapeBlockedError" &&
   (error.reason === "blocked" || error.retryAfterSeconds === undefined);
 
+/**
+ * Whether another Onshape account could end this error than the one that is signed in now, `accountId`. For a
+ * document that this one may not open, nobody knows which.
+ */
+export const needsOtherAccount = (error: unknown, accountId: string): boolean =>
+  isCadError(error) &&
+  (error._tag === "OnshapeWrongAccountError"
+    ? error.expected !== accountId
+    : error._tag === "CadRequestError" && error.reason === "no-access");
+
 /** Any failure of a CAD call, in the user's language. */
 export const cadFailureText = (error: unknown, resolve: MessageResolver): string =>
   isCadError(error)

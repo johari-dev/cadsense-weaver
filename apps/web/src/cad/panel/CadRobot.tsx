@@ -41,6 +41,7 @@ import { asPieces, drawnParts, placesOf, useNewParts, useShowsRobot } from "./ne
 import { noteRobotView, robotViewOf } from "./robotOrPart";
 import { countParts, countShapeless, noteOf, pickedPart } from "./robotRows";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
+import { OtherAccount } from "./OtherAccount";
 import { SignInButton } from "./SignInButton";
 import { type CadModelFailure, type CadModelPhase, cadPanelSlots } from "./slots";
 import { CAD_NOTE_CLASS, CAD_SURFACE_CLASS } from "./surface";
@@ -861,6 +862,7 @@ function Notices(props: {
       <OpenOnshapeButton
         error={needsOnshapeOpened(actions.failed?.error) ? null : status.stoppedBy}
       />
+      {actions.failed === null ? <OtherAccount error={status.stoppedBy} /> : null}
       <ActionFailure actions={actions} />
       {props.children}
       {!canGoOn && failure === null ? null : (

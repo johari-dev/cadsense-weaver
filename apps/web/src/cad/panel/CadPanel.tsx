@@ -621,6 +621,8 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
   const actions = useCadActions(props.threadRef, session.data?._tag ?? "");
   const gt = useGT();
   const messages = useMessages();
+  // Not in the form, which is gone while nobody is signed in.
+  const [url, setUrl] = useState("");
   const newPart = <NewPart actions={actions} syncing={props.syncing} />;
   if (session.data === null) {
     return session.error === null ? (
@@ -650,7 +652,7 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
       );
     case "signed-in":
       return (
-        <ImportForm syncing={props.syncing} actions={actions}>
+        <ImportForm url={url} onChange={setUrl} syncing={props.syncing} actions={actions}>
           {newPart}
         </ImportForm>
       );
@@ -658,13 +660,14 @@ function OpenPartStudio(props: { readonly threadRef: ScopedThreadRef; readonly s
 }
 
 function ImportForm(props: {
+  readonly url: string;
+  readonly onChange: (url: string) => void;
   readonly syncing: boolean;
   readonly actions: CadActions;
   readonly children: ReactNode;
 }) {
-  const { actions } = props;
+  const { actions, url } = props;
   const gt = useGT();
-  const [url, setUrl] = useState("");
   const errorId = useId();
   const busy = props.syncing || actions.pending !== null;
   if (actions.pending === "start") return <Centered title={gt`Starting a new part`} />;
@@ -688,7 +691,7 @@ function ImportForm(props: {
       >
         <CadLinkField
           url={url}
-          onChange={setUrl}
+          onChange={props.onChange}
           readOnly={busy}
           errorId={actions.failed === null ? null : errorId}
           label={gt`Onshape link`}
@@ -698,7 +701,11 @@ function ImportForm(props: {
           <T>Open</T>
         </Button>
       </form>
-      <ActionFailure id={errorId} actions={actions} />
+      <ActionFailure
+        id={errorId}
+        actions={actions}
+        onOtherAccount={() => void actions.open(url.trim())}
+      />
       {actions.pending === "import" ? (
         <Button size="xs" variant="outline" onClick={actions.stopOpening}>
           <T>Cancel</T>

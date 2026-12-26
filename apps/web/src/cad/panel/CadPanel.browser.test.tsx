@@ -12,7 +12,9 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeUnavailableError,
+  OnshapeUserId,
   OnshapeWorkspaceId,
+  OnshapeWrongAccountError,
   type CadShapeCheck,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -2196,4 +2198,104 @@ it("does not say that the agent works while nobody knows", async () => {
   socket.drop();
   await expect.element(working).not.toBeInTheDocument();
   await expect.element(working).toBeVisible();
+});
+
+// Failures: the error does not say who is signed in; signing out loses the link; it opens although nobody
+// signed in; "Try again" is offered while it can only fail; an error that no account can end offers one.
+const otherUser = {
+  _tag: "signed-in",
+  accountId: OnshapeUserId.make("5".repeat(24)),
+  name: "Other user",
+} as const;
+const noAccess = new CadRequestError({ reason: "no-access" });
+const PRIVATE_LINK = "https://cad.onshape.com/part";
+
+it("goes on with the same link after signing in with another account", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({});
+  const signingIn = Promise.withResolvers<typeof otherUser | null>();
+  const change = vi.fn(async () => {
+    await cad.set({ session: { _tag: "signed-out" } });
+    const user = await signingIn.promise;
+    if (user !== null) await cad.set({ session: user });
+    return user !== null;
+  });
+  Object.assign(cadPanelSlots, { changeAccount: change });
+  await using _app = await openPanel(WIDE);
+  const link = page.getByLabelText("Onshape link");
+  cad.refuse(noAccess);
+  await link.fill(PRIVATE_LINK);
+  await button("Open").click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/can't open this link/);
+  await expect.element(page.getByText("Signed in as Test user")).toBeVisible();
+  await page.screenshot({ path: "__screenshots__/cad-panel/other-account.png" });
+  await button("Switch account").click();
+  await expect.element(page.getByText("Sign in to open a Part Studio")).toBeVisible();
+  cad.refuse(null);
+  cad.calls.length = 0;
+  await act(() => signingIn.resolve(otherUser));
+  await vi.waitFor(() =>
+    expect(cad.calls).toMatchObject([{ method: "openAssembly", input: { url: PRIVATE_LINK } }]),
+  );
+  expect(change).toHaveBeenCalledOnce();
+});
+
+it("keeps the link when the user closes the sign-in, and opens nothing by itself", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({});
+  const change = async () => {
+    await cad.set({ session: { _tag: "signed-out" } });
+    return false;
+  };
+  Object.assign(cadPanelSlots, { changeAccount: change });
+  await using _app = await openPanel(WIDE);
+  const link = page.getByLabelText("Onshape link");
+  cad.refuse(noAccess);
+  await link.fill(PRIVATE_LINK);
+  await button("Open").click();
+  await button("Switch account").click();
+  await expect.element(page.getByText("Sign in to open a Part Studio")).toBeVisible();
+  cad.calls.length = 0;
+  await act(() => cad.set({ session: otherUser }));
+  await expect.element(link).toHaveValue(PRIVATE_LINK);
+  expect(cad.calls).toEqual([]);
+  // One that no account can end.
+  cad.refuse(new OnshapeBlockedError({ reason: "blocked" }));
+  await button("Open").click();
+  await expect.element(page.getByRole("alert")).toMatchTextContent(/Onshape blocked/);
+  await expect.element(button("Switch account")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/^Signed in as/)).not.toBeInTheDocument();
+});
+
+it("offers another account instead of a new try that can only fail", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  const [expected, actual] = [otherUser.accountId, OnshapeUserId.make("4".repeat(24))];
+  const error = new OnshapeWrongAccountError({ expected, actual });
+  const batch = batchOf({ _tag: "failed", failure: { _tag: "onshape", error } });
+  using cad = installFakeCad({ draft: draftOf(CHANGES, batch.plan.draftRevision), batch });
+  Object.assign(cadPanelSlots, { changeAccount: async () => true });
+  await using _app = await openPanel(WIDE);
+  await expect.element(button("Switch account")).toBeVisible();
+  await expect.element(page.getByText("Signed in as Test user")).toBeVisible();
+  await expect.element(button("Try again")).not.toBeInTheDocument();
+  await page.screenshot({ path: "__screenshots__/cad-panel/other-account-send.png" });
+  await act(() => cad.set({ session: otherUser }));
+  await expect.element(button("Try again")).toBeEnabled();
+  await expect.element(button("Switch account")).not.toBeInTheDocument();
+});
+
+it("says who is signed in, without a button where this app cannot sign in", async () => {
+  using _environment = installFakeEnvironment([thread]);
+  using _slots = fillSlots();
+  using cad = installFakeCad({});
+  Object.assign(cadPanelSlots, { signIn: null, changeAccount: null });
+  await using _app = await openPanel(WIDE);
+  cad.refuse(noAccess);
+  await page.getByLabelText("Onshape link").fill(PRIVATE_LINK);
+  await button("Open").click();
+  await expect.element(page.getByText("Signed in as Test user")).toBeVisible();
+  await expect.element(button("Switch account")).not.toBeInTheDocument();
 });

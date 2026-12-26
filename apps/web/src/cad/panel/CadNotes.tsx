@@ -12,6 +12,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText } from "./cadErrorText";
 import { OpenOnshapeButton } from "./OpenOnshapeButton";
+import { OtherAccount } from "./OtherAccount";
 import type { CadAction, CadActions } from "./useCadActions";
 
 export const useOnshapeSession = ({ environmentId }: ScopedThreadRef) =>
@@ -59,7 +60,12 @@ const isRequestError = Schema.is(CadRequestError);
 const isWrongAccount = Schema.is(OnshapeWrongAccountError);
 
 /** What came of the last click, when that failed. */
-export function ActionFailure(props: { readonly actions: CadActions; readonly id?: string }) {
+export function ActionFailure(props: {
+  readonly actions: CadActions;
+  readonly id?: string;
+  /** Goes on with it, once the user has signed in with another account. */
+  readonly onOtherAccount?: () => void;
+}) {
   const messages = useMessages();
   const gt = useGT();
   const { failed } = props.actions;
@@ -81,6 +87,7 @@ export function ActionFailure(props: { readonly actions: CadActions; readonly id
             : cadFailureText(failed.error, messages)}
       </p>
       <OpenOnshapeButton error={failed.error} />
+      {hasSwitched ? null : <OtherAccount error={failed.error} onChanged={props.onOtherAccount} />}
     </>
   );
 }
