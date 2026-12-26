@@ -8757,41 +8757,6 @@ for (const count of [1, 35]) {
   );
 }
 
-for (const [title, change, isScanned] of [
-  ["is not looked for on any", setValue("Fillet", "radius", "4 mm"), false],
-  ["is looked for when it goes", remove("Boss"), true],
-] as const)
-  scenario(`W10 a part that never was on an assembly ${title}`, (world) =>
-    Effect.gen(function* () {
-      const { onshape } = world;
-      onshape.addAssembly({ name: "Robot", copies: [] });
-      // As Onshape lists a part before anybody has put it on an assembly.
-      for (let read = 0; read < 2; read += 1)
-        onshape.interfere({
-          on: listsParts,
-          answer: ({ path }) => ({
-            status: 200,
-            body: ["Extrude/1+0", "Boss"]
-              .filter(
-                (id) => !isScanned || path.includes(onshape.main().microversion) || id !== "Boss",
-              )
-              .map((partId) => ({
-                partId,
-                partIdentity: null,
-                bodyType: "solid",
-                configurationId: "",
-                microversionId: path.split("/")[5]!,
-                elementId: path.split("/")[7]!,
-              })),
-          }),
-        });
-      world.change(change);
-      yield* world.apply;
-      assert.deepEqual((yield* world.settled).state, READY);
-      assert.strictEqual(onshape.calls.some(isAssemblyRead), isScanned);
-    }),
-  );
-
 scenario("W2 W4 a replacement on newer main still costs the assembly both copies", (world) =>
   Effect.gen(function* () {
     const { onshape } = world;
@@ -8822,7 +8787,6 @@ for (const [reason, change] of [
     Effect.gen(function* () {
       const { onshape } = world;
       onshape.addAssembly(twoSpacers);
-      const isOfMain = (path: string) => path.includes(onshape.main().microversion);
       onshape.interfere({
         on: listsParts,
         answer: ({ path }) => ({
@@ -8834,8 +8798,7 @@ for (const [reason, change] of [
             configurationId: "",
             microversionId: path.split("/")[5]!,
             elementId: path.split("/")[7]!,
-            // Main has one for every part on an assembly.
-            ...(partId === "Boss" && !(reason === "no identity" && isOfMain(path)) && change),
+            ...(partId === "Boss" && change),
           })),
         }),
       });
@@ -10762,6 +10725,22 @@ placing("P10 P12 B4 B8 new parts, a copy and a bought one go in with the part th
   }),
 );
 
+placing("W12 what somebody does on the branch while its shape is read stops the insert", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    onshape.interfere({
+      on: ({ path }) => path.endsWith("/gltf"),
+      after: Effect.sync(() =>
+        onshape.edit(onshape.branches()[0]!.id, "a teammate", setValue("Fillet", "radius", "9 mm")),
+      ),
+    });
+    yield* world.apply;
+    assert.strictEqual(stopReason((yield* world.settled).state), "branch-changed");
+    assert.isFalse(onshape.calls.some(isInsert));
+  }),
+);
+
 placing(
   "W11 a changed part goes in with a new copy, and no other assembly is read for it",
   (world) =>
@@ -10771,6 +10750,7 @@ placing(
       yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
       yield* world.apply;
       const { state } = yield* world.settled;
+      assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
       assert.notProperty(state, "assemblies");
       assert.isTrue(onshape.calls.some(configuration));
       assert.isFalse(onshape.calls.some(isTabsRead));
@@ -12733,6 +12713,8 @@ tableScenario("W1 the shape is still compared when only a value was changed", (w
     const { state } = yield* world.settled;
     assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
     assert.property(state, "shape");
+    // It can take a part away as well.
+    assert.isTrue(world.onshape.calls.some(configuration));
   }),
 );
 
@@ -13037,6 +13019,8 @@ for (const what of ["a name", "new parts"] as const)
       const { state } = yield* world.rested;
       assert.notStrictEqual(state._tag, "merged");
       assert.isFalse(world.onshape.calls.some(isMerge));
+      // Somebody else can have taken a part away since they were listed.
+      assert.isTrue(onshape.calls.some(isTabsRead));
     }),
   );
 

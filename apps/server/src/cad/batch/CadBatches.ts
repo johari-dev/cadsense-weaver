@@ -2319,10 +2319,13 @@ const make = Effect.gen(function* () {
     const inserts = yield* findInserts(job, branch);
     const double = findTwice(inserts);
     if (double !== -1) return yield* stopped("placed-twice", null, places.parts[double]!.name);
-    // Read already, when nothing has been done on the branch since.
+    // Read already, when the branch is still as it was made. Asked now, because this is right before the insert.
     const before =
       branch.microversionId === batch.checkedAgainst
-        ? { ...places.start, microversionId: branch.microversionId }
+        ? {
+            ...places.start,
+            microversionId: yield* job.onshape.microversion(branchId).pipe(rejected("check")),
+          }
         : yield* readRobotOnBranch(job, on, branchId);
     if (before.microversionId !== branch.microversionId) return yield* stopped("branch-changed");
     const twice = inserts.findIndex((insert) => findPart(before, insert) !== undefined);
