@@ -1,6 +1,7 @@
 import type {
   ConstraintType,
   SketchConstraint,
+  SketchCopy,
   SketchEntity,
   SketchPart,
   SketchRef,
@@ -115,6 +116,8 @@ interface Compiled {
   readonly either?: readonly (readonly Residual[])[];
   /** A sided equation's other branches, farther from the drawing than the one in `residuals`. */
   readonly others?: readonly (readonly Residual[])[];
+  /** Whether a solution is one this was compiled for. Its equations hold for others too. */
+  readonly isKept?: (x: Vars) => boolean;
 }
 
 /** One way a sided equation can hold, and how far the drawing is from it (in its own units). */
@@ -231,13 +234,16 @@ class Layout {
   readonly implicit = new Map<string, Residual[]>();
   /** The curves that stay as drawn, by the unknowns of the points they go by. */
   readonly shaped = new Map<number, string>();
+  private effort = 0;
+  private readonly onTooMuch: (() => never) | undefined;
   /** The size of the entity whose unknowns are being added. */
   private size = 1e-3;
   private readonly geometry = new Map<string, Geometry>();
   /** How to read each entity back from the unknowns, in sketch order. */
   private readonly readers: ((x: Vars) => SketchEntity)[] = [];
 
-  constructor(entities: readonly SketchEntity[]) {
+  constructor(entities: readonly SketchEntity[], onTooMuch?: () => never) {
+    this.onTooMuch = onTooMuch;
     for (const entity of entities) {
       const owner = entity.id;
       const first = this.x0.length;
@@ -382,6 +388,12 @@ class Layout {
     );
   }
 
+  /** Counts one step on so many equations, and stops the solve past MOST_EFFORT. */
+  spend(equations: number) {
+    this.effort += equations ** 2;
+    if (this.effort > MOST_EFFORT || equations > MOST_EQUATIONS) this.onTooMuch?.();
+  }
+
   resolve(ref: SketchRef): Geometry | undefined {
     return this.geometry.get(ref.part ? `${ref.entity}.${ref.part}` : ref.entity);
   }
@@ -438,6 +450,29 @@ function compile(
   const a = constraint.first ? layout.resolve(constraint.first) : undefined;
   const b = constraint.second ? layout.resolve(constraint.second) : undefined;
   const only = (...residuals: Residual[]): Compiled => ({ residuals, fixed: [] });
+
+  if (constraint.type === "CIRCULAR_PATTERN" || constraint.type === "LINEAR_PATTERN")
+    return patterned(layout, constraint, x0);
+  if (
+    (constraint.type === "MIDDLE" || constraint.type === "OFFSETS") &&
+    constraint.alignment !== "UNSPECIFIED"
+  )
+    return {
+      unsupported:
+        "A sketch middle or double offset with an alignment is not supported locally yet.",
+    };
+  if (constraint.type === "MIDDLE") {
+    const [p, q] = constraint.ends.map((end) => layout.resolve(end));
+    if (a?.kind !== "point" || p?.kind !== "point" || q?.kind !== "point")
+      return { unsupported: "The middle of anything but two points is not supported locally yet." };
+    const middle: Point = {
+      deps: [...p.point.deps, ...q.point.deps],
+      at: (x) => midpoint(p.point.at(x), q.point.at(x)),
+      index: null,
+    };
+    return only(...coincide(a.point, middle));
+  }
+  if (constraint.type === "OFFSETS") return offsets(layout, constraint.pairs, x0);
 
   // std's DimensionAlignment orients coincident and parallel axes, and directional distances. It
   // turns nothing on a distance between two lines, as recorded: see `distance`.
@@ -667,8 +702,7 @@ function compile(
             ? g.point
             : null;
       const [p, q] = [center(a), center(b)];
-      if (!p || !q || (a.kind === "point" && b.kind === "point"))
-        return error("SKETCH_CONCENTRIC_INPUT_ERROR");
+      if (!p || !q) return error("SKETCH_CONCENTRIC_INPUT_ERROR");
       return only(...coincide(p, q));
     }
     case "MIDPOINT": {
@@ -819,6 +853,198 @@ function tangentAtEnd(curve: CurveGeometry, other: Geometry, x0: Vars): Compiled
 }
 /** The length, in meters, over which two curves that stay as drawn may part where they're tangent. */
 const MEETING = 0.01;
+
+/** Two curves, each as far from its own original as the other from its. */
+function offsets(
+  layout: Layout,
+  pairs: readonly (readonly [SketchRef, SketchRef])[],
+  x0: Vars,
+): Compiled | ConstraintProblem {
+  interface Held {
+    readonly residuals: readonly Residual[];
+    readonly off: (x: Vars) => number;
+    readonly parts: readonly (Point | number)[];
+  }
+  const found = pairs.flatMap(([curve, original]): Held[] => {
+    const [c, o] = [layout.resolve(curve), layout.resolve(original)];
+    if (c?.kind === "line" && o?.kind === "line") {
+      const turned = nearest(angleBetween(c, o, ALIGNMENTS.UNSPECIFIED, x0), ZERO_ANGLE);
+      const off = (x: Vars) => side(c.start.at(x), o.start.at(x), o.end.at(x));
+      return turned.either
+        ? []
+        : [{ residuals: turned.residuals, off, parts: [c.start, ...lineParts(o)] }];
+    }
+    if (c?.kind === "circle" && o?.kind === "circle") {
+      const off = (x: Vars) => x[c.radius]! - x[o.radius]!;
+      return [{ residuals: coincide(c.center, o.center), off, parts: [c.radius, o.radius] }];
+    }
+    return [];
+  });
+  const [one, other] = found;
+  if (!one || !other)
+    return { unsupported: "Offsets of these sketch curves are not supported locally yet." };
+  // On the side of its original where each is drawn.
+  const [p, q] = [Math.sign(one.off(x0)), Math.sign(other.off(x0))];
+  if (p === 0 || q === 0 || Math.abs(p * one.off(x0) - q * other.off(x0)) > 1e-6)
+    return {
+      unsupported:
+        "Offsets drawn at two different distances, or at none, are not supported locally yet.",
+    };
+  return {
+    fixed: [],
+    residuals: [
+      ...one.residuals,
+      ...other.residuals,
+      residual([...one.parts, ...other.parts], (x) => p * one.off(x) - q * other.off(x)),
+    ],
+    isKept: (x) => p * one.off(x) >= ZERO_LENGTH && q * other.off(x) >= ZERO_LENGTH,
+  };
+}
+
+type Pattern = Extract<SketchConstraint, { readonly copies: unknown }>;
+/** Where a point of the original lies in a copy so many steps on. */
+interface Move {
+  readonly deps: readonly (Point | number)[];
+  readonly to: (p: Vec2, steps: readonly [number, number], x: Vars) => Vec2;
+}
+
+/**
+ * Sketch patterns. As Onshape writes them, checked on 2,100 of its own sketches: copies turned about the
+ * pivot by equal shares of a whole turn, or by one angle that dimensions elsewhere decide, or moved by a
+ * direction line from its start to its end.
+ */
+function patterned(layout: Layout, pattern: Pattern, x0: Vars): Compiled | ConstraintProblem {
+  const stop = (what: string) => ({
+    unsupported: `A sketch pattern ${what} is not supported locally yet.`,
+  });
+  // A line's or arc's own ends and center say again what it says as a whole.
+  const named = (copy: SketchCopy, part = copy.of.part) =>
+    JSON.stringify([copy.of.entity, copy.is.entity, copy.steps, part]);
+  const whole = new Set(
+    pattern.copies.filter(({ of, is }) => !of.part && !is.part).map((copy) => named(copy)),
+  );
+  type Pair<Kind extends Geometry["kind"]> = Readonly<
+    Record<"of" | "is", Extract<Geometry, { readonly kind: Kind }>>
+  > & { readonly kind: Kind; readonly steps: readonly [number, number] };
+  type Copied = Pair<"point"> | Pair<"line"> | Pair<"circle">;
+  const found = pattern.copies.flatMap((copy): (Copied | null)[] => {
+    const { of, is, steps } = copy;
+    if (of.part && of.part === is.part && whole.has(named(copy, null))) return [];
+    const [a, b] = [layout.resolve(of), layout.resolve(is)];
+    if (a?.kind === "point" && b?.kind === "point") return [{ kind: a.kind, of: a, is: b, steps }];
+    if (a?.kind === "line" && b?.kind === "line") return [{ kind: a.kind, of: a, is: b, steps }];
+    if (a?.kind === "circle" && b?.kind === "circle" && !a.ends === !b.ends)
+      return [{ kind: a.kind, of: a, is: b, steps }];
+    return [null];
+  });
+  const pairs = found.filter((pair) => pair !== null);
+  if (pairs.length < found.length)
+    return stop("of something that isn't a point, line, circle or arc");
+  const equations = (move: Move): Residual[] =>
+    pairs.flatMap((pair) => {
+      const { steps } = pair;
+      const onto = (p: Point, q: Point) =>
+        [0, 1].map((axis) =>
+          residual([p, q, ...move.deps], (x) => q.at(x)[axis]! - move.to(p.at(x), steps, x)[axis]!),
+        );
+      // Ends keep their names in a copy.
+      const ends = ([a, b]: readonly [Point, Point], [c, d]: readonly [Point, Point]) => [
+        ...onto(a, c),
+        ...onto(b, d),
+      ];
+      if (pair.kind === "point") return onto(pair.of.point, pair.is.point);
+      if (pair.kind === "line")
+        return ends([pair.of.start, pair.of.end], [pair.is.start, pair.is.end]);
+      const { of, is } = pair;
+      return [
+        ...onto(of.center, is.center),
+        residual([of.radius, is.radius], (x) => x[is.radius]! - x[of.radius]!),
+        ...(of.ends && is.ends ? ends(of.ends, is.ends) : []),
+      ];
+    });
+  const off = (residuals: readonly Residual[]) =>
+    Math.sqrt(residuals.reduce((sum, { f }) => sum + f(x0) ** 2, 0));
+
+  if (pattern.type === "LINEAR_PATTERN") {
+    const ways = pattern.ways.map((way) => (way ? layout.resolve(way) : undefined));
+    if (ways.some((way) => way && way.kind !== "line"))
+      return stop("along something else than a line");
+    const lines = ways.map((way) => (way?.kind === "line" ? way : undefined));
+    if (pattern.copies.some(({ steps }) => steps.some((step, i) => step !== 0 && !lines[i])))
+      return stop("without a direction line");
+    const deps = lines.flatMap((line) => (line ? lineParts(line) : []));
+    return {
+      fixed: [],
+      residuals: equations({
+        deps,
+        to: (p, steps, x) =>
+          lines.reduce<Vec2>((at, line, i) => {
+            if (!line) return at;
+            const step = sub(line.end.at(x), line.start.at(x));
+            return [at[0] + steps[i]! * step[0], at[1] + steps[i]! * step[1]];
+          }, p),
+      }),
+    };
+  }
+
+  const pivot = layout.resolve(pattern.pivot);
+  const center =
+    pivot?.kind === "point" ? pivot.point : pivot?.kind === "circle" ? pivot.center : null;
+  if (!center) return stop("about something else than a point or a circle");
+  const turnedBy = (angle: (x: Vars) => number, deps: readonly Point[] = []): Move => ({
+    deps: [center, ...deps],
+    to: (p, [steps], x) => {
+      const [c, by] = [center.at(x), angle(x) * steps];
+      const [dx, dy] = sub(p, c);
+      return [
+        c[0] + Math.cos(by) * dx - Math.sin(by) * dy,
+        c[1] + Math.sin(by) * dx + Math.cos(by) * dy,
+      ];
+    },
+  });
+  if (!pattern.open) {
+    const share = (2 * Math.PI) / pattern.count;
+    // Half a turn is the same either way round, and so are copies that are all half a turn away.
+    const isHalf = pairs.every(({ steps }) => (2 * steps[0]) % pattern.count === 0);
+    return nearest(
+      (isHalf ? [share] : [share, -share]).map((angle) => {
+        const residuals = equations(turnedBy(() => angle));
+        return { residuals, off: off(residuals) };
+      }),
+    );
+  }
+  // One copy a single step on tells the angle: the one farthest out, as it tells it best.
+  const hand = pairs
+    .filter(({ steps }) => steps[0] === 1)
+    .flatMap((pair): (readonly [Point, Point])[] =>
+      pair.kind === "point"
+        ? [[pair.of.point, pair.is.point]]
+        : pair.kind === "line"
+          ? [
+              [pair.of.start, pair.is.start],
+              [pair.of.end, pair.is.end],
+            ]
+          : [
+              [pair.of.center, pair.is.center],
+              ...(pair.of.ends && pair.is.ends
+                ? ([
+                    [pair.of.ends[0], pair.is.ends[0]],
+                    [pair.of.ends[1], pair.is.ends[1]],
+                  ] as const)
+                : []),
+            ],
+    )
+    .map(([p, q]) => ({ p, q, reach: norm(sub(p.at(x0), center.at(x0))) }))
+    .sort((one, other) => other.reach - one.reach)[0];
+  if (!hand || hand.reach < ZERO_LENGTH)
+    return stop("whose angle can't be told from its first copy");
+  const { p, q } = hand;
+  const angle = (x: Vars) =>
+    wrap(direction(sub(q.at(x), center.at(x))) - direction(sub(p.at(x), center.at(x))));
+  const residuals = equations(turnedBy(angle, [p, q]));
+  // A line drawn from its other end would have told another angle.
+  return off(residuals) > 1e-6 ? stop("drawn unevenly") : { fixed: [], residuals };
+}
 
 /** An end of `curve` held coincident with an end of `arc`, if any: the point where they meet. */
 function sharedEnd(curve: LineGeometry | CircleGeometry, arc: CircleGeometry, joined: Joined) {
@@ -1044,7 +1270,7 @@ function mirrored(a: Geometry, b: Geometry, mirror: LineGeometry): Compiled | nu
 
 /**
  * DISTANCE between points (along `direction`, signed by `alignment`), a point and a line, two
- * parallel lines, or a point or line and a circle's curve. Other pairs return null.
+ * parallel lines, or a point, line or circle and a circle's curve. Other pairs return null.
  */
 function distance(
   a: Geometry,
@@ -1069,7 +1295,7 @@ function distance(
     // An alignment says which way; without one the drawing does.
     return constraint.alignment === "UNSPECIFIED"
       ? nearest(branches)
-      : only(...branches[constraint.alignment === "ALIGNED" ? 0 : 1]!.residuals);
+      : only(...(branches[constraint.alignment === "ALIGNED" ? 0 : 1] ?? branches[0]!).residuals);
   }
   if (constraint.direction !== "MINIMUM")
     return {
@@ -1104,40 +1330,64 @@ function distance(
     );
   }
   // Onshape measures along the line through a circle's center, to its near or its far side as the
-  // half-space says, and calls it negative where that lands behind. Of 750 such dimensions in
+  // half-space says, and calls it negative where that lands behind. Of 2,300 such dimensions in
   // Onshape's own sketches all but the broken ones hold this way.
   const [halfA, halfB] = constraint.halves ?? [null, null];
-  const [other, rim] = a.kind === "circle" ? [halfB, halfA] : [halfA, halfB];
-  const pointCircle = pair(a, b, "point", "circle");
-  if (pointCircle) {
-    const [{ point }, circle] = pointCircle;
-    const between = (x: Vars) => norm(sub(point.at(x), circle.center.at(x)));
-    const parts = [point, ...circleParts(circle)];
-    // Without a side, outside the circle or inside it.
-    return nearest(
-      rim
-        ? sides(parts, (x, s) => s * between(x) + rim * x[circle.radius]! - length, x0)
-        : sides(parts, (x, s) => between(x) - x[circle.radius]! - s * length, x0, length),
-    );
-  }
+  // A point has no sides. Of the others all are named, or none is.
+  const unnamed = [
+    { shape: a, half: halfA },
+    { shape: b, half: halfB },
+  ].some(({ shape, half }) => shape.kind !== "point" && !half);
+  if (unnamed && (halfA || halfB))
+    return {
+      unsupported: `Sketch distance ${constraint.id} names a side of only one of its two curves, which is not supported locally yet.`,
+    };
   const lineCircle = pair(a, b, "line", "circle");
   if (lineCircle) {
     const [line, circle] = lineCircle;
+    const [halfLine, rim] = a.kind === "line" ? [halfA, halfB] : [halfB, halfA];
     const offset = (x: Vars) => side(circle.center.at(x), line.start.at(x), line.end.at(x));
     const parts = [...lineParts(line), ...circleParts(circle)];
-    if (other && rim)
-      return only(residual(parts, (x) => other * offset(x) + rim * x[circle.radius]! - length));
-    if (other || rim)
-      return {
-        unsupported: `Sketch distance ${constraint.id} names a side of only one of its two curves, which is not supported locally yet.`,
-      };
-    return nearest(sides(parts, (x, s) => offset(x) - s * (x[circle.radius]! + length), x0));
+    return halfLine && rim
+      ? only(residual(parts, (x) => halfLine * offset(x) + rim * x[circle.radius]! - length))
+      : nearest(sides(parts, (x, s) => offset(x) - s * (x[circle.radius]! + length), x0));
   }
-  if (a.kind === "circle" && b.kind === "circle")
-    return {
-      unsupported: "A sketch distance between two circles or arcs is not supported locally yet.",
-    };
-  return null;
+  if (a.kind === "line" || b.kind === "line") return null;
+  const round = [
+    { shape: a, half: halfA },
+    { shape: b, half: halfB },
+  ].flatMap(({ shape, half }) => (shape.kind === "circle" ? [{ circle: shape, half }] : []));
+  const [p, q] = [a, b].map((shape) =>
+    shape.kind === "point" ? shape.point : shape.kind === "circle" ? shape.center : null,
+  );
+  if (!p || !q || round.length === 0) return null;
+  const parts = [p, q, ...round.map(({ circle }) => circle.radius)];
+  const between = (x: Vars) => norm(sub(p.at(x), q.at(x)));
+  if (!round.every(({ half }) => half)) {
+    const [only] = round;
+    // Outside the circle or inside it.
+    return round.length === 1 && only
+      ? nearest(
+          sides(parts, (x, s) => between(x) - x[only.circle.radius]! - s * length, x0, length),
+        )
+      : {
+          unsupported: `Which sides of its circles sketch distance ${constraint.id} runs between isn't given.`,
+        };
+  }
+  const rims = (x: Vars) =>
+    round.reduce((sum, { circle, half }) => sum + half! * x[circle.radius]!, 0);
+  // One inside the other can be measured either way along that line.
+  const ways = [1, -1].map((way) => {
+    const off = (x: Vars) => way * between(x) + rims(x) - length;
+    return { residuals: [residual(parts, off)], off: Math.abs(off(x0)) };
+  });
+  if (between(x0) >= ZERO_LENGTH) return nearest(ways);
+  // Drawn around one center there is no such line; `solveConstraints` stops if they'd part.
+  return {
+    residuals: [residual(parts, (x) => rims(x) - length)],
+    fixed: [],
+    others: ways.map(({ residuals }) => residuals),
+  };
 }
 
 // ------------------------------------------------------------------ solving
@@ -1193,7 +1443,11 @@ export function solveConstraints(
   },
 ): SketchEntity[] | null {
   if (constraints.length === 0) return [...entities];
-  const layout = new Layout(entities);
+  const layout = new Layout(entities, () =>
+    unsupported(
+      "This sketch doesn't hold as drawn, and is too big to search for how it would. Draw it nearer to its constraints.",
+    ),
+  );
   const x0 = Float64Array.from(layout.x0);
   const joined = coincidentPoints(layout, constraints);
   const residuals: Residual[] = [];
@@ -1209,14 +1463,16 @@ export function solveConstraints(
     drawn: ReadonlySet<Residual>;
     others: readonly (readonly Residual[])[];
   }[] = [];
+  const sidesKept: { constraint: SketchConstraint; isKept: (x: Vars) => boolean }[] = [];
   for (const constraint of constraints) {
     const compiled = compile(layout, constraint, x0, joined);
     if (!("residuals" in compiled)) return null;
-    residuals.push(...compiled.residuals);
+    for (const equation of compiled.residuals) residuals.push(equation);
     for (const index of compiled.fixed) {
       fixed.add(index);
       fixedBy.set(index, [...(fixedBy.get(index) ?? []), constraint]);
     }
+    if (compiled.isKept) sidesKept.push({ constraint, isKept: compiled.isKept });
     if (compiled.either) {
       forks.push(compiled.either);
       forkOf.set(compiled.either, constraint);
@@ -1489,11 +1745,30 @@ export function solveConstraints(
   }
   if (!holds(residuals, x, 1) || !measurable(x, kept)) return null;
   if (!forks.every((fork) => fork.some((branch) => holds(branch, x, 1)))) return null;
+  const crossed = sidesKept.find(({ isKept }) => !isKept(x));
+  if (crossed)
+    return unsupported(
+      `The sketch would have to move the offset curves of ${crossed.constraint.id} onto or across their originals, and what Onshape does then isn't known.`,
+    );
   // A distance between lines holds the ends of one, each to zeroLength. On a short line, or one the
   // solve made short, that hides an angle which contradicts it.
   for (const constraint of constraints) {
     if (constraint.type !== "DISTANCE" || !constraint.first || !constraint.second) continue;
     const [l, m] = [constraint.first, constraint.second].map((ref) => layout.resolve(ref));
+    // Measured around one center, a distance says nothing about its circles once they part.
+    const centers = [l, m].map((g) =>
+      g?.kind === "circle" ? g.center : g?.kind === "point" ? g.point : null,
+    );
+    const parted = (v: Vars) =>
+      centers[0] && centers[1] ? norm(sub(centers[0].at(v), centers[1].at(v))) : 0;
+    const sided = constraint.halves?.some(Boolean);
+    if (sided && (l?.kind === "circle" || m?.kind === "circle") && parted(x0) < ZERO_LENGTH) {
+      if (parted(x) >= ZERO_LENGTH)
+        return unsupported(
+          `The sketch would have to part the centers that distance ${constraint.id} is drawn around, and how Onshape does that isn't known here.`,
+        );
+      continue;
+    }
     if (l?.kind !== "line" || m?.kind !== "line") continue;
     const [a, b] = [l, m].map((line) => direction(sub(line.end.at(x), line.start.at(x))));
     if (Math.abs(Math.sin(a! - b!)) > NOT_PARALLEL)
@@ -1528,6 +1803,14 @@ function combinations<T>(forks: readonly (readonly T[])[]): T[][] {
 
 /** Perturbed starts a degenerate group gets after its plain solve fails. */
 const SEEDS = 4;
+/**
+ * The most a sketch's solve may cost, one Jacobian or damped step on `m` equations counting m^2:
+ * about 15 seconds. Only big sketches that don't hold as drawn get there, by searching. The run
+ * stops there, always at the same place whatever the computer.
+ */
+const MOST_EFFORT = 5e8;
+/** The most equations one step takes: it holds a few matrices of their number squared, 200 MB each. */
+const MOST_EQUATIONS = 5000;
 
 /** Equations that share no free unknowns with any other group's. */
 interface Group {
@@ -1542,8 +1825,13 @@ interface Group {
 function groups(residuals: readonly Residual[], fixed: ReadonlySet<number>): Group[] {
   const parent = new Map<number, number>();
   const root = (index: number): number => {
-    const up = parent.get(index) ?? index;
-    return up === index ? index : root(up);
+    let at = index;
+    // Halves the way there as it goes, so that a long chain is walked once.
+    for (let up = parent.get(at) ?? at; up !== at; up = parent.get(at) ?? at) {
+      parent.set(at, parent.get(up) ?? up);
+      at = up;
+    }
+    return at;
   };
   const free = (r: Residual) => r.deps.filter((dep) => !fixed.has(dep));
   for (const deps of residuals.map(free)) {
@@ -1616,9 +1904,11 @@ function pullBack(
   work?: Work,
 ): Vars {
   const unknowns = unknownsOf(residuals, fixed);
-  const gap = (x: Vars) => Math.hypot(...unknowns.map((index) => x[index]! - x0[index]!));
+  const gap = (x: Vars) =>
+    Math.sqrt(unknowns.reduce((sum, index) => sum + (x[index]! - x0[index]!) ** 2, 0));
   let x = solved;
   for (let round = 0; round < 50 && gap(x) > 0; round++) {
+    layout.spend(2 * residuals.length);
     const J = jacobian(x, residuals, unknowns, layout);
     const back = Float64Array.from(unknowns, (index) => x0[index]! - x[index]!);
     const resisted = times(J, back);
@@ -1655,9 +1945,13 @@ function directedLines(layout: Layout, constraints: readonly SketchConstraint[])
     const uses =
       constraint.type === "MIRROR"
         ? [resolve(constraint.mirror)]
-        : UNDIRECTED.has(constraint.type)
-          ? []
-          : [resolve(constraint.first), resolve(constraint.second)];
+        : constraint.type === "LINEAR_PATTERN"
+          ? constraint.ways.map(resolve)
+          : constraint.type === "OFFSETS"
+            ? constraint.pairs.flat().map(resolve)
+            : UNDIRECTED.has(constraint.type)
+              ? []
+              : [resolve(constraint.first), resolve(constraint.second)];
     for (const g of uses) if (g?.kind === "line") directed.add(g);
   }
   return [...directed];
@@ -1972,6 +2266,7 @@ function iterate(
   let damping = 1e-9;
   for (let iteration = 0; iteration < 100 && !holds(residuals, x, 1e-4); iteration++) {
     if (++work.done > work.limit) break;
+    layout.spend(residuals.length);
     const full = jacobian(x, residuals, unknowns, layout);
     // Once left out, an equation stays out of this run: taking it back as soon as it looks
     // independent again would switch the steps' direction back and forth.
@@ -1985,6 +2280,7 @@ function iterate(
     const normal = normalMatrix(J);
     let improved = false;
     while (!improved && damping < 1e8 && ++work.done <= work.limit) {
+      layout.spend(residuals.length);
       const step = dampedStep(J, normal, target, damping);
       if (!step) {
         damping *= 10;
