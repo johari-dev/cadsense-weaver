@@ -1,4 +1,5 @@
 import { extractFile } from "@electron/asar";
+import { OnshapeFeature } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -7,17 +8,19 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import bracket from "../../apps/server/src/mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
+import type { BuildRequest } from "../../apps/server/src/cad/local/workerMessages.ts";
+import recorded from "../../apps/server/src/mcp/toolkits/cad/fixtures/bracket.json" with { type: "json" };
 
 const TIMEOUT = Duration.minutes(2);
 const DIST = ["apps", "server", "dist"];
+const features = Schema.decodeSync(Schema.Array(OnshapeFeature))(recorded.features);
 
 export class PackagedCadRebuildError extends Schema.TaggedError<PackagedCadRebuildError>()(
   "PackagedCadRebuildError",
-  { asarPath: Schema.String, detail: Schema.String },
+  { builtApp: Schema.String, detail: Schema.String },
 ) {
   override get message(): string {
-    return `The packaged app cannot rebuild or draw CAD parts from ${this.asarPath}: ${this.detail}`;
+    return `The built app cannot rebuild or draw CAD parts from ${this.builtApp}: ${this.detail}`;
   }
 }
 
@@ -53,40 +56,33 @@ const checkPicturePage = (asarPath: string, path: Path.Path) => {
 };
 
 /**
- * Rebuilds a recorded part with the finished app, started as its server starts it: the app's own executable,
- * with the worker, the standard library and the geometry kernel inside its archive. Packaging can drop or
- * misplace any of them, and nothing else would show it before a user's first edit. Also checks that the page
- * that draws pictures for agents is there. The executable has to run on this machine.
+ * Rebuilds a recorded part with the worker, the standard library and the geometry kernel of the built
+ * server in `dist`, started as that server starts them.
  */
-export const verifyPackagedCadRebuild = Effect.fn("verifyPackagedCadRebuild")(
-  function* (input: { readonly executable: string; readonly asarPath: string }) {
-    const { asarPath } = input;
+export const verifyCadRebuild = Effect.fn("verifyCadRebuild")(
+  function* (input: { readonly executable: string; readonly dist: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const fail = (detail: string) => new PackagedCadRebuildError({ asarPath, detail });
-
-    yield* Effect.try({
-      try: () => checkPicturePage(asarPath, path),
-      catch: (cause) => fail(`its picture page is incomplete. ${String(cause)}`),
-    });
+    const fail = (detail: string) => new PackagedCadRebuildError({ builtApp: input.dist, detail });
 
     // A virus scanner can hold a file in there, which says nothing about the package.
     const folder = yield* Effect.acquireRelease(
       fs.makeTempDirectory({ prefix: "cadsense-weaver-cad-rebuild-" }),
       (created) => Effect.ignore(fs.remove(created, { recursive: true })),
     );
-    const request = {
+    const request: BuildRequest = {
       id: 1,
       draft: "check",
-      features: bracket.features,
+      features,
+      variables: [],
       sketchText: null,
       mayFail: [],
+      looks: [],
       onshape: null,
       modelPath: path.join(folder, "model.cadm"),
     };
     const { ELECTRON_NO_ASAR: _asar, NODE_OPTIONS: _options, ...env } = process.env;
-    const dist = path.join(asarPath, ...DIST);
     const child = yield* spawner.spawn(
       ChildProcess.make(
         input.executable,
@@ -94,8 +90,8 @@ export const verifyPackagedCadRebuild = Effect.fn("verifyPackagedCadRebuild")(
           "--no-global-search-paths",
           // As in LocalBuilder.ts.
           "--max-old-space-size=2048",
-          path.join(dist, "cad-local-worker.mjs"),
-          path.join(dist, "featurescript-std"),
+          path.join(input.dist, "cad-local-worker.mjs"),
+          path.join(input.dist, "featurescript-std"),
         ],
         {
           cwd: folder,
@@ -117,18 +113,43 @@ export const verifyPackagedCadRebuild = Effect.fn("verifyPackagedCadRebuild")(
     if (answer.stop !== null || !answer.modelId)
       return yield* fail(`its worker did not build the whole part. ${last.slice(-2_000)}`);
     yield* Effect.log(
-      `[desktop-artifact] Rebuilt a part of ${bracket.features.length} features from the package.`,
+      `[desktop-artifact] Rebuilt a part of ${features.length} features from ${input.dist}.`,
     );
   },
-  (effect, { asarPath }) =>
+  (effect, { dist }) =>
     effect.pipe(
       Effect.scoped,
       Effect.timeoutOrElse({
         duration: TIMEOUT,
         orElse: () =>
           Effect.fail(
-            new PackagedCadRebuildError({ asarPath, detail: "its worker did not finish in time." }),
+            new PackagedCadRebuildError({
+              builtApp: dist,
+              detail: "its worker did not finish in time.",
+            }),
           ),
       }),
     ),
 );
+
+/**
+ * The same with the finished app, which has all of that inside its archive. Packaging can drop or misplace
+ * any of it, and nothing else would show it before a user's first edit. Also checks that the page that
+ * draws pictures for agents is there. The executable has to run on this machine.
+ */
+export const verifyPackagedCadRebuild = Effect.fn("verifyPackagedCadRebuild")(function* (input: {
+  readonly executable: string;
+  readonly asarPath: string;
+}) {
+  const { executable, asarPath } = input;
+  const path = yield* Path.Path;
+  yield* Effect.try({
+    try: () => checkPicturePage(asarPath, path),
+    catch: (cause) =>
+      new PackagedCadRebuildError({
+        builtApp: asarPath,
+        detail: `its picture page is incomplete. ${String(cause)}`,
+      }),
+  });
+  yield* verifyCadRebuild({ executable, dist: path.join(asarPath, ...DIST) });
+});
