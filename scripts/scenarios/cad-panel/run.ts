@@ -1517,7 +1517,10 @@ const NEW_FEATURES = 13;
 /** Waits until this computer's own shape of the draft is on screen. */
 const seesLocalShape = async (page: Page) => {
   await panel()
-    .getByRole("button", { name: /^Now, from this computer\. Not checked by Onshape$/, pressed: true })
+    .getByRole("button", {
+      name: /^Now, from this computer\. Not checked by Onshape$/,
+      pressed: true,
+    })
     .waitFor();
   await panel()
     .getByRole("img", { name: "Local only. Not checked by Onshape", exact: true })
