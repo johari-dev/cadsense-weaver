@@ -13035,6 +13035,26 @@ scenario(
     }),
 );
 
+for (const [title, prepare] of [
+  ["a part is gone that no assembly has", (world: World) => world.change(remove("Boss"))],
+  [
+    "Onshape does not list the parts",
+    (world: World) => {
+      world.change(wider);
+      world.onshape.interfere({ on: listsParts, answer: { status: 500 } });
+    },
+  ],
+] as const)
+  scenario(`one click: Q8 the merge waits for the shape when ${title}`, (world) =>
+    Effect.gen(function* () {
+      prepare(world);
+      world.comparing.before = NOT_HERE;
+      yield* world.sendAll;
+      yield* world.landed;
+      assert.lengthOf(world.shapesSaved, 1);
+    }),
+  );
+
 scenario(
   "one click: Q5 a part that an assembly would lose still asks, with the shape there",
   (world) =>

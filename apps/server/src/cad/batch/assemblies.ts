@@ -63,6 +63,8 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
   readonly branchId: OnshapeWorkspaceId;
   readonly microversionId: OnshapeMicroversionId;
   readonly branchParts?: ReturnType<typeof partIdentities>;
+  /** Main's parts in `checkedAgainst`, null when Onshape did not say. Asked for here when absent. */
+  readonly mainParts?: ReturnType<typeof partIdentities>;
   /** What the branch was made from. Main at another version may have got parts back, or lost others. */
   readonly checkedAgainst: OnshapeMicroversionId | null;
 }) {
@@ -127,7 +129,10 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
   const keepsAllParts = Effect.gen(function* () {
     if (checkedAgainst === null) return false;
     const tab = `d/${documentId}/m/${checkedAgainst}/e/${elementId}`;
-    const main = partIdentities(yield* get(`/parts/${tab}`), elementId, checkedAgainst);
+    const main =
+      input.mainParts === undefined
+        ? partIdentities(yield* get(`/parts/${tab}`), elementId, checkedAgainst)
+        : input.mainParts;
     if (!main) return false;
     // A split or join can keep an id. Require the same underlying part and kind too.
     // A new part may have no identity yet. Only the parts in main need one.

@@ -1884,7 +1884,7 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** Which parts the branch has, null when Onshape does not say. */
+  /** Which parts the Part Studio has at a version, null when Onshape does not say. */
   const readIdentities = (
     { saved: { batch, accountId } }: Job,
     microversionId: OnshapeMicroversionId,
@@ -1903,7 +1903,7 @@ const make = Effect.gen(function* () {
         ),
         Effect.timeout("10 seconds"),
         Effect.catch((error) =>
-          Effect.logWarning("Onshape did not list the parts of a branch.", { error }).pipe(
+          Effect.logWarning("Onshape did not list the parts of a version.", { error }).pipe(
             Effect.as(null),
           ),
         ),
@@ -2683,19 +2683,19 @@ const make = Effect.gen(function* () {
     const alsoChanges = yield* checkOthers(job, branchId, Fiber.join(askedOthers));
     const lookForLostParts = (
       version: OnshapeMicroversionId,
-      branchParts: Parameters<typeof checkAssemblies>[0]["branchParts"],
+      lists: Pick<Parameters<typeof checkAssemblies>[0], "branchParts" | "mainParts">,
     ) =>
       checkAssemblies({
+        ...lists,
         bridge,
         source: saved.batch.plan.source,
         accountId: saved.accountId,
         branchId,
         microversionId: version,
-        branchParts: branchParts ?? null,
         checkedAgainst: saved.batch.checkedAgainst,
       });
     // The shape is for the comparison and for the user's eyes. When neither is going to happen, the merge does not
-    // wait for it: that takes as long as all the rest in a large part.
+    // wait for it: that takes as long as all the rest in a large part. With a part gone, there is something to see.
     const incomparable = yield* Fiber.join(askedComparable);
     if (incomparable !== null) {
       const problems = warnings.map((problem) => withPlace(problem, incomparable));
@@ -2703,9 +2703,21 @@ const make = Effect.gen(function* () {
       const goesOn = ({ saved }: Job) =>
         saved.agreed !== undefined &&
         whyAskAfter(saved, saved.agreed, { _tag: "ready-to-merge", ...found }) === null;
-      if (goesOn(job)) {
-        const parts = yield* readIdentities(job, microversionId);
-        const { lostParts, isComplete } = yield* lookForLostParts(microversionId, parts);
+      const { checkedAgainst } = saved.batch;
+      if (goesOn(job) && checkedAgainst !== null) {
+        const [branchParts, mainParts] = yield* Effect.all(
+          [readIdentities(job, microversionId), readIdentities(job, checkedAgainst)],
+          { concurrency: 2 },
+        );
+        const hasAllParts =
+          branchParts !== null &&
+          mainParts !== null &&
+          [...mainParts.values()].every(
+            ({ partId, bodyType }) => branchParts.get(partId)?.bodyType === bodyType,
+          );
+        const { lostParts, isComplete } = hasAllParts
+          ? yield* lookForLostParts(microversionId, { branchParts, mainParts })
+          : { lostParts: [], isComplete: false };
         if (lostParts.length === 0 && isComplete && goesOn(job)) {
           yield* Fiber.interrupt(askedShape);
           // An earlier branch's can still be there.
@@ -2744,7 +2756,9 @@ const make = Effect.gen(function* () {
     const assemblies: CadAssemblyCheck =
       operations.length + variableChanges.length === 0 && hasSameParts
         ? { lostParts: [], isComplete: true }
-        : yield* lookForLostParts(checkedVersion, hasSameParts ? model?.identities : null);
+        : yield* lookForLostParts(checkedVersion, {
+            branchParts: hasSameParts ? (model?.identities ?? null) : null,
+          });
     // The user can look at it before they merge.
     const drawn = yield* Fiber.join(readingShape);
     const shownModel = named?.modelId ?? drawn?.modelId ?? null;
