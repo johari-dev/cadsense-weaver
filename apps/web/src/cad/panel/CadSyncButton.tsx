@@ -1,4 +1,4 @@
-import type { CadDraft, CadRequestError } from "@t3tools/contracts";
+import type { CadDraft, CadRequestError, CadSyncInput } from "@t3tools/contracts";
 import { part, plural, T, useGT, Var } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 
@@ -9,17 +9,20 @@ import { HeaderButton } from "../CadToolRail";
 import { changeCount, conflictValue, fieldLabel } from "./cadChanges";
 import { CadConfirm } from "./CadConfirm";
 import { useTooltipWithAccount } from "./CadNotes";
-import { type CadActions, syncConflictOf, wouldDropWork } from "./useCadActions";
+import { type CadActions, syncRefusal } from "./useCadActions";
 
 /** Fixed when the question opens, so a change made meanwhile is refused instead of lost unseen. */
+type Keep = NonNullable<CadSyncInput["keep"]>;
+
 export interface SyncQuestion {
   readonly revision: number;
   readonly count: number;
   readonly conflict?: NonNullable<CadRequestError["syncConflict"]> & {
     /** Even after resolving the conflict, an incompatible history may still need consent. */
-    readonly onIncompatible: () => void;
+    readonly onIncompatible: (error: CadRequestError, resolution: Keep["resolution"]) => void;
   };
-  /** Nothing is changed now, and only undo or redo leads to what would be lost. */
+  readonly restart?: Keep;
+  /** Only earlier versions would be lost. */
   readonly isHistory: boolean;
   /**
    * The draft that was merged. Even then main may not have all of it any more: someone can restore or
@@ -56,19 +59,24 @@ export function CadSyncButton(props: {
   const count = changeCount(draft);
   const time = synced.status === "relative" ? synced.label : null;
 
-  const ask = (isHistory: boolean, conflict?: CadRequestError["syncConflict"]): void =>
+  const ask = (error?: CadRequestError, resolution?: Keep["resolution"]): void => {
+    const { syncConflict, syncHistoryAt } = error ?? {};
     props.onAsk({
       revision: draft.revision,
       count,
-      isHistory,
-      ...(conflict && { conflict: { ...conflict, onIncompatible: () => ask(false) } }),
+      isHistory: syncHistoryAt !== undefined || (error !== undefined && count === 0),
+      ...(syncHistoryAt && { restart: {
+        revision: draft.revision, restartHistoryAt: syncHistoryAt, ...(resolution && { resolution }),
+      } }),
+      ...(syncConflict && { conflict: { ...syncConflict, onIncompatible: ask } }),
       merged,
       unreadableEdits: props.unreadableEdits,
     });
+  };
   const onClick = async () => {
-    if (merged || props.unreadableEdits) return ask(false);
-    const result = await actions.sync({ keep: { revision: draft.revision } });
-    if (wouldDropWork(result)) ask(count === 0, syncConflictOf(result));
+    if (merged || props.unreadableEdits) return ask();
+    const error = syncRefusal(await actions.sync({ keep: { revision: draft.revision } }));
+    if (error) ask(error);
   };
 
   const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
@@ -145,14 +153,15 @@ export function CadSyncQuestion(props: {
   if (asked.conflict) {
     const { microversionId, conflicts, onIncompatible } = asked.conflict;
     const resolve = async (use: "main" | "local") => {
-      const result = await props.actions.sync({
-        keep: { revision: asked.revision, resolution: { microversionId, use } },
-      });
-      if (wouldDropWork(result)) onIncompatible();
+      const resolution = { microversionId, use };
+      const error = syncRefusal(await props.actions.sync({
+        keep: { revision: asked.revision, resolution },
+      }));
+      if (error) onIncompatible(error, resolution);
     };
     const canKeep = !conflicts.some((one) => one._tag === "variable-value" && one.main === null);
     const show = (value: unknown) =>
-      conflictValue(value) ?? (value === undefined || value === null ? gt`Deleted` : gt`Edited`);
+      conflictValue(value) ?? (value === undefined ? gt`Not set` : value === null ? gt`Deleted` : gt`Edited`);
     return (
       <CadConfirm
         open={props.open}
@@ -253,7 +262,7 @@ export function CadSyncQuestion(props: {
             : gt`Drop changes and sync`
       }
       variant="destructive"
-      onConfirm={() => void props.actions.sync({ discardRevision: asked.revision })}
+      onConfirm={() => void props.actions.sync(asked.restart ? { keep: asked.restart } : { discardRevision: asked.revision })}
     />
   );
 }

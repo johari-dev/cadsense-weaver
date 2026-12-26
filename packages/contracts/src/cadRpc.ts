@@ -93,6 +93,7 @@ export class CadNotAvailableError extends Schema.TaggedError<CadNotAvailableErro
 /** The request could not be carried out for this thread. Nothing was changed. */
 export class CadRequestError extends Schema.TaggedError<CadRequestError>()("CadRequestError", {
   /** Only a user sync can ask which of two edits to keep. Neither copy has changed yet. */
+  syncHistoryAt: Schema.optionalKey(OnshapeMicroversionId),
   syncConflict: Schema.optionalKey(
     Schema.Struct({
       microversionId: OnshapeMicroversionId,
@@ -385,6 +386,8 @@ export const CadSyncInput = Schema.Struct({
   keep: Schema.optionalKey(
     Schema.Struct({
       revision: NonNegativeInt,
+      /** Only the older versions may be left behind, and only on this main. */
+      restartHistoryAt: Schema.optionalKey(OnshapeMicroversionId),
       resolution: Schema.optionalKey(
         Schema.Struct({
           microversionId: OnshapeMicroversionId,

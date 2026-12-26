@@ -74,7 +74,7 @@ import * as CadRequests from "./CadRequests.ts";
 import * as LocalCopies from "./LocalCopies.ts";
 import * as Milestones from "./Milestones.ts";
 import * as PartStudioReads from "./PartStudioReads.ts";
-import { rebaseExternal } from "./rebaseExternal.ts";
+import { type AlreadyAdded, rebaseExternal } from "./rebaseExternal.ts";
 import { hasSameTables, variableChangesOn } from "./variableChanges.ts";
 
 /** Of the states from before each message, for one thread. Packed, a large part's is about 0.2 MB. */
@@ -142,6 +142,7 @@ export class CadMirror extends Context.Service<
      */
     readonly sync: (
       input: CadSyncInput & {
+        readonly alreadyAdded?: AlreadyAdded;
         readonly expectedMicroversionId?: OnshapeMicroversionId;
         /**
          * Nobody asked for it, so it fails with `draft-has-edits` for anything in the draft or its history that
@@ -359,6 +360,7 @@ const draftOf = (copy: LocalCopies.OpenCopy): CadDraft => ({
   ...(looksOf(copy).length > 0 && { partLooks: looksOf(copy) }),
   revision: copy.revision,
   historySince: historySinceOf(copy),
+  ...(copy.placementSince !== undefined && { placementSince: copy.placementSince }),
   operations: operationsOf(copy),
   workingFilesProblem: copy.problem,
 });
@@ -641,6 +643,7 @@ const make = Effect.gen(function* () {
     readonly expectedMicroversionId?: OnshapeMicroversionId | undefined;
     readonly leavesWork?: boolean;
     readonly keep?: CadSyncInput["keep"];
+    readonly alreadyAdded?: AlreadyAdded | undefined;
     readonly only?: OnlyInPlaceOf | undefined;
     /** As the user asked for it. Unlike `only`, this waits for all of the part. */
     readonly onlyIfEmpty?: boolean | undefined;
@@ -717,7 +720,7 @@ const make = Effect.gen(function* () {
         holdsWork(copy) &&
         copy.manifest?.apiVersion === manifest.apiVersion
       ) {
-        const main = { baseFeatures, variableStudios };
+        const main = { baseFeatures, variableStudios, source: manifest.source, alreadyAdded: input.alreadyAdded };
         const moved = yield* rebaseExternal(
           copy,
           main,
@@ -731,7 +734,7 @@ const make = Effect.gen(function* () {
           unseen: joinReferences([copy.manifest?.unseenReferences, referencesWithoutIds(known)]),
           // Only run this after checking the revision again, inside the copy lock.
           history: () =>
-            copies.rebaseHistory(threadId, copy, { baseFeatures, ...moved }, (edits) =>
+            copies.rebaseHistory(threadId, copy, { baseFeatures, ...moved }, input.keep?.restartHistoryAt !== undefined, (edits) =>
               // Only an explicit undo or redo will put an older value back on top of main.
               rebaseExternal(
                 copy,
@@ -740,7 +743,9 @@ const make = Effect.gen(function* () {
                 microversionId,
                 "local",
                 input.keep?.resolution?.use === "main" ? copy.variableChanges : [],
-              ),
+              ).pipe(Effect.mapError((error) => error.reason === "draft-has-edits"
+                ? new CadRequestError({reason: error.reason, syncHistoryAt: microversionId})
+                : error)),
             ),
         };
       }
@@ -934,7 +939,8 @@ const make = Effect.gen(function* () {
   const sync: CadMirror["Service"]["sync"] = Effect.fn("CadMirror.sync")(function* (input) {
     const { threadId, discardRevision, leavesWork, keep } = input;
     if (keep && (discardRevision !== undefined || leavesWork)) return yield* refuse("invalid-edit");
-    const expectedMicroversionId = keep?.resolution?.microversionId ?? input.expectedMicroversionId;
+    const expectedMicroversionId = keep?.resolution?.microversionId ?? keep?.restartHistoryAt ?? input.expectedMicroversionId;
+    if (keep?.restartHistoryAt !== undefined) yield* requireMain(keep.restartHistoryAt, expectedMicroversionId);
     yield* Effect.gen(function* () {
       const opened = yield* copyLock.withLock(threadId, openSynced(threadId));
       if (leavesWork && !isOf(opened, leavesWork)) return;
@@ -961,6 +967,7 @@ const make = Effect.gen(function* () {
           opened,
           discardRevision,
           keep,
+          alreadyAdded: input.alreadyAdded,
           expectedMicroversionId,
           leavesWork: leavesWork !== undefined,
           ...(hasShape && { shapeKnownAt: microversionId }),

@@ -1630,6 +1630,7 @@ it("syncs with edits in one click and asks only about conflicting values", async
             local: { value: "BLIND" },
             main: { value: "THROUGH_ALL" },
           },
+          { _tag: "same-field", featureId: OnshapeFeatureId.make("bore"), name: "Bore", field: "suppressed", main: true },
           { _tag: "variable-value", table: "Sizes", name: "width", local: "12 mm", main: "14 mm" },
         ],
       },
@@ -1639,13 +1640,14 @@ it("syncs with edits in one click and asks only about conflicting values", async
   await expect
     .element(dialog)
     .toMatchTextContent(/Bore.*depth.*#width \/ 2.*10 mm.*#width.*12 mm.*14 mm/);
-  await expect.element(dialog).toMatchTextContent(/BLIND.*THROUGH_ALL/);
+  await expect.element(dialog).toMatchTextContent(/BLIND.*THROUGH_ALL.*Not set/);
   await cancelWithEnter();
   expect(cad.calls).toHaveLength(2);
   await button(/Sync$/).click();
   await expect.element(dialog).toBeVisible();
   await act(() => cad.set({ draft }));
-  cad.refuse(null);
+  // An incompatible undo state must not turn Keep mine into a request to drop all edits.
+  cad.refuse(new CadRequestError({ reason: "draft-has-edits", syncHistoryAt: MOVED }));
   await button("Keep mine").click();
   await vi.waitFor(() =>
     expect(cad.calls.at(-1)?.input).toEqual({
@@ -1653,6 +1655,13 @@ it("syncs with edits in one click and asks only about conflicting values", async
       keep: { revision: 2, resolution: { microversionId: MOVED, use: "local" } },
     }),
   );
+  await expect.element(dialog).toMatchTextContent(/Drop your earlier versions and sync/);
+  cad.refuse(null);
+  await button("Start over and sync").click();
+  await vi.waitFor(() => expect(cad.calls.at(-1)?.input).toEqual({
+    threadId: thread.id,
+    keep: { revision: 2, resolution: { microversionId: MOVED, use: "local" }, restartHistoryAt: MOVED },
+  }));
 });
 
 it("does not offer merged changes again before the local copy has caught up", async () => {

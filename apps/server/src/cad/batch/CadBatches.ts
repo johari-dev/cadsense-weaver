@@ -19,6 +19,7 @@ import {
   CadPlacedId,
   CadPlacedPart,
   type CadSetTargetInput,
+  type CadSyncInput,
   type CadUpdateDraftResult,
   CadVariableStudio,
   type CadBatchState,
@@ -145,6 +146,8 @@ import { whyAsk } from "./whyAsk.ts";
 export class CadBatches extends Context.Service<
   CadBatches,
   {
+    /** A user sync must check past sends before accepting new feature ids into the base. */
+    readonly sync: (input: CadSyncInput) => Effect.Effect<void, CadError>;
     /**
      * Says where a part goes that was never merged, or changes that. Refused while a batch is open, and
      * for good once one has landed.
@@ -3882,7 +3885,7 @@ const make = Effect.gen(function* () {
         baseFeatures: now.baseFeatures,
         workingFeatures: now.workingFeatures,
         ...(now.manifest.isRolledToEnd && { isRolledToEnd: true }),
-        historySince: now.historySince,
+        historySince: now.placementSince ?? now.historySince,
         start: null,
         ...(base.length > 0 && { tables: { base, start: null, isSent: false, checked: [] } }),
         ...(bodies && { looks: { bodies, isSending: false, sent: [] } }),
@@ -4359,7 +4362,26 @@ const make = Effect.gen(function* () {
   const discard: CadBatches["Service"]["discard"] = (input) =>
     actions.withLock(input.threadId, discardNow(input));
 
+  const sync = Effect.fn("CadBatches.sync")(
+    function* (input: CadSyncInput) {
+      const ref = yield* open(input.threadId);
+      const previous = yield* SubscriptionRef.get(ref);
+      if (!previous) return yield* together.syncPart(input);
+      const earlierFeatureIds = partFeatureIds(previous);
+      return yield* together.syncPart({
+        ...input,
+        alreadyAdded: (source, baseFeatures, operations, main) =>
+          earlierFeatureIds.length > 0 && isSamePart(previous.batch.plan.source, source) &&
+          addedBefore({
+            earlierFeatureIds, baseFeatures, ...(previous.madeFor && { madeFor: previous.madeFor }),
+          }, operations, main).length > 0,
+      });
+    },
+    (effect, input) => actions.withLock(input.threadId, effect),
+  );
+
   return CadBatches.of({
+    sync: (input) => input.keep ? sync(input) : together.syncPart(input),
     setTarget,
     apply,
     merge,

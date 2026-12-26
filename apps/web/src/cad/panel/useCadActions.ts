@@ -48,10 +48,10 @@ const isRefusedFor = (
 export const wouldDropWork = (result: AtomCommandResult<unknown, unknown>) =>
   isRefusedFor(result, "draft-has-edits");
 
-export const syncConflictOf = (result: AtomCommandResult<unknown, unknown>) => {
+export const syncRefusal = (result: AtomCommandResult<unknown, unknown>) => {
   if (result._tag !== "Failure") return undefined;
   const error = squashAtomCommandFailure(result);
-  return isRequestError(error) ? error.syncConflict : undefined;
+  return isRequestError(error) && error.reason === "draft-has-edits" ? error : undefined;
 };
 
 type SeenPlacing = Pick<CadPlacing, "on" | "revision">;

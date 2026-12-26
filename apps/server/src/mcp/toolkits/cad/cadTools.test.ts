@@ -220,6 +220,7 @@ const connect = Effect.fn("connect")(function* (
       ),
       Layer.provide(
         Layer.succeed(CadBatches.CadBatches)({
+          sync: () => Effect.die("unused"),
           latest: () => Stream.sync(() => batch),
           setTarget: () => Effect.die("unused"),
           apply: () => Effect.die("An agent never sends anything."),

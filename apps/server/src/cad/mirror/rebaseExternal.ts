@@ -2,6 +2,7 @@ import {
   type CadConflict,
   type CadDraft,
   CadRequestError,
+  type CadPartStudioRef,
   type OnshapeMicroversionId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -15,10 +16,18 @@ import { variableChangesOn } from "./variableChanges.ts";
 export type Edits = Pick<CadDraft, "workingFeatures" | "variableChanges" | "partLooks">;
 type Base = Pick<CadDraft, "baseFeatures" | "variableStudios">;
 
+/** A previous send may have assigned an Onshape id to what is still an add here. */
+export type AlreadyAdded = (
+  source: CadPartStudioRef,
+  base: Base["baseFeatures"],
+  operations: CadDraft["operations"],
+  incoming: Base["baseFeatures"],
+) => boolean;
+
 /** The same three-way comparison as Send. An answer only decides the fields both sides touched. */
 export const rebaseExternal = Effect.fnUntraced(function* (
   base: Base,
-  main: Base,
+  main: Base & { readonly source: CadPartStudioRef; readonly alreadyAdded: AlreadyAdded | undefined },
   edits: Edits,
   microversionId: OnshapeMicroversionId,
   use: "main" | "local" | undefined,
@@ -28,6 +37,9 @@ export const rebaseExternal = Effect.fnUntraced(function* (
   const current = new Map(incoming);
   const originals = new Map(base.baseFeatures.map((feature) => [feature.featureId, feature]));
   const operations = [...diffFeatures(base.baseFeatures, edits.workingFeatures)];
+  const unsafe = new CadRequestError({ reason: "draft-has-edits" });
+  if (main.alreadyAdded?.(main.source, base.baseFeatures, operations, main.baseFeatures))
+    return yield* unsafe;
   // A name or color is also an edit to a body whose maker has disappeared from main.
   for (const { madeBy } of edits.partLooks ?? []) {
     const feature = originals.get(madeBy);
@@ -68,7 +80,6 @@ export const rebaseExternal = Effect.fnUntraced(function* (
       syncConflict: { microversionId, conflicts },
     });
 
-  const unsafe = new CadRequestError({ reason: "draft-has-edits" });
   const variableChanges = variableChangesOn(main.variableStudios, changes);
   if (variableChanges === null || plan.hasMissingPick || plan.unreadable.length)
     return yield* unsafe;

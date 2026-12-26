@@ -85,6 +85,7 @@ const StoredCopy = Schema.Struct({
   faceMakersKnown: Schema.Boolean,
   /** Newest first. Each version's edits are in `versions`, under their `contentId`. */
   history: Schema.Array(StoredVersion),
+  placementSince: CadDraft.fields.placementSince,
   /** Oldest first. Not only those in the draft: the user can bring back what was taken out. */
   requests: Schema.Array(Request).pipe(Schema.withDecodingDefault(noneYet)),
   /** Where the user went back to, while nobody has edited the draft since. */
@@ -147,6 +148,7 @@ export interface OpenCopy extends Pick<
   | "tablesRead"
   | "faceMakersKnown"
   | "history"
+  | "placementSince"
   | "requests"
   | "wentBack"
 > {
@@ -687,7 +689,10 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
         : place !== null && history !== "continue" && sameJson(place, placeOf(previous.manifest))
           ? landedAt(previous, place)
           : previous.requests;
+    const placementSince = history === "start over" ? undefined :
+      previous?.placementSince ?? (history === "continue" ? undefined : previous?.history.at(-1)?.revision);
     const copy: StoredCopy = {
+      ...(placementSince !== undefined && { placementSince }),
       manifest: next.manifest,
       baseFeatures: next.baseFeatures,
       workingFeatures: next.workingFeatures,
@@ -782,11 +787,16 @@ export const make = Effect.fn("LocalCopies.make")(function* (options: {
     threadId: ThreadId,
     previous: OpenCopy,
     next: Edits & Pick<NextCopy, "baseFeatures">,
+    restart: boolean,
     move: (edits: Edits) => Effect.Effect<Edits, CadRequestError>,
   ) {
     const history: Array<typeof StoredVersion.Type> = [];
     const known = new Map<string, { contentId: string; changesVariables: boolean }>();
-    for (const version of previous.history.toReversed()) {
+    // Keep a clean baseline for undo and the live draft with its request ids.
+    const versions = restart
+      ? previous.history.filter((_, i, all) => i === 0 || i === all.length - 1)
+      : previous.history;
+    for (const version of versions.toReversed()) {
       const { changesVariables: _before, ...summary } = version;
       let moved = known.get(version.contentId);
       if (!moved) {
