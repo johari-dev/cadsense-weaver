@@ -666,7 +666,7 @@ const make = Effect.gen(function* () {
   ) {
     const opened = yield* find(threadId);
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
-    const among = surroundings && (yield* hashOf(surroundings).pipe(Effect.catch(storageFailed)));
+    const among = surroundings && (yield* hashOf(surroundings));
 
     const before = opened.saved;
 
