@@ -240,7 +240,12 @@ const mergeOpened = async () => {
 
 const boreOnScreen = async () => {
   const canvas = (await panel().locator("canvas").first().boundingBox())!;
-  return { x: canvas.x + canvas.width * 0.488, y: canvas.y + canvas.height * 0.39 };
+  // Both bracket sizes fit by width in this tall view. The bore is about 16.2% of that
+  // width above the center. A fraction of the height hits the rim when the rail takes space.
+  return {
+    x: canvas.x + canvas.width * 0.488,
+    y: canvas.y + canvas.height / 2 - canvas.width * 0.162,
+  };
 };
 const pickBore = async (page: Page) => {
   // Until the model is live a click finds nothing, so it is repeated like a person would.
@@ -1518,6 +1523,30 @@ chapter("Milestones", async () => {
     return [
       check("The draft's width", await sizeInDraft(page, "#width"), 80),
       check("On screen it is as wide as before", (await widthOnScreen(page)) > before - 2, true),
+    ];
+  });
+  await step("Holding the button, or B, shows the other one of the two", async (page) => {
+    const isWide = async () => (await widthOnScreen(page)) > wide - 2;
+    const wide = await widthOnScreen(page);
+    const isThen = () => sees("Before “Set #width to 80 mm”, on this computer");
+    // As a whole, because the other label ends with these words.
+    const isNow = () => sees(/^On this computer/);
+    await button("Hold to see now").hover();
+    await page.mouse.down();
+    await isNow();
+    await page.mouse.up();
+    await isThen();
+    // Measured with the key, because measuring takes the mouse out of the way, to where the window has it.
+    await page.keyboard.down("b");
+    await isNow();
+    await until("the shape as it is now", async () => !(await isWide()));
+    const held = await widthOnScreen(page);
+    await page.keyboard.up("b");
+    await isThen();
+    await until("the shape from before again", isWide);
+    return [
+      check("Narrower while it is held", held < wide - 2, true),
+      check("The draft's width", await sizeInDraft(page, "#width"), 80),
     ];
   });
   await step("Going back there takes it out, and brings it back on request", async (page) => {

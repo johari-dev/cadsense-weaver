@@ -1516,7 +1516,7 @@ const make = Effect.gen(function* () {
     const { documentId, elementId } = batch.plan.source;
     const reads = PartStudioReads.make(bridge, { documentId, elementId, workspaceId }, accountId);
     return Effect.gen(function* () {
-      const [spent, { shape }] = yield* reads
+      const [spent, { shape, identities }] = yield* reads
         .geometry(microversionId)
         .pipe(Effect.timeout(SHAPE_TIMEOUT), Effect.timed);
       // An earlier branch's shape may still be there if dropping it failed.
@@ -1548,7 +1548,7 @@ const make = Effect.gen(function* () {
           faceFeatureIds: faceMakers ?? new Map(),
         })
         .pipe(Effect.timeout(Duration.subtract(SHAPE_TIMEOUT, spent)));
-      return model && { modelId: model.modelId, partIds: [...shape.solidParts.keys()] };
+      return model && { modelId: model.modelId, partIds: [...shape.solidParts.keys()], identities };
     }).pipe(
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
@@ -2119,6 +2119,8 @@ const make = Effect.gen(function* () {
       accountId,
       branchId,
       microversionId: checkedVersion,
+      // Placing or naming parts after the shape was read can give the branch another version.
+      branchParts: checkedVersion === microversionId ? (model?.identities ?? null) : null,
       checkedAgainst: batch.checkedAgainst,
     });
     const hasNews = assemblies.lostParts.length > 0 || !assemblies.isComplete;

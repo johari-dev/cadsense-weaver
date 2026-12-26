@@ -592,6 +592,8 @@ export const makeFakeOnshape = (
     }
     if (call.path.endsWith("/workspaces")) return ok([...workspaces.values()]);
 
+    if (call.path.endsWith("/configuration"))
+      return ok({ configurationParameters: [], sourceMicroversion: call.path.split("/")[5] });
     if (isTabsRead(call))
       return ok([
         { id: "e".repeat(24), name: "Plate", elementType: "PARTSTUDIO" },
@@ -603,9 +605,10 @@ export const makeFakeOnshape = (
         })),
         ...assemblyTabs(),
       ]);
-    const asked = /^\/assemblies\/d\/([^/]+)\/w\/([^/]+)\/e\/5*(\d)$/.exec(call.path);
-    if (asked && assemblies[Number(asked[3])] === undefined) return refuse(404, "Not found.");
+    const asked = /^\/assemblies\/d\/([^/]+)\/w\/([^/]+)\/e\/(\d{24})$/.exec(call.path);
     if (asked) {
+      const index = assemblyTabs().findIndex(({ id }) => id === asked[3]);
+      if (index < 0) return refuse(404, "Not found.");
       const workspace = workspaces.get(OnshapeWorkspaceId.make(asked[2]!))!;
       const { studio } = workspace;
       const documentMicroversion = workspace.microversion;
@@ -623,7 +626,6 @@ export const makeFakeOnshape = (
             documentMicroversion,
           };
         });
-      const index = Number(asked[3]);
       const assembly = assemblies[index]!;
       const partId = asked[2] === mainId ? "JXX" : "";
       const others = (assembly.others ?? []).map((other): Schema.JsonObject => ({
@@ -700,6 +702,13 @@ export const makeFakeOnshape = (
         return ok(
           ids.map((partId, index) => ({
             partId,
+            // A new part can have an id before Onshape gives it a persistent identity.
+            partIdentity: partsIn(workspaces.get(mainId)!.studio).includes(partId)
+              ? `identity of ${partId}`
+              : null,
+            configurationId: "",
+            microversionId: pinned,
+            elementId: call.path.split("/").at(-1)!,
             name: `Part ${index + 1}`,
             appearance: usual,
             bodyType: "solid",
@@ -1015,6 +1024,8 @@ export const makeFakeOnshape = (
       return `${isTableRead(call) ? "read" : "write"} a table (${call.path.includes(mainId) ? "main" : "branch"})`;
     if (isAssemblyRead(call))
       return `read an assembly (${call.path.includes(mainId) ? "main" : "branch"})`;
+    if (call.path.endsWith("/configuration")) return "check for configurations";
+    if (call.path.startsWith("/parts/")) return "list the parts";
     if (isShapeRead(call)) {
       return isAskWhy(call) ? "ask which faces a feature made" : "read the rebuilt shape";
     }

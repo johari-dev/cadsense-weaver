@@ -85,11 +85,11 @@ export interface CadEditSlotProps {
   readonly readVersion: (revision: number) => Promise<CadDraftVersion | null>;
   /** Edits made now would be lost, because a batch of this draft is on its way into Onshape. */
   readonly readOnly: boolean;
-  /** False while a card needs the toolbar's place at the bottom. */
+  /** False while a batch is open for this part or the model is loading. */
   readonly toolbar: boolean;
   /** Buttons for looking at the model, for the toolbar. */
   readonly viewTools: ReactNode;
-  /** What the panel says about the model, for above the toolbar. */
+  /** What the panel says about the model, for below the model. */
   readonly notes: ReactNode;
   /** The measure tool is on, so clicks on the model are not for editing. */
   readonly measuring: boolean;

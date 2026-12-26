@@ -18,7 +18,7 @@ import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
-import { moveAlong } from "../moveAlong";
+import { CadModelArea, CadToolRail } from "../CadToolRail";
 import { CAMERA_MOVED_BY_USER, type CadShownModel, type CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
@@ -92,30 +92,32 @@ export function CadRobot(props: {
   }
   const { assembly, revision } = pieces.data;
   return (
-    <cadPanelSlots.Robot
-      threadRef={threadRef}
-      visible={props.visible}
-      source={SHOWN}
-      revision={status.robot?.modelId ?? NO_ROBOT}
-      facts={null}
-    >
-      {(phase, viewer, _onScreen, failure) => (
-        <OpenedRobot
-          threadRef={threadRef}
-          status={status}
-          assembly={assembly}
-          // The list comes a moment after the status, whose states are for the pieces of its own revision.
-          isListCurrent={revision === status.revision}
-          phase={phase}
-          failure={failure}
-          viewer={viewer}
-          copy={copy}
-          syncing={props.syncing}
-          link={props.link}
-          onShowPart={onShowPart}
-        />
-      )}
-    </cadPanelSlots.Robot>
+    <CadModelArea>
+      <cadPanelSlots.Robot
+        threadRef={threadRef}
+        visible={props.visible}
+        source={SHOWN}
+        revision={status.robot?.modelId ?? NO_ROBOT}
+        facts={null}
+      >
+        {(phase, viewer, _onScreen, failure) => (
+          <OpenedRobot
+            threadRef={threadRef}
+            status={status}
+            assembly={assembly}
+            // The list comes a moment after the status, whose states are for the pieces of its own revision.
+            isListCurrent={revision === status.revision}
+            phase={phase}
+            failure={failure}
+            viewer={viewer}
+            copy={copy}
+            syncing={props.syncing}
+            link={props.link}
+            onShowPart={onShowPart}
+          />
+        )}
+      </cadPanelSlots.Robot>
+    </CadModelArea>
   );
 }
 
@@ -520,7 +522,7 @@ function OpenedRobot(props: {
         />
       ) : (
         <Button
-          className="pointer-events-auto absolute top-2.5 left-2.5"
+          className="pointer-events-auto absolute top-2.5 left-2.5 -ml-(--cad-rail)"
           onClick={() => setListOpen(true)}
           size="compact"
           variant="ghost-muted"
@@ -579,26 +581,21 @@ function OpenedRobot(props: {
       )}
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
-        {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
-          <div
-            role="toolbar"
-            aria-label={gt`Model tools`}
-            onKeyDown={moveAlong}
-            className="flex items-center gap-0.5 rounded-xl border bg-card/92 p-1 shadow-xl"
-          >
-            <NewPartsHistory newParts={newParts} />
-            {viewer === null ? null : (
-              <CadViewTools
-                viewer={viewer}
-                measuring={measuring}
-                onMeasure={setMeasuring}
-                cutting={cutting}
-                onCut={setCutting}
-              />
-            )}
-          </div>
-        )}
       </div>
+      {viewer === null && !newParts.canUndo && !newParts.canRedo ? null : (
+        <CadToolRail>
+          {viewer === null ? null : (
+            <CadViewTools
+              viewer={viewer}
+              measuring={measuring}
+              onMeasure={setMeasuring}
+              cutting={cutting}
+              onCut={setCutting}
+            />
+          )}
+          <NewPartsHistory newParts={newParts} />
+        </CadToolRail>
+      )}
     </div>
   );
 }

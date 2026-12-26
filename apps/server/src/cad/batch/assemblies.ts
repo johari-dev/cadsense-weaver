@@ -11,11 +11,20 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { OnshapeBridge } from "../OnshapeBridge.ts";
+import { partIdentities } from "../readGeometry.ts";
 
 const decodeTabs = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({ id: Schema.String, name: Schema.String, elementType: Schema.String }),
   ),
+);
+const decodeUnconfigured = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    configurationParameters: Schema.Tuple([]),
+    currentConfiguration: Schema.optionalKey(Schema.Tuple([])),
+    microversionSkew: Schema.optionalKey(Schema.Literal(false)),
+    sourceMicroversion: Schema.optionalKey(Schema.String),
+  }),
 );
 const decodeVersion = Schema.decodeUnknownEffect(Schema.Struct({ microversion: Schema.String }));
 /** An assembly inside another one is a tab of its own, so only the outermost copies are looked at. */
@@ -54,6 +63,7 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
   readonly accountId: OnshapeUserId;
   readonly branchId: OnshapeWorkspaceId;
   readonly microversionId: OnshapeMicroversionId;
+  readonly branchParts?: ReturnType<typeof partIdentities>;
   /** What the branch was made from. Main at another version may have got parts back, or lost others. */
   readonly checkedAgainst: OnshapeMicroversionId | null;
 }) {
@@ -114,6 +124,31 @@ export const checkAssemblies = Effect.fn("checkAssemblies")(function* (input: {
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
       now < end ? orNull(effect, end - now) : Effect.succeed(null),
     );
+
+  const keepsAllParts = Effect.gen(function* () {
+    if (checkedAgainst === null) return false;
+    const tab = `d/${documentId}/m/${checkedAgainst}/e/${elementId}`;
+    const main = partIdentities(yield* get(`/parts/${tab}`), elementId, checkedAgainst);
+    if (!main) return false;
+    // A split or join can keep an id. Require the same underlying part and kind too.
+    // A new part may have no identity yet. Only the parts in main need one.
+    for (const { partId, partIdentity, bodyType } of main.values()) {
+      const part = input.branchParts?.get(partId);
+      if (
+        partIdentity === null ||
+        part?.partIdentity !== partIdentity ||
+        part.bodyType !== bodyType
+      )
+        return false;
+    }
+    // Even an empty list is only the default. A copy in another configuration could lose its part.
+    const { sourceMicroversion } = yield* decodeUnconfigured(
+      yield* get(`/elements/${tab}/configuration`),
+    );
+    return sourceMicroversion === undefined || sourceMicroversion === checkedAgainst;
+  });
+  // Reserve most of the reading time for the assemblies if either question goes unanswered.
+  if (yield* orNull(keepsAllParts, 2_000)) return { lostParts: [], isComplete: true };
 
   const nothingSure: CadAssemblyCheck = { lostParts: [], isComplete: false };
   const tabs = yield* inTime(

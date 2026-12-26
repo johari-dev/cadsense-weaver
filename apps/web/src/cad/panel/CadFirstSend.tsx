@@ -33,6 +33,8 @@ export function CadFirstSend(props: {
   readonly syncing: boolean;
   /** This sends the draft, and must not seem to send the milestone on screen. */
   readonly showsMilestone: boolean;
+  /** Another shape is on screen, but only for as long as the user holds a button. */
+  readonly isHeld: boolean;
   /** Whether the user asked to send, and so is asked for the link. */
   readonly isAsking: boolean;
   readonly onAsk: () => void;
@@ -41,7 +43,8 @@ export function CadFirstSend(props: {
   readonly places: PlacesToSend | null;
   readonly className?: string;
 }) {
-  const { threadRef, copy, places, syncing, showsMilestone, isAsking, onAsk, onClose } = props;
+  const { threadRef, copy, places, syncing, showsMilestone, isHeld, isAsking, onAsk, onClose } =
+    props;
   const { environmentId, threadId } = threadRef;
   const session = useEnvironmentQuery(cadEnvironment.session({ environmentId, input: {} })).data;
   const draft = useEnvironmentQuery(
@@ -66,6 +69,7 @@ export function CadFirstSend(props: {
   const canSend =
     isShown &&
     !showsMilestone &&
+    !isHeld &&
     !isBusy &&
     !syncing &&
     copy.workingFilesProblem === null &&
@@ -171,7 +175,8 @@ export function CadFirstSend(props: {
         </form>
       )}
       {showsMilestone ? (
-        <p role="status" className="text-muted-foreground">
+        // Not true while the draft is held. Its place stays, or the button would move away from under it.
+        <p role="status" className={cn("text-muted-foreground", isHeld && "invisible")}>
           <T>The model shows a milestone. Choose Now to send your draft.</T>
         </p>
       ) : null}
