@@ -393,12 +393,14 @@ function partOf(entity: SketchEntity, part: SketchRef["part"]): Vec2 | null {
 /** Types that relate a sketch curve or point to outside geometry it lies on. */
 const LIES_ON: readonly string[] = ["PROJECTED", "PIERCE", "INTERSECTED"];
 
+/** What else a sketch pattern names besides its copies. */
+const PATTERN_FIELDS = ["localPivot", "localDirection1", "localDirection2"];
+
 /**
  * Reads a sketch pattern: `localInstance<thing>,<step>` for a circular one and
  * `localInstance<thing>,<step>,<step>` for a linear one name each copy of each thing. A deleted one's
  * name is empty.
  */
-const PATTERN_FIELDS = ["localPivot", "localDirection1", "localDirection2"];
 function patternOf(
   call: BuiltinCall,
   { sketch }: SketchHandle,
