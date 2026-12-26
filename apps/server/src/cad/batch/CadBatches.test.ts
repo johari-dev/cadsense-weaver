@@ -345,6 +345,10 @@ const startWorld = Effect.fn("startWorld")(function* (
   };
   /** The Part Studio the draft goes to. */
   let place: keyof typeof places = "here";
+  /** Without one, the thread has only its robot. */
+  let isPartOpen = true;
+  /** The tabs that were opened for a send. */
+  const openedTabs: Array<string> = [];
   /** The revision that the draft's history began with. */
   let historySince = 0;
   const importMain = (revision: number) => {
@@ -389,6 +393,9 @@ const startWorld = Effect.fn("startWorld")(function* (
   };
   importMain(1);
 
+  const hasEdits = () =>
+    draft.workingFeatures !== draft.baseFeatures || draft.variableChanges.length > 0;
+
   /** As the mirror does without permission to drop anything. */
   const syncKeepingEdits = Effect.suspend(() => {
     beforeSyncReads();
@@ -430,6 +437,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     /** New ids of features cannot be noted. */
     isDiskFull: false,
     newIds: [] as ReadonlyArray<NewId>,
+    /** The Part Studios of the robot's document that it finds, the best first. */
+    studios: [places.here.elementId] as ReadonlyArray<string>,
   };
   const bodiesOf = (ids: ReadonlyArray<OnshapeFeatureId>, prefix = "") =>
     ids.map((madeBy): DraftBody => ({
@@ -535,6 +544,7 @@ const startWorld = Effect.fn("startWorld")(function* (
           }),
         copiesOn: () =>
           Effect.sync(() => (placing.parts.some(({ part }) => part._tag === "draft") ? on : null)),
+        studios: () => Effect.sync(() => placing.studios.map((id) => OnshapeElementId.make(id))),
         areAsTaken: ({ parts }) =>
           Effect.sync(() =>
             // A restart reads them from the disk.
@@ -568,7 +578,25 @@ const startWorld = Effect.fn("startWorld")(function* (
       Layer.succeed(CadMirror.CadMirror)({
         sketchText: () => Effect.succeed(null),
         learnTabVersion: () => Effect.die("unused"),
-        importPartStudio: () => Effect.void,
+        importPartStudio: ({ url, discardRevision }) =>
+          Effect.gen(function* () {
+            if (isPartOpen && discardRevision !== undefined && discardRevision !== draft.revision)
+              return yield* new CadRequestError({ reason: "draft-changed" });
+            if (isPartOpen && discardRevision === undefined && hasEdits())
+              return yield* new CadRequestError({ reason: "draft-has-edits" });
+            openedTabs.push(url.split("/").at(-1)!);
+            isPartOpen = true;
+            place = "here";
+            const manifest = importMain(draft.revision + 1);
+            if (url === linkOf("here")) return;
+            // Another tab, whose rollback bar somebody has left in the middle.
+            const { isRolledToEnd: _, ...rest } = manifest;
+            const source = {
+              ...manifest.source,
+              elementId: OnshapeElementId.make(openedTabs.at(-1)!),
+            };
+            draft = { ...draft, manifest: { ...rest, source } };
+          }),
         startPart: () => Effect.die("A batch starts no part."),
         // As the real one: whatever it refuses leaves the draft as it is.
         setTarget: ({ revision, url }) =>
@@ -607,7 +635,12 @@ const startWorld = Effect.fn("startWorld")(function* (
         milestones: () => Stream.empty,
         requests: () => Stream.empty,
         wentBackTo: () => Effect.succeed(null),
-        readDraft: () => Effect.sync(() => draft),
+        readDraft: () =>
+          Effect.suspend(() =>
+            isPartOpen
+              ? Effect.succeed(draft)
+              : Effect.fail(new CadRequestError({ reason: "no-local-copy" })),
+          ),
         noteMerge: ({ draftRevision }) => Effect.sync(() => void merges.add(draftRevision)),
         sync: () => Effect.die("The robot would stay behind. CadPartAndRobot does it."),
       }),
@@ -888,6 +921,16 @@ const startWorld = Effect.fn("startWorld")(function* (
       });
     }),
     on,
+    openedTabs,
+    closePart: () => void (isPartOpen = false),
+    isPartOpen: () => isPartOpen,
+    /** Send with new parts on the robot, and no part of its document open. */
+    sendPlaces: (closes?: number) =>
+      batches().apply({
+        threadId,
+        placing: { on, revision: placing.revision },
+        ...(closes !== undefined && { closes }),
+      }),
     applyWith: (placing: CadApplyInput["placing"]) =>
       batches().apply({ threadId, revision: draft.revision, ...(placing && { placing }) }),
     applyAtOnce: Effect.suspend(() => {
@@ -12273,4 +12316,128 @@ scenario(
   (onshape) => {
     for (const tab of manyTables) onshape.editTable(onshape.main().id, tab, () => sizes);
   },
+);
+
+// Sending what is on the robot without an open part of its document. The failures (W1 to W11) are in the
+// lane's list.
+
+placing("W1 W8 without an open part, Send opens one and brings the new parts into main", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    world.closePart();
+    yield* world.sendPlaces();
+    const { state, plan } = yield* world.settled;
+    assert.strictEqual(state._tag, "ready-to-merge", describeState(state));
+    assert.deepEqual(world.openedTabs, ["e".repeat(24)]);
+    assert.deepEqual(plan.operations, []);
+    yield* world.merge;
+    assert.strictEqual((yield* world.landed).state._tag, "merged");
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+    assert.isTrue(sameFeatureJson(world.onshape.main().studio.features, plate));
+  }),
+);
+
+placing("W8 a send that fails after a part was opened goes on with that part", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    world.closePart();
+    world.onshape.interfere({ on: isInsert, lose: "request" });
+    yield* world.sendPlaces();
+    assert.strictEqual((yield* world.settled).state._tag, "interrupted");
+    // The part is open now, so this is the ordinary Send.
+    yield* world.apply;
+    yield* finish(world);
+    assert.deepEqual(world.openedTabs, ["e".repeat(24)]);
+    assert.deepEqual(world.robotInMain(), [...untouched, "Boss at 400"]);
+  }),
+);
+
+placing("W3 without any Part Studio in the document nothing is opened or sent", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    world.closePart();
+    world.placing.studios = [];
+    assert.strictEqual(yield* reasonOf(world.sendPlaces()), "no-part-studio");
+    assert.isFalse(world.isPartOpen());
+    assert.isFalse(world.onshape.calls.some(isCreateBranch));
+    // Once somebody has added one, the same click works.
+    world.placing.studios = ["e".repeat(24)];
+    yield* world.sendPlaces();
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+  }),
+);
+
+placing("W4 a part that was opened meanwhile is never replaced", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    // Of this document, with and without somebody's yes to close it.
+    const { revision } = world.draft();
+    assert.strictEqual(yield* reasonOf(world.sendPlaces()), "draft-changed");
+    assert.strictEqual(yield* reasonOf(world.sendPlaces(revision)), "draft-changed");
+    assert.deepEqual(world.openedTabs, []);
+    assert.isFalse(world.onshape.calls.some(isCreateBranch));
+  }),
+);
+
+placing("W5 a part of another document is only closed as the user saw it", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    world.importElsewhere();
+    world.change(addBrace);
+    const { revision } = world.draft();
+    assert.strictEqual(yield* reasonOf(world.sendPlaces()), "draft-changed");
+    // Somebody has worked on it since.
+    assert.strictEqual(yield* reasonOf(world.sendPlaces(revision - 1)), "draft-changed");
+    assert.deepEqual(world.openedTabs, []);
+    assert.strictEqual(world.draft().revision, revision);
+    yield* world.sendPlaces(revision);
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.deepEqual(world.openedTabs, ["e".repeat(24)]);
+  }),
+);
+
+placing("W5 a part whose send is still open is not closed", (world) =>
+  Effect.gen(function* () {
+    world.importElsewhere();
+    world.change((features) => [...features, extrude("new-brace", "Brace", "Sketch", "8 mm")]);
+    yield* world.applyWith(undefined);
+    yield* world.settled;
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    const { revision } = world.draft();
+    assert.strictEqual(yield* reasonOf(world.sendPlaces(revision)), "batch-in-progress");
+    assert.deepEqual(world.openedTabs, []);
+  }),
+);
+
+placing("W6 copies of the open part are not left behind by closing it", (world) =>
+  Effect.gen(function* () {
+    world.importElsewhere();
+    world.change(addBrace);
+    yield* world.place(placedAt("Tower brace", ofDraft, 0.4));
+    const { revision } = world.draft();
+    assert.strictEqual(yield* reasonOf(world.sendPlaces(revision)), "assembly-elsewhere");
+    assert.deepEqual(world.openedTabs, []);
+  }),
+);
+
+placing("W7 goes past a Part Studio whose rollback bar is in the middle", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    world.closePart();
+    world.placing.studios = ["c".repeat(24), "e".repeat(24)];
+    yield* world.sendPlaces();
+    assert.strictEqual((yield* world.settled).state._tag, "ready-to-merge");
+    assert.deepEqual(world.openedTabs, world.placing.studios);
+  }),
+);
+
+placing("W9 new parts that changed while a part was opened are not sent", (world) =>
+  Effect.gen(function* () {
+    yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
+    world.closePart();
+    const sending = world.sendPlaces();
+    world.placing.revision += 1;
+    assert.strictEqual(yield* reasonOf(sending), "places-changed");
+    assert.isFalse(world.onshape.calls.some(isCreateBranch));
+  }),
 );

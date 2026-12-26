@@ -95,6 +95,8 @@ const makeOnshape = () => {
     status: (_path: string): number => 200,
     /** The version of a tab alone, as the list of tabs says it. None unless a test sets one. */
     tabVersions: {} as Record<string, string>,
+    /** Its Part Studios as the list of tabs has them now, whether the robot uses them or not. */
+    studios: [] as ReadonlyArray<string>,
     /** What a tab is made of. */
     features: {} as Record<string, ReadonlyArray<object>>,
     /** Tabs that lack this level of detail, or every one, as a large imported one does. */
@@ -134,7 +136,12 @@ const makeOnshape = () => {
     if (path.endsWith("/elements"))
       return {
         body: [
-          ...[ROBOT, SECOND].map((one) => ({ id: one, name: `Robot ${one[0]}` })),
+          ...[ROBOT, SECOND].map((one) => ({
+            id: one,
+            name: `Robot ${one[0]}`,
+            elementType: "ASSEMBLY",
+          })),
+          ...onshape.studios.map((one) => ({ id: one, name: "Studio", elementType: "PARTSTUDIO" })),
           ...Object.entries(onshape.tabVersions).map(([one, microversionId]) => ({
             id: one,
             name: `Tab ${one[0]}`,
@@ -142,6 +149,7 @@ const makeOnshape = () => {
           })),
         ],
       };
+    if (path.endsWith("/currentmicroversion")) return { body: { microversion: onshape.now } };
     if (path.endsWith("/features"))
       return { body: { isComplete: true, features: onshape.features[tab] ?? [] } };
     if (path.endsWith("/gltf")) return { bytes: syntheticGlb(shapeOf(tab).faces) };
@@ -1427,5 +1435,31 @@ robotTest("D17 lets go of a part's shape once the last source turned out to be e
     yield* held.release;
     assert.isTrue((yield* settled(assemblies)).robot?.isWhole);
     assert.notInclude(yield* inUse, extra.shapes[0]);
+  }),
+);
+
+robotTest("W2 W3 finds a Part Studio of its own document to send what is placed through", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    // The motor's document is another one. The arm's tab makes one kind of part, the plate's two.
+    onshape.assemblies[ROBOT] = [...robot, { name: "Rib", tab: PLATE, partId: "RIB" }];
+    onshape.assemblies[SECOND] = robot.filter(({ isLinked }) => isLinked);
+    const assemblies = yield* world.start;
+    const studios = (tab: string) => assemblies.studios({ threadId, on: onTab(tab) });
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    yield* settled(assemblies);
+    const asked = onshape.calls.length;
+    assert.deepEqual<ReadonlyArray<string>>(yield* studios(ROBOT), [ARM, PLATE]);
+    // That is known here, without asking Onshape.
+    assert.lengthOf(onshape.calls, asked);
+    assert.strictEqual(yield* reasonOf(studios(SECOND)), "places-changed");
+
+    yield* assemblies.open({ threadId, url: linkTo(SECOND) });
+    yield* settled(assemblies);
+    assert.deepEqual<ReadonlyArray<string>>(yield* studios(SECOND), []);
+    // Somebody adds one, and nobody has synced since.
+    onshape.studios = [PLATE];
+    onshape.now = id("7");
+    assert.deepEqual<ReadonlyArray<string>>(yield* studios(SECOND), [PLATE]);
   }),
 );

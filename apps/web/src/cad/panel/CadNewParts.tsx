@@ -22,8 +22,6 @@ export function NewPartsTag(props: {
   readonly onShowRobot: (isShown: boolean) => void;
   /** A merge sent them, and nobody knows whether it arrived. */
   readonly mayBeSent: boolean;
-  /** Why they cannot be sent, null when they can. */
-  readonly hint: ReactNode;
 }) {
   const { count, showsRobot } = props;
   const gt = useGT();
@@ -48,7 +46,7 @@ export function NewPartsTag(props: {
               )}`}
         </span>{" "}
         <span className="text-muted-foreground">
-          <T>Nothing checks if they fit.</T> {props.hint}
+          <T>Nothing checks if they fit.</T>
         </span>
       </p>
       {props.isNoneDrawn ? null : (

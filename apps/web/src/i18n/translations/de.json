@@ -4592,6 +4592,36 @@
   ],
   "1f40c29145ca5402": "Wird geöffnet",
   "5e40b66f7fcd5a6d": "Teil öffnen",
+  "0856e7e2cfcf77fc": ["Zu ", ["name"], " gehen"],
+  "f5249b8515931c8c": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
+  "87b633905aebaa42": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
+  "1fe9a732f3b5d7c7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " neues Teil ist eine Kopie von ",
+          ["name"],
+          ", das in einem anderen Onshape-Dokument liegt. Nimm es zurück und füge ",
+          ["name"],
+          " dann unter „Gekaufte Teile“ über seinen Link hinzu."
+        ],
+        "other": [
+          ["count"],
+          " neue Teile sind Kopien von ",
+          ["name"],
+          ", das in einem anderen Onshape-Dokument liegt. Nimm sie zurück und füge ",
+          ["name"],
+          " dann unter „Gekaufte Teile“ über seinen Link hinzu."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [["count", "plural", { "one": "Zurücknehmen", "other": "Zurücknehmen" }]],
+  "83b73bd330491b6b": "Dein Teil wird gerade aus Onshape gelesen.",
+  "0092c8fbfa699f4e": "Wird vorbereitet. Das kann einen Moment dauern.",
   "57c8f213ebfbd653": "Richtung des Schnitts",
   "2026ae903a221b82": ["Quer zu ", ["name"], " schneiden"],
   "8b680354c3f74429": "Position des Schnitts",
@@ -4842,6 +4872,7 @@
   "050e6e1391f4d88e": "Halten für vorher",
   "62fdf315821def87": "Dieser Link öffnet kein Onshape Part Studio.",
   "245673e9d8a871e6": "Dieser Link öffnet keine Onshape-Baugruppe.",
+  "ceee2e05c4968b46": "Das Dokument des Roboters hat kein Part Studio, und Teile kommen nur über eines nach Onshape. Füge ihm in Onshape ein leeres hinzu und klicke dann noch einmal auf Senden.",
   "ccd611791205bfdd": "Öffne zuerst eine Baugruppe in diesem Thread.",
   "733d77ccfaca7178": "Die neuen Teile haben sich gerade geändert. Sieh sie dir an und versuche es noch einmal.",
   "f64da5e66dac8533": "Dieses neue Teil gibt es nicht mehr. Es wurde zurückgenommen oder ist inzwischen in Onshape.",
@@ -8295,10 +8326,15 @@
       }
     ]
   ],
-  "845bf824a0703849": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
-  "392e065b22df15f5": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
-  "6f8245f58e16d864": "Um sie zu senden, öffne eines deiner Teile dieses Roboters.",
-  "e255c55b01306c8d": "Dein offenes Teil ist nicht im Dokument des Roboters, daher können sie nicht damit gesendet werden.",
+  "e1652986a0219f38": [["name"], " schließen und senden?"],
+  "7727a33f3518dc77": [
+    "Neue Teile kommen über ein Part Studio im Dokument des Roboters nach Onshape. ",
+    ["name"],
+    " liegt in einem anderen Dokument und wird deshalb geschlossen."
+  ],
+  "e5f25997aa2f70c4": "Was du oder ein Agent darin geändert und nicht zusammengeführt habt, geht verloren, samt Verlauf. Um es zu behalten, brich ab und sende es zuerst neben dem Teil.",
+  "1d1423f4354e1006": "Schließen und senden",
+  "2732556a7815630e": "Änderungen verwerfen und senden",
   "77f25281e8e28c98": "Der Roboter ist älter als das geöffnete Teil. Synchronisiere, um ihn zu aktualisieren.",
   "a4245f5eb5270bca": "Ein Schnitt durch das Teil",
   "13637234b136936e": "Der Entwurf wurde seitdem geändert. Schließe dies und wähle die Fläche auf der neuen Form noch einmal.",

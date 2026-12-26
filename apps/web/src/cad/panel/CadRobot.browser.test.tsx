@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  type CadApplyInput,
   type CadAssembly,
   type CadAssemblyPiece,
   type CadAssemblyStatus,
@@ -1866,23 +1867,92 @@ it("names what a merge would do besides, and what looks different in Onshape", a
   await expect.element(page.getByText(/^The new parts changed after this check\./)).toBeVisible();
 });
 
-it("N13 says why new parts cannot be sent, and beside the part that it sends only the part", async () => {
-  {
-    await using _app = await openRobot(withNew(BRACES));
-    await expect
-      .element(page.getByText(/To send them, open one of your parts of this robot\./))
-      .toBeVisible();
-    await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
-  }
-  // One of another document.
-  await using app = await openRobot({ ...withNew(BRACES), draft: draftOf(CHANGES, 4) });
-  await expect.element(page.getByText(/is not in the robot's document/)).toBeVisible();
-  await expect.element(button("Send to Onshape")).not.toBeInTheDocument();
-  await act(() => app.cad.set({ draft: sendable(BRACES).draft }));
-  await expect.element(button("Send to Onshape")).toBeVisible();
+it("N13 beside the part, says that it sends only the part", async () => {
+  await using app = await openRobot(sendable(BRACES));
   await button(/^Back to /).click();
   await expect.element(page.getByText(/^This sends the part only\./)).toBeVisible();
   expect(sent(app, "apply")).toEqual([]);
+});
+
+// Send is there whenever new parts are. The failures (W1 to W11) are in the lane's list.
+/** Copies of a part that Onshape has, which need no open part. */
+const SPARES = [1, 2].map((nth): CadPlacedPart => {
+  const { documentId, elementId, microversionId, configuration } = SOURCES[0]!;
+  const source = { documentId, elementId, microversionId, configuration, versionId: null };
+  return { ...newPart(nth, "Arm plate", nth / 10), part: { _tag: "known", source, partId: "P" } };
+});
+const send = button("Send to Onshape");
+
+it("W1 W10 W11 sends new parts with no part open, and says what is missing in the robot's document", async () => {
+  const world = withNew(SPARES);
+  await using app = await openRobot(world);
+  await expect.element(page.getByText("2 new parts", { exact: true })).toBeVisible();
+  await shot("robot-send-without-part");
+  // Its document has no Part Studio, and Onshape is where to add one.
+  app.cad.refuse(new CadRequestError({ reason: "no-part-studio" }));
+  await send.click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent(/^The robot's document has no Part Studio, .* Add an empty one/);
+  await expect.element(send).toBeEnabled();
+  await shot("robot-send-no-studio");
+  app.cad.refuse(null);
+  await send.click();
+  const { on } = world.placing;
+  await vi.waitFor(() => expect(sent(app, "apply")).toHaveLength(2));
+  const { threadId: _, ...input } = sent(app, "apply").at(-1)!.input as CadApplyInput;
+  expect(input).toEqual({ placing: { on, revision: 7 } });
+  // The panel stays at the robot when the part is open.
+  await act(() => app.cad.set({ draft: sendable(SPARES, []).draft }));
+  await expect.element(button(/^Back to /)).toBeVisible();
+  await expect.element(list).toBeVisible();
+});
+
+it("W5 asks before it closes a part of another document, and says what is lost with it", async () => {
+  const world = withNew(SPARES);
+  await using app = await openRobot({ ...world, draft: draftOf([], 4) });
+  const question = page.getByRole("alertdialog");
+  await send.click();
+  await expect.element(question).toMatchTextContent(/Close Gearbox plate and send\?/);
+  await expect.element(question).not.toMatchTextContent(/is lost/);
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect.element(question).not.toBeInTheDocument();
+  expect(sent(app, "apply")).toEqual([]);
+
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
+  await expect.element(page.getByText("3 changes, 2 new parts")).toBeVisible();
+  await send.click();
+  await expect.element(question).toMatchTextContent(/did not merge is lost, and so is its history/);
+  await shot("robot-send-close-part");
+  await question.getByRole("button", { name: "Drop changes and send" }).click();
+  await vi.waitFor(() => expect(sent(app, "apply")).toMatchObject([{ input: { closes: 5 } }]));
+  expect(sent(app, "apply")[0]!.input).not.toHaveProperty("revision");
+});
+
+it("W6 W10 keeps the button, and says why it cannot be used and what to click", async () => {
+  // Copies of a part of another document, and one that is not.
+  const world = withNew([...BRACES, { ...SPARES[0]!, placedId: CadPlacedId.make("placed-3") }]);
+  await using app = await openRobot({ ...world, draft: draftOf([], 4) });
+  await expect.element(send).toBeDisabled();
+  const reason = page.getByText(/^2 new parts are copies of Gearbox plate, which is in another/);
+  await expect.element(reason).toBeVisible();
+  await expect.element(send).toHaveAccessibleDescription(/2 new parts are copies/);
+  await shot("robot-send-stuck");
+  await button("Take them back").click();
+  await expect.element(send).toBeEnabled();
+  expect(app.cad.now().placing?.parts.map(({ placedId }) => placedId)).toEqual(["placed-3"]);
+
+  // The part's own changes are on their way.
+  const own = sendable(SPARES);
+  const { source } = own.draft.manifest;
+  const plan = { source, draftRevision: 3, operations: own.draft.operations };
+  await act(() =>
+    app.cad.set({ draft: own.draft, batch: batchOf({ _tag: "checking" }, { plan }) }),
+  );
+  await expect.element(page.getByText(/^Your part's last changes are still open\./)).toBeVisible();
+  await expect.element(send).toBeDisabled();
+  await button("Go to Gearbox plate").click();
+  await expect.element(button(/^Back to /)).toBeVisible();
 });
 
 // The failures F1 to F12 of a part drawn from nothing are in the lane's list for placing parts.

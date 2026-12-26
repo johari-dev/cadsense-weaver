@@ -68,6 +68,7 @@ const decodeTabs = Schema.decodeUnknownEffect(
     Schema.Struct({
       id: Schema.String,
       name: Schema.String,
+      elementType: Schema.optionalKey(Schema.String),
       /** Of the tab alone. The one of the document changes with every change to any tab. */
       microversionId: Schema.optionalKey(Schema.Unknown),
     }),

@@ -4577,6 +4577,36 @@
   ],
   "1f40c29145ca5402": "Abrindo",
   "5e40b66f7fcd5a6d": "Abrir peça",
+  "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
+  "f5249b8515931c8c": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
+  "87b633905aebaa42": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
+  "1fe9a732f3b5d7c7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " peça nova é uma cópia de ",
+          ["name"],
+          ", que está em outro documento do Onshape. Retire-a e depois adicione ",
+          ["name"],
+          " pelo link em Peças compradas."
+        ],
+        "other": [
+          ["count"],
+          " peças novas são cópias de ",
+          ["name"],
+          ", que está em outro documento do Onshape. Retire-as e depois adicione ",
+          ["name"],
+          " pelo link em Peças compradas."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [["count", "plural", { "one": "Retirar", "other": "Retirar" }]],
+  "83b73bd330491b6b": "Sua peça está sendo lida do Onshape.",
+  "0092c8fbfa699f4e": "Preparando. Isso pode levar um momento.",
   "57c8f213ebfbd653": "Direção do corte",
   "2026ae903a221b82": ["Cortar perpendicular a ", ["name"]],
   "8b680354c3f74429": "Posição do corte",
@@ -4818,6 +4848,7 @@
   "050e6e1391f4d88e": "Segure para ver antes",
   "62fdf315821def87": "Este link não abre um Part Studio do Onshape.",
   "245673e9d8a871e6": "Este link não abre uma montagem do Onshape.",
+  "ceee2e05c4968b46": "O documento do robô não tem nenhum Part Studio, e as peças vão para o Onshape por meio de um. Adicione um vazio no Onshape e clique em Enviar de novo.",
   "ccd611791205bfdd": "Abra primeiro uma montagem nesta thread.",
   "733d77ccfaca7178": "As peças novas acabaram de mudar. Veja-as e tente de novo.",
   "f64da5e66dac8533": "Esta peça nova não existe mais. Ela foi retirada ou já está no Onshape.",
@@ -8276,10 +8307,15 @@
       }
     ]
   ],
-  "845bf824a0703849": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
-  "392e065b22df15f5": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
-  "6f8245f58e16d864": "Para enviá-las, abra uma das suas peças deste robô.",
-  "e255c55b01306c8d": "Sua peça aberta não está no documento do robô, por isso não podem ser enviadas com ela.",
+  "e1652986a0219f38": ["Fechar ", ["name"], " e enviar?"],
+  "7727a33f3518dc77": [
+    "Peças novas vão para o Onshape por um Part Studio do documento do robô. ",
+    ["name"],
+    " está em outro documento, por isso será fechado."
+  ],
+  "e5f25997aa2f70c4": "O que você ou um agente mudou nele e não mesclou será perdido, junto com o histórico. Para manter, cancele e envie primeiro ao lado da peça.",
+  "1d1423f4354e1006": "Fechar e enviar",
+  "2732556a7815630e": "Descartar mudanças e enviar",
   "77f25281e8e28c98": "O robô é mais antigo que a peça aberta. Sincronize para atualizá-lo.",
   "a4245f5eb5270bca": "Um corte através da peça",
   "13637234b136936e": "O rascunho mudou desde então. Feche isto e escolha a face de novo na nova forma.",

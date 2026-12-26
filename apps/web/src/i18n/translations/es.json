@@ -4556,6 +4556,36 @@
   ],
   "1f40c29145ca5402": "Abriendo",
   "5e40b66f7fcd5a6d": "Abrir pieza",
+  "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
+  "f5249b8515931c8c": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
+  "87b633905aebaa42": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
+  "1fe9a732f3b5d7c7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " pieza nueva es una copia de ",
+          ["name"],
+          ", que está en otro documento de Onshape. Retírala y luego añade ",
+          ["name"],
+          " con su enlace en Piezas compradas."
+        ],
+        "other": [
+          ["count"],
+          " piezas nuevas son copias de ",
+          ["name"],
+          ", que está en otro documento de Onshape. Retíralas y luego añade ",
+          ["name"],
+          " con su enlace en Piezas compradas."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [["count", "plural", { "one": "Retirarla", "other": "Retirarlas" }]],
+  "83b73bd330491b6b": "Se está leyendo tu pieza de Onshape.",
+  "0092c8fbfa699f4e": "Preparando. Puede tardar un momento.",
   "57c8f213ebfbd653": "Dirección del corte",
   "2026ae903a221b82": ["Cortar perpendicular a ", ["name"]],
   "8b680354c3f74429": "Posición del corte",
@@ -4801,6 +4831,7 @@
   "050e6e1391f4d88e": "Mantén pulsado para ver antes",
   "62fdf315821def87": "Este enlace no abre un Part Studio de Onshape.",
   "245673e9d8a871e6": "Este enlace no abre un ensamblaje de Onshape.",
+  "ceee2e05c4968b46": "El documento del robot no tiene ningún Part Studio, y las piezas llegan a Onshape a través de uno. Añade uno vacío en Onshape y haz clic en Enviar otra vez.",
   "ccd611791205bfdd": "Abre primero un ensamblaje en este hilo.",
   "733d77ccfaca7178": "Las piezas nuevas acaban de cambiar. Míralas e inténtalo de nuevo.",
   "f64da5e66dac8533": "Esta pieza nueva ya no está. Se retiró o ya está en Onshape.",
@@ -8265,10 +8296,15 @@
       }
     ]
   ],
-  "845bf824a0703849": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
-  "392e065b22df15f5": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
-  "6f8245f58e16d864": "Para enviarlas, abre una de tus piezas de este robot.",
-  "e255c55b01306c8d": "Tu pieza abierta no está en el documento del robot, así que no se pueden enviar con ella.",
+  "e1652986a0219f38": ["¿Cerrar ", ["name"], " y enviar?"],
+  "7727a33f3518dc77": [
+    "Las piezas nuevas llegan a Onshape a través de un Part Studio del documento del robot. ",
+    ["name"],
+    " está en otro documento, así que se cierra."
+  ],
+  "e5f25997aa2f70c4": "Lo que tú o un agente cambiasteis en ella y no fusionasteis se pierde, junto con su historial. Para conservarlo, cancela y envíalo antes junto a la pieza.",
+  "1d1423f4354e1006": "Cerrar y enviar",
+  "2732556a7815630e": "Descartar cambios y enviar",
   "77f25281e8e28c98": "El robot es más antiguo que la pieza abierta. Sincroniza para actualizarlo.",
   "a4245f5eb5270bca": "Un corte a través de la pieza",
   "13637234b136936e": "El borrador ha cambiado desde entonces. Cierra esto y vuelve a elegir la cara en la forma nueva.",

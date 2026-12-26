@@ -454,13 +454,6 @@ function OpenedRobot(props: {
           showsRobot={showsRobot}
           isNoneDrawn={drawnNew.length === 0}
           mayBeSent={mayBeSent}
-          hint={
-            isInRobotDocument || needsLink ? null : copy === null ? (
-              <T>To send them, open one of your parts of this robot.</T>
-            ) : (
-              <T>Your open part is not in the robot's document, so they cannot be sent with it.</T>
-            )
-          }
           onShowRobot={show}
         />
       ) : null}
@@ -573,24 +566,23 @@ function OpenedRobot(props: {
         {copy === null ? null : <ShowPartButton copy={copy} onClick={onShowPart} />}
         <SyncRobot status={status} actions={actions} />
       </div>
-      {copy === null || !(isInRobotDocument || needsLink) ? null : (
-        <div
-          data-robot-send
-          className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
-        >
-          <RobotSend
-            threadRef={props.threadRef}
-            assembly={assembly}
-            copy={copy}
-            syncing={props.syncing}
-            batchQuery={batchQuery}
-            newParts={newParts}
-            needsLink={needsLink}
-            link={props.link}
-            showsChanges={marked.length > 0 && marked.length === changed.length}
-          />
-        </div>
-      )}
+      <div
+        data-robot-send
+        className="absolute top-11 right-2.5 z-20 flex max-h-[calc(100%-8rem)] max-w-[calc(100%-1.25rem)] flex-col items-end gap-1.5 *:pointer-events-auto"
+      >
+        <RobotSend
+          threadRef={props.threadRef}
+          assembly={assembly}
+          copy={copy}
+          onShowPart={onShowPart}
+          syncing={props.syncing}
+          batchQuery={batchQuery}
+          newParts={newParts}
+          needsLink={needsLink}
+          link={props.link}
+          showsChanges={marked.length > 0 && marked.length === changed.length}
+        />
+      </div>
       <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col items-center gap-2 *:pointer-events-auto">
         {notes}
       </div>

@@ -4521,6 +4521,36 @@
   ],
   "1f40c29145ca5402": "Opening",
   "5e40b66f7fcd5a6d": "Open part",
+  "0856e7e2cfcf77fc": ["Go to ", ["name"]],
+  "f5249b8515931c8c": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
+  "87b633905aebaa42": "Your part's last changes are still open. Finish them beside the part first.",
+  "1fe9a732f3b5d7c7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " new part is a copy of ",
+          ["name"],
+          ", which is in another Onshape document. Take it back, then add ",
+          ["name"],
+          " by its link under Bought parts."
+        ],
+        "other": [
+          ["count"],
+          " new parts are copies of ",
+          ["name"],
+          ", which is in another Onshape document. Take them back, then add ",
+          ["name"],
+          " by its link under Bought parts."
+        ]
+      }
+    ]
+  ],
+  "de9e8fd6f113d0df": [["count", "plural", { "one": "Take it back", "other": "Take them back" }]],
+  "83b73bd330491b6b": "Your part is being read from Onshape.",
+  "0092c8fbfa699f4e": "Getting ready. This can take a moment.",
   "57c8f213ebfbd653": "Direction of the cut",
   "2026ae903a221b82": ["Cut across ", ["name"]],
   "8b680354c3f74429": "Position of the cut",
@@ -4771,6 +4801,7 @@
   "050e6e1391f4d88e": "Hold to see before",
   "62fdf315821def87": "This link does not open an Onshape Part Studio.",
   "245673e9d8a871e6": "This link does not open an Onshape assembly.",
+  "ceee2e05c4968b46": "The robot's document has no Part Studio, and parts go to Onshape through one. Add an empty one to it in Onshape, then click Send again.",
   "ccd611791205bfdd": "Open an assembly in this thread first.",
   "733d77ccfaca7178": "The new parts changed a moment ago. Look at them and try again.",
   "f64da5e66dac8533": "This new part is gone. It was taken back, or it is in Onshape by now.",
@@ -8176,10 +8207,15 @@
       }
     ]
   ],
-  "845bf824a0703849": "Your part was sent to another document than the robot's. Discard that beside the part, then send it from here.",
-  "392e065b22df15f5": "Your part's last changes are still open. Finish them beside the part first.",
-  "6f8245f58e16d864": "To send them, open one of your parts of this robot.",
-  "e255c55b01306c8d": "Your open part is not in the robot's document, so they cannot be sent with it.",
+  "e1652986a0219f38": ["Close ", ["name"], " and send?"],
+  "7727a33f3518dc77": [
+    "New parts go to Onshape through a Part Studio of the robot's document. ",
+    ["name"],
+    " is in another document, so it closes."
+  ],
+  "e5f25997aa2f70c4": "What you or an agent changed in it and did not merge is lost, and so is its history. To keep that, cancel and send it beside the part first.",
+  "1d1423f4354e1006": "Close and send",
+  "2732556a7815630e": "Drop changes and send",
   "77f25281e8e28c98": "The robot is older than the open part. Sync to bring it up to date.",
   "a4245f5eb5270bca": "A cut through the part",
   "13637234b136936e": "The draft has changed since. Close this and pick the face again on the new shape.",

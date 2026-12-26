@@ -2925,11 +2925,64 @@ const make = Effect.gen(function* () {
     return { ...now, manifest };
   });
 
-  const apply = Effect.fn("CadBatches.apply")(
-    function* ({ threadId, revision, placing }: CadApplyInput) {
-      const ref = yield* open(threadId);
+  /** Each is read whole. */
+  const MOST_TO_OPEN = 3;
+  /**
+   * Opens a Part Studio of the assembly's own document, so that what is placed can go through it like beside any
+   * other part. Whatever else is open stays, unless it is of another document and the user agreed to close it.
+   */
+  const openForPlaces = Effect.fn("CadBatches.openForPlaces")(function* (
+    threadId: ThreadId,
+    ref: Ref,
+    { on }: NonNullable<CadApplyInput["placing"]>,
+    closes: number | undefined,
+  ) {
+    const open = yield* mirror.readDraft({ threadId }).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
+        () => Effect.succeed(null),
+      ),
+    );
+    const source = open?.manifest?.source;
+    // Opened or started since the user looked, or here to be sent as it is.
+    if (open !== null && (open.revision !== closes || !source || isSameWorkspace(on, source)))
+      return yield* requestError("draft-changed");
+    // They are copies of the part that would be closed.
+    if ((yield* placedSends.copiesOn({ threadId })) !== null)
+      return yield* requestError("assembly-elsewhere");
+    const previous = yield* SubscriptionRef.get(ref);
+    if (previous !== null) {
+      const ways = { sameSource: false, landed: "already-merged" } as const;
+      yield* requireOver(threadId, ref, previous, ways);
+    }
+    const found = yield* placedSends.studios({ threadId, on });
+    const studios = found.slice(0, MOST_TO_OPEN);
+    let agreed = closes;
+    for (const elementId of studios) {
+      yield* mirror.importPartStudio({
+        threadId,
+        url: `https://cad.onshape.com/documents/${on.documentId}/w/${on.workspaceId}/e/${elementId}`,
+        ...(agreed !== undefined && { discardRevision: agreed }),
+      });
+      agreed = undefined;
       const draft = yield* mirror.readDraft({ threadId });
-      if (draft.revision !== revision) return yield* requestError("draft-changed");
+      // Nothing can be sent through one whose rollback bar somebody has left in the middle.
+      if (draft.manifest?.isRolledToEnd === true || elementId === studios.at(-1)) return draft;
+    }
+    return yield* requestError("no-part-studio");
+  });
+
+  const apply = Effect.fn("CadBatches.apply")(
+    function* ({ threadId, revision, placing, closes }: CadApplyInput) {
+      const ref = yield* open(threadId);
+      if (revision === undefined && placing === undefined)
+        return yield* requestError("nothing-to-apply");
+      const draft =
+        revision === undefined && placing !== undefined
+          ? yield* openForPlaces(threadId, ref, placing, closes)
+          : yield* mirror.readDraft({ threadId });
+      if (revision !== undefined && draft.revision !== revision)
+        return yield* requestError("draft-changed");
       // The draft leaves out edits the user made to its files, so it is not what they expect to send.
       if (draft.workingFilesProblem !== null) return yield* requestError("invalid-edit");
       if (misleadingProblem(draft.baseFeatures, draft.workingFeatures) !== null)
@@ -2948,7 +3001,8 @@ const make = Effect.gen(function* () {
         const isSamePlacing =
           plan.placed?.revision === placing?.revision &&
           sameJson(plan.placed?.on ?? null, placing?.on ?? null);
-        if (isCutOff(state) && sameSource && plan.draftRevision === revision && isSamePlacing) {
+        const isSameDraft = plan.draftRevision === draft.revision;
+        if (isCutOff(state) && sameSource && isSameDraft && isSamePlacing) {
           const { places } = previous;
           // It goes on with the parts as it has them, which would be of no use if the user has moved them since.
           if (placing !== undefined && places !== undefined) {
@@ -2960,7 +3014,7 @@ const make = Effect.gen(function* () {
           if (state._tag !== "interrupted") return yield* startApply(job, previous);
           return yield* startApply(job, previous, yield* lateFor(previous.lostAt));
         }
-        const landed = plan.draftRevision === revision ? "already-merged" : "edited-since-merge";
+        const landed = isSameDraft ? "already-merged" : "edited-since-merge";
         yield* requireOver(threadId, ref, previous, { sameSource, landed });
         // The draft may hold features that an earlier batch put into main, unseen or after a sync of another
         // tab, and would add them again. The branches are gone by now, so none can land any later.

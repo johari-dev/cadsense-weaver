@@ -58,6 +58,8 @@ export class CadPlacedSends extends Context.Service<
      * part is in the same document, so it must not go for good to another one.
      */
     readonly copiesOn: (input: CadThreadInput) => Effect.Effect<CadPlacedOn | null, CadLocalError>;
+    /** As in `CadAssemblies`. */
+    readonly studios: CadAssemblies.CadAssemblies["Service"]["studios"];
     /** Whether they are all still placed, where they were. */
     readonly areAsTaken: (
       input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
@@ -181,6 +183,7 @@ const make = Effect.gen(function* () {
   return CadPlacedSends.of({
     take,
     copiesOn,
+    studios: assemblies.studios,
     areAsTaken,
     rename: placed.rename,
     draftBodies: bodiesOfDraft,

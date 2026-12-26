@@ -309,6 +309,7 @@ const connect = Effect.fn("connect")(function* (
             open: () => Effect.die("An agent opens nothing."),
             readFrom: () => Effect.die("unused"),
             learnTabVersions: () => Effect.die("unused"),
+            studios: () => Effect.die("unused"),
             sync: () => Effect.die("An agent syncs nothing."),
             readModel: () => Effect.die("unused"),
             drawWith: () => Effect.die("unused"),
