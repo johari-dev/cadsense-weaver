@@ -968,8 +968,11 @@ const didLand = (
 };
 
 /** A warning that Onshape gives no reason for, with where its feature came out other than here. */
-const withPlace = (problem: CadFeatureProblem, shape: CadShapeCheck): CadFeatureProblem => {
-  if (problem.reason !== null || problem.brokenBefore || shape._tag !== "differs") return problem;
+const withPlace = (
+  problem: CadFeatureProblem,
+  shape: CadShapeCheck | undefined,
+): CadFeatureProblem => {
+  if (problem.reason !== null || problem.brokenBefore || shape?._tag !== "differs") return problem;
   const place = shape.places.find(({ featureIds }) => featureIds.includes(problem.featureId));
   if (place === undefined) return problem;
   const at = place.min.map((low, axis) => Math.round((low + place.max[axis]!) * 5_000) / 10);
