@@ -19,6 +19,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { CadModelArea, CadToolRail } from "../CadToolRail";
+import { usePanelKeys } from "../panelKeys";
 import { CAMERA_MOVED_BY_USER, type CadShownModel, type CadViewer } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
@@ -160,6 +161,10 @@ function OpenedRobot(props: {
   const [sectionBar, setSectionBar] = useState<HTMLElement | null>(null);
 
   const newParts = useNewParts(props.threadRef, assembly);
+  usePanelKeys({
+    undo: () => void newParts.step("undo"),
+    redo: () => void newParts.step("redo"),
+  });
   const bought = useBoughtParts(props.threadRef, assembly);
   const [pickedBoughtId, setPickedBoughtId] = useState<string | null>(null);
   const pickedBought = bought?.parts.find((part) => boughtId(part) === pickedBoughtId) ?? null;

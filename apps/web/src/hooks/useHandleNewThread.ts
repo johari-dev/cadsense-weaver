@@ -6,13 +6,12 @@ import {
 import { DEFAULT_SERVER_SETTINGS, type ScopedProjectRef, type ThreadId } from "@t3tools/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
-  composerDraftHasUserContent,
+  draftHasContent,
   markPromotedDraftThreadByRef,
   type DraftId,
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
-import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { newDraftId, newThreadId } from "../lib/utils";
 import { orderItemsByPreferredIds } from "../components/Sidebar.logic";
 import {
@@ -84,8 +83,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
-    const hasContent = (id: DraftId) =>
-      hasPendingKeys(id) || composerDraftHasUserContent(getComposerDraft(id));
+    const hasContent = (id: DraftId) => draftHasContent(useComposerDraftStore.getState(), id);
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
       if (options?.prompt === undefined) return;

@@ -10,7 +10,9 @@ import {
   CadRequestError,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -67,6 +69,7 @@ export function useCadActions(
 ) {
   const [state, setState] = useState<ActionState>({ pending: null, failed: null });
   const quiet = { reportFailure: false };
+  const readLink = useAtomCommand(cadEnvironment.readLink, quiet);
   const importPartStudio = useAtomCommand(cadEnvironment.importPartStudio, quiet);
   const openAssembly = useAtomCommand(cadEnvironment.openAssembly, quiet);
   const syncAssembly = useAtomCommand(cadEnvironment.syncAssembly, quiet);
@@ -117,8 +120,14 @@ export function useCadActions(
     failed: stillApplies ? failed : null,
     /** Opens whatever the link leads to: an assembly, or else a Part Studio. */
     open: (url: string) => {
-      const input = { environmentId, input: { threadId, url } };
       const openEither = async () => {
+        const link = await readLink({ environmentId, input: { url } });
+        if (link._tag === "Failure") return link;
+        if (link.value._tag !== "tab") {
+          const reason = link.value._tag === "version" ? "saved-version" : "no-tab";
+          return AsyncResult.failure(Cause.fail(new CadRequestError({ reason })));
+        }
+        const input = { environmentId, input: { threadId, url: link.value.url } };
         const opened = await openAssembly(input);
         return isRefusedFor(opened, "not-an-assembly") ? importPartStudio(input) : opened;
       };

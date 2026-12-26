@@ -1388,8 +1388,14 @@ export default function ChatView(props: ChatViewProps) {
     compactionRunning,
     activeRunId: activeRuntime?.activeRunId,
   });
+  // The shell can acknowledge the send before the thread detail includes its first run.
+  // Keep the status beside the optimistic message using the same live run.
+  const timelineRuntime =
+    activeRuntime === null && optimisticUserMessages.length > 0
+      ? (activeThreadShell?.runtime ?? null)
+      : activeRuntime;
   const isWorking = deriveTimelineWorking({
-    phase,
+    phase: derivePhase(timelineRuntime),
     isSendBusy,
     isCompacting,
     runlessWorkStartedAt,
@@ -1404,7 +1410,7 @@ export default function ChatView(props: ChatViewProps) {
     serverThreadShell,
   );
   const activeWorkStartedAt =
-    deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
+    deriveActiveWorkStartedAt(activeActivityRun, timelineRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
   // Until the server has the run, a send shows the provider it is starting, not the thinking brain.
   const dispatchedProviderEntry =
@@ -3347,7 +3353,12 @@ export default function ChatView(props: ChatViewProps) {
           onAddFiles={addFilesSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
-          onAddCad={isServerThread && CAD_ENABLED && isElectron ? addCadSurfaceStable : undefined}
+          // Also before the first message, which makes the thread under the id the draft already has.
+          onAddCad={
+            (isServerThread || isLocalDraftThread) && CAD_ENABLED && isElectron
+              ? addCadSurfaceStable
+              : undefined
+          }
           browserAvailable={canOperatePreview && browserAvailable}
           filesAvailable={activeProject !== null}
           subagentsAvailable={subagentsSurfaceAvailable}

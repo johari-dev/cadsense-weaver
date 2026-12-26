@@ -98,6 +98,8 @@ const makeOnshape = () => {
     tabVersions: {} as Record<string, string>,
     /** Its Part Studios as the list of tabs has them now, whether the robot uses them or not. */
     studios: [] as ReadonlyArray<string>,
+    /** What holds the pieces of every assembly. Onshape says nothing of it unless a test does. */
+    mates: undefined as ReadonlyArray<object> | undefined,
     /** What a tab is made of. */
     features: {} as Record<string, ReadonlyArray<object>>,
     /** Tabs that lack this level of detail, or every one, as a large imported one does. */
@@ -119,7 +121,8 @@ const makeOnshape = () => {
     }));
     const place = { documentId: DOCUMENT, documentMicroversion: onshape.now, elementId: tab };
     const occurrences = instances.map((one) => ({ path: [one.id], transform: UNMOVED }));
-    return { rootAssembly: { ...place, instances, occurrences }, subAssemblies: [] };
+    const holds = onshape.mates && { features: onshape.mates, patterns: [] };
+    return { rootAssembly: { ...place, ...holds, instances, occurrences }, subAssemblies: [] };
   };
   const shapeOf = (tab: string) =>
     syntheticTessellation([
@@ -1478,4 +1481,34 @@ robotTest(
       onshape.now = id("8");
       assert.strictEqual(yield* studioFor(SECOND), PLATE);
     }),
+);
+
+robotTest("a mate that moved nothing is a change, and is still there after a restart", (world) =>
+  Effect.gen(function* () {
+    const { onshape } = world;
+    const mate = {
+      id: "M",
+      featureType: "mate",
+      suppressed: false,
+      status: "OK",
+      featureData: {
+        name: "Fastened 1",
+        mateType: "FASTENED",
+        matedEntities: ["Left", "Right"].map((path) => ({ matedOccurrence: [path] })),
+      },
+    };
+    onshape.mates = [mate];
+    const assemblies = yield* world.start;
+    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+    const { revision } = yield* settled(assemblies);
+    yield* assemblies.sync({ threadId });
+    assert.strictEqual((yield* settled(assemblies)).revision, revision);
+    onshape.mates = [{ ...mate, suppressed: true }];
+    yield* assemblies.sync({ threadId });
+    assert.isAbove((yield* settled(assemblies)).revision, revision);
+    const kept = (yield* assemblies.read({ threadId })).assembly;
+    assert.isTrue(kept.mates?.features[0]?.isOff);
+    const restarted = yield* world.start;
+    assert.deepEqual((yield* restarted.read({ threadId })).assembly, kept);
+  }),
 );

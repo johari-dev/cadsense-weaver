@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { type MateOwner, MatesOfAssembly, matesOf, MatesOfOccurrence } from "../mates/readMates.ts";
 import type { OnshapeBridge } from "../OnshapeBridge.ts";
 
 /** Where something is defined. A piece that lost its place in Onshape can have anything in here. */
@@ -46,6 +47,7 @@ const Instances = Schema.Array(Instance);
 const Definition = Schema.Struct({
   rootAssembly: Schema.Struct({
     ...Reference.fields,
+    ...MatesOfAssembly,
     instances: Instances,
     occurrences: Schema.Array(
       Schema.Struct({
@@ -53,10 +55,13 @@ const Definition = Schema.Struct({
         // Read piece by piece, because one that is missing must not cost the others.
         transform: Schema.optionalKey(Schema.Unknown),
         hidden: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+        ...MatesOfOccurrence,
       }),
     ),
   }),
-  subAssemblies: Schema.Array(Schema.Struct({ ...Reference.fields, instances: Instances })),
+  subAssemblies: Schema.Array(
+    Schema.Struct({ ...Reference.fields, ...MatesOfAssembly, instances: Instances }),
+  ),
 });
 const decodeDefinition = Schema.decodeUnknownEffect(Definition);
 const decodeReference = Schema.decodeUnknownOption(Reference);
@@ -126,11 +131,9 @@ const columnsOf = (transform: unknown) => {
   return isRigid ? [...x, ...y, ...z, ...place] : null;
 };
 
-/** The sources and the pieces, in the order of Onshape's own tree. */
-const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
-  const groups = new Map(
-    subAssemblies.map((group) => [keyOf(sourceOf(group)), group.instances] as const),
-  );
+/** The sources and the pieces, in the order of Onshape's own tree, and what holds them if that was asked for. */
+const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type, withMates: boolean) => {
+  const groups = new Map(subAssemblies.map((group) => [keyOf(sourceOf(group)), group] as const));
   const places = new Map(rootAssembly.occurrences.map((place) => [pieceId(place.path), place]));
   /** Everything that has a place, or has something in it that does. */
   const isPlaced = new Set(
@@ -140,6 +143,7 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
   );
   const sources = new Map<string, { readonly source: CadShapeSource; readonly at: number }>();
   const pieces: Array<CadAssemblyPiece> = [];
+  const owners: Array<MateOwner> = [{ path: [], definition: rootAssembly }];
 
   /** The shape of a part, null when Onshape does not say which one. */
   const shapeOf = (instance: Instance) => {
@@ -182,12 +186,20 @@ const piecesOf = ({ rootAssembly, subAssemblies }: typeof Definition.Type) => {
       transform,
       shape,
     });
+    if (instance.type === "Assembly" && !instance.suppressed)
+      owners.push({ path, definition: canOpen ? inside : null });
     // Only as deep as Onshape gives places for, so this ends even if a group were inside itself.
     if (!canOpen || instance.suppressed) return;
-    for (const one of inside) add(one, path, isHidden || isAboveHidden);
+    for (const one of inside.instances) add(one, path, isHidden || isAboveHidden);
   };
   for (const instance of rootAssembly.instances) add(instance, [], false);
-  return { sources: Array.from(sources.values(), ({ source }) => source), pieces };
+  const placeOf = (path: ReadonlyArray<string>) => columnsOf(places.get(pieceId(path))?.transform);
+  const atTop = rootAssembly.instances.flatMap(({ id, suppressed }) => (suppressed ? [] : [[id]]));
+  return {
+    sources: Array.from(sources.values(), ({ source }) => source),
+    pieces,
+    ...(withMates && { mates: matesOf(owners, rootAssembly.occurrences, atTop, placeOf) }),
+  };
 };
 
 interface AssemblyRead {
@@ -200,8 +212,18 @@ const notUnderstood = (cause: Schema.SchemaError) =>
     cause,
   }).pipe(Effect.andThen(Effect.fail(new OnshapeUnavailableError({ maybeSent: true }))));
 
-const get = Effect.fnUntraced(function* ({ bridge, accountId }: AssemblyRead, path: string) {
-  const { status, body } = yield* bridge.call({ route: "read", method: "GET", path, accountId });
+const get = Effect.fnUntraced(function* (
+  { bridge, accountId }: AssemblyRead,
+  path: string,
+  query?: Record<string, string>,
+) {
+  const { status, body } = yield* bridge.call({
+    route: "read",
+    method: "GET",
+    path,
+    accountId,
+    ...(query && { query }),
+  });
   if (status === 200) return body;
   // Missing, private and of another kind all mean that the link does not lead to an assembly.
   if (status >= 400 && status < 500)
@@ -215,18 +237,23 @@ const get = Effect.fnUntraced(function* ({ bridge, accountId }: AssemblyRead, pa
  */
 export const readPieces = Effect.fn("readPieces")(function* (
   input: AssemblyRead,
+  /** They come in the same answer, which is larger with them. */
+  withMates = false,
 ): Effect.fn.Return<
-  Pick<CadAssembly, "sources" | "pieces"> & { readonly microversionId: OnshapeMicroversionId },
+  Pick<CadAssembly, "sources" | "pieces" | "mates"> & {
+    readonly microversionId: OnshapeMicroversionId;
+  },
   OnshapeError | CadRequestError
 > {
   const { documentId, workspaceId, elementId } = input.tab;
   const definition = yield* get(
     input,
     `/assemblies/d/${documentId}/w/${workspaceId}/e/${elementId}`,
+    withMates ? { includeMateFeatures: "true" } : undefined,
   ).pipe(Effect.flatMap(decodeDefinition), Effect.catchTags({ SchemaError: notUnderstood }));
   return {
     microversionId: definition.rootAssembly.documentMicroversion,
-    ...piecesOf(definition),
+    ...piecesOf(definition, withMates),
   };
 });
 
@@ -263,7 +290,10 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
 > {
   const { tab } = input;
   const askedAt = yield* DateTime.now;
-  const { microversionId, ...found } = yield* readPieces(input);
+  const { microversionId, ...found } = yield* readPieces(input, true).pipe(
+    // Such as too large an answer. The robot is worth more than what holds it.
+    Effect.catchTags({ OnshapeTooLargeError: () => readPieces(input) }),
+  );
   const { tabs, versions } = yield* readTabs(input, microversionId).pipe(
     // Only for its name and to read less, which is not worth losing the robot for.
     Effect.catch((error) =>

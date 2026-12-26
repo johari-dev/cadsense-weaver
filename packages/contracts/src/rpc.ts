@@ -50,6 +50,7 @@ import {
 import { ClientActivityReportInput } from "./background.ts";
 import {
   CadBatchRpcGroup,
+  CadLinkRpcGroup,
   CadAssemblyRpcGroup,
   CadLocalRpcGroup,
   CadMirrorRpcGroup,
@@ -1115,6 +1116,7 @@ export const WsRpcGroup = RpcGroup.make(
 )
   .merge(
     CadSessionRpcGroup,
+    CadLinkRpcGroup,
     CadMirrorRpcGroup,
     CadBatchRpcGroup,
     CadAssemblyRpcGroup,

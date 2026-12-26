@@ -17,8 +17,10 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
+  OnshapeWrongAccountError,
   CadMilestoneId,
   MessageId,
 } from "@t3tools/contracts";
@@ -26,7 +28,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { formatCadSelection } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { create } from "zustand";
 
@@ -65,6 +67,7 @@ import {
   CadViewerError,
   type Vec3,
 } from "../viewer/cadViewerTypes";
+import { isStepInPanel } from "../panelKeys";
 import { __forgetKeptViews } from "./robotOrPart";
 import { cadPanelSlots, type CadRobotSlotProps } from "./slots";
 
@@ -564,6 +567,42 @@ it("R5.8 one field opens the link of an assembly or of a Part Studio", async () 
     .toMatchTextContent(
       "Could not open the link. This link does not open an Onshape Part Studio or assembly.",
     );
+});
+
+it("says why a link does not open, and keeps it to try again", async () => {
+  await using app = await openRobot({});
+  const link = page.getByRole("textbox", { name: "Onshape link" });
+  for (const [path, reason] of [
+    ["private", "Your Onshape account can't open this link."],
+    ["v/4/robot", "This link is of a saved version."],
+    ["whole", "This link is of a whole document."],
+  ] as const) {
+    const url = `https://cad.onshape.com/${path}`;
+    await link.fill(url);
+    await button("Open").click();
+    await expect.element(page.getByRole("alert")).toMatchTextContent(reason);
+    await expect.element(link).toHaveValue(url);
+  }
+  // Nothing was opened in place of what they lead to.
+  expect(app.cad.calls).toEqual([]);
+  // Whoever signed in meanwhile has not opened anything with the other account.
+  const [expected, actual] = ["a", "b"].map((digit) => OnshapeUserId.make(digit.repeat(24)));
+  app.cad.refuse(new OnshapeWrongAccountError({ expected: expected!, actual: actual! }));
+  await link.fill("https://cad.onshape.com/part");
+  await button("Open").click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toMatchTextContent("Your Onshape account changed while the link was opening. Try again.");
+  app.cad.refuse(null);
+  app.cad.calls.length = 0;
+  // The browser would not send this one as an address.
+  await link.fill("cad.onshape.com/robot");
+  await button("Open").click();
+  await vi.waitFor(() =>
+    expect(app.cad.calls).toMatchObject([
+      { method: "openAssembly", input: { url: "cad.onshape.com/robot" } },
+    ]),
+  );
 });
 
 it("measures faces and edges, and leaves the viewer as a Part Studio needs it", async () => {
@@ -1343,6 +1382,153 @@ it("N4 N11 drags a picked part along an arrow, and types the exact number", asyn
   expect(placeOf(app, "placed-2")).toEqual([1_200, 0, 0]);
   await button("Undo placing").click();
   await vi.waitFor(() => expect(placeOf(app, "placed-1")?.[0]).toBe(1_100));
+});
+
+/** What the thread list hears for each undo and redo key, before it would take that for itself. */
+const askAsThreadList = () => {
+  const isOurs: Array<boolean> = [];
+  const ask = (event: KeyboardEvent) => {
+    if (/^[zy]$/i.test(event.key)) isOurs.push(isStepInPanel(event));
+  };
+  window.addEventListener("keydown", ask, true);
+  onTestFinished(() => window.removeEventListener("keydown", ask, true));
+  return isOurs;
+};
+
+it("undoes a drag by key at once, one drag at a time, and redoes it", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const isOurs = askAsThreadList();
+  const failure = page.getByText("The new parts changed a moment ago. Look at them and try again.");
+  const isAt = (z: number) =>
+    vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, z]));
+  await app.click("placed-1");
+  const up = slider("Up").element();
+  await drag(up, { x: 0, y: -60 }, undefined, { steps: 20 });
+  await isAt(60);
+  // Before the server has answered, so that the buttons know nothing of the second move yet.
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerPlacing(answer.promise);
+  await drag(up, { x: 0, y: -60 }, undefined, { steps: 20 });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  answer.resolve();
+  await isAt(60);
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await isAt(0);
+  // There is nothing left, which is no failure, and no reason for anybody else to take the key.
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await expect.element(button("Undo placing")).toBeDisabled();
+  await isAt(0);
+  await expect.element(failure).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}y{/Control}");
+  await isAt(60);
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
+  await isAt(120);
+  expect(isOurs).toEqual([true, true, true, true, true]);
+  // The key where a Russian layout types another letter.
+  const inRussian = { key: "я", code: "KeyZ", ctrlKey: true, bubbles: true, cancelable: true };
+  await act(() => up.dispatchEvent(new KeyboardEvent("keydown", inRussian)));
+  await isAt(60);
+  // Two drags, and each step back and forth. The one without anything to undo asked for nothing.
+  expect(app.cad.placingEdits()).toBe(7);
+});
+
+it("cancels a drag that still runs by the undo key, and leaves what was before it", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  const up = slider("Up").element();
+  await drag(up, { x: 0, y: -60 });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
+  await drag(up, { x: 0, y: -60 }, async () => {
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]);
+    // Still held from the undo before, it is not a wish about this drag.
+    const held = { key: "z", code: "KeyZ", ctrlKey: true, repeat: true, bubbles: true };
+    await act(() => up.dispatchEvent(new KeyboardEvent("keydown", held)));
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]);
+    // Tab does not take the focus from the arrow meanwhile.
+    await userEvent.keyboard("{Tab}{Control>}z{/Control}");
+    expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  });
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  expect(app.cad.placingEdits()).toBe(1);
+});
+
+it("does not undo the move before one that is refused", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  await app.click("placed-1");
+  const up = slider("Up").element();
+  const answer = Promise.withResolvers<void>();
+  app.cad.answerPlacing(answer.promise);
+  await drag(up, { x: 0, y: -60 });
+  await vi.waitFor(() => expect(app.cad.placingEdits()).toBe(1));
+  // The next one waits for that answer, and the user is quicker than its refusal.
+  app.cad.refuseNextPlacing();
+  await drag(up, { x: 0, y: -60 });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  answer.resolve();
+  const refusal = page.getByText("The new parts changed a moment ago. Look at them and try again.");
+  await expect.element(refusal).toBeVisible();
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
+  // Now the user has seen it.
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
+});
+
+it("keeps the undo key from the thread list in its fields and menus, where it moves nothing", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const isOurs = askAsThreadList();
+  await app.click("placed-1");
+  await drag(slider("Up").element(), { x: 0, y: -60 });
+  await expect.element(button("Undo placing")).toBeEnabled();
+  await list.getByPlaceholder("Search 12 parts").click();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await button("Views").click();
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("{ArrowDown}{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true]);
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]);
+  await userEvent.keyboard("{Escape}");
+  // Somewhere else, it is not the panel's.
+  await page.getByTestId("composer-editor").click();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true, false]);
+  // Nor after the user has left the panel by keyboard, and then nothing has the focus.
+  await drag(slider("Up").element(), { x: 0, y: -60 });
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 120]));
+  const chat = page.getByTestId("composer-editor").element() as HTMLElement;
+  await act(() => {
+    chat.focus();
+    chat.blur();
+  });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true, false, false]);
+  expect(app.cad.placingEdits()).toBe(2);
+  // It is, when what had the focus was in the panel.
+  const right = slider("Right").element() as HTMLElement;
+  await act(() => {
+    right.focus();
+    right.blur();
+  });
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(isOurs).toEqual([true, true, false, false, true]);
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 60]));
+});
+
+it("leaves the undo key to a number while it is typed, and to the chat", async () => {
+  await using app = await openRobot(withNew(BRACES));
+  const chat = document.body.appendChild(document.createElement("textarea"));
+  onTestFinished(() => chat.remove());
+  await app.click("placed-1");
+  await moved("Up").fill("40");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 40]));
+  await userEvent.keyboard("5{Control>}z{/Control}");
+  chat.focus();
+  await userEvent.keyboard("a{Control>}z{/Control}");
+  expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 40]);
+  // Saved, the number has nothing of its own to undo.
+  await moved("Up").click();
+  await userEvent.keyboard("{Escape}{Control>}z{/Control}");
+  await vi.waitFor(() => expect(placeOf(app, "placed-1")).toEqual([1_100, 0, 0]));
 });
 
 it("turns about the middle of the part, and with the keyboard moves by a millimeter", async () => {
