@@ -1175,6 +1175,8 @@ it.each([
       { width },
     );
     await expect.poll(app.model, SLOW).toBe(sending ? "batch" : "local");
+    // The branch is drawn before its checks finish. Let Merge become focusable before leaving it.
+    if (sending) await expect.element(button("Merge 3 changes"), SLOW).toBeEnabled();
     await button(/^Gears with the longer shafts/).click();
     await expect.poll(app.model, SLOW).toBe("milestone");
     await now.click();
@@ -1199,6 +1201,8 @@ it.each([
     if (sending) {
       await expect.element(button(/^Send to Onshape/)).not.toBeInTheDocument();
       await app.panel.screenshot({ path: "__screenshots__/cad-panel/hold-sent.png" });
+      button("Merge 3 changes").element().focus();
+      await expect.element(button("Merge 3 changes")).toHaveFocus();
     } else {
       controls.push(button("3 changes"), button(/^Send to Onshape/));
     }
@@ -1212,12 +1216,44 @@ it.each([
       .element(page.getByRole("status").filter({ hasText: name }))
       .toMatchTextContent(/ · Local only/);
     expect(await liveRect()).toEqual(draftRect);
+    if (sending) await expect.element(button("Merge 3 changes")).not.toBeInTheDocument();
     await app.panel.screenshot({
       path: `__screenshots__/cad-panel/hold-long-${width}-${state}.png`,
     });
     await letGo("b");
     await expect.poll(app.model, SLOW).toBe("local");
+    if (sending) {
+      await expect.element(button("Merge 3 changes")).toBeVisible();
+      await expect.element(button("Merge 3 changes")).toHaveFocus();
+    }
     expect(await liveRect()).toEqual(draftRect);
+  },
+);
+
+it.each(["running", "waiting"] as const)(
+  "keeps a %s send in reach while holding B",
+  async (state) => {
+    const batch =
+      state === "running"
+        ? { ...ready, agreed: {} }
+        : { ...ready, asks: { reason: "assembly", names: [] } as const };
+    await using app = await openPanel({ ...compared, batch }, { width: 360 });
+    const control =
+      state === "running"
+        ? button("Stop")
+        : page.getByText("This waits for you because an assembly may lose a part.");
+    await expect.element(control).toBeVisible();
+    await gears.click();
+    await expect.poll(app.model, SLOW).toBe("milestone");
+    await now.click();
+    await expect.poll(app.model, SLOW).toBe("local");
+    await press("b");
+    try {
+      await expect.poll(app.model, SLOW).toBe("milestone");
+      await expect.element(control).toBeVisible();
+    } finally {
+      await letGo("b");
+    }
   },
 );
 

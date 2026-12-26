@@ -1043,6 +1043,34 @@ function OpenedPartStudio(props: {
   const hasNotices =
     needsSignIn || actions.failed !== null || broken !== undefined || unreadableEdits;
 
+  // Keep the check mounted and the camera fixed while B clears the view. Move focus
+  // off the hidden action first so Enter cannot merge a shape the user is comparing.
+  const review = useRef<HTMLDivElement>(null);
+  const reviewFocus = useRef<HTMLElement | null>(null);
+  const comparing =
+    props.isFlipped &&
+    batch?.state._tag === "ready-to-merge" &&
+    !isOther &&
+    !batch.agreed &&
+    !batch.asks;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- return focus only if the user stayed where the temporary comparison put it
+  useLayoutEffect(() => {
+    const element = review.current;
+    const panel = root.current;
+    if (!element || !panel) return;
+    if (comparing) {
+      reviewFocus.current = element.querySelector<HTMLElement>(":focus");
+      if (reviewFocus.current) panel.focus({ preventScroll: true });
+      element.hidden = true;
+    } else {
+      element.hidden = false;
+      if (element.ownerDocument.activeElement === panel) {
+        reviewFocus.current?.focus({ preventScroll: true });
+      }
+      reviewFocus.current = null;
+    }
+  }, [comparing]);
+
   const card =
     batch === null ? null : (
       <CadBatchCard
@@ -1223,7 +1251,9 @@ function OpenedPartStudio(props: {
         {card === null || isOther ? null : (
           <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem-var(--cad-row))] @2xl:w-auto">
             {lost}
-            <div className="flex min-h-0 w-full">{card}</div>
+            <div ref={review} className="flex min-h-0 w-full">
+              {card}
+            </div>
           </div>
         )}
       </div>

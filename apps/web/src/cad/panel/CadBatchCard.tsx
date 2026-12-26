@@ -13,7 +13,15 @@ import type {
   CadShapeCheck,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
-import { CheckIcon, CircleDashedIcon, CircleIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleDashedIcon,
+  CircleIcon,
+  CircleXIcon,
+  Clock3Icon,
+  GitMergeIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -237,10 +245,11 @@ function useBatchTitle() {
 }
 
 const TONES = {
-  neutral: "",
-  success: "text-success-foreground",
-  warning: "text-warning-foreground",
-  error: "text-destructive-foreground",
+  neutral: { color: "", Icon: null },
+  checking: { color: "", Icon: Clock3Icon },
+  success: { color: "text-success-foreground", Icon: CheckIcon },
+  warning: { color: "text-warning-foreground", Icon: TriangleAlertIcon },
+  error: { color: "text-destructive-foreground", Icon: CircleXIcon },
 } as const;
 
 /** An earlier merge may have landed. Shown whatever state the batch came back in. */
@@ -274,7 +283,7 @@ function Card(props: {
 }) {
   const { batch, tone = "neutral" } = props;
   const title = useBatchTitle()(batch);
-  const Icon = tone === "neutral" ? null : tone === "success" ? CheckIcon : TriangleAlertIcon;
+  const { color, Icon } = TONES[tone];
   return (
     <section
       aria-label={title}
@@ -284,14 +293,14 @@ function Card(props: {
       }
       className={cn(
         CAD_SURFACE_CLASS,
-        "flex max-h-[min(26rem,100%)] w-full flex-col gap-2 p-3 @2xl:w-75",
+        "flex max-h-[min(26rem,100%)] w-full flex-col gap-1.5 px-3 py-2 @2xl:w-75",
       )}
     >
-      <h3 className={cn("flex items-start gap-1.5 text-sm font-semibold", TONES[tone])}>
+      <h3 className={cn("flex items-start gap-1.5 text-sm font-medium", color)}>
         {Icon ? <Icon aria-hidden className="mt-0.5 size-4 shrink-0" /> : null}
         <span className="min-w-0 wrap-anywhere">{title}</span>
       </h3>
-      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain text-muted-foreground">
+      <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain text-muted-foreground">
         {/* A discarded batch says so in its own words. */}
         {batch.mayBeInMain && batch.state._tag !== "discarded" ? (
           <p className="text-warning-foreground">
@@ -326,7 +335,7 @@ function Step(props: {
     <li
       aria-current={props.now ? "step" : undefined}
       className={cn(
-        "flex flex-wrap items-center gap-2",
+        "flex flex-wrap items-center gap-1.5",
         (props.done || props.now) && "text-foreground",
       )}
     >
@@ -363,7 +372,7 @@ function ApplySteps({ batch }: { readonly batch: CadBatch }) {
   const checking = state._tag === "checking";
   const sent = sentCount(batch);
   return (
-    <ol className="flex flex-col gap-1.5 tabular-nums">
+    <ol className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
       <Step done={branched} now={!branched}>{gt`Create a temporary branch`}</Step>
       <Step
         done={checking}
@@ -774,7 +783,27 @@ function ReadyToMerge(
   const listed = useListed();
   return (
     <Card
-      tone={another ? "warning" : "success"}
+      tone={
+        another ||
+        batch.asks ||
+        hasNewerChanges(batch, draft) ||
+        hasNewerPlaces(props) ||
+        warning !== null ||
+        props.leavesCopies ||
+        props.looks?.missing.length ||
+        props.assemblies?.lostParts.length ||
+        props.assemblies?.isComplete === false ||
+        props.alsoChanges?.notChecked.length ||
+        props.placed?.maybeDifferent.length ||
+        props.placed?.changedSinceSync.length ||
+        props.placed?.held?.moved.length ||
+        shape?._tag === "not-compared" ||
+        isOnNewerMain(batch) ||
+        problems.length > 0 ||
+        batch.mayBeInMain
+          ? "warning"
+          : "success"
+      }
       batch={batch}
       buttons={
         <>
@@ -1125,6 +1154,7 @@ function MergeButton(
           setOpen(true);
         }}
       >
+        <GitMergeIcon aria-hidden />
         {isAnotherShape ? gt`Merge anyway` : label}
       </Button>
       <CadConfirm
@@ -1140,6 +1170,7 @@ function MergeButton(
           hasNewerChanges(batch, draft) ? <NewerLeftOut /> : null,
         ]}
         confirmLabel={label}
+        confirmIcon={GitMergeIcon}
         variant="default"
         onConfirm={() => void actions.merge(asked)}
       >
@@ -1782,7 +1813,7 @@ export function CadBatchCard(props: BatchCardProps) {
     case "applying":
     case "checking":
       return (
-        <Card batch={batch}>
+        <Card batch={batch} tone="checking">
           <p>
             <MainUntouched /> <T>You can discard these changes when this finishes.</T>
           </p>
