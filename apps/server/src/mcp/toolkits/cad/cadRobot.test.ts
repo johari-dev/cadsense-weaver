@@ -159,6 +159,8 @@ const connect = Effect.fn("connect")(function* (
     readonly draft?: CadDraft;
     /** Then the robot's file stays as it is. */
     readonly isSyncing?: () => boolean;
+    /** The robot is synced while the draft is rebuilt. */
+    readonly isSyncedMeanwhile?: () => boolean;
     /** Why the open part is older than the robot. */
     readonly partLag?: CadPartAndRobot.PartLag;
   } | null,
@@ -167,6 +169,7 @@ const connect = Effect.fn("connect")(function* (
   /** Placed parts that are in the robot's file, each lying 10 mm off in its own shape. */
   let inFile: ReadonlyArray<CadPlacedId> = [];
   let list: CadPlacedParts.CadPlacedParts["Service"] | null = null;
+  let robotRevision = 7;
   const own = UNMOVED.with(12, 0.01);
   const asked: Array<{
     readonly modelId: string;
@@ -198,8 +201,9 @@ const connect = Effect.fn("connect")(function* (
               bodies: () =>
                 world?.isRebuilding?.()
                   ? Effect.never
-                  : Effect.succeed(
-                      (world?.bodies ?? []).map((name, nth) => ({
+                  : Effect.sync(() => {
+                      if (world?.isSyncedMeanwhile?.()) robotRevision += 1;
+                      return (world?.bodies ?? []).map((name, nth) => ({
                         partId: name,
                         name,
                         box: { min: [0, 0, 0], max: [1, 1, 1] },
@@ -209,8 +213,8 @@ const connect = Effect.fn("connect")(function* (
                           nth,
                           since: 1,
                         } as const,
-                      })),
-                    ),
+                      }));
+                    }),
               whereabouts: ({ ids }) =>
                 Effect.succeed(
                   ids
@@ -264,7 +268,8 @@ const connect = Effect.fn("connect")(function* (
             loadShape: () => Effect.die("An agent loads nothing."),
             status: ({ threadId }) =>
               Stream.sync(() => {
-                const status = threadId === mine ? (world?.status ?? null) : THEIRS.status;
+                const ours = world && { ...world.status, revision: robotRevision };
+                const status = threadId === mine ? ours : THEIRS.status;
                 const placed = inFile.map((placedId) => ({ placedId, own }));
                 return status?.robot ? { ...status, robot: { ...status.robot, placed } } : status;
               }),
@@ -274,7 +279,7 @@ const connect = Effect.fn("connect")(function* (
                 : world === null
                   ? Effect.fail(new CadRequestError({ reason: "no-assembly" }))
                   : Effect.succeed({
-                      revision: 7,
+                      revision: robotRevision,
                       assembly: { ...assembly, pieces: world.pieces ?? assembly.pieces },
                     }),
           }),
@@ -304,6 +309,7 @@ const connect = Effect.fn("connect")(function* (
           Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
             openRobot: () => Effect.die("An agent opens nothing."),
             syncRobot: () => Effect.die("An agent syncs nothing."),
+            openPart: () => Effect.die("An agent opens nothing."),
             partLag: () => Effect.succeed(world?.partLag ?? null),
             partStatus: () => Stream.die("unused"),
           }),
@@ -893,20 +899,39 @@ live("says that what comes from the open part is older than the robot, and place
     const { notes, placed } = (yield* read()).structuredContent;
     expect(notes[0]).toContain(OLDER);
     expect(placed.parts).toEqual([]);
-    // The robot's own parts are as new as the robot.
-    const copy = yield* place(0, { ...brace, part: "arm p1" });
-    expect(copy.isError).toBe(false);
-    expect(copy.text).not.toContain(OLDER);
+    // The robot's own parts are as new as the robot, by their id and by their name.
+    for (const [revision, part] of ["arm p1", "Arm plate"].entries()) {
+      const copy = yield* place(revision, { ...brace, part });
+      expect(copy.isError).toBe(false);
+      expect(copy.text).not.toContain(OLDER);
+    }
     expect((yield* look()).text).not.toContain(OLDER);
     // With work in it the user goes on from the old state, and the agent does too.
     world.partLag = "has-work";
-    const own = yield* place(1, brace);
+    const own = yield* place(2, brace);
     expect(own.isError).toBe(false);
     expect(own.structuredContent.notes[0]).toContain(OLDER);
     const { structuredContent, drawn } = yield* look();
     expect(structuredContent.notes[0]).toContain(OLDER);
     expect(drawn!.request.caption[1]).toMatchObject({ warning: true });
     expect(drawn!.request.caption[1]!.text).toContain(OLDER);
+  }),
+);
+
+live("takes nothing from the open part when the robot is synced while that is rebuilt", () =>
+  Effect.gen(function* () {
+    let isSyncedMeanwhile = true;
+    const { place, read } = yield* connect({
+      status,
+      bodies: ["Tower brace"],
+      isSyncedMeanwhile: () => isSyncedMeanwhile,
+    });
+    const brace = { action: "place", part: "Tower brace", at: [0, 0, 0] };
+    expect((yield* place(0, brace)).text).toContain("The robot was synced just now.");
+    expect((yield* read()).text).toContain("The robot was synced just now.");
+    isSyncedMeanwhile = false;
+    expect((yield* read()).structuredContent.placed.parts).toEqual([]);
+    expect((yield* place(0, brace)).isError).toBe(false);
   }),
 );
 

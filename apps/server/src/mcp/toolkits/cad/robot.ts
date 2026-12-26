@@ -169,7 +169,7 @@ const readRobot = Effect.fn("readRobot")(
     const placed = yield* CadPlacedParts.CadPlacedParts;
     const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
     // Without a robot there is nothing to wait for.
-    yield* assemblies.read({ threadId });
+    const before = yield* assemblies.read({ threadId });
     const { parts } = yield* placed.read({ threadId });
     // First, because what the part makes is worked out from what this can bring.
     const lag =
@@ -187,8 +187,9 @@ const readRobot = Effect.fn("readRobot")(
     if (canDraw && (placing.parts.length > 0 || isAnyDrawn)) yield* drawing.draw({ threadId });
     const status = yield* readStatus;
     const { assembly, revision } = yield* assemblies.read({ threadId });
-    // A sync can come in between, and states are for the pieces of their own revision.
-    if (Option.isNone(status) || status.value.revision !== revision)
+    // A sync can come in between. States are for the pieces of their own revision, and so is what was asked
+    // about the open part.
+    if (Option.isNone(status) || status.value.revision !== revision || revision !== before.revision)
       return yield* invalid("The robot was synced just now. Try again.");
     const partIsOlder = lag?.words ?? null;
     const robot: Robot = { assembly, status: status.value, placing, isRebuilding, partIsOlder };

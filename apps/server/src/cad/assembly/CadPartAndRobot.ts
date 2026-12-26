@@ -37,6 +37,8 @@ export class CadPartAndRobot extends Context.Service<
     /** As in `CadAssemblies`. Then goes on to bring the open part up to date, without the caller waiting. */
     readonly openRobot: CadAssemblies.CadAssemblies["Service"]["open"];
     readonly syncRobot: CadAssemblies.CadAssemblies["Service"]["sync"];
+    /** As in `CadMirror`. The robot can be synced while the part is on its way here. */
+    readonly openPart: CadMirror.CadMirror["Service"]["importPartStudio"];
     /**
      * For an agent that is about to read or edit the part. Brings it up to date first if it is older than the
      * robot, waits a while for that, and says why it is older all the same. Null when it is not.
@@ -77,7 +79,7 @@ const make = Effect.gen(function* () {
       robot.tabs.has(studio.elementId);
     // Only a part that was read after all of the robot is the newer one for sure. One that was read at the
     // same time is asked for again, which costs a single call when it is not older.
-    if (!isOnIt || microversionId === robot.ref.microversionId || mainAt > robot.syncedAt)
+    if (!isOnIt || microversionId === robot.ref.microversionId || mainAt > robot.readAt)
       return null;
     const onRobot = robot.tabs.get(studio.elementId) ?? null;
     // Without one of the two it can be older, and then it says so rather than not.
@@ -212,6 +214,7 @@ const make = Effect.gen(function* () {
   return CadPartAndRobot.of({
     openRobot: andThenPart(assemblies.open),
     syncRobot: andThenPart(assemblies.sync),
+    openPart: andThenPart(mirror.importPartStudio),
     partLag,
     partStatus,
   });

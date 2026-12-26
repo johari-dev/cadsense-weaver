@@ -38,7 +38,7 @@ export const layer = Layer.mergeAll(
       const mirror = yield* CadMirror.CadMirror;
       const together = yield* CadPartAndRobot.CadPartAndRobot;
       return CadMirrorRpcGroup.of({
-        [CAD_WS_METHODS.importPartStudio]: (input) => mirror.importPartStudio(input),
+        [CAD_WS_METHODS.importPartStudio]: (input) => together.openPart(input),
         [CAD_WS_METHODS.startPart]: (input) => Effect.asVoid(mirror.startPart(input, "user")),
         [CAD_WS_METHODS.sync]: (input) => mirror.sync(input),
         [CAD_WS_METHODS.readDraft]: (input) => mirror.readDraft(input),

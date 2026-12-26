@@ -19,11 +19,13 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { HttpBody, HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 
 import * as CadBatches from "../../../cad/batch/CadBatches.ts";
@@ -127,6 +129,8 @@ const connect = Effect.fn("connect")(function* (
   /** How the part stands to the robot. Brings it up to date first where the real one could. */
   let lag: Effect.Effect<CadPartAndRobot.PartLag | null> = Effect.succeed(null);
   let localRevision: number | null = null;
+  /** Holds the end of a rebuild. */
+  let beforeRebuilt: Effect.Effect<void> = Effect.void;
   /** What the user sent last. */
   let batch: CadBatch | null = null;
   /** Of the last shape that this computer made. */
@@ -154,6 +158,7 @@ const connect = Effect.fn("connect")(function* (
               dropSynced: () => Effect.void,
               saveLocal: ({ source, modelPath }) =>
                 Effect.gen(function* () {
+                  yield* beforeRebuilt;
                   if (source._tag === "local") localRevision = source.draftRevision;
                   shape = yield* readModelHeader(modelPath).pipe(
                     Effect.provide(NodeServices.layer),
@@ -203,6 +208,7 @@ const connect = Effect.fn("connect")(function* (
         Layer.succeed(CadPartAndRobot.CadPartAndRobot)({
           openRobot: () => Effect.die("An agent opens nothing."),
           syncRobot: () => Effect.die("An agent syncs nothing."),
+          openPart: () => Effect.die("An agent opens nothing."),
           partLag: () => Effect.suspend(() => lag),
           partStatus: () => Stream.die("unused"),
         }),
@@ -253,6 +259,7 @@ const connect = Effect.fn("connect")(function* (
     drafts,
     copies,
     stands: (next: typeof lag) => void (lag = next),
+    holdRebuild: () => void (beforeRebuilt = Effect.never),
     /** The user sends something, or it gets further. */
     send: (next: CadBatch) => void (batch = next),
     history: mirror.readHistory({ threadId: mine }),
@@ -370,6 +377,24 @@ live("reads and edits a part only as new as the robot, or says that it is older"
     expect(newest).not.toHaveProperty("warning");
     agent.stands(Effect.succeed(null));
     expect(yield* agent.refusal("cad_edit", again)).toMatch(/draft changed/i);
+  }),
+);
+
+live("a check ends within a minute, also when the part and its rebuild both take long", () =>
+  Effect.gen(function* () {
+    const agent = yield* connect(bracket.features);
+    agent.holdRebuild();
+    agent.stands(Effect.sleep("15 seconds").pipe(Effect.as("being-read")));
+    const { notChecked, rebuilt } = yield* Effect.raceFirst(
+      agent.call("cad_check"),
+      TestClock.adjust("250 millis").pipe(
+        Effect.andThen(TestClock.withLive(Effect.sleep("20 millis"))),
+        Effect.forever,
+      ),
+    );
+    expect(yield* Clock.currentTimeMillis).toBeLessThan(60_000);
+    expect(notChecked[0]).toMatch(/OLDER THAN THE ROBOT/);
+    expect(rebuilt).toEqual(["Still being rebuilt on this computer. Use cad_check again later."]);
   }),
 );
 

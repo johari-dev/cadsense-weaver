@@ -213,7 +213,7 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
       const placed = yield* CadPlacedParts.CadPlacedParts;
       const bought = yield* CadBoughtParts.CadBoughtParts;
       const { threadId } = thread;
-      const { assembly } = yield* assemblies.read({ threadId });
+      const { assembly, revision: robotRevision } = yield* assemblies.read({ threadId });
       const before = yield* placed.read({ threadId });
       if (revision !== revisionOf(before))
         return yield* new CadRequestError({ reason: "places-changed" });
@@ -225,7 +225,6 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
         (edit) => edit.action === "place" && !isPiece.has(edit.part) && !isLoaded.has(edit.part),
       );
       const lag = usesPart ? yield* partLagOnRobot : null;
-      if (lag?.canEdit === false) return yield* invalid(`${lag.words} Nothing was changed.`);
       const bodies = usesPart
         ? yield* drawing.bodies({ threadId }).pipe(
             Effect.timeoutOrElse({
@@ -262,6 +261,9 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
               return { _tag: "move", placedId: yield* idOf(edit.id), place: placeOfWords(edit) };
             case "place": {
               const [one, ...others] = findPlaceable(edit.part, assembly, [...bodies, ...loaded]);
+              // Names are of the robot too, whose own pieces are as new as it is.
+              if (lag?.canEdit === false && (one === undefined || one.part._tag === "draft"))
+                return yield* invalid(`${lag.words} Nothing was changed.`);
               if (one === undefined)
                 return yield* invalid(
                   `There is no part ${quotedName(edit.part)} to place. cad_read_robot lists what there is in \`canPlace\` and \`parts\`. Nothing was changed.`,
@@ -276,6 +278,10 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
           }
         }),
       );
+      const isFromPart = wanted.some((edit) => edit._tag === "place" && edit.part._tag === "draft");
+      // What was asked about the part is about the robot from before.
+      if (isFromPart && (yield* assemblies.read({ threadId })).revision !== robotRevision)
+        return yield* invalid("The robot was synced just now. Try again. Nothing was changed.");
       const seen = { threadId, on: before.on, revision: before.revision };
       const after = yield* placed.edit({ ...seen, edits: wanted }, "agent");
       const old = new Map(before.parts.map((part) => [part.placedId, part]));
@@ -290,7 +296,7 @@ export const layer = McpToolAccess.toLayer(CadPlaceToolkit, {
             (part) => `${quotedName(part.name)}; id ${part.placedId}; ${wordsOfPlace(part.place)}`,
           ),
         notes: [
-          ...(lag === null ? [] : [lag.words]),
+          ...(isFromPart && lag !== null ? [lag.words] : []),
           `${after.parts.length} new part${after.parts.length === 1 ? " is" : "s are"} on the robot now, not in Onshape. Look with cad_view_robot.`,
           ...(yield* sendingNote(threadId, after)),
         ],

@@ -14,6 +14,7 @@ import {
   OnshapeVersionId,
 } from "@t3tools/contracts";
 import { pieceId } from "@t3tools/shared/cadAssembly";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -245,15 +246,23 @@ export const readTabs = Effect.fn("readTabs")(function* (
   return { tabs, versions };
 });
 
-/** An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. */
+/**
+ * An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. What is
+ * asked for after `readAt` can only be newer.
+ */
 export const readAssembly = Effect.fn("readAssembly")(function* (
   input: AssemblyRead,
 ): Effect.fn.Return<
-  { readonly assembly: CadAssembly; readonly tabVersions: TabVersions },
+  {
+    readonly assembly: CadAssembly;
+    readonly tabVersions: TabVersions;
+    readonly readAt: DateTime.Utc;
+  },
   OnshapeError | CadRequestError
 > {
   const { tab } = input;
   const { microversionId, ...found } = yield* readPieces(input);
+  const readAt = yield* DateTime.now;
   const { tabs, versions } = yield* readTabs(input, microversionId).pipe(
     // Only for its name and to read less, which is not worth losing the robot for.
     Effect.catch((error) =>
@@ -270,5 +279,6 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       ...found,
     },
     tabVersions: versions,
+    readAt,
   };
 });

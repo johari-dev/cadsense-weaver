@@ -270,7 +270,7 @@ const makeWorld = Effect.gen(function* () {
         feature: JSON.stringify(workingFeatures).match(/(\d+) mm/)?.[1],
       })),
     ),
-    open: (tab: string) => mirror.importPartStudio({ threadId, url: linkTo(tab) }),
+    open: (tab: string) => together.openPart({ threadId, url: linkTo(tab) }),
     openRobot: together
       .openRobot({ threadId, url: linkTo(ROBOT) })
       .pipe(Effect.andThen(robotIs), Effect.asVoid),
@@ -416,6 +416,33 @@ scenario("A robot that is synced just before the part's reading ends is looked a
     yield* Deferred.succeed(released, undefined);
     assert.isNull(yield* Fiber.join(waiting));
     assert.deepEqual(yield* world.heel, NEW);
+  }),
+);
+
+scenario("A a robot that is synced while the part is opened is followed too", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* world.openRobot;
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    // The part's own reading has its sizes already, and waits long for the shape.
+    onshape.before = (path) =>
+      path.includes(`/e/${PLATE}/gltf`)
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    const opening = yield* Effect.forkChild(world.open(PLATE));
+    yield* Deferred.await(reached);
+    yield* TestClock.adjust("1 second");
+    onshape.before = () => Effect.void;
+    onshape.heels[PLATE] = 88;
+    onshape.save(PLATE);
+    assert.isNull(yield* world.syncRobot);
+    yield* Deferred.succeed(released, undefined);
+    yield* Fiber.join(opening);
+    const { revision } = yield* world.draft;
+    assert.deepEqual(yield* world.heel, OLD);
+    yield* world.isNewerThan(revision);
+    assert.deepEqual(yield* world.heel, NEW);
+    assert.isNull(yield* together.partLag({ threadId }));
   }),
 );
 
@@ -797,4 +824,30 @@ scenario(
       assert.deepEqual(yield* world.heel, { variable: "77 mm", feature: "77" });
       assert.notProperty(yield* world.status, "isOlderThanRobot");
     }),
+);
+
+scenario("G nor is one that was synced and edited while the robot was still being read", (world) =>
+  Effect.gen(function* () {
+    const { onshape, together } = world;
+    yield* shortenInOnshape(world);
+    const [reached, released] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    const first = onshape.now;
+    // The robot has its pieces, and waits long for the list of tabs.
+    onshape.before = (path) =>
+      path.endsWith(`/m/${first}/elements`)
+        ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(released)))
+        : Effect.void;
+    const syncing = yield* Effect.forkChild(together.syncRobot({ threadId }));
+    yield* Deferred.await(reached);
+    yield* TestClock.adjust("1 minute");
+    onshape.heels[PLATE] = 77;
+    onshape.save(PLATE);
+    yield* world.mirror.sync({ threadId });
+    yield* world.edit(95);
+    yield* TestClock.adjust("1 minute");
+    yield* Deferred.succeed(released, undefined);
+    yield* Fiber.join(syncing);
+    assert.isNull(yield* together.partLag({ threadId }));
+    assert.notProperty(yield* world.status, "isOlderThanRobot");
+  }),
 );

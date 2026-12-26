@@ -7,6 +7,7 @@ import {
   OnshapeFeature,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -30,6 +31,8 @@ import { type CadEdit, CadToolkit } from "./tools.ts";
 
 const FEATURES_PER_PAGE = 60;
 const MAX_LINES = 60;
+/** Tools of agents end at about a minute, and cad_check still looks for the bodies after this. */
+const REBUILT_BY_MS = 50_000;
 
 /** The caller's own thread is the only one these tools can name. */
 const threadId = Effect.map(
@@ -359,11 +362,17 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
   ),
   cad_check: McpToolAccess.reads(() =>
     Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
       const lag = yield* partLag;
       const draft = yield* readDraft;
       const { problems, withoutRules, untraceable } = checkDraft(draft);
       const sent = yield* sentLines(yield* threadId, draft);
-      const rebuilt = yield* rebuildLines(yield* threadId, draft);
+      const spentMs = (yield* Clock.currentTimeMillis) - startedAt;
+      const rebuilt = yield* rebuildLines(
+        yield* threadId,
+        draft,
+        Math.max(0, REBUILT_BY_MS - spentMs),
+      );
       const drawing = yield* CadPlacedDrawing.CadPlacedDrawing;
       // The rebuild is done by now, or took too long, which the lines above say.
       const bodies = yield* drawing

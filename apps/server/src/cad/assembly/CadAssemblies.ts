@@ -80,13 +80,14 @@ export class CadAssemblies extends Context.Service<
       CadLocalError
     >;
     /**
-     * What it was read from, null when there is none. `tabs` are its own Part Studios, each with the version
+     * What it was read from, null when there is none. Anything asked for after `readAt` can only be newer, while
+     * `syncedAt` of its status is when all of it was here. `tabs` are its own Part Studios, each with the version
      * of the tab alone, or null when that is not known.
      */
     readonly readFrom: (input: CadThreadInput) => Effect.Effect<
       {
         readonly ref: CadAssembly["ref"];
-        readonly syncedAt: string;
+        readonly readAt: string;
         readonly tabs: ReadonlyMap<string, OnshapeMicroversionId | null>;
       } | null,
       CadLocalError
@@ -144,6 +145,8 @@ const Saved = Schema.Struct({
   url: Schema.String,
   revision: NonNegativeInt,
   syncedAt: IsoDateTime,
+  /** Absent in what an older Weaver saved. */
+  readAt: Schema.optionalKey(IsoDateTime),
   assembly: CadAssembly,
   /** Of each tab of its document, by id. Absent in what an older Weaver saved. */
   tabVersions: Schema.optionalKey(Schema.Record(Schema.String, OnshapeMicroversionId)),
@@ -577,7 +580,7 @@ const make = Effect.gen(function* () {
     const tab = Option.getOrNull(parseTabUrl(url));
     if (tab === null) return yield* refuse("not-an-assembly");
     const accountId = yield* OnshapeBridge.signedInAccount(bridge);
-    const { assembly, tabVersions } = yield* readAssembly({ bridge, tab, accountId });
+    const { assembly, tabVersions, readAt } = yield* readAssembly({ bridge, tab, accountId });
     const opened = yield* find(threadId);
     if (opened.loading !== null) yield* Fiber.interrupt(opened.loading);
 
@@ -593,6 +596,7 @@ const make = Effect.gen(function* () {
       url,
       revision: isUnchanged ? before.revision : Math.max(now, (before?.revision ?? 0) + 1),
       syncedAt: DateTime.formatIso(yield* DateTime.now),
+      readAt: DateTime.formatIso(readAt),
       assembly,
       tabVersions: Object.fromEntries(tabVersions),
       shapes: assembly.sources.map(() => ({ state: "waiting", modelId: null })),
@@ -641,7 +645,7 @@ const make = Effect.gen(function* () {
     function* ({ threadId }) {
       const { saved } = yield* find(threadId);
       if (saved === null) return null;
-      const { assembly, syncedAt, tabVersions = {} } = saved;
+      const { assembly, syncedAt, readAt = syncedAt, tabVersions = {} } = saved;
       const tabs = new Map(
         assembly.sources.flatMap(({ documentId, versionId, elementId }) =>
           documentId === assembly.ref.documentId && versionId === null
@@ -649,7 +653,7 @@ const make = Effect.gen(function* () {
             : [],
         ),
       );
-      return { ref: assembly.ref, syncedAt, tabs };
+      return { ref: assembly.ref, readAt, tabs };
     },
   );
 
