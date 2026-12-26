@@ -1,0 +1,2359 @@
+{
+  "definition": {
+    "rootAssembly": {
+      "occurrences": [
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [1, 0, 0, 1.4, 0, 1, 0, 1, 0, 0, 1, 0.5, 0, 0, 0, 1],
+          "hidden": false,
+          "path": ["M/000000000000001"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.10092481039464474, 0, 1, 0, -0.060894462279975414, 0, 0, 1,
+            -0.012700001164137565, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M/0000/0000000002"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.10092481039464474, 0, 1, 0, -0.060894462279975414, 0, 0, 1,
+            -0.012700001164137565, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M000000000000003+"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.010273782536387444, 0, 1, 0, 0.07423600647598505, 0, 0, 1,
+            -0.012700000056802682, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000004"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.10310043953359127, 0, 1, 0, 0.07423600647598505, 0, 0, 1,
+            -0.012700000169380594, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M000000000000/005"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": true,
+          "transform": [
+            1, 0, 0, -0.08497023023664951, 0, 1, 0, 0.06456656102091074, 0, 0, 1,
+            -0.012700000442656607, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000006"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [1, 0, 0, 1.2, 0, 1, 0, 1, 0, 0, 1, 0.5, 0, 0, 0, 1],
+          "hidden": false,
+          "path": ["M0000000000000007"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.08823348954319954, 0, 1, 0, -0.0038439834024757147, 0, 0, 1,
+            -8.716682653453489e-10, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000008"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, -0.1145830787718296, 0, 1, 0, -0.0060196081176400185, 0, 0, 1,
+            -8.716682653453489e-10, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000009"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, -0.01278307568281889, 0, 1, 0, 0.012591210193932056, 0, 0, 1,
+            -0.012700000027964614, 0, 0, 0, 1
+          ],
+          "hidden": true,
+          "path": ["M0000000000000010"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": true,
+          "transform": [
+            1, 0, 0, 0.014797668904066086, 0, 1, 0, 0.012591210193932056, 0, 0, 1,
+            -0.012699999994615794, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000011"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": true,
+          "transform": [
+            1, 0, 0, -0.08497023023664951, 0, 1, 0, 0.06456656102091074, 0, 0, 1,
+            -0.012700000442656607, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M00000+00000/0012"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0.5, 0, 0, 0, 1],
+          "hidden": false,
+          "path": ["M000000/000000013"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.10648474656045437, 0, 1, 0, -0.000702176708728075, 0, 0, 1,
+            -0.012700001127228867, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000008", "M0000000000000014"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.10648474656045437, 0, 1, 0, -0.000702176708728075, 0, 0, 1,
+            -0.012700001127228867, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000008", "M0000000000000015"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, -0.09633182175457478, 0, 1, 0, -0.002877801423892379, 0, 0, 1,
+            -0.012700001127228867, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000009", "M0000000000000014"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, -0.09633182175457478, 0, 1, 0, -0.002877801423892379, 0, 0, 1,
+            -0.012700001127228867, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["M0000000000000009", "M0000000000000015"]
+        },
+        {
+          "mateStatuses": null,
+          "fixed": false,
+          "transform": [
+            1, 0, 0, 0.12632481039464474, 0, 1, 0, -0.060894462279975414, 0, 0, 1,
+            -0.012700001164137565, 0, 0, 0, 1
+          ],
+          "hidden": false,
+          "path": ["I000+0000000+/016"]
+        }
+      ],
+      "features": [
+        {
+          "id": "M0000000000000+17",
+          "suppressed": false,
+          "featureType": "mate",
+          "featureData": {
+            "matedEntities": [
+              {
+                "mateConnectorCS": {
+                  "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                },
+                "matedOccurrence": ["M0000000000000006"],
+                "matedCS": {
+                  "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                }
+              },
+              {
+                "mateConnectorCS": {
+                  "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                },
+                "matedOccurrence": ["M00000+00000/0012"],
+                "matedCS": {
+                  "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                }
+              }
+            ],
+            "mateLimits": {
+              "limitAxialZMax": 0.7853981633974483,
+              "limitAxialZMin": -0.7853981633974483
+            },
+            "mateType": "REVOLUTE",
+            "name": "Revolute 1"
+          }
+        },
+        {
+          "id": "M0000000000000018",
+          "suppressed": false,
+          "featureType": "mateGroup",
+          "featureData": {
+            "occurrences": [
+              { "occurrence": ["M0000000000000004"] },
+              { "occurrence": ["M000000000000/005"] }
+            ],
+            "name": "Group 1"
+          }
+        },
+        {
+          "id": "M0000000000000019",
+          "suppressed": true,
+          "featureType": "mate",
+          "featureData": {
+            "matedEntities": [
+              {
+                "mateConnectorCS": {
+                  "origin": [2.029579726545171e-9, -0.0027240568068046104, 0.0254],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                },
+                "matedOccurrence": ["M000000000000003+"],
+                "matedCS": {
+                  "origin": [2.029579726545171e-9, -0.0027240568068046104, 0.0254],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                }
+              },
+              {
+                "mateConnectorCS": {
+                  "origin": [2.029579726545171e-9, -0.0027240568068046104, 0.0254],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                },
+                "matedOccurrence": ["M/0000/0000000002"],
+                "matedCS": {
+                  "origin": [2.029579726545171e-9, -0.0027240568068046104, 0.0254],
+                  "yAxis": [0, 1, 0],
+                  "xAxis": [1, 0, 0],
+                  "zAxis": [0, 0, 1]
+                }
+              }
+            ],
+            "mateLimits": {},
+            "mateType": "PARALLEL",
+            "name": "Parallel 1"
+          }
+        },
+        {
+          "id": "M00/0000/00000020",
+          "suppressed": false,
+          "featureType": "mateGroup",
+          "featureData": {
+            "occurrences": [
+              { "occurrence": ["M000000/000000013"] },
+              { "occurrence": ["M0000000000000010"] }
+            ],
+            "name": "2-group-1"
+          }
+        },
+        {
+          "id": "M/000000000000021",
+          "suppressed": false,
+          "featureType": "mateGroup",
+          "featureData": {
+            "occurrences": [
+              { "occurrence": ["M0000000000000007"] },
+              { "occurrence": ["M0000000000000011"] }
+            ],
+            "name": "2-group-2"
+          }
+        },
+        {
+          "id": "M0000000000000022",
+          "suppressed": false,
+          "featureType": "mateGroup",
+          "featureData": {
+            "occurrences": [
+              { "occurrence": ["M/000000000000001"] },
+              { "occurrence": ["M00000+00000/0012"] }
+            ],
+            "name": "2-group-3"
+          }
+        }
+      ],
+      "parametricInstances": [
+        {
+          "id": "M0000000000000023",
+          "suppressed": false,
+          "name": "Linear pattern 1",
+          "type": "Linear pattern",
+          "children": [
+            { "instanceIds": ["I000+0000000+/016"], "seedOccurrence": "M000000000000003+" }
+          ]
+        }
+      ],
+      "isRigid": false,
+      "patterns": [
+        {
+          "id": "M0000000000000023",
+          "seedToPatternInstances": { "M000000000000003+": ["I000+0000000+/016"] },
+          "suppressed": false,
+          "name": "Linear pattern 1",
+          "type": "LINEAR"
+        }
+      ],
+      "metadataHref": "masked",
+      "instances": [
+        {
+          "id": "M0000000000000010",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <1>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M0000000000000011",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <2>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M0000000000000006",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <3>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M00000+00000/0012",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <4>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M000000000000003+",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <5>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M/0000/0000000002",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <6>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M0000000000000004",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <7>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M000000000000/005",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <8>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M0000000000000009",
+          "suppressed": false,
+          "name": "Module <1>",
+          "type": "Assembly",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000004",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M0000000000000008",
+          "suppressed": false,
+          "name": "Module <2>",
+          "type": "Assembly",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000004",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M000000/000000013",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <9>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M0000000000000007",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <10>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "M/000000000000001",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <11>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        },
+        {
+          "id": "I000+0000000+/016",
+          "partId": "JHD",
+          "suppressed": false,
+          "isStandardContent": false,
+          "name": "Part 1 <12>",
+          "type": "Part",
+          "configuration": "default",
+          "documentMicroversion": "000000000000000000000001",
+          "fullConfiguration": "default",
+          "elementId": "000000000000000000000002",
+          "documentId": "000000000000000000000003"
+        }
+      ],
+      "configuration": "default",
+      "documentMicroversion": "000000000000000000000001",
+      "fullConfiguration": "default",
+      "elementId": "000000000000000000000005",
+      "documentId": "000000000000000000000003"
+    },
+    "subAssemblies": [
+      {
+        "features": [
+          {
+            "id": "M/000000000000024",
+            "suppressed": false,
+            "featureType": "mate",
+            "featureData": {
+              "matedEntities": [
+                {
+                  "mateConnectorCS": {
+                    "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                    "yAxis": [0, 1, 0],
+                    "xAxis": [1, 0, 0],
+                    "zAxis": [0, 0, 1]
+                  },
+                  "matedOccurrence": ["M0000000000000015"],
+                  "matedCS": {
+                    "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                    "yAxis": [0, 1, 0],
+                    "xAxis": [1, 0, 0],
+                    "zAxis": [0, 0, 1]
+                  }
+                },
+                {
+                  "mateConnectorCS": {
+                    "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                    "yAxis": [0, 1, 0],
+                    "xAxis": [1, 0, 0],
+                    "zAxis": [0, 0, 1]
+                  },
+                  "matedOccurrence": ["M0000000000000014"],
+                  "matedCS": {
+                    "origin": [0, 4.991769646114922e-19, 0.025400000000000002],
+                    "yAxis": [0, 1, 0],
+                    "xAxis": [1, 0, 0],
+                    "zAxis": [0, 0, 1]
+                  }
+                }
+              ],
+              "mateLimits": {},
+              "mateType": "REVOLUTE",
+              "name": "Revolute 1"
+            }
+          }
+        ],
+        "parametricInstances": [],
+        "isRigid": false,
+        "patterns": [],
+        "metadataHref": "masked",
+        "instances": [
+          {
+            "id": "M0000000000000015",
+            "partId": "JHD",
+            "suppressed": false,
+            "isStandardContent": false,
+            "name": "Part 1 <1>",
+            "type": "Part",
+            "configuration": "default",
+            "documentMicroversion": "000000000000000000000001",
+            "fullConfiguration": "default",
+            "elementId": "000000000000000000000002",
+            "documentId": "000000000000000000000003"
+          },
+          {
+            "id": "M0000000000000014",
+            "partId": "JHD",
+            "suppressed": false,
+            "isStandardContent": false,
+            "name": "Part 1 <2>",
+            "type": "Part",
+            "configuration": "default",
+            "documentMicroversion": "000000000000000000000001",
+            "fullConfiguration": "default",
+            "elementId": "000000000000000000000002",
+            "documentId": "000000000000000000000003"
+          }
+        ],
+        "configuration": "default",
+        "documentMicroversion": "000000000000000000000001",
+        "fullConfiguration": "default",
+        "elementId": "000000000000000000000004",
+        "documentId": "000000000000000000000003"
+      }
+    ],
+    "parts": [
+      {
+        "metadataHref": "masked",
+        "partId": "JHD",
+        "isStandardContent": false,
+        "bodyType": "solid",
+        "configuration": "default",
+        "documentMicroversion": "000000000000000000000001",
+        "fullConfiguration": "default",
+        "elementId": "000000000000000000000002",
+        "documentId": "000000000000000000000003"
+      }
+    ],
+    "partStudioFeatures": []
+  },
+  "list": {
+    "btType": "BTAssemblyFeatureListResponse-1174",
+    "features": [
+      {
+        "btType": "BTMMate-64",
+        "mateConnectors": [
+          {
+            "btType": "BTMMateConnector-66",
+            "featureType": "mateConnector",
+            "namespace": "",
+            "version": 9,
+            "implicit": true,
+            "parameterLibraries": [],
+            "returnAfterSubfeatures": false,
+            "subFeatures": [],
+            "isAuxiliaryTreeMateConnector": false,
+            "nodeId": "node 1",
+            "featureId": "M0000000000000025",
+            "suppressed": false,
+            "suppressionState": null,
+            "name": "Mate connector",
+            "parameters": [
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 2",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ON_ENTITY",
+                "enumName": "Origin type",
+                "parameterId": "originType"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [
+                  {
+                    "btType": "BTMInferenceQueryWithOccurrence-1083",
+                    "secondDeterministicId": "",
+                    "secondEntityQuery": "",
+                    "inferenceType": "CENTER",
+                    "entityQuery": "entityQuery 1",
+                    "nodeId": "node 3",
+                    "path": ["M0000000000000006"],
+                    "deterministicIds": ["JH1"]
+                  }
+                ],
+                "nodeId": "node 4",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 5",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originAdditionalQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 6",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "realign"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 7",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "primaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 8",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "secondaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 9",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "transform"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 10",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationX"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 11",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationY"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 12",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationZ"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 13",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ABOUT_Z",
+                "enumName": "Rotation axis",
+                "parameterId": "rotationType"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 14",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*deg",
+                "parameterId": "rotation"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 15",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "flipPrimary"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 16",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "PLUS_X",
+                "enumName": "Reorient secondary axis",
+                "parameterId": "secondaryAxisType"
+              }
+            ],
+            "isHidden": true
+          },
+          {
+            "btType": "BTMMateConnector-66",
+            "featureType": "mateConnector",
+            "namespace": "",
+            "version": 9,
+            "implicit": true,
+            "parameterLibraries": [],
+            "returnAfterSubfeatures": false,
+            "subFeatures": [],
+            "isAuxiliaryTreeMateConnector": false,
+            "nodeId": "node 17",
+            "featureId": "M0000000000000026",
+            "suppressed": false,
+            "suppressionState": null,
+            "name": "Mate connector",
+            "parameters": [
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 18",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ON_ENTITY",
+                "enumName": "Origin type",
+                "parameterId": "originType"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [
+                  {
+                    "btType": "BTMInferenceQueryWithOccurrence-1083",
+                    "secondDeterministicId": "",
+                    "secondEntityQuery": "",
+                    "inferenceType": "CENTER",
+                    "entityQuery": "entityQuery 1",
+                    "nodeId": "node 19",
+                    "path": ["M00000+00000/0012"],
+                    "deterministicIds": ["JH1"]
+                  }
+                ],
+                "nodeId": "node 20",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 21",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originAdditionalQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 22",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "realign"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 23",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "primaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 24",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "secondaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 25",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "transform"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 26",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationX"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 27",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationY"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 28",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationZ"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 29",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ABOUT_Z",
+                "enumName": "Rotation axis",
+                "parameterId": "rotationType"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 30",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*deg",
+                "parameterId": "rotation"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 31",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "flipPrimary"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 32",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "PLUS_X",
+                "enumName": "Reorient secondary axis",
+                "parameterId": "secondaryAxisType"
+              }
+            ],
+            "isHidden": true
+          }
+        ],
+        "featureType": "mate",
+        "namespace": "",
+        "version": 2,
+        "parameterLibraries": [],
+        "returnAfterSubfeatures": false,
+        "subFeatures": [],
+        "nodeId": "node 33",
+        "featureId": "M0000000000000+17",
+        "suppressed": false,
+        "suppressionState": null,
+        "name": "Revolute 1",
+        "parameters": [
+          {
+            "btType": "BTMParameterEnum-145",
+            "namespace": "",
+            "nodeId": "node 34",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": "REVOLUTE",
+            "enumName": "Mate type",
+            "parameterId": "mateType"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMFeatureQueryWithOccurrence-157",
+                "nodeId": "node 35",
+                "featureId": "M0000000000000025",
+                "path": [],
+                "queryData": ""
+              },
+              {
+                "btType": "BTMFeatureQueryWithOccurrence-157",
+                "nodeId": "node 36",
+                "featureId": "M0000000000000026",
+                "path": [],
+                "queryData": ""
+              }
+            ],
+            "nodeId": "node 37",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "mateConnectorsQuery"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 38",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "mateOffsetEnabled"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 39",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 in",
+            "parameterId": "mateOffsetDistanceX"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 40",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 in",
+            "parameterId": "mateOffsetDistanceY"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 41",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 in",
+            "parameterId": "mateOffsetDistanceZ"
+          },
+          {
+            "btType": "BTMParameterEnum-145",
+            "namespace": "",
+            "nodeId": "node 42",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": "ABOUT_X",
+            "enumName": "Rotation axis",
+            "parameterId": "rotationType"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 43",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 deg",
+            "parameterId": "rotation"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 44",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": true,
+            "parameterId": "limitsEnabled"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 45",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitXMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 46",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitXMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 47",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitYMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 48",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitYMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 49",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitZMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 50",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitZMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 51",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialXMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 52",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialXMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 53",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialYMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 54",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialYMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 55",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "",
+            "libraryRelationType": "DEFAULT",
+            "expression": "-45 deg",
+            "parameterId": "limitAxialZMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 56",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "",
+            "libraryRelationType": "DEFAULT",
+            "expression": "45 deg",
+            "parameterId": "limitAxialZMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 57",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitEulerConeAngleMax"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 58",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "functionalconnection"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [],
+            "nodeId": "node 59",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "facestoconnect"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 60",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "primaryAxisAlignment"
+          },
+          {
+            "btType": "BTMParameterEnum-145",
+            "namespace": "",
+            "nodeId": "node 61",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": "PLUS_X",
+            "enumName": "Reorient secondary axis",
+            "parameterId": "secondaryAxisAlignment"
+          }
+        ]
+      },
+      {
+        "btType": "BTMMateGroup-65",
+        "namespace": "",
+        "version": 2,
+        "parameterLibraries": [],
+        "returnAfterSubfeatures": false,
+        "subFeatures": [],
+        "nodeId": "node 62",
+        "featureId": "M0000000000000018",
+        "suppressed": false,
+        "suppressionState": null,
+        "name": "Group 1",
+        "parameters": [
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 63",
+                "path": ["M0000000000000004"]
+              },
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 64",
+                "path": ["M000000000000/005"]
+              }
+            ],
+            "nodeId": "node 65",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "occurrencesQuery"
+          }
+        ],
+        "featureType": "mateGroup"
+      },
+      {
+        "btType": "BTMMate-64",
+        "mateConnectors": [
+          {
+            "btType": "BTMMateConnector-66",
+            "featureType": "mateConnector",
+            "namespace": "",
+            "version": 9,
+            "implicit": true,
+            "parameterLibraries": [],
+            "returnAfterSubfeatures": false,
+            "subFeatures": [],
+            "isAuxiliaryTreeMateConnector": false,
+            "nodeId": "node 66",
+            "featureId": "M0/000/0000000029",
+            "suppressed": false,
+            "suppressionState": null,
+            "name": "Mate connector",
+            "parameters": [
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 67",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ON_ENTITY",
+                "enumName": "Origin type",
+                "parameterId": "originType"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [
+                  {
+                    "btType": "BTMInferenceQueryWithOccurrence-1083",
+                    "secondDeterministicId": "",
+                    "secondEntityQuery": "",
+                    "inferenceType": "CENTROID",
+                    "entityQuery": "entityQuery 2",
+                    "nodeId": "node 68",
+                    "path": ["M000000000000003+"],
+                    "deterministicIds": ["JIK"]
+                  }
+                ],
+                "nodeId": "node 69",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 70",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originAdditionalQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 71",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "realign"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 72",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "primaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 73",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "secondaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 74",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "transform"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 75",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationX"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 76",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationY"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 77",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationZ"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 78",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ABOUT_Z",
+                "enumName": "Rotation axis",
+                "parameterId": "rotationType"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 79",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*deg",
+                "parameterId": "rotation"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 80",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "flipPrimary"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 81",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "PLUS_X",
+                "enumName": "Reorient secondary axis",
+                "parameterId": "secondaryAxisType"
+              }
+            ],
+            "isHidden": true
+          },
+          {
+            "btType": "BTMMateConnector-66",
+            "featureType": "mateConnector",
+            "namespace": "",
+            "version": 9,
+            "implicit": true,
+            "parameterLibraries": [],
+            "returnAfterSubfeatures": false,
+            "subFeatures": [],
+            "isAuxiliaryTreeMateConnector": false,
+            "nodeId": "node 82",
+            "featureId": "M0000000000000030",
+            "suppressed": false,
+            "suppressionState": null,
+            "name": "Mate connector",
+            "parameters": [
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 83",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ON_ENTITY",
+                "enumName": "Origin type",
+                "parameterId": "originType"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [
+                  {
+                    "btType": "BTMInferenceQueryWithOccurrence-1083",
+                    "secondDeterministicId": "",
+                    "secondEntityQuery": "",
+                    "inferenceType": "CENTROID",
+                    "entityQuery": "entityQuery 2",
+                    "nodeId": "node 84",
+                    "path": ["M/0000/0000000002"],
+                    "deterministicIds": ["JIK"]
+                  }
+                ],
+                "nodeId": "node 85",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 86",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "originAdditionalQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 87",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "realign"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 88",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "primaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterQueryWithOccurrenceList-67",
+                "queries": [],
+                "nodeId": "node 89",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "parameterId": "secondaryAxisQuery"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 90",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "transform"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 91",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationX"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 92",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationY"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 93",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*in",
+                "parameterId": "translationZ"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 94",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "ABOUT_Z",
+                "enumName": "Rotation axis",
+                "parameterId": "rotationType"
+              },
+              {
+                "btType": "BTMParameterQuantity-147",
+                "units": "",
+                "nodeId": "node 95",
+                "isInteger": false,
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": 0,
+                "expression": "0.0*deg",
+                "parameterId": "rotation"
+              },
+              {
+                "btType": "BTMParameterBoolean-144",
+                "nodeId": "node 96",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": false,
+                "parameterId": "flipPrimary"
+              },
+              {
+                "btType": "BTMParameterEnum-145",
+                "namespace": "",
+                "nodeId": "node 97",
+                "parameterName": "",
+                "libraryRelationType": "DEFAULT",
+                "value": "PLUS_X",
+                "enumName": "Reorient secondary axis",
+                "parameterId": "secondaryAxisType"
+              }
+            ],
+            "isHidden": true
+          }
+        ],
+        "featureType": "mate",
+        "namespace": "",
+        "version": 2,
+        "parameterLibraries": [],
+        "returnAfterSubfeatures": false,
+        "subFeatures": [],
+        "nodeId": "node 98",
+        "featureId": "M0000000000000019",
+        "suppressed": true,
+        "suppressionState": null,
+        "name": "Parallel 1",
+        "parameters": [
+          {
+            "btType": "BTMParameterEnum-145",
+            "namespace": "",
+            "nodeId": "node 99",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": "PARALLEL",
+            "enumName": "Mate type",
+            "parameterId": "mateType"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMFeatureQueryWithOccurrence-157",
+                "nodeId": "node 100",
+                "featureId": "M0/000/0000000029",
+                "path": [],
+                "queryData": ""
+              },
+              {
+                "btType": "BTMFeatureQueryWithOccurrence-157",
+                "nodeId": "node 101",
+                "featureId": "M0000000000000030",
+                "path": [],
+                "queryData": ""
+              }
+            ],
+            "nodeId": "node 102",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "mateConnectorsQuery"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 103",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "mateOffsetEnabled"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 104",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 in",
+            "parameterId": "mateOffsetDistanceX"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 105",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 in",
+            "parameterId": "mateOffsetDistanceY"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 106",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 in",
+            "parameterId": "mateOffsetDistanceZ"
+          },
+          {
+            "btType": "BTMParameterEnum-145",
+            "namespace": "",
+            "nodeId": "node 107",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": "ABOUT_X",
+            "enumName": "Rotation axis",
+            "parameterId": "rotationType"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 108",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "0 deg",
+            "parameterId": "rotation"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 109",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "limitsEnabled"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 110",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitXMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 111",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitXMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 112",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitYMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 113",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitYMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 114",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitZMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 115",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 in",
+            "parameterId": "limitZMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 116",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialXMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 117",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialXMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 118",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialYMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 119",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialYMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 120",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No minimum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialZMin"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 121",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitAxialZMax"
+          },
+          {
+            "btType": "BTMParameterNullableQuantity-807",
+            "value": 0,
+            "units": "",
+            "nodeId": "node 122",
+            "isInteger": false,
+            "parameterName": "",
+            "isNull": false,
+            "nullValue": "No maximum",
+            "libraryRelationType": "DEFAULT",
+            "expression": "0 deg",
+            "parameterId": "limitEulerConeAngleMax"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 123",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "functionalconnection"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [],
+            "nodeId": "node 124",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "facestoconnect"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 125",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "primaryAxisAlignment"
+          },
+          {
+            "btType": "BTMParameterEnum-145",
+            "namespace": "",
+            "nodeId": "node 126",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": "PLUS_X",
+            "enumName": "Reorient secondary axis",
+            "parameterId": "secondaryAxisAlignment"
+          }
+        ]
+      },
+      {
+        "btType": "BTMMateGroup-65",
+        "namespace": "",
+        "version": 2,
+        "parameterLibraries": [],
+        "returnAfterSubfeatures": false,
+        "subFeatures": [],
+        "nodeId": "node 127",
+        "featureId": "M00/0000/00000020",
+        "suppressed": false,
+        "suppressionState": null,
+        "name": "2-group-1",
+        "parameters": [
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 128",
+                "path": ["M000000/000000013"]
+              },
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 129",
+                "path": ["M0000000000000010"]
+              }
+            ],
+            "nodeId": "node 130",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "occurrencesQuery"
+          }
+        ],
+        "featureType": "mateGroup"
+      },
+      {
+        "btType": "BTMMateGroup-65",
+        "namespace": "",
+        "version": 2,
+        "parameterLibraries": [],
+        "returnAfterSubfeatures": false,
+        "subFeatures": [],
+        "nodeId": "node 131",
+        "featureId": "M/000000000000021",
+        "suppressed": false,
+        "suppressionState": null,
+        "name": "2-group-2",
+        "parameters": [
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 132",
+                "path": ["M0000000000000007"]
+              },
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 133",
+                "path": ["M0000000000000011"]
+              }
+            ],
+            "nodeId": "node 134",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "occurrencesQuery"
+          }
+        ],
+        "featureType": "mateGroup"
+      },
+      {
+        "btType": "BTMMateGroup-65",
+        "namespace": "",
+        "version": 2,
+        "parameterLibraries": [],
+        "returnAfterSubfeatures": false,
+        "subFeatures": [],
+        "nodeId": "node 135",
+        "featureId": "M0000000000000022",
+        "suppressed": false,
+        "suppressionState": null,
+        "name": "2-group-3",
+        "parameters": [
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 136",
+                "path": ["M/000000000000001"]
+              },
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 137",
+                "path": ["M00000+00000/0012"]
+              }
+            ],
+            "nodeId": "node 138",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "occurrencesQuery"
+          }
+        ],
+        "featureType": "mateGroup"
+      },
+      {
+        "btType": "BTMAssemblyPatternFeature-2241",
+        "featureType": "pattern",
+        "namespace": "",
+        "version": 8,
+        "parameterLibraries": [],
+        "returnAfterSubfeatures": false,
+        "subFeatures": [],
+        "nodeId": "node 139",
+        "featureId": "M000000000000042+",
+        "suppressed": false,
+        "suppressionState": null,
+        "name": "Linear pattern 1",
+        "parameters": [
+          {
+            "btType": "BTMParameterEnum-145",
+            "namespace": "",
+            "nodeId": "node 140",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": "LINEAR",
+            "enumName": "Pattern type",
+            "parameterId": "patternType"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMIndividualOccurrenceQuery-626",
+                "nodeId": "node 141",
+                "path": ["M000000000000003+"]
+              }
+            ],
+            "nodeId": "node 142",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "seeds"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 143",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": true,
+            "parameterId": "syncWithSeeds"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [
+              {
+                "btType": "BTMIndividualQueryWithOccurrence-811",
+                "entityQuery": "entityQuery 3",
+                "nodeId": "node 144",
+                "path": ["M0000000000000006"],
+                "deterministicIds": ["JHd"]
+              }
+            ],
+            "nodeId": "node 145",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "direction"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [],
+            "nodeId": "node 146",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "axis"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 147",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "1 in",
+            "parameterId": "distance"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 148",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "360 deg",
+            "parameterId": "angle"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 149",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "2",
+            "parameterId": "instanceCount"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 150",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "flipPrimary"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 151",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "flipAxis"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 152",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "equalSpacing"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 153",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "centeredSymmetric"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 154",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "x000000000000128"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [],
+            "nodeId": "node 155",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "direction2"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 156",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "1 in",
+            "parameterId": "distance2"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 157",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "2",
+            "parameterId": "x0000000000132"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 158",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "flipPrimary2"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 159",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "equalSpacing2"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 160",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "x00000000000000136"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 161",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "x000000000000138"
+          },
+          {
+            "btType": "BTMParameterQueryWithOccurrenceList-67",
+            "queries": [],
+            "nodeId": "node 162",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "parameterId": "direction3"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 163",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "1 in",
+            "parameterId": "distance3"
+          },
+          {
+            "btType": "BTMParameterQuantity-147",
+            "units": "",
+            "nodeId": "node 164",
+            "isInteger": false,
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": 0,
+            "expression": "2",
+            "parameterId": "x0000000000142"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 165",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "flipPrimary3"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 166",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "equalSpacing3"
+          },
+          {
+            "btType": "BTMParameterBoolean-144",
+            "nodeId": "node 167",
+            "parameterName": "",
+            "libraryRelationType": "DEFAULT",
+            "value": false,
+            "parameterId": "x00000000000000146"
+          }
+        ]
+      }
+    ],
+    "rejectMicroversionSkew": false,
+    "microversionSkew": false,
+    "featureStates": {
+      "M00/0000/00000020": {
+        "btType": "BTFeatureState-1688",
+        "featureStatus": "OK",
+        "inactive": false
+      },
+      "M0000000000000022": {
+        "btType": "BTFeatureState-1688",
+        "featureStatus": "OK",
+        "inactive": false
+      },
+      "M0000000000000019": {
+        "btType": "BTFeatureState-1688",
+        "featureStatus": "OK",
+        "inactive": false
+      },
+      "M0000000000000+17": {
+        "btType": "BTFeatureState-1688",
+        "featureStatus": "ERROR",
+        "inactive": false
+      },
+      "M/000000000000021": {
+        "btType": "BTFeatureState-1688",
+        "featureStatus": "OK",
+        "inactive": false
+      },
+      "M000000000000042+": {
+        "btType": "BTFeatureState-1688",
+        "featureStatus": "OK",
+        "inactive": false
+      },
+      "M0000000000000018": {
+        "btType": "BTFeatureState-1688",
+        "featureStatus": "OK",
+        "inactive": false
+      }
+    },
+    "isComplete": true,
+    "serializationVersion": "1.2.26",
+    "sourceMicroversion": "000000000000000000000001",
+    "libraryVersion": 0
+  }
+}

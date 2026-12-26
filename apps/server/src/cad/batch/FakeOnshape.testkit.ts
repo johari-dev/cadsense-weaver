@@ -112,7 +112,7 @@ interface FakeGroup {
   readonly members: ReadonlyArray<string>;
 }
 type Groups = Readonly<Record<string, ReadonlyArray<FakeGroup>>>;
-/** From Onshape's published description. Nobody has sent one to real Onshape yet. */
+/** Seen on real Onshape: it takes a group like this one. */
 const decodeHoldCall = Schema.decodeUnknownSync(
   Schema.Struct({
     btType: Schema.Literal("BTFeatureDefinitionCall-1406"),
@@ -377,6 +377,10 @@ export const makeFakeOnshape = (
   let warp: (copies: ReadonlyArray<FakeCopy>) => ReadonlyArray<FakeCopy> = (copies) => copies;
   let warpByHold: typeof warp = (copies) => copies;
   let solved: typeof warp = (copies) => copies;
+  /** What the next copies and groups are called, in this order. Else they get made up ones. */
+  const ids = { copies: [] as Array<string>, groups: [] as Array<string> };
+  /** Says something else than the stand-in would, for as long as it is there. */
+  let overlay = (_call: OnshapeCall, usual: OnshapeResponse) => usual;
   let mergesRobots = true;
   let mergesHolds = true;
   let mergesLooks = true;
@@ -740,7 +744,6 @@ export const makeFakeOnshape = (
             id,
             featureType: "mateGroup",
             suppressed: false,
-            status: "OK",
             featureData: { name, occurrences: members.map((member) => ({ occurrence: [member] })) },
           })),
           instances: [
@@ -761,9 +764,8 @@ export const makeFakeOnshape = (
               hidden: false,
               fixed,
               transform: typeof transform === "function" ? transform(studio.features) : transform,
-              mateStatuses: Object.fromEntries(
-                groups.flatMap((group) => (group.members.includes(id) ? [[group.id, "OK"]] : [])),
-              ),
+              // Seen on real Onshape: null with a group as well, and no state of a mate anywhere in here.
+              mateStatuses: null,
             })),
         },
         // Each once, however many copies there are.
@@ -936,7 +938,7 @@ export const makeFakeOnshape = (
         const { partId, documentId, elementId, versionId } = one;
         const isOwn = elementId === "e".repeat(24) && versionId === undefined;
         return {
-          id: `M${nextHex()}`,
+          id: ids.copies.shift() ?? `M${nextHex()}`,
           // The part's name as it is then, or its id where nobody gave it one.
           name: `${(isOwn && workspace.looks[partId]?.name) || partId} <1>`,
           partId,
@@ -958,7 +960,7 @@ export const makeFakeOnshape = (
       const copies = workspace.robots[tab] ?? [];
       if (!members.every((member) => copies.some(({ id }) => id === member)))
         return refuse(400, "Occurrence not found.");
-      const group = { id: `G${nextHex()}`, name: feature.name, members };
+      const group = { id: ids.groups.shift() ?? `G${nextHex()}`, name: feature.name, members };
       const groups = { ...workspace.groups, [tab]: [...(workspace.groups[tab] ?? []), group] };
       const robots = { ...workspace.robots, [tab]: warpByHold(copies) };
       save({ ...workspace, robots, groups }, studio, workspace.tables, `Robot :: ${feature.name}`);
@@ -1203,7 +1205,7 @@ export const makeFakeOnshape = (
       }
       const given = interference?.answer;
       const answered = typeof given === "function" ? given(request) : given;
-      const response = answered ? { headers: {}, ...answered } : perform(request);
+      const response = answered ? { headers: {}, ...answered } : overlay(request, perform(request));
       if (interference?.lose === "answer") log("connection lost (it took effect)");
       else log(`${response.status}${interference?.twice ? " (sent twice)" : ""}`);
       if (interference?.after) yield* interference.after;
@@ -1288,6 +1290,33 @@ export const makeFakeOnshape = (
     warpInserts: (change: typeof warp) => void (warp = change),
     /** What is on the assembly once Onshape holds a part, which may have moved others. */
     warpHolds: (change: typeof warp) => void (warpByHold = change),
+    /**
+     * Plays back recorded answers about an assembly. `recorded` says which one there is for it, from how many
+     * parts and groups it has. The next copies and groups get the recorded ids.
+     */
+    replay: (
+      tab: string,
+      next: { readonly copies: ReadonlyArray<string>; readonly groups: ReadonlyArray<string> },
+      recorded: (now: { readonly copies: number; readonly groups: number }) => {
+        readonly definition: unknown;
+        readonly list: { readonly sourceMicroversion: string };
+      },
+    ) => {
+      ids.copies.push(...next.copies);
+      ids.groups.push(...next.groups);
+      overlay = (call, usual) => {
+        const asked = /^\/assemblies\/d\/[^/]+\/[wm]\/([^/]+)\/e\/([^/]+)/.exec(call.path);
+        if (!isAssemblyRead(call) || asked?.[2] !== tab) return usual;
+        const at = workspaces.get(OnshapeWorkspaceId.make(asked[1]!)) ?? versions.get(asked[1]!)!;
+        const { definition, list } = recorded({
+          copies: at.robots[tab]?.length ?? 0,
+          groups: at.groups[tab]?.length ?? 0,
+        });
+        const body = JSON.stringify(isMatesRead(call) ? list : definition);
+        // Of the version that was asked for, or that the workspace is at.
+        return ok(JSON.parse(body.replaceAll(list.sourceMicroversion, at.microversion)));
+      };
+    },
     /** What Onshape says of every version from now on, as if it had solved the mates only then. */
     solveVersions: (change: typeof warp) => void (solved = change),
     forgetHoldsInMerges: () => void (mergesHolds = false),

@@ -329,7 +329,9 @@ colors in a STEP file aren't read into `NAME` or `APPEARANCE`.
   splines and splines by their control points (`skSpline`, `skSplineSegment`, placed by an initial
   guess), plus std's rectangle, polygon and polyline helpers. A fit spline is Onshape's: cubic,
   spaced by the square root of each gap, without curvature at an end that has no derivative, smooth
-  all round when closed (`FitSpline.ts`). `skSolve` solves `skConstraint`'s
+  all round when closed (`FitSpline.ts`). In a feature list it needs what the sketcher always
+  writes with it (`splinePointCount`, and for an open one `geometryIsPeriodic` and both handles): Onshape was seen to
+  draw nothing for one with only points and end directions, so that one stops. `skSolve` solves `skConstraint`'s
   constraints and dimensions (coincident, horizontal, vertical, parallel, perpendicular, tangent,
   equal, concentric, midpoint, mirror, fix, normal, distance, angle, length, radius, diameter, major
   and minor diameter, circular and linear patterns, offsets of two curves at once), moving the drawing

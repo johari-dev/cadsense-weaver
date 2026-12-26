@@ -1,6 +1,7 @@
 import {
   type CadAssembly,
   type CadAssemblyPiece,
+  type CadMates,
   type CadPlacedOn,
   type CadPartStudioRef,
   type CadShapeSource,
@@ -20,7 +21,13 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { type OnshapeBridge, unusableAnswer } from "../OnshapeBridge.ts";
-import { type MateOwner, MatesOfAssembly, matesOf, MatesOfOccurrence } from "../mates/readMates.ts";
+import {
+  type MateOwner,
+  MatesOfAssembly,
+  matesOf,
+  MatesOfOccurrence,
+  withStates,
+} from "../mates/readMates.ts";
 
 /** Where something is defined. A piece that lost its place in Onshape can have anything in here. */
 const Reference = Schema.Struct({
@@ -285,6 +292,30 @@ export const readTabs = Effect.fn("readTabs")(function* (
   return { tabs, versions };
 });
 
+/** The mates with what only their own list says: which of them work. One more call, and only with any at the top. */
+const readStates = Effect.fnUntraced(function* (
+  input: AssemblyRead,
+  microversionId: OnshapeMicroversionId,
+  mates: CadMates | undefined,
+) {
+  if (mates === undefined || !mates.features.some(({ owner }) => owner.length === 0)) return mates;
+  const { documentId, elementId } = input.tab;
+  return yield* get(
+    input,
+    `/assemblies/d/${documentId}/m/${microversionId}/e/${elementId}/features`,
+  ).pipe(
+    Effect.map((list) => withStates(mates, list, microversionId)),
+    // Nobody should wait long for the assembly because of this.
+    Effect.timeout("10 seconds"),
+    // Then nobody knows which of them work, and the rest is as good as before.
+    Effect.catch((error) =>
+      Effect.logWarning("Onshape did not say how the mates of an assembly are.", { error }).pipe(
+        Effect.as(mates),
+      ),
+    ),
+  );
+});
+
 /**
  * An assembly as it is in a workspace now, with its name, and the versions of the tabs it was read with. It is
  * at least as new as `askedAt`.
@@ -301,17 +332,23 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
 > {
   const { tab } = input;
   const askedAt = yield* DateTime.now;
-  const { microversionId, ...found } = yield* readPieces(input, true).pipe(
+  const { microversionId, mates, ...found } = yield* readPieces(input, true).pipe(
     // Such as too large an answer. The robot is worth more than what holds it.
     Effect.catchTags({ OnshapeTooLargeError: () => readPieces(input) }),
   );
-  const { tabs, versions } = yield* readTabs(input, microversionId).pipe(
-    // Only for its name and to read less, which is not worth losing the robot for.
-    Effect.catch((error) =>
-      Effect.logWarning("Onshape did not list the tabs of an assembly.", { error }).pipe(
-        Effect.as({ tabs: [], versions: new Map() }),
+  const [{ tabs, versions }, known] = yield* Effect.all(
+    [
+      readTabs(input, microversionId).pipe(
+        // Only for its name and to read less, which is not worth losing the robot for.
+        Effect.catch((error) =>
+          Effect.logWarning("Onshape did not list the tabs of an assembly.", { error }).pipe(
+            Effect.as({ tabs: [], versions: new Map() }),
+          ),
+        ),
       ),
-    ),
+      readStates(input, microversionId, mates),
+    ],
+    { concurrency: 2 },
   );
   return {
     assembly: {
@@ -319,6 +356,7 @@ export const readAssembly = Effect.fn("readAssembly")(function* (
       name: tabs.find(({ id }) => id === tab.elementId)?.name ?? "Assembly",
       ref: { ...tab, microversionId },
       ...found,
+      ...(known && { mates: known }),
     },
     tabVersions: versions,
     askedAt,
