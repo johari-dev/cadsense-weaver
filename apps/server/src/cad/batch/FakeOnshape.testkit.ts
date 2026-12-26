@@ -1416,6 +1416,7 @@ export const makeFakeOnshape = (
     answerLate: (on: (call: OnshapeCall) => boolean, times: number) => void (late = { on, times }),
     clearInterference: () => void interferences.splice(0),
     beforeWrite: (check: (call: OnshapeCall) => void) => void (onWrite = check),
+    atVersion: (microversionId: string) => versions.get(microversionId),
     // These three have names as people read them. `namesShown` is what Onshape makes of the stored ones.
     workspace: (id: OnshapeWorkspaceId) => {
       const found = workspaces.get(id);
