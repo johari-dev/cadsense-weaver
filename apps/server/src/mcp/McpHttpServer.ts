@@ -13,8 +13,8 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { OrchestratorMcpFailure, PreviewAutomationError } from "@t3tools/contracts";
+import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { OrchestratorMcpFailure, PreviewAutomationError, type ThreadId } from "@t3tools/contracts";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
@@ -47,6 +47,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { CadToolkit } from "./toolkits/cad/tools.ts";
 import * as CadView from "./toolkits/cad/view.ts";
 import * as CadHandlers from "./toolkits/cad/handlers.ts";
+import * as CadLoaded from "./toolkits/cad/loaded.ts";
 import * as CadPlace from "./toolkits/cad/place.ts";
 import * as CadDrive from "./toolkits/cad/drive.ts";
 import * as CadMates from "./toolkits/cad/mates.ts";
@@ -141,10 +142,67 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
   );
 });
 
+const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 
-const makeMcpAuthMiddleware = Effect.gen(function* () {
+/** Which tools an agent of a thread has loaded from the start, where Claude Code would have it look them up. */
+export type LoadedTools<R> = Effect.Effect<
+  (threadId: ThreadId) => Effect.Effect<ReadonlySet<string>>,
+  never,
+  R
+>;
+const nothingLoaded: LoadedTools<never> = Effect.succeed(() => Effect.succeed(new Set()));
+
+const listsTools = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
+  if (request.method !== "POST") return false;
+  const message = yield* Effect.orElseSucceed(request.json, () => undefined);
+  return Predicate.isReadonlyObject(message) && message.method === "tools/list";
+});
+
+/**
+ * The list of tools with these marked as loaded. A registered tool has one description for every thread, so the
+ * mark is added to the answer. Whatever does not look like that list goes on as it is.
+ */
+const withLoaded = (
+  response: HttpServerResponse.HttpServerResponse,
+  loaded: ReadonlySet<string>,
+): HttpServerResponse.HttpServerResponse => {
+  const { body } = response;
+  if (loaded.size === 0 || body._tag !== "Uint8Array") return response;
+  const mark = (tool: unknown) =>
+    Predicate.isReadonlyObject(tool) && typeof tool.name === "string" && loaded.has(tool.name)
+      ? {
+          ...tool,
+          _meta: {
+            ...(Predicate.isReadonlyObject(tool._meta) ? tool._meta : {}),
+            "anthropic/alwaysLoad": true,
+          },
+        }
+      : tool;
+  const text = new TextDecoder().decode(body.body);
+  // One message, on its own or as an event.
+  const marked = text.replace(/^(data: )?(\{.*\})$/m, (line, event: string = "", json: string) => {
+    const message = Option.getOrNull(decodeJsonText(json));
+    if (!Predicate.isReadonlyObject(message)) return line;
+    const { result } = message;
+    if (!Predicate.isReadonlyObject(result) || !Array.isArray(result.tools)) return line;
+    return (
+      event + encodeJsonText({ ...message, result: { ...result, tools: result.tools.map(mark) } })
+    );
+  });
+  return HttpServerResponse.setBody(
+    response,
+    HttpBody.uint8Array(new TextEncoder().encode(marked), body.contentType),
+  );
+};
+
+const makeMcpAuthMiddleware = Effect.fn("McpHttpServer.makeAuthMiddleware")(function* <R>(
+  loadedTools: LoadedTools<R>,
+) {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const loadedFor = yield* loadedTools;
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -172,16 +230,19 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
-    return yield* httpEffect.pipe(
+    const isList = yield* listsTools(request);
+    const response = yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
     );
+    return isList ? withLoaded(response, yield* loadedFor(admitted.thread.threadId)) : response;
   }) satisfies McpAuthMiddleware;
-}).pipe(Effect.withSpan("McpHttpServer.makeAuthMiddleware"));
+});
 
-const layerMcpAuthMiddleware = HttpRouter.middleware<{
-  provides: McpInvocationContext.McpInvocationContext;
-}>()(makeMcpAuthMiddleware).layer;
+const layerMcpAuthMiddleware = <R>(loadedTools: LoadedTools<R>) =>
+  HttpRouter.middleware<{
+    provides: McpInvocationContext.McpInvocationContext;
+  }>()(makeMcpAuthMiddleware(loadedTools)).layer;
 
 /** Claude Code spills oversized results to files, losing locators; bound both text and its preferred structuredContent. */
 export const MAX_SNAPSHOT_TEXT_BYTES = 20_000;
@@ -192,7 +253,6 @@ const MAX_SNAPSHOT_LOG_ENTRIES = 40;
 const MAX_SNAPSHOT_LOG_TEXT_CHARS = 500;
 const MAX_SNAPSHOT_IDENTIFIER_CHARS = 2_048;
 
-const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const utf8Length = (text: string) => Buffer.byteLength(text, "utf8");
 const cutText = (text: string, max: number) => {
   if (text.length <= max) return text;
@@ -1072,7 +1132,10 @@ export const cadPlaceToolkitWith = (options: Parameters<typeof CadPlace.layerWit
   servedToolkitRegistration(CadPlace.cadPlaceToolkit(options), CadPlace.layerWith(options));
 const layerCadPlaceToolkit = cadPlaceToolkitWith({ canHold: CAD_HOLDS_ENABLED });
 
-export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE, RR>) =>
+export const layerMcpTransport = <RA, RE, RR, R = never>(
+  registrations: Layer.Layer<RA, RE, RR>,
+  loadedTools: LoadedTools<R> = nothingLoaded as LoadedTools<R>,
+) =>
   McpServer.layerHttp({
     name: "Cadsense Weaver",
     version: packageJson.version,
@@ -1080,7 +1143,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     protocols: mcpProtocols,
     allowSessionTermination: true,
     registrations,
-  }).pipe(Layer.provide(layerMcpAuthMiddleware));
+  }).pipe(Layer.provide(layerMcpAuthMiddleware(loadedTools)));
 
 /** Every tool the app's MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
@@ -1121,4 +1184,6 @@ export const layerInProcessMcpServer = McpServer.middleware<{
   { global: true },
 ).pipe(Layer.provideMerge(McpServer.McpServer.layer));
 
-export const layer = layerMcpTransport(layerTools);
+export const layer = CAD_ENABLED
+  ? layerMcpTransport(layerTools, CadLoaded.loadedTools)
+  : layerMcpTransport(layerTools);
