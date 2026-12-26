@@ -193,6 +193,7 @@ function OtherWays({ environmentId }: { readonly environmentId: EnvironmentId })
     if (project === null || isOver.current) return;
     const threadId = newThreadId();
     const started = await startPart({ environmentId, input: { threadId } });
+    if (isOver.current) return;
     const tellFailure = () =>
       void toastManager.add({ type: "error", title: gt`Could not start a new part.` });
     if (started._tag === "Failure") return tellFailure();
