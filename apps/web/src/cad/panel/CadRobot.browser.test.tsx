@@ -1509,13 +1509,13 @@ it("N6 N10 the parts without a shape are all in the list, whatever hid them", as
   await using app = await openRobot({ ...world, assembly });
   const show = button("Show in the list");
   await expect.element(show).toBeVisible();
-  // A search opens a group only for as long as it is there.
-  await page.getByRole("searchbox").fill("plate");
+  // A search opens a group only for as long as it is there. The motor is the only one in its group.
+  await page.getByRole("searchbox").fill("motor");
   await button("Measure").click();
   await show.click();
   await expect.element(page.getByRole("searchbox")).toHaveValue("");
   await vi.waitFor(() => expect(new Set(app.asked.lit)).toEqual(new Set(ids)));
-  await expect.element(list.getByRole("button", { name: /^Arm plate <1>/ })).toBeVisible();
+  await expect.element(list.getByRole("button", { name: /^Motor/ })).toBeVisible();
   await expect.element(list.getByRole("button", { name: /^Bolt/ }).first()).toBeVisible();
 });
 
