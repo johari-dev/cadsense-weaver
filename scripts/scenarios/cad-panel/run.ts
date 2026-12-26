@@ -2673,7 +2673,7 @@ chapter("A new part for the robot", async () => {
     await agentSaid(page, "The bracket is built on this computer");
     await seesLocalShape(page);
     await sendMessage("Name the part Gusset, color #6b7075");
-    await agentSaid(page, /^The part is "Gusset"; .*#6b7075\.$/);
+    await agentSaid(page, /^The part is "Gusset"; .*#6b7075; .* mm along X, Y, Z, from .*\.$/);
     // The user has another name for it, and the color stays.
     await button(`${NEW_FEATURES + 1} changes`).click();
     await button("Rename Gusset").click();
