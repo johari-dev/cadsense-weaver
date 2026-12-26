@@ -1267,6 +1267,9 @@ it("E3 gives up a read that nobody wants any more, and not one that has arrived"
   await act(() => app.cad.set({ draft: partOf("5", 472, []) }));
   await expect.element(sizesCard).toBeVisible();
   answer.resolve();
+  // That one was answered, or nothing could be read after it.
+  await app.click("arm p1");
+  await vi.waitFor(() => expect(imports(app)).toHaveLength(3));
   expect(app.cad.importsLeft).toEqual([PLATE_LINK]);
 });
 
