@@ -2564,8 +2564,7 @@
   "9eb2967f4680b7f4": "Esto te espera porque una operación tiene un problema.",
   "c90b292e33268213": "Esto te espera porque cambió algo más en el ensamblaje.",
   "88b830a73c704a40": "Esto te espera porque una pieza nueva puede verse distinta en Onshape.",
-  "f184884dca4a9698": "Esto te espera porque un nombre o un color no encontró ninguna pieza.",
-  "8a73d062c30c28bd": "Esto te espera porque también cambia otras pestañas, que Weaver no muestra.",
+  "125f735e8d42100d": "Weaver no pudo verificar todos los nombres y colores.",
   "5741fa0c068c10ab": "Esto te espera porque otra persona puede haber trabajado en la rama temporal.",
   "90ace12df0126b96": "Esto te espera porque nadie sabe qué pasó con una fusión anterior.",
   "a44f8200ea6f8dfd": "Esto te espera porque otras personas siguen cambiando el documento mientras Weaver comprueba.",
@@ -2623,7 +2622,9 @@
     ". Al fusionar se omite."
   ],
   "8596753f9284469c": ["También cambia ", ["names"], "."],
+  "bd01f6a77b886c34": ["Hay nuevas advertencias en ", ["names"], "."],
   "b602abfc34b8c215": ["Sin comprobar: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver no revisó ", ["names"], " en detalle."],
   "c43ae77689b329eb": [["assembly"], " pierde una pieza."],
   "e992fe44772d3680": "Estos cambios dejan copias sin pieza en los ensamblajes.",
   "10b3aab1494055a6": "una pieza sin nombre",
@@ -2997,6 +2998,8 @@
   "9054f861ada4acbf": ["Enviando, ", ["sent"], " de ", ["total"]],
   "09a06c1aad2f09ef": "Enviando a Onshape",
   "2a10d75ff2e63d92": "Enviar a Onshape y fusionar",
+  "7f5e6f6a1148e0cd": ["También se actualizó ", ["names"], "."],
+  "fdae19521427e771": ["Se omitieron nombres o colores de ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",

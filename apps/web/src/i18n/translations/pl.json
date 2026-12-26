@@ -2726,8 +2726,7 @@
   "9eb2967f4680b7f4": "To czeka na ciebie, bo jedna z operacji ma problem.",
   "c90b292e33268213": "To czeka na ciebie, bo w złożeniu zmieniło się coś jeszcze.",
   "88b830a73c704a40": "To czeka na ciebie, bo nowa część może wyglądać inaczej w Onshape.",
-  "f184884dca4a9698": "To czeka na ciebie, bo nazwa lub kolor nie znalazły żadnej części.",
-  "8a73d062c30c28bd": "To czeka na ciebie, bo zmienia też inne karty, których Weaver nie pokazuje.",
+  "125f735e8d42100d": "Weaver nie mógł sprawdzić wszystkich nazw i kolorów.",
   "5741fa0c068c10ab": "To czeka na ciebie, bo ktoś inny mógł pracować na tymczasowej gałęzi.",
   "90ace12df0126b96": "To czeka na ciebie, bo nie wiadomo, co stało się z wcześniejszym scaleniem.",
   "a44f8200ea6f8dfd": "To czeka na ciebie, bo inni ciągle zmieniają dokument, gdy Weaver sprawdza.",
@@ -2787,7 +2786,9 @@
     ". Scalenie to pominie."
   ],
   "8596753f9284469c": ["Zmienia też: ", ["names"], "."],
+  "bd01f6a77b886c34": ["Nowe ostrzeżenia w ", ["names"], "."],
   "b602abfc34b8c215": ["Nie sprawdzono: ", ["names"], "."],
+  "48f0b657fe0af4e5": ["Weaver nie sprawdził szczegółowo ", ["names"], "."],
   "c43ae77689b329eb": [["assembly"], " traci część."],
   "e992fe44772d3680": "Te zmiany pozostawiają w złożeniach kopie bez części.",
   "10b3aab1494055a6": "część bez nazwy",
@@ -3184,6 +3185,8 @@
   "9054f861ada4acbf": ["Wysyłanie, ", ["sent"], " z ", ["total"]],
   "09a06c1aad2f09ef": "Wysyłanie do Onshape",
   "2a10d75ff2e63d92": "Wyślij do Onshape i scal",
+  "7f5e6f6a1148e0cd": ["Zaktualizowano też ", ["names"], "."],
+  "fdae19521427e771": ["Pominięto nazwy lub kolory dla ", ["names"], "."],
   "adbcb90b1ff997c2": [
     [
       "count",
