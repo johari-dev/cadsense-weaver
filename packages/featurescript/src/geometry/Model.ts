@@ -19,6 +19,8 @@ import {
 export interface EntityAttribute {
   readonly name: string | null;
   readonly value: FsValue;
+  /** Its value hangs on which way Onshape runs an edge, so nothing may go by it (`checkWays`). */
+  readonly unsure?: true;
 }
 
 export type EntityType = "BODY" | "FACE" | "EDGE" | "VERTEX";
@@ -30,6 +32,8 @@ export interface Frame {
   readonly origin: readonly [number, number, number];
   readonly xAxis: readonly [number, number, number];
   readonly zAxis: readonly [number, number, number];
+  /** Its axes if Onshape takes the edge it was put on the other way round (`ModelContext.frameOf`). */
+  readonly other?: Pick<Frame, "xAxis" | "zAxis">;
 }
 
 /** Where a sketch entity came from. */

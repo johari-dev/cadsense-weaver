@@ -435,6 +435,18 @@ describe("replaying a feature list", () => {
     }
   });
 
+  it("runs no custom feature as std's of the same name, on its own or inside another", () => {
+    const custom = {
+      ...extrude("Own_1", wholeSketch("Plate_1"), "5 mm", "NEW"),
+      namespace: "d0::e0::m0",
+    };
+    for (const features of [[custom], [{ ...plate, subFeatures: [custom] }]]) {
+      const { last, volumes } = replay([plateSketch, ...features]);
+      expect(last.fault?.message).toMatch(/custom feature from another document/);
+      expect(volumes).toEqual([]);
+    }
+  });
+
   const rectangle = (
     id: string,
     plane: Saved,
@@ -1310,7 +1322,9 @@ export const third = function(context is Context, id is Id) { println(getVariabl
 
     // A clockwise arc's own axis.
     const bow = sketch("Bow_1", TOP, [arc("bow", 0, 10, [0, Math.PI], { clockwise: true })]);
-    expect(why(replay([bow, ...peg, about(curve("Bow_1", "bow"))]))).toMatch(/isn't known locally/);
+    expect(why(replay([bow, ...peg, about(curve("Bow_1", "bow"))]))).toMatch(
+      /Which way Onshape takes/,
+    );
 
     // A bore the profile already had, on a tube another extrude added to: that one is recorded
     // (turned.e2e.test.ts has its way).
@@ -1551,7 +1565,7 @@ export const third = function(context is Context, id is Id) { println(getVariabl
         flag("defaultScope", false),
       ]),
     ]);
-    expect(why(turned)).toMatch(/this edge isn't known locally/);
+    expect(why(turned)).toMatch(/Which way Onshape takes/);
   });
 
   // ---------------------------------------------------------------- features an agent wrote

@@ -14,6 +14,7 @@ import type { BuiltinCall, BuiltinImpl } from "../runtime/Interpreter.ts";
 import { versionOrder, type ModelContext } from "../runtime/ModelContext.ts";
 import { FsMap, untag, type FsValue } from "../runtime/Value.ts";
 import { map } from "./args.ts";
+import { roundAxis } from "./axisSense.ts";
 import { cross, dot, edgeConvexity, minus, plus, properties, scaled, unit } from "./edges.ts";
 import { kernel, resolve, transient } from "./geometryArgs.ts";
 import { regenError, stdEnum, stdPlane } from "./std.ts";
@@ -104,6 +105,32 @@ function planeOfEdges(
   return points.every((p) => Math.abs(dot(minus(p, origin), normal)) <= PLANE_TOLERANCE)
     ? plane
     : null;
+}
+
+/** The std plane that the edges among `entities` lie in. Its side goes by the first one's way. */
+function planarEdges(
+  call: BuiltinCall,
+  oc: Oc,
+  model: ModelContext,
+  entities: readonly Entity[],
+): FsValue {
+  const edges = entities.filter((entity) => entity.type === "EDGE");
+  const [first] = edges;
+  const plane =
+    first &&
+    planeOfEdges(
+      call,
+      oc,
+      edges.map((edge) => edge.shape),
+    );
+  if (!plane) return regenError(call, "CANNOT_RESOLVE_PLANE");
+  const isRound = curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(first.shape))) === "Circle";
+  const normal = isRound
+    ? roundAxis(call, oc, model, first, plane.normal)
+    : !model.knowsWay(first) && model.isTurned(first.id)
+      ? scaled(plane.normal, -1)
+      : plane.normal;
+  return stdPlane(call, plane.origin, normal, plane.x);
 }
 
 /** 3 for solids, 2 for faces and sheets, 1 for edges and wires, 0 for vertices and points. */
@@ -210,25 +237,12 @@ export const TOPOLOGY_BUILTINS = {
   },
 
   evPlanarEdge: ([ctx, args], call) => {
-    const { oc, entities } = input(call, ctx, args, "edge");
-    const edge = entities[0];
-    const plane = edge?.type === "EDGE" ? planeOfEdges(call, oc, [edge.shape]) : null;
-    if (!plane) return regenError(call, "CANNOT_RESOLVE_PLANE");
-    return stdPlane(call, plane.origin, plane.normal, plane.x);
+    const { model, oc, entities } = input(call, ctx, args, "edge");
+    return planarEdges(call, oc, model, entities.slice(0, 1));
   },
   evPlanarEdges: ([ctx, args], call) => {
-    const { oc, entities } = input(call, ctx, args, "edges");
-    const edges = entities.filter((entity) => entity.type === "EDGE");
-    const plane =
-      edges.length > 0
-        ? planeOfEdges(
-            call,
-            oc,
-            edges.map((edge) => edge.shape),
-          )
-        : null;
-    if (!plane) return regenError(call, "CANNOT_RESOLVE_PLANE");
-    return stdPlane(call, plane.origin, plane.normal, plane.x);
+    const { model, oc, entities } = input(call, ctx, args, "edges");
+    return planarEdges(call, oc, model, entities);
   },
 
   /**

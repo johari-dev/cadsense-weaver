@@ -247,7 +247,9 @@ export const finishTool = (
   const size = readSize(tool.size);
   if ("problem" in size) return { problem: SIZE_PROBLEMS[size.problem] };
 
-  if (!isNamed && isFaceInUse(tool, unsynced)) return { problem: "face-in-use" };
+  // Also one that an agent has put between the synced features.
+  const added = features.filter(({ featureId }) => !synced.has(featureId));
+  if (!isNamed && isFaceInUse(tool, added)) return { problem: "face-in-use" };
   const above = tool.kind === "hole" ? features : features.slice(0, pickPlace);
   const depthText = tool.kind === "hole" && !tool.through ? tool.depth : "";
   const missing = undefinedVariable(draft, above, `${size.expression} ${depthText}`);
