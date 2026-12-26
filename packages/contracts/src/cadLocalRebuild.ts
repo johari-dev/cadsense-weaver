@@ -88,8 +88,12 @@ export const CadLocalResult = Schema.Struct({
       Schema.Struct({
         /** Its name in the shape, also when nobody has given it one. */
         label: Schema.String,
-        /** What the draft says of it and how to find it. With another name, this is what to save. */
-        look: CadPartLook,
+        /** To give it a name or a color. */
+        madeBy: CadPartLook.fields.madeBy,
+        nth: CadPartLook.fields.nth,
+        given: CadPartLook.fields.given,
+        /** The one that the draft had for it. Another one with the same number is for a part that is gone. */
+        look: Schema.optionalKey(CadPartLook),
       }),
     ),
   ),

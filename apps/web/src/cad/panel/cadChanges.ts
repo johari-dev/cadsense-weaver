@@ -93,19 +93,22 @@ export const changedLooks = (
 
 /** The draft's own parts, which the user can rename. */
 export type OwnParts = NonNullable<CadLocalResult["ownParts"]>;
-type OwnPart = OwnParts[number];
+export type OwnPart = OwnParts[number];
 
-const isSameNumber = (one: CadPartLook, other: CadPartLook) =>
-  one.madeBy === other.madeBy && one.nth === other.nth;
-/** Another part can have the number of the one that the look was for. Then its look is not in the rebuild. */
+const keyOf = ({ madeBy, nth }: Pick<CadPartLook, "madeBy" | "nth">) => `${madeBy} ${nth}`;
+/** Another part can have the number of the one that the look was for. */
 const isLookOf = (look: CadPartLook, part: OwnPart) =>
-  isSameNumber(look, part.look) &&
-  (Equal.equals(look.given, part.look.given) ||
-    ((part.look.name !== undefined || part.look.color !== undefined) &&
-      look.name === part.look.name &&
-      Equal.equals(look.color, part.look.color)));
+  keyOf(look) === keyOf(part) &&
+  (Equal.equals(look.given, part.given) || Equal.equals(look, part.look));
+/** Whether a later rebuild still has the part there. */
+export const isSamePart = (one: OwnPart, other: OwnPart) =>
+  Equal.equals(one.given, other.given) ||
+  (one.look !== undefined && Equal.equals(one.look, other.look));
 
-/** The rows for parts: every look, with its part if that is known, and then the parts without one. */
+/**
+ * The rows for parts: every look, with its part if that can be renamed, and then the parts without a look. One
+ * whose number a look for another part still has is left out, because its name would replace that look.
+ */
 export const partRows = (
   looks: ReadonlyArray<LookChange> = [],
   ownParts: OwnParts = [],
@@ -114,38 +117,28 @@ export const partRows = (
   readonly look: LookChange | null;
   readonly part: OwnPart | undefined;
 }> => {
-  const keyOf = ({ madeBy, nth }: CadPartLook) => `${madeBy} ${nth}`;
-  const named = looks.map((look) => ({
-    key: keyOf(look),
-    look,
-    part: ownParts.find((part) => isLookOf(look, part)),
-  }));
-  const taken = new Set(named.map(({ part }) => part));
-  const keys = new Set(named.map(({ key }) => key));
-  const others = ownParts.flatMap((part) => {
-    const key = keyOf(part.look);
-    return taken.has(part) ? [] : { key: keys.has(key) ? `other ${key}` : key, look: null, part };
+  const byKey = new Map(ownParts.map((part) => [keyOf(part), part]));
+  const named = looks.map((look) => {
+    const key = keyOf(look);
+    const part = byKey.get(key);
+    byKey.delete(key);
+    return { key, look, part: part && isLookOf(look, part) ? part : undefined };
   });
-  return [...named, ...others];
+  return [...named, ...[...byKey].map(([key, part]) => ({ key, look: null, part }))];
 };
 
-/**
- * The draft's looks with another name for one part of its last rebuild. Null when somebody has named or colored
- * what may be another part since then, as the rebuild does not say which of the two the name is for.
- */
+/** The draft's looks with another name for one of its parts. Null when that may be gone, or another one by now. */
 export const renamed = (
-  { revision, partLooks = [] }: Pick<CadDraft, "revision" | "partLooks">,
+  { workingFeatures, partLooks = [] }: Pick<CadDraft, "workingFeatures" | "partLooks">,
   part: OwnPart,
   name: string,
-  /** The revision that the rebuild was of. */
-  builtFrom: number | undefined,
 ): ReadonlyArray<CadPartLook> | null => {
-  const { madeBy, nth, given } = part.look;
-  const now = partLooks.find((one) => isSameNumber(one, part.look));
-  const isItsLook = now !== undefined && isLookOf(now, part);
-  if (now !== undefined && !isItsLook && revision !== builtFrom) return null;
+  const { madeBy, nth, given } = part;
+  const now = partLooks.find((one) => keyOf(one) === keyOf(part));
+  const isThere = workingFeatures.some(({ featureId }) => featureId === madeBy);
+  if (!isThere || (now !== undefined && !isLookOf(now, part))) return null;
   // Its color is the draft's. An undo can have taken away the one that the rebuild has.
-  const color = isItsLook ? now.color : undefined;
+  const color = now?.color;
   return [
     ...partLooks.filter((one) => one !== now),
     { madeBy, nth, given, name, ...(color && { color }) },

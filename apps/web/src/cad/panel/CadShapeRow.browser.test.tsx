@@ -1438,8 +1438,8 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   const gusset = { ...lookAt("gusset"), name: "Gusset", color };
   const plate = { ...lookAt("plate"), name: "Plate of theirs" };
   const ownParts = [
-    { label: "Gusset", look: gusset },
-    { label: "Part 2", look: lookAt("spacer") },
+    { label: "Gusset", ...lookAt("gusset"), look: gusset },
+    { label: "Part 2", ...lookAt("spacer") },
   ];
   const drawnHere = ["gusset", "spacer"].map((id) => ({
     _tag: "add-feature" as const,
@@ -1479,7 +1479,8 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
     // The keyboard goes on from there.
     await expect.element(button("Rename Gusset")).toHaveFocus();
   }
-  await expect.element(button("Rename Gusset")).toBeVisible();
+  const saved = () => cad.draft()?.partLooks;
+  expect(cad.draft()?.revision).toBe(30);
 
   await button("Rename Gusset").click();
   await field.fill(" Tower gusset ");
@@ -1494,7 +1495,6 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await expect.element(button("8 changes")).toBeVisible();
   const spacer = { ...lookAt("spacer"), name: "Spacer" };
   const both = [plate, { ...gusset, name: "Tower gusset" }, spacer];
-  const saved = () => cad.draft()?.partLooks;
   expect(saved()).toEqual(both);
 
   // Again at once, also before the rebuild knows the name.
@@ -1526,9 +1526,15 @@ it("renames the user's own new parts in the list of changes, and nobody else's",
   await field.fill("Wide spacer");
   await userEvent.keyboard("{Enter}");
   await expect.element(field).toHaveAttribute("readonly");
+  // The user goes on to another part, where the answer must not disturb them.
+  await button("Rename Gusset").click();
+  await field.first().fill("Unfinished");
   answer();
-  await expect.element(button("Rename Wide spacer")).toBeVisible();
   cad.answerSaves(null);
+  await expect.element(button("Rename Wide spacer")).toBeVisible();
+  await expect.element(field).toHaveValue("Unfinished");
+  await expect.element(field).toHaveFocus();
+  expect(saved()).toEqual([plate, gusset, { ...spacer, name: "Wide spacer", color }]);
 });
 
 it("keeps what the user types for a part that the agent names, moves or deletes meanwhile", async () => {
@@ -1542,16 +1548,12 @@ it("keeps what the user types for a part that the agent names, moves or deletes 
   const draftWith = (revision: number, ...partLooks: ReadonlyArray<CadPartLook>) => ({
     draft: { ...changed, workingFeatures, revision, partLooks },
   });
-  const rebuildWith = (revision: number, label: string, ...looks: ReadonlyArray<CadPartLook>) => ({
-    rebuild: {
-      rebuilding: null,
-      result: rebuiltHere(revision, null, {
-        ownParts: looks.map((look) => ({ label, look })),
-      }),
-    },
+  type OwnParts = NonNullable<CadLocalResult["ownParts"]>;
+  const rebuildWith = (revision: number, ...ownParts: OwnParts) => ({
+    rebuild: { rebuilding: null, result: rebuiltHere(revision, null, { ownParts }) },
   });
   await using app = await openPanel(
-    { ...draftWith(30), ...rebuildWith(30, "Part 1", spacer) },
+    { ...draftWith(30), ...rebuildWith(30, { label: "Part 1", ...spacer }) },
     { on: threadWithHistory("thread-rename-agent", 1) },
   );
   const { cad } = app;
@@ -1559,7 +1561,7 @@ it("keeps what the user types for a part that the agent names, moves or deletes 
   await button("4 changes").click();
   const changes = page.getByRole("list", { name: "Changes" });
   const field = changes.getByRole("textbox", { name: "Name of the part" });
-  const alert = changes.getByRole("alert");
+  const alert = page.getByRole("alert");
 
   // It gets its first name while the user types one.
   await button("Rename Part 1").click();
@@ -1574,32 +1576,52 @@ it("keeps what the user types for a part that the agent names, moves or deletes 
   expect(saved()).toEqual([theirs]);
 
   // The undo of a name and a color, before the rebuild knows of it, brings neither back.
-  await act(() => cad.set({ ...draftWith(32), ...rebuildWith(31, "Theirs", theirs) }));
+  await act(() =>
+    cad.set({ ...draftWith(32), ...rebuildWith(31, { label: "Theirs", ...spacer, look: theirs }) }),
+  );
   await button("Rename Theirs").click();
   await field.fill("Mine");
   await userEvent.keyboard("{Enter}");
   await expect.element(button("Rename Mine")).toBeVisible();
   expect(saved()).toEqual([{ ...spacer, name: "Mine" }]);
 
-  // Another part has its number now. The name is not on it, and the row of the name is not its row.
+  // Another part has its number now. The name stays with its own, and is not replaced from here.
   const mine = { ...spacer, name: "Mine" };
-  const other = { ...spacer, given: at(5) };
-  await act(() => cad.set({ ...draftWith(40, mine), ...rebuildWith(40, "Part 1", other) }));
-  await expect.element(button("Rename Part 1")).toBeVisible();
+  const other = { label: "Part 1", ...spacer, given: at(5) };
+  await act(() => cad.set({ ...draftWith(40, mine), ...rebuildWith(40, other) }));
+  await expect.element(button(/^Rename/)).not.toBeInTheDocument();
   await expect.element(changes.getByText("Mine")).toBeVisible();
-  await expect.element(button("Rename Mine")).not.toBeInTheDocument();
-  // The same once more, now with the field open.
+
+  // The same with the field open. However often the user says so, it is not for the other one.
+  await act(() => cad.set({ ...draftWith(41), ...rebuildWith(41, other) }));
   await button("Rename Part 1").click();
   await field.fill("Wrong one");
-  await act(() => cad.set(rebuildWith(40, "Part 1", { ...spacer, given: at(9) })));
+  await act(() => cad.set(rebuildWith(41, { ...other, given: at(9) })));
+  for (const _enter of [1, 2]) {
+    await userEvent.keyboard("{Enter}");
+    await expect.element(alert).toMatchTextContent(/^The draft just changed somewhere else\./);
+  }
+  expect(cad.draft()?.revision).toBe(41);
+  await userEvent.keyboard("{Escape}");
+
+  // Its feature is deleted, and the rebuild does not know yet.
+  await button("Rename Part 1").click();
+  await field.fill("Too late");
+  const without = workingFeatures.filter(({ featureId }) => featureId !== "spacer");
+  const deleted = { ...changed, revision: 42, workingFeatures: without, operations: [...CHANGES] };
+  await act(() => cad.set({ draft: deleted }));
+  await expect.element(button("3 changes")).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect.element(alert).toMatchTextContent(/^The draft just changed somewhere else\./);
-  expect(saved()).toEqual([mine]);
+  await expect.element(field).toHaveValue("Too late");
+  expect(cad.draft()?.revision).toBe(42);
 
-  // It is gone, and with it the field.
-  await act(() => cad.set({ ...draftWith(41), ...rebuildWith(41, "Part 1") }));
-  await expect.element(field).not.toBeInTheDocument();
-  await expect.element(alert).toMatchTextContent(/^Wrong one was not saved\./);
+  // Then the whole list goes, and with it the field.
+  await act(() => cad.set({ draft: draftOf([], 43), rebuild: { rebuilding: 43, result: null } }));
+  await expect.element(changes).not.toBeInTheDocument();
+  await expect.element(alert).toMatchTextContent(/^Too late was not saved\./);
+  await button("Got it").click();
+  await expect.element(alert).not.toBeInTheDocument();
 });
 
 // Last, because the app keeps a failed list until the user tries again, also for the threads before.

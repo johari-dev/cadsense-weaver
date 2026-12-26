@@ -99,7 +99,8 @@ export const ownPartsIn = (
     const { madeBy, nth } = part;
     const given = givenIn(bodies, part);
     if (given === null) return [];
-    return [{ label, look: { ...lookOf.get(body), madeBy, nth, given } }];
+    const look = lookOf.get(body);
+    return [{ label, madeBy, nth, given, ...(look && { look }) }];
   });
 };
 

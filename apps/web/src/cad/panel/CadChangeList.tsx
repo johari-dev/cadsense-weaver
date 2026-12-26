@@ -1,6 +1,5 @@
 import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import * as Equal from "effect/Equal";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { BoxIcon, PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
 
@@ -14,6 +13,8 @@ import {
   cadChanges,
   fieldLabel,
   type LookChange,
+  isSamePart,
+  type OwnPart,
   type OwnParts,
   partRows,
 } from "./cadChanges";
@@ -71,13 +72,14 @@ const FromTo = ({ from, to }: Pick<ValueChange, "from" | "to">) => {
 };
 
 /** Says why the name was not saved, null when it was. */
-export type RenamePart = (part: OwnParts[number], name: string) => Promise<EditProblem>;
+export type RenamePart = (part: OwnPart, name: string) => Promise<EditProblem>;
 
 interface Typed {
   readonly text: string;
-  /** The name and the part that the user was looking at. Another one can take their place meanwhile. */
+  /** The name that the user was looking at. */
   readonly seen: string;
-  readonly part: OwnParts[number];
+  /** The part they opened it for. The name is for no other, also when one takes its place in the row. */
+  readonly part: OwnPart;
 }
 
 /**
@@ -86,7 +88,7 @@ interface Typed {
  */
 function PartName(props: {
   readonly name: string;
-  readonly part: OwnParts[number];
+  readonly part: OwnPart;
   readonly onRename: RenamePart;
   /** The row is gone, and with it a name that was not saved. */
   readonly onLost: (problem: string) => void;
@@ -100,6 +102,7 @@ function PartName(props: {
   /** The keyboard goes on where it was. */
   const [isLeftByKey, setIsLeftByKey] = useState(false);
   const isThere = useRef(true);
+  const input = useRef<HTMLInputElement>(null);
   const lose = (text: string, reason: string) =>
     props.onLost(gt`${{ size: text }} was not saved. ${{ reason }}`);
   const leave = useEffectEvent(() => {
@@ -124,19 +127,20 @@ function PartName(props: {
     if (typed === null || isSaving) return;
     const next = typed.text.trim();
     if (next === "" || next === name || next === typed.seen) return close(by);
-    if (name !== typed.seen || !Equal.equals(part.look.given, typed.part.look.given)) {
-      setTyped({ ...typed, seen: name, part });
+    if (!isSamePart(part, typed.part)) return setProblem(changedElsewhere(gt));
+    if (name !== typed.seen) {
+      setTyped({ ...typed, seen: name });
       return setProblem(
-        name === typed.seen
-          ? changedElsewhere(gt)
-          : gt`This changed to ${{ value: name }} while you were typing. Press Enter to replace it.`,
+        gt`This changed to ${{ value: name }} while you were typing. Press Enter to replace it.`,
       );
     }
     setIsSaving(true);
-    const failure = await props.onRename(typed.part, next);
+    const failure = await props.onRename(part, next);
     if (!isThere.current) return failure === null ? undefined : lose(next, failure);
     setIsSaving(false);
-    if (failure === null) close(by);
+    // The user can have gone on to something else meanwhile.
+    const isStillHere = input.current?.ownerDocument.activeElement === input.current;
+    if (failure === null) close(by === "key" && isStillHere ? "key" : "blur");
     else setProblem(failure);
   };
   if (typed === null)
@@ -158,6 +162,7 @@ function PartName(props: {
       <input
         // The click that opened it is what asks for the focus.
         autoFocus
+        ref={input}
         aria-label={gt`Name of the part`}
         aria-invalid={problem !== null}
         aria-describedby={problem === null ? undefined : problemId}
@@ -208,10 +213,11 @@ export function CadChangeList(props: {
   /** With `onRename`, for the draft as it is now. Those without a name of their own are listed too. */
   readonly ownParts?: OwnParts | undefined;
   readonly onRename?: RenamePart;
+  /** Gets why a name was not saved whose field is gone, and null once the user renames another. */
+  readonly onLostName?: (problem: string | null) => void;
 }) {
   const gt = useGT();
-  const { onRename } = props;
-  const [lost, setLost] = useState<string | null>(null);
+  const { onRename, onLostName } = props;
   const makers = new Map(
     [
       ...props.baseFeatures,
@@ -281,10 +287,10 @@ export function CadChangeList(props: {
                 name={shown}
                 part={part}
                 onRename={(renaming, next) => {
-                  setLost(null);
+                  onLostName?.(null);
                   return onRename(renaming, next);
                 }}
-                onLost={setLost}
+                onLost={(problem) => onLostName?.(problem)}
               />
             )}
             <span className={cn(DETAIL_CLASS, "flex items-center gap-1.5")}>
@@ -310,11 +316,6 @@ export function CadChangeList(props: {
           </li>
         );
       })}
-      {lost === null ? null : (
-        <li role="alert" className="px-3 py-1 text-warning-foreground">
-          {lost}
-        </li>
-      )}
     </ul>
   );
 }

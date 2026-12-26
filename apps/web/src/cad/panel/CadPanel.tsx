@@ -943,8 +943,7 @@ function OpenedPartStudio(props: {
             newOnRobot={props.newOnRobot}
             ownParts={props.lastRebuild?.ownParts}
             onRename={async (part, name) => {
-              const builtFrom = props.lastRebuild?.draftRevision;
-              const partLooks = renamed(draft, part, name, builtFrom);
+              const partLooks = renamed(draft, part, name);
               if (partLooks === null) return changedElsewhere(gt);
               const input = { threadId, revision: draft.revision, operations: [], partLooks };
               const saved = await updateDraft({ environmentId, input });
@@ -1020,6 +1019,8 @@ function DraftControls(props: {
   const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  /** Says which name was not saved. Here, because the list can close with the field in it. */
+  const [lostName, setLostName] = useState<string | null>(null);
   const listId = useId();
   const count = changeCount(draft);
   const canSend = !signedOut && syncedAt !== null;
@@ -1033,7 +1034,24 @@ function DraftControls(props: {
       onAsk={props.onAskBeforeSync}
     />
   );
-  if (count === 0) return sync;
+  const lost =
+    lostName === null ? null : (
+      <div className={cn(CAD_SURFACE_CLASS, "flex w-75 max-w-full items-center gap-3 px-3 py-2")}>
+        <p role="alert" className="min-w-0 flex-1 wrap-anywhere text-warning-foreground">
+          {lostName}
+        </p>
+        <Button size="xs" variant="outline" onClick={() => setLostName(null)}>
+          <T>Got it</T>
+        </Button>
+      </div>
+    );
+  if (count === 0)
+    return (
+      <>
+        {sync}
+        {lost}
+      </>
+    );
   return (
     <>
       <div className={cn(CAD_SURFACE_CLASS, "flex items-center gap-1 p-0.5")}>
@@ -1077,6 +1095,7 @@ function DraftControls(props: {
             looks={draft.partLooks}
             ownParts={props.ownParts}
             onRename={props.onRename}
+            onLostName={setLostName}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
             {/* Until its first merge, a part can still go elsewhere. */}
@@ -1089,6 +1108,7 @@ function DraftControls(props: {
           </div>
         </div>
       ) : null}
+      {lost}
     </>
   );
 }
