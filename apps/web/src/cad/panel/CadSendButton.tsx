@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, CloudUploadIcon, GitBranchIcon } from "lucide-react";
 import type { ComponentProps } from "react";
@@ -5,6 +6,7 @@ import type { ComponentProps } from "react";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { useTooltipWithAccount } from "./CadNotes";
 
 /**
  * The one button that brings changes to Onshape. With `onCheckFirst` a click is the user's yes to the merge as
@@ -12,17 +14,20 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
  * does something else than it says. Without, it only leads to where the user can send.
  */
 export function CadSendButton({
+  threadRef,
   onCheckFirst,
   ...props
 }: Pick<
   ComponentProps<typeof Button>,
   "type" | "disabled" | "onClick" | "onPointerDown" | "aria-describedby"
-> & { readonly onCheckFirst?: () => void }) {
+> & { readonly threadRef: ScopedThreadRef; readonly onCheckFirst?: () => void }) {
   const gt = useGT();
   const label = onCheckFirst ? gt`Send to Onshape and merge` : gt`Send to Onshape`;
+  const tooltip = useTooltipWithAccount(threadRef, label);
   const send = (
     <SharedTooltipTrigger
-      label={label}
+      label={tooltip}
+      className="whitespace-pre-line"
       render={
         <Button
           className="pointer-coarse:min-h-11"

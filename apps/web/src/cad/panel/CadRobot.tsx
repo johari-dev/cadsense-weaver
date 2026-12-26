@@ -29,7 +29,13 @@ import {
 } from "../viewer/cadViewerTypes";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText, needsOnshapeOpened } from "./cadErrorText";
-import { ActionFailure, Centered, RetryButton, useOnshapeSession } from "./CadNotes";
+import {
+  ActionFailure,
+  Centered,
+  RetryButton,
+  useOnshapeSession,
+  useTooltipWithAccount,
+} from "./CadNotes";
 import { BoughtPartCard } from "./CadBoughtPart";
 import {
   MovedTooLate,
@@ -547,7 +553,12 @@ function OpenedRobot(props: {
         </p>
       ) : null}
       {status.isOlderThanPart && !status.isLoading ? (
-        <div className={cn(CAD_SURFACE_CLASS, "flex max-w-full items-center gap-3 px-3 py-2")}>
+        <div
+          className={cn(
+            CAD_SURFACE_CLASS,
+            "flex max-w-full flex-wrap items-center gap-3 px-3 py-2",
+          )}
+        >
           <p role="alert">
             <T>The assembly is older than the open part.</T>
           </p>
@@ -706,11 +717,14 @@ function SyncRobot(props: { readonly status: CadAssemblyStatus; readonly actions
   const synced = useRelativeTimeState(status.syncedAt);
   const time = synced.status === "relative" ? synced.label : null;
   const isBusy = actions.pending !== null;
+  const label = time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`;
+  const tooltip = useTooltipWithAccount(actions.threadRef, label);
   return (
     <HeaderButton
       icon={RefreshCwIcon}
       disabled={isBusy}
-      label={time === null ? gt`Sync` : gt`Synced ${{ time }}. Sync`}
+      label={label}
+      tooltip={tooltip}
       onClick={() => void actions.syncAssembly()}
     >
       {isBusy ? (

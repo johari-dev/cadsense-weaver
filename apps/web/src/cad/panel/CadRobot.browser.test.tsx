@@ -44,6 +44,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { openOnshapeSignIn } from "~/state/onshape";
 import { getRouter } from "~/router";
 import {
   batchOf,
@@ -61,7 +62,7 @@ import {
   threadWithHistory,
 } from "../../../test/fakeEnvironment";
 import { installFakeSocket } from "../../../test/fakeSocket";
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import {
   CAMERA_MOVED_BY_USER,
   type CadFocus,
@@ -626,6 +627,35 @@ it("R5.24 says that the robot is older than the open part, also with new parts o
   await act(() => app.cad.set({ assembly: { pieces, status } }));
   await expect.element(robotSource).toBeVisible();
   await expect.element(note).not.toBeInTheDocument();
+});
+
+it("22 keeps the way to the sign-in window inside a narrow panel, also in longer words", async () => {
+  const { status, pieces } = robot();
+  const older = { pieces, status: { ...status, isOlderThanPart: true } };
+  let close = (_isSignedIn: boolean) => {};
+  const open = () => new Promise<boolean>((resolve) => (close = resolve));
+  await using _app = await openRobot({ assembly: older, session: { _tag: "signed-out" } }, 320);
+  let opened = Promise.resolve<unknown>(null);
+  {
+    // Only for the call, because the app asks the desktop for much more.
+    using _bridge = stubGlobal("desktopBridge", { openOnshapeSignIn: open });
+    await act(() => void (opened = openOnshapeSignIn()));
+  }
+  const show = button("Show window").last();
+  await expect.element(show).toBeVisible();
+  // In French, the longest. The tests have no other language.
+  const row = show.element().parentElement!;
+  const [note, waiting] = [row.querySelector("p")!, row.querySelector("span")!];
+  note.textContent = "L'assemblage est plus ancien que la pièce ouverte.";
+  waiting.textContent = "En attente de votre connexion sur la page d'Onshape…";
+  show.element().textContent = "Afficher la fenêtre";
+  const panel = page.getByRole("region", { name: /^CAD/ }).element().getBoundingClientRect();
+  const end = page.getByText("Afficher la fenêtre").element().getBoundingClientRect().right;
+  expect(end).toBeLessThan(row.getBoundingClientRect().right);
+  expect(end).toBeLessThan(panel.right);
+  await shot("robot-older-waiting-narrow");
+  await act(() => close(false));
+  await opened;
 });
 
 it("16 says of a part where its place is set, and of one that is gone what to do", async () => {

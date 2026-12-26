@@ -111,7 +111,13 @@ export function CadFirstSend(props: {
           <T>This part is only on this computer.</T>{" "}
           {canAsk ? <span id={linkHint}>{gt`Choose an empty Part Studio first.`}</span> : null}
         </p>
-        {canAsk ? <CadSendButton aria-describedby={linkHint} onClick={onAsk} /> : null}
+        {canAsk ? (
+          <CadSendButton
+            threadRef={actions.threadRef}
+            aria-describedby={linkHint}
+            onClick={onAsk}
+          />
+        ) : null}
       </div>
     );
   }
@@ -190,6 +196,7 @@ export function CadFirstSend(props: {
             placeholder={gt`Paste an Onshape Part Studio link`}
           />
           <CadSendButton
+            threadRef={actions.threadRef}
             type="submit"
             disabled={!canSend}
             onPointerDown={places?.onPress}
