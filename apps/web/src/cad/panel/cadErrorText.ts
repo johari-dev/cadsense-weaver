@@ -13,6 +13,36 @@ const isServerLost = Schema.is(CadServerLostError);
 
 function requestErrorText(reason: CadRequestError["reason"], resolve: MessageResolver): string {
   switch (reason) {
+    case "not-a-document":
+      return resolve(
+        msg("This is not an Onshape link. Copy the address of a Part Studio or an assembly."),
+      );
+    case "company-address":
+      return resolve(
+        msg(
+          "Weaver can only open links that begin with cad.onshape.com, not a company's own address.",
+        ),
+      );
+    case "no-access":
+      return resolve(
+        msg(
+          "Your Onshape account can't open this document. Ask its owner to share it with you, or sign in with the account that has it.",
+        ),
+      );
+    case "saved-version":
+      return resolve(
+        msg(
+          "This link is of a saved version. In Onshape, go back to the workspace and copy that link.",
+        ),
+      );
+    case "no-tab":
+      return resolve(
+        msg(
+          "This link is of a whole document. In Onshape, open the Part Studio or assembly you want and copy that link.",
+        ),
+      );
+    case "no-cad":
+      return resolve(msg("This document has no Part Studio and no assembly."));
     case "not-a-part-studio":
       return resolve(msg("This link does not open an Onshape Part Studio."));
     case "not-an-assembly":

@@ -565,6 +565,24 @@ it("R5.8 one field opens the link of an assembly or of a Part Studio", async () 
     );
 });
 
+it("says why a link does not open, and keeps it to try again", async () => {
+  await using app = await openRobot({});
+  const link = page.getByRole("textbox", { name: "Onshape link" });
+  for (const [path, reason] of [
+    ["private", "Your Onshape account can't open this document."],
+    ["v/4/robot", "This link is of a saved version."],
+    ["whole", "This link is of a whole document."],
+  ] as const) {
+    const url = `https://cad.onshape.com/${path}`;
+    await link.fill(url);
+    await button("Open").click();
+    await expect.element(page.getByRole("alert")).toMatchTextContent(reason);
+    await expect.element(link).toHaveValue(url);
+  }
+  // Nothing was opened in place of what they lead to.
+  expect(app.cad.calls).toEqual([]);
+});
+
 it("measures faces and edges, and leaves the viewer as a Part Studio needs it", async () => {
   const app = await openRobot({ assembly: robot() });
   await app.click("bumper");

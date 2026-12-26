@@ -2,6 +2,7 @@ import {
   CAD_WS_METHODS,
   CadAssemblyRpcGroup,
   CadBatchRpcGroup,
+  CadLinkRpcGroup,
   CadLocalRpcGroup,
   CadMirrorRpcGroup,
   CadModelRpcGroup,
@@ -20,6 +21,7 @@ import * as CadPlacedParts from "./assembly/CadPlacedParts.ts";
 import * as CadPlacedSends from "./assembly/CadPlacedSends.ts";
 import * as CadBatches from "./batch/CadBatches.ts";
 import { CAD_PLACING_ENABLED } from "./enabled.ts";
+import * as CadLinks from "./links/CadLinks.ts";
 import * as CadLocalRebuilds from "./local/CadLocalRebuilds.ts";
 import * as CadMirror from "./mirror/CadMirror.ts";
 import * as CadRequests from "./mirror/CadRequests.ts";
@@ -31,6 +33,11 @@ export const layer = Layer.mergeAll(
   CadSessionRpcGroup.toLayer(
     Effect.map(OnshapeBridge.OnshapeBridge, (bridge) =>
       CadSessionRpcGroup.of({ [CAD_WS_METHODS.subscribeSession]: () => bridge.session }),
+    ),
+  ),
+  CadLinkRpcGroup.toLayer(
+    Effect.map(CadLinks.CadLinks, (links) =>
+      CadLinkRpcGroup.of({ [CAD_WS_METHODS.readLink]: (input) => links.read(input) }),
     ),
   ),
   CadMirrorRpcGroup.toLayer(
@@ -118,6 +125,7 @@ export const layerServices = CadBatches.layer.pipe(
   Layer.provideMerge(CadPartAndRobot.layer),
   Layer.provideMerge(Layer.mergeAll(CadAssemblies.layer, CadLocalRebuilds.layer)),
   Layer.provideMerge(CadMirror.layer.pipe(Layer.provide(CadRequests.layer))),
+  Layer.provideMerge(CadLinks.layer),
   Layer.provideMerge(CadModels.layer),
   Layer.provideMerge(OnshapeBridge.layer),
 );
