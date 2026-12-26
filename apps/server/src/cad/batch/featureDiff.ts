@@ -7,6 +7,13 @@ import {
   type OnshapeFeature,
   type OnshapeFeatureId,
 } from "@t3tools/contracts";
+import {
+  isNamedAfterVariable,
+  isOldVariable,
+  showsNoValue,
+  shownName,
+  templateOf,
+} from "@t3tools/shared/cadNames";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -132,13 +139,33 @@ const editedFields = (base: OnshapeFeature, working: OnshapeFeature) =>
 export const changesOnlyParameters = (from: OnshapeFeature, to: OnshapeFeature) =>
   editedFields(from, to).every((field) => field.in === "parameters");
 
+/**
+ * The name for Onshape of a feature that the draft adds or renames. One copied from a feature of `base` is
+ * in Onshape's form already, unless all it would show is a `?`: then it only reads like that one.
+ */
+export const nameToSend = (feature: OnshapeFeature, base: ReadonlyArray<OnshapeFeature>) => {
+  const { name, featureType } = feature;
+  const isCopy =
+    !isNamedAfterVariable(feature) &&
+    !showsNoValue(feature) &&
+    base.some((one) => one.name === name && one.featureType === featureType);
+  return isCopy ? name : templateOf(feature);
+};
+
 /** One write to the branch. `operationIndex` points into the plan the user approved. */
-export type BatchStep = { readonly operationIndex: number } & (
-  | { readonly _tag: "add"; readonly feature: OnshapeFeature }
-  /** `from` is the feature in main, `to` is that same feature with only the draft's changes. */
-  | { readonly _tag: "update"; readonly from: OnshapeFeature; readonly to: OnshapeFeature }
-  | { readonly _tag: "delete"; readonly featureId: OnshapeFeatureId }
-);
+export type BatchStep = { readonly operationIndex: number } &
+  /** `written` is the name that an older version of Weaver has sent for this step. */
+  (
+    | { readonly _tag: "add"; readonly feature: OnshapeFeature; readonly written: string }
+    /** `from` is the feature in main, `to` is that same feature with only the draft's changes. */
+    | {
+        readonly _tag: "update";
+        readonly from: OnshapeFeature;
+        readonly to: OnshapeFeature;
+        readonly written: string;
+      }
+    | { readonly _tag: "delete"; readonly featureId: OnshapeFeatureId }
+  );
 
 /** A reference that is nothing but its ids, as in a sketch, and has lost them. */
 const isEmptyReference = (value: JsonObject) =>
@@ -283,7 +310,8 @@ export const planSteps = (input: {
   input.operations.forEach((operation, operationIndex) => {
     if (operation._tag === "add-feature") {
       if (hasPickWithoutIds(operation.feature)) hasMissingPick = true;
-      steps.push({ _tag: "add", operationIndex, feature: operation.feature });
+      const feature = { ...operation.feature, name: nameToSend(operation.feature, input.base) };
+      steps.push({ _tag: "add", operationIndex, feature, written: operation.feature.name });
       return;
     }
     const featureId =
@@ -291,7 +319,7 @@ export const planSteps = (input: {
     const base = baseById.get(featureId);
     const main = mainById.get(featureId);
     if (base === undefined) return;
-    const conflict = { featureId, name: base.name };
+    const conflict = { featureId, name: shownName(base) };
 
     if (operation._tag === "delete-feature") {
       if (main === undefined) return;
@@ -316,9 +344,10 @@ export const planSteps = (input: {
     let to = main;
     let hidesReferences = false;
     for (const field of editedFields(base, local)) {
+      const isName = field.in === "feature" && field.name === "name";
       const values = {
         base: read(base, field),
-        local: read(local, field),
+        local: isName ? nameToSend(local, input.base) : read(local, field),
         main: read(main, field),
       };
       const isChangedInMain = !sameFeatureJson(values.base, values.main);
@@ -328,9 +357,13 @@ export const planSteps = (input: {
           _tag: "same-field",
           ...conflict,
           field: field.name,
-          ...(values.base === undefined ? {} : { base: values.base }),
-          ...(values.local === undefined ? {} : { local: values.local }),
-          ...(values.main === undefined ? {} : { main: values.main }),
+          ...(isName
+            ? { base: shownName(base), local: shownName(local), main: shownName(main) }
+            : {
+                ...(values.base === undefined ? {} : { base: values.base }),
+                ...(values.local === undefined ? {} : { local: values.local }),
+                ...(values.main === undefined ? {} : { main: values.main }),
+              }),
         });
       }
       // Someone may have pointed them elsewhere, and this would undo that without a word.
@@ -338,10 +371,18 @@ export const planSteps = (input: {
       to = write(to, field, values.local);
     }
     if (to === main) return;
+    // Onshape shows it as `?`, so it gets its name now that it is sent anyway.
+    if (to.name === main.name && isOldVariable(main)) to = { ...to, name: templateOf(main) };
     const filled = withReferences(to, main, base, isMainUnread);
     if (hidesReferences || filled.result === "unreadable") unreadable.push(featureId);
     if (filled.result === "missing") hasMissingPick = true;
-    steps.push({ _tag: "update", operationIndex, from: main, to: filled.feature });
+    steps.push({
+      _tag: "update",
+      operationIndex,
+      from: main,
+      to: filled.feature,
+      written: local.name === base.name ? main.name : local.name,
+    });
   });
   return { conflicts, steps, unreadable, hasMissingPick };
 };
@@ -557,16 +598,13 @@ const findDifference = (
 };
 
 /** Leaves out lists and objects, which can be a whole sketch. */
-const mismatchIn = (
-  { featureId, name }: OnshapeFeature,
-  difference: Difference | null,
-): CadMismatch => {
+const mismatchIn = (feature: OnshapeFeature, difference: Difference | null): CadMismatch => {
   const { expected, actual } = difference ?? {};
   const isShort = (value: Json | undefined): value is string | number | boolean | null =>
     value !== undefined && (value === null || typeof value !== "object");
   return {
-    featureId,
-    name,
+    featureId: feature.featureId,
+    name: shownName(feature),
     field: difference?.field ?? null,
     ...(isShort(expected) ? { expected } : {}),
     ...(isShort(actual) ? { actual } : {}),
@@ -589,11 +627,14 @@ export const findUnstored = (input: {
 }): CadMismatch | null => {
   for (const step of input.steps.slice(0, input.count)) {
     if (step._tag === "delete") continue;
-    const sent = toSend(step._tag === "add" ? step.feature : step.to, input.featureIds);
+    const planned = toSend(step._tag === "add" ? step.feature : step.to, input.featureIds);
     const from = step._tag === "add" ? null : step.from;
-    if (input.lost.has(sent.featureId)) continue;
-    const answer = input.answers[sent.featureId];
-    if (answer === undefined) return mismatchIn(sent, null);
+    if (input.lost.has(planned.featureId)) continue;
+    const answer = input.answers[planned.featureId];
+    if (answer === undefined) return mismatchIn(planned, null);
+    // The step landed before an update of Weaver, with the name as it is in the draft.
+    const isOlder = answer.name === step.written;
+    const sent = isOlder ? { ...planned, name: step.written } : planned;
     const exact = findDifference(sent, answer, { exactIds: true });
     if (exact === null) continue;
     // With another id than the one sent, only a feature that did change can hold the update.

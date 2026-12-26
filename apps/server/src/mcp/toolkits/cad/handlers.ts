@@ -6,6 +6,7 @@ import {
   type CadVariableChange,
   OnshapeFeature,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -114,7 +115,7 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
   const complete = Effect.fnUntraced(function* (next: OnshapeFeature, before?: OnshapeFeature) {
     if (Object.values(next).some(hasNotShown))
       return yield* invalid(
-        `"${next.name}" has a value that cad_read left out for its length (${NOT_SHOWN}), and it cannot be copied. Nothing was saved.`,
+        `"${shownName(next)}" has a value that cad_read left out for its length (${NOT_SHOWN}), and it cannot be copied. Nothing was saved.`,
       );
     const incomplete = newProblems(
       before ? incompleteInputs(before) : [],
@@ -124,7 +125,7 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
     if (incomplete.length > 0)
       return yield* invalid(
         [
-          `"${next.name}" is incomplete, so nothing was saved.`,
+          `"${shownName(next)}" is incomplete, so nothing was saved.`,
           ...incomplete.map(({ input, problem, fix }) => `${input}: ${problem} ${fix}`),
         ].join("\n"),
       );
@@ -159,7 +160,10 @@ const operationsFor = Effect.fn("CadToolkit.operationsFor")(function* (
       const before = yield* existing(edit.featureId);
       const merged = mergeFeature(before, edit.changes);
       if (Result.isFailure(merged)) return yield* invalid(`${merged.failure} Nothing was saved.`);
-      const feature = yield* complete(yield* decodeFeature(merged.success), before);
+      const next = yield* decodeFeature(merged.success);
+      // Agents read the name as people do. Written back like that, it is no new one.
+      const name = next.name === shownName(before) ? before.name : next.name;
+      const feature = yield* complete({ ...next, name }, before);
       operations.push({ _tag: "update-feature", feature });
     } else {
       const { featureId } = yield* existing(edit.featureId);
@@ -268,7 +272,7 @@ export const layer = McpToolAccess.toLayer(CadToolkit, {
       const lines = workingFeatures.flatMap((feature, index) => {
         const { name, featureType } = feature;
         const change = changed.get(feature.featureId);
-        return [name, featureType, feature.featureId].some((text) =>
+        return [name, shownName(feature), featureType, feature.featureId].some((text) =>
           text.toLowerCase().includes(wanted),
         )
           ? [featureLine(feature, index, change === undefined ? [] : [change])]

@@ -5,6 +5,7 @@ import type {
   CadShapePlace,
   ThreadId,
 } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -59,7 +60,7 @@ const describeSent = (
     ];
 
   const names = new Map<string, string>(
-    workingFeatures.map(({ featureId, name }) => [featureId, name]),
+    workingFeatures.map((feature) => [feature.featureId, shownName(feature)]),
   );
   const inDraft = new Map(Object.entries(featureIds).map(([own, given]) => [given, own] as const));
   const nameOf = (id: CadShapePlace["featureIds"][number]) => {

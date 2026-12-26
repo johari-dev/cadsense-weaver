@@ -1,4 +1,5 @@
 import type { CadOperation, OnshapeFeature } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { BoxIcon, PencilIcon, PlusIcon, TagIcon, Trash2Icon, VariableIcon } from "lucide-react";
@@ -225,7 +226,7 @@ export function CadChangeList(props: {
     [
       ...props.baseFeatures,
       ...props.operations.flatMap((one) => ("feature" in one ? one.feature : [])),
-    ].map(({ featureId, name }) => [featureId, name]),
+    ].map((one) => [one.featureId, shownName(one)]),
   );
   return (
     <ul

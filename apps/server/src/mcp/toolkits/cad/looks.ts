@@ -1,4 +1,5 @@
 import type { CadDraft, CadOperation, CadPartLook } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import { quotedName } from "@t3tools/shared/cadAssembly";
 import * as Effect from "effect/Effect";
 
@@ -73,7 +74,7 @@ export const looksFor = Effect.fn("CadToolkit.looksFor")(function* <E, R>(
 
 /** One line for each name and color that is new in the draft. */
 export const lookLines = ({ workingFeatures, partLooks = [] }: CadDraft): ReadonlyArray<string> => {
-  const names = new Map(workingFeatures.map(({ featureId, name }) => [featureId, name]));
+  const names = new Map(workingFeatures.map((one) => [one.featureId, shownName(one)]));
   return partLooks.map(
     ({ madeBy, nth, ...one }) =>
       `Part ${nth + 1} of ${quotedName(names.get(madeBy) ?? madeBy)} (${madeBy}): ${look(one)}`,

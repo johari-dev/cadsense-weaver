@@ -1,4 +1,5 @@
 import type { CadDraft, OnshapeFeature } from "@t3tools/contracts";
+import { shownName } from "@t3tools/shared/cadNames";
 import { changeableStudioOf } from "@t3tools/shared/cadVariables";
 import type * as Schema from "effect/Schema";
 
@@ -345,7 +346,7 @@ export const backwardsDimensions = (
     if (found.some(({ dimension }) => isOld(sketch.featureId, dimension))) return [];
     return found.map(({ dimension, direction, alignment, drawn }) => ({
       featureId: sketch.featureId,
-      feature: sketch.name,
+      feature: shownName(sketch),
       input: `${typeof dimension.entityId === "string" ? dimension.entityId : "dimension"}.alignment`,
       problem: `This dimension points the wrong way. Its second point is drawn ${describe(direction, drawn)} the first, but ${alignment} puts it ${describe(direction, -drawn)} it, and Onshape follows the dimension.`,
       fix: `Set alignment to ${alignment === "ALIGNED" ? "ANTI_ALIGNED" : "ALIGNED"}. If the dimension is right, move the drawn point.`,
