@@ -1024,6 +1024,8 @@ export const makeFakeOnshape = (
       return `${isTableRead(call) ? "read" : "write"} a table (${call.path.includes(mainId) ? "main" : "branch"})`;
     if (isAssemblyRead(call))
       return `read an assembly (${call.path.includes(mainId) ? "main" : "branch"})`;
+    if (call.path.endsWith("/configuration")) return "check for configurations";
+    if (call.path.startsWith("/parts/")) return "list the parts";
     if (isShapeRead(call)) {
       return isAskWhy(call) ? "ask which faces a feature made" : "read the rebuilt shape";
     }
