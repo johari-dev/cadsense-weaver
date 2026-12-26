@@ -41,7 +41,7 @@ import { NO_MODEL } from "../edit/useBatchChecks";
 import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
-import { CadChangeList } from "./CadChangeList";
+import { CadChangeList, type RenamePart } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
@@ -68,7 +68,8 @@ import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButt
 import { useMarkedPlaces } from "./CadShapeCheck";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { changeCount, lengthUnit } from "./cadChanges";
+import { changeCount, lengthUnit, type OwnParts, renamed } from "./cadChanges";
+import { changedElsewhere, saveProblem } from "../edit/cadEditing";
 import { type InUse, useFollowAgent } from "./followAgent";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { isOn } from "./newParts";
@@ -395,6 +396,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             source={source}
             hasRow={row !== null}
             localResult={result}
+            lastRebuild={rebuild?.result ?? null}
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
@@ -612,6 +614,8 @@ function OpenedPartStudio(props: {
   readonly hasRow: boolean;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
+  /** The draft's last one, whatever is on screen. */
+  readonly lastRebuild: CadLocalResult | null;
   /** The one on screen, null while that is another shape. */
   readonly milestone: CadMilestone | null;
   /** What can be seen, which is not `source` yet while that loads. */
@@ -660,6 +664,8 @@ function OpenedPartStudio(props: {
   );
   /** Stays while the dialog closes, which still shows it. */
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
+  /** Which names were not saved. The list can close with their fields in it, also when a batch takes its place. */
+  const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
   const { onMerging } = props;
   const isMerging = actions.pending === "merge";
@@ -863,6 +869,30 @@ function OpenedPartStudio(props: {
       />
     );
 
+  /** Beside whatever is in the corner, never under it. */
+  const lost =
+    lostNames.length === 0 ? null : (
+      <div
+        className={cn(
+          CAD_SURFACE_CLASS,
+          "z-20 flex w-75 max-w-full shrink-0 items-center gap-3 px-3 py-2",
+        )}
+      >
+        {/* Names can be long, and what is below this has to keep its room. */}
+        <div
+          role="alert"
+          className="max-h-16 min-w-0 flex-1 overflow-y-auto overscroll-contain wrap-anywhere text-warning-foreground"
+        >
+          {lostNames.map((problem, at) => (
+            // oxlint-disable-next-line react/no-array-index-key -- they are only added at the end, and all go at once
+            <p key={at}>{problem}</p>
+          ))}
+        </div>
+        <Button size="xs" variant="outline" onClick={() => setLostNames([])}>
+          <T>Got it</T>
+        </Button>
+      </div>
+    );
   return (
     <div
       ref={root}
@@ -940,8 +970,18 @@ function OpenedPartStudio(props: {
             unreadableEdits={unreadableEdits}
             actions={actions}
             newOnRobot={props.newOnRobot}
+            ownParts={props.lastRebuild?.ownParts}
+            onRename={async (part, name) => {
+              const partLooks = renamed(draft, part, name);
+              if (partLooks === null) return changedElsewhere(gt);
+              const input = { threadId, revision: draft.revision, operations: [], partLooks };
+              const saved = await updateDraft({ environmentId, input });
+              return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
+            }}
+            onLostName={(problem) => setLostNames((others) => [...others, problem])}
           />
         )}
+        {card === null || isOther ? lost : null}
         {batch === null && hasNotices ? (
           <div
             className={cn(
@@ -979,8 +1019,9 @@ function OpenedPartStudio(props: {
           )}
         </div>
         {card === null || isOther ? null : (
-          <div className="pointer-events-auto z-20 flex min-h-0 w-full @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
-            {card}
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
+            {lost}
+            <div className="flex min-h-0 w-full">{card}</div>
           </div>
         )}
       </div>
@@ -1004,6 +1045,9 @@ function DraftControls(props: {
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
   readonly newOnRobot: number;
+  readonly ownParts: OwnParts | undefined;
+  readonly onRename: RenamePart;
+  readonly onLostName: (problem: string) => void;
 }) {
   const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
   const gt = useGT();
@@ -1063,6 +1107,9 @@ function DraftControls(props: {
             baseFeatures={draft.baseFeatures}
             values={valueChanges(draft.variableStudios, draft.variableChanges)}
             looks={draft.partLooks}
+            ownParts={props.ownParts}
+            onRename={props.onRename}
+            onLostName={props.onLostName}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
             {/* Until its first merge, a part can still go elsewhere. */}
