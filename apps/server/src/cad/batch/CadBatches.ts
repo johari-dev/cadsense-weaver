@@ -2941,6 +2941,17 @@ const make = Effect.gen(function* () {
     const isResumed = job.saved.start !== null;
     const isMadeEarlier = !isResumed && job.saved.batch.branchWorkspaceId !== null;
     const branchId = yield* ensureBranch(job);
+    if (job.saved.previewThread !== undefined) {
+      // If the branch was made during a Send, main could already contain its new features.
+      // Stop before writing unless the check knows all their ids.
+      const sent = yield* SubscriptionRef.get(yield* open(job.threadId));
+      if (
+        sent &&
+        isSamePart(sent.batch.plan.source, job.saved.batch.plan.source) &&
+        !sameJson(partFeatureIds(sent), job.saved.earlierFeatureIds ?? [])
+      )
+        return yield* stopped("branch-changed");
+    }
     // Nothing has been sent to it yet, so any other version is someone else's work, in whatever tab.
     if (isMadeEarlier) {
       const now = yield* job.onshape.microversion(branchId).pipe(rejected("check"));
@@ -3856,7 +3867,12 @@ const make = Effect.gen(function* () {
         source: { documentId },
       },
     } = job.saved.batch;
-    yield* job.set(job.saved);
+    const saved = job.saved;
+    yield* job.set(
+      saved.creatingBranch && saved.lostAt === undefined
+        ? { ...saved, lostAt: yield* Clock.currentTimeMillis }
+        : saved,
+    );
     yield* fs.rename(
       job.file,
       path.join(previewsDir, documentId + "." + encodeURIComponent(batchId) + "." + kind + ".json"),
@@ -3929,14 +3945,6 @@ const make = Effect.gen(function* () {
       !isFrom(part, current.manifest.source)
     )
       return null;
-    const sent = yield* SubscriptionRef.get(yield* open(threadId));
-    if (
-      sent &&
-      isFrom(sent, current.manifest.source) &&
-      sent.batch.plan.draftRevision === current.revision &&
-      sent.batch.state._tag !== "discarded"
-    )
-      return null;
     const old = yield* readPreview(documentId);
     if (old) {
       if (
@@ -3951,6 +3959,15 @@ const make = Effect.gen(function* () {
       yield* retirePreview(old).pipe(Effect.catch(() => movePreview(old, "pending")));
       if ((yield* mirror.readDraft({ threadId })).revision !== current.revision) return null;
     }
+    // A Send can start while cleanup waits for Onshape. Use what it knows now.
+    const sent = yield* SubscriptionRef.get(yield* open(threadId));
+    if (
+      sent &&
+      isFrom(sent, current.manifest.source) &&
+      sent.batch.plan.draftRevision === current.revision &&
+      sent.batch.state._tag !== "discarded"
+    )
+      return null;
     const next = withState(
       {
         ...part,
