@@ -2514,105 +2514,6 @@ chapter("New parts on the robot", async () => {
   });
 });
 
-chapter("One click into main", async () => {
-  const { robot } = onshape;
-  const line = () => card("Send to Onshape and merge");
-  const isInMain = () => card("In Onshape's main").waitFor({ timeout: 60_000 });
-  /** What the server sent to Onshape since, to count the merges. */
-  let from = onshape.fake.events.length;
-  await step("Open the bracket", () => openBracket("One click"));
-  const landing = Promise.withResolvers<void>();
-  await step("One line says how far it is, and no card asks to merge", async (page) => {
-    await draftSize("width", "88 mm");
-    onshape.fake.interfere({ on: isUpdate, before: Effect.promise(() => landing.promise) });
-    from = onshape.fake.events.length;
-    await sendAndMerge();
-    await line().waitFor();
-    await button("Stop", line()).waitFor();
-    await seesLiveModel(page);
-    return [check("Main's width", onshape.mainSize("width") === 88, false)];
-  });
-  await step("It is in main, with one merge, and the branch is gone", async () => {
-    landing.resolve();
-    await isInMain();
-    await sees("1 change");
-    await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
-    return [
-      check("Main's width", onshape.mainSize("width"), 88),
-      check("Merges", times(from, "MERGE"), 1),
-    ];
-  });
-  await step("Stop takes back the yes, and the user decides", async () => {
-    await button("Done").click();
-    const sent = Promise.withResolvers<void>();
-    await draftSize("width", "89 mm");
-    onshape.fake.interfere({ on: isUpdate, before: Effect.promise(() => sent.promise) });
-    from = onshape.fake.events.length;
-    await sendAndMerge();
-    await button("Stop", line()).click();
-    await line().waitFor({ state: "detached" });
-    sent.resolve();
-    await card("Ready to merge").waitFor();
-    return [
-      check("Main's width", onshape.mainSize("width"), 88),
-      check("Merges", times(from, "MERGE"), 0),
-    ];
-  });
-  await step("A shape that nobody expected waits for the user", async () => {
-    await button("Discard").click();
-    await confirm(/Discard|Delete branch/);
-    await button(/^Send to Onshape/).waitFor();
-    onshape.addHole(true);
-    from = onshape.fake.events.length;
-    await sendAndMerge();
-    await card(ANOTHER_SHAPE).waitFor();
-    onshape.addHole(false);
-    return [check("Merges", times(from, "MERGE"), 0)];
-  });
-  await step("A teammate's change of the same size waits too", async () => {
-    await button("Discard").click();
-    await confirm(/Discard|Delete branch/);
-    await button(/^Send to Onshape/).waitFor();
-    onshape.editMain("width", "95 mm");
-    from = onshape.fake.events.length;
-    await sendAndMerge();
-    await card("1 conflict with Onshape").waitFor();
-    await button("Back to draft").click();
-    await confirm(/Go back|Delete branch/);
-    await button(/^1 change/).click();
-    await running.page.getByRole("button", { name: /Sync/ }).last().click();
-    await confirm("Drop changes and sync");
-    await untilDraft("width", 95);
-    return [
-      check("Main's width", onshape.mainSize("width"), 95),
-      check("Merges", times(from, "MERGE"), 0),
-    ];
-  });
-  await step("On the robot, one click brings a new part", async (page) => {
-    const before = robot.placed().length;
-    await openThread("One click on the robot");
-    await openCadPanel();
-    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
-    await button("Open").click();
-    await seesRobotSource();
-    await sendMessage("Place Drive motor on the robot at 60, 60, 420");
-    await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
-    await newPartsBadge(1).waitFor();
-    const events = robot.fake.events.length;
-    await sendAndMerge();
-    await isInMain();
-    await sees("1 new part");
-    return [
-      check("New on the robot in main", robot.placed().slice(before), ["PART at 60, 60, 420"]),
-      check(
-        "Merges",
-        robot.fake.events.slice(events).filter((event) => event.includes("MERGE")).length,
-        1,
-      ),
-    ];
-  });
-});
-
 chapter("New parts with no part open", async () => {
   const { robot } = onshape;
   // Other chapters may have put parts there already.
@@ -2927,6 +2828,106 @@ chapter("A bought part on the robot", async () => {
         "PART at 0, 0, 940 | PART at 130, 60, 500",
       ),
       check("At the shop's version", robot.versions().slice(onRobot).join(), "V4,V4"),
+    ];
+  });
+});
+
+// The last, because it leaves another motor on the robot, which the list then shows in a group.
+chapter("One click into main", async () => {
+  const { robot } = onshape;
+  const line = () => card("Send to Onshape and merge");
+  const isInMain = () => card("In Onshape's main").waitFor({ timeout: 60_000 });
+  /** What the server sent to Onshape since, to count the merges. */
+  let from = onshape.fake.events.length;
+  await step("Open the bracket", () => openBracket("One click"));
+  const landing = Promise.withResolvers<void>();
+  await step("One line says how far it is, and no card asks to merge", async (page) => {
+    await draftSize("width", "88 mm");
+    onshape.fake.interfere({ on: isUpdate, before: Effect.promise(() => landing.promise) });
+    from = onshape.fake.events.length;
+    await sendAndMerge();
+    await line().waitFor();
+    await button("Stop", line()).waitFor();
+    await seesLiveModel(page);
+    return [check("Main's width", onshape.mainSize("width") === 88, false)];
+  });
+  await step("It is in main, with one merge, and the branch is gone", async () => {
+    landing.resolve();
+    await isInMain();
+    await sees("1 change");
+    await until("the branch to be deleted", () => onshape.fake.branches().length === 0);
+    return [
+      check("Main's width", onshape.mainSize("width"), 88),
+      check("Merges", times(from, "MERGE"), 1),
+    ];
+  });
+  await step("Stop takes back the yes, and the user decides", async () => {
+    await button("Done").click();
+    const sent = Promise.withResolvers<void>();
+    await draftSize("width", "89 mm");
+    onshape.fake.interfere({ on: isUpdate, before: Effect.promise(() => sent.promise) });
+    from = onshape.fake.events.length;
+    await sendAndMerge();
+    await button("Stop", line()).click();
+    await line().waitFor({ state: "detached" });
+    sent.resolve();
+    await card("Ready to merge").waitFor();
+    return [
+      check("Main's width", onshape.mainSize("width"), 88),
+      check("Merges", times(from, "MERGE"), 0),
+    ];
+  });
+  await step("A shape that nobody expected waits for the user", async () => {
+    await button("Discard").click();
+    await confirm(/Discard|Delete branch/);
+    await button(/^Send to Onshape/).waitFor();
+    onshape.addHole(true);
+    from = onshape.fake.events.length;
+    await sendAndMerge();
+    await card(ANOTHER_SHAPE).waitFor();
+    onshape.addHole(false);
+    return [check("Merges", times(from, "MERGE"), 0)];
+  });
+  await step("A teammate's change of the same size waits too", async () => {
+    await button("Discard").click();
+    await confirm(/Discard|Delete branch/);
+    await button(/^Send to Onshape/).waitFor();
+    onshape.editMain("width", "95 mm");
+    from = onshape.fake.events.length;
+    await sendAndMerge();
+    await card("1 conflict with Onshape").waitFor();
+    await button("Back to draft").click();
+    await confirm(/Go back|Delete branch/);
+    await button(/^1 change/).click();
+    await running.page.getByRole("button", { name: /Sync/ }).last().click();
+    await confirm("Drop changes and sync");
+    await untilDraft("width", 95);
+    return [
+      check("Main's width", onshape.mainSize("width"), 95),
+      check("Merges", times(from, "MERGE"), 0),
+    ];
+  });
+  await step("On the robot, one click brings a new part", async (page) => {
+    const before = robot.placed().length;
+    await openThread("One click on the robot");
+    await openCadPanel();
+    await panel().getByLabel("Onshape link").fill(Onshape.ROBOT_LINK);
+    await button("Open").click();
+    await seesRobotSource();
+    await sendMessage("Place Drive motor on the robot at 60, 60, 420");
+    await page.getByText("I placed them.").first().waitFor({ timeout: 60_000 });
+    await newPartsBadge(1).waitFor();
+    const events = robot.fake.events.length;
+    await sendAndMerge();
+    await isInMain();
+    await sees("1 new part");
+    return [
+      check("New on the robot in main", robot.placed().slice(before), ["PART at 60, 60, 420"]),
+      check(
+        "Merges",
+        robot.fake.events.slice(events).filter((event) => event.includes("MERGE")).length,
+        1,
+      ),
     ];
   });
 });
