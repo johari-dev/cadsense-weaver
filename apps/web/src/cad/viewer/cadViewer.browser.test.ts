@@ -7,6 +7,7 @@ import {
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, commands, userEvent } from "vite-plus/test/browser";
 
+import { stubGlobal } from "../../../test/render";
 import { createCadViewer } from "./cadViewer";
 import {
   CAMERA_MOVED_BY_USER,
@@ -2986,6 +2987,40 @@ it.each(["a part that has grown", "somebody"])(
     viewer.followSize();
     expect((await restingCamera(viewer)).distance).toBeGreaterThan(wide.distance);
     expect(isWithin(viewer, 400, corners)).toBe(true);
+  },
+);
+
+it.each(["brought", "fitted"])(
+  "W18 W19 judges a view that was %s by the panel it is shown in, however late the viewer hears of its size",
+  async (how) => {
+    let news: Array<() => void> | null = null;
+    const Shipped = ResizeObserver;
+    using _observer = stubGlobal(
+      "ResizeObserver",
+      class extends Shipped {
+        constructor(report: ResizeObserverCallback) {
+          super((entries, observer) => {
+            if (news === null) report(entries, observer);
+            else news.push(() => report(entries, observer));
+          });
+        }
+      },
+    );
+    using opened = await openCubes(pair(0.025));
+    const { viewer, host } = opened;
+    await viewer.load("other", cubes(pair(0.024)));
+    // From a thread with a wide panel to one with a narrow panel. It is drawn once before the size is known.
+    news = [];
+    host.style.width = "200px";
+    await viewer.show("other", how === "brought" ? FRONT_CAMERA : null);
+    const before = await restingCamera(viewer);
+    await until(() => expect(news).not.toHaveLength(0));
+    for (const report of news) report();
+    news = null;
+    viewer.followSize();
+    const after = await restingCamera(viewer);
+    if (how === "brought") expect(after).toEqual(FRONT_CAMERA);
+    else expect(after.distance).toBeGreaterThan(before.distance);
   },
 );
 
