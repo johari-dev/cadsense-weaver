@@ -2597,6 +2597,7 @@
   "da36ce2d114e6e91": "Onshape odrzucił nową wartość",
   "c7d49a59ffcb6d97": "Onshape odrzucił zmianę",
   "15eddf3aa254349a": "Onshape nie umieścił nowych części na robocie",
+  "648fb6e672ec5699": "Onshape nie przymocował nowej części",
   "f6bca566ecc52fb5": "Onshape odrzucił nazwę lub kolor części",
   "c03f53e1fd69f1af": "Onshape nie mógł sprawdzić zmian",
   "e7f3379a0027ad26": "Onshape odrzucił scalenie",
@@ -2615,6 +2616,7 @@
   "38cd7ee87baf54ca": "Nowa część jest już na robocie",
   "c6ce41211c74dafa": "Nowa część może już być na robocie",
   "c2a1166831515867": "Dwie nowe części są w tym samym miejscu",
+  "05a1eb45e4f5387b": "Brakuje części, do której mocowana jest nowa część",
   "7683681c6a90a6d1": "Zmiany nie działają w Onshape",
   "1ff880aa9a0aabc3": [["name"], " nie działa w Onshape"],
   "5140c4d22efd080d": ["Niedziałające operacje w Onshape: ", ["count"]],
@@ -2635,6 +2637,8 @@
   "f61eb3c3e9e442a9": "Part Studio nie jest już puste",
   "e94e9d42c51707e0": ["Weaver nie mógł sprawdzić: ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " przestałoby działać w Onshape"],
+  "06ee8390a8b31596": "Weaver nie mógł sprawdzić, co trzyma nowe części",
+  "ee5dec1ed819ad87": "Przymocowanie nowych części zmieniłoby coś jeszcze w robocie",
   "b73c9de89e94e4b6": "Nie udało się wysłać wszystkich zmian",
   "e611e51dc36f7a0d": "Nie udało się sprawdzić zmian",
   "e02a11db9a4f23d0": "To scalenie się nie powiodło",
@@ -4409,6 +4413,11 @@
     },
     " jest dwa razy w tym samym miejscu. Wróć do wersji roboczej i wycofaj jedną."
   ],
+  "6a3b72a104fb5c1c": [
+    "Część, do której mocowana jest ",
+    { "i": 1, "v": "v" },
+    ", została w Onshape zastąpiona lub usunięta. Wróć do wersji roboczej, zsynchronizuj robota i przymocuj ją do innej części albo zostaw luźną."
+  ],
   "48690f9a3cc87e66": "Najpierw napraw te. To, co się przez nie zepsuło, może wtedy znów zadziałać.",
   "d31e8bf6d3330003": [
     "Onshape nie podał przyczyny (kod ",
@@ -4417,6 +4426,13 @@
       "v": "v"
     },
     ")."
+  ],
+  "5b4514c0ad12c9e2": ["Te części by się przesunęły: ", { "i": 1, "v": "v" }, "."],
+  "855b69fa8a14b9a5": ["Te elementy nie pozostałyby bez zmian: ", { "i": 1, "v": "v" }, "."],
+  "a7e300aa4f9b6368": [
+    "Wróć do wersji roboczej, zostaw ",
+    { "i": 1, "v": "v" },
+    " bez mocowania i wyślij ponownie."
   ],
   "69bbb907a93784ab": "Może używać wartości, które zmieniono, a Onshape nie pokazał go Weaverowi.",
   "165dab9b44491be9": "Używa wartości, które zmieniono.",
@@ -4434,10 +4450,13 @@
   "caf354f2d053593b": "Kopie tej części są na robocie w innym dokumencie. Scalenie tutaj by je pozostawiło.",
   "c6dfec830a803fac": "Scalenie będzie możliwe, gdy przebudowany model się wczyta i zostanie sprawdzony.",
   "11262850675e420b": "Nowe części zmieniły się po tym sprawdzeniu. Scalenie wysyła je takie, jakie były, i tylko dopóki są na swoich miejscach. Aby wysłać je takie, jakie są teraz, odrzuć i wyślij ponownie.",
+  "f369f9f779c689d4": "Nowa część jest połączona z wybraną dla niej częścią jako grupa.",
+  "90db09d53b7a5bda": "Każda nowa część jest połączona z wybraną dla niej częścią jako grupa.",
   "2926ff17aaf8f56a": "Nie spowodowało to tam nowych błędów, ale Weaver tego nie pokazuje.",
   "83ceb96c5f367aa8": "Weaver nie mógł sprawdzić wszystkich złożeń pod kątem utraconych części.",
   "b7a81eacea8e3cb7": "Otrzymają kształt zbudowany przez Onshape, który różni się od Twojego podglądu.",
   "db2491c45e7d72ff": "Tego nie można anulować.",
+  "6e8bf345b7d5fe69": "Scalenie dotarło do głównego obszaru roboczego, ale Weaver nie potwierdził jeszcze, że robot jest tam taki, jak sprawdzony. Jeśli tak zostanie, zobacz w Onshape, czy każda nowa część jest przymocowana i czy nic innego się nie przesunęło.",
   "baa0adac5266265a": "Scalenie dotarło do głównego obszaru roboczego, ale Weaver nie zobaczył tam jeszcze wszystkich nazw i kolorów Twoich części. Szkic nadal je ma, a synchronizacja je usunie.",
   "a9a190b01e92c420": "Scalenie dotarło do głównego obszaru roboczego. Weaver nie potwierdził jeszcze, że wszystkie operacje nadal się tam przebudowują.",
   "1646208e61508e73": "Po scaleniu nie ma nowych błędów w tym Part Studio. Inne karty nie zostały sprawdzone.",
@@ -8396,6 +8415,7 @@
     ]
   ],
   "ae4a9586180359aa": ["To zmienia na robocie także: ", ["names"], "."],
+  "f674bcf8e34271a0": ["To przesuwa także: ", ["names"], "."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " może wyglądać w Onshape inaczej niż tutaj na robocie. Przed scaleniem obejrzyj przebudowaną część."
@@ -8404,6 +8424,13 @@
   "5cad7bc9fe3687c8": "To, co się zmieniło, jest teraz pomarańczowe.",
   "19cf59c3245af06f": ["Od ostatniej synchronizacji ktoś zdjął z robota: ", ["names"], "."],
   "bdba148286ea9941": "Sprawdź, czy Twoje nadal pasują.",
+  "de922374de5791a5": [
+    "Nowe części połączone z wybraną dla nich częścią jako grupa: ",
+    ["held"],
+    " z ",
+    ["count"],
+    ". Pozostałe są luźne."
+  ],
   "ac8a79370e791a81": "Nowa część jest luźna. Zamocuj ją wiązaniami (mates) w Onshape.",
   "123d6c75ae9be0f1": "Nowe części są luźne. Zamocuj je wiązaniami (mates) w Onshape.",
   "54f6907a4f79403e": [

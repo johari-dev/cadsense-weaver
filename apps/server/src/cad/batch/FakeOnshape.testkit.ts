@@ -46,6 +46,9 @@ interface Workspace {
   /** What was put on each assembly, by its tab. */
   readonly robots: Robots;
   readonly originRobots: Robots;
+  /** What holds pieces together on each assembly, by its tab. */
+  readonly groups: Groups;
+  readonly originGroups: Groups;
   /** What somebody has set, by the part's id. */
   readonly looks: Looks;
   readonly originLooks: Looks;
@@ -89,6 +92,7 @@ export interface FakeCopy {
   readonly name: string;
   readonly partId: string;
   readonly suppressed?: true;
+  readonly fixed?: true;
   /** Of the document's main Part Studio when left out. */
   readonly source?: {
     readonly documentId: string;
@@ -101,6 +105,38 @@ export interface FakeCopy {
     | ((features: ReadonlyArray<OnshapeFeature>) => ReadonlyArray<number>);
 }
 type Robots = Readonly<Record<string, ReadonlyArray<FakeCopy>>>;
+/** Pieces at the top of an assembly that Onshape keeps as they are to each other. */
+interface FakeGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly members: ReadonlyArray<string>;
+}
+type Groups = Readonly<Record<string, ReadonlyArray<FakeGroup>>>;
+/** From Onshape's published description. Nobody has sent one to real Onshape yet. */
+const decodeHoldCall = Schema.decodeUnknownSync(
+  Schema.Struct({
+    btType: Schema.Literal("BTFeatureDefinitionCall-1406"),
+    feature: Schema.Struct({
+      btType: Schema.Literal("BTMMateGroup-65"),
+      featureType: Schema.Literal("mateGroup"),
+      name: Schema.String,
+      suppressed: Schema.Literal(false),
+      parameters: Schema.Tuple([
+        Schema.Struct({
+          btType: Schema.Literal("BTMParameterQueryWithOccurrenceList-67"),
+          parameterId: Schema.Literal("occurrencesQuery"),
+          queries: Schema.Array(
+            Schema.Struct({
+              btType: Schema.Literal("BTMIndividualOccurrenceQuery-626"),
+              path: Schema.Tuple([Schema.String]),
+            }),
+          ),
+        }),
+      ]),
+    }),
+  }),
+  { onExcessProperty: "error" },
+);
 /** Not turned, that far along X. */
 export const rowsAt = (x: number) => [1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
@@ -247,6 +283,11 @@ const isRigid = (rows: ReadonlyArray<number>) =>
   );
 export const isSetLook = (call: OnshapeCall) => call.path.startsWith("/metadata/");
 export const isInsert = (call: OnshapeCall) => call.path.endsWith("/transformedinstances");
+/** Holds a new part of an assembly to another one. */
+export const isHold = (call: OnshapeCall) =>
+  call.method === "POST" && /^\/assemblies\/.*\/features$/.test(call.path);
+/** The mates of an assembly in full, at one version. */
+export const isMatesRead = (call: OnshapeCall) => isAssemblyRead(call) && isListRead(call);
 /** Faces, edges and colors, which come over the read route. */
 export const isShapeRead = (call: OnshapeCall) =>
   call.route === "read" &&
@@ -310,6 +351,8 @@ export const makeFakeOnshape = (
 
   const mainId = OnshapeWorkspaceId.make("a".repeat(24));
   const workspaces = new Map<OnshapeWorkspaceId, Workspace>();
+  /** What each version was, which stays readable. */
+  const versions = new Map<string, Workspace>();
   const interferences: Array<Interference> = [];
   const events: Array<string> = [];
   const calls: Array<OnshapeCall> = [];
@@ -332,7 +375,10 @@ export const makeFakeOnshape = (
   const forcedStates = new Map<string, OnshapeFeatureStatus>();
   let onWrite: (call: OnshapeCall) => void = () => undefined;
   let warp: (copies: ReadonlyArray<FakeCopy>) => ReadonlyArray<FakeCopy> = (copies) => copies;
+  let warpByHold: typeof warp = (copies) => copies;
+  let solved: typeof warp = (copies) => copies;
   let mergesRobots = true;
+  let mergesHolds = true;
   let mergesLooks = true;
 
   /**
@@ -469,6 +515,7 @@ export const makeFakeOnshape = (
     const history = [entry, ...workspace.history];
     const next = { ...workspace, studio, tables, microversion, history };
     workspaces.set(workspace.id, next);
+    versions.set(microversion, next);
     return next;
   };
 
@@ -487,6 +534,7 @@ export const makeFakeOnshape = (
     ],
     robots: Robots = {},
     looks: Looks = {},
+    groups: Groups = {},
   ) => {
     const workspace: Workspace = {
       id,
@@ -499,10 +547,13 @@ export const makeFakeOnshape = (
       originTables: tables,
       robots,
       originRobots: robots,
+      groups,
+      originGroups: groups,
       looks,
       originLooks: looks,
     };
     workspaces.set(id, workspace);
+    versions.set(at, workspace);
     return workspace;
   };
   create(mainId, "Main", start, nextMicroversion());
@@ -587,6 +638,7 @@ export const makeFakeOnshape = (
           from.history,
           from.robots,
           from.looks,
+          from.groups,
         ),
       );
     }
@@ -605,11 +657,39 @@ export const makeFakeOnshape = (
         })),
         ...assemblyTabs(),
       ]);
-    const asked = /^\/assemblies\/d\/([^/]+)\/w\/([^/]+)\/e\/(\d{24})$/.exec(call.path);
+    if (isMatesRead(call)) {
+      const [, version = "", tab = ""] = /\/m\/([0-9a-f]{24})\/e\/(\d{24})\//.exec(call.path) ?? [];
+      const groups = versions.get(version)?.groups[tab] ?? [];
+      if (!versions.has(version)) return refuse(404, "Not found.");
+      return ok({
+        isComplete: true,
+        microversionSkew: false,
+        sourceMicroversion: version,
+        features: groups.map(({ id, name, members }) => ({
+          btType: "BTMMateGroup-65",
+          featureId: id,
+          featureType: "mateGroup",
+          name,
+          suppressed: false,
+          parameters: [
+            {
+              parameterId: "occurrencesQuery",
+              queries: members.map((member) => ({ path: [member] })),
+            },
+          ],
+        })),
+        featureStates: Object.fromEntries(
+          groups.map(({ id }) => [id, { featureStatus: "OK", inactive: false }]),
+        ),
+      });
+    }
+    const asked = /^\/assemblies\/d\/([^/]+)\/[wm]\/([^/]+)\/e\/(\d{24})$/.exec(call.path);
     if (asked) {
       const index = assemblyTabs().findIndex(({ id }) => id === asked[3]);
       if (index < 0) return refuse(404, "Not found.");
-      const workspace = workspaces.get(OnshapeWorkspaceId.make(asked[2]!))!;
+      const workspace =
+        workspaces.get(OnshapeWorkspaceId.make(asked[2]!)) ?? versions.get(asked[2]!);
+      if (workspace === undefined) return refuse(404, "Not found.");
       const { studio } = workspace;
       const documentMicroversion = workspace.microversion;
       const partsOf = ({ copies }: FakeAssembly) =>
@@ -637,39 +717,62 @@ export const makeFakeOnshape = (
       const inside = assemblies.filter((_, at) => isInside(assemblyTabs()[at]!.id));
       const tabOf = (one: FakeAssembly) => assemblyTabs()[assemblies.indexOf(one)]!.id;
       const reference = { documentId: asked[1]!, documentMicroversion };
-      const placed = workspace.robots[tabOf(assembly)] ?? [];
+      const isPinned = call.path.includes("/m/");
+      const now = workspace.robots[tabOf(assembly)] ?? [];
+      const placed = isPinned ? solved(now) : now;
+      const groups = workspace.groups[tabOf(assembly)] ?? [];
+      const madeOf = ({ partId, source }: FakeCopy) => ({
+        // Seen on real Onshape: a copy whose part is gone stays, with an empty id.
+        partId: source !== undefined || partsIn(studio).includes(partId) ? partId : "",
+        fullConfiguration: "default",
+        documentId: source?.documentId ?? asked[1]!,
+        elementId: source?.elementId ?? "e".repeat(24),
+        ...(source?.versionId && { documentVersion: source.versionId }),
+        documentMicroversion: source?.versionId ?? documentMicroversion,
+      });
+      const plain = { isRigid: false, features: [], patterns: [], parametricInstances: [] };
       return ok({
         rootAssembly: {
           ...reference,
+          ...plain,
           elementId: tabOf(assembly),
+          features: groups.map(({ id, name, members }) => ({
+            id,
+            featureType: "mateGroup",
+            suppressed: false,
+            status: "OK",
+            featureData: { name, occurrences: members.map((member) => ({ occurrence: [member] })) },
+          })),
           instances: [
             ...partsOf(assembly),
             ...others,
-            ...placed.map(({ id, name, partId, source, suppressed = false }) => ({
-              id,
-              name,
+            ...placed.map((copy) => ({
+              id: copy.id,
+              name: copy.name,
               type: "Part",
-              suppressed,
-              // Seen on real Onshape: a copy whose part is gone stays, with an empty id.
-              partId: source !== undefined || partsIn(studio).includes(partId) ? partId : "",
-              fullConfiguration: "default",
-              documentId: source?.documentId ?? asked[1]!,
-              elementId: source?.elementId ?? "e".repeat(24),
-              ...(source?.versionId && { documentVersion: source.versionId }),
-              documentMicroversion: source?.versionId ?? documentMicroversion,
+              suppressed: copy.suppressed ?? false,
+              ...madeOf(copy),
             })),
           ],
           occurrences: placed
             .filter(({ suppressed }) => !suppressed)
-            .map(({ id, transform }) => ({
+            .map(({ id, transform, fixed = false }) => ({
               path: [id],
               hidden: false,
-              fixed: false,
+              fixed,
               transform: typeof transform === "function" ? transform(studio.features) : transform,
+              mateStatuses: Object.fromEntries(
+                groups.flatMap((group) => (group.members.includes(id) ? [[group.id, "OK"]] : [])),
+              ),
             })),
         },
+        // Each once, however many copies there are.
+        parts: [
+          ...new Map(placed.map((copy) => [JSON.stringify(madeOf(copy)), madeOf(copy)])).values(),
+        ].filter(({ partId }) => partId !== ""),
         subAssemblies: inside.map((one) => ({
           ...reference,
+          ...plain,
           elementId: tabOf(one),
           instances: partsOf(one),
         })),
@@ -848,6 +951,19 @@ export const makeFakeOnshape = (
       const answers = added.map(({ id }) => ({ occurrences: [{ path: [id], transform: null }] }));
       return ok({ insertInstanceResponses: answers });
     }
+    if (isHold(call)) {
+      const tab = /\/e\/([0-9a-f]{24})\//.exec(call.path)![1]!;
+      const { feature } = decodeHoldCall(body);
+      const members = feature.parameters[0].queries.map(({ path: [id] }) => id);
+      const copies = workspace.robots[tab] ?? [];
+      if (!members.every((member) => copies.some(({ id }) => id === member)))
+        return refuse(400, "Occurrence not found.");
+      const group = { id: `G${nextHex()}`, name: feature.name, members };
+      const groups = { ...workspace.groups, [tab]: [...(workspace.groups[tab] ?? []), group] };
+      const robots = { ...workspace.robots, [tab]: warpByHold(copies) };
+      save({ ...workspace, robots, groups }, studio, workspace.tables, `Robot :: ${feature.name}`);
+      return ok({ feature: { ...feature, featureId: group.id } });
+    }
     // The newest fifty, however many there are.
     if (isHistoryRead(call)) return ok(workspace.history.slice(0, 50));
     if (call.path.endsWith("/currentmicroversion")) {
@@ -907,7 +1023,20 @@ export const makeFakeOnshape = (
             ...Object.fromEntries(Object.entries(branch.looks).filter(([id]) => isNew(id))),
           }
         : workspace.looks;
-      const result = save({ ...workspace, robots, looks }, merged(studio, branch), tables, what);
+      // Assumed to come along by their ids, as the copies do.
+      const groups = mergesHolds
+        ? Object.fromEntries(
+            [...Object.keys(workspace.groups), ...Object.keys(branch.groups)].map((tab) => {
+              const [ours = [], theirs = []] = [workspace.groups[tab], branch.groups[tab]];
+              const isThere = new Set(
+                [...ours, ...(branch.originGroups[tab] ?? [])].map(({ id }) => id),
+              );
+              return [tab, [...ours, ...theirs.filter(({ id }) => !isThere.has(id))]];
+            }),
+          )
+        : workspace.groups;
+      const next = { ...workspace, robots, looks, groups };
+      const result = save(next, merged(studio, branch), tables, what);
       return ok({
         overwrittenElements: [],
         sourceDocumentMicroversionId: branch.microversion,
@@ -1025,6 +1154,7 @@ export const makeFakeOnshape = (
     if (isTabsRead(call)) return "list the tabs";
     if (isTableRead(call) || isTableWrite(call))
       return `${isTableRead(call) ? "read" : "write"} a table (${call.path.includes(mainId) ? "main" : "branch"})`;
+    if (isAssemblyRead(call) && call.path.includes("/m/")) return "read what holds an assembly";
     if (isAssemblyRead(call))
       return `read an assembly (${call.path.includes(mainId) ? "main" : "branch"})`;
     if (call.path.endsWith("/configuration")) return "check for configurations";
@@ -1034,6 +1164,7 @@ export const makeFakeOnshape = (
     }
     const where = call.path.includes(mainId) ? "main" : "branch";
     if (isInsert(call)) return `put parts on an assembly (${where})`;
+    if (isHold(call)) return `hold parts of an assembly (${where})`;
     if (isSetLook(call)) return `name or color a part (${where})`;
     if (isCreateBranch(call)) return "create the temporary branch";
     if (isDeleteBranch(call)) return `delete workspace (${where})`;
@@ -1104,6 +1235,8 @@ export const makeFakeOnshape = (
   return {
     mainId,
     call,
+    /** What Onshape would say, without it counting as a call. */
+    perform,
     calls,
     events,
     edit,
@@ -1153,6 +1286,11 @@ export const makeFakeOnshape = (
     },
     /** Onshape answers 200 to an insert, and this is what is on the assembly then. */
     warpInserts: (change: typeof warp) => void (warp = change),
+    /** What is on the assembly once Onshape holds a part, which may have moved others. */
+    warpHolds: (change: typeof warp) => void (warpByHold = change),
+    /** What Onshape says of every version from now on, as if it had solved the mates only then. */
+    solveVersions: (change: typeof warp) => void (solved = change),
+    forgetHoldsInMerges: () => void (mergesHolds = false),
     /** A merge brings the features, and nothing of what is on the assemblies. */
     forgetRobotsInMerges: () => void (mergesRobots = false),
     /** A merge leaves the names and colors behind. Never seen, and assumed by nobody. */
@@ -1189,6 +1327,7 @@ export const makeFakeOnshape = (
         [],
         main.robots,
         main.looks,
+        main.groups,
       );
     },
     removeWorkspace: (id: OnshapeWorkspaceId) => {

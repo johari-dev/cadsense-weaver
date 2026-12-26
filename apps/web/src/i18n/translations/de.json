@@ -2449,6 +2449,7 @@
   "da36ce2d114e6e91": "Onshape hat einen neuen Wert abgelehnt",
   "c7d49a59ffcb6d97": "Onshape hat eine Änderung abgelehnt",
   "15eddf3aa254349a": "Onshape hat die neuen Teile nicht auf den Roboter gesetzt",
+  "648fb6e672ec5699": "Onshape hat ein neues Teil nicht befestigt",
   "f6bca566ecc52fb5": "Onshape hat den Namen oder die Farbe eines Teils abgelehnt",
   "c03f53e1fd69f1af": "Onshape konnte die Änderungen nicht prüfen",
   "e7f3379a0027ad26": "Onshape hat das Zusammenführen abgelehnt",
@@ -2467,6 +2468,7 @@
   "38cd7ee87baf54ca": "Ein neues Teil ist schon auf dem Roboter",
   "c6ce41211c74dafa": "Ein neues Teil ist vielleicht schon auf dem Roboter",
   "c2a1166831515867": "Zwei neue Teile sind an derselben Stelle",
+  "05a1eb45e4f5387b": "Das Teil, an dem ein neues Teil befestigt ist, fehlt",
   "7683681c6a90a6d1": "Die Änderungen funktionieren in Onshape nicht",
   "1ff880aa9a0aabc3": [["name"], " funktioniert in Onshape nicht"],
   "5140c4d22efd080d": [["count"], " Features funktionieren in Onshape nicht"],
@@ -2485,6 +2487,8 @@
   "f61eb3c3e9e442a9": "Das Part Studio ist nicht mehr leer",
   "e94e9d42c51707e0": ["Weaver konnte ", ["name"], " nicht prüfen"],
   "c83fb0deeb0f277a": [["name"], " würde in Onshape nicht mehr funktionieren"],
+  "06ee8390a8b31596": "Weaver konnte nicht prüfen, was die neuen Teile hält",
+  "ee5dec1ed819ad87": "Das Befestigen der neuen Teile würde mehr am Roboter ändern",
   "b73c9de89e94e4b6": "Nicht alle Änderungen konnten gesendet werden",
   "e611e51dc36f7a0d": "Die Änderungen konnten nicht geprüft werden",
   "e02a11db9a4f23d0": "Diese Zusammenführung ist nicht durchgegangen",
@@ -4179,6 +4183,11 @@
     },
     " ist zweimal an derselben Stelle. Geh zurück zu deinem Entwurf und nimm eines zurück."
   ],
+  "6a3b72a104fb5c1c": [
+    "Das Teil, an dem ",
+    { "i": 1, "v": "v" },
+    " befestigt ist, wurde in Onshape ersetzt oder entfernt. Geh zurück zu deinem Entwurf, synchronisiere den Roboter und befestige es an einem anderen Teil oder lass es lose."
+  ],
   "48690f9a3cc87e66": "Behebe diese zuerst. Was ihretwegen defekt ist, funktioniert danach vielleicht wieder.",
   "d31e8bf6d3330003": [
     "Onshape hat keinen Grund genannt (Code ",
@@ -4187,6 +4196,13 @@
       "v": "v"
     },
     ")."
+  ],
+  "5b4514c0ad12c9e2": ["Diese würden sich bewegen: ", { "i": 1, "v": "v" }, "."],
+  "855b69fa8a14b9a5": ["Diese würden nicht bleiben, wie sie sind: ", { "i": 1, "v": "v" }, "."],
+  "a7e300aa4f9b6368": [
+    "Geh zurück zu deinem Entwurf, lass ",
+    { "i": 1, "v": "v" },
+    " lose und sende erneut."
   ],
   "69bbb907a93784ab": "Es verwendet vielleicht die Werte, die du geändert hast, und Onshape hat es Weaver nicht gezeigt.",
   "165dab9b44491be9": "Es verwendet die Werte, die du geändert hast.",
@@ -4204,10 +4220,13 @@
   "caf354f2d053593b": "Kopien dieses Teils sind an einem Roboter in einem anderen Dokument. Beim Zusammenführen hier würden sie zurückbleiben.",
   "c6dfec830a803fac": "Du kannst zusammenführen, sobald das neu aufgebaute Modell geladen und geprüft ist.",
   "11262850675e420b": "Die neuen Teile haben sich nach dieser Prüfung geändert. Der Merge sendet sie, wie sie waren, und nur solange sie noch an ihrem Platz sind. Um sie so zu senden, wie sie jetzt sind, verwirf das hier und sende den Entwurf erneut.",
+  "f369f9f779c689d4": "Das neue Teil ist mit dem dafür gewählten Teil als Gruppe verbunden.",
+  "90db09d53b7a5bda": "Jedes neue Teil ist mit dem dafür gewählten Teil als Gruppe verbunden.",
   "2926ff17aaf8f56a": "Dort gab es dadurch keine neuen Fehler, aber Weaver zeigt es nicht an.",
   "83ceb96c5f367aa8": "Weaver konnte nicht alle Baugruppen auf verlorene Teile prüfen.",
   "b7a81eacea8e3cb7": "Sie bekommen die Form, die Onshape gebaut hat. Sie weicht von deiner Vorschau ab.",
   "db2491c45e7d72ff": "Das lässt sich nicht abbrechen.",
+  "6e8bf345b7d5fe69": "Die Zusammenführung hat deinen Hauptarbeitsbereich erreicht, aber Weaver hat noch nicht bestätigt, dass der Roboter dort der geprüfte ist. Bleibt es dabei, sieh in Onshape nach, ob jedes neue Teil befestigt ist und sich sonst nichts bewegt hat.",
   "baa0adac5266265a": "Die Zusammenführung hat deinen Hauptarbeitsbereich erreicht, aber Weaver hat dort noch nicht alle Namen und Farben deiner Teile gesehen. Dein Entwurf hat sie noch, und beim Synchronisieren gehen sie verloren.",
   "a9a190b01e92c420": "Die Zusammenführung ist in deinem Hauptarbeitsbereich angekommen. Weaver hat noch nicht bestätigt, dass sich dort weiterhin alle Features neu aufbauen lassen.",
   "1646208e61508e73": "Nach dem Zusammenführen gibt es in diesem Part Studio keine neuen Fehler. Andere Tabs wurden nicht geprüft.",
@@ -7979,6 +7998,7 @@
     ]
   ],
   "ae4a9586180359aa": ["Das ändert auch ", ["names"], " auf dem Roboter."],
+  "f674bcf8e34271a0": ["Dadurch bewegt sich auch ", ["names"], "."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " kann in Onshape anders aussehen als hier auf dem Roboter. Sieh dir vor dem Merge das neu berechnete Teil an."
@@ -7995,6 +8015,12 @@
     " vom Roboter genommen."
   ],
   "bdba148286ea9941": "Sieh nach, ob deine noch passen.",
+  "de922374de5791a5": [
+    ["held"],
+    " der ",
+    ["count"],
+    " neuen Teile sind mit dem dafür gewählten Teil als Gruppe verbunden. Die anderen sind lose."
+  ],
   "ac8a79370e791a81": "Das neue Teil ist lose. Befestige es in Onshape mit Verknüpfungen (Mates).",
   "123d6c75ae9be0f1": "Die neuen Teile sind lose. Befestige sie in Onshape mit Verknüpfungen (Mates).",
   "54f6907a4f79403e": [

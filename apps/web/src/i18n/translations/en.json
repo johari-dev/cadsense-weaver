@@ -2427,6 +2427,7 @@
   "da36ce2d114e6e91": "Onshape refused a new value",
   "c7d49a59ffcb6d97": "Onshape refused a change",
   "15eddf3aa254349a": "Onshape did not put the new parts on the robot",
+  "648fb6e672ec5699": "Onshape did not hold a new part",
   "f6bca566ecc52fb5": "Onshape refused a part's name or color",
   "c03f53e1fd69f1af": "Onshape could not check the changes",
   "e7f3379a0027ad26": "Onshape refused the merge",
@@ -2445,6 +2446,7 @@
   "38cd7ee87baf54ca": "A new part is on the robot already",
   "c6ce41211c74dafa": "A new part may be on the robot already",
   "c2a1166831515867": "Two new parts are in the same place",
+  "05a1eb45e4f5387b": "What a new part is held to is gone",
   "7683681c6a90a6d1": "The changes do not work in Onshape",
   "1ff880aa9a0aabc3": [["name"], " does not work in Onshape"],
   "5140c4d22efd080d": [["count"], " features do not work in Onshape"],
@@ -2463,6 +2465,8 @@
   "f61eb3c3e9e442a9": "The Part Studio is no longer empty",
   "e94e9d42c51707e0": ["Weaver could not check ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " would break in Onshape"],
+  "06ee8390a8b31596": "Weaver could not check what holds the new parts",
+  "ee5dec1ed819ad87": "Holding the new parts would change more of the robot",
   "b73c9de89e94e4b6": "Could not send all changes",
   "e611e51dc36f7a0d": "The changes could not be checked",
   "e02a11db9a4f23d0": "This merge did not go through",
@@ -4113,6 +4117,11 @@
     },
     " is there twice at the same spot. Go back to your draft and take one back."
   ],
+  "6a3b72a104fb5c1c": [
+    "The part that ",
+    { "i": 1, "v": "v" },
+    " is held to was replaced or removed in Onshape. Go back to your draft, sync the robot, and hold it to another part or leave it loose."
+  ],
   "48690f9a3cc87e66": "Fix these first. What broke because of them may then work again.",
   "d31e8bf6d3330003": [
     "Onshape gave no reason (code ",
@@ -4121,6 +4130,13 @@
       "v": "v"
     },
     ")."
+  ],
+  "5b4514c0ad12c9e2": ["These would move: ", { "i": 1, "v": "v" }, "."],
+  "855b69fa8a14b9a5": ["These would not stay as they are: ", { "i": 1, "v": "v" }, "."],
+  "a7e300aa4f9b6368": [
+    "Go back to your draft and leave ",
+    { "i": 1, "v": "v" },
+    " loose, then send again."
   ],
   "69bbb907a93784ab": "It may use the values you changed, and Onshape did not show it to Weaver.",
   "165dab9b44491be9": "It uses the values you changed.",
@@ -4138,10 +4154,13 @@
   "caf354f2d053593b": "Copies of this part are on a robot in another document. A merge here would leave them behind.",
   "c6dfec830a803fac": "You can merge once the rebuilt model has loaded and been checked.",
   "11262850675e420b": "The new parts changed after this check. Merging sends them as they were, and only while those are still in their places. To send them as they are now, discard and send again.",
+  "f369f9f779c689d4": "The new part is held together with the part chosen for it, as a group.",
+  "90db09d53b7a5bda": "Each new part is held together with the part chosen for it, as a group.",
   "2926ff17aaf8f56a": "That caused no new errors there, but Weaver does not show it.",
   "83ceb96c5f367aa8": "Weaver could not check every assembly for lost parts.",
   "b7a81eacea8e3cb7": "They will get the shape that Onshape built, which differs from your preview.",
   "db2491c45e7d72ff": "This cannot be cancelled.",
+  "6e8bf345b7d5fe69": "The merge reached your main workspace, but Weaver has not confirmed yet that the robot there is the one that was checked. If it stays so, look in Onshape whether each new part is held, and nothing else moved.",
   "baa0adac5266265a": "The merge reached your main workspace, but Weaver has not seen every name and color of your parts there yet. Your draft still has them, and syncing drops them.",
   "a9a190b01e92c420": "The merge reached your main workspace. Weaver has not confirmed yet that every feature still rebuilds there.",
   "1646208e61508e73": "There are no new errors in this Part Studio after the merge. Other tabs were not checked.",
@@ -7873,6 +7892,7 @@
     ]
   ],
   "ae4a9586180359aa": ["This also changes ", ["names"], " on the robot."],
+  "f674bcf8e34271a0": ["This also moves ", ["names"], "."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " may look different in Onshape than on the robot here. Look at the rebuilt part before you merge."
@@ -7881,6 +7901,12 @@
   "5cad7bc9fe3687c8": "What changed is orange now.",
   "19cf59c3245af06f": ["Somebody took ", ["names"], " off the robot since your last sync."],
   "bdba148286ea9941": "Look if yours still fit.",
+  "de922374de5791a5": [
+    ["held"],
+    " of the ",
+    ["count"],
+    " new parts are held together with the part chosen for them, as a group. The others are loose."
+  ],
   "ac8a79370e791a81": "The new part is loose. Hold it with mates in Onshape.",
   "123d6c75ae9be0f1": "The new parts are loose. Hold them with mates in Onshape.",
   "54f6907a4f79403e": [

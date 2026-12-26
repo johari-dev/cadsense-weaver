@@ -34,6 +34,8 @@ const SERVER_READS: Record<ReadCall["method"], ReadonlyArray<RegExp>> = {
     `/documents/d/${ID}/versions`,
     `/variables/d/${ID}/w/${ID}/e/${ID}/variables`,
     `/assemblies/d/${ID}/w/${ID}/e/${ID}`,
+    // As it was at one version, with its mates and what they were given.
+    `/assemblies/d/${ID}/m/${ID}/e/${ID}(?:/features)?`,
     `/parts/d/${ID}/[vm]/${ID}/e/${ID}`,
     `/elements/d/${ID}/m/${ID}/e/${ID}/configuration`,
     `/partstudios/d/${ID}/m/${ID}/e/${ID}/(?:features|featurescriptrepresentation)`,

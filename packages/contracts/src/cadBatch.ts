@@ -142,6 +142,8 @@ export const CadPlan = Schema.Struct({
       /** Of the placed parts as the user saw them. */
       revision: NonNegativeInt,
       count: NonNegativeInt,
+      /** How many of them are held to a part that is there. Absent for none. */
+      held: Schema.optionalKey(NonNegativeInt),
     }),
   ),
 });
@@ -227,6 +229,14 @@ export const CadOtherTabs = Schema.Struct({
 });
 export type CadOtherTabs = typeof CadOtherTabs.Type;
 
+/** How far a part went that nobody moved. */
+export const CadPieceMove = Schema.Struct({
+  name: Schema.String,
+  millimeters: Schema.Finite,
+  degrees: Schema.Finite,
+});
+export type CadPieceMove = typeof CadPieceMove.Type;
+
 export const CadBatchFailure = Schema.Union([
   /** Some changes failed or were refused. Such a branch is never offered for merge. */
   Schema.TaggedStruct("rebuild-failed", { problems: Schema.Array(CadFeatureProblem) }),
@@ -245,6 +255,7 @@ export const CadBatchFailure = Schema.Union([
       "variables",
       "operation",
       "place",
+      "hold",
       "look",
       "check",
       "merge",
@@ -260,6 +271,19 @@ export const CadBatchFailure = Schema.Union([
    * it goes to. Weaver never adds a whole part to someone else's.
    */
   Schema.TaggedStruct("target-not-empty", { featureCount: NonNegativeInt }),
+  /**
+   * Holding the new parts would do something else to the robot too, or nobody can tell. Main is as it was, and
+   * without holding them they can be sent all the same.
+   */
+  Schema.TaggedStruct("holds-change-others", {
+    /** The new parts that were to be held. */
+    parts: Schema.Array(Schema.String),
+    moved: Schema.Array(CadPieceMove),
+    /** Pieces and mates that are not as they were in another way, or that came or went. */
+    changed: Schema.Array(Schema.String),
+    /** Onshape did not say enough to be sure. The lists are empty then. */
+    isUnreadable: Schema.Boolean,
+  }),
   Schema.TaggedStruct("onshape", {
     error: OnshapeError,
     /**
@@ -307,6 +331,8 @@ export const CadBatchFailure = Schema.Union([
       "maybe-placed",
       /** The user has the same part twice at the same place. */
       "placed-twice",
+      /** What `part` was to be held to is gone from the assembly, or is another part by now. */
+      "hold-target-gone",
     ]),
     /** The name of the placed part it is about. */
     part: Schema.optionalKey(Schema.String),
@@ -333,6 +359,8 @@ const mergedFields = {
   unchecked: Schema.Boolean,
   /** Main does not have all names and colors that were sent, or did not show them. The draft has them still. */
   lacksLooks: Schema.optionalKey(Schema.Literal(true)),
+  /** Whether the new parts are held in main as they were on the branch, and nothing else changed, is not sure. */
+  lacksHolds: Schema.optionalKey(Schema.Literal(true)),
 };
 
 /** What a send does to the assemblies of the same document that use this Part Studio. */
@@ -385,6 +413,13 @@ export const CadPlacedCheck = Schema.Struct({
   maybeDifferent: Schema.Array(Schema.String),
   /** What this send does to other parts, such as moving one by its mates. */
   alsoChanged: Schema.Array(CadPieceChange),
+  /**
+   * The new parts that are held to another one now, as a group in Onshape, which changed nothing else. `moved` is
+   * what the rest of the send moved, by a new size, and the user has to look at. Absent when none is held.
+   */
+  held: Schema.optionalKey(
+    Schema.Struct({ count: NonNegativeInt, moved: Schema.Array(CadPieceMove) }),
+  ),
 });
 export type CadPlacedCheck = typeof CadPlacedCheck.Type;
 

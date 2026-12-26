@@ -2435,6 +2435,7 @@
   "da36ce2d114e6e91": "Onshape rechazó un valor nuevo",
   "c7d49a59ffcb6d97": "Onshape rechazó un cambio",
   "15eddf3aa254349a": "Onshape no puso las piezas nuevas en el robot",
+  "648fb6e672ec5699": "Onshape no sujetó una pieza nueva",
   "f6bca566ecc52fb5": "Onshape rechazó el nombre o el color de una pieza",
   "c03f53e1fd69f1af": "Onshape no pudo comprobar los cambios",
   "e7f3379a0027ad26": "Onshape rechazó la fusión",
@@ -2453,6 +2454,7 @@
   "38cd7ee87baf54ca": "Una pieza nueva ya está en el robot",
   "c6ce41211c74dafa": "Puede que una pieza nueva ya esté en el robot",
   "c2a1166831515867": "Dos piezas nuevas están en el mismo lugar",
+  "05a1eb45e4f5387b": "Falta la pieza a la que se sujeta una pieza nueva",
   "7683681c6a90a6d1": "Los cambios no funcionan en Onshape",
   "1ff880aa9a0aabc3": [["name"], " no funciona en Onshape"],
   "5140c4d22efd080d": [["count"], " operaciones no funcionan en Onshape"],
@@ -2471,6 +2473,8 @@
   "f61eb3c3e9e442a9": "El Part Studio ya no está vacío",
   "e94e9d42c51707e0": ["Weaver no pudo comprobar ", ["name"]],
   "c83fb0deeb0f277a": [["name"], " dejaría de funcionar en Onshape"],
+  "06ee8390a8b31596": "Weaver no pudo comprobar qué sujeta las piezas nuevas",
+  "ee5dec1ed819ad87": "Sujetar las piezas nuevas cambiaría más cosas del robot",
   "b73c9de89e94e4b6": "No se pudieron enviar todos los cambios",
   "e611e51dc36f7a0d": "No se pudieron comprobar los cambios",
   "e02a11db9a4f23d0": "Esta fusión no se completó",
@@ -4152,6 +4156,11 @@
     },
     " está dos veces en el mismo punto. Vuelve a tu borrador y retira una."
   ],
+  "6a3b72a104fb5c1c": [
+    "La pieza a la que se sujeta ",
+    { "i": 1, "v": "v" },
+    " se reemplazó o se quitó en Onshape. Vuelve a tu borrador, sincroniza el robot y sujétala a otra pieza o déjala suelta."
+  ],
   "48690f9a3cc87e66": "Corrige estos primero. Lo que falló por su causa quizá vuelva a funcionar.",
   "d31e8bf6d3330003": [
     "Onshape no dio ningún motivo (código ",
@@ -4160,6 +4169,13 @@
       "v": "v"
     },
     ")."
+  ],
+  "5b4514c0ad12c9e2": ["Estas se moverían: ", { "i": 1, "v": "v" }, "."],
+  "855b69fa8a14b9a5": ["Estas no quedarían como están: ", { "i": 1, "v": "v" }, "."],
+  "a7e300aa4f9b6368": [
+    "Vuelve a tu borrador, deja ",
+    { "i": 1, "v": "v" },
+    " sin sujetar y envía de nuevo."
   ],
   "69bbb907a93784ab": "Puede que use los valores que cambiaste, y Onshape no se lo mostró a Weaver.",
   "165dab9b44491be9": "Usa los valores que cambiaste.",
@@ -4177,10 +4193,13 @@
   "caf354f2d053593b": "Hay copias de esta pieza en un robot de otro documento. Si fusionas aquí, se quedarían atrás.",
   "c6dfec830a803fac": "Podrás fusionar cuando el modelo reconstruido se haya cargado y comprobado.",
   "11262850675e420b": "Las piezas nuevas cambiaron después de esta comprobación. La fusión las envía como estaban, y solo mientras sigan en su sitio. Para enviarlas como están ahora, descarta y envía de nuevo.",
+  "f369f9f779c689d4": "La pieza nueva está unida a la pieza elegida para ella, como grupo.",
+  "90db09d53b7a5bda": "Cada pieza nueva está unida a la pieza elegida para ella, como grupo.",
   "2926ff17aaf8f56a": "Eso no causó errores nuevos allí, pero Weaver no lo muestra.",
   "83ceb96c5f367aa8": "Weaver no pudo comprobar si todos los ensamblajes conservan sus piezas.",
   "b7a81eacea8e3cb7": "Recibirán la forma que construyó Onshape, que difiere de tu vista previa.",
   "db2491c45e7d72ff": "Esto no se puede cancelar.",
+  "6e8bf345b7d5fe69": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha confirmado que el robot de allí sea el que se comprobó. Si sigue así, mira en Onshape si cada pieza nueva está sujeta y si no se movió nada más.",
   "baa0adac5266265a": "La fusión llegó a tu espacio de trabajo principal, pero Weaver aún no ha visto allí todos los nombres y colores de tus piezas. Tu borrador aún los tiene, y al sincronizar se pierden.",
   "a9a190b01e92c420": "La fusión llegó a tu espacio de trabajo principal. Weaver aún no ha confirmado que todas las operaciones se sigan reconstruyendo allí.",
   "1646208e61508e73": "Tras la fusión no hay errores nuevos en este Part Studio. Las demás pestañas no se comprobaron.",
@@ -7953,6 +7972,7 @@
     ]
   ],
   "ae4a9586180359aa": ["Esto también cambia ", ["names"], " en el robot."],
+  "f674bcf8e34271a0": ["Esto también mueve ", ["names"], "."],
   "8c5c1cdfabf45b0f": [
     ["names"],
     " puede verse distinto en Onshape que aquí en el robot. Mira la pieza reconstruida antes de fusionar."
@@ -7969,6 +7989,12 @@
     " del robot desde tu última sincronización."
   ],
   "bdba148286ea9941": "Mira si las tuyas aún encajan.",
+  "de922374de5791a5": [
+    ["held"],
+    " de las ",
+    ["count"],
+    " piezas nuevas están unidas a la pieza elegida para ellas, como grupo. Las demás están sueltas."
+  ],
   "ac8a79370e791a81": "La pieza nueva está suelta. Sujétala con relaciones de posición (mates) en Onshape.",
   "123d6c75ae9be0f1": "Las piezas nuevas están sueltas. Sujétalas con relaciones de posición (mates) en Onshape.",
   "54f6907a4f79403e": [
