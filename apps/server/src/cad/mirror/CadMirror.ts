@@ -449,19 +449,21 @@ const make = Effect.gen(function* () {
         const copy = yield* open(threadId);
         if (!sameJson(copy?.manifest?.source, source)) return;
         if ((yield* models.shapesOf(threadId, base)).synced === "same") return;
-        if (shape === null)
-          yield* models.dropSynced({ threadId, base, partsWithoutShape, isSamePart: true });
-        else
-          yield* models.save({
+        const isDrawn =
+          shape !== null &&
+          (yield* models.save({
             threadId,
             source: { _tag: "synced", base },
             microversionId,
             ...shape,
             faceFeatureIds: faceFeatureIds ?? new Map(),
             isSamePart: true,
-          });
+          })) !== null;
+        if (shape === null)
+          yield* models.dropSynced({ threadId, base, partsWithoutShape, isSamePart: true });
         // Without any parts there are no faces to ask about.
-        if (faceFeatureIds !== null || (partsWithoutShape === 0 && shape === null))
+        const isEmpty = shape === null && partsWithoutShape === 0;
+        if (isEmpty || (isDrawn && faceFeatureIds !== null))
           yield* copies.touch(threadId, { faceMakersKnown: true });
       }).pipe((save) => copyLock.withLock(threadId, save));
     }).pipe(
@@ -734,27 +736,34 @@ const make = Effect.gen(function* () {
           isSamePart,
         });
       }
-      const revision = yield* copies.save(
-        threadId,
-        latest,
-        {
-          manifest: { ...manifest, ...noted(unseen), syncedAt },
-          baseFeatures,
-          workingFeatures,
-          variableTables,
-          variableStudios,
-          variableChanges,
-          partLooks,
-          tablesRead,
-          faceMakersKnown: keepsShape
-            ? (latest?.faceMakersKnown ?? false)
-            : faceFeatureIds !== null && !isShapeLater,
-        },
-        { author: "user", history },
-      );
+      const revision = yield* copies
+        .save(
+          threadId,
+          latest,
+          {
+            manifest: { ...manifest, ...noted(unseen), syncedAt },
+            baseFeatures,
+            workingFeatures,
+            variableTables,
+            variableStudios,
+            variableChanges,
+            partLooks,
+            tablesRead,
+            faceMakersKnown: keepsShape
+              ? (latest?.faceMakersKnown ?? false)
+              : faceFeatureIds !== null && !isShapeLater,
+          },
+          { author: "user", history },
+        )
+        .pipe(
+          Effect.tap(() => leaveShape(threadId)),
+          Effect.tap(() =>
+            isShapeLater ? readShapeLater(threadId, reads, manifest.source, features) : Effect.void,
+          ),
+          // In one step, or a caller that leaves in between would keep the shape of the copy before this one coming.
+          Effect.uninterruptible,
+        );
       yield* readSketchText(threadId, reads, manifest.source, baseFeatures);
-      yield* leaveShape(threadId);
-      if (isShapeLater) yield* readShapeLater(threadId, reads, manifest.source, features);
       return revision;
     }).pipe(
       (replace) => input.only?.during(replace) ?? replace,

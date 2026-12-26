@@ -10731,8 +10731,17 @@ placing("W13 a copy goes in while the shape is read, and the check ends only wit
   Effect.gen(function* () {
     const { onshape } = world;
     yield* world.place(placedAt("Spare wheel", known("Boss"), 0.4));
-    const [placed, answer] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
-    onshape.interfere({ on: ({ path }) => path.endsWith("/gltf"), before: Deferred.await(answer) });
+    const [asked, placed, answer] = [
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>(),
+      yield* Deferred.make<void>(),
+    ];
+    onshape.interfere({
+      on: ({ path }) => path.endsWith("/gltf"),
+      before: Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+    });
+    // Nothing goes in before the shape is asked for, or this would wait for ever.
+    onshape.interfere({ on: isInsert, before: Deferred.await(asked) });
     // The last thing that is read once the copy is there.
     onshape.interfere({
       on: (call) => isReadOnBranch(world)(call) && onshape.calls.some(isInsert),

@@ -1115,6 +1115,25 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         expect(models.drops).toHaveLength(1);
       }).pipe(Effect.scoped),
     );
+    it.effect("stops waiting for the old shape also when the caller leaves with the new copy", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror, disk } = world;
+        const first = `/m/${onshape.microversion}/`;
+        onshape.before = (path) =>
+          path.includes(first) && path.endsWith("/gltf") ? Effect.never : Effect.void;
+        yield* mirror.importPartStudio({ threadId, url: URL }, forSend);
+        onshape.edit([variable, sketch, extrude]);
+        const syncing = yield* Effect.forkChild(world.sync());
+        disk.before = (target) =>
+          Effect.sync(() => {
+            if (target.endsWith("local-copy.json")) syncing.interruptUnsafe();
+          });
+        yield* Fiber.await(syncing);
+        expect((yield* world.draft).manifest?.source.microversionId).toBe(version(2));
+        yield* statusUntil(world, false).pipe(Effect.timeout("5 seconds"));
+      }).pipe(Effect.scoped),
+    );
     it.effect("knows of a part that draws nothing that nothing is missing", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
