@@ -9,6 +9,7 @@ import {
   OnshapeVersionId,
   OnshapeWorkspaceId,
 } from "./cadDocument.ts";
+import { CadMates } from "./cadMates.ts";
 import { OnshapeError } from "./cadOnshape.ts";
 
 /** One assembly in one workspace, as it was at one microversion. */
@@ -71,7 +72,7 @@ export const CadAssemblyPiece = Schema.Struct({
 });
 export type CadAssemblyPiece = typeof CadAssemblyPiece.Type;
 
-/** What an assembly is made of and where everything is. Mates are not in it. */
+/** What an assembly is made of, where everything is, and what holds it. */
 export const CadAssembly = Schema.Struct({
   formatVersion: Schema.Literal(1),
   name: Schema.String,
@@ -80,6 +81,8 @@ export const CadAssembly = Schema.Struct({
   sources: Schema.Array(CadShapeSource),
   /** As Onshape lists them, each group followed by what is in it. */
   pieces: Schema.Array(CadAssemblyPiece),
+  /** Absent when they were not read, as in what an older Weaver saved. */
+  mates: Schema.optionalKey(CadMates),
 });
 export type CadAssembly = typeof CadAssembly.Type;
 

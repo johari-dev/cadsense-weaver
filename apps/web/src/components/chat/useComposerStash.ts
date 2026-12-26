@@ -13,7 +13,6 @@ import {
   type ComposerThreadDraftState,
   type PersistedComposerFileAttachment,
   type PersistedComposerImageAttachment,
-  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -303,21 +302,32 @@ export function useComposerStash(input: {
       const draftNow = getComposerDraft(composerDraftTarget);
       const composerFilesNow = draftNow?.files ?? [];
       const existingFileIds = new Set(composerFilesNow.map((file) => file.id));
-      const retainedUploadIds = new Set(
+      const seenUploadIds = new Set(
         composerFilesNow.flatMap((file) =>
           file.uploadedAttachmentId ? [file.uploadedAttachmentId] : [],
         ),
       );
-      const existingFileKeys = new Set(composerFilesNow.map(composerFileDedupKey));
       const reattachMarkers = composerFilesNow.filter(composerFileNeedsReattach);
       const restoredMarkerIds = new Set<string>();
-      const duplicateFiles: PersistedComposerFileAttachment[] = [];
+      const uploadsToRelease = new Map<string, string>();
       const markerReplacements: ComposerFileAttachment[] = [];
       const appendedFiles: ComposerFileAttachment[] = [];
       const unrestoredFileIds: string[] = [];
       for (const file of stashedFiles) {
         const expired = expiredAttachmentIds.has(file.attachmentId);
-        const key = composerFileDedupKey(file);
+        if (existingFileIds.has(file.id)) {
+          if (!expired && !seenUploadIds.has(file.attachmentId)) {
+            uploadsToRelease.set(file.attachmentId, file.id);
+          }
+          continue;
+        }
+        // Distinct uploads can share all their metadata. Only a missing file's
+        // reattach marker needs to match by name, size and MIME type.
+        if (seenUploadIds.has(file.attachmentId)) {
+          unrestoredFileIds.push(file.id);
+          continue;
+        }
+        seenUploadIds.add(file.attachmentId);
         const restored: ComposerFileAttachment = {
           type: "file",
           id: file.id,
@@ -330,42 +340,24 @@ export function useComposerStash(input: {
             ? {}
             : { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: environmentId }),
         };
-        if (existingFileIds.has(file.id)) {
-          if (!expired && !retainedUploadIds.has(file.attachmentId)) {
-            duplicateFiles.push(file);
-          }
-          continue;
-        }
         const reattachMarker = reattachMarkers.find(
           (marker) =>
             !restoredMarkerIds.has(marker.id) && composerFileMatchesReattachMarker(marker, file),
         );
         if (reattachMarker) {
           restoredMarkerIds.add(reattachMarker.id);
-          existingFileKeys.add(key);
           if (expired) {
             expiredFileNames.push(file.name);
             unrestoredFileIds.push(file.id);
           } else {
             existingFileIds.add(file.id);
-            retainedUploadIds.add(file.attachmentId);
             markerReplacements.push(restored);
           }
           continue;
         }
-        if (existingFileKeys.has(key)) {
-          if (!expired && !retainedUploadIds.has(file.attachmentId)) {
-            duplicateFiles.push(file);
-          }
-          unrestoredFileIds.push(file.id);
-          continue;
-        }
         existingFileIds.add(file.id);
-        existingFileKeys.add(key);
         if (expired) {
           expiredFileNames.push(file.name);
-        } else {
-          retainedUploadIds.add(file.attachmentId);
         }
         appendedFiles.push(restored);
       }
@@ -391,29 +383,16 @@ export function useComposerStash(input: {
         setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
         promptChanged = true;
       }
-      // A non-durable take can resurrect the stash entry after a reload;
-      // deleting these uploads would leave it pointing at nothing.
-      if (durable) {
-        for (const file of duplicateFiles) {
-          releasePersistedAttachmentUpload({
-            id: file.id,
-            environmentId,
-            attachmentId: file.attachmentId,
-          });
-        }
-        for (const file of skippedFiles) {
-          if (file.uploadedAttachmentId) {
-            releasePersistedAttachmentUpload({
-              id: file.id,
-              environmentId,
-              attachmentId: file.uploadedAttachmentId,
-            });
-          }
-        }
+      if (markerReplacements.length > 0) {
+        addComposerDraftFiles(composerDraftTarget, markerReplacements, { appendReference: true });
       }
-      const restoredFiles = [...markerReplacements, ...filesToAppend];
-      if (restoredFiles.length > 0) {
-        addComposerDraftFiles(composerDraftTarget, restoredFiles, { appendReference: true });
+      if (filesToAppend.length > 0) {
+        addComposerDraftFiles(composerDraftTarget, filesToAppend, {
+          allowDuplicates: true,
+          appendReference: true,
+        });
+      }
+      if (markerReplacements.length > 0 || filesToAppend.length > 0) {
         const restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
         if (restoredFilePrompt !== undefined && restoredFilePrompt !== promptRef.current) {
           promptRef.current = restoredFilePrompt;
@@ -422,6 +401,28 @@ export function useComposerStash(input: {
           );
           setComposerTrigger(null);
           promptChanged = true;
+        }
+      }
+      for (const file of skippedFiles) {
+        if (file.uploadedAttachmentId) uploadsToRelease.set(file.uploadedAttachmentId, file.id);
+      }
+      // A non-durable take can resurrect the stash entry after a reload.
+      // Even after a durable take, another draft, send or stash can own the upload.
+      if (durable && uploadsToRelease.size > 0) {
+        const { draftsByThreadKey, sendingDraftsByThreadKey } = useComposerDraftStore.getState();
+        for (const draft of [
+          ...Object.values(draftsByThreadKey),
+          ...Object.values(sendingDraftsByThreadKey),
+        ]) {
+          for (const file of draft.files) {
+            if (file.uploadedAttachmentId) uploadsToRelease.delete(file.uploadedAttachmentId);
+          }
+        }
+        for (const stash of usePromptStashStore.getState().entries) {
+          for (const file of stash.files ?? []) uploadsToRelease.delete(file.attachmentId);
+        }
+        for (const [attachmentId, id] of uploadsToRelease) {
+          releasePersistedAttachmentUpload({ id, environmentId, attachmentId });
         }
       }
     }

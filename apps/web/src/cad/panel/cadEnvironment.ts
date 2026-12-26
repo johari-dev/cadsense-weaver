@@ -29,7 +29,7 @@ const rereadOnNewRevision = {
 };
 
 /**
- * The CAD calls a client makes. Only `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
+ * The CAD calls a client makes. Only `readLink`, `importPartStudio`, `setTarget`, `sync`, `apply`, `merge`, `checkMerge`,
  * `discard`, `openAssembly` and `syncAssembly` reach Onshape.
  */
 export const cadEnvironment = {
@@ -49,6 +49,11 @@ export const cadEnvironment = {
         assembly(target),
         (result) => AsyncResult.getOrElse(result, () => null)?.revision ?? null,
       ),
+  }),
+  /** What a pasted link leads to. Changes nothing. */
+  readLink: createEnvironmentRpcCommand(connectionAtomRuntime, {
+    label: "environment-command:cad:read-link",
+    tag: CAD_WS_METHODS.readLink,
   }),
   openAssembly: createEnvironmentRpcCommand(connectionAtomRuntime, {
     label: "environment-command:cad:open-assembly",

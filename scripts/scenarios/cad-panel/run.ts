@@ -373,7 +373,12 @@ chapter("The ordinary way", async () => {
   await step("Another link is refused", async () => {
     await panel().getByLabel("Onshape link").fill("https://cad.onshape.com/documents");
     await button("Open").click();
-    await sees("This link does not open an Onshape Part Studio or assembly.");
+    await sees("This is not the link of an Onshape document.");
+  });
+  await step("A link without access says so", async () => {
+    await panel().getByLabel("Onshape link").fill(Onshape.PRIVATE_LINK);
+    await button("Open").click();
+    await sees("Your Onshape account can't open this link.");
   });
   await step("The Part Studio opens, and says that Onshape gave no shape", async () => {
     onshape.withholdShape(true);
@@ -2169,25 +2174,82 @@ chapter("New parts on the robot", async () => {
     await button("Fade the robot").waitFor();
     await seesLiveModel(page);
   });
-  await step("One brace moves up by an arrow, and then exactly", async (page) => {
-    await row("Tower brace <1>").click();
+  const movedUp = () => panel().getByRole("textbox", { name: "Moved Up, in millimeters" });
+  /** Up on the screen, whichever way the robot stands. */
+  const dragUp = async (page: Page) => {
     const up = panel().getByRole("slider", { name: "Move Up", exact: true });
     await up.waitFor();
     const box = (await up.boundingBox())!;
-    // Up on the screen, whichever way the robot stands.
     const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
     await page.mouse.move(from.x, from.y - 20, { steps: 4 });
     await page.mouse.up();
-    const field = panel().getByRole("textbox", { name: "Moved Up, in millimeters" });
-    await until("the arrow to have moved it up", async () => Number(await field.inputValue()) > 0);
-    const dragged = await field.inputValue();
-    await field.fill("60");
-    await field.press("Enter");
-    await until("the exact number", async () => (await field.inputValue()) === "60");
+  };
+  await step("One brace moves up by an arrow, and then exactly", async (page) => {
+    await row("Tower brace <1>").click();
+    await dragUp(page);
+    await until(
+      "the arrow to have moved it up",
+      async () => Number(await movedUp().inputValue()) > 0,
+    );
+    const dragged = await movedUp().inputValue();
+    await movedUp().fill("60");
+    await movedUp().press("Enter");
+    await until("the exact number", async () => (await movedUp().inputValue()) === "60");
     return [`Dragged up by ${dragged} mm`];
   });
+  await step(
+    "The undo key right after a drag is for the brace, and for no thread",
+    async (page) => {
+      // For some seconds after this, the thread list offers to undo it by the same key.
+      const link = await startThread(page, projectId, "Settled before a drag");
+      const thread = page.locator(
+        `li[data-thread-item$=":${decodeURIComponent(link.split("/").at(-1)!)}"]`,
+      );
+      const isThere = async () => (await thread.count()) > 0;
+      await until("the other thread", isThere);
+      const threadId = await currentThread(page);
+      const places = async () => {
+        const placing = await ask(page, (client) =>
+          client["cad.subscribePlacing"]({ threadId }).pipe(Stream.runHead),
+        );
+        return Option.getOrThrow(placing)!.parts.map(({ place }) => place);
+      };
+      const before = await places();
+      // It is there once more for screen readers.
+      const offer = page.getByText("Ctrl+Z to undo").first();
+      await until("the other thread to be settled", async () => {
+        if (await offer.isVisible()) return true;
+        // Refused for as long as its agent still works, so it is asked again.
+        await thread.hover({ timeout: 1_000 });
+        await thread.getByRole("button", { name: "Settle thread" }).click({ timeout: 1_000 });
+        await page.waitForTimeout(300);
+        return offer.isVisible();
+      });
+      await dragUp(page);
+      await page.keyboard.press("Control+z");
+      // Only something that was undone can be redone.
+      await until("the drag to be undone", () => button("Redo placing").isEnabled());
+      const after = await places();
+      const shown = await movedUp().inputValue();
+      await page.keyboard.press("Control+Shift+Z");
+      await until(
+        "the drag to be there again",
+        async () => Number(await movedUp().inputValue()) > Number(shown),
+      );
+      await page.keyboard.press("Control+z");
+      await until(
+        "the drag to be undone again",
+        async () => (await movedUp().inputValue()) === shown,
+      );
+      return [
+        check("The brace is up by", shown, "60"),
+        check("It is where it was for the agent too", after, before),
+        check("The thread came back", await isThere(), false),
+      ];
+    },
+  );
   await step("Taken back and undone, it is where it was", async () => {
     await button("Take back").click();
     await sees("1 new part, not in Onshape.");
