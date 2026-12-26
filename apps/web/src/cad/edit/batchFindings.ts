@@ -36,28 +36,34 @@ export const featuresOnModel = (
     ? applyOperations(baseFeatures, rebuiltBy.plan.operations)
     : baseFeatures;
 
-/** What the last Apply found wrong, by the draft's own feature id. Null when Onshape gave no reason. */
-export const problemsByFeature = (
+/**
+ * The features that Onshape could not build when it checked this very draft, by the draft's own ids, each
+ * with the reason or null when Onshape gave none. Null when it has not checked the draft as it is now.
+ */
+export const failedInCheck = (
   batch: CadBatch | null,
   draft: Pick<CadDraft, "revision">,
-): ReadonlyMap<string, string | null> => {
+): ReadonlyMap<string, string | null> | null => {
   // After another edit nobody knows whether the problem is still there.
-  if (batch === null || batch.plan.draftRevision !== draft.revision) return new Map();
+  if (batch === null || batch.plan.draftRevision !== draft.revision) return null;
   const { state } = batch;
   const problems =
     state._tag === "failed" && state.failure._tag === "rebuild-failed"
       ? state.failure.problems
-      : [];
+      : state._tag === "ready-to-merge"
+        ? state.problems
+        : null;
+  if (problems === null) return null;
   const placeholders = placeholdersOf(batch);
   return new Map(
     problems
-      .filter(({ status, brokenBefore }) => status === "ERROR" && !brokenBefore)
+      .filter(({ status }) => status === "ERROR")
       .map(({ featureId, reason }) => [placeholders.get(featureId) ?? featureId, reason]),
   );
 };
 
-/** The features Onshape could not build either at the last sync. Of one that was changed since, nobody knows. */
-export const brokenInOnshape = ({
+/** The features that Onshape could not build at the last sync. Of one that was changed since, nobody knows. */
+export const failedAtSync = ({
   manifest,
   operations,
 }: Pick<CadDraft, "manifest" | "operations">): ReadonlySet<string> => {
