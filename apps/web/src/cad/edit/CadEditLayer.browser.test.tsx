@@ -1170,7 +1170,7 @@ it("says where to change what a configuration sets, beside the sizes to type", a
             },
     ),
   });
-  const note = panel.screen.getByText("The configuration sets part of this feature");
+  const note = panel.screen.getByText(/^The configuration sets part of this feature/);
   const none = panel.screen.getByText("This feature has no sizes to type.");
   const row = (name: RegExp) => panel.screen.getByRole("button", { name });
   await row(/\d+ features/).click();
