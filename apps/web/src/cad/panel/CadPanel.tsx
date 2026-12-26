@@ -490,7 +490,10 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             link={link}
             leavesCopies={leavesCopies}
             onGone={() => {
-              if (source._tag !== "milestone") return setEmptyNow(mainRevision ?? null);
+              if (source._tag === "synced") setEmptyNow(mainRevision ?? null);
+              // A newer rebuild of the draft has taken the place of this one, and comes by itself.
+              if (source._tag !== "milestone") return;
+              // It can take minutes, so the hold ends here and does not bring it up in the middle of something.
               if (choice === null || choice.isRepeat) return;
               const again = { ...choice, id: Symbol(), isRepeat: true };
               setLookingAt((now) => now && { ...now, choice: again });

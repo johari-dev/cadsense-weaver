@@ -175,7 +175,8 @@ export function CadFirstSend(props: {
         </form>
       )}
       {showsMilestone ? (
-        <p role="status" className="text-muted-foreground">
+        // Not true while the draft is held. Its place stays, or the button would move away from under it.
+        <p role="status" className={cn("text-muted-foreground", isHeld && "invisible")}>
           <T>The model shows a milestone. Choose Now to send your draft.</T>
         </p>
       ) : null}

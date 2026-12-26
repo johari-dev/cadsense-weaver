@@ -1147,11 +1147,18 @@ it("H4 H6 a shape that is gone comes back or takes the button along, each time",
     await expect.poll(app.model, SLOW).toBe("local");
   }
 
+  // A newer rebuild has replaced the draft's shape, which says nothing about Onshape's.
+  await gears.click();
+  await expect.poll(app.model, SLOW).toBe("milestone");
+  app.replaced.add(rebuiltHere(30).modelId!);
+  await press("b");
+  await expect.element(page.getByText(/no model to show/)).toBeVisible();
+  await letGo("b");
+  await act(() => app.cad.set({ draft: draftOf([], 31) }));
+  await expect.element(hold).toBeVisible();
+
   // Onshape has features of the part and nothing to draw.
   app.synced.isThere = false;
-  await gears.click();
-  await act(() => app.cad.set({ draft: { ...draftOf([], 31) } }));
-  await expect.poll(app.model, SLOW).toBe("milestone");
   await press("b");
   await expect.element(hold).not.toBeInTheDocument();
   await expect.poll(app.model, SLOW).toBe("milestone");
