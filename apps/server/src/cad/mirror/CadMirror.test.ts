@@ -927,6 +927,67 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
       }),
     );
 
+    // W4 and W6 of the send from the robot: nobody asked for this import by itself.
+    it.effect("gives way to the import of a send only as the send knew it", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const { onshape, mirror } = world;
+        const isWanted = Effect.void;
+        /** While Onshape answers the import, which has looked at the copy once by then. */
+        const meanwhile = (work: Effect.Effect<void>) => {
+          let isDone = false;
+          onshape.before = (path) => {
+            if (isDone || !path.endsWith("/features")) return Effect.void;
+            isDone = true;
+            return work;
+          };
+        };
+        const kept = Effect.gen(function* () {
+          const { manifest, workingFeatures } = yield* world.draft;
+          return { manifest, names: names(workingFeatures) };
+        });
+
+        // Opened or started since the send found none. Either waits for an import that is running.
+        yield* world.startPart();
+        const none = { revision: null, isWanted };
+        const refused = yield* Effect.flip(mirror.importPartStudio({ threadId, url: URL }, none));
+        expect(refused).toEqual(requestError("draft-changed"));
+        expect(yield* kept).toEqual({ manifest: null, names: [] });
+
+        // Without edits an ordinary import takes its place, and this one only at that revision.
+        const { revision } = yield* world.draft;
+        const input = { threadId, url: URL, discardRevision: revision };
+        meanwhile(
+          world.editWorking((features) => [...features, added("meanwhile")]).pipe(Effect.orDie),
+        );
+        const edited = mirror.importPartStudio(input, { revision, isWanted });
+        expect(yield* Effect.flip(edited)).toEqual(requestError("draft-changed"));
+        expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
+
+        // What it was for has changed.
+        const now = { ...input, discardRevision: (yield* world.draft).revision };
+        let isGone = false;
+        meanwhile(Effect.sync(() => void (isGone = true)));
+        const only = {
+          revision: now.discardRevision,
+          isWanted: Effect.suspend(() =>
+            isGone ? Effect.fail(requestError("places-changed")) : Effect.void,
+          ),
+        };
+        expect(yield* Effect.flip(mirror.importPartStudio(now, only))).toEqual(
+          requestError("places-changed"),
+        );
+        expect(yield* kept).toEqual({ manifest: null, names: ["meanwhile"] });
+
+        isGone = false;
+        onshape.before = () => Effect.void;
+        const opened = yield* mirror.importPartStudio(now, only);
+        const draft = yield* world.draft;
+        expect(draft.revision).toBe(opened);
+        expect(draft.manifest).not.toBeNull();
+      }),
+    );
+
     it.effect("gives way to an import only when its features may go", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

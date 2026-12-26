@@ -2939,9 +2939,13 @@ const make = Effect.gen(function* () {
   const openForPlaces = Effect.fn("CadBatches.openForPlaces")(function* (
     threadId: ThreadId,
     ref: Ref,
-    { on }: NonNullable<CadApplyInput["placing"]>,
+    placing: NonNullable<CadApplyInput["placing"]>,
     closes: number | undefined,
   ) {
+    const { on } = placing;
+    const isWanted = Effect.asVoid(placedSends.requireAsSeen({ threadId, ...placing }));
+    // Before anything is closed for them.
+    yield* isWanted;
     const open = yield* mirror.readDraft({ threadId }).pipe(
       Effect.catchIf(
         (error) => error._tag === "CadRequestError" && error.reason === "no-local-copy",
@@ -2960,19 +2964,30 @@ const make = Effect.gen(function* () {
       const ways = { sameSource: false, landed: "already-merged" } as const;
       yield* requireOver(threadId, ref, previous, ways);
     }
-    const found = yield* placedSends.studios({ threadId, on });
-    const studios = found.slice(0, MOST_TO_OPEN);
-    let agreed = closes;
-    for (const elementId of studios) {
-      yield* mirror.importPartStudio({
-        threadId,
-        url: `https://cad.onshape.com/documents/${on.documentId}/w/${on.workspaceId}/e/${elementId}`,
-        ...(agreed !== undefined && { discardRevision: agreed }),
-      });
-      agreed = undefined;
+    let revision = open?.revision ?? null;
+    const tried: Array<OnshapeElementId> = [];
+    let next = yield* placedSends.studioFor({ threadId, on, tried });
+    while (next !== null) {
+      tried.push(next);
+      revision = yield* mirror.importPartStudio(
+        {
+          threadId,
+          url: `https://cad.onshape.com/documents/${on.documentId}/w/${on.workspaceId}/e/${next}`,
+          ...(revision !== null && { discardRevision: revision }),
+        },
+        { revision, isWanted },
+      );
       const draft = yield* mirror.readDraft({ threadId });
+      // Somebody worked on it already, which the user has not seen.
+      if (draft.revision !== revision) return yield* requestError("draft-changed");
       // Nothing can be sent through one whose rollback bar somebody has left in the middle.
-      if (draft.manifest?.isRolledToEnd === true || elementId === studios.at(-1)) return draft;
+      const isUsable = draft.manifest?.isRolledToEnd === true;
+      next =
+        isUsable || tried.length === MOST_TO_OPEN
+          ? null
+          : yield* placedSends.studioFor({ threadId, on, tried });
+      // Without a better one, the send says what is wrong with this one, which is open now.
+      if (next === null) return draft;
     }
     return yield* requestError("no-part-studio");
   });

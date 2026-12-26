@@ -94,13 +94,16 @@ export class CadAssemblies extends Context.Service<
       CadLocalError
     >;
     /**
-     * The Part Studios of its own document that what is placed can be sent through, the best first: those it
-     * has parts of, beginning with the one with the fewest, or else any tab that Onshape has now. None when
-     * there is none. Fails with `places-changed` when another assembly is open than `on`.
+     * The best Part Studio of its own document to send what is placed through, other than `tried`: of those it
+     * has parts of the one with the fewest, or else any tab that Onshape has now. Null when there is none.
+     * Fails with `places-changed` when another assembly is open than `on`.
      */
-    readonly studios: (
-      input: CadThreadInput & { readonly on: CadPlacedOn },
-    ) => Effect.Effect<ReadonlyArray<OnshapeElementId>, CadError>;
+    readonly studioFor: (
+      input: CadThreadInput & {
+        readonly on: CadPlacedOn;
+        readonly tried: ReadonlyArray<OnshapeElementId>;
+      },
+    ) => Effect.Effect<OnshapeElementId | null, CadError>;
     /** Asks for the versions of the `tabs` of `readFrom` as of the last sync, for a robot saved without them. */
     readonly learnTabVersions: (input: CadThreadInput) => Effect.Effect<void, CadError>;
     /**
@@ -666,8 +669,8 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const studios: CadAssemblies["Service"]["studios"] = Effect.fn("CadAssemblies.studios")(
-    function* ({ threadId, on }) {
+  const studioFor: CadAssemblies["Service"]["studioFor"] = Effect.fn("CadAssemblies.studioFor")(
+    function* ({ threadId, on, tried }) {
       const { saved } = yield* find(threadId);
       if (saved === null) return yield* refuse("no-assembly");
       const { ref, sources, pieces } = saved.assembly;
@@ -679,15 +682,17 @@ const make = Effect.gen(function* () {
         const known = kinds.get(source.elementId) ?? new Set();
         kinds.set(source.elementId, known.add(shape.partId));
       }
-      if (kinds.size > 0)
-        return [...kinds].toSorted(([, a], [, b]) => a.size - b.size).map(([id]) => id);
+      for (const id of tried) kinds.delete(id);
+      const [own] = [...kinds].toSorted(([, a], [, b]) => a.size - b.size);
+      if (own !== undefined) return own[0];
       // As they are now: the user may just have added one because none was there.
       const accountId = yield* OnshapeBridge.signedInAccount(bridge);
       const { microversion } = PartStudioReads.make(bridge, ref, accountId);
       const { tabs } = yield* readTabs({ bridge, tab: ref, accountId }, yield* microversion);
-      return tabs.flatMap(({ id, elementType }) =>
-        elementType === "PARTSTUDIO" ? OnshapeElementId.make(id) : [],
-      );
+      const isLeft = ({ id, elementType }: (typeof tabs)[number]) =>
+        elementType === "PARTSTUDIO" && !tried.some((one) => one === id);
+      const other = tabs.find(isLeft);
+      return other === undefined ? null : OnshapeElementId.make(other.id);
     },
   );
 
@@ -810,7 +815,7 @@ const make = Effect.gen(function* () {
     read,
     readFrom,
     learnTabVersions,
-    studios,
+    studioFor,
     drawWith,
     shapeOf,
     loadShape,

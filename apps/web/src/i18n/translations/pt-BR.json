@@ -4580,6 +4580,7 @@
   "0856e7e2cfcf77fc": ["Ir para ", ["name"]],
   "f5249b8515931c8c": "Sua peça foi enviada para um documento diferente do documento do robô. Descarte isso ao lado da peça e depois envie daqui.",
   "87b633905aebaa42": "As últimas alterações da sua peça ainda estão abertas. Conclua-as primeiro junto à peça.",
+  "c666570d3f8f6f49": "As peças novas mudaram desde este envio. Conclua-o acima e depois envie-as de novo.",
   "9d94144bb6f481c2": [
     [
       "count",
@@ -8314,6 +8315,7 @@
     " está em outro documento, por isso será fechado."
   ],
   "e5f25997aa2f70c4": "O que você ou um agente mudou nele e não mesclou será perdido, junto com o histórico. Para manter, cancele e envie primeiro ao lado da peça.",
+  "ad606abaa225a0f1": "Os passos de desfazer e refazer dela se perdem.",
   "1d1423f4354e1006": "Fechar e enviar",
   "2732556a7815630e": "Descartar mudanças e enviar",
   "77f25281e8e28c98": "O robô é mais antigo que a peça aberta. Sincronize para atualizá-lo.",

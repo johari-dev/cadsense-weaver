@@ -3,6 +3,7 @@ import type {
   CadAssembly,
   CadBatch,
   CadLocalCopyStatus,
+  CadPlacing,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -91,7 +92,12 @@ export function RobotSend(props: {
     Dismissed,
   );
   const [isSaving, setSaving] = useState(false);
-  const [asksToClose, setCloses] = useState(false);
+  /** Fixed when the question opens, so a change made meanwhile is refused instead of lost or sent unseen. */
+  const [toClose, setToClose] = useState<{
+    readonly of: OpenCopy;
+    readonly placing: CadPlacing;
+    readonly isOpen: boolean;
+  } | null>(null);
   const reasonId = useId();
   /** What was on screen when the user pressed Send, which can save a number that was still being typed. */
   const pressed = useRef<number | null>(null);
@@ -104,6 +110,13 @@ export function RobotSend(props: {
   );
   const hasUnreadableEdits = copy !== null && copy.workingFilesProblem !== null;
   const isSignedOut = session?._tag === "signed-out";
+  const name = copy?.onshape?.name ?? gt`New part`;
+  /** It says there which edits they are, and how its last send stands. */
+  const showPart = (
+    <Button size="xs" variant="outline" onClick={props.onShowPart}>
+      {gt`Go to ${{ name }}`}
+    </Button>
+  );
   const notices = (
     <>
       {isOther ? (
@@ -127,12 +140,15 @@ export function RobotSend(props: {
         </div>
       )}
       {!hasUnreadableEdits ? null : (
-        <p>
-          <T>
-            Some edits to the working files could not be read, so they are not in the draft. Fix
-            them before you send.
-          </T>
-        </p>
+        <div className="flex flex-col items-start gap-2">
+          <p>
+            <T>
+              Some edits to the working files could not be read, so they are not in the draft. Fix
+              them before you send.
+            </T>
+          </p>
+          {showPart}
+        </div>
       )}
     </>
   );
@@ -147,13 +163,17 @@ export function RobotSend(props: {
     );
   // One without parts for this robot is of the open part alone, and shown beside that.
   const isBusyWithPart = batch !== null && !isOfRobot(batch, assembly);
-  if (batch !== null && !isBusyWithPart) {
-    return (
+  const card = batch === null || isBusyWithPart ? null : batch;
+  /** The last send has nothing more to ask, so the next one can go. */
+  const isOver = card !== null && shownBatch(latest, draft, dismissalOf(card)) === null;
+  const isBusyWithSend = card !== null && !isOver;
+  const lastSend =
+    card === null ? null : (
       <>
-        <BatchAnnouncement batch={batch} />
+        <BatchAnnouncement batch={card} />
         <CadBatchCard
-          key={batch.batchId}
-          batch={batch}
+          key={card.batchId}
+          batch={card}
           draft={isOther ? null : draft}
           isOfOtherPart={isOther}
           syncing={props.syncing}
@@ -163,14 +183,14 @@ export function RobotSend(props: {
           notices={notices}
           rebuiltModel={NO_MODEL}
           robot={{ placing, showsChanges: props.showsChanges }}
-          onDismiss={() => setDismissed(dismissalOf(batch))}
+          onDismiss={() => setDismissed(dismissalOf(card))}
           onAskBeforeSync={(question) => setAsked({ question, isOpen: true })}
         />
         {question}
       </>
     );
-  }
-  if (!hasNew) return null;
+  // As they were sent, they are on that card. The ones in Onshape leave the list, which is a change too.
+  if (!hasNew || card?.plan.placed?.revision === placing.revision) return lastSend;
   const changes = draft === null ? 0 : changeCount(draft);
   const count = placing.parts.length;
   const onPress = () => {
@@ -184,24 +204,19 @@ export function RobotSend(props: {
     setSaving(false);
     return now;
   };
-  const name = copy?.onshape?.name ?? gt`New part`;
   const isReady = canSendWith(copy, assembly);
   /** An open part that cannot go into the robot's document any more. */
   const isElsewhere = copy !== null && !isReady && !needsLink;
   // Closing that one would lose them, and Onshape cannot take them from another document like this.
   const stuck = isElsewhere ? placing.parts.filter((one) => one.part._tag === "draft") : [];
-  const send = async (closes?: number) => {
+  const send = async () => {
     if (isReady && draft === null) return;
     const now = await asSeen();
     if (now === null || now.parts.length === 0) return;
     if (isReady && draft !== null) await actions.apply(draft.revision, now);
-    else await actions.applyPlaces(now, closes);
+    else if (isElsewhere) setToClose({ of: copy, placing: now, isOpen: true });
+    else await actions.applyPlaces(now);
   };
-  const showPart = (
-    <Button size="xs" variant="outline" onClick={props.onShowPart}>
-      {gt`Go to ${{ name }}`}
-    </Button>
-  );
   /** What keeps the button from being used, and the way on. */
   const reason: { readonly text: string; readonly action?: ReactNode } | null = isBusyWithPart
     ? {
@@ -211,36 +226,43 @@ export function RobotSend(props: {
             : gt`Your part's last changes are still open. Finish them beside the part first.`,
         action: showPart,
       }
-    : stuck.length > 0
+    : isBusyWithSend
       ? {
-          text: gt`${plural(
-            { count: stuck.length },
-            {
-              one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is in another Onshape document. Take it back. Then paste the link of ${{ name }} under “Add a bought part”.`,
-              other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is in another Onshape document. Take them back. Then paste the link of ${{ name }} under “Add a bought part”.`,
-            },
-          )}`,
-          action: (
-            <Button size="xs" variant="outline" onClick={() => void newParts.takeBack(stuck)}>
-              {gt`${plural(
-                { count: stuck.length },
-                { one: part`Take it back`, other: part`Take them back` },
-              )}`}
-            </Button>
-          ),
+          text: gt`The new parts have changed since this send. Finish it above, then send them again.`,
         }
-      : props.syncing && actions.pending === null
-        ? { text: gt`Your part is being read from Onshape.` }
-        : actions.pending === "apply" && !isReady
-          ? { text: gt`Getting ready. This can take a moment.` }
-          : null;
+      : stuck.length > 0
+        ? {
+            text: gt`${plural(
+              { count: stuck.length },
+              {
+                one: part`${{ count: stuck.length }} new part is a copy of ${{ name }}, which is in another Onshape document. Take it back. Then paste the link of ${{ name }} under “Add a bought part”.`,
+                other: part`${{ count: stuck.length }} new parts are copies of ${{ name }}, which is in another Onshape document. Take them back. Then paste the link of ${{ name }} under “Add a bought part”.`,
+              },
+            )}`,
+            action: (
+              <Button size="xs" variant="outline" onClick={() => void newParts.takeBack(stuck)}>
+                {gt`${plural(
+                  { count: stuck.length },
+                  { one: part`Take it back`, other: part`Take them back` },
+                )}`}
+              </Button>
+            ),
+          }
+        : props.syncing && actions.pending === null
+          ? { text: gt`Your part is being read from Onshape.` }
+          : actions.pending === "apply" && !isReady
+            ? { text: gt`Getting ready. This can take a moment.` }
+            : null;
+  // The card of the last send has them.
   const hasNotices =
-    (isSignedOut && !needsLink && !link.isAsking) ||
-    actions.failed !== null ||
-    broken !== undefined ||
-    hasUnreadableEdits;
+    card === null &&
+    ((isSignedOut && !needsLink && !link.isAsking) ||
+      actions.failed !== null ||
+      broken !== undefined ||
+      hasUnreadableEdits);
   return (
     <>
+      {lastSend}
       {link.isAsking && copy !== null ? (
         <CadFirstSend
           threadRef={threadRef}
@@ -279,7 +301,7 @@ export function RobotSend(props: {
               >{gt`Choose an empty Part Studio first.`}</p>
             ) : null}
           </div>
-          {needsLink && !isBusyWithPart ? (
+          {needsLink && !isBusyWithPart && !isBusyWithSend ? (
             // Asking before the last batch is known could start on top of unfinished work.
             <CadSendButton
               key="link"
@@ -292,6 +314,7 @@ export function RobotSend(props: {
               aria-describedby={reason === null ? undefined : reasonId}
               disabled={
                 isBusyWithPart ||
+                isBusyWithSend ||
                 stuck.length > 0 ||
                 (isReady && draft === null) ||
                 // Sending before the last batch is known could start on top of unfinished work.
@@ -304,7 +327,7 @@ export function RobotSend(props: {
                 hasUnreadableEdits
               }
               onPointerDown={onPress}
-              onClick={() => (isElsewhere ? setCloses(true) : void send())}
+              onClick={() => void send()}
             />
           )}
         </div>
@@ -322,22 +345,12 @@ export function RobotSend(props: {
           {reason.action}
         </div>
       )}
-      {!isElsewhere ? null : (
-        <CadConfirm
-          open={asksToClose}
-          onOpenChange={setCloses}
-          title={gt`Close ${{ name }} and send?`}
-          description={gt`New parts go to Onshape through a Part Studio of the robot's document. ${{ name }} is in another document, so it closes.`}
-          warnings={
-            copy.operationCount === 0
-              ? []
-              : [
-                  gt`What you or an agent changed in it and did not merge is lost, and so is its history. To keep that, cancel and send it beside the part first.`,
-                ]
-          }
-          confirmLabel={copy.operationCount === 0 ? gt`Close and send` : gt`Drop changes and send`}
-          variant={copy.operationCount === 0 ? "default" : "destructive"}
-          onConfirm={() => void send(copy.draftRevision)}
+      {toClose === null ? null : (
+        <CloseQuestion
+          of={toClose.of}
+          open={toClose.isOpen}
+          onOpenChange={(isOpen) => setToClose({ ...toClose, isOpen })}
+          onConfirm={() => void actions.applyPlaces(toClose.placing, toClose.of.draftRevision)}
         />
       )}
       {hasNotices ? (
@@ -348,5 +361,33 @@ export function RobotSend(props: {
         </div>
       ) : null}
     </>
+  );
+}
+
+/** Asks before a part of another document makes room. */
+function CloseQuestion(props: {
+  readonly of: OpenCopy;
+  readonly open: boolean;
+  readonly onOpenChange: (isOpen: boolean) => void;
+  readonly onConfirm: () => void;
+}) {
+  const { of, ...dialog } = props;
+  const gt = useGT();
+  const name = of.onshape?.name ?? gt`New part`;
+  const hasChanges = of.operationCount > 0;
+  return (
+    <CadConfirm
+      {...dialog}
+      title={gt`Close ${{ name }} and send?`}
+      description={gt`New parts go to Onshape through a Part Studio of the robot's document. ${{ name }} is in another document, so it closes.`}
+      warnings={[
+        hasChanges
+          ? gt`What you or an agent changed in it and did not merge is lost, and so is its history. To keep that, cancel and send it beside the part first.`
+          : // Only the server knows whether undo or redo leads anywhere.
+            gt`Its undo and redo steps are lost.`,
+      ]}
+      confirmLabel={hasChanges ? gt`Drop changes and send` : gt`Close and send`}
+      variant={hasChanges ? "destructive" : "default"}
+    />
   );
 }

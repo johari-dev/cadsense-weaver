@@ -4556,6 +4556,7 @@
   "0856e7e2cfcf77fc": ["Gå till ", ["name"]],
   "f5249b8515931c8c": "Din del skickades till ett annat dokument än robotens. Kasta det bredvid delen och skicka den sedan härifrån.",
   "87b633905aebaa42": "Din dels senaste ändringar är fortfarande öppna. Slutför dem först vid delen.",
+  "c666570d3f8f6f49": "De nya delarna har ändrats sedan den här sändningen. Avsluta den ovan och skicka dem sedan igen.",
   "9d94144bb6f481c2": [
     [
       "count",
@@ -8267,6 +8268,7 @@
     " finns i ett annat dokument och stängs därför."
   ],
   "e5f25997aa2f70c4": "Det som du eller en agent har ändrat i den och inte slagit samman går förlorat, tillsammans med historiken. Avbryt och skicka det först vid delen om du vill behålla det.",
+  "ad606abaa225a0f1": "Dess steg för att ångra och göra om går förlorade.",
   "1d1423f4354e1006": "Stäng och skicka",
   "2732556a7815630e": "Släng ändringarna och skicka",
   "77f25281e8e28c98": "Roboten är äldre än den öppna delen. Synkronisera för att uppdatera den.",

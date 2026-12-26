@@ -4595,6 +4595,7 @@
   "0856e7e2cfcf77fc": ["Zu ", ["name"], " gehen"],
   "f5249b8515931c8c": "Dein Teil wurde in ein anderes Dokument als das des Roboters gesendet. Verwirf das beim Teil und sende es dann von hier.",
   "87b633905aebaa42": "Die letzten Änderungen deines Teils sind noch offen. Schließe sie zuerst beim Teil ab.",
+  "c666570d3f8f6f49": "Die neuen Teile haben sich seit diesem Senden geändert. Schließe es oben ab und sende sie dann noch einmal.",
   "9d94144bb6f481c2": [
     [
       "count",
@@ -8333,6 +8334,7 @@
     " liegt in einem anderen Dokument und wird deshalb geschlossen."
   ],
   "e5f25997aa2f70c4": "Was du oder ein Agent darin geändert und nicht zusammengeführt habt, geht verloren, samt Verlauf. Um es zu behalten, brich ab und sende es zuerst neben dem Teil.",
+  "ad606abaa225a0f1": "Seine Schritte zum Rückgängigmachen und Wiederholen gehen verloren.",
   "1d1423f4354e1006": "Schließen und senden",
   "2732556a7815630e": "Änderungen verwerfen und senden",
   "77f25281e8e28c98": "Der Roboter ist älter als das geöffnete Teil. Synchronisiere, um ihn zu aktualisieren.",

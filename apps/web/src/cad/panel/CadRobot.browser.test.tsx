@@ -1915,6 +1915,7 @@ it("W5 asks before it closes a part of another document, and says what is lost w
   await send.click();
   await expect.element(question).toMatchTextContent(/Close Gearbox plate and send\?/);
   await expect.element(question).not.toMatchTextContent(/is lost/);
+  await expect.element(question).toMatchTextContent(/Its undo and redo steps are lost\./);
   await question.getByRole("button", { name: "Cancel" }).click();
   await expect.element(question).not.toBeInTheDocument();
   expect(sent(app, "apply")).toEqual([]);
@@ -1924,8 +1925,13 @@ it("W5 asks before it closes a part of another document, and says what is lost w
   await send.click();
   await expect.element(question).toMatchTextContent(/did not merge is lost, and so is its history/);
   await shot("robot-send-close-part");
+  // While it is open, an agent works on both. The yes is to what the user saw, and the server refuses the rest.
+  const placing = { ...world.placing, revision: 8, parts: SPARES.slice(1) };
+  await act(() => app.cad.set({ draft: draftOf(CHANGES, 6), placing }));
   await question.getByRole("button", { name: "Drop changes and send" }).click();
-  await vi.waitFor(() => expect(sent(app, "apply")).toMatchObject([{ input: { closes: 5 } }]));
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([{ input: { closes: 5, placing: { revision: 7 } } }]),
+  );
   expect(sent(app, "apply")[0]!.input).not.toHaveProperty("revision");
 });
 
@@ -1953,6 +1959,43 @@ it("W6 W10 keeps the button, and says why it cannot be used and what to click", 
   await expect.element(send).toBeDisabled();
   await button("Go to Gearbox plate").click();
   await expect.element(button(/^Back to /)).toBeVisible();
+});
+
+it("W10 keeps the button beside the last send when new parts came after it", async () => {
+  const world = sendable(SPARES, []);
+  const ready = sentBatch(world);
+  await using app = await openRobot({ ...world, batch: ready });
+  await expect.element(page.getByRole("region", { name: "Ready to merge" })).toBeVisible();
+  // They are on the card, just as they are.
+  await expect.element(send).not.toBeInTheDocument();
+  const more = [...SPARES, { ...SPARES[0]!, placedId: CadPlacedId.make("placed-3") }];
+  await act(() => app.cad.set({ placing: { ...world.placing, revision: 8, parts: more } }));
+  await expect.element(page.getByText("3 new parts", { exact: true })).toBeVisible();
+  await expect.element(send).toBeDisabled();
+  await expect.element(send).toHaveAccessibleDescription(/^The new parts have changed since/);
+  await shot("robot-send-after-send");
+
+  // The first two are in Onshape now, and the open part has caught up.
+  const merged = { mergedInto: null, microversionId: id("7"), unchecked: false } as never;
+  const state = { _tag: "merged", ...(merged as object) } as CadBatchState;
+  const batch = { ...sentBatch(world, null, state), branchWorkspaceId: null };
+  const { manifest } = world.draft;
+  const microversionId = OnshapeMicroversionId.make(id("7"));
+  const source = { ...manifest.source, microversionId };
+  await act(() =>
+    app.cad.set({
+      batch,
+      draft: { ...world.draft, revision: 4, manifest: { ...manifest, source } },
+      placing: { ...world.placing, revision: 9, parts: more.slice(2) },
+    }),
+  );
+  await expect.element(page.getByRole("region", { name: "Merged" })).toBeVisible();
+  await send.click();
+  await vi.waitFor(() =>
+    expect(sent(app, "apply")).toMatchObject([
+      { input: { revision: 4, placing: { revision: 9 } } },
+    ]),
+  );
 });
 
 // The failures F1 to F12 of a part drawn from nothing are in the lane's list for placing parts.

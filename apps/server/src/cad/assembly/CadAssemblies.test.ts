@@ -51,6 +51,7 @@ const [DOCUMENT, OTHER, WORKSPACE, VERSION] = ["d", "e", "9", "3"].map(id) as [
   string,
   string,
 ];
+const SPARE = id("f");
 const [ROBOT, SECOND, PLATE, ARM, MOTOR] = ["a", "b", "4", "5", "6"].map(id) as [
   string,
   string,
@@ -1438,28 +1439,43 @@ robotTest("D17 lets go of a part's shape once the last source turned out to be e
   }),
 );
 
-robotTest("W2 W3 finds a Part Studio of its own document to send what is placed through", (world) =>
-  Effect.gen(function* () {
-    const { onshape } = world;
-    // The motor's document is another one. The arm's tab makes one kind of part, the plate's two.
-    onshape.assemblies[ROBOT] = [...robot, { name: "Rib", tab: PLATE, partId: "RIB" }];
-    onshape.assemblies[SECOND] = robot.filter(({ isLinked }) => isLinked);
-    const assemblies = yield* world.start;
-    const studios = (tab: string) => assemblies.studios({ threadId, on: onTab(tab) });
-    yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
-    yield* settled(assemblies);
-    const asked = onshape.calls.length;
-    assert.deepEqual<ReadonlyArray<string>>(yield* studios(ROBOT), [ARM, PLATE]);
-    // That is known here, without asking Onshape.
-    assert.lengthOf(onshape.calls, asked);
-    assert.strictEqual(yield* reasonOf(studios(SECOND)), "places-changed");
+robotTest(
+  "W2 W3 W7 finds a Part Studio of its own document to send what is placed through",
+  (world) =>
+    Effect.gen(function* () {
+      const { onshape } = world;
+      // The motor's document is another one. The arm's tab makes one kind of part, the plate's two.
+      onshape.assemblies[ROBOT] = [...robot, { name: "Rib", tab: PLATE, partId: "RIB" }];
+      onshape.assemblies[SECOND] = robot.filter(({ isLinked }) => isLinked);
+      onshape.studios = [];
+      const assemblies = yield* world.start;
+      const studioFor = (tab: string, ...tried: ReadonlyArray<string>) =>
+        assemblies.studioFor({
+          threadId,
+          on: onTab(tab),
+          tried: tried.map((one) => OnshapeElementId.make(one)),
+        });
+      yield* assemblies.open({ threadId, url: linkTo(ROBOT) });
+      yield* settled(assemblies);
+      const asked = onshape.calls.length;
+      assert.strictEqual(yield* studioFor(ROBOT), ARM);
+      assert.strictEqual(yield* studioFor(ROBOT, ARM), PLATE);
+      // That is known here, without asking Onshape.
+      assert.lengthOf(onshape.calls, asked);
+      assert.isNull(yield* studioFor(ROBOT, ARM, PLATE));
+      // One that the robot has no part of.
+      onshape.studios = [ARM, PLATE, SPARE];
+      onshape.now = id("7");
+      assert.strictEqual(yield* studioFor(ROBOT, ARM, PLATE), SPARE);
+      assert.strictEqual(yield* reasonOf(studioFor(SECOND)), "places-changed");
 
-    yield* assemblies.open({ threadId, url: linkTo(SECOND) });
-    yield* settled(assemblies);
-    assert.deepEqual<ReadonlyArray<string>>(yield* studios(SECOND), []);
-    // Somebody adds one, and nobody has synced since.
-    onshape.studios = [PLATE];
-    onshape.now = id("7");
-    assert.deepEqual<ReadonlyArray<string>>(yield* studios(SECOND), [PLATE]);
-  }),
+      onshape.studios = [];
+      yield* assemblies.open({ threadId, url: linkTo(SECOND) });
+      yield* settled(assemblies);
+      assert.isNull(yield* studioFor(SECOND));
+      // Somebody adds one, and nobody has synced since.
+      onshape.studios = [PLATE];
+      onshape.now = id("8");
+      assert.strictEqual(yield* studioFor(SECOND), PLATE);
+    }),
 );

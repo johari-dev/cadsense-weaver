@@ -4559,6 +4559,7 @@
   "0856e7e2cfcf77fc": ["Ir a ", ["name"]],
   "f5249b8515931c8c": "Tu pieza se envió a un documento distinto del del robot. Descártalo junto a la pieza y luego envíala desde aquí.",
   "87b633905aebaa42": "Los últimos cambios de tu pieza siguen abiertos. Termínalos primero junto a la pieza.",
+  "c666570d3f8f6f49": "Las piezas nuevas han cambiado desde este envío. Termínalo arriba y luego vuelve a enviarlas.",
   "9d94144bb6f481c2": [
     [
       "count",
@@ -8303,6 +8304,7 @@
     " está en otro documento, así que se cierra."
   ],
   "e5f25997aa2f70c4": "Lo que tú o un agente cambiasteis en ella y no fusionasteis se pierde, junto con su historial. Para conservarlo, cancela y envíalo antes junto a la pieza.",
+  "ad606abaa225a0f1": "Se pierden sus pasos para deshacer y rehacer.",
   "1d1423f4354e1006": "Cerrar y enviar",
   "2732556a7815630e": "Descartar cambios y enviar",
   "77f25281e8e28c98": "El robot es más antiguo que la pieza abierta. Sincroniza para actualizarlo.",

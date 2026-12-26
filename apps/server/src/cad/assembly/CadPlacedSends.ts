@@ -59,7 +59,11 @@ export class CadPlacedSends extends Context.Service<
      */
     readonly copiesOn: (input: CadThreadInput) => Effect.Effect<CadPlacedOn | null, CadLocalError>;
     /** As in `CadAssemblies`. */
-    readonly studios: CadAssemblies.CadAssemblies["Service"]["studios"];
+    readonly studioFor: CadAssemblies.CadAssemblies["Service"]["studioFor"];
+    /** Fails with `places-changed` when what is placed is not what the user saw any more. */
+    readonly requireAsSeen: (
+      input: CadThreadInput & Pick<CadPlacing, "on" | "revision">,
+    ) => Effect.Effect<CadPlacing, CadLocalError>;
     /** Whether they are all still placed, where they were. */
     readonly areAsTaken: (
       input: OnRobot & { readonly parts: ReadonlyArray<CadPlacedPart> },
@@ -96,15 +100,22 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
 
+  const requireAsSeen: CadPlacedSends["Service"]["requireAsSeen"] = Effect.fn(
+    "CadPlacedSends.requireAsSeen",
+  )(function* ({ threadId, on, revision }) {
+    const now = yield* placed.read({ threadId });
+    if (now.revision !== revision || !sameJson(now.on, on))
+      return yield* new CadRequestError({ reason: "places-changed" });
+    return now;
+  });
+
   const take: CadPlacedSends["Service"]["take"] = Effect.fn("CadPlacedSends.take")(function* ({
     threadId,
     on,
     revision,
     draftRevision,
   }) {
-    const now = yield* placed.read({ threadId });
-    if (now.revision !== revision || !sameJson(now.on, on))
-      return yield* new CadRequestError({ reason: "places-changed" });
+    const now = yield* requireAsSeen({ threadId, on, revision });
     const { assembly } = yield* assemblies.read({ threadId });
     // Another one was opened just now.
     if (!sameJson(placeOf(assembly), on))
@@ -183,7 +194,8 @@ const make = Effect.gen(function* () {
   return CadPlacedSends.of({
     take,
     copiesOn,
-    studios: assemblies.studios,
+    studioFor: assemblies.studioFor,
+    requireAsSeen,
     areAsTaken,
     rename: placed.rename,
     draftBodies: bodiesOfDraft,

@@ -4845,6 +4845,7 @@
   "0856e7e2cfcf77fc": ["Przejdź do ", ["name"]],
   "f5249b8515931c8c": "Twoja część została wysłana do innego dokumentu niż dokument robota. Odrzuć to przy części, a potem wyślij ją stąd.",
   "87b633905aebaa42": "Ostatnie zmiany Twojej części są wciąż otwarte. Najpierw dokończ je przy części.",
+  "c666570d3f8f6f49": "Nowe części zmieniły się od tego wysłania. Dokończ je powyżej, a potem wyślij je ponownie.",
   "9d94144bb6f481c2": [
     [
       "count",
@@ -8780,6 +8781,7 @@
     " jest w innym dokumencie, więc zostanie zamknięty."
   ],
   "e5f25997aa2f70c4": "To, co Ty lub agent w nim zmieniliście i nie scaliliście, przepadnie razem z historią. Aby to zachować, anuluj i najpierw wyślij to przy części.",
+  "ad606abaa225a0f1": "Jej kroki cofania i ponawiania przepadną.",
   "1d1423f4354e1006": "Zamknij i wyślij",
   "2732556a7815630e": "Odrzuć zmiany i wyślij",
   "77f25281e8e28c98": "Robot jest starszy niż otwarta część. Zsynchronizuj, aby go zaktualizować.",
