@@ -142,6 +142,7 @@ const startWorld = Effect.fn("startWorld")(function* (
     ThreadId,
     { readonly milestoneId: CadMilestoneId; readonly modelId: string; readonly bytes: string }
   >();
+  const saidOfDraft = new Map<ThreadId, unknown>();
   const kept = new Map<
     CadMilestoneId,
     {
@@ -212,6 +213,7 @@ const startWorld = Effect.fn("startWorld")(function* (
               savedMilestones.set(threadId, found.shape);
               return { modelId: found.shape.modelId, result: found.result };
             }).pipe(Effect.tap((found) => (found === null ? Effect.void : afterKept))),
+          noteDraftShape: () => Effect.void,
           keptMilestones: () => Effect.sync(() => new Set(kept.keys())),
           dropLocal: (threadId, of) =>
             Effect.sync(() => {
@@ -227,9 +229,10 @@ const startWorld = Effect.fn("startWorld")(function* (
               Effect.orDie,
               Effect.map((bytes) => {
                 const content = Buffer.from(bytes).toString("base64");
-                if (source._tag === "local")
+                if (source._tag === "local") {
+                  saidOfDraft.set(threadId, keep?.result);
                   saved.set(threadId, { revision: source.draftRevision, bytes: content });
-                else {
+                } else {
                   const { milestoneId, modelId } = source;
                   const shape = { milestoneId, modelId, bytes: content };
                   milestoneSaves.push(milestoneId);
@@ -255,6 +258,8 @@ const startWorld = Effect.fn("startWorld")(function* (
     savedMilestones,
     /** Shapes that stay when another milestone is built. */
     kept,
+    /** What the draft's own shape was stored with. */
+    saidOfDraft,
     /** One for each time a milestone was built and its shape stored. */
     milestoneSaves,
     /** As a sync does. */
@@ -1207,7 +1212,10 @@ it.live("S5 leaving a milestone ends its rebuild, and the draft's goes on", () =
       yield* world.until(mine, ({ rebuilding }) => rebuilding !== null);
       yield* Fiber.interrupt(looking);
       assert.isFalse(world.savedMilestones.has(mine));
-      assert.isNotNull((yield* Fiber.join(draft)).modelId);
+      const built = yield* Fiber.join(draft);
+      assert.isNotNull(built.modelId);
+      // N3: the shape can stand for this state later, with all that was said of it.
+      assert.deepEqual(world.saidOfDraft.get(mine), built);
       // Asked again, it still says what stops it.
       const again = yield* world.rebuildMilestone(milestone);
       assert.deepInclude(again.stop, { featureId: stuck.featureId, reason: "out-of-time" });

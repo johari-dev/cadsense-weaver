@@ -1924,7 +1924,11 @@ chapter("A part from nothing", async () => {
 
 chapter("A helper works on after its agent", async () => {
   const wish = "Let a helper set #width to 94 mm";
-  await step("Open the bracket", () => openBracket("A helper"));
+  let was = 0;
+  await step("Open the bracket", async (page) => {
+    await openBracket("A helper");
+    was = await widthOnScreen(page);
+  });
   await step("The change counts for the message that the helper was started for", async (page) => {
     await sendMessage(wish);
     // The agent's own work is over, its helper is not, and nothing has changed yet.
@@ -1944,13 +1948,7 @@ chapter("A helper works on after its agent", async () => {
   await step("Merged and synced, the shape from before it is still there", async (page) => {
     const inMain = onshape.mainSize("width");
     const showBefore = () => button("Show before this", lineUnder(page, wish)).click();
-    const compared = panel().getByRole("region", { name: /^Before .* compared with now$/ });
-    await showBefore();
-    await panel()
-      .getByRole("img", { name: /Local only\. Not checked by Onshape$/ })
-      .waitFor();
-    const was = await widthOnScreen(page);
-    await button("Close", compared).click();
+    // Nobody has looked at it until then.
     await sendDraft();
     await button("Merge 1 change").click();
     await confirm("Merge 1 change");

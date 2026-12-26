@@ -975,6 +975,91 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );
 
+  const saveDraft = Effect.fn("test.saveDraft")(function* (at: number, says: boolean, bytes = 5) {
+    const models = yield* CadModels.CadModels;
+    const fs = yield* FileSystem.FileSystem;
+    const threadId = thread("looks back");
+    const modelId = (1000 + at).toString(16).padStart(64, "0");
+    const modelPath = yield* fs.makeTempFileScoped();
+    yield* fs.truncate(modelPath, bytes);
+    const { onshapePath } = yield* models.shapesOf(threadId, base);
+    const source = { _tag: "local", draftRevision: at, modelId } as const;
+    const keep = { madeOf: "", result: { draft: at } };
+    const input = { threadId, source, modelPath, base, comparedWith: onshapePath };
+    expect(yield* models.saveLocal({ ...input, ...(says && { keep }) })).toBe(true);
+    return modelId;
+  });
+  const note = Effect.fn("test.note")(function* (
+    name: string,
+    draftRevision: number,
+    unchangedOf: typeof base | null = null,
+  ) {
+    const models = yield* CadModels.CadModels;
+    const [threadId, milestoneId] = [thread("looks back"), CadMilestoneId.make(name)];
+    const describe = (modelId: string) => ({ onshape: modelId });
+    const unchanged = unchangedOf && { base: unchangedOf, describe };
+    yield* models.noteDraftShape({ threadId, milestoneId, draftRevision, unchanged });
+    return models.keptMilestone(threadId, milestoneId, null);
+  });
+
+  it.effect("N2 N3 N7 N8 notes the draft's shape before it has another", () =>
+    Effect.gen(function* () {
+      const models = yield* CadModels.CadModels;
+      const threadId = thread("looks back");
+      yield* note("no record", 1);
+      const modelId = yield* saveDraft(3, true);
+      expect(yield* yield* note("already on", 4)).toBeNull();
+      const noted = yield* note("noted", 3);
+      yield* saveDraft(4, false);
+      // Older Weavers kept no word of what is left out, and it cannot be told from the shape.
+      expect(yield* yield* note("nothing said of it", 4)).toBeNull();
+      // It says of itself what it is made of only for a version from before a sync.
+      const milestoneId = CadMilestoneId.make("noted");
+      expect(yield* models.keptMilestone(threadId, milestoneId, "parts of now")).toBeNull();
+      yield* saveRecorded("looks back");
+      expect(yield* noted).toEqual({ modelId, result: { draft: 3 } });
+      const source = { _tag: "milestone", milestoneId, modelId } as const;
+      expect((yield* read("looks back", source)).byteLength).toBe(5);
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("N4 notes Onshape's shape only of what an unchanged draft is of", () =>
+    Effect.gen(function* () {
+      const { modelId } = yield* saveRecorded("looks back");
+      const elsewhere = { ...base, elementId: OnshapeElementId.make("e".repeat(24)) };
+      expect(yield* yield* note("changed", 1)).toBeNull();
+      expect(yield* yield* note("another base", 1, elsewhere)).toBeNull();
+      const noted = yield* note("unchanged", 1, base);
+      yield* (yield* CadModels.CadModels).dropSynced({
+        threadId: thread("looks back"),
+        base: { ...base, microversionId: OnshapeMicroversionId.make("f".repeat(24)) },
+        partsWithoutShape: 0,
+      });
+      expect(yield* noted).toEqual({ modelId, result: { onshape: modelId } });
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("N5 N6 a noted shape takes no place that somebody asked for, and the limits hold", () =>
+    Effect.gen(function* () {
+      const megabytes = 1024 ** 2;
+      const seen = yield* saveKept(1);
+      yield* saveDraft(1, true);
+      yield* note(seen.source.milestoneId, 1);
+      expect(yield* seen.again()).toEqual({ modelId: seen.source.modelId, result: { at: 1 } });
+      yield* saveDraft(2, true, 101 * megabytes);
+      expect(yield* yield* note("too large", 2)).toBeNull();
+      expect(yield* seen.again()).not.toBeNull();
+      yield* saveDraft(3, true, 60 * megabytes);
+      const older = yield* note("older", 3);
+      yield* saveDraft(4, true, 50 * megabytes);
+      const newer = yield* note("newer", 4);
+      expect(yield* older).toBeNull();
+      expect(yield* newer).not.toBeNull();
+      // Whoever still looks at the one that lost its place goes on seeing it.
+      expect((yield* read("looks back", seen.source)).source).toEqual(seen.source);
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("K6 keeps the 20 shapes that were used last", () =>
     Effect.gen(function* () {
       const [first, second] = [yield* saveKept(1), yield* saveKept(2)];

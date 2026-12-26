@@ -7,6 +7,7 @@ import {
   type CadImportInput,
   type CadLocalCopyStatus,
   type CadLocalError,
+  type CadLocalResult,
   type CadManifest,
   type CadPartLook,
   type CadMilestone,
@@ -1114,6 +1115,36 @@ const make = Effect.gen(function* () {
     return { ...described.milestone, canRestore: true } satisfies CadMilestone;
   });
 
+  /** Has the shape stay that the draft has now, for when a sync has made this state one to look at only. */
+  const noteShape = (threadId: ThreadId, copy: Kept, milestoneId: CadMilestoneId) => {
+    const { manifest, revision } = copy;
+    const count = operationsOf(copy).length + copy.variableChanges.length + looksOf(copy).length;
+    return models.noteDraftShape({
+      threadId,
+      milestoneId,
+      draftRevision: revision,
+      unchanged:
+        manifest === null || count > 0
+          ? null
+          : {
+              base: manifest.source,
+              describe: (modelId) =>
+                ({
+                  draftRevision: revision,
+                  features: copy.workingFeatures.map(({ featureId }) => ({
+                    featureId,
+                    status: manifest.featureStatuses[featureId] === "ERROR" ? "ERROR" : "OK",
+                    message: null,
+                    parameterId: null,
+                  })),
+                  stop: null,
+                  leftOut: [],
+                  modelId,
+                }) satisfies CadLocalResult,
+            },
+    });
+  };
+
   /**
    * Keeps the draft as it was before the agent's first edit for a message, which the user can go back to,
    * and counts what it has changed since. The caller holds the thread's lock. An edit is worth more than
@@ -1130,6 +1161,8 @@ const make = Effect.gen(function* () {
         // One that is there already is from an edit that was never saved.
         yield* kept.remove(folder, id);
         yield* kept.add(folder, yield* describe(copy, id, null, "agent"), REQUEST_LIMIT);
+        // On its own, because the edit must not wait for it. The draft's next shape takes longer.
+        yield* Effect.forkIn(noteShape(threadId, copy, id), scope);
       }
       const revision = known?.before ?? copy.revision;
       const before = yield* kept.read(folder, id);
