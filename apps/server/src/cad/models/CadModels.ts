@@ -53,8 +53,8 @@ import type { ModelDetails } from "./writeModelFile.ts";
 const SIZE_LIMIT_BYTES = 2 * 1024 ** 3;
 /** A client may still be downloading the model that a sync just replaced. */
 const UNUSED_KEEP_MS = 24 * 60 * 60_000;
-/** The same for a milestone's shape, once another one took its place. */
-const SPARE_KEEP_MS = 10 * 60_000;
+/** Nor does a file go, however full the disk is, this soon after somebody was told where to download it. */
+const DOWNLOAD_MS = 10 * 60_000;
 
 /** Folders of builds in progress. */
 const BUILD_PREFIX = "build-";
@@ -144,7 +144,7 @@ export class CadModels extends Context.Service<
       { readonly modelId: string; readonly result: unknown } | null,
       CadLocalError
     >;
-    /** Only the draft's shape, or only that of this milestone. */
+    /** The draft's shape, or that of this milestone, which is looked at from now on without one. */
     readonly dropLocal: (
       threadId: ThreadId,
       of:
@@ -287,12 +287,15 @@ const MAX_KEPT = 20;
 const MAX_KEPT_BYTES = 100 * 1024 ** 2;
 type Kept = NonNullable<ThreadModels["milestones"]>;
 /**
- * The shape of a milestone that somebody looks at from now on, and the newest others that fit beside it.
- * It stays itself however large it is. Null for one that is not to stay after the next.
+ * Somebody looks at this milestone from now on. Its own shape stays however large it is, beside the newest
+ * others that fit. Without `modelId` it has none to look at, and without `keep` it is gone after the next.
  */
 const lookedAt = (
   { milestones = [], ...models }: ThreadModels,
-  { modelId, milestoneId }: Pick<Kept[number], "modelId" | "milestoneId">,
+  {
+    modelId,
+    milestoneId,
+  }: { readonly modelId: string | null; readonly milestoneId: CadMilestoneId },
   keep: Kept[number] | null,
 ): ThreadModels => {
   const others = milestones.filter((one) => one.milestoneId !== milestoneId);
@@ -305,7 +308,7 @@ const lookedAt = (
   });
   return {
     ...models,
-    milestone: { modelId, milestoneId },
+    milestone: modelId === null ? null : { modelId, milestoneId },
     milestones: [...others.slice(from + 1), ...(keep === null ? [] : [keep])],
   };
 };
@@ -422,15 +425,22 @@ const make = Effect.gen(function* () {
         filePath: recordPath,
         contents: yield* encodeThreadModels(after),
       });
-      const stillUsed = new Set(usedBy(after));
-      yield* startUnusedAge(modelsOf(before).filter((modelId) => !stillUsed.has(modelId)));
+      const [needed, used] = [new Set(modelsOf(after)), new Set(usedBy(after))];
+      yield* startUnusedAge([
+        ...modelsOf(before).filter((modelId) => !needed.has(modelId)),
+        ...usedBy(before).filter((modelId) => needed.has(modelId) && !used.has(modelId)),
+      ]);
     },
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
   );
 
+  /** When somebody was last told where to download each file. */
+  const toldAt = new Map<string, number>();
   /** Where to download a model file, and how large it is. */
   const locate = Effect.fn("CadModels.locate")(function* (modelId: string) {
+    // Before looking for it, so that a cleanup under way leaves it from here on.
+    toldAt.set(modelPath(modelId), yield* Clock.currentTimeMillis);
     const { size } = yield* fs.stat(modelPath(modelId));
     const relativeUrl = yield* issueCadModelUrl(modelId).pipe(
       Effect.provideService(AssetSigner.AssetSigner, signer),
@@ -504,14 +514,19 @@ const make = Effect.gen(function* () {
           spareFor: spare.get(filePath) ?? [],
         });
     }
+    const isDownloading = (filePath: string) => {
+      const told = toldAt.get(filePath);
+      return told !== undefined && now - told < DOWNLOAD_MS;
+    };
+    for (const filePath of toldAt.keys()) if (!isDownloading(filePath)) toldAt.delete(filePath);
     const inOrder = unused.toSorted(
       (a, b) => Number(a.spareFor.length > 0) - Number(b.spareFor.length > 0) || a.since - b.since,
     );
     for (const { filePath, bytes, since, spareFor } of inOrder) {
       const isSpare = spareFor.length > 0;
-      if (total <= SIZE_LIMIT_BYTES && (isSpare || now - since < UNUSED_KEEP_MS)) break;
-      // Another window can still be downloading what it was shown a moment ago.
-      if (isSpare && now - since < SPARE_KEEP_MS) break;
+      const isOld = !isSpare && now - since >= UNUSED_KEEP_MS;
+      if (total <= SIZE_LIMIT_BYTES && !isOld) break;
+      if (!isOld && isDownloading(filePath)) continue;
       // Asked right before, because a build can begin at any time.
       if ([...building].some((shapes) => shapes.some((id) => id && modelPath(id) === filePath)))
         continue;
@@ -521,6 +536,8 @@ const make = Effect.gen(function* () {
           ...models,
           milestones: milestones.filter(({ modelId }) => modelPath(modelId) !== filePath),
         }));
+      // Someone who had read the record before that.
+      if (!isOld && isDownloading(filePath)) continue;
       yield* fs.remove(filePath);
       total -= bytes;
     }
@@ -805,15 +822,8 @@ const make = Effect.gen(function* () {
   ) {
     yield* update(threadId, (models) => {
       if (of._tag === "local") return models.local ? { ...models, local: null } : models;
-      const isIt = (one: { readonly milestoneId: CadMilestoneId } | null | undefined) =>
-        one?.milestoneId === of.milestoneId;
-      const { milestone, milestones = [] } = models;
-      return isIt(milestone) || milestones.some(isIt)
-        ? {
-            ...models,
-            milestone: isIt(milestone) ? null : (milestone ?? null),
-            milestones: milestones.filter((one) => !isIt(one)),
-          }
+      return models.milestone || models.milestones?.length
+        ? lookedAt(models, { ...of, modelId: null }, null)
         : models;
     }).pipe(files.withPermit);
   }, Effect.catch(localFailed));
@@ -837,7 +847,13 @@ const make = Effect.gen(function* () {
               );
         // Built again since, it can hold more or less than whoever asks was told.
         if (kept?.modelId !== modelId) return yield* new CadRequestError({ reason: "no-model" });
-        return yield* describe({ modelId, source });
+        return yield* describe({ modelId, source }).pipe(
+          Effect.catchIf(
+            (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+            // It made room since the record was read.
+            () => Effect.fail(new CadRequestError({ reason: "no-model" })),
+          ),
+        );
       }
       const model =
         source._tag === "synced" ? synced : batch?.batchId === source.batchId ? batch : null;

@@ -946,7 +946,8 @@ it.layer(layerTest)("CadModels", (it) => {
 
       yield* models.dropLocal(threadId, second.source);
       expect(yield* second.again()).toBeNull();
-      expect(yield* lookedAt).toBe(first.source.milestoneId);
+      expect(yield* lookedAt).toBeNull();
+      expect(yield* first.again()).not.toBeNull();
       expect(yield* third.again()).not.toBeNull();
 
       yield* saveRecorded("looks back");
@@ -992,22 +993,48 @@ it.layer(layerTest)("CadModels", (it) => {
     }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect(
+    "K6 K9 one too large to stay goes once nobody looks at it, also without another shape",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const models = yield* CadModels.CadModels;
+        const threadId = thread("looks back");
+        const large = yield* saveKept(1, 101 * 1024 ** 2);
+        yield* models.dropLocal(threadId, {
+          _tag: "milestone",
+          milestoneId: CadMilestoneId.make("without a shape"),
+        });
+        expect(yield* large.again()).toBeNull();
+        expect((yield* models.shapesOf(threadId, base)).milestoneId).toBeNull();
+
+        // One that left the list is still being downloaded.
+        const next = yield* saveKept(2, 60 * 1024 ** 2);
+        yield* read("looks back", next.source);
+        yield* saveKept(3, 60 * 1024 ** 2);
+        yield* fs.truncate(large.filePath, 2 * 1024 ** 3);
+        yield* saveShape("robot", "RAIL");
+        expect(yield* next.again()).toBeNull();
+        expect(yield* fs.exists(next.filePath)).toBe(true);
+        expect(yield* fs.exists(large.filePath)).toBe(false);
+      }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("K9 only shapes that nobody looks at make room when the disk needs it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const first = yield* saveKept(1);
       yield* fs.truncate(first.filePath, 2 * 1024 ** 3);
-      // The disk stamps files with the real time, so the test clock starts there.
-      const { mtime } = yield* fs.stat(first.filePath);
-      yield* TestClock.setTime(Option.getOrThrow(mtime).getTime());
       // Too much by now, but it is the one that is looked at.
-      yield* TestClock.adjust("1 hour");
       yield* saveShape("robot", "RAIL");
       expect(yield* fs.exists(first.filePath)).toBe(true);
-      // Another window can still be downloading it.
+      // Another window was told a moment ago where to download it.
+      yield* read("looks back", first.source);
       const second = yield* saveKept(2);
+      yield* TestClock.adjust("9 minutes");
+      yield* saveShape("robot", "SPRING");
       expect(yield* fs.exists(first.filePath)).toBe(true);
-      yield* TestClock.adjust("11 minutes");
+      yield* TestClock.adjust("2 minutes");
       yield* saveShape("robot", "MOTOR");
       expect(yield* fs.exists(first.filePath)).toBe(false);
       // Not a broken disk, so the panel has it built again.
