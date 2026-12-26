@@ -8,6 +8,7 @@ import {
   type CadMilestone,
   type CadMilestoneId,
   type CadModelSource,
+  type CadRequestState,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -41,7 +42,7 @@ import { NO_MODEL } from "../edit/useBatchChecks";
 import { moveAlong } from "../moveAlong";
 import type { CadViewer } from "../viewer/cadViewerTypes";
 import { BatchAnnouncement, CadBatchCard } from "./CadBatchCard";
-import { CadChangeList } from "./CadChangeList";
+import { CadChangeList, type RenamePart } from "./CadChangeList";
 import { cadEnvironment } from "./cadEnvironment";
 import { cadFailureText, modelFailureText } from "./cadErrorText";
 import { type MilestoneChoice, useMilestoneShape } from "./useMilestoneShape";
@@ -68,8 +69,10 @@ import { CadSyncButton, CadSyncQuestion, type SyncQuestion } from "./CadSyncButt
 import { useMarkedPlaces } from "./CadShapeCheck";
 import { CadSection } from "./CadSection";
 import { CadMeasure, CadViewTools } from "./CadViewTools";
-import { changeCount, lengthUnit } from "./cadChanges";
+import { changeCount, lengthUnit, type OwnParts, renamed } from "./cadChanges";
+import { changedElsewhere, saveProblem } from "../edit/cadEditing";
 import { type InUse, useFollowAgent } from "./followAgent";
+import { tellShown, tookOver, useLookBack } from "./lookBack";
 import { discardWith, type LinkQuestion } from "./linkQuestion";
 import { isOn } from "./newParts";
 import { useRobotOrPart } from "./robotOrPart";
@@ -87,6 +90,8 @@ interface CadPanelProps {
   readonly threadRef: ScopedThreadRef;
   readonly visible: boolean;
 }
+
+const NO_REQUESTS: ReadonlyArray<CadRequestState> = [];
 
 /** One thread's Part Studio: the model fills the panel and everything else floats over it. */
 export default function CadPanel({ threadRef, visible }: CadPanelProps) {
@@ -176,10 +181,30 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     readonly branch: string | null;
     readonly isWanted: boolean;
   } | null>(null);
+  const requests = useEnvironmentQueryData(cadEnvironment.requests(target)) ?? NO_REQUESTS;
+  const asked = useLookBack(threadRef, (now) => now.asked);
+  /** The last wish from the chat that the panel has taken over. */
+  const [takenId, setTakenId] = useState<symbol | null>(null);
+  // Asking counts as a click in the panel, so that the agent's next edit elsewhere does not take it away.
+  const noteWish = useEffectEvent(onTouch);
+  const goToPart = useEffectEvent(() => choose("part"));
+  const askedId = asked?.id;
+  const isRobotShown = robotOnScreen(assembly, partNow) !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat is outside this tree, and what it asks for is of the part, wherever the agent works
+  useEffect(() => {
+    if (askedId === undefined) return;
+    noteWish();
+    if (isRobotShown) goToPart();
+    // Again if the agent changes the robot before the part is there to take the wish over.
+  }, [askedId, isRobotShown]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- or the chat would ask again when the panel comes back
+  useEffect(() => {
+    if (takenId !== null) tookOver({ environmentId, threadId }, takenId);
+  }, [takenId, environmentId, threadId]);
+  /** Milestones, and the drafts from before each message, which are not among them. */
+  const known = [...(milestonesQuery.data ?? []), ...requests.map((one) => one.before)];
   // One that has left the list has nobody to be built for.
-  const isListed = milestonesQuery.data?.some(
-    (one) => one.milestoneId === lookingAt?.choice.milestoneId,
-  );
+  const isListed = known.some((one) => one.milestoneId === lookingAt?.choice.milestoneId);
   const choice = isListed && lookingAt?.threadKey === threadKey ? lookingAt.choice : null;
   const milestoneShape = useMilestoneShape(
     threadRef,
@@ -191,6 +216,12 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
   /** What can be seen, as the model says. While a shape loads, that is still the one before it. */
   const [seen, setSeen] = useState<(SeenShape & { readonly threadKey: string }) | null>(null);
   const onScreen = seen?.threadKey === threadKey ? seen : null;
+  const shownId = (visible && onScreen?.facts.milestone?.milestoneId) || null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the chat says beside the message which one is on screen
+  useEffect(() => {
+    tellShown({ environmentId, threadId }, shownId);
+    return () => tellShown({ environmentId, threadId }, null);
+  }, [shownId, environmentId, threadId]);
 
   const content = () => {
     if (localCopy.data === null) {
@@ -288,7 +319,8 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const isHeld =
       isInUse && (branch === null || held.branch === branch) && canStay[held.source._tag];
     const milestones = (milestonesQuery.data ?? []).filter((one) => isOfPart(one, copy));
-    const milestone = milestones.find((one) => one.milestoneId === choice?.milestoneId) ?? null;
+    const found = known.find((one) => one.milestoneId === choice?.milestoneId);
+    const milestone = found !== undefined && isOfPart(found, copy) ? found : null;
     // It gives way for good, or it would be back on screen once the branch is gone.
     if (choice !== null && lookingAt?.isWanted && branch !== null && lookingAt.branch !== branch) {
       setLookingAt({ ...lookingAt, isWanted: false });
@@ -313,13 +345,22 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     const lookAt = (next: CadMilestoneId | null) => {
       if (next === null) return setLookingAt(null);
       const isSame = choice?.milestoneId === next;
-      // The same id keeps the answer. If the shape is gone by now, it may be built again once more.
-      const id = isSame ? choice.id : Symbol();
+      // The same id keeps the answer. If the shape is gone by now, it may be built again once more. An
+      // answer without a shape is none to keep: whoever asks again wants another try.
+      const isInVain =
+        milestoneShape.failure !== null ||
+        (milestoneShape.result !== null && milestoneModelId === null);
+      const id = isSame && !isInVain ? choice.id : Symbol();
       const wantedChoice = { id, milestoneId: next, isRepeat: false };
       setLookingAt({ threadKey, choice: wantedChoice, branch, isWanted: true });
       // Only for a shape that can be seen now. One that comes minutes later must not close a tool.
       if (isSame && milestoneModelId !== null && milestoneShape.isLatest) setHeld(null);
     };
+    if (asked !== null && asked.id !== takenId) {
+      setTakenId(asked.id);
+      // As for a click in the row, whatever is in use stays, and the card says what to press then.
+      lookAt(asked.milestoneId);
+    }
     const showShape = (shape: CadShape) => {
       setPicked({ threadKey, shape, branch });
       setLookingAt((now) => now && { ...now, isWanted: false });
@@ -333,7 +374,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
     // A server that cannot rebuild a draft itself has nothing to put in the row.
     const row =
       rebuild !== null &&
-      (hasChanges || hasBranch || milestones.length > 0 || milestonesQuery.error !== null) ? (
+      (hasChanges ||
+        hasBranch ||
+        milestone !== null ||
+        milestones.length > 0 ||
+        milestonesQuery.error !== null) ? (
         <CadShapeRow
           // Not the same as that of its sibling, or React leaves copies of both behind.
           key={`shapes ${threadKey}`}
@@ -395,6 +440,7 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
             source={source}
             hasRow={row !== null}
             localResult={result}
+            lastRebuild={rebuild?.result ?? null}
             milestone={isMilestoneShown ? milestone : null}
             onScreen={visibleShape}
             onSee={(next) => setSeen(next && { ...next, threadKey })}
@@ -612,6 +658,8 @@ function OpenedPartStudio(props: {
   readonly hasRow: boolean;
   /** The rebuild that made this computer's shape, for when that is on screen. */
   readonly localResult: CadLocalResult | null;
+  /** The draft's last one, whatever is on screen. */
+  readonly lastRebuild: CadLocalResult | null;
   /** The one on screen, null while that is another shape. */
   readonly milestone: CadMilestone | null;
   /** What can be seen, which is not `source` yet while that loads. */
@@ -660,6 +708,8 @@ function OpenedPartStudio(props: {
   );
   /** Stays while the dialog closes, which still shows it. */
   const [asked, setAsked] = useState<{ question: SyncQuestion; isOpen: boolean } | null>(null);
+  /** Which names were not saved. The list can close with their fields in it, also when a batch takes its place. */
+  const [lostNames, setLostNames] = useState<ReadonlyArray<string>>([]);
   const askBeforeSync = (question: SyncQuestion) => setAsked({ question, isOpen: true });
   const { onMerging } = props;
   const isMerging = actions.pending === "merge";
@@ -863,6 +913,30 @@ function OpenedPartStudio(props: {
       />
     );
 
+  /** Beside whatever is in the corner, never under it. */
+  const lost =
+    lostNames.length === 0 ? null : (
+      <div
+        className={cn(
+          CAD_SURFACE_CLASS,
+          "z-20 flex w-75 max-w-full shrink-0 items-center gap-3 px-3 py-2",
+        )}
+      >
+        {/* Names can be long, and what is below this has to keep its room. */}
+        <div
+          role="alert"
+          className="max-h-16 min-w-0 flex-1 overflow-y-auto overscroll-contain wrap-anywhere text-warning-foreground"
+        >
+          {lostNames.map((problem, at) => (
+            // oxlint-disable-next-line react/no-array-index-key -- they are only added at the end, and all go at once
+            <p key={at}>{problem}</p>
+          ))}
+        </div>
+        <Button size="xs" variant="outline" onClick={() => setLostNames([])}>
+          <T>Got it</T>
+        </Button>
+      </div>
+    );
   return (
     <div
       ref={root}
@@ -940,8 +1014,18 @@ function OpenedPartStudio(props: {
             unreadableEdits={unreadableEdits}
             actions={actions}
             newOnRobot={props.newOnRobot}
+            ownParts={props.lastRebuild?.ownParts}
+            onRename={async (part, name) => {
+              const partLooks = renamed(draft, part, name);
+              if (partLooks === null) return changedElsewhere(gt);
+              const input = { threadId, revision: draft.revision, operations: [], partLooks };
+              const saved = await updateDraft({ environmentId, input });
+              return saved._tag === "Failure" ? saveProblem(gt, saved) : null;
+            }}
+            onLostName={(problem) => setLostNames((others) => [...others, problem])}
           />
         )}
+        {card === null || isOther ? lost : null}
         {batch === null && hasNotices ? (
           <div
             className={cn(
@@ -979,8 +1063,9 @@ function OpenedPartStudio(props: {
           )}
         </div>
         {card === null || isOther ? null : (
-          <div className="pointer-events-auto z-20 flex min-h-0 w-full @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
-            {card}
+          <div className="pointer-events-auto z-20 flex min-h-0 w-full flex-col items-end gap-1.5 @2xl:absolute @2xl:top-2.5 @2xl:right-2.5 @2xl:max-h-[calc(100%-1.25rem)] @2xl:w-auto">
+            {lost}
+            <div className="flex min-h-0 w-full">{card}</div>
           </div>
         )}
       </div>
@@ -1004,6 +1089,9 @@ function DraftControls(props: {
   readonly unreadableEdits: boolean;
   readonly actions: CadActions;
   readonly newOnRobot: number;
+  readonly ownParts: OwnParts | undefined;
+  readonly onRename: RenamePart;
+  readonly onLostName: (problem: string) => void;
 }) {
   const { draft, syncing, syncedAt, signedOut, unreadableEdits, actions, newOnRobot } = props;
   const gt = useGT();
@@ -1063,6 +1151,9 @@ function DraftControls(props: {
             baseFeatures={draft.baseFeatures}
             values={valueChanges(draft.variableStudios, draft.variableChanges)}
             looks={draft.partLooks}
+            ownParts={props.ownParts}
+            onRename={props.onRename}
+            onLostName={props.onLostName}
           />
           <div className="flex justify-end gap-1.5 border-t border-border/60 px-1.5 pt-1.5">
             {/* Until its first merge, a part can still go elsewhere. */}

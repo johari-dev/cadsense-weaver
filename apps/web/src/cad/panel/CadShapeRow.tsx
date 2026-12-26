@@ -27,6 +27,7 @@ import { Button } from "../../components/ui/button";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import type { InUse } from "./followAgent";
+import { useLookBack } from "./lookBack";
 import { differs } from "./CadShapeCheck";
 import { type CadShape, isFromSameBase, missingFeatures, modelRevision } from "./cadStage";
 import { moveAlong } from "../moveAlong";
@@ -88,13 +89,17 @@ export function CadShapeRow(props: {
     NO_IDS,
     MilestoneIds,
   );
+  /** The chat asked for it, so it is there although the pictures are folded away. */
+  const latestId = useLookBack(props.threadRef, (now) => now.latestId);
+  const isAsked = lookingAt !== null && lookingAt.milestone.milestoneId === latestId;
   /** The form that saves one is open under the pictures. */
   const [isSaving, setSaving] = useState(false);
   const canSave =
     copy.operationCount > 0 &&
     !milestones.some((one) => one.name !== null && one.draftRevision === copy.draftRevision);
   // Closed for good, not hidden, or it would come back later and take what is typed elsewhere.
-  if (isSaving && !canSave) setSaving(false);
+  // Nor over what the chat asks for: the name would be of the draft, which is not what is compared.
+  if (isSaving && (!canSave || isAsked)) setSaving(false);
   const isOpen = isSaving || lookingAt !== null;
   const openedId = lookingAt?.milestone.milestoneId;
   const latestOpened = useRef(openedId);
@@ -137,7 +142,11 @@ export function CadShapeRow(props: {
     rebuild.result.draftRevision !== copy.draftRevision;
 
   // While a tool holds this computer's shape, the newest rebuild may have none, and Now is off.
-  const isOffered = shown === "milestone" || shapes.some(({ _tag }) => _tag === shown);
+  // The draft from before a message has no tile at all.
+  const isOffered =
+    shown === "milestone"
+      ? milestones.some(({ milestoneId }) => milestoneId === openedId)
+      : shapes.some(({ _tag }) => _tag === shown);
   const tabStop = isOffered ? shown : shapes[0]?._tag;
 
   const tile = (shape: CadShape, name: string, label: string, badge?: ReactNode) => {
@@ -318,7 +327,7 @@ export function CadShapeRow(props: {
           )}
         </div>
         {folded ? null : props.milestonesProblem}
-        {folded ? null : isSaving && canSave ? (
+        {folded && !isAsked ? null : isSaving && canSave ? (
           <SaveMilestone
             threadRef={props.threadRef}
             revision={copy.draftRevision}

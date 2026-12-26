@@ -1612,6 +1612,7 @@ export const OPERATION_BUILTINS = {
     const bodies = [
       ...byBody(model, resolve(call, model, oc, definition.getField("bodies"))).keys(),
     ];
+    model.noteMoved(bodies);
     for (const body of bodies) {
       const moved = new oc.BRepBuilderAPI_Transform(body.shape, trsf, true, false);
       model.geometry = replaceBodies(oc, model.geometry, {
