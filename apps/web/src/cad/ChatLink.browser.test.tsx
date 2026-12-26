@@ -32,6 +32,7 @@ import {
 } from "~/components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { openOnshapeSignIn } from "~/state/onshape";
 import { getRouter } from "~/router";
@@ -203,6 +204,8 @@ async function openChat(kind: "empty" | "started", name: string, isOffered = tru
   const path = kind === "empty" ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${threadId}`;
   const router = getRouter(createMemoryHistory({ initialEntries: [path] }));
   await router.load();
+  // As the app starts it: takes the keyboard into a panel that the user opens.
+  stack.defer(startWorkspaceFocus());
   stack.use(await render(<AppRoot router={router} />, { router: false }));
   // It is on screen a moment before it takes text.
   await userEvent.click(box);
@@ -281,6 +284,35 @@ it("C1 C14 opens a link that is pasted into an empty chat beside it, and leaves 
   expect(app.server.opened).toHaveLength(1);
   expect(app.text()).toBe(LINK);
   expect(app.path()).toBe(app.here);
+});
+
+it("C1 C5 keeps the keyboard in the message while the panel opens", async () => {
+  await using app = await openChat("empty", "keyboard");
+  const there = Promise.withResolvers<void>();
+  app.server.wait = Effect.promise(() => there.promise);
+  await paste(LINK);
+  // The panel is there with all of its buttons, one of which closes it.
+  await expect.element(page.getByRole("heading", { name: "Opening the link" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Close CAD" })).toBeInTheDocument();
+  await expect.element(box).toHaveFocus();
+  await userEvent.keyboard(" Set the width");
+  expect(app.text()).toBe(`${LINK} Set the width`);
+  await expect.element(opening).toBeVisible();
+  await act(() => there.resolve());
+  await expect.element(panel).toBeVisible();
+  await expect.element(box).toHaveFocus();
+});
+
+it("C1 C7 does not cover the chat with the panel in a narrow window, unless asked to", async () => {
+  await using app = await openChat("empty", "narrow");
+  await act(() => page.viewport(900, 800));
+  await paste(LINK);
+  await expect.element(beside).toBeVisible();
+  await settle();
+  expect(app.server.opened).toEqual([]);
+  await expect.element(box).toHaveFocus();
+  await beside.click();
+  await expect.poll(() => app.server.opened).toHaveLength(1);
 });
 
 it("C3 C11 opens nothing by itself that is not a paste of just a link", async () => {
