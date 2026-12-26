@@ -564,6 +564,19 @@ it("shows no newer assembly before the panel has heard of it", async () => {
   expect(app.seen()).toBe("blue");
 });
 
+it("asks again for an assembly that the server comes back to, though nobody asks anew", async () => {
+  await using app = await setUp();
+  // Somebody places a part elsewhere and takes it back, and the panel only hears of the end, which it knows.
+  app.models.set("a", "blue");
+  app.open("a", robot, "red");
+  await app.saved();
+  expect(app.states).not.toContain("live");
+  expect(app.downloads).toEqual([]);
+  app.models.set("a", "red");
+  await expect.poll(() => app.states.at(-1), { timeout: 10_000 }).toBe("live");
+  expect(app.seen()).toBe("red");
+});
+
 it("keeps stills across a restart and lines them up after a resize", async () => {
   await using app = await setUp();
   app.models.set("a", "red");

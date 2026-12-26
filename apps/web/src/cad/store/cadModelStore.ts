@@ -57,7 +57,7 @@ export interface CadModelStoreInput {
   readonly gpuLimitBytes: number;
 }
 
-/** Before starting again after the connection dropped in the middle of a download. */
+/** Before starting again after the connection dropped in the middle of a download, or for an answer ahead of its status. */
 const RETRY_MS = 500;
 /** After this many in a row it is not the connection: the question before each download waits for that. */
 const MAX_LOST_DOWNLOADS = 3;
@@ -89,7 +89,8 @@ const versionOf = (source: CadPictureSource | CadShownSource, revision: string) 
 
 /**
  * Whether the server has answered with a newer assembly than was asked for. It gives the one it has now, and the
- * status that says whether Onshape has confirmed that one is still on its way. It brings another request.
+ * status that says whether Onshape has confirmed that one is still on its way. It brings another request, unless the
+ * server is back at the one that was asked for by then.
  */
 const isAheadOf = ({ source, revision }: CadModelRequest, file: { readonly modelId: string }) =>
   source._tag === "assembly" && file.modelId !== revision;
@@ -335,7 +336,10 @@ export function createCadModelStore(input: CadModelStoreInput) {
         return onState({ phase: "empty" });
       }
       // What was on screen stays there until then.
-      if (isAheadOf(request, file)) return waitForNext();
+      if (isAheadOf(request, file)) {
+        waitForNext();
+        return runLater(signal);
+      }
       const hasStill = last?.modelId === file.modelId;
       if (live === null) {
         const current = hasStill ? last : null;
@@ -440,6 +444,11 @@ export function createCadModelStore(input: CadModelStoreInput) {
       if (isCadViewerError(error) && NEEDS_NEW_VIEWER.has(error.reason)) dropViewer();
       onState({ phase: "failed", error });
     };
+    const runLater = (signal: AbortSignal) => {
+      setTimeout(() => {
+        if (!signal.aborted) run();
+      }, RETRY_MS);
+    };
     const run = () => {
       attempt.abort();
       const { signal } = (attempt = new AbortController());
@@ -450,9 +459,7 @@ export function createCadModelStore(input: CadModelStoreInput) {
         lostDownloads += 1;
         if (!isServerLost(error) || lostDownloads >= MAX_LOST_DOWNLOADS) return fail(error);
         // From the start, because the model may have changed while the server was away.
-        setTimeout(() => {
-          if (!signal.aborted) run();
-        }, RETRY_MS);
+        runLater(signal);
       });
     };
     const pause = () => {
