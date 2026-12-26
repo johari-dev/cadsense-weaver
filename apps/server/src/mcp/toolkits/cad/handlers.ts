@@ -5,7 +5,6 @@ import {
   type CadOperation,
   type CadVariableChange,
   OnshapeFeature,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { shownName } from "@t3tools/shared/cadNames";
 import * as Clock from "effect/Clock";
@@ -59,6 +58,12 @@ const SETTLED_BY = "35 seconds";
 const threadId = Effect.map(
   McpInvocationContext.McpInvocationContext,
   ({ thread }) => thread.threadId,
+);
+
+/** One agent, who has heard what was answered to it. Another one can take over the same thread. */
+const session = Effect.map(
+  McpInvocationContext.McpInvocationContext,
+  ({ thread }) => thread.providerSessionId,
 );
 
 const readDraft = Effect.gen(function* () {
@@ -259,9 +264,14 @@ const valuesFor = Effect.fn("CadToolkit.valuesFor")(function* (
   return wanted.length === 0 ? undefined : [...values.values()];
 });
 
-/** `told` has what cad_edit just listed as changed, so that the check after it need not repeat it. */
+/** What cad_edit just listed as changed, by the agent's session, so that its next check need not repeat it. */
+interface Told {
+  readonly revision: number;
+  readonly changes: ReadonlyArray<string>;
+}
+
 const handlersWith = (
-  told: Map<ThreadId, ReadonlyArray<string>>,
+  told: Map<string, Told>,
 ): McpToolAccess.Handlers<Toolkit.Tools<typeof CadToolkit>> => ({
   cad_start: McpToolAccess.actsAsCaller(() =>
     Effect.gen(function* () {
@@ -448,7 +458,7 @@ const handlersWith = (
             }. Use cad_read, then cad_check.`,
           };
         const changes = bounded([...lookLines(after, named.bodies), ...changeLines(after)]);
-        told.set(thread, changes);
+        told.set(yield* session, { revision: named.revision, changes });
         const loose = looseSketches(operations, after.workingFeatures);
         return {
           revision: named.revision,
@@ -512,9 +522,15 @@ const handlersWith = (
             ]),
       ];
       const changes = bounded([...lookLines(draft, bodies), ...changeLines(draft)]);
-      const isTold = changes.length > 0 && Equal.equals(told.get(yield* threadId), changes);
+      const asked = yield* session;
+      const isTold =
+        changes.length > 0 &&
+        Equal.equals<Told | undefined, Told>(told.get(asked), {
+          revision: draft.revision,
+          changes,
+        });
       // Once, because later the agent may have lost the list.
-      told.delete(yield* threadId);
+      told.delete(asked);
       return {
         ...(sent.length > 0 && { sent: bounded(sent) }),
         revision: draft.revision,

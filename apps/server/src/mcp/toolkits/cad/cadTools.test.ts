@@ -125,10 +125,14 @@ const connect = Effect.fn("connect")(function* (
   });
   yield* look;
   const sessions = yield* Layer.build(layerSessions);
-  const { config } = yield* Context.get(sessions, McpSessionRegistry.McpSessionRegistry).issue({
-    threadId: mine,
-    providerInstanceId: ProviderInstanceId.make("codex"),
-  });
+  const newAgent = Effect.map(
+    Context.get(sessions, McpSessionRegistry.McpSessionRegistry).issue({
+      threadId: mine,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    }),
+    ({ config }) => config.authorizationHeader,
+  );
+  let authorization = yield* newAgent;
   const onshapeShape = yield* makeOnshapeShape(mirror);
   /** How the part stands to the robot. Brings it up to date first where the real one could. */
   let lag: Effect.Effect<CadPartAndRobot.PartLag | null> = Effect.succeed(null);
@@ -236,7 +240,9 @@ const connect = Effect.fn("connect")(function* (
     { disableListenLog: true, disableLogger: true },
   ).pipe(Layer.build);
   const http = (yield* HttpClient.HttpClient).pipe(
-    HttpClient.mapRequest(HttpClientRequest.setHeader("authorization", config.authorizationHeader)),
+    HttpClient.mapRequest((request) =>
+      HttpClientRequest.setHeader(request, "authorization", authorization),
+    ),
   );
   const post = (method: string, params: object, headers: Record<string, string> = {}) =>
     http.post("/mcp", {
@@ -246,15 +252,18 @@ const connect = Effect.fn("connect")(function* (
         "application/json",
       ),
     });
-  const opened = yield* post("initialize", {
-    protocolVersion: "2025-06-18",
-    capabilities: {},
-    clientInfo: { name: "cad-tools-test", version: "1.0.0" },
-  });
-  const session = {
-    "mcp-session-id": opened.headers["mcp-session-id"] ?? "",
-    "mcp-protocol-version": "2025-06-18",
-  };
+  const open = Effect.map(
+    post("initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "cad-tools-test", version: "1.0.0" },
+    }),
+    ({ headers }) => ({
+      "mcp-session-id": headers["mcp-session-id"] ?? "",
+      "mcp-protocol-version": "2025-06-18",
+    }),
+  );
+  let session = yield* open;
   const request = (method: string, params: object) =>
     post(method, params, session).pipe(Effect.flatMap((response) => response.json));
   const raw = (name: string, args: object) =>
@@ -274,6 +283,11 @@ const connect = Effect.fn("connect")(function* (
   return {
     drafts,
     copies,
+    /** From here on, another agent works in the same thread. */
+    handOver: Effect.gen(function* () {
+      authorization = yield* newAgent;
+      session = yield* open;
+    }),
     stands: (next: typeof lag) => void (lag = next),
     holdRebuild: () => void (beforeRebuilt = Effect.never),
     addStray: () => void (hasStray = true),
@@ -1283,6 +1297,27 @@ live("offers reading, editing and checking, and nothing that reaches Onshape", (
     expect(changes).toEqual(['Deleted "Bore"']);
     yield* agent.call("cad_milestone", { revision: 2, name: "Without the bore" });
     expect(agent.copies.calls).toHaveLength(asked);
+  }),
+);
+
+live("a check lists the changes to who has not heard them, or not of this draft", () =>
+  Effect.gen(function* () {
+    const { call, drafts, editAsUser, handOver, revision } = yield* emptyPart();
+    const { changes } = yield* call("cad_edit", {
+      revision,
+      edits: adding(...blocks("rail", "Rail", [0])),
+    });
+    // The user's edit reads the same in the list, but it is not the draft that the agent heard of.
+    const sketch = featureIn(drafts, "railSketch");
+    const entities = Array.isArray(sketch.entities) ? sketch.entities.toReversed() : [];
+    yield* editAsUser([{ _tag: "update-feature", feature: { ...sketch, entities } }]);
+    expect((yield* call("cad_check")).changes).toEqual(changes);
+    const next = yield* call("cad_edit", {
+      revision: drafts.get(mine)!.revision,
+      edits: [update("rail", quantity("depth", "8 mm"))],
+    });
+    yield* handOver;
+    expect((yield* call("cad_check")).changes).toEqual(next.changes);
   }),
 );
 
