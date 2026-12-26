@@ -27,8 +27,9 @@ export const settled = Effect.gen(function* () {
       }),
     );
   });
-  const early = yield* wait;
+  yield* wait;
   const lag = yield* partLag;
-  // Again, because this call can be a moment ahead of the edit, which then began while the robot was asked.
-  return { early: early ?? (yield* wait), lag };
+  // Again, because an edit can begin or end while the robot is asked. What counts is how it is now.
+  const early = yield* wait;
+  return { early, lag };
 });
