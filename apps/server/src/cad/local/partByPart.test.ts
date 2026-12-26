@@ -443,10 +443,13 @@ it("follows someone's features one on the other to the part, but not a sketch to
       theirs("Round", edge("Boss"), wide(size)),
     ]),
   ).toEqual(["Part A"]);
-  const measured = custom({
-    ...disc("S", 90, "1 mm")[0]!,
-    parameters: [query("near", bodyOf("A"))],
-  });
+  // Drawn on A, with something in it that is not known here.
+  const end = 'qCapEntity(makeId("A"), CapType.END, EntityType.FACE)';
+  const drawn = disc("S", 90, "1 mm", { on: end })[0]!;
+  const measured = {
+    ...drawn,
+    entities: [{ btType: "BTMSketchThing-1", entityId: "thing", isConstruction: false }],
+  };
   expect(doubtful((size) => [measured, theirs("Round", edge("SSketch"), wide(size))])).toEqual([]);
 });
 

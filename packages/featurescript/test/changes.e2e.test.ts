@@ -583,6 +583,28 @@ describe("what a change made different", () => {
     expect(compared(list("1 mm"), list("2 mm")).features).toEqual(["Round", "X"]);
   });
 
+  it("goes by what a feature is, not by the name someone gave theirs", () => {
+    const list = (radius: string, name: string) => [
+      ...sizes("10 mm"),
+      ...rods,
+      { ...custom("Boss", written("part", bodyOf("Rod_1"))), featureType: name },
+      custom(
+        "Round",
+        written("edges", 'qCreatedBy(makeId("Boss"), EntityType.EDGE)'),
+        amount("r", radius),
+      ),
+      custom("X", written("part", bodyOf("Rod_1"))),
+    ];
+    for (const name of ["boss", "newSketch", "importDerived"])
+      expect(compared(list("1 mm", name), list("2 mm", name)).features).toEqual(["Round", "X"]);
+    const silent = (a: string) => [
+      ...sizes(a),
+      ...rods,
+      { ...custom("X"), featureType: "importDerived" },
+    ];
+    expect(compared(silent("10 mm"), silent("12 mm")).features).toContain("X");
+  });
+
   it("follows a part that was never built to all that use it", () => {
     const list = (radius: string) => [
       custom("Height", { btType: "BTMParameterString-149", parameterId: "name", value: "a" }),

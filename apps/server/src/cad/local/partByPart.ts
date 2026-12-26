@@ -45,8 +45,9 @@ export const knownParts = (ours: Uint8Array, onshape: Uint8Array): ReadonlyMap<s
 
 /** Features that no part is another for, unless a later one uses them. */
 const SHAPELESS = new Set(["newSketch", "assignVariable", "cPlane", "mateConnector", "helix"]);
-const isShaping = ({ featureType, parameters }: OnshapeFeature) =>
-  !SHAPELESS.has(featureType) &&
+const isShaping = ({ featureType, namespace, parameters }: OnshapeFeature) =>
+  // Someone's own feature can have any name.
+  (Boolean(namespace) || !SHAPELESS.has(featureType)) &&
   !(Array.isArray(parameters) ? parameters : []).some(
     (one: unknown) =>
       Predicate.hasProperty(one, "parameterId") &&

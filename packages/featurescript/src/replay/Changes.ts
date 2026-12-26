@@ -312,7 +312,8 @@ function read(
     if (!isOut) return { id, text, isOut, uses, shapedBy, found: "" };
 
     // An import brings parts of another document. Any other that says nothing may use anything.
-    const isSilent = uses?.size === 0 && feature.featureType !== "importDerived";
+    const isSilent =
+      uses?.size === 0 && (Boolean(feature.namespace) || feature.featureType !== "importDerived");
     const model = rebuild.models[index]!;
     const { entities, continued, lineage } = model.geometry;
     /** The parts it works on, with all they came from: one that was cut in two, or the one that was copied. */
@@ -392,7 +393,7 @@ function read(
       earlier.map(({ one }) => [one.text, one.found]),
     ]);
     const one = { id, text, isOut, uses, shapedBy, found: String(nameOf(found)) };
-    before.push({ one, parts, isSketch: feature.featureType === "newSketch" });
+    before.push({ one, parts, isSketch: feature.btType.startsWith("BTMSketch") });
     for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
     return one;
   });
