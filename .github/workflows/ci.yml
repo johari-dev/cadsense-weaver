@@ -210,12 +210,17 @@ jobs:
 
   # Plays the CAD panel in the built desktop app against a stand-in for Onshape. It builds the app
   # itself, because that takes 20 s and waiting for the Build job would end the run minutes later.
+  # Each half has a runner, because together they took longer than all other jobs.
   cad_scenario:
-    name: CAD Scenario
+    name: CAD Scenario ${{ matrix.half }}
     needs: changes
     if: needs.changes.outputs.build != 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [first, second]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -245,16 +250,18 @@ jobs:
 
       - name: Play the CAD panel
         id: play
-        # It takes 10 to 15 minutes, depending on the machine. Every step in it has a limit of its own.
-        timeout-minutes: 25
-        run: xvfb-run -a node scripts/scenarios/cad-panel/run.ts --out="$RUNNER_TEMP/cad-scenario"
+        # It takes 5 to 8 minutes, depending on the machine. Nearly every wait in it has a limit of its own.
+        timeout-minutes: 15
+        run: |
+          xvfb-run -a node scripts/scenarios/cad-panel/run.ts --half=${{ matrix.half }} \
+            --out="$RUNNER_TEMP/cad-scenario"
 
       # Nothing private is in it: the app runs in an empty home, with a made-up user and no secrets.
       - name: Upload the pictures and the log
         if: ${{ failure() && steps.play.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cad-scenario
+          name: cad-scenario-${{ matrix.half }}
           path: ${{ runner.temp }}/cad-scenario
           if-no-files-found: ignore
           retention-days: 7
