@@ -64,9 +64,9 @@ import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
 import * as McpGateway from "./mcp/McpGateway.ts";
+import * as McpSavedServers from "./mcp/McpSavedServers.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
-import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -124,7 +124,6 @@ import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as NetService from "@t3tools/shared/Net";
@@ -476,18 +475,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
   ),
-  McpGatewayHttp.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectionStoreV2.layer,
-        McpSignInNotices.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
-          ),
-        ),
-      ),
-    ),
-  ),
+  McpGatewayHttp.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(ProjectionStoreV2.layer),
@@ -589,6 +577,7 @@ const layerMakeServer = Layer.unwrap(
     return layerServerApplication.pipe(
       Layer.provideMerge(CadRpc.layerServices),
       Layer.provideMerge(layerRuntimeServices),
+      Layer.provideMerge(McpSavedServers.layer.pipe(Layer.provide(layerServerSettings))),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
         McpGateway.layer.pipe(

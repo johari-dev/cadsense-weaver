@@ -245,6 +245,13 @@ const DIMENSION_LABELS: Readonly<Record<string, SizeLabel>> = {
 
 const isQuantity = (parameter: JsonObject) => parameter.btType === "BTMParameterQuantity-147";
 
+/**
+ * Whether the Part Studio's configuration sets some of its inputs, which can only be changed in Onshape. One
+ * can be anywhere in it: a dimension of a sketch, or in an entry of a list.
+ */
+export const isConfigured = (feature: OnshapeFeature) =>
+  JSON.stringify(feature).includes('"btType":"BTMParameterConfigured-2222"');
+
 const constraintSizeKey = (constraint: JsonObject, parameter: JsonObject) =>
   `${String(constraint.entityId)}/${String(parameter.parameterId)}`;
 

@@ -243,6 +243,80 @@ it.each([
   },
 );
 
+it.each([380, 760])(
+  "zooms under the floating tools and picks beside them, %i px",
+  async (width) => {
+    await using app = await openBlock(width);
+    await app.lookFromTop();
+    const viewer = app.shown.viewer!;
+    const canvas = viewer.canvas;
+    const area = canvas.getBoundingClientRect();
+    const panel = app.panel.element().getBoundingClientRect();
+    const rail = page
+      .getByRole("toolbar", { name: "Model tools" })
+      .element()
+      .getBoundingClientRect();
+    expect(area.left).toBe(panel.left);
+    expect(area.right).toBe(panel.right);
+    const x = rail.left + rail.width / 2;
+    const y = area.top + area.height / 2;
+    expect(document.elementFromPoint(x, rail.top - 2)).toBe(canvas);
+    expect(document.elementFromPoint(x, rail.bottom + 2)).toBe(canvas);
+    expect(document.elementFromPoint(rail.left - 2, y)).toBe(canvas);
+    expect(document.elementFromPoint(rail.right + 2, y)).toBe(canvas);
+
+    const edge = () => viewer.project([-0.04, 0, 0.015])!.x + area.left;
+    expect(edge()).toBeGreaterThan(rail.right);
+    canvas.dispatchEvent(
+      new WheelEvent("wheel", {
+        clientX: area.left + area.width / 2,
+        clientY: y,
+        deltaY: -500,
+        cancelable: true,
+      }),
+    );
+    await vi.waitFor(async () => {
+      expect(edge()).toBeLessThan(area.left);
+      expect(await viewer.capture()).not.toBeNull();
+    }, SLOW);
+    await app.panel.screenshot({ path: `__screenshots__/cad-panel/floating-tools-${width}.png` });
+    await page
+      .elementLocator(canvas)
+      .click({ position: { x: rail.right + 2 - area.left, y: y - area.top } });
+    await expect.element(plateDepth, SLOW).toBeVisible();
+    expect(plateDepth.element().getBoundingClientRect().left).toBeGreaterThan(rail.right);
+  },
+);
+
+it("starts a touch beside the tools on the model or the circle", async () => {
+  await using app = await openBlock(380);
+  await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  onTestFinished(async () => {
+    await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  });
+  const tools = page.getByRole("toolbar", { name: "Model tools" });
+  await vi.waitFor(() =>
+    expect(button("Measure").element().getBoundingClientRect().width).toBeGreaterThanOrEqual(44),
+  );
+  // Chromium can send a touch to a nearby button even where elementFromPoint finds the canvas.
+  const touchBesideTools = async (surface: Element) => {
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const buttonBox = button("Measure").element().getBoundingClientRect();
+    const point = {
+      x: frame.left + tools.element().getBoundingClientRect().right + 2,
+      y: frame.top + buttonBox.top + buttonBox.height / 2,
+    };
+    const hit = vi.fn();
+    surface.addEventListener("pointerdown", hit, { once: true });
+    await cdp().send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await cdp().send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    expect(hit).toHaveBeenCalledOnce();
+  };
+  await touchBesideTools(app.shown.viewer!.canvas);
+  await button("Circle an area to ask about").click();
+  await touchBesideTools(page.getByTestId("cad-circle").element());
+});
+
 it("keeps every tool within reach in a small window", async () => {
   await using _app = await openBlock(380);
   await page.viewport(400, 700);
@@ -308,9 +382,10 @@ it("keeps every tool within reach in a small window", async () => {
     expect(box.width).toBeGreaterThanOrEqual(44);
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(bar.scrollWidth).toBe(bar.clientWidth);
-    expect(bar.getBoundingClientRect().right).toBeLessThanOrEqual(
-      sheet.element().querySelector("canvas")!.getBoundingClientRect().left,
-    );
+    const canvas = sheet.element().querySelector("canvas")!;
+    const rail = bar.getBoundingClientRect();
+    expect(rail.left).toBeGreaterThan(canvas.getBoundingClientRect().left);
+    expect(document.elementFromPoint(rail.left - 2, box.top + box.height / 2)).toBe(canvas);
     expect(isOnTop(list.getByRole("button", { name: "Close" }))).toBe(true);
   });
   await page.screenshot({ path: "__screenshots__/cad-panel/tools-touch.png" });

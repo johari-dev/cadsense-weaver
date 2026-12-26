@@ -23,6 +23,7 @@ import {
   LockIcon,
   type LucideIcon,
   PencilIcon,
+  PlusIcon,
   RefreshCwIcon,
   Repeat2Icon,
   SquareRoundCornerIcon,
@@ -42,6 +43,7 @@ import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { cn } from "~/lib/utils";
 
+import { CAD_ADDED_CLASS } from "../panel/surface";
 import type { ReadVersion, VersionCache } from "./cadEditing";
 import { type FeatureSize, sizesOf, variablesOf } from "./cadFeatures";
 import { CadStepName } from "./CadStepName";
@@ -157,7 +159,7 @@ export function CadFeatureCard(props: CardProps) {
   return (
     <section
       aria-label={gt`Features and variables`}
-      className="pointer-events-auto absolute top-2.5 left-2.5 flex max-h-[calc(100%-7rem)] w-74 @max-2xl:z-10 max-w-[calc(100%-1.25rem)] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
+      className="pointer-events-auto absolute top-2.5 left-2.5 ml-(--cad-rail) flex max-h-[calc(100%-7rem-var(--cad-row,0px))] w-74 @max-2xl:z-10 max-w-[calc(100%-1.25rem-var(--cad-rail,0px))] flex-col overflow-hidden rounded-xl border bg-card/92 shadow-xl"
     >
       <div className="flex items-center gap-1 border-b px-2 py-1.5">
         <ToggleGroup
@@ -188,6 +190,8 @@ export function CadFeatureCard(props: CardProps) {
 }
 
 function Features(props: CardProps) {
+  const gt = useGT();
+  const addedLabel = gt`Added`;
   const base = new Map(props.draft.baseFeatures.map((feature) => [feature.featureId, feature]));
   return (
     <ul>
@@ -208,6 +212,7 @@ function Features(props: CardProps) {
             <button
               aria-expanded={selected && props.expanded}
               data-feature={feature.featureId}
+              aria-description={added ? addedLabel : undefined}
               className={cn(
                 "flex min-h-7 w-full items-center gap-2 px-2.5 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 selected && "bg-primary/18 hover:bg-primary/18",
@@ -217,12 +222,19 @@ function Features(props: CardProps) {
               type="button"
             >
               <Icon
-                className={cn(
-                  "size-3.5 shrink-0",
-                  added || resized ? "text-info" : "text-muted-foreground",
-                )}
+                className={cn("size-3.5 shrink-0", resized ? "text-info" : "text-muted-foreground")}
               />
               <span className="min-w-0 flex-1 truncate">{shownName(feature)}</span>
+              {added ? (
+                <SharedTooltipTrigger
+                  label={addedLabel}
+                  render={
+                    <span aria-hidden className={cn("shrink-0", CAD_ADDED_CLASS)}>
+                      <PlusIcon className="size-3.5" />
+                    </span>
+                  }
+                />
+              ) : null}
               {problem === null ? null : (
                 <SharedTooltipTrigger
                   label={problem}
@@ -241,7 +253,7 @@ function Features(props: CardProps) {
                 <span
                   className={cn(
                     "max-w-28 shrink-0 truncate tabular-nums",
-                    added || resized ? "text-info" : "text-muted-foreground",
+                    resized ? "text-info" : "text-muted-foreground",
                   )}
                 >
                   {size.label !== null && SIZE_SYMBOLS[size.label]} {size.expression}

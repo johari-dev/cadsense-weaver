@@ -276,7 +276,7 @@ export function CadSection(props: {
         ref={compass}
         role="group"
         aria-label={gt`Direction of the cut`}
-        className="absolute left-2.5 isolate grid *:[grid-area:1/1]"
+        className="absolute left-2.5 ml-(--cad-rail) isolate grid *:[grid-area:1/1]"
         style={{ width: COMPASS.size, height: COMPASS.size }}
       >
         {AXES.map(({ name }, index) => (

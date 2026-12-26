@@ -220,17 +220,30 @@ export function CadShapeRow(props: {
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   const shownNews = !isDraftShown || (isOpen && !folded) ? null : news;
+  // Warnings, forms and comparisons need their own space below the model.
+  const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
 
   return (
     <div
       ref={root}
       data-cad-in-use={(lookingAt === null ? undefined : "picked") satisfies InUse}
-      // Never more than this of the panel, however much a milestone has to tell.
-      className="flex max-h-3/5 shrink-0 gap-1 border-t p-2"
+      data-floating-shapes={floats || undefined}
+      className={cn(
+        "flex shrink-0 gap-1",
+        floats
+          ? "z-20 -mt-(--cad-row) mb-2 h-[calc(var(--cad-row)-0.5rem)] w-fit max-w-[calc(100%-1rem)] self-center rounded-xl border bg-card/95 p-1 shadow-lg"
+          : "max-h-3/5 border-t p-2",
+      )}
       onFocus={() => (holdsFocus.current = true)}
       onBlur={() => (holdsFocus.current = false)}
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto">
+      <div
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col gap-2",
+          // The compact strip scrolls sideways only. Its scrollbar can use the vertical padding.
+          floats ? "self-center" : "overflow-y-auto",
+        )}
+      >
         {folded ? null : (
           <TooltipScrollDismissArea
             ref={strip}
@@ -602,7 +615,7 @@ function useLocalNews(
   };
 }
 
-/** Says over the model where the shape on screen comes from and what it leaves out. */
+/** Says above the model where the shape on screen comes from and what it leaves out. */
 export function CadShapeLabel(props: {
   readonly shown: CadModelSource;
   readonly copy: LocalCopy;
@@ -651,15 +664,21 @@ export function CadShapeLabel(props: {
     : shown._tag === "synced"
       ? gt`As last synced`
       : null;
+  const label = detail === null ? source : `${source}. ${detail}`;
   return (
     <p
       role="status"
       className="flex min-w-0 flex-wrap items-center justify-center gap-x-1.5 text-center leading-4"
     >
       <SharedTooltipTrigger
-        label={source}
+        label={label}
         render={
-          <span className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground">
+          <span
+            role="img"
+            tabIndex={0}
+            aria-label={label}
+            className="flex min-w-0 items-center justify-center gap-1.5 font-medium text-foreground"
+          >
             <Icon aria-hidden className="size-3.5 shrink-0" />
             {milestone === null ? (
               <span className="wrap-anywhere">{source}</span>
@@ -672,17 +691,11 @@ export function CadShapeLabel(props: {
           </span>
         }
       />
-      {leavesOut.length === 0 ? (
-        detail === null ? null : (
-          <span className="text-muted-foreground">{detail}</span>
-        )
-      ) : (
-        leavesOut.map((each) => (
-          <span key={each} className="text-warning-foreground">
-            {each}
-          </span>
-        ))
-      )}
+      {leavesOut.map((each) => (
+        <span key={each} className="text-warning-foreground">
+          {each}
+        </span>
+      ))}
     </p>
   );
 }

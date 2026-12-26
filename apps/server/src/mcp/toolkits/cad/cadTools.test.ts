@@ -683,8 +683,8 @@ live("says which changes this computer could not rebuild", () =>
       expect.stringContaining(
         'stopped at "Someone\'s feature" (FMine_1): A custom feature from another',
       ),
-      expect.stringContaining("First look for a cause you can fix"),
-      expect.stringMatching(/leave the feature as it is and tell the user\.$/),
+      expect.stringMatching(/writing it another way does not get past this stop/),
+      expect.stringMatching(/^Keep the feature the way the user wants it/),
       'Not rebuilt, so not checked: "Someone\'s feature" (added).',
     ]);
   }),
@@ -1167,7 +1167,9 @@ live("says who can import a part when the thread has none", () =>
   Effect.gen(function* () {
     const agent = yield* connect(null);
     for (const tool of ["cad_read", "cad_check"])
-      expect(yield* agent.refusal(tool)).toContain("Only the user can import one.");
+      expect(yield* agent.refusal(tool)).toMatch(
+        /Only the user can import one\. Tell them how: .* open CAD .* paste the link .* robot .* Open part/,
+      );
   }),
 );
 

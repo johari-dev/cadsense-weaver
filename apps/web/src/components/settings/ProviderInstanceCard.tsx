@@ -80,6 +80,7 @@ import {
   getProviderVersionLabel,
   providerAuthLabel,
 } from "./providerStatus";
+import { AgentMcpProblemsRow } from "./SavedToolSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
@@ -1338,6 +1339,7 @@ export function ProviderInstanceCard({
     <>
       <SettingsSection title={displayName} icon={titleIconNode} headerAction={editorHeaderAction}>
         <SettingsRow title={gt`Status`} status={statusContent} />
+        <AgentMcpProblemsRow provider={liveProvider} agent={displayName} />
         <SettingsRow
           title={gt`Display name`}
           control={

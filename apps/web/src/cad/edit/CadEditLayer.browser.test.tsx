@@ -1209,6 +1209,63 @@ it("moves a size with the model and hides it behind the camera without losing it
   await expect.element(size).toHaveValue("9 mm");
 });
 
+it("says where to change what a configuration sets, beside the sizes to type", async () => {
+  await using panel = await open();
+  /** The input anywhere in the feature, as Onshape sends it when the configuration sets it. */
+  const configured = (
+    feature: (typeof bracket)[number],
+    parameterId: string,
+  ): (typeof bracket)[number] =>
+    JSON.parse(JSON.stringify(feature), (_, value) =>
+      value?.parameterId !== parameterId
+        ? value
+        : {
+            btType: "BTMParameterConfigured-2222",
+            parameterId,
+            configurationParameterId: "List_size",
+            values: [{ enumValue: "Default", value }],
+          },
+    );
+  const inputs: Record<string, string> = {
+    "Corner fillet": "radius",
+    Bore: "tappedDepthV3",
+    "Drill sketch": "length",
+  };
+  const note = panel.screen.getByText(
+    "The configuration sets part of this feature. Change that in Onshape.",
+  );
+  const none = panel.screen.getByText("This feature has no sizes to type.");
+  const row = (name: RegExp) => panel.screen.getByRole("button", { name });
+  await row(/\d+ features/).click();
+  await row(/^Corner fillet/).click();
+  await expect.element(panel.screen.getByRole("textbox", { name: /^Corner fillet/ })).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  await act(() =>
+    panel.server.save(
+      "user",
+      bracket.map((feature) => {
+        const input = inputs[feature.name];
+        return input === undefined ? feature : configured(feature, input);
+      }),
+    ),
+  );
+  await expect.element(note).toBeVisible();
+  await expect.element(none).not.toBeInTheDocument();
+  await expect
+    .element(panel.screen.getByRole("textbox", { name: /^Corner fillet/ }))
+    .not.toBeInTheDocument();
+  // A dimension of a sketch is further inside.
+  await row(/^Drill sketch/).click();
+  await expect.element(note).toBeVisible();
+  // One without a configuration, and one that has both.
+  await row(/^Bore point/).click();
+  await expect.element(none).toBeVisible();
+  await expect.element(note).not.toBeInTheDocument();
+  await row(/^Bore ⌀/).click();
+  await expect.element(panel.screen.getByRole("textbox", { name: "Bore Diameter" })).toBeVisible();
+  await expect.element(note).toBeVisible();
+});
+
 it("allows no edits while a batch is running", async () => {
   await using panel = await open(true);
   await act(() => panel.server.save("agent", change(bracket, BORE, "holeDiameterV3", "9 mm")));
@@ -1872,7 +1929,7 @@ const openWithChat = async () => {
   };
 };
 
-/** Points in these tests are relative to the viewer, which starts beside the tool rail. */
+/** Points in these tests are relative to the viewer, including the area under the tools. */
 function drawAround(from: ScreenPoint, to: ScreenPoint) {
   const box = page.getByTestId("cad-circle").element().getBoundingClientRect();
   const at = ({ x, y }: ScreenPoint) => ({ x: box.left + x, y: box.top + y });
