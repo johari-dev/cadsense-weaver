@@ -78,7 +78,7 @@ export function CadShapeRow(props: {
   readonly milestonesProblem: ReactNode;
   /** The user has pressed Merge, and the batch does not say so yet. */
   readonly isMerging: boolean;
-  /** The changes went to Onshape, or are on the way, and are not merged and read into the part yet. */
+  /** All changes went to Onshape, or are on the way, and are not merged and read into the part yet. */
   readonly isSent: boolean;
   readonly shapes: ReadonlyArray<CadModelSource>;
   readonly shown: CadShape;
@@ -226,7 +226,7 @@ export function CadShapeRow(props: {
   // What this computer cannot show is no news about the shape Onshape built.
   const isDraftShown = shown === "synced" || shown === "local";
   // Nor does it matter what it cannot show once Onshape has the changes. The batch tells of them then.
-  const isOnshapesTurn = isWithoutPreview && (props.isSent || hasBranch);
+  const isOnshapesTurn = isWithoutPreview && props.isSent;
   const shownNews = !isDraftShown || isOnshapesTurn || (isOpen && !folded) ? null : news;
   // Warnings, forms and comparisons need their own space below the model.
   const floats = shownNews === null && !isOpen && props.milestonesProblem === null;
@@ -578,12 +578,18 @@ function useLocalNews(
   // No change to such a part can be shown here. So it is said once, and stays as it is while more are made.
   const originalStop = result?.originalStop;
   if (originalStop !== undefined) {
+    const { stop } = result!;
+    // One at a feature that the draft added or changed. Its text ends with why the original has no shape.
+    const isDraftsOwn =
+      stop !== null && stop.featureId !== null && stop.featureId !== originalStop.featureId;
     return {
       title: gt`No preview of changes for this part`,
       text: [
-        originalStop.unbuildable === undefined
-          ? (originalStop.noShapeWhy ?? originalStop.message)
-          : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
+        isDraftsOwn
+          ? stopText(stop, messages)
+          : originalStop.unbuildable === undefined
+            ? (originalStop.noShapeWhy ?? originalStop.message)
+            : gt`Weaver cannot build “${{ name: originalStop.unbuildable }}” on this computer yet.`,
         shown === "synced" && seen?.shape === "synced" && seen.isCurrent
           ? gt`So you see the part without your changes.`
           : null,

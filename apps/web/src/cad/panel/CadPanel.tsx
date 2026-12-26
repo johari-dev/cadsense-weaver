@@ -450,7 +450,11 @@ export default function CadPanel({ threadRef, visible }: CadPanelProps) {
           isMerging={isMerging}
           // Also one that was put away: that takes nothing back from Onshape.
           // Until the draft is there, nobody knows whether a merged one was read into it.
-          isSent={batch !== null && (draft === null || shownBatch(batch, draft, null) !== null)}
+          isSent={
+            batch !== null &&
+            batch.plan.draftRevision >= copy.draftRevision &&
+            (draft === null || shownBatch(batch, draft, null) !== null)
+          }
           milestonesProblem={
             milestonesQuery.error === null ? null : (
               <div className="flex flex-wrap items-center gap-2 px-1">
