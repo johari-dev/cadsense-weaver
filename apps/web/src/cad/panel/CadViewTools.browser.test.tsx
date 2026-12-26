@@ -641,14 +641,14 @@ it.each([380, 580, 760])(
     await button("Merge 3 changes").click(REACH);
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(REACH);
 
-    // The draft can still be edited here, but the editing tools are hidden.
+    // The draft can still be edited here, and what goes wrong is said beside the card.
     app.cad.refuseSaves(true);
     await button("5 features").click(REACH);
     await card.getByRole("button", { name: /^Bolt holes/ }).click(REACH);
     await card.getByRole("button", { name: "Suppress Bolt holes" }).click(REACH);
     const refused = page.getByText(/The draft just changed somewhere else/);
     await expect.element(refused).toBeVisible();
-    expect(app.panel.element().contains(refused.element())).toBe(false);
+    await vi.waitFor(() => expect(isOnTop(refused)).toBe(true));
   },
 );
 
@@ -793,178 +793,6 @@ it.each([
 it.each([
   ["narrow", 380, 31],
   ["wide", 760, 41],
-] as const)(
-  "keeps every control in reach with a change pending, %s",
-  async (label, width, revision) => {
-    await using app = await openBlock(width, revision);
-    await app.lookFromTop();
-    await app.clickModel();
-    await expect.element(plateDepth, SLOW).toHaveFocus();
-    await userEvent.keyboard("0.25{Enter}");
-    await expect.element(button("1 change")).toBeVisible();
-    await expect.element(page.getByText("The model does not show your changes yet.")).toBeVisible();
-
-    // Clicks fail here when something else lies over their target.
-    await button("5 features").click(REACH);
-    const card = page.getByRole("region", { name: "Features and variables" });
-    await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-card-${label}.png` });
-    app.cad.refuse(new CadRequestError({ reason: "draft-has-edits" }));
-    await button("Send to Onshape and merge").click(REACH);
-    const failed = page.getByText(/^Could not send\./);
-    await vi.waitFor(() => expect(isOnTop(failed)).toBe(true));
-    await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-card-failed-${label}.png` });
-    await card.getByRole("button", { name: "Close" }).click(REACH);
-    await expect.element(card).not.toBeInTheDocument();
-
-    app.cad.refuseSaves(true);
-    await button(/^Undo/).click(REACH);
-    const refused = page.getByRole("alert").filter({ hasText: /The draft just changed/ });
-    await expect.element(refused).toMatchTextContent(/The draft just changed somewhere else/);
-    await app.panel.screenshot({ path: `__screenshots__/cad-panel/edit-refused-${label}.png` });
-    await refused.getByRole("button", { name: "Dismiss" }).click(REACH);
-    await expect.element(refused).not.toBeInTheDocument();
-    app.cad.refuseSaves(false);
-
-    await app.clickBesideModel();
-    await expect.element(plateDepth).not.toBeInTheDocument();
-    await userEvent.keyboard("{Control>}z{/Control}");
-    await expect.element(button("1 change")).not.toBeInTheDocument();
-    expect(app.cad.calls).toMatchObject([{ method: "apply" }]);
-  },
-);
-
-it.each([380, 580, 760])(
-  "keeps the batch card and the feature list usable, %i px",
-  async (width) => {
-    await using app = await openBlock(width, 51);
-    await act(() =>
-      app.cad.set({
-        draft: draftOf(CHANGES, 51),
-        batch: batchOf({ _tag: "ready-to-merge", problems: [] }),
-      }),
-    );
-    await expect.element(button("Merge 3 changes"), SLOW).toBeEnabled();
-    await button("5 features").click(REACH);
-    const card = page.getByRole("region", { name: "Features and variables" });
-    await button("Synced").click(REACH);
-    await app.panel.screenshot({ path: `__screenshots__/cad-panel/ready-card-${width}.png` });
-    await card.getByRole("button", { name: "Close" }).click(REACH);
-    await button("Merge 3 changes").click(REACH);
-    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click(REACH);
-
-    // The draft can still be edited here, but the editing tools are hidden.
-    app.cad.refuseSaves(true);
-    await button("5 features").click(REACH);
-    await card.getByRole("button", { name: /^Bolt holes/ }).click(REACH);
-    await card.getByRole("button", { name: "Suppress Bolt holes" }).click(REACH);
-    const refused = page.getByText(/The draft just changed somewhere else/);
-    await expect.element(refused).toBeVisible();
-    expect(app.panel.element().contains(refused.element())).toBe(false);
-  },
-);
-
-it("warns before Merge about a new hole that is not where the user clicked", async () => {
-  await using app = await openBlock(760);
-  // The block stands in for what the hole's feature made, so a click at its middle was right.
-  const clicked = (x: number) =>
-    localStorage.setItem(
-      "t3code:cad-hole-spots",
-      JSON.stringify({ "hole-4": { point: [x, 0, 0.015], normal: [0, 0, 1] } }),
-    );
-  using _spots = { [Symbol.dispose]: () => localStorage.removeItem("t3code:cad-hole-spots") };
-  const ready = (batchId: string) => ({
-    draft: draftOf(CHANGES, 3),
-    batch: batchOf(
-      { _tag: "ready-to-merge", problems: [] },
-      {
-        batchId: CadBatchId.make(batchId),
-        featureIds: { [OnshapeFeatureId.make("hole-4")]: OnshapeFeatureId.make("plate") },
-      },
-    ),
-  });
-  const warning = page.getByText("Not where you clicked: Hole 4. Check before merging.");
-
-  clicked(0.03);
-  await act(() => app.cad.set(ready("misplaced")));
-  await expect.element(button("Merge 3 changes")).toBeVisible();
-  await expect.element(warning, SLOW).toBeVisible();
-  await app.panel.screenshot({ path: "__screenshots__/cad-panel/ready-misplaced-hole-wide.png" });
-  // It must still be there when the user merges after comparing.
-  await button("Synced").click();
-  await expect.element(button("Synced")).toHaveAttribute("aria-pressed", "true");
-  await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
-  await expect.element(warning).toBeVisible();
-  // Main moved, so the same batch is built and checked again. That model has not been looked at.
-  const { batch, ...rest } = ready("misplaced");
-  await act(() => app.cad.set({ ...rest, batch: { ...batch, checkedBranch: MOVED } }));
-  await expect.element(button("With changes")).toHaveAttribute("aria-pressed", "true");
-  await expect.element(warning, SLOW).toBeVisible();
-  await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
-
-  clicked(0);
-  const measured = vi.spyOn(app.shown.viewer!, "boundsOf");
-  await act(() => app.cad.set(ready("well-placed")));
-  await vi.waitFor(() => expect(measured).toHaveBeenCalled(), SLOW);
-  await act(() => Promise.all(measured.mock.results.map(({ value }) => value)));
-  measured.mockRestore();
-  await expect.element(warning).not.toBeInTheDocument();
-  await expect.element(button("Merge 3 changes")).toBeVisible();
-
-  await act(() => app.cad.set(ready(NO_MODEL)));
-  await expect
-    .element(
-      page.getByText("Weaver could not check where the new holes landed. Look before merging."),
-      SLOW,
-    )
-    .toBeVisible();
-  await expect.element(button("Merge 3 changes")).toBeEnabled();
-
-  const held = page.getByText("You can merge once the rebuilt model has loaded and been checked.");
-  await act(() => app.cad.set(ready(SLOW_MODEL)));
-  await expect.element(held).toBeVisible();
-  await expect.element(button("Merge 3 changes")).toBeDisabled();
-  await expect.element(button("Discard")).toBeEnabled();
-  await app.panel.screenshot({ path: "__screenshots__/cad-panel/ready-waiting-wide.png" });
-  // Comparing models is no way around the check.
-  await button("Synced").click();
-  await vi.waitFor(() => expect(app.shown.viewer).not.toBeNull(), SLOW);
-  await expect.element(button("Merge 3 changes")).toBeDisabled();
-  await expect.element(held).toBeVisible();
-  clicked(0.03);
-  await act(() => app.cad.set(ready("misplaced-again")));
-  await expect.element(warning, SLOW).toBeVisible();
-  await expect.element(button("Merge 3 changes")).toBeEnabled();
-  await expect.element(held).not.toBeInTheDocument();
-});
-
-it("stops measuring while the toolbar is away", async () => {
-  await using app = await openBlock(760);
-  const measured = page.getByRole("status").filter({ hasText: "Area" });
-  await button("Measure").click();
-  await app.clickModel();
-  await expect.element(measured, SLOW).toBeVisible();
-
-  await act(() =>
-    app.cad.set({ draft: draftOf(CHANGES, 3), batch: batchOf({ _tag: "checking" }) }),
-  );
-  await expect.element(button("Measure")).not.toBeInTheDocument();
-  await expect.element(measured).not.toBeInTheDocument();
-  // It waits to go on, so Escape is not for it.
-  const used: Array<boolean> = [];
-  const listen = (event: KeyboardEvent) => used.push(event.defaultPrevented);
-  window.addEventListener("keydown", listen);
-  onTestFinished(() => window.removeEventListener("keydown", listen));
-  await userEvent.keyboard("{Escape}");
-  expect(used).toEqual([false]);
-
-  await act(() => app.cad.set({ draft: draftOf([], 4), batch: null }));
-  await expect.element(button("Measure"), SLOW).toHaveAttribute("aria-pressed", "true");
-  await expect.element(measured).not.toBeInTheDocument();
-});
-
-it.each([
-  ["narrow", 380, 31],
-  ["wide", 760, 41],
 ] as const)("asks about a circled area in the chat box, %s", async (label, width, revision) => {
   await using app = await openBlock(width, revision);
   await act(() => app.cad.set({ draft: draftOf(CHANGES, revision + 1) }));
@@ -995,8 +823,15 @@ it.each([
   const spots = record?.kind === "cad" ? record.spots : undefined;
   expect(spots).toHaveLength(1);
   const { middle: spot, min, max } = spots![0]!;
+  const drawn = JSON.stringify({
+    spot,
+    min,
+    max,
+    middle,
+    now: app.shown.viewer?.project([0, 0, 0.015]),
+  });
   for (const [axis, value] of [0, 0, 15].entries())
-    expect(Math.abs(spot[axis]! - value)).toBeLessThan(1);
+    expect(Math.abs(spot[axis]! - value), drawn).toBeLessThan(1);
   const [wide, tall] = [max[0]! - min[0]!, max[1]! - min[1]!];
   expect(wide).toBeGreaterThan(1);
   expect(Math.abs(wide / tall - 1)).toBeLessThan(0.15);
