@@ -830,7 +830,14 @@ export function tidied(
   const valid = (shape: Shape) => new oc.BRepCheck_Analyzer(shape, true, false).IsValid();
   let done: { shape: Shape; history: History } | null;
   // OpenCascade tells of its simplified result from then on, but merging again starts from the raw one.
-  const before = kept.length ? rawHistory : settled(oc, rawHistory, inputs);
+  const operands = [
+    ...inputs,
+    ...fromList(oc, algorithm.Arguments()),
+    ...(algorithm instanceof oc.BRepAlgoAPI_BooleanOperation
+      ? fromList(oc, algorithm.Tools())
+      : []),
+  ];
+  const before = kept.length ? rawHistory : settled(oc, rawHistory, operands);
   if (kept.length === 0) {
     algorithm.SimplifyResult(true, true, 1e-9);
     done = { shape: algorithm.Shape(), history: historyOf(oc, algorithm) };
