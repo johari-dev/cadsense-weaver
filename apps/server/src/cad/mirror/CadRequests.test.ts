@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   MessageId,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   RunId,
   ThreadId,
@@ -35,6 +36,20 @@ const steer = (name: string, runId: string, sentAt: number, readAt: number | nul
   completedAt: readAt === null ? null : DateTime.makeUnsafe(readAt),
 });
 
+/** One that `runId` started. It still works while `to` is null. */
+const subagent = (
+  runId: string | null,
+  from: number,
+  to: number | null,
+  origin: OrchestrationV2Subagent["origin"] = "provider_native",
+) => ({
+  origin,
+  runId: runId === null ? null : RunId.make(runId),
+  status: to === null ? ("running" as const) : ("completed" as const),
+  startedAt: DateTime.makeUnsafe(from),
+  completedAt: to === null ? null : DateTime.makeUnsafe(to),
+});
+
 /** As the store does: the latest ones, and all with one of these statuses. */
 const selected = (
   runs: ReadonlyArray<OrchestrationV2Run>,
@@ -52,6 +67,7 @@ const ask = <A>(
   runs: ReadonlyArray<OrchestrationV2Run>,
   steers: ReadonlyArray<ReturnType<typeof steer>> = [],
   onRuns: (filter: unknown) => void = () => {},
+  subagents: ReadonlyArray<ReturnType<typeof subagent>> = [],
 ) =>
   Effect.flatMap(CadRequests.CadRequests, question).pipe(
     Effect.provide(
@@ -67,17 +83,23 @@ const ask = <A>(
               return Effect.succeed(
                 (field === "runs"
                   ? { runs: selected(runs, filter) }
-                  : field === "messages"
+                  : field === "subagents"
                     ? {
-                        messages: steers.filter(({ runId }) =>
-                          filter?.messageRunIds?.includes(runId),
+                        subagents: subagents.filter(
+                          ({ status }) => filter?.subagentStatuses?.includes(status) ?? true,
                         ),
                       }
-                    : {
-                        turnItems: steers.filter(
-                          ({ id }) => id === filter?.firstUserMessageItemForMessageId,
-                        ),
-                      }) as never,
+                    : field === "messages"
+                      ? {
+                          messages: steers.filter(({ runId }) =>
+                            filter?.messageRunIds?.includes(runId),
+                          ),
+                        }
+                      : {
+                          turnItems: steers.filter(
+                            ({ id }) => id === filter?.firstUserMessageItemForMessageId,
+                          ),
+                        }) as never,
               );
             },
             getRun: (_threadId, runId) => Effect.succeed(runs.find(({ id }) => id === runId)),
@@ -226,5 +248,43 @@ it.effect("follows work that only goes on back to the message it began with", ()
       expect(yield* currentOf(name, runs)).toBe("asked one");
     expect(yield* currentOf("lost", runs)).toBe("asked lost");
     expect(yield* currentOf("loop", runs)).toBe("asked loop");
+  }),
+);
+
+// Failures: an edit of a subagent that works on after its run counts for no message, for one that was sent
+// after it was started, or for another subagent's; it takes the place of the running work.
+it.effect("counts work of a subagent after its run for the message it was started for", () =>
+  Effect.gen(function* () {
+    const ran = (from: number, to: number | null) => ({
+      startedAt: DateTime.makeUnsafe(from),
+      completedAt: to === null ? null : DateTime.makeUnsafe(to),
+    });
+    const runs = [
+      run("one", 1, ran(1_000, 2_000)),
+      run("two", 2, { ...ran(3_000, 4_000), restartContinuationOfRunId: RunId.make("one") }),
+      run("three", 3, ran(5_000, 6_000)),
+      run("undone", 4, { ...ran(6_500, 6_600), status: "rolled_back" }),
+    ];
+    const steers = [steer("meanwhile", "three", 5_400, 5_500)];
+    type Subagents = ReadonlyArray<ReturnType<typeof subagent>>;
+    const now = (activeRunId: string | null, ...working: Subagents) =>
+      ask(({ current }) => current(threadId), activeRunId, runs, steers, undefined, working);
+    const [early, late] = [subagent("three", 5_200, null), subagent("three", 5_700, null)];
+    expect(yield* now(null, early)).toBe("asked three");
+    expect(yield* now(null, late)).toBe("meanwhile");
+    expect(yield* now(null, early, early)).toBe("asked three");
+    // Its run only went on with what another message had begun.
+    expect(yield* now(null, subagent("two", 3_500, null))).toBe("asked one");
+    // The running work comes first, and one that has ended or has a part of its own does not count.
+    expect(yield* now("one", late)).toBe("asked one");
+    expect(yield* now(null, subagent("three", 5_200, 7_000))).toBeNull();
+    expect(yield* now(null, subagent("one", 1_100, null, "app_owned"))).toBeNull();
+    expect(yield* now(null, early, subagent("one", 1_100, null, "app_owned"))).toBe("asked three");
+    // Nobody knows which of them asks, or what one was started for.
+    expect(yield* now(null, early, late)).toBeNull();
+    expect(yield* now(null, early, subagent("one", 1_100, null))).toBeNull();
+    expect(yield* now(null, early, subagent(null, 1_100, null))).toBeNull();
+    expect(yield* now(null, subagent("gone", 1_100, null))).toBeNull();
+    expect(yield* now(null, subagent("undone", 6_550, null))).toBeNull();
   }),
 );
