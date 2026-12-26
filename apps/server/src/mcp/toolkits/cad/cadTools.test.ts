@@ -683,8 +683,8 @@ live("says which changes this computer could not rebuild", () =>
       expect.stringContaining(
         'stopped at "Someone\'s feature" (FMine_1): A custom feature from another',
       ),
-      expect.stringContaining("First look for a cause you can fix"),
-      expect.stringMatching(/leave the feature as it is and tell the user\.$/),
+      expect.stringMatching(/writing it another way does not get past this stop/),
+      expect.stringMatching(/^Keep the feature the way the user wants it/),
       'Not rebuilt, so not checked: "Someone\'s feature" (added).',
     ]);
   }),

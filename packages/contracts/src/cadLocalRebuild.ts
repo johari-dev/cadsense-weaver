@@ -38,6 +38,8 @@ export const CadLocalStop = Schema.Struct({
   ]),
   /** Readable, for the user and for agents. */
   message: Schema.String,
+  /** This computer has no way to build such a feature, whatever its inputs. So trying others is no use. */
+  isFinal: Schema.optionalKey(Schema.Literal(true)),
 });
 export type CadLocalStop = typeof CadLocalStop.Type;
 
