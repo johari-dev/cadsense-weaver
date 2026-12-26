@@ -1076,6 +1076,9 @@ it("keeps the keyboard's place when the form for the link opens and closes", asy
   using cad = installFakeCad({ draft: newPart(63) });
   await using _app = await openPanel(WIDE);
   await expect.element(button("Send to Onshape")).toBeVisible();
+  await expect
+    .element(button("Send to Onshape"))
+    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   await expect.element(button("Send to Onshape")).not.toHaveFocus();
   button("Send to Onshape").element().focus();
   await userEvent.keyboard("{Enter}");

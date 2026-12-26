@@ -1850,6 +1850,11 @@ it("N13 says why new parts cannot be sent, and beside the part that it sends onl
 
 const LINK = "https://cad.onshape.com/documents/1/w/2/e/3";
 const linkField = page.getByRole("textbox", { name: "Onshape Part Studio link" });
+const openLinkForm = async () => {
+  const send = button("Send to Onshape");
+  await expect.element(send).toHaveAccessibleDescription(/Choose an empty Part Studio first/);
+  await send.click();
+};
 /** A part drawn from nothing, which Onshape has never seen. */
 const drawnHere = (revision: number) => ({
   ...draftOf(CHANGES, revision),
@@ -1876,10 +1881,7 @@ it("F1 F2 F3 sends a part drawn from nothing with its copies, once it has a plac
   await using app = await openRobot(world);
   await expect.element(page.getByText("3 changes, 2 new parts")).toBeVisible();
   await expect.element(page.getByText(/not in the robot's document/)).not.toBeInTheDocument();
-  await expect
-    .element(button("Send to Onshape"))
-    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await expect.element(linkField).toHaveFocus();
   await expect
     .element(page.getByText(/^Add an empty Part Studio to the robot's document in Onshape/))
@@ -1896,7 +1898,7 @@ it("F3 sends the copies along from beside the part, too", async () => {
   const world = { ...withNew(BRACES), draft: drawnHere(23) };
   await using app = await openRobot(world);
   await button(/^Back to /).click();
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await expect.element(page.getByText(/the new parts on the robot go together/)).toBeVisible();
   await linkField.fill(LINK);
   await button("Send to Onshape").click();
@@ -1906,7 +1908,7 @@ it("F3 sends the copies along from beside the part, too", async () => {
 it("F5 F7 stays open and says why nothing was sent", async () => {
   const world = { ...withNew(BRACES), draft: drawnHere(33) };
   await using app = await openRobot(world);
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await linkField.fill(`${LINK}4`);
   app.cad.refuse(new CadRequestError({ reason: "assembly-elsewhere" }));
   await button("Send to Onshape").click();
@@ -1969,11 +1971,8 @@ it("F13 never offers to merge a part away from its copies", async () => {
   await expect.element(linkField).toBeVisible();
   await button("Cancel").click();
   await expect.element(button("Send to Onshape")).toBeVisible();
-  await expect
-    .element(button("Send to Onshape"))
-    .toHaveAccessibleDescription(/Choose an empty Part Studio first/);
   // Another part is opened, which has its place.
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await act(() => app.cad.set({ draft: draftOf(CHANGES, 5) }));
   await expect.element(linkField).not.toBeInTheDocument();
   await expect.element(button("Send to Onshape")).toBeVisible();
@@ -2258,7 +2257,7 @@ it("G4 a question that left the screen holds nothing back", async () => {
   });
   const drawsHere = (nth: number) =>
     act(() => app.cad.set({ draft: drawnHere(43 + nth), draftEditedAt: minute(nth) }));
-  await button("Send to Onshape").click();
+  await openLinkForm();
   await expect.element(linkField).toBeVisible();
   await drawsHere(1);
   await expect.element(linkField).toBeVisible();
