@@ -4317,7 +4317,6 @@
   "d31ce7ab812b2cf8": "Nothing built yet. Tell the agent what to make. The model appears here once there is something to see. To open a Part Studio instead, start a new thread.",
   "fe5edd4e8448009a": "There is no model to show yet.",
   "e92b456ab6eb61bd": "The agent is working. The model appears here once there is something to see.",
-  "4cf98795323ee1a4": "This Part Studio is empty. Tell the agent what to make.",
   "670722dfb01d3282": "With changes",
   "2641e96ead74fb75": "Synced",
   "6bdd62873b488333": "Its shape could not be loaded. Sync to try again.",
@@ -4716,7 +4715,8 @@
   "09095266e0bbf81e": "Onshape has changed and this app does not support it yet. Update the app.",
   "57888a4f9d4a1c33": "This Part Studio is too large for Weaver to load.",
   "1af1121a289137bd": "Weaver could not reach Onshape. Check your connection.",
-  "a7dfb4038a3b8049": ["Weaver cannot build “", ["name"], "” on this computer yet."],
+  "88803b0646be74d5": "Onshape answered with an error. This is not your connection, and your draft stays as it is. Try again in a few minutes.",
+  "74cd82dcdb33621f": "Onshape sent something that Weaver cannot read yet. This is not your connection, and your draft stays as it is.",
   "0f6d03b1323bca27": "Something went wrong. Try again.",
   "94fcfe065fec8fe7": "Loading it broke off several times.",
   "77ef5f81e93b858b": "3D graphics (WebGL 2) did not work on this device.",
@@ -7999,5 +7999,7 @@
   "21ce29ba6958c96a": "This shape has no face that this tool can use yet. Only the start or end of the extrude that a part began with works here.",
   "0f50ca50581eb3ce": "On Main, this will not be in the preview. Choose Now to add it there, or press Enter to add it here anyway.",
   "c97f58c893793b82": "This computer has not built the newest draft yet, so this will not be in the preview. Wait a moment, or press Enter to add it anyway.",
-  "750a20bc517cb9e4": "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with. If the face is on Main too, choose Main, click it there, and pick the tool again."
+  "750a20bc517cb9e4": "This face cannot be used yet on a shape from this computer. Pick the flat start or end of the extrude that the part began with. If the face is on Main too, choose Main, click it there, and pick the tool again.",
+  "4cf98795323ee1a4": "This Part Studio is empty. Tell the agent what to make.",
+  "a7dfb4038a3b8049": ["Weaver cannot build “", ["name"], "” on this computer yet."]
 }

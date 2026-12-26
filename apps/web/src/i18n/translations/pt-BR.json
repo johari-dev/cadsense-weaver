@@ -4372,7 +4372,6 @@
   "d31ce7ab812b2cf8": "Nada construído ainda. Diga ao agente o que fazer. O modelo aparece aqui assim que houver algo para ver. Para abrir um Part Studio em vez disso, comece uma nova thread.",
   "fe5edd4e8448009a": "Ainda não há modelo para mostrar.",
   "e92b456ab6eb61bd": "O agente está trabalhando. O modelo aparece aqui assim que houver algo para ver.",
-  "4cf98795323ee1a4": "Este Part Studio está vazio. Diga ao agente o que fazer.",
   "670722dfb01d3282": "Com alterações",
   "2641e96ead74fb75": "Sincronizado",
   "6bdd62873b488333": "Não foi possível carregar a forma. Sincronize para tentar novamente.",
@@ -4768,7 +4767,8 @@
   "09095266e0bbf81e": "O Onshape mudou e este aplicativo ainda não é compatível. Atualize o aplicativo.",
   "57888a4f9d4a1c33": "Este Part Studio é grande demais para o Weaver carregar.",
   "1af1121a289137bd": "O Weaver não conseguiu acessar o Onshape. Verifique sua conexão.",
-  "a7dfb4038a3b8049": ["O Weaver ainda não consegue gerar “", ["name"], "” neste computador."],
+  "88803b0646be74d5": "O Onshape respondeu com um erro. Não é a sua conexão, e seu rascunho continua como está. Tente novamente em alguns minutos.",
+  "74cd82dcdb33621f": "O Onshape enviou algo que o Weaver ainda não consegue ler. Não é a sua conexão, e seu rascunho continua como está.",
   "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
   "94fcfe065fec8fe7": "O carregamento foi interrompido várias vezes.",
   "77ef5f81e93b858b": "Os gráficos 3D (WebGL 2) não funcionaram neste dispositivo.",
@@ -8100,5 +8100,7 @@
   "21ce29ba6958c96a": "Esta forma ainda não tem uma face que esta ferramenta possa usar. Aqui só funciona o início ou o fim da extrusão com que uma peça começou.",
   "0f50ca50581eb3ce": "Em Principal, isto não aparecerá na prévia. Escolha Agora para adicionar lá ou pressione Enter para adicionar aqui mesmo assim.",
   "c97f58c893793b82": "Este computador ainda não gerou o rascunho mais recente, então isto não aparecerá na prévia. Aguarde um momento ou pressione Enter para adicionar mesmo assim.",
-  "750a20bc517cb9e4": "Esta face ainda não pode ser usada em uma forma deste computador. Escolha a face plana inicial ou final da extrusão com que a peça começou. Se a face também estiver em Principal, escolha Principal, clique nela lá e escolha a ferramenta de novo."
+  "750a20bc517cb9e4": "Esta face ainda não pode ser usada em uma forma deste computador. Escolha a face plana inicial ou final da extrusão com que a peça começou. Se a face também estiver em Principal, escolha Principal, clique nela lá e escolha a ferramenta de novo.",
+  "4cf98795323ee1a4": "Este Part Studio está vazio. Diga ao agente o que fazer.",
+  "a7dfb4038a3b8049": ["O Weaver ainda não consegue gerar “", ["name"], "” neste computador."]
 }

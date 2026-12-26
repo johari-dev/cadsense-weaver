@@ -18,6 +18,7 @@ import {
   OnshapeElementId,
   OnshapeFeatureId,
   OnshapeMicroversionId,
+  OnshapeUnavailableError,
   OnshapeUserId,
   OnshapeVersionId,
   OnshapeWorkspaceId,
@@ -499,6 +500,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
         ...status,
         shapes: ["ready", "failed", "waiting"],
         robot: { ...status.robot!, revision: 6, isWhole: false },
+        stoppedBy: new OnshapeUnavailableError({ maybeSent: true, answer: "failed" }),
       },
     });
     const notes = [
@@ -506,6 +508,7 @@ live("R7.3 says of every part why it is not on screen, and of the robot what is 
       "The picture is from before everything was loaded, so it can lack parts that are here by now.",
       "1 kind of parts is not loaded yet, and only the user can go on, in the CAD panel.",
       "1 kind of parts could not be loaded.",
+      "Loading stopped: Onshape answered with an error. It is not the connection. Trying again in a few minutes can help.",
       // The old picture was made when these may still have been there.
       LEFT_OUT.replace(
         "Not in the picture",

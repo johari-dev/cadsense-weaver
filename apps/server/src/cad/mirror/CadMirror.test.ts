@@ -1308,7 +1308,7 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         world.onshape.edit([...base, added("new")]);
         world.onshape.status = (path) => (path.endsWith("/gltf") ? 499 : 200);
         const failure = yield* Effect.flip(world.sync());
-        expect(failure).toEqual(new OnshapeUnavailableError({ maybeSent: true }));
+        expect(failure).toEqual(new OnshapeUnavailableError({ maybeSent: true, answer: "failed" }));
         expect((yield* world.draft).baseFeatures).toHaveLength(base.length);
         expect(world.models.drops).toEqual([]);
       }),
@@ -1477,7 +1477,10 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
         yield* world.setValues(world.start.revision, change("width", "50 mm"));
         const draft = yield* world.draft;
         world.onshape.edit(base);
-        const failure = new OnshapeUnavailableError({ maybeSent: true });
+        const failure = new OnshapeUnavailableError({
+          maybeSent: true,
+          ...(status !== null && { answer: "failed" }),
+        });
         const isTable = (path: string) => path.endsWith(`/e/${TABLE}/variables`);
         if (status === null) world.onshape.fails = ({ path }) => (isTable(path) ? failure : null);
         else world.onshape.status = (path) => (isTable(path) ? status : 200);
@@ -1779,6 +1782,27 @@ it.layer(layerTest, { excludeTestServices: true })("CadMirror", (it) => {
           { ...nestedRow(null), name: "number" },
         ]);
       }),
+    );
+
+    it.effect.each([
+      ["sends what Weaver cannot read", { microversion: "none" }, "unreadable"],
+      ["answers with an error", { status: () => 503 }, "failed"],
+      [
+        "never answers",
+        { fails: () => new OnshapeUnavailableError({ maybeSent: true }) },
+        undefined,
+      ],
+    ] as const)(
+      "S7 Onshape %s, and only without an answer is it the connection",
+      ([, about, answer]) =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          Object.assign(world.onshape, { table: SIZES, ...about });
+          const failure = yield* Effect.flip(world.import());
+          expect(failure).toMatchObject({ _tag: "OnshapeUnavailableError", maybeSent: true });
+          expect("answer" in failure ? failure.answer : undefined).toBe(answer);
+          expect(failure.message.includes("not the connection")).toBe(answer !== undefined);
+        }),
     );
 
     it.effect.each([

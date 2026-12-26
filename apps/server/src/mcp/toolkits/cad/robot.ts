@@ -360,6 +360,7 @@ const warningsOf = (robot: Robot) => {
           }`,
         ]),
     ...(failed === 0 ? [] : [`${count(failed, "kind")} of parts could not be loaded.`]),
+    ...(status.stoppedBy === null ? [] : [`Loading stopped: ${status.stoppedBy.message}`]),
     ...(missing === ""
       ? []
       : [

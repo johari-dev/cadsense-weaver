@@ -4349,7 +4349,6 @@
   "d31ce7ab812b2cf8": "Inget är byggt än. Berätta för agenten vad som ska göras. Modellen visas här så snart det finns något att se. Starta en ny tråd om du i stället vill öppna en Part Studio.",
   "fe5edd4e8448009a": "Det finns ingen modell att visa ännu.",
   "e92b456ab6eb61bd": "Agenten arbetar. Modellen visas här så snart det finns något att se.",
-  "4cf98795323ee1a4": "Den här Part Studion är tom. Berätta för agenten vad som ska göras.",
   "670722dfb01d3282": "Med ändringar",
   "2641e96ead74fb75": "Synkroniserad",
   "6bdd62873b488333": "Formen kunde inte läsas in. Synka för att försöka igen.",
@@ -4746,7 +4745,8 @@
   "09095266e0bbf81e": "Onshape har ändrats och den här appen stöder det inte ännu. Uppdatera appen.",
   "57888a4f9d4a1c33": "Den här Part Studion är för stor för att Weaver ska kunna läsa in den.",
   "1af1121a289137bd": "Weaver kunde inte nå Onshape. Kontrollera din anslutning.",
-  "a7dfb4038a3b8049": ["Weaver kan inte bygga ”", ["name"], "” på den här datorn än."],
+  "88803b0646be74d5": "Onshape svarade med ett fel. Det beror inte på din anslutning, och ditt utkast förblir som det är. Försök igen om några minuter.",
+  "74cd82dcdb33621f": "Onshape skickade något som Weaver inte kan läsa ännu. Det beror inte på din anslutning, och ditt utkast förblir som det är.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "94fcfe065fec8fe7": "Inläsningen avbröts flera gånger.",
   "77ef5f81e93b858b": "3D-grafik (WebGL 2) fungerade inte på den här enheten.",
@@ -8050,5 +8050,7 @@
   "21ce29ba6958c96a": "Den här formen har ännu ingen yta som verktyget kan använda. Här fungerar bara början eller slutet av den extrudering som en del började med.",
   "0f50ca50581eb3ce": "På Huvud kommer det här inte med i förhandsvisningen. Välj Nu för att lägga till det där, eller tryck på Retur för att lägga till det här ändå.",
   "c97f58c893793b82": "Den här datorn har inte byggt det senaste utkastet än, så det här kommer inte med i förhandsvisningen. Vänta en stund eller tryck på Retur för att lägga till ändå.",
-  "750a20bc517cb9e4": "Den här ytan går inte att använda än på en form från den här datorn. Välj den plana start- eller slutytan på den extrudering som delen började med. Finns ytan även på Huvud väljer du Huvud, klickar på den där och väljer verktyget igen."
+  "750a20bc517cb9e4": "Den här ytan går inte att använda än på en form från den här datorn. Välj den plana start- eller slutytan på den extrudering som delen började med. Finns ytan även på Huvud väljer du Huvud, klickar på den där och väljer verktyget igen.",
+  "4cf98795323ee1a4": "Den här Part Studion är tom. Berätta för agenten vad som ska göras.",
+  "a7dfb4038a3b8049": ["Weaver kan inte bygga ”", ["name"], "” på den här datorn än."]
 }

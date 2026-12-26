@@ -4616,7 +4616,6 @@
   "d31ce7ab812b2cf8": "Nic jeszcze nie zbudowano. Powiedz agentowi, co ma zrobić. Model pojawi się tutaj, gdy będzie co pokazać. Aby zamiast tego otworzyć Part Studio, rozpocznij nowy wątek.",
   "fe5edd4e8448009a": "Nie ma jeszcze modelu do wyświetlenia.",
   "e92b456ab6eb61bd": "Agent pracuje. Model pojawi się tutaj, gdy będzie co pokazać.",
-  "4cf98795323ee1a4": "To Part Studio jest puste. Powiedz agentowi, co ma zrobić.",
   "670722dfb01d3282": "Ze zmianami",
   "2641e96ead74fb75": "Zsynchronizowany",
   "6bdd62873b488333": "Nie udało się wczytać kształtu. Zsynchronizuj, aby spróbować ponownie.",
@@ -5040,7 +5039,8 @@
   "09095266e0bbf81e": "Onshape się zmienił, a ta aplikacja jeszcze go nie obsługuje. Zaktualizuj aplikację.",
   "57888a4f9d4a1c33": "To Part Studio jest zbyt duże, aby Weaver mógł je wczytać.",
   "1af1121a289137bd": "Weaver nie mógł połączyć się z Onshape. Sprawdź połączenie.",
-  "a7dfb4038a3b8049": ["Weaver nie może jeszcze utworzyć „", ["name"], "” na tym komputerze."],
+  "88803b0646be74d5": "Onshape odpowiedział błędem. To nie wina Twojego połączenia, a szkic pozostaje bez zmian. Spróbuj ponownie za kilka minut.",
+  "74cd82dcdb33621f": "Onshape wysłał coś, czego Weaver jeszcze nie potrafi odczytać. To nie wina Twojego połączenia, a szkic pozostaje bez zmian.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
   "94fcfe065fec8fe7": "Wczytywanie kilka razy się przerwało.",
   "77ef5f81e93b858b": "Grafika 3D (WebGL 2) nie zadziałała na tym urządzeniu.",
@@ -8523,5 +8523,7 @@
   "21ce29ba6958c96a": "Ten kształt nie ma jeszcze ściany, której to narzędzie może użyć. Działa tu tylko początek lub koniec wyciągnięcia, od którego zaczęła się część.",
   "0f50ca50581eb3ce": "Na „Głównym” tego nie będzie w podglądzie. Wybierz „Teraz”, aby dodać to tam, lub naciśnij Enter, aby mimo to dodać tutaj.",
   "c97f58c893793b82": "Ten komputer nie zbudował jeszcze najnowszej wersji roboczej, więc tego nie będzie w podglądzie. Poczekaj chwilę lub naciśnij Enter, aby mimo to dodać.",
-  "750a20bc517cb9e4": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część. Jeśli ściana jest też na „Głównym”, wybierz „Główny”, kliknij ją tam i ponownie wybierz narzędzie."
+  "750a20bc517cb9e4": "Tej ściany nie można jeszcze użyć na kształcie z tego komputera. Wybierz płaską ścianę początkową lub końcową wyciągnięcia, od którego zaczęła się część. Jeśli ściana jest też na „Głównym”, wybierz „Główny”, kliknij ją tam i ponownie wybierz narzędzie.",
+  "4cf98795323ee1a4": "To Part Studio jest puste. Powiedz agentowi, co ma zrobić.",
+  "a7dfb4038a3b8049": ["Weaver nie może jeszcze utworzyć „", ["name"], "” na tym komputerze."]
 }

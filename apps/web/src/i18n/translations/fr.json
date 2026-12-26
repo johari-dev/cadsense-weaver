@@ -4377,7 +4377,6 @@
   "d31ce7ab812b2cf8": "Rien n'est encore construit. Dites à l'agent quoi créer. Le modèle apparaît ici dès qu'il y a quelque chose à voir. Pour ouvrir plutôt un Part Studio, commencez un nouveau fil.",
   "fe5edd4e8448009a": "Il n'y a pas encore de modèle à afficher.",
   "e92b456ab6eb61bd": "L'agent travaille. Le modèle apparaîtra ici dès qu'il y aura quelque chose à voir.",
-  "4cf98795323ee1a4": "Ce Part Studio est vide. Dites à l'agent quoi créer.",
   "670722dfb01d3282": "Avec modifications",
   "2641e96ead74fb75": "Synchronisé",
   "6bdd62873b488333": "Sa forme n'a pas pu être chargée. Synchronisez pour réessayer.",
@@ -4785,11 +4784,8 @@
   "09095266e0bbf81e": "Onshape a changé et cette application ne le prend pas encore en charge. Mettez l'application à jour.",
   "57888a4f9d4a1c33": "Ce Part Studio est trop volumineux pour être chargé par Weaver.",
   "1af1121a289137bd": "Weaver n'a pas pu joindre Onshape. Vérifiez votre connexion.",
-  "a7dfb4038a3b8049": [
-    "Weaver ne peut pas encore construire « ",
-    ["name"],
-    " » sur cet ordinateur."
-  ],
+  "88803b0646be74d5": "Onshape a répondu par une erreur. Cela ne vient pas de votre connexion, et votre brouillon reste tel quel. Réessayez dans quelques minutes.",
+  "74cd82dcdb33621f": "Onshape a envoyé quelque chose que Weaver ne peut pas encore lire. Cela ne vient pas de votre connexion, et votre brouillon reste tel quel.",
   "0f6d03b1323bca27": "Un problème est survenu. Réessayez.",
   "94fcfe065fec8fe7": "Le chargement s'est interrompu plusieurs fois.",
   "77ef5f81e93b858b": "Les graphismes 3D (WebGL 2) n'ont pas fonctionné sur cet appareil.",
@@ -8135,5 +8131,11 @@
   "21ce29ba6958c96a": "Cette forme n'a encore aucune face utilisable par cet outil. Seul le début ou la fin de l'extrusion par laquelle une pièce a commencé fonctionne ici.",
   "0f50ca50581eb3ce": "Sur Principal, ceci ne sera pas dans l'aperçu. Choisissez « Actuel » pour l'ajouter là, ou appuyez sur Entrée pour l'ajouter ici quand même.",
   "c97f58c893793b82": "Cet ordinateur n'a pas encore construit le dernier brouillon, donc ceci ne sera pas dans l'aperçu. Patientez un instant ou appuyez sur Entrée pour l'ajouter quand même.",
-  "750a20bc517cb9e4": "Cette face n'est pas encore utilisable sur une forme de cet ordinateur. Choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé. Si la face est aussi sur Principal, choisissez Principal, cliquez dessus et reprenez l'outil."
+  "750a20bc517cb9e4": "Cette face n'est pas encore utilisable sur une forme de cet ordinateur. Choisissez la face plane de début ou de fin de l'extrusion par laquelle la pièce a commencé. Si la face est aussi sur Principal, choisissez Principal, cliquez dessus et reprenez l'outil.",
+  "4cf98795323ee1a4": "Ce Part Studio est vide. Dites à l'agent quoi créer.",
+  "a7dfb4038a3b8049": [
+    "Weaver ne peut pas encore construire « ",
+    ["name"],
+    " » sur cet ordinateur."
+  ]
 }
