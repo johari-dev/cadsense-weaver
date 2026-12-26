@@ -187,7 +187,9 @@ describe("thin walls", () => {
     expect(wall(bothWays, [every], both(2, 0)).why).toBe("");
     expect(wall(bothWays, [lines], both(1, 1)).why).toBe("");
     // Next to nothing from the start, and one that is on its inner side.
-    stops([arc("a", [0, 0], 100, 30, 30.000005)], [edge("a")], both(2, 0), /less than 0.001 mm/);
+    for (const end of [30.000005, 30 + 1e-8])
+      stops([arc("a", [0, 0], 100, 30, end)], [edge("a")], both(2, 0), /less than 0.001 mm/);
+    stops([arc("a", [0, 0], 100, 0, 6e-9)], [edge("a")], both(2, 0), /less than 0.001 mm/);
     stops([arc("a", [0, 0], 100, 0, 0.001)], [edge("a")], both(0, 99.5), /shorter than its/);
     // An arc that meets a line at a corner.
     const bent = [line("a", [0, 0], [30, 0]), arc("e", [30, 5], 5, 0, 90)];
