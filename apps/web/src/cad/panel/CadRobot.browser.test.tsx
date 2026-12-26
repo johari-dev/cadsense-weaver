@@ -4193,7 +4193,9 @@ it.each([
     const touch = (enabled: boolean) =>
       cdp().send("Emulation.setTouchEmulationEnabled", { enabled, maxTouchPoints: 1 });
     await touch(true);
-    onTestFinished(() => touch(false));
+    onTestFinished(async () => {
+      await touch(false);
+    });
   }
   await page.viewport(2_000, height);
   await expect.element(list).toBeVisible();
