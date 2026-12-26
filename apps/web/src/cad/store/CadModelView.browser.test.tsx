@@ -322,6 +322,10 @@ it("shows the panel itself around the model, live or still, also after the theme
   expect(alphas).toContain(255);
   expect([...alphas].filter((alpha) => alpha > 5 && alpha < 50).length).toBeGreaterThan(20);
 
+  // The model is new on screen, so it fades in, and is pale until then. Nothing after this may fade.
+  const canvases = [...document.querySelectorAll('section[aria-label^="CAD"] canvas')];
+  const fades = () => canvases.flatMap((canvas) => canvas.getAnimations());
+  await vi.waitFor(() => expect(fades()).toEqual([]), SLOW);
   const dark = await expectBlended();
   await act(() => void setAppearanceMode("light"));
   const light = await expectBlended();

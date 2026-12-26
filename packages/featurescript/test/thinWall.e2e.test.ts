@@ -311,6 +311,6 @@ export const test = defineFeature(function(context is Context, id is Id, definit
     const arcBy = (y: number) =>
       `wall(drawn("arc", at(0, 0, 0), function(s) { skArc(s, "a", { "start" : vector(10, 0) * millimeter, "mid" : vector(0, ${y}) * millimeter, "end" : vector(-10, 0) * millimeter }); }));`;
     expect(made(arcBy(10))).toBe("");
-    expect(made(arcBy(-10))).toMatch(/clockwise arc/);
+    expect(made(arcBy(-10))).toMatch(/clockwise curve/);
   });
 });
