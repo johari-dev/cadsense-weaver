@@ -531,7 +531,7 @@ describe("what a change made different", () => {
   });
 
   it("sees a spline that bends otherwise in one place", () => {
-    const wave = (height: number) => [
+    const wave = (height: number, last = 0) => [
       sketch(
         "One",
         {
@@ -549,7 +549,7 @@ describe("what a change made different", () => {
             // Many, so that one of them bends only a short piece near the start.
             controlPoints: Array.from({ length: 30 }, (_, i) => [
               (i * 100) / 29 / 1000,
-              (i === 1 ? height : 0) / 1000,
+              (i === 1 ? height : i === 28 ? last : 0) / 1000,
             ]).flat(),
             knots: [0, 0, 0, ...Array.from({ length: 28 }, (_, i) => i / 27), 1, 1, 1],
           },
@@ -561,11 +561,10 @@ describe("what a change made different", () => {
       extrude("Bar", "One", "10 mm"),
       custom("X", written("part", bodyOf("Bar"))),
     ];
-    expect(compared(wave(2), wave(8))).toEqual({
-      features: ["One", "Bar", "X"],
-      gone: ["Bar"],
-      made: ["Bar"],
-    });
+    const all = { features: ["One", "Bar", "X"], gone: ["Bar"], made: ["Bar"] };
+    expect(compared(wave(2), wave(8))).toEqual(all);
+    // The other way round at both ends it is as long, with its middle where it was.
+    expect(compared(wave(2, -2), wave(-2, 2))).toEqual(all);
   });
 
   it("follows a part through features that were left out one on the other", () => {
@@ -580,6 +579,21 @@ describe("what a change made different", () => {
       ),
       custom("X", written("part", bodyOf("Rod_1"))),
       custom("Y", written("part", bodyOf("Rod_2"))),
+    ];
+    expect(compared(list("1 mm"), list("2 mm")).features).toEqual(["Round", "X"]);
+  });
+
+  it("follows a part that was never built to all that use it", () => {
+    const list = (radius: string) => [
+      custom("Height", { btType: "BTMParameterString-149", parameterId: "name", value: "a" }),
+      ...rods.slice(0, 2),
+      custom(
+        "Round",
+        written("edges", 'qCreatedBy(makeId("Rod_1"), EntityType.EDGE)'),
+        amount("r", radius),
+      ),
+      custom("X", written("part", bodyOf("Rod_1"))),
+      custom("Y", written("sketch", bodyOf("One"))),
     ];
     expect(compared(list("1 mm"), list("2 mm")).features).toEqual(["Round", "X"]);
   });

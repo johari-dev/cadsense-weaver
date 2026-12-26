@@ -95,6 +95,8 @@ export const CadLocalResult = Schema.Struct({
     Schema.Struct({
       /** For `readModel`. */
       modelId: TrimmedNonEmptyString,
+      /** What each feature of the draft came to in it. Here one can be built after one that is not. */
+      features: Schema.Array(CadLocalFeature),
       /** The parts in it that were built here. All others are as Onshape had them. */
       made: Schema.Array(CadShownPart),
       /** Of those others, the ones that the draft may have made different. */

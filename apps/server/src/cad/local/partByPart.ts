@@ -141,13 +141,15 @@ export const partByPart = ({
   const firstOf = (some: ReadonlyArray<OnshapeFeature>) =>
     Math.min(...some.map(({ featureId }) => at.get(featureId)!));
 
-  const before = new Map(original.map((one) => [one.featureId, JSON.stringify(one)]));
+  // A new name makes nothing else of it.
+  const madeOf = ({ name: _, ...one }: OnshapeFeature) => JSON.stringify(one);
+  const before = new Map(original.map((one) => [one.featureId, madeOf(one)]));
   const edited = new Set<string>(
     features
-      .filter((one) => before.get(one.featureId) !== JSON.stringify(one))
+      .filter((one) => before.get(one.featureId) !== madeOf(one))
       .map(({ featureId }) => featureId),
   );
-  /** All that a feature is made with in the end, itself included. */
+  /** All that a feature is made with in the end, without itself: it can have worked on an unknown part, too. */
   const madeWith = (featureId: string) => {
     const all = new Set<string>();
     const queue = [featureId];
@@ -157,6 +159,7 @@ export const partByPart = ({
       all.add(next);
       queue.push(...(changes.shapedBy.get(next) ?? []));
     }
+    all.delete(featureId);
     return all;
   };
 
@@ -180,37 +183,29 @@ export const partByPart = ({
     return { family, old, current, gone, made, isKnown };
   });
 
-  /** Which bodies each feature that ran did something to, by what they are in the end. */
-  const workOf = (index: number) => {
-    const [had, has] = [draft.models[index]?.geometry, draft.models[index + 1]?.geometry];
+  const ranAt = new Map(draft.features.map(({ featureId }, index) => [featureId, index]));
+  /** What made the bodies that a feature did something to, also those that it left nothing of. */
+  const workOf = ({ featureId }: OnshapeFeature) => {
+    const index = ranAt.get(featureId);
+    const makers = new Set<string>();
+    if (index === undefined || leftOut.has(featureId)) return makers;
+    const [had, has] = [draft.models[index]!.geometry, draft.models[index + 1]!.geometry];
+    if (had === has) return makers;
     const bodies = new Set<string>();
-    if (had === undefined || has === undefined || had === has) return bodies;
     for (const one of has.entities.values())
       if (had.entities.get(one.id) !== one) bodies.add(one.body);
     for (const one of had.entities.values()) if (!has.entities.has(one.id)) bodies.add(one.body);
-    return bodies;
+    for (const id of bodies)
+      for (const body of [had.entities.get(id), has.entities.get(id)])
+        for (const maker of body ? makersOf(body) : []) makers.add(maker);
+    return makers;
   };
-  const came = new Map(
-    now.map(({ id }) => {
-      const all = new Set<string>();
-      const queue = [id];
-      while (queue.length > 0) {
-        const next = queue.pop()!;
-        if (all.has(next)) continue;
-        all.add(next);
-        queue.push(...(draft.geometry?.continued.get(next) ?? []));
-      }
-      return [id, all] as const;
-    }),
-  );
-  const ranAt = new Map(draft.features.map(({ featureId }, index) => [featureId, index]));
 
   // Doubt starts where the change reaches something that is not known, and goes on through the list: to all
   // that is made with it later, and to all that this works on. It is kept from where on each part is in doubt.
   const doubtful = new Map<string, number>();
   const unsure = new Map<ReadonlySet<string>, number>();
   const infected = new Set<string>();
-  const first = firstOf(changed);
   const lower = <Key>(all: Map<Key, number>, key: Key, since: number) => {
     if ((all.get(key) ?? Number.POSITIVE_INFINITY) <= since) return false;
     all.set(key, since);
@@ -226,7 +221,10 @@ export const partByPart = ({
   for (const { family, gone, made, isKnown } of sorted) {
     const reaching = changed.filter((one) => isUnseen(one) && mayWorkOn(one, family));
     if (reaching.length > 0) lower(unsure, family, firstOf(reaching));
-    if (!isKnown && gone.length + made.length > 0) lower(unsure, family, Math.min(first, 0));
+    if (isKnown || gone.length + made.length === 0) continue;
+    const making = changed.filter((one) => family.has(one.featureId) || meet(workOf(one), family));
+    // Without any, what changed it was deleted, and nobody looks for where that was.
+    lower(unsure, family, making.length > 0 ? firstOf(making) : -1);
   }
   const isInDoubt = (one: OnshapeFeature, index: number) => {
     const uses = changes.shapedBy.get(one.featureId) ?? new Set<string>();
@@ -238,11 +236,10 @@ export const partByPart = ({
       [...unsure].some(([family, since]) => since < index && meet(uses, family))
     )
       return true;
-    // If an old one came out right with something that is otherwise here, it still does as long as that stays
-    // as it was. Of what the user wrote, or what is made with that, nobody knows.
+    // If an old one came out right with something that is otherwise here, it still does as long as it does
+    // the same. One that does something else, by whatever reaches it, does that with what is wrong here.
     if (!changes.features.has(one.featureId)) return false;
     const all = madeWith(one.featureId);
-    if (!meet(all, edited)) return false;
     return (
       unknown.some(({ makers }) => meet(all, makers)) ||
       sorted.some(
@@ -258,27 +255,35 @@ export const partByPart = ({
         infected.add(one.featureId);
         isMore = true;
       }
-      const run = ranAt.get(one.featureId);
-      const bodies = leftOut.has(one.featureId) || run === undefined ? null : workOf(run);
-      for (const { family, current } of sorted)
+      const isOut = leftOut.has(one.featureId);
+      const work = workOf(one);
+      for (const { family } of sorted)
         if (
           family.has(one.featureId) ||
-          (bodies === null
+          (isOut
             ? changes.uses.get(one.featureId) !== null && mayWorkOn(one, family)
-            : current.some(({ id }) => [...came.get(id)!].some((body) => bodies.has(body))))
+            : meet(work, family))
         )
           isMore = lower(unsure, family, index) || isMore;
       for (const { part, makers } of unknown)
-        if (makers.has(one.featureId) || (bodies === null && mayWorkOn(one, makers)))
+        if (makers.has(one.featureId) || (isOut && mayWorkOn(one, makers)))
           isMore = lower(doubtful, part.partId, index) || isMore;
     });
   }
 
   const replaced = new Set<string>();
   const withheld = new Set<string>();
+  // What someone's feature did is not known here. Without it, a part can be back that it took away.
+  const isUndone = base.leftOut.some((id) => changes.features.has(id) && !leftOut.has(id));
   let missesParts = false;
   const shown: Array<{ readonly from: ShapeFile; readonly part: CadPart }> = [];
   for (const { family, old, current, gone, made } of sorted) {
+    const isLost =
+      isUndone &&
+      current.some(({ id }) => !changes.made.has(id)) &&
+      !old.some(({ id }) => known.has(id)) &&
+      !unknown.some(({ makers }) => meet(makers, family));
+    if (isLost) missesParts = true;
     if (unsure.has(family)) {
       for (const { id } of old) {
         const twin = known.get(id);

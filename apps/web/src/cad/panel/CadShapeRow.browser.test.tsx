@@ -507,6 +507,7 @@ it("shows a part of which only some solids are built here, and names those that 
     withoutPreview(3, {
       partly: {
         modelId: "shape-3-in-parts",
+        features: rebuiltHere(3).features,
         made: [{ partId: "here-1", name: "Plate" }],
         doubtful: names.map((name) => ({ partId: name, name })),
         leftOut,

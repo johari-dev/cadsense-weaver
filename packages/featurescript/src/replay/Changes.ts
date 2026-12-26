@@ -73,9 +73,11 @@ const makePrints = (oc: Oc): Print => {
         return rounded(xyz(oc.BRep_Tool.Pnt(oc.TopoDS.Vertex(shape))));
       case "EDGE": {
         const kind = curveKind(new oc.BRepAdaptor_Curve(oc.TopoDS.Edge(shape)));
+        const isPlain = kind === "Line" || kind === "Circle";
         // An odd number of steps, so that no two of them are across from each other on a closed curve.
-        const points = edgePoints(oc, shape, kind === "Line" ? 2 : 8).map(rounded);
-        const extent = kind === "Line" || kind === "Circle" ? "" : extentOf(shape, "Linear");
+        const count = kind === "Line" ? 2 : isPlain ? 8 : 100;
+        const points = edgePoints(oc, shape, count).map(rounded);
+        const extent = isPlain ? "" : extentOf(shape, "Linear");
         return `${kind} ${points.join(";")} ${extent}`;
       }
       case "FACE": {
@@ -287,7 +289,7 @@ function read(
 ) {
   const byId = new Map(list.features.map((feature) => [feature.featureId, feature]));
   const leftOut = new Set(rebuild.leftOut);
-  const before: { one: Read; parts: ReadonlySet<string> }[] = [];
+  const before: { one: Read; parts: ReadonlySet<string>; isSketch: boolean }[] = [];
   /** By name, the last feature that was left out and may have set it. */
   const unset = new Map<string, Read>();
   const features = rebuild.features.map(({ featureId: id }, index): Read => {
@@ -371,9 +373,10 @@ function read(
     const missing = [...unset].flatMap(([key, by]) =>
       !variables.has(key) && reads(key) ? [[key, by.text, by.found]] : [],
     );
-    // One that uses something that was left out works on the part that was worked on by that.
-    for (const { one, parts: theirs } of before)
-      if (uses?.has(one.id)) for (const part of theirs) parts.add(part);
+    // One that uses something that was left out works on the part that was worked on by that, or on what
+    // that would have made, which is told by its id. A sketch is only looked at.
+    for (const { one, parts: theirs, isSketch } of before)
+      if (uses?.has(one.id) && !isSketch) for (const part of [one.id, ...theirs]) parts.add(part);
     const earlier = before.filter(
       ({ one, parts: theirs }) =>
         uses === null ||
@@ -389,7 +392,7 @@ function read(
       earlier.map(({ one }) => [one.text, one.found]),
     ]);
     const one = { id, text, isOut, uses, shapedBy, found: String(nameOf(found)) };
-    before.push({ one, parts });
+    before.push({ one, parts, isSketch: feature.featureType === "newSketch" });
     for (const name of namesSetBy(byId.get(id)!)) unset.set(name, one);
     return one;
   });

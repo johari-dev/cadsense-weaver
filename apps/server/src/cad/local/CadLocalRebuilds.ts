@@ -503,7 +503,14 @@ const make = Effect.fn("CadLocalRebuilds.make")(function* (
       const leftOut = leftOutOf(draft, there, true).filter(({ change }) => change !== "deleted");
       // A change that is left out tells of it already.
       const isUntold = missesParts && leftOut.length === 0;
-      return { modelId, made, doubtful, leftOut, ...(isUntold && { missesParts: true as const }) };
+      return {
+        modelId,
+        features,
+        made,
+        doubtful,
+        leftOut,
+        ...(isUntold && { missesParts: true as const }),
+      };
     };
     const resultOf = (isThere: boolean): CadLocalResult => {
       const isTrusted = isThere && isWhole;
