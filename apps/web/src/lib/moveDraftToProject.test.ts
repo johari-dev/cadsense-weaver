@@ -1,8 +1,13 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { deriveLogicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { moveDraftToProject } from "./moveDraftToProject";
 
@@ -30,6 +35,14 @@ const current = makeProject("current");
 const added = makeProject("added");
 const currentRef = scopeProjectRef(environmentId, current.id);
 const addedRef = scopeProjectRef(environmentId, added.id);
+const addedDraftId = DraftId.make("draft-2");
+
+function prepareScreenshot(id: DraftId) {
+  const key = composerTargetKey(id);
+  const file = new File(["image"], "screenshot.png", { type: "image/png" });
+  addPreparingComposerImages(key, [{ id: "image", name: file.name, file, hidden: false }]);
+  onTestFinished(() => cancelPreparingComposerImages(key));
+}
 
 beforeEach(() => {
   pendingKeys.ownerKey = null;
@@ -61,6 +74,8 @@ describe("moveDraftToProject", () => {
     const elsewhere = { ...added, environmentId: EnvironmentId.make("environment-elsewhere") };
     expect(moveDraftToProject(draftId, elsewhere)).toBe(false);
     expect(store.getDraftSessionByProjectRef(currentRef)?.draftId).toBe(draftId);
+    prepareScreenshot(draftId);
+    expect(moveDraftToProject(draftId, elsewhere)).toBe(false);
 
     expect(moveDraftToProject(draftId, added)).toBe(true);
     expect(store.getDraftSessionByProjectRef(addedRef)).toMatchObject({
@@ -93,5 +108,30 @@ describe("moveDraftToProject", () => {
 
     expect(moveDraftToProject(draftId, added)).toBe(true);
     expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
+  });
+
+  it("moves a preparing screenshot and releases the empty destination draft", () => {
+    const store = useComposerDraftStore.getState();
+    store.setLogicalProjectDraftThreadId(deriveLogicalProjectKey(added), addedRef, addedDraftId);
+    prepareScreenshot(draftId);
+
+    expect(moveDraftToProject(draftId, added)).toBe(true);
+    expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
+    expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
+    expect(store.getDraftSession(addedDraftId)).toBeNull();
+  });
+
+  it("leaves an empty source in place and keeps a displaced screenshot draft alive", () => {
+    const store = useComposerDraftStore.getState();
+    store.setLogicalProjectDraftThreadId(deriveLogicalProjectKey(added), addedRef, addedDraftId);
+    prepareScreenshot(addedDraftId);
+
+    expect(moveDraftToProject(draftId, added)).toBe(false);
+    expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(addedDraftId);
+
+    store.setPrompt(draftId, "Plan the next project");
+    expect(moveDraftToProject(draftId, added)).toBe(true);
+    expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
+    expect(store.getDraftSession(addedDraftId)?.projectId).toBe(added.id);
   });
 });
