@@ -44,6 +44,7 @@ import { CadEditLayer, type CadEditLayerProps } from "./CadEditLayer";
 import { CadModelArea } from "../CadToolRail";
 import { CadChangeList } from "../panel/CadChangeList";
 import { draftOperations, setSize } from "./cadFeatures";
+import { newExtrude } from "./newFeatures";
 import { valueChanges } from "./sharedSizes";
 import recordedBracket from "./fixtures/bracket-features.json";
 import { type RebuiltModel, useBatchChecks } from "./useBatchChecks";
@@ -2513,6 +2514,66 @@ describe("a tool on Main while the draft has changes", () => {
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => server.features.length).toBe(bracket.length + 2);
     expect(JSON.stringify(server.features.slice(-2))).not.toContain("deterministicIds");
+  });
+
+  it("asks about a size and then about the preview, while an earlier save is on its way", async () => {
+    await using panel = await openOnMain();
+    const { isOnMain, screen, server, show, viewer } = panel;
+    const { length } = server.features;
+    const start = async (name: string, size: string, text: string) => {
+      await screen.getByRole("button", { name }).click();
+      await viewer.click(top);
+      await screen.getByRole("textbox", { name: size }).fill(text);
+    };
+    await show({ canBuild: true });
+    const letThrough = holdSaves(server);
+    await start("Add fillet", "Radius", "1 mm");
+    await userEvent.keyboard("{Enter}");
+    // Closed with the question still open, so it is never saved.
+    await start("Add chamfer", "Distance", "4 mm mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText(/^Onshape may not understand 4 mm mm/)).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await viewer.click(side);
+    await start("Add hole", "Diameter", "5 mm mm");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText(/^Onshape may not understand 5 mm mm/)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    letThrough();
+    const question = screen.getByText(/^This computer has not built the newest draft/);
+    await expect.element(question).toBeVisible();
+    expect(server.features).toHaveLength(length + 1);
+    expect(JSON.stringify(server.features)).not.toContain("mm mm");
+    await isOnMain(true);
+    // One Enter is enough for the last question.
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => server.features.length).toBe(length + 3);
+  });
+
+  it("can answer by Enter after a click, unless the face is taken by then", async () => {
+    await using panel = await openOnMain();
+    const { screen, server, show, viewer } = panel;
+    await viewer.click(side);
+    await screen.getByRole("button", { name: "Add hole" }).click();
+    await viewer.click(top);
+    await screen.getByRole("textbox", { name: "Diameter" }).fill("5 mm");
+    // The one in the form, which comes before the tool.
+    const add = screen.getByRole("button", { name: "Add hole" }).first();
+    await add.click();
+    const question = screen.getByText(/^On Main, this will not be in the preview/);
+    await expect.element(question).toBeVisible();
+    await expect.element(add).toHaveFocus();
+    // Another window pushes that face.
+    const push = newExtrude(
+      { featureId: OnshapeFeatureId.make("NewPush"), name: "Push" },
+      { face: { id: "JXK" }, part: { id: "JHD" }, depth: "3 mm", operation: "ADD" },
+    );
+    await act(() => server.save("agent", [...server.features, push]));
+    await show({ canBuild: true });
+    await expect.element(question).not.toBeInTheDocument();
+    await expect.element(add).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText(/^Another new feature already uses/)).toBeVisible();
   });
 
   it("holds the shape it went to only once that is there", async () => {

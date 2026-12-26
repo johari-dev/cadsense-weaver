@@ -212,8 +212,9 @@ export function CadToolForm(props: {
           </ToggleGroup>
         ) : null}
         <Button
+          // Not `disabled`, or it would lose the focus, and Enter could not answer a question.
+          aria-disabled={props.saving}
           aria-label={m(TOOL_NAMES[tool.kind])}
-          disabled={props.saving}
           size="icon-xs"
           type="submit"
         >

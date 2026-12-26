@@ -630,21 +630,23 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       ? m(PREVIEW_DOUBTS["on-main"])
       : null;
   };
-  /** What to ask before adding it to this draft, null when there is nothing to ask. */
-  const questionAbout = (using: FeatureTool, latest: CadDraft) =>
-    [doubtAbout(gt, doubtfulSizes(using)), doubtAboutPreview(using, latest)]
-      .filter((one) => one !== null)
-      .join(" ") || null;
-  // Such as when the part is built by now. The draft on screen can still be the one before.
-  if (
-    open?.askedAt !== undefined &&
-    draft.revision >= open.askedAt &&
-    open.problem !== questionAbout(open.tool, draft)
-  )
-    changeTool({});
+  if (open?.askedAt !== undefined && draft.revision >= open.askedAt) {
+    // Such as when the part is built by now. The draft on screen can still be the one before.
+    const isMoot =
+      open.problem !== doubtAboutPreview(open.tool, draft) ||
+      "problem" in finishTool(open.tool, draft);
+    if (isMoot) changeTool({});
+  }
   const addFeature = async (adding: OpenTool, by: "enter" | "click") => {
-    // Enter can repeat before the button is disabled.
+    // Enter can repeat before the form shows that it is being saved.
     if (adding.saving || latestOpen.current?.saving) return;
+    const doubt = doubtAbout(gt, doubtfulSizes(adding.tool));
+    // Typing clears a question, so an Enter while it is still there is the answer. A second click
+    // is not, because a double-click comes before anyone could read the question.
+    const isAnswer = by === "enter" && adding.problem !== null;
+    // The question about the preview only comes once this one is answered.
+    const isSure = isAnswer && (adding.problem === doubt || adding.askedAt !== undefined);
+    if (doubt !== null && !isSure) return changeTool({ problem: doubt });
     latestOpen.current = { ...adding, saving: true };
     changeTool({ saving: true });
     let added: OnshapeFeatureId | null = null;
@@ -656,10 +658,8 @@ function ThreadEditLayer(props: CadEditLayerProps) {
       const using = local === null ? withSyncedName(adding.tool, latest, props.built) : adding.tool;
       const finished = finishTool(using, latest);
       if ("problem" in finished) return { problem: m(TOOL_PROBLEMS[finished.problem]) };
-      const question = questionAbout(adding.tool, latest);
-      // Typing clears the question, so an Enter while it is still there is the answer. A second click
-      // is not, because a double-click comes before anyone could read the question.
-      const isAnswered = by === "enter" && adding.problem === question;
+      const question = doubtAboutPreview(adding.tool, latest);
+      const isAnswered = isAnswer && adding.problem === question;
       // Nobody could answer once the form is gone.
       if (question !== null && !isAnswered && latestOpen.current?.id === adding.id) {
         askedAt = latest.revision;
