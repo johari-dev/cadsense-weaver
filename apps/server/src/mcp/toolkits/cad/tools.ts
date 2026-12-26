@@ -144,6 +144,8 @@ const CadEditTool = Tool.make("cad_edit", {
     /** Names and colors that went to no part, with the parts there are. The rest of the edit is saved. */
     notNamed: Schema.optional(Lines),
     parts: Schema.optional(Lines),
+    /** New sketches that a person can hardly change by hand. */
+    sketches: Schema.optional(Schema.String),
     warning: Schema.optional(Schema.String),
   }),
 })
